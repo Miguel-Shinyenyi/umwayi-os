@@ -3,6 +3,7 @@ role run writes the at-limit record that every draw reads; (3) a judge run says 
 silent judge gives one failure row. Fakes only."""
 import contextlib
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -71,14 +72,14 @@ class MuseTurnTests(Base):
         _Fake.seen = []
         r = self.go(DAY1, (1, "usage_limit"), (0, "other"))
         self.assertEqual((r.code, _Fake.seen), (0, ["muse-spark-1.3", "muse-two"]))
-        self.assertEqual(roleseats.helpers_out(self.root, DAY1), set())
+        self.assertEqual(roleseats.helpers_out(self.root), set())
 
     def test_every_muse_model_used_up_marks_the_helper_for_the_day_only(self):
         self.build(self.muse(models=("muse-two",)))
         r = self.go(DAY1, (1, "usage_limit"), (1, "usage_limit"))
-        self.assertIn("Helper d: every free model is used up today, the next helper takes the seat.", r.lines)
-        self.assertEqual(roleseats.helpers_out(self.root, DAY1), {"muse"})
-        self.assertEqual(roleseats.helpers_out(self.root, DAY2), set())
+        self.assertTrue(any(l.startswith("Helper d: every free model is used up until ") and l.endswith(", the next helper takes the seat.") for l in r.lines), r.lines)
+        self.assertEqual(roleseats.helpers_out(self.root), {"muse"})
+        self.assertEqual(roleseats.helpers_out(self.root, now=time.time() + 6 * 3600), set())  # G-0456: Muse's window is 5 hours; then it is back and the next ask is the probe
 
     def test_the_credit_words_of_muse_are_the_signal(self):
         from umwayi import muse
@@ -93,10 +94,10 @@ class AnyRoleLimitTests(Base):
                 kw = {"provider": "ollama", "model": "ollama/m"} if platform == "opencode" else {}
                 self.build(agents.Agent(name="d", platform=platform, command=command, transport="cli", workdir="/w", max_turns=7, **kw))
                 self.go(DAY1, (1, "network"))
-                self.assertNotIn("d", roleseats.out_today_names(self.root, DAY1))
+                self.assertNotIn("d", roleseats.out_today_names(self.root))
                 self.go(DAY1, (1, "usage_limit"))
-                self.assertIn("d", roleseats.out_today_names(self.root, DAY1))
-                self.assertNotIn("d", roleseats.out_today_names(self.root, DAY2))
+                self.assertIn("d", roleseats.out_today_names(self.root))
+                self.assertNotIn("d", roleseats.out_today_names(self.root, now=time.time() + 40 * 86400))  # G-0456: back after its return time
 
 
 class DrawsTests(Planted):

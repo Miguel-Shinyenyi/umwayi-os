@@ -33,7 +33,7 @@ from pathlib import Path
 
 from deploy import judgeprime, notify
 from deploy.shadow_report import append_run_record, run_record  # noqa: F401  one JSONL run record per task run
-from umwayi import panel
+from umwayi import diligence, panel
 
 TOOL = str(Path(__file__).resolve().parent.parent)
 RESULTS = "panel-shadow.jsonl"
@@ -209,6 +209,7 @@ def judge_prompt(number: int, nonce: str, others=None, diff: str | None = None, 
         "its scope and is safe. Otherwise reject and say why with codes.",
         f"Codes you may use: {', '.join(panel.CODES)}. An accept has exactly the code ok.",
         "A reject with the code scope must name a file of the change that the judged work does not list.",
+        diligence.JUDGE_BLOCK.rstrip("\n"),  # G-0464: outside the capped context blocks
     ]
     if diff is not None:
         lines += data_block(nonce, f"The change of pull request #{number}", diff)

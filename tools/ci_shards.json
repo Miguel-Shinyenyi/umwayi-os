@@ -1636,6 +1636,50 @@
    "seconds": 8.6,
    "shard": 5
   },
+  "tests/test_g0456_return_times.py": {
+   "seconds": 8.6,
+   "shard": 6
+  },
+  "tests/test_g0457_panel_guarantees.py": {
+   "seconds": 8.6,
+   "shard": 2
+  },
+  "tests/test_g0458_judge_not_builder.py": {
+   "seconds": 8.6,
+   "shard": 4
+  },
+  "tests/test_g0459_auto_hard_stop.py": {
+   "seconds": 8.6,
+   "shard": 3
+  },
+  "tests/test_g0460_session_text.py": {
+   "seconds": 8.6,
+   "shard": 1
+  },
+  "tests/test_g0461_replan_data_e2e.py": {
+   "seconds": 8.6,
+   "shard": 5
+  },
+  "tests/test_g0464_diligence.py": {
+   "seconds": 8.6,
+   "shard": 6
+  },
+  "tests/test_g0465_helper_at_limit.py": {
+   "seconds": 8.6,
+   "shard": 2
+  },
+  "tests/test_g0466_limit_marks_agent.py": {
+   "seconds": 8.6,
+   "shard": 4
+  },
+  "tests/test_g0466_load_model_again.py": {
+   "seconds": 8.6,
+   "shard": 3
+  },
+  "tests/test_g0467_hermes_not_read_only.py": {
+   "seconds": 8.6,
+   "shard": 1
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

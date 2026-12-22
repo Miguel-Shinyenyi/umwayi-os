@@ -292,6 +292,7 @@ def claude_session_exists(session_id: str, home) -> bool:
         return False
 
 
+FOLDER_PLATFORMS = ("claude-code", "muse")  # G-0454, G-0466: a resumed session is bound to the folder it was made in: one session per agent per folder
 OWN_ID_PLATFORMS = ("claude-code", "muse")  # G-0398 (Q-1160): the CLI makes these ids too; umwayi grabs them from the CLI (they were derived by a hash before)
 LINE_NO_ID = "Session: %s printed no id, the next start creates a session again."
 _UUID_RE = re.compile(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}")
@@ -369,7 +370,7 @@ class Session:
         where = cwd if cwd in CWD_WORDS else (None if fresh or old.get("generation") != self.generation else old.get("cwd"))
         if where in CWD_WORDS:
             record["cwd"] = where
-        if self.platform == "muse":  # G-0454: the folder the session was made in, as a hash (Muse resumes a session only in that folder)
+        if self.platform in FOLDER_PLATFORMS:  # G-0454, G-0466: the folder the session was made in, as a hash (Muse and Claude Code resume a session only in that folder)
             word = folder_word(folder) if folder else (None if fresh or old.get("generation") != self.generation else old.get("folder"))
             if word:
                 record["folder"] = word
@@ -380,9 +381,9 @@ class Session:
         folder it was made in, and an agent run always works in its own workdir, so such a run creates a session of its own.
         G-0454: also true when `folder` (the folder of this run, a goal worktree for a task builder) is not the folder the session was
         made in (`folder` of the record; `own`, the agent's own workdir, when the record names none)."""
-        if not (self.platform == "muse" and bool(self.resume)):
+        if not (self.platform in FOLDER_PLATFORMS and bool(self.resume)):
             return False
-        if (self.record or {}).get("cwd") == "probe":
+        if self.platform == "muse" and (self.record or {}).get("cwd") == "probe":
             return True
         made = (self.record or {}).get("folder") or (folder_word(own) if own else None)
         return bool(folder and made and folder_word(folder) != made)

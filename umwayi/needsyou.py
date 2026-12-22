@@ -229,6 +229,20 @@ def recheckable(reason) -> bool:
     return reason in RECHECK_REASONS and not never_panel(reason)
 
 
+def owner_cause(root, goal, task, reason) -> str | None:
+    """G-0463: the word of why the panel may not answer this wait by itself, or None. The reason word of a task is shared (`unclear` is also the
+    reason of `guard_file_changed`, `unchecked_tool_call` and `broker_lost`), so the cause of the task's last state entry is read from the
+    logbook (`goalstate.view`) and looked up in `TABLE`: a cause that is the owner's, or has no row, is the owner's. An unreadable cause, and a
+    wait with the reason `unclear` that names no cause at all, are closed: `unreadable`. A wait of another reason with no cause named is open."""
+    try:
+        cause = gs.view(root)[goal].tasks[task].cause
+    except Exception:  # noqa: BLE001  closed: what cannot be read is not safe
+        return "unreadable"
+    if cause is None:
+        return "unreadable" if reason == "unclear" else None
+    return cause if who(cause) == OWNER else None
+
+
 def never_panel(cause) -> bool:
     """True for a cause of the owner's alone (`TABLE` says OWNER or the cause has no row and is not a recheck reason)."""
     if cause in RECHECK_REASONS:

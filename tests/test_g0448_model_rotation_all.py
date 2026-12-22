@@ -6,6 +6,7 @@ is used up for the day the helper is at its limit for that day: the role draws s
 import contextlib
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -71,18 +72,20 @@ class RotationEveryPlatformTests(unittest.TestCase):
                 _FakeRun.seen = []
                 r = self.go(DAY1, (1, "usage_limit"), (0, "other"))
                 self.assertEqual((r.code, _FakeRun.seen), (0, [None, "m-two"]))
-                self.assertEqual(roleseats.helpers_out(self.root, DAY1), set())
+                self.assertEqual(roleseats.helpers_out(self.root), set())
 
     def test_all_models_used_up_marks_the_helper_and_the_next_day_it_is_back(self):
         for platform in CLI:
             with self.subTest(platform=platform):
                 self.build(platform)
                 r = self.go(DAY1, (1, "usage_limit"), (1, "usage_limit"), (1, "usage_limit"))
-                self.assertIn(f"Helper d: every free model is used up today, the next helper takes the seat.", r.lines)
-                self.assertEqual(roleseats.helpers_out(self.root, DAY1), {platform})
-                self.assertIn("d", roleseats.out_today_names(self.root, DAY1))
-                self.assertEqual(roleseats.helpers_out(self.root, DAY2), set())  # all memories reset with the day
-                again = self.go(DAY2, (0, "other"))
+                self.assertTrue(any(l.startswith("Helper d: every free model is used up until ") and l.endswith(", the next helper takes the seat.") for l in r.lines), r.lines)
+                self.assertEqual(roleseats.helpers_out(self.root), {platform})
+                self.assertIn("d", roleseats.out_today_names(self.root))
+                later = time.time() + 40 * 86400  # G-0456: a return time, not a day: after the longest window (a month) the helper is back
+                self.assertEqual(roleseats.helpers_out(self.root, now=later), set())
+                with mock.patch.object(time, "time", return_value=later):
+                    again = self.go(DAY2, (0, "other"))  # the next ask is the probe
                 self.assertEqual(again.code, 0)
                 self.assertEqual(_FakeRun.seen[-1], None)
         self.assertEqual(oct((self.root / roleseats.HELPER_FILE).stat().st_mode & 0o777), "0o600")
@@ -99,7 +102,7 @@ class DrawSkipsTheHelperTests(Planted):
         self.assertTrue({"r-droid", "w-droid"} <= judgelimit.out_today(self.root))
         seen = {self.plat[self.draw("tester", ["r-codex", "r-claude-code"])] for _ in range(9)}
         self.assertEqual(seen, set(__import__("tests.test_g0447_all_role_rotation", fromlist=["READERS"]).READERS) - {"droid"})
-        with mock.patch.object(roleseats, "today", lambda: "2099-01-01"):
+        with mock.patch.object(time, "time", return_value=time.time() + 40 * 86400):  # G-0456: back once the return time has passed
             self.assertTrue(any(self.plat[n] == "droid" for n in roleseats.eligible(self.root, "tester")))
 
     def test_the_next_builder_after_a_failure_is_not_a_helper_with_every_model_used_up(self):

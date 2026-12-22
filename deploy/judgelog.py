@@ -19,7 +19,7 @@ import re
 import time
 
 from deploy import judgelimit, judgeprime, judgeslice, shadow
-from umwayi import failurectx, panel, verdictwhy
+from umwayi import failurectx, limitwindows, panel, verdictwhy
 
 LINE_UNCLEAR = "gave no verdict line, counted as reject (unclear)"
 LINE_READ = "gave no verdict line, read as %s from its words"
@@ -78,8 +78,8 @@ class JudgeLog:
             if sliced:  # G-0453: out for the slice (said once, when it went out): no ask, the seat is silent and the reserve sits in
                 self.last[agent] = None
                 return ""
-            if gone:  # G-0446: out for the day, so no ask and no second ask: the seat is silent and the reserve sits in
-                self.out(judgelimit.LINE % agent)
+            if gone:  # G-0446: out until its return time (G-0456), so no ask and no second ask: the seat is silent and the reserve sits in
+                self.out(judgelimit.line(root, agent))
                 self.last[agent] = None
                 return ""
         if agent in self.unavailable:  # G-0446: out for this vote: not asked again
@@ -139,6 +139,23 @@ class JudgeLog:
             return said
         self.last[agent] = panel.Verdict(panel.REJECT, ("unclear",), panel.UNCLEAR_LINE)
         return GAVE_NOTHING
+
+    def _mark_limit(self, agent, reply) -> bool:
+        """G-0456: the agent is out until the time its limit message names, else its helper's window, else one hour (a probe that failed again: one hour)."""
+        try:
+            plat = shadow.platforms_of(self.root, [agent])[0]
+        except Exception:  # noqa: BLE001
+            plat = None
+        now = time.time()
+        if not judgelimit.mark(self.root, agent, until=limitwindows.parse_reset(reply, now), now=now, window=limitwindows.window_s(plat, now)):
+            return False
+        try:  # G-0465: a helper with no other agent free, or every model out, is out for the roles too, with the same return time
+            from umwayi import modelturn, roleseats
+            modelturn.mark_helper_after_judge_limit(self.root, agent, roleseats.read_until(self.root, roleseats.LIMIT_FILE, "names").get(agent),
+                                                    judgelimit.today(), now=now)
+        except Exception:  # noqa: BLE001  the judge mark stands
+            pass
+        return True
 
     def _call(self, root, agent, prompt, *args, **kw):
         inner = self.inner or shadow._agent_run
@@ -202,12 +219,12 @@ class JudgeLog:
                      + (f", why {word}." if word else "."))
             if klass in UNAVAILABLE or fault == "TimeoutExpired" or why in ("seat_fault", "not_seated", "no_finish") \
                     or (limit and not fault):  # limit words and no verdict at all: a limit (G-0442), out for this vote
-                if limit and klass is None and why == "ran" and isinstance(code, int) and code != 0:
-                    klass = "usage_limit"  # limit words and a bad exit: the usage limit, named as one
+                if limit and klass in (None, "other") and why == "ran" and isinstance(code, int) and code != 0:
+                    klass = "usage_limit"  # limit words and a bad exit: the usage limit, named as one (G-0455: also when the exit class said `other`, as for Droid's 402)
                 self.unavailable.add(agent)  # G-0446: out for this vote; the rotation seats another helper and the vote is asked again
                 self._again = None
-            if klass == "usage_limit" and not fault and self.root is not None and judgelimit.mark(self.root, agent):
-                self.out(judgelimit.LINE % agent)  # G-0446: out for the day, never asked again today
+            if klass == "usage_limit" and not fault and self.root is not None and self._mark_limit(agent, reply):
+                self.out(judgelimit.line(self.root, agent))  # G-0446, G-0456: out until its return time; after it the next ask is the probe
             elif agent in self.unavailable:
                 pass
             elif word and not fault and not limit and why == "ran" and code in (0, None):

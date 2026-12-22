@@ -460,13 +460,15 @@ def warm_opencode_catalog(project, out, which=None, runner=None, clock=time.mono
     return code
 
 
-LINE_CATALOG_AGENT = "OpenCode catalog: %d models listed for %s"
+LINE_WARM_AGENT = "OpenCode warm up: %s %s (%d s)"  # G-0466 (e2e nine): one fixed line per OpenCode agent, ok or failed, with the seconds it took
+LINE_WARM_NONE = "OpenCode warm up: no OpenCode agent found (%s)"
 
 
-def warm_opencode_agents(project, out, which=None, runner=None, agents_of=None, chown=os.chown) -> int:
+def warm_opencode_agents(project, out, which=None, runner=None, agents_of=None, chown=os.chown, clock=time.monotonic) -> int:
     """G-0451 point 3: an OpenCode agent runs on its OWN database (`umwayi/opencodesession.py`, `OPENCODE_DB`), so the warm up of the
-    catalog fills that database, once per OpenCode agent, with the same allow listed environment as the plain warm up. One fixed line each:
-    `OpenCode catalog: N models listed for NAME`. A failure is one line and the slice goes on. Returns how many agents were warmed.
+    catalog fills that database, once per OpenCode agent, with the same allow listed environment as the plain warm up. G-0466: one fixed
+    line per agent, `OpenCode warm up: NAME ok (N s)` or `... NAME failed (N s)`, and one line when no agent could be listed (e2e nine
+    printed nothing, so a silent skip looked like a warm up that never ran). Returns how many agents were warmed.
     `UMWAYI_OPENCODE_OWN_DB=0` turns the own databases (and this warm up) off."""
     from umwayi import opencodesession
     if os.environ.get("UMWAYI_OPENCODE_OWN_DB") == "0":
@@ -480,12 +482,18 @@ def warm_opencode_agents(project, out, which=None, runner=None, agents_of=None, 
             from umwayi import agents as agent_file
             names = [a.name for a in agent_file.load(Path(root)) if a.platform == "opencode"]
     except Exception:  # noqa: BLE001  no readable agents.yaml: nothing to warm
+        out(LINE_WARM_NONE % "agents.yaml not readable")
+        return 0
+    if not names:
+        out(LINE_WARM_NONE % "none listed")
         return 0
     found = (which or shutil.which)("opencode") or "opencode"
     done = 0
     for name in names:
+        begun = clock()
         db = opencodesession.db_path(root, name)
         if db is None or not opencodesession.ensure_dir(root):
+            out(LINE_WARM_AGENT % (name, "failed", 0))
             continue
         ids = _user_ids(project)
         if ids is not None:
@@ -498,14 +506,13 @@ def warm_opencode_agents(project, out, which=None, runner=None, agents_of=None, 
                "LANG": "C.UTF-8"}
         argv = runuser_argv(project.user, ["env", f"OPENCODE_DB={db}", found, "models"])
         try:
-            code, count = (runner or _models_run)(argv, env, project.home, CATALOG_WARM_S)
+            code, _count = (runner or _models_run)(argv, env, project.home, CATALOG_WARM_S)
         except (subprocess.SubprocessError, OSError, ValueError):
-            out(f"project {project.id}: OpenCode catalog warm up failed for {name} (exit none)")
-            continue
+            code = None
         if code != 0:
-            out(f"project {project.id}: OpenCode catalog warm up failed for {name} (exit {code})")
+            out(LINE_WARM_AGENT % (name, "failed", max(0, int(clock() - begun))))
             continue
-        out(LINE_CATALOG_AGENT % (count, name))
+        out(LINE_WARM_AGENT % (name, "ok", max(0, int(clock() - begun))))
         done += 1
     return done
 

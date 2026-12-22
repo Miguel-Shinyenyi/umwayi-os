@@ -140,7 +140,7 @@ class StepTests(Case):
         a, b, c = self.fakes(cost=700)  # 600 s are allowed: the first vote uses it all
         with a, b, c:
             self.d.vote_waiting()
-        self.assertEqual([k for k, _ in self.calls], ["plan"])
+        self.assertEqual([k for k, _ in self.calls], ["plan", "queue"], "G-0455: the queue step still takes its first three rows")
         used = [x for x in self.out if x.startswith("Panel: vote time used up for this slice")]
         self.assertEqual(used, ["Panel: vote time used up for this slice (700 s), the rest waits for the next slice."])
 
@@ -178,16 +178,16 @@ class StepTests(Case):
             self.assertIn("recheck 3 of 5", seen[0])
 
     def test_queue_decisions_stop_when_the_vote_time_is_used_up(self):
-        rows = [mock.Mock(id=f"Q-{i}", title="t", recommendation="r") for i in range(3)]
+        rows = [mock.Mock(id=f"Q-{i}", title="t", recommendation="r") for i in range(20)]
         taken = []
-        ok = iter([True, False])
+        ok = iter([False] * 9)
         with mock.patch.object(panelstep.queuedecide, "enabled", return_value=True), \
                 mock.patch.object(panelstep.queuedecide, "owner_lines", return_value=[]), \
                 mock.patch.object(panelstep.queuedecide, "candidates", return_value=rows), \
                 mock.patch.object(panelstep.shadow, "judges_for", side_effect=lambda *a, **k: taken.append(1) or (_ for _ in ()).throw(panel.PanelError("x"))), \
                 mock.patch.object(panelstep.queuedecide, "LINE_OWNER", "%s %s"):
             panelstep.queue_decisions("/r", "b", ["a"], auto=True, allowed=lambda r: True, time_ok=lambda: next(ok), out=lambda t: None)
-        self.assertEqual(len(taken), 1)
+        self.assertEqual(len(taken), 3, "G-0455: at least three rows when the share is gone")
 
     def test_the_slice_stamp_is_set_at_the_start_of_a_run_step(self):
         self.d.now = lambda: 0
@@ -303,3 +303,94 @@ class ReserveTests(StepTests):
             self.assertEqual([k for k, _ in self.calls], ["plan", "answer", "queue"])
             self.d.vote_waiting(phase="late")
         self.assertEqual([k for k, _ in self.calls], ["plan", "answer", "queue", "plan"])
+
+
+DROID_402 = ('402 {"detail":"You\'re out of free usage. Add a payment method to continue.","title":"Payment Required",'
+             '"code":"free_droid_core_unavailable"}')
+
+
+class G0455Tests(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.lines = []
+
+    def test_the_real_droid_402_is_a_usage_limit_class(self):
+        from umwayi import verdictwhy
+        self.assertEqual(verdictwhy.exit_class(DROID_402), "usage_limit")
+
+    def test_one_droid_402_run_with_the_exit_class_other_marks_the_judge_out_for_the_day(self):
+        class Droid(Fake):
+            def __call__(self, root, agent, p, *a, **kw):
+                self.prompts.append(p)
+                shadow._note("ran", 2, True, klass="other")  # the class an older run gave the same text
+                return ""
+        fake = Droid([""])
+        log = judgelog.JudgeLog(self.lines.append, inner=fake, clock=lambda: 1.0)
+        log.run(self.root, "u-droid", prompt())
+        self.assertIn("u-droid", judgelimit.out_today(self.root))
+        self.assertEqual(len(fake.prompts), 1)
+        later = judgelog.JudgeLog(self.lines.append, inner=fake, clock=lambda: 1.0)
+        self.assertEqual(later.run(self.root, "u-droid", prompt()), "")
+        self.assertEqual(len(fake.prompts), 1, "the next vote does not ask it again today")
+
+    def test_the_queue_batch_is_time_based_between_three_and_twelve_rows(self):
+        rows = [mock.Mock(id=f"Q-{i}", title="t", recommendation="r") for i in range(20)]
+
+        def taken(time_ok):
+            got = []
+            with mock.patch.object(panelstep.queuedecide, "enabled", return_value=True), \
+                    mock.patch.object(panelstep.queuedecide, "owner_lines", return_value=[]), \
+                    mock.patch.object(panelstep.queuedecide, "candidates", lambda root, limit: rows[:limit]), \
+                    mock.patch.object(panelstep.shadow, "judges_for",
+                                      side_effect=lambda *a, **k: got.append(1) or (_ for _ in ()).throw(panel.PanelError("x"))), \
+                    mock.patch.object(panelstep.queuedecide, "LINE_OWNER", "%s %s"):
+                panelstep.queue_decisions("/r", "b", ["a"], auto=True, allowed=lambda r: True, time_ok=time_ok, out=lambda t: None)
+            return len(got)
+        clock = [0]
+
+        def share():
+            return clock[0] < 5
+        self.assertEqual(taken(lambda: False), 3, "the share is gone at once: three rows")
+        self.assertEqual(taken(lambda: True), 12, "time is left: at most twelve")
+        got = []
+        with mock.patch.object(panelstep.queuedecide, "enabled", return_value=True), \
+                mock.patch.object(panelstep.queuedecide, "owner_lines", return_value=[]), \
+                mock.patch.object(panelstep.queuedecide, "candidates", lambda root, limit: rows[:limit]), \
+                mock.patch.object(panelstep.shadow, "judges_for",
+                                  side_effect=lambda *a, **k: (got.append(1), clock.__setitem__(0, clock[0] + 1), (_ for _ in ()).throw(panel.PanelError("x")))[2]), \
+                mock.patch.object(panelstep.queuedecide, "LINE_OWNER", "%s %s"):
+            clock[0] = 0
+            panelstep.queue_decisions("/r", "b", ["a"], auto=True, allowed=lambda r: True, time_ok=share, out=lambda t: None)
+        self.assertEqual(len(got), 5, "rows go on while the share lasts")
+
+    def test_with_no_clock_the_queue_batch_is_the_old_three(self):
+        rows = [mock.Mock(id=f"Q-{i}", title="t", recommendation="r") for i in range(20)]
+        limits = []
+        with mock.patch.object(panelstep.queuedecide, "enabled", return_value=True), \
+                mock.patch.object(panelstep.queuedecide, "owner_lines", return_value=[]), \
+                mock.patch.object(panelstep.queuedecide, "candidates", lambda root, limit: limits.append(limit) or rows[:limit]), \
+                mock.patch.object(panelstep.shadow, "judges_for", side_effect=panel.PanelError("x")), \
+                mock.patch.object(panelstep.queuedecide, "LINE_OWNER", "%s %s"):
+            panelstep.queue_decisions("/r", "b", ["a"], auto=True, allowed=lambda r: True, out=lambda t: None)
+        self.assertEqual(limits, [3])
+
+    def vote(self, platform, context):
+        seen = []
+        with mock.patch.object(panelstep, "_platform_of", lambda r, a: platform), \
+                mock.patch.object(shadow, "context_facts", lambda root, agent, cache: (context, "fixed line")):
+            panelstep._vote_text(self.root, "queue decision Q-1", "Accept or reject.", panel.Roles("b", ("j1", "j2")),
+                                 lambda r, a, p, *x, **k: seen.append(p) or "", data="row", changed=None, planned=[], out=lambda t: None)
+        return seen[0]
+
+    def test_both_ends_carry_the_verdict_line_instruction_and_argv_helpers_get_a_smaller_prompt(self):
+        big = "x" * (20 * 1024)
+        full, short = self.vote("claude-code", big), self.vote("copilot", big)
+        for text in (full, short):
+            self.assertTrue(text.startswith("You are a judge"))
+            self.assertIn("must end with one verdict line", text.splitlines()[1])
+            self.assertIn("Always end with one verdict line, even when unsure.", text.splitlines()[-2])
+            self.assertTrue(text.splitlines()[-1].startswith("Nonce: "))
+        self.assertGreater(len(full.encode()), 20 * 1024)
+        self.assertLess(len(short.encode()), 9 * 1024)
+        self.assertIn("(cut: this helper takes a short prompt)", short)
+        self.assertNotIn("(cut:", full)

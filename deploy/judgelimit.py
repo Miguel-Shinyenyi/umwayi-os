@@ -1,18 +1,18 @@
-"""G-0446 point 5 (the owner, 2026-12-22): a judge whose run ended with the usage limit class is out for the day.
+"""G-0446 point 5, G-0456 (the owner, 2026-12-22: "you don't mark it out for the day, free usage limits are restored after a specific time
+period for each agent"): a judge whose run ended with the usage limit class is out until a return time.
 
-`.umwayi/judges-at-limit.json` (0600) holds the day and the agent names that hit their usage limit that day. A judge on the list is
-not asked again that day: its seat is silent at once, so the reserve sits in with no second ask, and the draw of the next votes
-leaves it out. The record of another day reads as empty. Names and one day only, never text. Nothing here starts a program."""
+`.umwayi/judges-at-limit.json` (0600) holds, per agent name, the epoch at which it is tried again (`umwayi/limitwindows.py`: the time the limit
+message names, else the helper's own window, else one hour). Until then its seat is silent at once, so the reserve sits in with no ask, and the draw
+of the next votes leaves it out. After that time the agent is back in the rotation and its next ask is the probe; a probe that hits the limit again
+marks it for one hour. The old form of the file (a day and names) reads as out until the end of that day. Names and times only, never text.
+Nothing here starts a program."""
 from __future__ import annotations
 
-import json
-import os
 import re
 import time
-from pathlib import Path
 
 FILE = ".umwayi/judges-at-limit.json"
-LINE = "Panel: judge %s is at its usage limit today, the reserve sits in."
+LINE = "Panel: judge %s is at its usage limit, back in the rotation at %s, the reserve sits in."
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 MAX_NAMES = 32
 
@@ -21,30 +21,21 @@ def today() -> str:
     return time.strftime("%Y-%m-%d", time.gmtime())
 
 
-def out_today(root, day=None) -> set:
-    """The names at their limit today. Unreadable or another day: none. (G-0447: the reading lives in `umwayi/roleseats.py`, which
-    the builder, tester and guide draws also use.)"""
+def out_today(root, day=None, now=None) -> set:
+    """The names at their limit now. Unreadable: none. (G-0447: the reading lives in `umwayi/roleseats.py`, which the builder, tester and guide
+    draws also use.) The name is kept for its callers; the answer is as of `now`, not a day."""
     from umwayi import roleseats
-    return roleseats.out_today(root, day or today())
+    return roleseats.out_today(root, day, now)
 
 
-def mark(root, name, day=None) -> bool:
-    """Add `name` to today's list. False when it cannot be written."""
-    try:
-        day = day or today()
-        if not isinstance(name, str) or not _NAME.fullmatch(name):
-            return False
-        from umwayi import roleseats
-        names = sorted(roleseats.out_today_names(root, day) | {name})[:MAX_NAMES]  # G-0448: only the names written here, not the agents of a helper at its limit
-        path = Path(root) / FILE
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        try:
-            os.write(fd, (json.dumps({"day": day, "names": names}, sort_keys=True) + "\n").encode("utf-8"))
-        finally:
-            os.close(fd)
-        os.replace(tmp, path)
-        return True
-    except OSError:
-        return False
+def mark(root, name, day=None, until=None, now=None, window=None) -> bool:
+    """Mark `name` out until `until` (epoch). With none: a probe that failed again waits one hour, else `window` seconds (default one hour).
+    False when it cannot be written."""
+    from umwayi import roleseats
+    return roleseats.mark_out(root, name, day, until, now, window)
+
+
+def line(root, name) -> str:
+    """The fixed line of a judge that is out, with the time it is back."""
+    from umwayi import limitwindows, roleseats
+    return LINE % (name, limitwindows.back_text(roleseats.back_at(root, name) or time.time() + limitwindows.DEFAULT_S))

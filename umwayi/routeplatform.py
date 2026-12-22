@@ -32,6 +32,7 @@ NO_READ_ONLY = ("amp", "hermes")  # their --help has no word that makes a run re
 # run commands, so a toolset list without them could stop writes but would also stop reading the repo, and what a toolset list really
 # blocks was NOT proven: that needs a model turn, which needs the real login (a temp HOME cannot start hermes at all: "no dependency
 # environment is committed for this install"). So Hermes stays a builder only until a read only word is proven by a real turn.
+# G-0467: the real turn was run (`hermes -z PROMPT -t file --ignore-rules --in DIR`): it read the planted file and WROTE a new one. No toolset is read only.
 TRIAL_DETAIL = "trial (not proven yet; a failure is logged and shuffled)"
 NO_READ_ONLY_WORD = "not built yet (no read only words)"
 SKIPPED = ("ollama", "ollama-modal")  # local model servers, not helper CLIs of this kind

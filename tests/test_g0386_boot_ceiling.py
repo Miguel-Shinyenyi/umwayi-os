@@ -164,7 +164,7 @@ class TodayLineTests(unittest.TestCase):
         lines = []
         fake = SimpleNamespace(p=SimpleNamespace(id="toy"), root=self.f.root, today=lambda: TODAY, environ={}, out=lines.append)
         driver.Driver.print_boot_today(fake)
-        self.assertEqual(lines, ["[toy] Boot today: 0 of 6 starts, 0 UU planned"])
+        self.assertEqual(lines, ["[toy] Automatic answers today: 0 of 12", "[toy] Boot today: 0 of 6 starts, 0 UU planned"])  # G-0459: the count goes first
 
     def test_a_fault_prints_nothing_and_raises_nothing(self):
         lines = []

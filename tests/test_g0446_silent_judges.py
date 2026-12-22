@@ -279,7 +279,7 @@ class NoSilentJudgeTests(RoundCase):
 
     def test_the_usage_limit_line_names_the_new_seat_and_the_day_memory_keeps_the_judge_out(self):
         got, jl, _goal = self.run_vote("usage limit", "reserve-j")
-        self.assertTrue(self.said("Panel: judge muse-code is at its usage limit today, rotation seats reserve-j and the vote is asked again."), self.out)
+        self.assertTrue(any(l.startswith("Panel: judge muse-code is at its usage limit, back at 20") and l.endswith(" UTC, rotation seats reserve-j and the vote is asked again.") for l in self.out), self.out)
         self.assertIn("muse-code", judgelimit.out_today(self.root))
 
     def test_only_when_no_helper_is_left_a_judge_stays_silent_and_the_vote_waits(self):
@@ -359,7 +359,7 @@ class LimitTests(unittest.TestCase):
             jl.run(self.root, "droid-a", vote_prompt())
         self.assertEqual(self.asked, ["droid-a"], "one ask, no second ask")
         self.assertNotIn("asking once more", "\n".join(self.out))
-        self.assertIn("Panel: judge droid-a is at its usage limit today, the reserve sits in.", self.out)
+        self.assertTrue(any(l.startswith("Panel: judge droid-a is at its usage limit, back in the rotation at 20") and l.endswith(" UTC, the reserve sits in.") for l in self.out), self.out)
         self.assertEqual(judgelimit.out_today(self.root), {"droid-a"})
         self.assertEqual(stat.S_IMODE((Path(self.root) / judgelimit.FILE).stat().st_mode), 0o600)
         self.assertEqual(self.log().run(self.root, "droid-a", vote_prompt()), "")
