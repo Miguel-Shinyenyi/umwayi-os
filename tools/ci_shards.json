@@ -980,6 +980,10 @@
    "seconds": 0.1,
    "shard": 4
   },
+  "tests/test_deploy_notify_delivery.py": {
+   "seconds": 8.6,
+   "shard": 3
+  },
   "tests/test_deploy_projects.py": {
    "seconds": 0.0,
    "shard": 4
