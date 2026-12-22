@@ -906,7 +906,7 @@ def state_entry(when, goal, task, old, new, reason, role=None, agent=None, cap_u
     if commit is not None:
         s += f", commit {_need(_HEX_RX, commit)}"
     if by is not None:
-        s += f", chat yes by {by}, words \"{words}\""
+        s += f", claimed by {by}: \"{words}\""
     if fix_try:
         s += FIX_MARK
     return _entry(when, s, facts or [("none", {})], not_done)
@@ -1033,7 +1033,7 @@ _SHAPES = (
         rf"(?:, role (?P<role>{_ROLE_RX}), agent (?P<agent>{_NM}))?(?:, cap (?P<cap_uu>{_N}) UU)?"
         rf"(?:, branch (?P<branch>{_BRANCH_RX}), tip (?P<tip>{_HEX_RX}))?(?:, base (?P<base>{_HEX_RX}))?"
         rf"(?:, commit (?P<commit>{_HEX_RX}))?"
-        rf"(?:, chat yes by (?P<by>owner|panel), words \"(?P<words>[^\x00-\x1f\x7f]{{1,200}})\")?"
+        rf"(?:, (?:claimed by (?P<by>owner|panel): |chat yes by (?P<by2>owner|panel), words )\"(?P<words>[^\x00-\x1f\x7f]{{1,200}})\")?"
         rf"(?P<fix>{re.escape(FIX_MARK)})?")),
     ("started", re.compile(rf"Goal {_G} started: goal text (?P<length>{_N}) characters sha256 (?P<h8>{_H8_RX}), guide "
                            rf"(?P<guide>{_NM}), plan budget (?P<plan_uu>{_N}) UU")),
@@ -1078,6 +1078,9 @@ def parse_entry(entry):
         if not m:
             continue
         d = m.groupdict()
+        if d.get("by") is None and d.get("by2") is not None:  # G-0489: the old logbook words `chat yes by X, words "..."` stay readable
+            d["by"] = d["by2"]
+        d.pop("by2", None)
         if entry.not_done not in _NOT_DONE_VALUES:
             raise bad
         rec = SimpleNamespace(kind=kind, goal=d.get("goal"), task=d.get("task") or "", old=None, new=None, reason=None,
@@ -1675,6 +1678,7 @@ def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=N
     if by is not None:  # M0030: the chat yes, the same two values as the logbook entry
         data["by"] = by
         data["words"] = words
+        data["claimed"] = f'claimed by {by}: "{words}"'  # G-0489: a claim of the caller, not a proof
     _commit(root, when, now, path, entries, files, queue=queue, event=("state", data), tidy=tidy)
     return obj
 

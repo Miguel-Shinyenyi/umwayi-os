@@ -1275,6 +1275,28 @@ def merged(ctx, goal, task, commit=None, by=None, words=None):
         raise
 
 
+def _scrub_words(words: str) -> str:
+    """G-0489: the owner's words with the same scrub as the judge reasons (`panel.scrub_reason`) after the message scrub of
+    the scribe (`scribe.scrub_message`, which also takes the secret like names and Bearer words). Keys, emails and
+    `password=...` assignments become placeholders. The caller checks the length after this."""
+    from umwayi import panel, scribe
+    return panel.scrub_reason(scribe.scrub_message(words, limit=10 * goallog.CHAT_WORDS_MAX), cap=10 * goallog.CHAT_WORDS_MAX)
+
+
+def _claim_ok(ctx, by):
+    """G-0489 (guide G-0367 point 1): umwayi never merges its own pull requests. Every pull request a goal opens says
+    `Owner stop: yes`, and the task record does not keep that line, so the code cannot ask it per pull request. The claim is
+    therefore tied to the caller: `--by panel` only on the panel path (`ctx.panel == panel_merged`, no terminal, the rules
+    Yes already checked), and `--by owner` only at a terminal. The words are a claim, not a proof."""
+    if by is None:
+        return
+    on_panel_path = ctx.panel == "panel_merged" and not ctx.tty()
+    if by == "panel" and not on_panel_path:
+        raise Refused("--by panel is only for the panel path under the owner's rule for merges. Nothing changed.")
+    if by == "owner" and on_panel_path:
+        raise Refused("--by owner needs the owner at a terminal, not the panel. Nothing changed.")
+
+
 def _merged(ctx, goal, task, commit=None, by=None, words=None):
     """The declaration itself; `merged` above only adds the panel refusal entry."""
     _need_goal(goal)
@@ -1283,11 +1305,19 @@ def _merged(ctx, goal, task, commit=None, by=None, words=None):
         raise UsageError("goal merged: --by and --words go together")
     if by is not None and not goallog.chat_by(by):
         raise UsageError("goal merged: --by is one of " + ", ".join(goallog.CHAT_BY))
-    if words is not None and not goallog.chat_words(words):
-        raise UsageError(f"goal merged: --words is one printable line of 1 to {goallog.CHAT_WORDS_MAX} characters")
+    scrubbed = False
+    if words is not None:
+        if not isinstance(words, str) or not words.isprintable():
+            raise UsageError(f"goal merged: --words is one printable line of 1 to {goallog.CHAT_WORDS_MAX} characters")
+        clean = _scrub_words(words)  # G-0489: before any write, so a key typed in the words never reaches the logbook
+        scrubbed = clean != words
+        words = clean
+        if not goallog.chat_words(words):
+            raise UsageError(f"goal merged: --words is one printable line of 1 to {goallog.CHAT_WORDS_MAX} characters")
     if commit is not None and not _SHA.fullmatch(commit):
         raise UsageError("goal merged: --commit is 40 or 64 lower case hex characters")
     _owner(ctx, {"type": "panel_merged", "goal": goal, "task": task, "commit": commit} if commit is not None else None)
+    _claim_ok(ctx, by)
     _exists(ctx, goal)
     lock = _locked(ctx)
     try:
@@ -1315,6 +1345,8 @@ def _merged(ctx, goal, task, commit=None, by=None, words=None):
     finally:
         lock.__exit__(None, None, None)
     ctx.say(f"Goal {goal} task {task} is merged (declared, commit {sha[:12]}).")
+    if scrubbed:
+        ctx.say("The words held a key or a secret like word, so they were scrubbed before they were written.")
     if cleaned == "kept":
         ctx.say("Its worktree was kept (it is not clean, or git refused). Remove it with git worktree remove.")
     return OK

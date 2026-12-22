@@ -85,12 +85,32 @@ STORY_MAX_CHARS = 3000
 STORY_MAX_PARAGRAPHS = 8
 
 
+# G-0489 (guide G-0367 point 3): the comparison and metaphor markers a story may not use. The list is fixed; a word that only
+# contains one (likely, unlike) is not a marker, and a noun such as a slip is not checked.
+STORY_MARKERS = ("like a", "like an", "as if", "think of", "imagine", "is a bit like", "just as", "similar to a", "compared to",
+                 "in the same way as", "a kind of")
+_STORY_MARKER_RX = re.compile(r"(?i)(?<![A-Za-z0-9])(" + "|".join(r"\s+".join(map(re.escape, m.split())) for m in STORY_MARKERS)
+                              + r")(?![A-Za-z0-9])")
+
+
+def story_marker(text) -> str | None:
+    """The first comparison marker of STORY_MARKERS in a story (lower case, one space between words), or None. Pure."""
+    m = _STORY_MARKER_RX.search(text) if isinstance(text, str) else None
+    return " ".join(m.group(1).lower().split()) if m else None
+
+
+def story_problem(text) -> str | None:
+    """One plain sentence naming the refused marker word, or None when the story has no comparison. Pure."""
+    word = story_marker(text)
+    return None if word is None else f'The builder\'s story was not used: it uses a comparison ("{word}"). A story uses plain words only.'
+
+
 def story_of(text) -> list | None:
     """The builder's own story as lines of a pull request body, or None when it is not usable. The text is a helper's:
     each paragraph is put on one line, a pipe, a backquote, an angle bracket and an at sign are taken out (no table, no
     code, no tag, nobody is notified), a heading mark at the start is dropped (a heading would end the story section),
-    and an em dash becomes a comma. Too short (under STORY_MIN_WORDS words) or too long is not usable. Pure."""
-    if not isinstance(text, str) or len(text) > STORY_MAX_CHARS:
+    and an em dash becomes a comma. Too short (under STORY_MIN_WORDS words), too long, or with a comparison marker (`story_marker`) is not usable. Pure."""
+    if not isinstance(text, str) or len(text) > STORY_MAX_CHARS or story_marker(text) is not None:
         return None
     paragraphs = []
     for block in re.split(r"\n\s*\n", text.strip()):
@@ -242,6 +262,7 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
     spent, budget = int(t.get("spent_uu") or 0), p.get("budget_uu")
     title = _clean(f"{goal} {task}: {sentence}", 120)
     told = story_of(story)
+    refused_story = story_problem(story) if told is None else None  # G-0489: a comparison is refused like a short story
     say = anyproject.say  # say(project, text): another project's name takes the place of umwayi-os
     fixed = [
         say(project, f"umwayi-os built this change itself, as task {task} of goal {goal}. The goal was planned by the guide {guide} and approved "
@@ -258,7 +279,7 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
         "What the owner checks by hand: the diff, the checks below, and whether the change is what the goal asked for.",
     ]
     if told is None:
-        story = fixed
+        story = [*fixed, "", refused_story] if refused_story else fixed
     else:
         story = [f"Told by the builder {builder}, an AI helper, about its own change:", "", *told, "",
                  f"How it was made: task {task} of goal {goal}, planned by the guide {guide}. The tester {tester}, which did not "
