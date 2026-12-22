@@ -758,6 +758,8 @@ def keep_vote(file, number: int, head: str, seed: str, roles: panel.Roles, first
         return False
     row = {"pr": number, "head": head, "seed": seed, "round": round_n, "builder": roles.builder, "day": today or _today(),
            "judges": list(roles.judges), "same_helper": bool(roles.same_helper), "votes": panel.votes_of(roles, first, second)}
+    if roles.reserve:
+        row["reserve"] = roles.reserve
     silent = [agent for agent, v in zip(roles.judges, (first, second)) if not isinstance(v, panel.Verdict)]
     if silent:
         row["silent"] = silent  # Q-0479: the record says which judge was silent
@@ -811,13 +813,18 @@ def kept_vote(file, number: int, head, builder: str, names, root=None, draw=None
         seed, votes = r.get("seed"), r.get("votes")
         if not isinstance(seed, str) or r.get("round") not in (1, 2) or not isinstance(votes, list) or len(votes) != 2:
             return None
-        try:
-            roles = (draw or judges_for)(builder, names, seed, f"pr {number}", root=root)
-        except (panel.PanelError, ValueError):
+        # G-0437: a draw now moves the rotation record and the vote counter, so drawing again cannot give the kept
+        # judges back. The row is read as it stands and checked against the panel of today instead.
+        judges, reserve = r.get("judges"), r.get("reserve")
+        if not (isinstance(judges, list) and len(judges) == 2 and all(isinstance(j, str) for j in judges)):
             return None
-        if list(roles.judges) != r.get("judges") or roles.builder != r.get("builder") \
-                or [v.get("agent") if isinstance(v, dict) else None for v in votes] != list(roles.judges):
+        if judges[0] == judges[1] or builder in judges or r.get("builder") != builder \
+                or not all(j in list(names) for j in judges) or any(j in writers_of(root, names) for j in judges):
             return None
+        if [v.get("agent") if isinstance(v, dict) else None for v in votes] != judges:
+            return None
+        roles = panel.Roles(builder, tuple(judges), bool(r.get("same_helper")),
+                            reserve if isinstance(reserve, str) and reserve in list(names) and reserve != builder else None)
         return roles, _kept_verdict(votes[0]), _kept_verdict(votes[1]), r["round"], seed
     return None
 
