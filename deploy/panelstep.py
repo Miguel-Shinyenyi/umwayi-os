@@ -762,8 +762,11 @@ def _builder_words(root, name, approved):
         mine = agents.find(agents.load(Path(root)), name)
     except UmwayiError:
         return None
+    if mine.platform == "muse" and getattr(mine, "writes", False) is not True:
+        return None  # G-0487: started read only, a Muse agent builds nothing
     if mine.platform in gl.OWN_MODEL:
         return (None, None)
+    own = (mine.model, mine.effort) if mine.model and mine.effort else None  # G-0487: the agent's own words are always allowed
     same_helper = None
     for goal, g in reversed(approved):
         if "_template_words" in g:  # G-0422: the approval template of this root (the goal itself is on the other machine)
@@ -777,13 +780,19 @@ def _builder_words(root, name, approved):
         if None in words:
             continue
         if g["builder"] == name:
-            return words
+            return _fit(words, own, mine.model)
         try:
             if same_helper is None and agents.find(agents.load(Path(root)), g["builder"]).platform == mine.platform:
                 same_helper = words
         except UmwayiError:
             continue
-    return same_helper
+    return _fit(same_helper, own, mine.model) if same_helper is not None else own
+
+
+def _fit(words, own, model):
+    """G-0487: the last approved goal's model and effort stay only when this agent allows them: an agent that names its own
+    model takes that model (and its effort) in place of one copied from a goal made for another builder."""
+    return own if own is not None and model and words[0] != model else words
 
 
 def _tester_words(root, name, approved):
@@ -795,6 +804,8 @@ def _tester_words(root, name, approved):
         mine = agents.find(agents.load(Path(root)), name)
     except UmwayiError:
         return None
+    if mine.platform == "muse" and getattr(mine, "writes", False) is not True:
+        return None  # G-0487: started read only, a Muse agent runs no test: never asked, so no refusal line is logged for it
     if mine.platform in gl.OWN_MODEL:
         return ("", "")
     same_helper = None
@@ -868,13 +879,15 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
             tries = [(g["builder"], g["_template_words"] if template is not None
                       else (tasks[0]["packet"].get("model") or None, tasks[0]["packet"].get("effort") or None))]
         last = (g["tester"], (g.get("tester_model") or "", g.get("tester_effort") or ""))
+        if _tester_words(root, last[0], approved) is None:
+            last = (None, ("", ""))  # G-0487: the last tester cannot test (a read only Muse agent): it is no fall back
         for builder, (builder_model, builder_effort) in tries:
             turn = [(t, _tester_words(root, t, approved)) for t in roleseats.lru(root, "tester", next_builders(testers, last_roles["tester"], (builder, mine.get("guide"))), helper_of)]
             turn = [(t, w) for t, w in turn if w is not None]
             t_order, tester_repeat = rolerotation.order([t for t, _w in turn], held.get("tester"), helper_of)  # G-0439: the repeat line only when no other candidate was left
             turn = [next(t for t in turn if t[0] == n) for n in t_order][:1]  # the next tester not of the last holder's helper, then the last one as the fall back
             why = ""
-            for tester, (tester_model, tester_effort) in turn + ([last] if last[0] != builder and last not in turn else []):
+            for tester, (tester_model, tester_effort) in turn + ([last] if last[0] is not None and last[0] != builder and last not in turn else []):
                 quiet = bool(builders) or bool(testers)
                 said = []  # Q-0324: what `goal approve` printed for this pair, kept so that a refusal can be named
                 # The owner, 2026-12-13: the helpers take turns for each task too, so one helper does not build every

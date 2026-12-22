@@ -620,10 +620,13 @@ def _opencode_words(agent, model, effort, who):
         return MUSE_MODEL, ""
     if effort:
         raise Refused(f"The {who} runs on OpenCode, which takes no effort from umwayi. Nothing changed.")
-    if model and model != agent.model:
-        raise Refused(f"The {who} runs the model of agents.yaml ({agent.model}); --model must be that model or left out. "
+    # G-0487: a route CLI with no `model:` in agents.yaml runs on its own default model; the packet still needs a model word, so it
+    # records `default` (2026-12-22 run: u-copilot-build was refused for "the model, the effort or a budget" for this reason alone).
+    own = agent.model or (agents.ROUTE_DEFAULT_MODEL if agent.platform in routeplatform.BUILT + routeplatform.TRIAL else None)
+    if model and model != own:
+        raise Refused(f"The {who} runs the model of agents.yaml ({own}); --model must be that model or left out. "
                       "Nothing changed.")
-    return agent.model, ""
+    return own, ""
 
 
 def _model_ok(platform, model, effort, who):

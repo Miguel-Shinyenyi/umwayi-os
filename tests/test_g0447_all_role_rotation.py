@@ -10,6 +10,7 @@ from unittest import mock
 from umwayi import clienable, needsyou, rolerotation, roleseats
 
 READERS = ("claude-code", "muse", "opencode", "copilot", "codex", "droid", "vibe", "cursor", "grok")  # nine helpers that start as readers
+TESTERS = tuple(h for h in READERS if h != "muse")  # G-0487: a read only Muse agent runs no test
 WRITERS = ("claude-code", "muse", "opencode", "copilot", "codex", "droid", "vibe", "cursor", "grok", "hermes")  # hermes builds only
 
 
@@ -57,7 +58,7 @@ class PoolTests(Planted):
         self.assertEqual({self.plat[n] for n in roleseats.eligible(self.root, "builder")}, set(WRITERS))
         for kind in ("tester", "guide"):
             helpers = {self.plat[n] for n in roleseats.eligible(self.root, kind)}
-            self.assertEqual(helpers, set(READERS))
+            self.assertEqual(helpers, set(TESTERS if kind == "tester" else READERS))
             self.assertNotIn("hermes", helpers, "hermes has no read only word, so it builds only")
         self.assertTrue(all(n.startswith("w-") for n in roleseats.eligible(self.root, "builder") if "muse" in n or "cursor" in n))
         self.assertFalse(any(n == "w-muse" for n in roleseats.eligible(self.root, "tester")), "a Muse agent that writes is no reader")
@@ -65,7 +66,7 @@ class PoolTests(Planted):
     def test_the_owners_list_keeps_its_order_and_the_rest_follow(self):
         got = roleseats.pool(self.root, "tester", ["r-codex", "r-claude-code"])
         self.assertEqual(got[:2], ("r-codex", "r-claude-code"))
-        self.assertEqual({self.plat[n] for n in got}, set(READERS))
+        self.assertEqual({self.plat[n] for n in got}, set(TESTERS))
         self.assertEqual(roleseats.pool(self.root, "tester", []), (), "no list: the project has not opted in")
 
     def test_a_list_of_one_name_and_a_run_without_the_word_keep_the_owners_list(self):
@@ -80,7 +81,7 @@ class PoolTests(Planted):
 
 class RotationTests(Planted):
     def test_every_eligible_helper_is_seated_in_each_kind_before_any_repeats(self):
-        for kind, helpers in (("builder", WRITERS), ("tester", READERS), ("guide", READERS)):
+        for kind, helpers in (("builder", WRITERS), ("tester", TESTERS), ("guide", READERS)):
             seen = [self.plat[self.draw(kind, LISTED[kind])] for _ in range(len(helpers))]
             self.assertEqual(sorted(seen), sorted(helpers), kind)
             nxt = self.plat[self.draw(kind, LISTED[kind])]
@@ -102,7 +103,7 @@ class RotationTests(Planted):
         self.assertNotIn("r-cursor", roleseats.pool(self.root, "tester", ["r-cursor", "r-codex"]))
         self.assertNotIn("w-grok", roleseats.eligible(self.root, "builder"))
         seen = {self.plat[self.draw("tester", ["r-codex", "r-claude-code"])] for _ in range(8)}
-        self.assertEqual(seen, set(READERS) - {"cursor"})
+        self.assertEqual(seen, set(TESTERS) - {"cursor"})
         self.assertEqual(judgelimit.out_today(self.root), {"r-cursor", "w-grok"})
 
     def test_the_next_builder_after_a_failure_is_the_one_used_longest_ago(self):

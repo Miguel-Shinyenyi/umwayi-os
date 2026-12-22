@@ -136,6 +136,12 @@ class RoleCandidateTests(unittest.TestCase):
         self.assertTrue(all(counts[r] >= 3 for r in counts), counts)
         self.assertEqual(rolerotation.thin_roles(counts), [])
 
+    def test_a_read_only_muse_agent_counts_for_judge_and_guide_only(self):
+        """G-0487: started read only, a Muse agent runs no test."""
+        from types import SimpleNamespace as N
+        self.assertEqual(rolerotation._can(N(platform="muse", writes=False)), ("judge", "guide"))
+        self.assertEqual(rolerotation._can(N(platform="muse", writes=True)), ("builder",))
+
     def test_the_line_has_the_fixed_words(self):
         counts = rolerotation.role_candidates(self.load())
         self.assertEqual(rolerotation.candidates_line(counts),

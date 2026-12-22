@@ -136,7 +136,7 @@ def _can(agent) -> tuple:
     """The roles one agent can hold, read from its platform and its `writes` word (the real agents file has a reader and a writing agent
     for most helpers). A route CLI holds the roles of its table row (`reviewer` counts as `judge`; Hermes and Amp are builder only); a
     route agent that writes is a builder, one that does not holds the reader roles. A Muse agent that writes only builds; one that does
-    not is read only. Claude Code, Kiro and OpenCode agents hold every role."""
+    not is read only and judges or guides (it cannot test). Claude Code, Kiro and OpenCode agents hold every role."""
     from umwayi import routetable
     platform, writes = getattr(agent, "platform", None), getattr(agent, "writes", False) is True
     route = routetable.ROUTES.get(platform)
@@ -146,7 +146,7 @@ def _can(agent) -> tuple:
             return roles
         return ("builder",) if writes else tuple(r for r in roles if r != "builder")
     if platform == "muse":
-        return ("builder",) if writes else ("judge", "tester", "guide")
+        return ("builder",) if writes else ("judge", "guide")  # G-0487: started read only, a Muse agent runs no test
     return CANDIDATE_ROLES
 
 
