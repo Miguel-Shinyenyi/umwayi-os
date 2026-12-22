@@ -48,6 +48,18 @@ def ask_timeout(now=None) -> int:
         return JUDGE_TIMEOUT_S
     left = DEADLINE - (time.monotonic() if now is None else now)
     return int(max(MIN_ASK_S, min(JUDGE_TIMEOUT_S, left)))
+
+
+def slice_over(now=None) -> bool:
+    """G-0481: True when the slice's own deadline has passed (a judge ask that starts now would get only the MIN_ASK_S floor)."""
+    return DEADLINE is not None and (time.monotonic() if now is None else now) >= DEADLINE
+
+
+def cut_by_slice() -> bool:
+    """G-0481: True when `ask_timeout()` is now shorter than a full judge turn, because the slice deadline caps it."""
+    return DEADLINE is not None and ask_timeout() < JUDGE_TIMEOUT_S
+
+
 MAX_DIFF_CHARS = 60_000  # a larger change is not judged from a cut text: it goes to the owner as `too_large`
 OPEN_GOALS_MAX = 10  # Q-0511: at most this many open goals are listed for a judge
 OPEN_GOAL_FILES_MAX = 10  # Q-0511: at most this many task files are listed per open goal
@@ -323,6 +335,9 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
     unless the run carries a user's text: then nothing starts and one fixed line says so (G-0316 point 3).
     `user_text` marks a run whose prompt carries a user's text: no free route may then be seated. It defaults to True."""
     helper, seat = agent, None
+    if not user_text and slice_over():  # G-0481: past the slice deadline no judge ask starts (it would get the 20 s floor and time out)
+        _note("slice_over", klass="slice_over")
+        return ""
     try:
         from deploy import seatwire  # lazy: the seat wire imports this module
         picked = seatwire.pick(root, agent, user_text)
@@ -344,11 +359,12 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
     if vote:  # G-0446: the primer turn (same session, reply thrown away) or the shape lines in front; never fails the vote
         def turn(text):  # G-0472: the primer turn is timed apart, so the log can say where the seconds went
             t0 = time.monotonic()
+            cut = cut_by_slice()
             try:
                 primer["p"] = _proc(root, helper, text)
                 return primer["p"].returncode
             except subprocess.TimeoutExpired:  # G-0481: a primer that timed out: the ask is not sent (the same slow call times out again)
-                primer["timeout"] = True
+                primer["timeout"], primer["cut"] = True, cut
                 raise
             finally:
                 primer["s"] = time.monotonic() - t0
@@ -366,16 +382,25 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
             return klass0
         prompt = judgeprime.before_vote(root, agent, helper, prompt, turn, JUDGE_RESUME_PLATFORMS, ended=ended)
     began = time.monotonic()
+    if primer.get("timeout") and primer.get("cut"):  # G-0481: the slice deadline cut the primer: not a timeout of the judge
+        _note("slice_over", klass="slice_over", split={"primer": primer["s"], "run": 0.0})
+        return ""
     if primer.get("timeout"):  # G-0481: one deadline per call, no retry of the same size (gRPC deadlines): no ask after a primer timeout
         _note("no_finish", klass="timeout", split={"primer": primer["s"], "run": 0.0})
         raise subprocess.TimeoutExpired(judge_argv(root, helper), primer["s"])
     if isinstance(prompt, judgeprime.Out):  # G-0476: the primer run itself stands for the ask: no second process, no second wait
         p, began = primer["p"], time.monotonic()
     else:
+        cut = cut_by_slice()
         try:
             p = _proc(root, helper, prompt)
         except (OSError, subprocess.SubprocessError) as exc:
-            timed = isinstance(exc, subprocess.TimeoutExpired)  # G-0481: a timeout is its own class, with where the seconds went
+            timed = isinstance(exc, subprocess.TimeoutExpired)
+            if timed and cut:  # G-0481: the slice deadline cut the ask short: `slice_over`, no timeout of the judge, nothing counts
+                _note("slice_over", klass="slice_over", split={"run": time.monotonic() - began, **({"primer": primer["s"]} if "s" in primer else {})})
+                if seat is not None:
+                    seatwire.finish(root, seat, -1, "", user_text=user_text)
+                return ""  # G-0481: a timeout is its own class, with where the seconds went
             _note("no_finish", klass="timeout" if timed else None,
                   split=({"run": time.monotonic() - began, **({"primer": primer["s"]} if "s" in primer else {})} if timed else None))
             if seat is not None:

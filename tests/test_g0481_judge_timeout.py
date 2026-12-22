@@ -2,6 +2,7 @@
 import subprocess
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 from deploy import judgelog, judgeprime, judgeslice, shadow
@@ -83,6 +84,66 @@ class TimeoutTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 1, "the primer timed out: the ask of the same size is not sent")
         self.assertIn("timed out after 20.0 s (primer 20.0 s, ask 0.0 s)", "\n".join(self.out))
         self.assertTrue(resume)
+
+
+class SliceTests(TimeoutTests):
+    """G-0481: the slice deadline is not a timeout of the judge."""
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(shadow, "DEADLINE", None)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_after_the_deadline_no_process_starts_and_the_judge_is_not_marked(self):
+        shadow.DEADLINE = self.clock.t - 1  # the deadline has passed
+        judgeslice.begin(self.root, "s1")
+        for _ in range(3):
+            self.log().run(self.root, "u-opencode", PROMPT, user_text=False)
+        self.assertEqual(self.calls, [], "zero processes start")
+        self.assertEqual(judgeslice.out_slice(self.root), set())
+        self.assertNotIn("timed out", "\n".join(self.out))
+        self.assertIn("slice time is used up", "\n".join(self.out))
+
+    def test_an_ask_cut_by_the_deadline_is_slice_over_and_does_not_count(self):
+        shadow.DEADLINE = self.clock.t + 5  # 5 s left: the ask is capped to the 20 s floor, shorter than a full turn
+        judgeslice.begin(self.root, "s1")
+        for _ in range(2):
+            self.log().run(self.root, "u-opencode", PROMPT, user_text=False)
+            shadow.DEADLINE = self.clock.t + 5
+        self.assertEqual(judgeslice.out_slice(self.root), set())
+        self.assertNotIn("timed out", "\n".join(self.out))
+
+    def test_a_timeout_with_the_full_time_still_counts(self):
+        shadow.DEADLINE = self.clock.t + 10_000  # plenty left: the ask had its full allowed time
+        judgeslice.begin(self.root, "s1")
+        for _ in range(2):
+            self.log().run(self.root, "u-opencode", PROMPT, user_text=False)
+        self.assertIn("u-opencode", judgeslice.out_slice(self.root))
+        self.assertIn("its run timed out", "\n".join(self.out))
+
+    def test_a_revote_checks_the_time_before_each_round(self):
+        from deploy import panelstep
+        rounds, left = [], [True, False]
+        roles = SimpleNamespace(judges=("a", "b"))
+        new = SimpleNamespace(judges=("a", "c"))
+        def ask(r):
+            rounds.append(r)
+            return panel.Verdict("accept", ("ok",), "x"), None, 2
+        with mock.patch.object(shadow, "_reseated", side_effect=[new, SimpleNamespace(judges=("a", "d"))]):
+            with self.assertRaises(panelstep.Waits):
+                panelstep._revote(self.root, "x", [], roles, panel.Verdict("accept", ("ok",), "x"), None, 1, "plan", self.out.append, ask,
+                                  more=2, time_ok=lambda: left.pop(0))
+        self.assertEqual(len(rounds), 1, "round one ran, round two did not start")
+        self.assertIn("Panel: vote of the plan waits for the next slice (the slice time is used up)", self.out)
+
+    def test_a_revote_with_no_time_asks_nobody(self):
+        from deploy import panelstep
+        roles = SimpleNamespace(judges=("a", "b"))
+        with mock.patch.object(shadow, "_reseated", return_value=SimpleNamespace(judges=("a", "c"))):
+            with self.assertRaises(panelstep.Waits):
+                panelstep._revote(self.root, "x", [], roles, panel.Verdict("accept", ("ok",), "x"), None, 1, "plan", self.out.append,
+                                  lambda r: self.fail("asked"), time_ok=lambda: False)
 
 
 if __name__ == "__main__":

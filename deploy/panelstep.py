@@ -955,7 +955,14 @@ def _revote_line(root, old, seat, what) -> str:
     return REVOTE_LINE.format(silent=old, seat=seat, what=what)
 
 
-def _revote(root, builder, names, roles, first, second, round_n, what, out, ask, more=0):
+LINE_WAITS = "Panel: vote of the %s waits for the next slice (the slice time is used up)"  # G-0481
+
+
+class Waits(Exception):
+    """G-0481: the slice time ran out before a revote round; the vote is kept for the next slice (nothing is counted or decided)."""
+
+
+def _revote(root, builder, names, roles, first, second, round_n, what, out, ask, more=0, time_ok=None):
     """Q-1131 (owner, 2026-12-21: the panel takes a revote when a judge is silent or hits a usage limit). One revote at most:
     each silent judge is seated out for the next member of the panel list of another platform (`shadow.reseat_next`,
     only from `shadow.JUDGE_RESUME_PLATFORMS`), and `ask(new roles)` asks both judges of the new roles again (the judge that
@@ -973,6 +980,9 @@ def _revote(root, builder, names, roles, first, second, round_n, what, out, ask,
     if not moved:
         out(REVOTE_NONE)
         return roles, first, second, round_n
+    if time_ok is not None and not time_ok():  # G-0481: checked before EACH round, not once
+        out(LINE_WAITS % what)
+        raise Waits()
     for old, seat in moved:
         out(_revote_line(root, old, seat, what))
     first, second, round_n = ask(new)
@@ -987,6 +997,9 @@ def _revote(root, builder, names, roles, first, second, round_n, what, out, ask,
         moved = [(old, seat) for old, seat in zip(new.judges, nxt.judges) if old != seat]
         if not moved:
             break
+        if time_ok is not None and not time_ok():  # G-0481
+            out(LINE_WAITS % what)
+            raise Waits()
         for old, seat in moved:
             out(_revote_line(root, old, seat, what))
         new = nxt
@@ -1021,8 +1034,11 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
         out((needsyou.LINE_SPLIT_PLAN % (goal, word, n, needsyou.MAX_RECHECKS)) if task is None
             else (needsyou.LINE_SPLIT_ANSWER % (goal, task, word, n, needsyou.MAX_RECHECKS)))
         first, second, round_n = ask(roles)
-        roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, kind, out, ask,
-                                                more=needsyou.MAX_RESEATS)
+        try:
+            roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, kind, out, ask,
+                                                    more=needsyou.MAX_RESEATS, time_ok=recheck_ok)
+        except Waits:  # G-0481
+            return roles, first, second, round_n, DEFERRED
         what = panel.decide_plan(first, second, round_n)
     return roles, first, second, round_n, what
 
@@ -1124,8 +1140,11 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
                           "the files a task lists cannot hold the change it names, and name that file in your "
                           "line.", r, run, data=data, changed=planned, planned=[], out=out)
     first, second, round_n = ask(roles)
-    roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "plan", out, ask,
-                                            more=needsyou.MAX_RESEATS if auto and needsyou.enabled(environ) else 0)
+    try:
+        roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "plan", out, ask,
+                                                more=needsyou.MAX_RESEATS if auto and needsyou.enabled(environ) else 0, time_ok=recheck_ok)
+    except Waits:  # G-0481: the slice time ran out between rounds: no row, no word to the owner, the vote comes again
+        return DEFERRED
     what = panel.decide_plan(first, second, round_n)
     roles, first, second, round_n, what = _split_rechecks(root, goal, None, builder, names, roles, first, second, round_n, what,
                                                           out, ask, environ, auto, recheck_ok)  # G-0446
@@ -1378,7 +1397,10 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
                           "anything about rules, budgets, secrets, workflows or publishing outside the repo.",
                           r, run, data=data, changed=files, planned=[], out=out)
     first, second, round_n = ask(roles)
-    roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "answer", out, ask)
+    try:
+        roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "answer", out, ask, time_ok=recheck_ok)
+    except Waits:  # G-0481
+        return DEFERRED
     what = panel.decide_plan(first, second, round_n)
     roles, first, second, round_n, what = _split_rechecks(root, goal, task, builder, names, roles, first, second, round_n, what,
                                                           out, ask, environ, auto, recheck_ok)  # G-0446
@@ -1489,7 +1511,11 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                                   single=only)
             first, second, round_n = ask(roles)
             if not only:
-                roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "queue", out, ask)
+                try:
+                    roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "queue", out, ask,
+                                                            time_ok=hard_ok if timed else None)
+                except Waits:  # G-0481: the slice time ran out between rounds: this row and the rest wait for the next slice
+                    break
             said = queuedecide.meaning(first, second) or "split"  # G-0463: the vote is in the logbook, naming the two judges, before any answer
             if not shadow.log_vote(root, f"queue decision {row.id}", roles, first, second, round_n, said, when):
                 out(queuedecide.LINE_OWNER % (row.id, "the vote could not be written to the logbook"))

@@ -22,6 +22,7 @@ from deploy import judgelimit, judgeprime, judgeslice, shadow
 from umwayi import failurectx, limitwindows, panel, verdictwhy
 
 LINE_UNCLEAR = "gave no verdict line, counted as reject (unclear)"
+LINE_SLICE_OVER = "Panel judge %s: no ask was run, the slice time is used up (this is not a timeout of the judge)."  # G-0481
 LINE_REFUSED = "Panel judge %s: its run was refused by agent run (%s)."  # G-0472: a fixed word of `verdictwhy.REFUSAL_WORDS`, never the sentence
 
 
@@ -264,6 +265,12 @@ class JudgeLog:
                 self.bad[agent] = True  # G-0472: `agent run` itself refused the run, and the same ask is refused again: the first one ends the judge for the slice
                 self.hard.add(agent)
                 self.out(LINE_REFUSED % (agent, note["words"]))
+            if why == "slice_over":  # G-0481: no ask started, or the slice deadline cut it: not a failure of the judge, it does not count
+                self.bad.pop(agent, None)
+                self.unavailable.add(agent)
+                self._again = None
+                self.out(LINE_SLICE_OVER % agent)
+                return
             if klass in UNAVAILABLE or fault == "TimeoutExpired" or why in ("seat_fault", "not_seated", "no_finish") \
                     or (limit and not fault):  # limit words and no verdict at all: a limit (G-0442), out for this vote
                 if limit and klass in (None, "other") and why == "ran" and isinstance(code, int) and code != 0:
