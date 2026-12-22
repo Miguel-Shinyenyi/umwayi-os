@@ -1794,8 +1794,10 @@ def _guide_turn(ctx, g, environ=None) -> tuple:
             last, last_words = sg["guide"], (sg.get("guide_model") or "", sg.get("guide_effort") or "")
         start = (names.index(last) + 1) % len(names) if last in names else 0
         held = rolerotation.last_helpers(ctx.root).get("guide")  # G-0439: the guide is drawn through the role record; no record, the old turn
+        # a helper skip only when a guide of another helper is left; with all guides of one helper the old turn by agent stays
+        skip = held is not None and any(getattr(listed.get(n), "platform", None) not in (None, held) for n in names)
         for name in names[start:] + names[:start]:
-            if held is not None and getattr(listed.get(name), "platform", None) == held:
+            if skip and getattr(listed.get(name), "platform", None) == held:
                 continue  # the helper that held the guide seat last time sits out, unless no other candidate is left (the end below)
             if name == last:
                 return (last,) + last_words

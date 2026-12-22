@@ -489,6 +489,19 @@ def _run_tool(argv, worktree, environ):
     return _finish_tool(proc)[0]
 
 
+_TOOL_OUT = [b""]  # G-0441: the end of the last tool's output (stdout then stderr), for the private why log only
+TOOL_OUT_KEPT = 4096
+
+
+def last_tool_output() -> bytes:
+    """The last bytes the last finished tool wrote. Read by `goalpush` to keep 12 scrubbed lines in the owner's why file."""
+    return _TOOL_OUT[0]
+
+
+def clear_tool_output() -> None:
+    _TOOL_OUT[0] = b""
+
+
 def _finish_tool(proc):
     """(exit code or None, error output) of a started tool, within MERGE_TIMEOUT_S and the repair time limit."""
     end = time.monotonic() + MERGE_TIMEOUT_S
@@ -499,6 +512,7 @@ def _finish_tool(proc):
         step = left if limit is None else min(left, 0.2)  # under a limit, look at it again often
         try:
             _out, err = proc.communicate(timeout=max(step, 0.0))
+            _TOOL_OUT[0] = ((_out or b"") + (err or b""))[-TOOL_OUT_KEPT:] if isinstance(_out or b"", bytes) else b""
             return proc.returncode, err or b""
         except subprocess.TimeoutExpired:
             if step < left:

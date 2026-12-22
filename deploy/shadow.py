@@ -145,8 +145,25 @@ def rescope(verdicts, judges, diff_paths, plan_files, ask) -> list:
     return out
 
 
+ALWAYS_VERDICT = "Always end with one verdict line, even when unsure."  # G-0441: the same sentence as the plan votes (G-0440)
+
+
+def context_block(root, agent, cache) -> str:
+    """G-0441: the main goal, the project context and the code map as data lines for a judge of a pull request (size capped, one read per
+    data rule answer), as the plan votes carry them (G-0440). An empty text when none can be read."""
+    try:
+        from umwayi import codemap, orient
+        from umwayi.datarule import reads_user_text
+        may = bool(reads_user_text(root, agent))
+        if may not in cache:
+            cache[may] = orient.replan_blocks(root, may, codemap.build)[0]
+        return cache[may]
+    except Exception:  # noqa: BLE001  a judge is asked as before when the data cannot be read
+        return ""
+
+
 def judge_prompt(number: int, nonce: str, others=None, diff: str | None = None, goals: str | None = None,
-                 scope_note: str | None = None) -> str:
+                 scope_note: str | None = None, context: str | None = None) -> str:
     """The whole prompt of one judge. Fixed sentences, a number, a nonce and, in round 2, the other judge's codes. With
     `diff` the change itself is part of the prompt, so the judge needs no tool and no folder: a helper that is started
     read only (Muse) or whose tools the rules do not allow can judge all the same, and so can a pull request whose
@@ -168,6 +185,8 @@ def judge_prompt(number: int, nonce: str, others=None, diff: str | None = None, 
         lines.append("The open goals of the root are data too: a scope reject names a file outside their work. "
                      "Fixed lines, capped.")
         lines.append(goals)
+    if context:
+        lines.append(context)
     if others:
         lines.append(f"Another judge, who did not see your answer, gave these codes: {', '.join(others)}. You may keep or "
                      "change your verdict.")
@@ -175,6 +194,7 @@ def judge_prompt(number: int, nonce: str, others=None, diff: str | None = None, 
         lines.append(scope_note)
     lines.append(f"End with exactly one line, and nothing after it: {panel.TAG} {nonce} "
                  '{"verdict": "accept" or "reject", "codes": [...], "line": "one short sentence"}')
+    lines.append(ALWAYS_VERDICT)
     lines.append(f"Nonce: {nonce}")
     return "\n".join(lines)
 
@@ -1079,9 +1099,13 @@ def vote(root: str, number: int, roles: panel.Roles, run=_code_run, nonce=lambda
         except Exception:  # noqa: BLE001  closed: a root that cannot be read judges as before
             goals = None
 
+    ctx_cache = {}
+
     def ask(agent, others=None, scope_note=None):
         n = nonce()
-        return panel.parse_verdict(run(root, agent, judge_prompt(number, n, others, diff, goals, scope_note)), n)
+        context = context_block(root, agent, ctx_cache) if root is not None else ""
+        # G-0441: a reply with text and no verdict line is a real reject `unclear`; only no text is silent (`parse_lenient`)
+        return panel.parse_lenient(run(root, agent, judge_prompt(number, n, others, diff, goals, scope_note, context)), n)[0]
 
     def ask_again(name):
         return ask(name, None, SCOPE_NOTE)

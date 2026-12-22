@@ -403,6 +403,38 @@ def warm_class(code, lines, route=None) -> tuple:
     return ("exit_code" if isinstance(code, int) and not isinstance(code, bool) and code != 0 else "other"), limit
 
 
+WARM_PRIVATE = ".umwayi/warmup-why.log"
+WARM_PRIVATE_LINES = 3
+WARM_PRIVATE_MAX = 32 * 1024
+
+
+def keep_warm_why(root, name, code, lines, seconds, route=None, now=None) -> bool:
+    """G-0441 (Q-1198): after a warm up that did not end with exit 0, the class words and the last WARM_PRIVATE_LINES lines of the helper's
+    output go into a private file (0600, scrubbed, each line cut), never into the public log. The next run then names the reason.
+    True when written. A cause is never guessed here: the lines are the helper's own, kept as data."""
+    try:
+        from umwayi import sessionfacts
+        cls, limit = warm_class(code, lines, route)
+        home = os.path.expanduser("~")
+        tail = [ln.strip() for ln in (str(x) for x in (lines or ())) if ln.strip()][-WARM_PRIVATE_LINES:]
+        day = time.strftime("%Y-%m-%d", time.gmtime(time.time() if now is None else now))
+        head = "%s warm up of %s: class %s, exit %s, %.1f s, limit words %s" % (
+            day, name, cls, code if isinstance(code, int) and not isinstance(code, bool) else "none", seconds, limit)
+        body = [head] + ["  helper line, data: " + sessionfacts._scrub(ln, home, os.environ.get("USER", ""))[:200] for ln in tail]
+        path = Path(root) / WARM_PRIVATE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = ("\n".join(body) + "\n").encode("utf-8", "replace")
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        try:
+            if os.fstat(fd).st_size + len(data) > WARM_PRIVATE_MAX:
+                return False
+            return os.write(fd, data) == len(data)
+        finally:
+            os.close(fd)
+    except Exception:  # noqa: BLE001  a record about a failure never causes one
+        return False
+
+
 def warm_failed_line(name, code, lines, seconds, route=None) -> str:
     cls, limit = warm_class(code, lines, route)
     shown = code if isinstance(code, int) and not isinstance(code, bool) else "none"
@@ -498,6 +530,7 @@ def _one(root, helper, run, go, out, build_map, environ, now):
             failurectx.note(root, "warmup", agent=name, cls="exit_code" if isinstance(_code, int) else "never_ran",
                             code=_code if isinstance(_code, int) else None)  # G-0400 (Q-1154): the facts, never the text
             out(warm_failed_line(name, getattr(result, "code", None), getattr(result, "lines", None), took, route))  # G-0399: why, in fixed words
+            keep_warm_why(root, name, getattr(result, "code", None), getattr(result, "lines", None), took, route)  # G-0441: the private file only
             return "failed"
         out("orient %s: ok, %d bytes sent%s" % (name, size, " (refresh)" if refresh else ""))
         return "ran"

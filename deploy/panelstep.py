@@ -40,7 +40,7 @@ import time
 from pathlib import Path
 
 from deploy import notify, review, shadow
-from umwayi import failurectx, kill, logbook, needsyou, panel, rolerotation, rules
+from umwayi import failurectx, kill, logbook, needsyou, panel, queuedecide, rolerotation, rules
 from umwayi.errors import UmwayiError
 
 VETO_FILE = "STOP-MERGE"
@@ -1209,15 +1209,39 @@ def _needs_you_step(root, goal: str, task: str, reason, builders, environ, plain
     cause. Fixed words and names only; a switch word 0 or anything unreadable gives (None, None)."""
     if not needsyou.enabled(environ):
         return None, None
-    if reason == panel.PLAIN_REASON and not plain and not needsyou.done_before(root, goal, task, needsyou.LEFTOVER) \
+    if reason == panel.PLAIN_REASON and not plain and needsyou.recheck_left(root, goal, task, reason) \
             and needsyou.clean_leftover(root, goal, task):
         return needsyou.LEFTOVER, None
-    if reason == "fix_cap" and not needsyou.done_before(root, goal, task, needsyou.FIX_CAP) \
+    if reason == "fix_cap" and needsyou.recheck_left(root, goal, task, reason) \
             and needsyou.infra_failure(root, goal, task):
         name = needsyou.next_builder(root, goal, task, builders, environ)
         if name:
             return needsyou.FIX_CAP, name
     return None, None
+
+
+def _rechecks_used(root, goal: str, task: str, out) -> bool:
+    """G-0441: True (and one line said) when this task's reason is one the panel rechecks and it already used all of its
+    MAX_RECHECKS. Any other reason, or one with rechecks left, is False. The caller sends it to the owner with no vote."""
+    from umwayi import goalstate as gs
+    try:
+        reason = gs.read_task(Path(root), goal, task).get("reason")
+    except (UmwayiError, OSError, KeyError, AttributeError):
+        return False
+    if not needsyou.recheckable(reason) or needsyou.recheck_left(root, goal, task, reason):
+        return False
+    out(needsyou.LINE_RECHECKED % (goal, task, reason, needsyou.MAX_RECHECKS))
+    return True
+
+
+def _count_recheck(root, goal: str, task: str, reason, word: str, step, out) -> None:
+    """G-0441: after an automatic answer, count it and say which recheck it was. A reason that is not rechecked says nothing."""
+    if not needsyou.recheckable(reason):
+        return
+    n = needsyou.bump(root, goal, task, reason)
+    if n is not None:
+        action = {needsyou.LEFTOVER: needsyou.ACT_REMOVE}.get(step[0]) or ("builder %s, yes" % step[1] if step[0] else None)
+        out(needsyou.LINE_RECHECK % (n, needsyou.MAX_RECHECKS, goal, task, reason, action or ("answered " + word)))
 
 
 def _give_after(root, goal: str, task: str, word: str, out, give, step, when) -> bool:
@@ -1263,6 +1287,8 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     cause of the owner's list stay with the owner.
     Any other reason (another rule, a budget, a guard file, a config) always goes to the owner."""
     when = shadow.log_today(root, when)
+    if auto and needsyou.enabled(environ) and _rechecks_used(root, goal, task, out):  # G-0441: 5 rechecks went by, no more votes
+        return "owner"
     roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"answer {goal} {task}", root=root)
     if shadow.seats_line(roles):
         out(shadow.seats_line(roles))
@@ -1301,10 +1327,13 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
         tester_ok = reason == "unclear" and tester_all_passed(root, goal, task)
         step = _needs_you_step(root, goal, task, reason, builders, environ, plain)  # G-0437
         plain = plain or step[0] == needsyou.LEFTOVER
+        again = needsyou.enabled(environ) and needsyou.recheckable(reason) and needsyou.recheck_left(root, goal, task, reason)
+        earlier = 0 if again else earlier  # G-0441: up to 5 rechecks per task and reason, each one a fresh vote
         if (panel.may_answer(reason, blocked, earlier, plain, tester_ok, swap=step[0] == needsyou.FIX_CAP)
                 and panel.may_turn_on(rows, "answer", needed)[0]
                 and (not needsyou.enabled(environ) or _day_gate(root, environ, out))  # G-0439
                 and _give_after(root, goal, task, word, out, give, step, when)):
+            _count_recheck(root, goal, task, reason, word, step, out)
             out(f"Panel: both judges say {word} for goal {goal} task {task} ({reason}), and it is answered.")
             return "answered_" + word
         out(f"Panel: both judges say {word} for goal {goal} task {task}. It waits for the owner ({reason or 'unknown'}: not a "
@@ -1320,6 +1349,48 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     out(f"Panel: goal {goal} task {task} goes to the owner.")
     _tell(f"answer:{goal}:{task}", f"Panel: goal {goal} task {task} waits for your answer.", environ, post)
     return "owner"
+
+
+def _queue_allowed(root, when):
+    """The owner's Yes to the action `queue_answer` (the rule `umwayi queue answer` asks of a caller with no terminal), as a function of the row id."""
+    from umwayi import cli
+    return lambda row_id: cli._queue_answer_rule(Path(root), row_id, shadow.log_today(root, when))
+
+
+QUEUE_QUESTION = ("Accept means the recommendation is right and safe for this project, given the main goal, the context and the code map. "
+                  "Reject means it is not. If the row is about an old goal that is no longer open, reject and write the word stale in "
+                  "your one short sentence.")
+
+
+def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None, seed=None,
+                    auto=False, allowed=None, limit=queuedecide.MAX_ROWS_PER_TICK) -> list:
+    """G-0441 (owner, 2026-12-22): the judges vote on up to `limit` open decision rows of the queue, ALL of them. Each prompt holds the
+    row's words and recommendation, and the main goal, the project context and the code map as data (`_vote_text`); two judges, a silent
+    judge never counts (a reserve judge sits in), a reply with text and no verdict line is a reject `unclear`. With `auto` and the owner's
+    Yes to `queue_answer`, two matching verdicts answer the row (`queuedecide.settle`); both naming `stale` close it. A row of
+    `queuedecide.NEVER` gets the same loop but only a logged recommendation. A split or failed vote is one recheck of at most 5. The switch
+    word 0 turns it off. Returns the words of the rows taken."""
+    if not (auto and queuedecide.enabled(environ)):
+        return []
+    done = []
+    if allowed is None:
+        allowed = _queue_allowed(root, when)
+    for line in queuedecide.owner_lines(root):
+        out(line)
+    for row in queuedecide.candidates(root, limit):
+        try:
+            roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"queue {row.id}", root=root)
+            text = f"Queue decision {row.id}: {row.title}\nRecommendation of the guide: {row.recommendation}"
+
+            def ask(r, row=row, text=text):
+                return _vote_text(root, f"queue decision {row.id}", QUEUE_QUESTION, r, run, data=text, changed=None, planned=[], out=out)
+            first, second, round_n = ask(roles)
+            roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "queue", out, ask)
+            done.append(queuedecide.settle(root, row, first, second, roles.judges, shadow.log_today(root, when), out, allowed))
+        except (panel.PanelError, UmwayiError, OSError):
+            out(queuedecide.LINE_OWNER % (row.id, "no panel could be seated"))
+            done.append("owner")
+    return done
 
 
 def main(argv=None, out=print, **kw) -> int:

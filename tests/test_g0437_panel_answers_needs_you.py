@@ -79,10 +79,16 @@ class FixCapTests(Base):
         self.assertEqual(self.task_state(goal)[0], "queued")
         self.assertEqual(gs.read_task(self.root, goal, "T-01")[gs.ROLES_KEY]["builder"], "next-build")
 
-    def test_the_second_fix_cap_of_the_same_task_goes_to_the_owner(self):
+    def test_the_second_fix_cap_of_the_same_task_is_a_recheck_and_the_sixth_goes_to_the_owner(self):  # G-0441: up to 5 rechecks (tests.test_g0441)
         goal = self.cap_goal("no_model", "no_login")
         self.assertEqual(self.run_vote(goal)[0], "answered_yes")
         self.classes(goal, "no_model", "no_model")  # the fake answer left the task waiting: the second wait of the same cause
+        got, given = self.run_vote(goal)
+        self.assertEqual((got, given), ("answered_yes", ["yes"]))
+        for _i in range(3):
+            self.classes(goal, "no_model", "no_model")
+            self.run_vote(goal)
+        self.classes(goal, "no_model", "no_model")
         got, given = self.run_vote(goal)
         self.assertNotIn("answered", got)
         self.assertEqual(given, [])
@@ -206,6 +212,9 @@ class TableTests(Base):
             with self.subTest(bad=bad), self.assertRaises(Exception):
                 gs.write_task(self.root, goal, "T-01", dict(t, **{gs.AUTO_KEY: bad}))
         self.assertTrue(needsyou.mark(self.root, goal, "T-01", "fix_cap"))
+        self.assertFalse(needsyou.done_before(self.root, goal, "T-01", "fix_cap"), "one answer is not yet the five rechecks")
+        for _i in range(5):
+            needsyou.bump(self.root, goal, "T-01", "fix_cap")
         self.assertTrue(needsyou.done_before(self.root, goal, "T-01", "fix_cap"))
         self.assertFalse(needsyou.done_before(self.root, goal, "T-01", "worktree_leftover"))
 

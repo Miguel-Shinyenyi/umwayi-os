@@ -2355,8 +2355,8 @@ class Q0590PlanOwnerReasonTests(goalsupport.GoalCase):
     def test_a_silent_judge_is_named(self):
         (self.root / "rules.yaml").write_text(RULES, encoding="utf-8")
         goal = self.planned()
-        answers = {"j1": [accept], "j2": [lambda nonce: "nothing to say"]}
-        self.assertEqual(self.vote(goal, answers), "owner")
+        answers = {"j1": [accept] * 3, "j2": [lambda nonce: ""] * 3}  # G-0440: only no text at all is silent
+        self.assertIn(self.vote(goal, answers), ("owner", "wait"))  # G-0437: a silent judge never counts; with no reserve the vote waits
         self.assertIn("(judge_silent)", self.said[-1])
         self.assertIn("j2", self.said[-1])
         self.assertIn("(judge_silent)", self.posts[-1])

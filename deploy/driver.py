@@ -1371,7 +1371,9 @@ class Driver:
                     self.stop_refused_plan(goal)
             for (goal, task), st in sorted((state.tasks or {}).items()):
                 builder = gs.builder_of(self.root, goal, task) if st == "needs owner" else None
-                if st != "needs owner" or done >= MAX_JUDGED or f"answer:{goal}:{task}" in voted or not self.seated(builder):
+                if st != "needs owner" or done >= MAX_JUDGED or not self.seated(builder):
+                    continue
+                if f"answer:{goal}:{task}" in voted and not (auto and self.recheck_due(goal, task, rows.get(f"answer:{goal}:{task}"))):
                     continue
                 jl = judgelog.JudgeLog(self.out)
                 more = {"builders": tuple(self.p.builders)} if getattr(self.p, "builders", ()) and answer is None else {}  # G-0437
@@ -1381,11 +1383,28 @@ class Driver:
                 done += 1
                 if auto and what == "answered_yes":
                     self.clear_task(goal, task)
+            author = (tuple(getattr(self.p, "builders", ())) or tuple(self.p.panel))[0]
+            if auto and self.seated(author):  # G-0441: the open decision rows of the queue, at most 3 per tick
+                jl = judgelog.JudgeLog(self.out)
+                panelstep.queue_decisions(str(self.root), author, list(self.p.panel), when=None, out=self.out, environ=self.environ,
+                                          auto=auto, run=jl.run)
+                jl.summary("the queue decisions")
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel could not vote on what waits.")
         self.out(f"Panel: {done} votes this slice")  # G-0344 point 4: each vote spends helper allowance, so the count is said
         self._rows_line()
         return done
+
+    def recheck_due(self, goal, task, row) -> bool:
+        """G-0441: True when the vote kept for this task was settled (the task left `needs owner` after it, so this is a new wait),
+        its reason is one the panel rechecks and it has rechecks left (`umwayi/needsyou.py`, at most 5). Reads only."""
+        try:
+            from umwayi import goalstate as gs, needsyou
+            reason = gs.read_task(self.root, goal, task).get("reason")
+            return (isinstance(row, dict) and row.get("match") is not None and needsyou.enabled(self.environ)
+                    and needsyou.recheckable(reason) and needsyou.recheck_left(self.root, goal, task, reason))
+        except Exception:  # noqa: BLE001  closed: no recheck
+            return False
 
     def _vote_skipped(self):
         """Why `vote_waiting` takes no vote: None when it may, else a fixed phrase. The empty phrase means `panel_ok` already

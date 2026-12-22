@@ -10,8 +10,8 @@ and the small steps the panel takes for the two rows that have a safe answer. It
 What the panel reads is fixed facts only: the cause word, the exit class words the run left in the owner's why file under our
 own line (`<role> helper exit class WORD`, never a line of the helper), a yes or no for a clean worktree, and names from the
 project's lists. The panel's vote, the owner's `panel_answer` rule and the 20 shadow rows still decide whether an answer is
-given; this module only says whether an answer is SAFE. One automatic answer per task and cause (`goalstate.AUTO_KEY`): the
-second wait of the same cause goes to the owner. A switch word `0` in `UMWAYI_NEEDS_YOU_PANEL` turns every step of this module
+given; this module only says whether an answer is SAFE. G-0441: up to MAX_RECHECKS (5) automatic answers per task and cause
+(`goalstate.RECHECK_KEY`); the next wait of that cause goes to the owner with a fixed line. A switch word `0` in `UMWAYI_NEEDS_YOU_PANEL` turns every step of this module
 off. The kill switch stops every write."""
 from __future__ import annotations
 
@@ -33,6 +33,14 @@ _CLASS_RX = re.compile(r"^\S+ (?:builder|tester|check) helper exit class ([a-z_]
 LINE_ANSWERED = "Needs you: goal %s task %s cause %s answered by the panel: %s"
 ACT_REMOVE = "worktree removed (clean, branch kept), yes"
 ACT_SWAP = "builder %s in place of %s, yes"
+# G-0441 (owner, 2026-12-22: "avoid needs you with loops that recheck 5 times ... the agents should use context from docs and main
+# goal and the code map to make decisions"): a wait whose reason is one of these is answered by the panel up to MAX_RECHECKS times
+# for a task and reason, each time by a fresh vote whose prompt carries the main goal, the context and the code map as data
+# (`panelstep._judge_data`). The count is `goalstate.RECHECK_KEY`. After the last one the owner gets it.
+MAX_RECHECKS = gs.MAX_RECHECKS
+RECHECK_REASONS = ("fix_cap", "leftover", "unclear", "ask")  # `panel.PLAIN_REASON` is `leftover`; the other words are the task's own reasons
+LINE_RECHECK = "Needs you: recheck %d of %d for goal %s task %s cause %s: %s"
+LINE_RECHECKED = "Needs you: goal %s task %s cause %s went through %d rechecks, it goes to the owner."
 
 OWNER, PANEL, MECHANICAL = "owner only", "panel vote", "loop"
 # cause word -> (who answers, what the answer is, why that who). Every cause that moves a task to `needs owner` has a row:
@@ -136,12 +144,51 @@ def remove_clean(root, goal, task) -> bool:
         return False
 
 
-def done_before(root, goal, task, cause) -> bool:
-    """True when this cause was already answered automatically for this task (or the record cannot be read: closed)."""
+def recheck_count(root, goal, task, cause):
+    """How many automatic answers this task got for this cause (G-0441). None when the record cannot be read: closed."""
     try:
-        return cause in (gs.read_task(root, goal, task).get(gs.AUTO_KEY) or [])
+        return int((gs.read_task(root, goal, task).get(gs.RECHECK_KEY) or {}).get(cause, 0))
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def recheck_left(root, goal, task, cause) -> bool:
+    """True while fewer than MAX_RECHECKS automatic answers were given for this task and cause. Unreadable: False (the owner)."""
+    n = recheck_count(root, goal, task, cause)
+    return n is not None and n < MAX_RECHECKS
+
+
+def done_before(root, goal, task, cause) -> bool:
+    """True when this cause used its rechecks for this task (or the record cannot be read: closed). G-0441: it was one answer
+    per cause before; now MAX_RECHECKS."""
+    return not recheck_left(root, goal, task, cause)
+
+
+def bump(root, goal, task, cause) -> int | None:
+    """Count one more automatic answer for this cause. Returns the new count, or None when it could not be written or the
+    kill switch is on."""
+    try:
+        if kill.stopped(kill.state(root)):
+            return None
+        t = gs.read_task(root, goal, task)
+        counts = dict(t.get(gs.RECHECK_KEY) or {})
+        counts[cause] = min(MAX_RECHECKS, int(counts.get(cause, 0)) + 1)
+        gs.write_task(root, goal, task, dict(t, **{gs.RECHECK_KEY: counts}))
+        return counts[cause]
     except (UmwayiError, OSError, KeyError, TypeError, ValueError):
-        return True
+        return None
+
+
+def recheckable(reason) -> bool:
+    """True for a reason word the panel may answer again (G-0441): one of RECHECK_REASONS and never a never-panel cause."""
+    return reason in RECHECK_REASONS and not never_panel(reason)
+
+
+def never_panel(cause) -> bool:
+    """True for a cause of the owner's alone (`TABLE` says OWNER or the cause has no row and is not a recheck reason)."""
+    if cause in RECHECK_REASONS:
+        return False
+    return who(cause) == OWNER
 
 
 def mark(root, goal, task, cause) -> bool:

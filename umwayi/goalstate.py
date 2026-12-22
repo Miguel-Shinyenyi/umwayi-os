@@ -432,6 +432,10 @@ def _check_roles(r):
 # G-0437: the causes the panel or the loop already answered for this task by itself (`umwayi/needsyou.py`): fixed words, so a
 # second automatic answer for the same cause is refused and the owner gets it. Optional, so older task files read.
 AUTO_KEY = "auto_answered"
+# G-0441 (owner, 2026-12-22): a cause the panel answered is rechecked up to 5 times per task; `recheck_counts` is cause word -> how
+# many automatic answers it got. Optional, so older task files read.
+RECHECK_KEY = "recheck_counts"
+MAX_RECHECKS = 5
 # G-0437 (owner, 2026-12-22): a plan the judges refused is made again from its queue row with their reasons. `plan_rounds` is the
 # round of this goal's plan (1 for the first); `plan_reasons` the fixed reason words with their counts and the task sentences
 # of the refused plan, which the next planning text carries as data (`goal._next_text`).
@@ -482,7 +486,7 @@ def builder_of(root, goal, task):
 
 
 def _check_task(obj, task):
-    keys = set(obj) - {BLOCKED_KEY, MEASURED_KEY, ROLES_KEY, ALLOWANCE_UU_KEY, ALLOWANCE_AT_KEY, AUTO_KEY}
+    keys = set(obj) - {BLOCKED_KEY, MEASURED_KEY, ROLES_KEY, ALLOWANCE_UU_KEY, ALLOWANCE_AT_KEY, AUTO_KEY, RECHECK_KEY}
     if keys != set(TASK_KEYS) or obj["id"] != task or obj["version"] != 1 or obj["state"] not in TASK_STATES:
         raise GoalError("the task file has the wrong shape")
     if BLOCKED_KEY in obj:
@@ -496,6 +500,12 @@ def _check_task(obj, task):
     if AUTO_KEY in obj:
         auto = obj[AUTO_KEY]
         if not (isinstance(auto, list) and len(auto) <= 8 and all(isinstance(w, str) and _AUTO_WORD.fullmatch(w) for w in auto)):
+            raise GoalError("the task file has the wrong shape")
+    if RECHECK_KEY in obj:
+        counts = obj[RECHECK_KEY]
+        if not (isinstance(counts, dict) and len(counts) <= 8 and all(
+                isinstance(k, str) and _AUTO_WORD.fullmatch(k) and isinstance(v, int) and not isinstance(v, bool)
+                and 0 <= v <= MAX_RECHECKS for k, v in counts.items())):
             raise GoalError("the task file has the wrong shape")
     if (ALLOWANCE_UU_KEY in obj) != (ALLOWANCE_AT_KEY in obj):
         raise GoalError("the task file has the wrong shape")

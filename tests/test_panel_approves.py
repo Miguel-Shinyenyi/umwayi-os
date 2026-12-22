@@ -13,7 +13,7 @@ from tests.goal import runsupport as rs
 from tests.test_panel import NAMES, SEED, fake_platforms, line
 from umwayi import goal as gl
 from umwayi import goalstate as gs
-from umwayi import panel
+from umwayi import needsyou, panel
 
 YES = "  - id: {id}\n    title: the panel may\n    text: Allowed.\n    verdict: yes\n    matchers:\n      type: {type}\n"
 
@@ -476,7 +476,11 @@ class AnswerStepTests(Case):
         self.assertEqual(self.vote(goal), "answered_yes", self.out + self.err)
         self.assertEqual(self.task_state(goal), ("queued", "answered"))
         gs.change_state(self.root, goal, "T-01", "needs owner", "leftover", when=self.when, now=int(self.clock()))
-        self.assertNotIn("answered", self.vote(goal), "a second such wait goes to the owner")
+        self.assertEqual(self.vote(goal), "answered_yes", "G-0441: a second such wait is a recheck, the owner gets it after 5")
+        for _i in range(4):
+            needsyou.bump(self.root, goal, "T-01", "leftover")
+        gs.change_state(self.root, goal, "T-01", "needs owner", "leftover", when=self.when, now=int(self.clock()))
+        self.assertNotIn("answered", self.vote(goal), "the sixth wait goes to the owner")
         self.assertEqual(self.task_state(goal)[0], "needs owner")
 
 
@@ -527,7 +531,13 @@ class ReadOnlyAskTests(AnswerStepTests):
         gs.change_state(self.root, goal, "T-01", "running", "start", when=self.when, now=self.clock())
         gs.change_state(self.root, goal, "T-01", "needs owner", "ask", when=self.when, now=self.clock(), blocked=blocked,
                         facts=[gs.blocked_fact(blocked)], recommendation="A rule said No to a call of the builder.")
-        self.assertNotIn("answered", self.vote(goal))
+        self.assertEqual(self.vote(goal), "answered_yes", "G-0441: a recheck")
+        for _i in range(4):
+            needsyou.bump(self.root, goal, "T-01", "ask")
+        gs.change_state(self.root, goal, "T-01", "running", "start", when=self.when, now=self.clock())
+        gs.change_state(self.root, goal, "T-01", "needs owner", "ask", when=self.when, now=self.clock(), blocked=blocked,
+                        facts=[gs.blocked_fact(blocked)], recommendation="A rule said No to a call of the builder.")
+        self.assertNotIn("answered", self.vote(goal), "after 5 rechecks the owner gets it")
         self.assertEqual(self.task_state(goal)[0], "needs owner")
 
     def test_it_still_needs_the_owners_yes_rule_and_the_matching_rows(self):
