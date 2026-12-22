@@ -347,6 +347,9 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
             try:
                 primer["p"] = _proc(root, helper, text)
                 return primer["p"].returncode
+            except subprocess.TimeoutExpired:  # G-0481: a primer that timed out: the ask is not sent (the same slow call times out again)
+                primer["timeout"] = True
+                raise
             finally:
                 primer["s"] = time.monotonic() - t0
 
@@ -363,13 +366,18 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
             return klass0
         prompt = judgeprime.before_vote(root, agent, helper, prompt, turn, JUDGE_RESUME_PLATFORMS, ended=ended)
     began = time.monotonic()
+    if primer.get("timeout"):  # G-0481: one deadline per call, no retry of the same size (gRPC deadlines): no ask after a primer timeout
+        _note("no_finish", klass="timeout", split={"primer": primer["s"], "run": 0.0})
+        raise subprocess.TimeoutExpired(judge_argv(root, helper), primer["s"])
     if isinstance(prompt, judgeprime.Out):  # G-0476: the primer run itself stands for the ask: no second process, no second wait
         p, began = primer["p"], time.monotonic()
     else:
         try:
             p = _proc(root, helper, prompt)
-        except (OSError, subprocess.SubprocessError):
-            _note("no_finish")
+        except (OSError, subprocess.SubprocessError) as exc:
+            timed = isinstance(exc, subprocess.TimeoutExpired)  # G-0481: a timeout is its own class, with where the seconds went
+            _note("no_finish", klass="timeout" if timed else None,
+                  split=({"run": time.monotonic() - began, **({"primer": primer["s"]} if "s" in primer else {})} if timed else None))
             if seat is not None:
                 seatwire.finish(root, seat, -1, "", user_text=user_text)
             raise

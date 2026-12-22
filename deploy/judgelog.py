@@ -245,7 +245,7 @@ class JudgeLog:
             limit = bool(note.get("limit")) or any(w in reply.lower() for w in shadow.LIMIT_WORDS)
             code = note.get("exit")
             why = note.get("why") or "none"
-            word = verdictwhy.why_not(reply, found[-1]) if found else None  # G-0415: a fixed word, never reply text
+            word = verdictwhy.why_not(reply, found[-1], fault) if found else None  # G-0415: a fixed word, never reply text
             klass = note.get("klass")
             if (isinstance(code, int) and code != 0 and klass != "usage_limit" and not limit) or fault == "TimeoutExpired":
                 self.bad[agent] = True  # G-0453
@@ -257,6 +257,9 @@ class JudgeLog:
                      f"exit {code if isinstance(code, int) else 'none'}, run {why}, limit words: {'yes' if limit else 'no'}, "
                      f"error class {fault or 'none'}" + (f", exit class {klass}" if klass else "") + ")"
                      + (f", why {word}." if word else "."))
+            if fault == verdictwhy.TIMEOUT_FAULT:  # G-0481: a timeout, said once with where the seconds went; the judge is not asked again in this vote
+                sp = note.get("split") if isinstance(note.get("split"), dict) else {}
+                self.out(verdictwhy.LINE_TIMEOUT % (agent, took, f" (primer {round(float(sp.get('primer') or 0), 1)} s, ask {round(float(sp.get('run') or 0), 1)} s)"))
             if klass == "refused" and code == 2 and note.get("words") and not fault:
                 self.bad[agent] = True  # G-0472: `agent run` itself refused the run, and the same ask is refused again: the first one ends the judge for the slice
                 self.hard.add(agent)
