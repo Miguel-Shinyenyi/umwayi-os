@@ -37,7 +37,11 @@ from umwayi import diligence, panel
 
 TOOL = str(Path(__file__).resolve().parent.parent)
 RESULTS = "panel-shadow.jsonl"
-JUDGE_TIMEOUT_S = 1800
+# G-0486: the most one judge process (the primer turn, or the ask) may run. Measured valid answers, e2e 11 and 12: 13 to 47 s. Refused runs
+# that cost a vote: droid 60.6 s (primer), Muse 266.6 s (`agent run` tries each model of the helper in turn, and the CLI waits on its own
+# network retries inside each try). 60 s is 1.3 times the slowest valid answer seen; the old 1800 s let a judge that was going nowhere
+# eat the slice. A run that is cut with no output at all is `slow_start` (below); one that had printed is the `timeout` class of G-0481.
+JUDGE_TIMEOUT_S = 60
 MIN_ASK_S = 20  # G-0453b: a judge turn near the end of the slice still gets this long
 DEADLINE = None  # G-0453b: the slice's own deadline on the monotonic clock, set by the driver while a slice runs
 
@@ -319,6 +323,11 @@ def _proc(root: str, helper: str, text: str):
                           env={**os.environ, "PYTHONPATH": TOOL})
 
 
+def _quiet(exc) -> bool:
+    """G-0486: True when a run that timed out had printed nothing at all (no stdout, no stderr): it never started to answer."""
+    return not (getattr(exc, "stdout", None) or getattr(exc, "stderr", None))
+
+
 def _tag_unread(prompt, reply) -> bool:
     """G-0480: True when the vote prompt's nonce is known and the reply has no well formed verdict line for it (the `bad_codes` case)."""
     try:
@@ -363,8 +372,8 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
             try:
                 primer["p"] = _proc(root, helper, text)
                 return primer["p"].returncode
-            except subprocess.TimeoutExpired:  # G-0481: a primer that timed out: the ask is not sent (the same slow call times out again)
-                primer["timeout"], primer["cut"] = True, cut
+            except subprocess.TimeoutExpired as exc:  # G-0481: a primer that timed out: the ask is not sent (the same slow call times out again)
+                primer["timeout"], primer["cut"], primer["quiet"] = True, cut, _quiet(exc)
                 raise
             finally:
                 primer["s"] = time.monotonic() - t0
@@ -385,6 +394,9 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
     if primer.get("timeout") and primer.get("cut"):  # G-0481: the slice deadline cut the primer: not a timeout of the judge
         _note("slice_over", klass="slice_over", split={"primer": primer["s"], "run": 0.0})
         return ""
+    if primer.get("timeout") and primer.get("quiet"):  # G-0486: no output at all in the whole primer time: cut early, not a timeout of the breaker
+        _note("no_finish", klass="slow_start", split={"primer": primer["s"], "run": 0.0})
+        return ""
     if primer.get("timeout"):  # G-0481: one deadline per call, no retry of the same size (gRPC deadlines): no ask after a primer timeout
         _note("no_finish", klass="timeout", split={"primer": primer["s"], "run": 0.0})
         raise subprocess.TimeoutExpired(judge_argv(root, helper), primer["s"])
@@ -401,6 +413,11 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
                 if seat is not None:
                     seatwire.finish(root, seat, -1, "", user_text=user_text)
                 return ""  # G-0481: a timeout is its own class, with where the seconds went
+            if timed and _quiet(exc):  # G-0486: nothing printed in the whole ask time: `slow_start`, out like a limit, no timeout is counted
+                _note("no_finish", klass="slow_start", split={"run": time.monotonic() - began, **({"primer": primer["s"]} if "s" in primer else {})})
+                if seat is not None:
+                    seatwire.finish(root, seat, -1, "", user_text=user_text)
+                return ""
             _note("no_finish", klass="timeout" if timed else None,
                   split=({"run": time.monotonic() - began, **({"primer": primer["s"]} if "s" in primer else {})} if timed else None))
             if seat is not None:

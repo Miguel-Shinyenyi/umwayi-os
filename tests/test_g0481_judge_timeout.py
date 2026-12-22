@@ -34,7 +34,7 @@ class TimeoutTests(unittest.TestCase):
         """The fake child: it sleeps 20 s of the fake clock and the run ends past its deadline."""
         self.calls.append(text)
         self.clock.t += 20.0
-        raise subprocess.TimeoutExpired(["umwayi"], 20)
+        raise subprocess.TimeoutExpired(["umwayi"], 20, output=b"working")  # G-0486: it had printed: a slow answer, not a slow start
 
     def log(self):
         return judgelog.JudgeLog(self.out.append, clock=self.clock)

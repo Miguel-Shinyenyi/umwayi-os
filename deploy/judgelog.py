@@ -22,6 +22,8 @@ from deploy import judgelimit, judgeprime, judgeslice, shadow
 from umwayi import failurectx, limitwindows, panel, verdictwhy
 
 LINE_UNCLEAR = "gave no verdict line, counted as reject (unclear)"
+LINE_SLOW_START = "Panel judge %s: no output at all in %s s (slow_start), the run is cut and the judge is out for one hour."  # G-0486
+SLOW_START_OUT_S = 3600  # G-0486: a judge cut for no output is out for the time of a limit, one hour, then the next ask is the probe
 LINE_SLICE_OVER = "Panel judge %s: no ask was run, the slice time is used up (this is not a timeout of the judge)."  # G-0481
 LINE_REFUSED = "Panel judge %s: its run was refused by agent run (%s)."  # G-0472: a fixed word of `verdictwhy.REFUSAL_WORDS`, never the sentence
 
@@ -277,7 +279,13 @@ class JudgeLog:
                     klass = "usage_limit"  # limit words and a bad exit: the usage limit, named as one (G-0455: also when the exit class said `other`, as for Droid's 402)
                 self.unavailable.add(agent)  # G-0446: out for this vote; the rotation seats another helper and the vote is asked again
                 self._again = None
-            if klass == "usage_limit" and not fault and self.root is not None and self._mark_limit(agent, reply, note.get("until")):
+            if klass == "slow_start" and not fault:  # G-0486: unavailable at once; it never counted as a timeout above (no exit code, no fault)
+                self.unavailable.add(agent)
+                self._again = None
+                self.out(LINE_SLOW_START % (agent, took))
+                if self.root is not None:
+                    self._mark_limit(agent, "", time.time() + SLOW_START_OUT_S)  # out for one hour in the same file as a limit; its line says the same
+            elif klass == "usage_limit" and not fault and self.root is not None and self._mark_limit(agent, reply, note.get("until")):
                 self.out(judgelimit.line(self.root, agent))  # G-0446, G-0456: out until its return time; after it the next ask is the probe
             elif agent in self.unavailable:
                 pass

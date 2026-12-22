@@ -1748,6 +1748,10 @@
    "seconds": 7.5,
    "shard": 2
   },
+  "tests/test_g0486_slow_start.py": {
+   "seconds": 7.5,
+   "shard": 3
+  },
   "tests/test_g0488_git_cap.py": {
    "seconds": 7.5,
    "shard": 4
