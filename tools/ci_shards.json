@@ -564,6 +564,10 @@
    "seconds": 0.3,
    "shard": 6
   },
+  "tests/goal/test_merged_chat_yes.py": {
+   "seconds": 8.6,
+   "shard": 3
+  },
   "tests/goal/test_merged_while_waiting.py": {
    "seconds": 2.3,
    "shard": 4

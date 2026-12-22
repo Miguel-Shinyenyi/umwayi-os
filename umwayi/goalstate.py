@@ -882,9 +882,11 @@ def fix_move_ok(old, new):
 
 
 def state_entry(when, goal, task, old, new, reason, role=None, agent=None, cap_uu=None, branch=None, tip=None, base=None,
-                commit=None, facts=None, not_done="text", fix_try=False):
+                commit=None, facts=None, not_done="text", fix_try=False, by=None, words=None):
     if fix_try is not True and fix_try is not False:
         raise ValueError("the fix try mark is True or False")
+    if (by is None) != (words is None) or (by is not None and not (goallog.chat_by(by) and goallog.chat_words(words))):
+        raise ValueError("by and words go together and fit their pattern")
     move_ok = fix_move_ok(old, new) if fix_try else (gp.can_move(old, new) and old != "plan")
     if not move_ok or reason not in gp.REASONS.get(new, ()):
         raise ValueError("not a move of the state table")
@@ -903,6 +905,8 @@ def state_entry(when, goal, task, old, new, reason, role=None, agent=None, cap_u
         s += f", base {_need(_HEX_RX, base)}"
     if commit is not None:
         s += f", commit {_need(_HEX_RX, commit)}"
+    if by is not None:
+        s += f", chat yes by {by}, words \"{words}\""
     if fix_try:
         s += FIX_MARK
     return _entry(when, s, facts or [("none", {})], not_done)
@@ -1028,7 +1032,9 @@ _SHAPES = (
         rf"Goal {_G} task {_T}: (?P<old>{_STATE_RX}) to (?P<new>{_STATE_RX}) \(reason (?P<reason>{_REASON_RX})\)"
         rf"(?:, role (?P<role>{_ROLE_RX}), agent (?P<agent>{_NM}))?(?:, cap (?P<cap_uu>{_N}) UU)?"
         rf"(?:, branch (?P<branch>{_BRANCH_RX}), tip (?P<tip>{_HEX_RX}))?(?:, base (?P<base>{_HEX_RX}))?"
-        rf"(?:, commit (?P<commit>{_HEX_RX}))?(?P<fix>{re.escape(FIX_MARK)})?")),
+        rf"(?:, commit (?P<commit>{_HEX_RX}))?"
+        rf"(?:, chat yes by (?P<by>owner|panel), words \"(?P<words>[^\x00-\x1f\x7f]{{1,200}})\")?"
+        rf"(?P<fix>{re.escape(FIX_MARK)})?")),
     ("started", re.compile(rf"Goal {_G} started: goal text (?P<length>{_N}) characters sha256 (?P<h8>{_H8_RX}), guide "
                            rf"(?P<guide>{_NM}), plan budget (?P<plan_uu>{_N}) UU")),
     ("planned", re.compile(rf"Goal {_G} planned by agent (?P<agent>{_NM}): (?P<packets>{_N}) packets, (?P<minutes>{_N}) "
@@ -1597,7 +1603,7 @@ def approve_plan(root, goal, *, builder, tester, guide, model, effort, task_budg
 
 def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=None, cap_uu=None, branch=None, tip=None,
                  base=None, commit=None, facts=None, not_done="text", spent_uu=None, pre=(), close_row=None, blocked=None,
-                 recommendation=None, measured_uu=None, fix_try=False, error=None):
+                 recommendation=None, measured_uu=None, fix_try=False, error=None, by=None, words=None):
     """Move one task to a new state in the fixed write order (W9.R13.1). Raises GoalError for a move the table does not
     allow (nothing changed) and RecordFailed when a record write fails. Returns the new task object.
 
@@ -1629,7 +1635,7 @@ def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=N
         raise GoalError("a value of the change is outside its pattern")
     try:
         state = state_entry(when, goal, task, old, new, reason, role=role, agent=agent, cap_uu=cap_uu, branch=branch, tip=tip,
-                            base=base, commit=commit, facts=facts, not_done=not_done, fix_try=fix_try)
+                            base=base, commit=commit, facts=facts, not_done=not_done, fix_try=fix_try, by=by, words=words)
     except ValueError:
         raise GoalError("a value of the change is outside its pattern") from None
     entries = list(pre)
@@ -1666,6 +1672,9 @@ def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=N
     data = {"from": old, "to": new, "reason": reason, "recovered": False}
     if error is not None:
         data["error"] = error
+    if by is not None:  # M0030: the chat yes, the same two values as the logbook entry
+        data["by"] = by
+        data["words"] = words
     _commit(root, when, now, path, entries, files, queue=queue, event=("state", data), tidy=tidy)
     return obj
 
@@ -1704,7 +1713,7 @@ def answer_approval(root, goal, task, answer, *, when, now):
                  close_row=(a["row"], "Yes" if answer == "yes" else "No"))
 
 
-def merged_while_waiting(root, goal, task, commit, *, when, now):
+def merged_while_waiting(root, goal, task, commit, *, when, now, by=None, words=None):
     """Q-0446: a task that needs the owner whose pull request was merged is merged. Seen live on 2026-12-14: G-0179 T-03
     waited for the owner (`fix_cap`) and T-04 (`ask`), their pull requests 401 and 403 were repaired and merged, and both
     tasks went on asking for an answer, which held the rest of the goal. The merge is the answer: one state entry
@@ -1715,7 +1724,7 @@ def merged_while_waiting(root, goal, task, commit, *, when, now):
     if t["state"] != "needs owner" or not a:
         raise GoalError("nothing waits for the owner here")
     return change_state(root, goal, task, "merged", "declared", when=when, now=now, commit=commit,
-                        close_row=(a["row"], "Merged"))
+                        close_row=(a["row"], "Merged"), by=by, words=words)
 
 
 def _deny_task(root, goal, task, a, when, now):

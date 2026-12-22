@@ -186,6 +186,8 @@ def _goal_commands(glsub) -> None:
     gm.add_argument("goal", help="the goal id")
     gm.add_argument("task", help="the task id")
     gm.add_argument("--commit", help="the merge commit on your local main (default: the task's tip)")
+    gm.add_argument("--by", help="who gave the merge authority in the chat: owner or panel (goes with --words)")
+    gm.add_argument("--words", help="the owner's words of that chat yes, one printable line of up to 200 characters")
     gp_ = glsub.add_parser("publish", help="push the branch of a task in review to origin, after the rules say Yes for "
                                            "goal_publish on this repo; opens no pull request; 0, 2, 3 or 64")
     gp_.add_argument("goal", help="the goal id, for example G-0007")

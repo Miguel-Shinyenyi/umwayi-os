@@ -1260,22 +1260,31 @@ def _budget_lines(t):
     return lines
 
 
-def merged(ctx, goal, task, commit=None):
+def merged(ctx, goal, task, commit=None, by=None, words=None):
     """The owner's declaration that a task is merged (W9.R17.3): the commit must exist and be on the local main.
+
+    M0030: `by` (a fixed word) and `words` (one short printable line) are an optional owner chat yes; both are kept in
+    the state entry and the task event.
 
     Auto-8: when the panel ran it (not a person) and it is refused or fails, one logbook entry says so."""
     try:
-        return _merged(ctx, goal, task, commit)
+        return _merged(ctx, goal, task, commit, by, words)
     except (UmwayiError, OSError):
         if ctx.panel == "panel_merged" and not ctx.tty():
             _note_panel_refusal(ctx, "umwayi goal merged", goal, task)
         raise
 
 
-def _merged(ctx, goal, task, commit=None):
+def _merged(ctx, goal, task, commit=None, by=None, words=None):
     """The declaration itself; `merged` above only adds the panel refusal entry."""
     _need_goal(goal)
     _need_task(task)
+    if (by is None) != (words is None):
+        raise UsageError("goal merged: --by and --words go together")
+    if by is not None and not goallog.chat_by(by):
+        raise UsageError("goal merged: --by is one of " + ", ".join(goallog.CHAT_BY))
+    if words is not None and not goallog.chat_words(words):
+        raise UsageError(f"goal merged: --words is one printable line of 1 to {goallog.CHAT_WORDS_MAX} characters")
     if commit is not None and not _SHA.fullmatch(commit):
         raise UsageError("goal merged: --commit is 40 or 64 lower case hex characters")
     _owner(ctx, {"type": "panel_merged", "goal": goal, "task": task, "commit": commit} if commit is not None else None)
@@ -1296,9 +1305,10 @@ def _merged(ctx, goal, task, commit=None):
                           "--commit). Nothing changed.")
         try:
             if waiting:
-                gs.merged_while_waiting(ctx.root, goal, task, sha, when=ctx.when, now=ctx.now)
+                gs.merged_while_waiting(ctx.root, goal, task, sha, when=ctx.when, now=ctx.now, by=by, words=words)
             else:
-                gs.change_state(ctx.root, goal, task, "merged", "declared", when=ctx.when, now=ctx.now, commit=sha)
+                gs.change_state(ctx.root, goal, task, "merged", "declared", when=ctx.when, now=ctx.now, commit=sha,
+                                by=by, words=words)
         except gs.GoalError as e:
             raise Refused(f"{str(e).rstrip('.')}. Nothing changed.") from None
         cleaned = gr.cleanup_merged(ctx.env(), goal, task, "declared")
@@ -2620,7 +2630,7 @@ def dispatch(ctx, args):
         if c == "answer":
             return answer(ctx, args.goal, args.task, args.answer)
         if c == "merged":
-            return merged(ctx, args.goal, args.task, args.commit)
+            return merged(ctx, args.goal, args.task, args.commit, getattr(args, "by", None), getattr(args, "words", None))
         if c == "stop":
             return stop(ctx, args.goal)
         if c == "report":
