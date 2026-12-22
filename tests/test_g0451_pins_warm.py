@@ -27,6 +27,9 @@ class PinTests(unittest.TestCase):
         self.root = Path(tmp.name)
         (self.root / kill.STATE_DIR).mkdir()
         _Spy.seen = []
+        env = mock.patch.dict("os.environ", {agents.PIN_ENV: "1"})
+        env.start()
+        self.addCleanup(env.stop)
 
     def run_as(self, agent, model=None, effort=None):
         with mock.patch.object(agents, "_Run", _Spy), mock.patch.object(agents, "load", lambda r, g=None: [agent]), \
@@ -58,7 +61,7 @@ class PinTests(unittest.TestCase):
 
     def test_an_approval_with_another_model_or_effort_changes_nothing(self):
         for agent in (self.claude(), self.muse()):
-            got, options = self.run_as(agent, model="claude-opus-9", effort="high")
+            got, options = self.run_as(agent, model="claude-opus-9" if agent.platform == "claude-code" else None, effort="high")
             self.assertIsNone(options.model)
             self.assertIsNone(options.effort)
             self.assertEqual(got.model, agents.PINNED_MODEL[agent.platform])
@@ -71,6 +74,17 @@ class PinTests(unittest.TestCase):
         got, _ = self.run_as(self.muse(model="muse-spark-1.4", effort="low"))
         argv = self.argv(got)
         self.assertEqual((argv[argv.index("--model") + 1], argv[argv.index("--reasoning-effort") + 1]), ("muse-spark-1.4", "low"))
+
+    def test_without_the_word_a_run_is_as_before(self):
+        with mock.patch.dict("os.environ", {agents.PIN_ENV: "0"}):
+            got, options = self.run_as(self.claude(), model="claude-opus-9", effort="high")
+        self.assertEqual((got.model, options.model, options.effort), (None, "claude-opus-9", "high"))
+
+    def test_a_bad_effort_and_a_muse_model_are_still_refused(self):
+        with self.assertRaises(agents.UsageError):
+            self.run_as(self.claude(), effort="bogus")
+        with self.assertRaises(agents.UsageError):
+            self.run_as(self.muse(), model="muse-spark-1.4")
 
     def test_other_platforms_are_not_pinned(self):
         agent = agents.Agent(name="k", platform="kiro", command="kiro-cli", transport="cli", workdir="/w")

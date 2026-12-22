@@ -216,6 +216,7 @@ MUSE_FIRST_MODEL = "muse-spark-1.3"  # G-0449: the standing Muse model, the firs
 # a goal's approval (`--model`, `--effort`) never overrides the pin of these two platforms.
 PINNED_MODEL = {"claude-code": "claude-sonnet-5-5", "muse": MUSE_FIRST_MODEL}
 PINNED_EFFORT = "medium"
+PIN_ENV = "UMWAYI_PIN_MODELS"  # `1` (set by the container for the driver child): runs of these platforms use the pin; direct runs behave as before
 ROUTE_DEFAULT_MODEL = "default"  # G-0444: the memory key of a route CLI's own model (no model flag), the first candidate of its turn
 
 
@@ -4173,9 +4174,6 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
     workdir (W9.6b) is a worktree umwayi made; the helper then works in it in place of the workdir of agents.yaml."""
     root = _root(root)
     agent = find(load(root, given), name)
-    if agent.platform in PINNED_MODEL:  # G-0451: the agent's own pin, whatever the task or the approval names
-        model = effort = None
-        agent = replace(agent, model=agent.model or PINNED_MODEL[agent.platform], effort=agent.effort or PINNED_EFFORT)
     _opencode_run_options(agent, model, effort)
     if agent.platform == "opencode":
         model = None  # the agent's own model is the one in the inline config; nothing is passed on the command line
@@ -4184,7 +4182,12 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
     if not clienable.agent_is_on(agent.platform):  # G-0427 (owner): the CLI of this agent is switched off; refused like a used-up model (exit 2), not a fault of the agent
         return Result(2, [clienable.off_line(agent.name, agent.platform)])
     prompt = check_prompt(prompt, agent.platform)
-    options = check_options(agent, cap_uu, model, effort)
+    options = check_options(agent, cap_uu, model, effort)  # the checks run as they always did; the pin comes after them
+    if agent.platform in PINNED_MODEL and os.environ.get(PIN_ENV, "").strip() == "1":  # G-0451/G-0452: the agent's own pin, whatever the task or the approval names
+        if agent.platform == "muse" and model is not None:
+            raise UsageError("agent: Muse takes no login or model option here. Nothing was started.")
+        options = RunOptions(options.cap_uu, None, None)
+        agent = replace(agent, model=agent.model or PINNED_MODEL[agent.platform], effort=agent.effort or PINNED_EFFORT)
     if scope_file is not None:
         if agent.platform != "claude-code" or workdir is None:
             raise UsageError("agent: --scope-file is for a Claude Code run in a goal worktree (--workdir). Nothing was started.")

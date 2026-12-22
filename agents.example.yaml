@@ -96,7 +96,7 @@ agents:
     workdir: /home/me/projects/site
     max_turns: 20
     aliases: [old-reviewer]
-    model: claude-sonnet-5-5  # G-0451: the pin of this agent; a run uses it, an approval never overrides it
+    model: claude-sonnet-5-5  # G-0451: the pin of this agent; a container run uses it, an approval never overrides it
     effort: medium  # the owner's standing word; low, medium, high, xhigh or max
     # session: false (true carries --session-id built from the goal task; false carries
     #          --no-session-persistence and is the only way to switch persistence off)
@@ -128,7 +128,7 @@ agents:
     command: muse
     workdir: /home/me/projects/site
     max_turns: 7
-    model: muse-spark-1.3  # G-0451: the pin of this agent; a run uses it, an approval never overrides it
+    model: muse-spark-1.3  # G-0451: the pin of this agent; a container run uses it, an approval never overrides it
     # fallback_models: [muse-spark-1.4] (1 to 4 model words, tried in turn when
     #                  the model is gone; each is checked like model)
     effort: medium  # the owner's standing word; none, minimal, low, medium, high, xhigh, max or ultra; passed as --reasoning-effort
