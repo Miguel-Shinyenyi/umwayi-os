@@ -3,6 +3,7 @@ steps of the driver have a time budget with the rechecks last. All with fakes: n
 import dataclasses
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -197,3 +198,54 @@ class StepTests(Case):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeadlineTests(StepTests):
+    """G-0453b: the vote steps stop at the slice's own deadline and a judge turn in flight is capped by it."""
+
+    def test_no_new_vote_ask_after_the_slice_deadline_and_the_line_is_said_once(self):
+        a, b, c = self.fakes()
+        self.d._slice_deadline = self.clock + 50
+        self.clock += 60  # the loops used the whole slice
+        with a, b, c:
+            self.d.vote_waiting()
+        self.assertEqual(self.calls, [])
+        self.assertEqual(len([x for x in self.out if x.startswith("Panel: vote time used up")]), 1)
+
+    def test_a_vote_that_starts_before_the_deadline_is_the_last_one(self):
+        a, b, c = self.fakes(cost=40)
+        self.d._slice_deadline = self.clock + 30
+        with a, b, c:
+            self.d.vote_waiting()
+        self.assertEqual([k for k, _ in self.calls], ["plan"])
+
+    def test_the_next_slice_resumes(self):
+        a, b, c = self.fakes()
+        self.d._slice_deadline = self.clock - 1
+        self.assertFalse(self.d.vote_time_ok())
+        self.d._slice_deadline = self.clock + 500  # `slice` sets a new deadline and resets the vote clock
+        self.d.reset_vote_clock()
+        with a, b, c:
+            self.d.vote_waiting()
+        self.assertEqual([k for k, _ in self.calls], ["plan", "answer", "queue", "plan"])
+
+
+class AskCapTests(unittest.TestCase):
+    def tearDown(self):
+        shadow.DEADLINE = None
+
+    def test_the_ask_is_capped_by_the_seconds_left_with_a_floor_of_twenty(self):
+        self.assertEqual(shadow.ask_timeout(now=0), shadow.JUDGE_TIMEOUT_S)
+        shadow.DEADLINE = 100.0
+        self.assertEqual(shadow.ask_timeout(now=40.0), 60)
+        self.assertEqual(shadow.ask_timeout(now=95.0), shadow.MIN_ASK_S)
+        self.assertEqual(shadow.ask_timeout(now=500.0), shadow.MIN_ASK_S)
+        shadow.DEADLINE = 1e9
+        self.assertEqual(shadow.ask_timeout(now=0.0), shadow.JUDGE_TIMEOUT_S)
+
+    def test_the_process_of_an_ask_gets_the_capped_timeout(self):
+        shadow.DEADLINE = time.monotonic() + 45
+        with mock.patch.object(shadow.subprocess, "run") as run:
+            shadow._proc("/r", "a", "text")
+        self.assertLessEqual(run.call_args.kwargs["timeout"], 45)
+        self.assertGreaterEqual(run.call_args.kwargs["timeout"], 40)

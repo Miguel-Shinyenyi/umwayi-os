@@ -733,6 +733,7 @@ class Driver:
             self.out(f"Project {self.p.id}: Seat faults: {faults}")
 
     def run(self) -> Result:
+        self._slice_deadline, shadow.DEADLINE = None, None  # G-0453b: set again by `slice`
         if not self.p.enabled:
             self.out(f"Ask me first: project {self.p.id} is not enabled in the projects file. Nothing was started.")
             return Result(3, "not_enabled")
@@ -1338,6 +1339,13 @@ class Driver:
         """G-0453: True while the vote steps of this slice have time: VOTE_SHARE of slice_seconds, counted from the first call.
         The first call that finds it used up says one fixed line, and every later call is False with no more text."""
         now = self.mono()
+        stop = getattr(self, "_slice_deadline", None)
+        if stop is not None and now >= stop:  # G-0453b: the slice's own deadline has passed: no new vote ask, the rest waits
+            if not getattr(self, "_vote_said", False):
+                self._vote_said = True
+                t0 = getattr(self, "_vote_t0", None)
+                self.out(LINE_VOTE_TIME.format(n=int(now - t0) if t0 is not None else 0))
+            return False
         if getattr(self, "_vote_t0", None) is None:
             self._vote_t0, self._vote_said = now, False
         used = now - self._vote_t0
@@ -2302,6 +2310,8 @@ class Driver:
                      "Nothing more starts.")
             return Result(3, "daily_cap", None, 0)
         self.tail.clear()
+        self._slice_deadline = deadline  # G-0453b: the vote steps after the loops stop at the same deadline the loops use
+        shadow.DEADLINE = deadline if self.mono is time.monotonic else None  # a judge turn in flight is capped by it
         self.reset_vote_clock()  # G-0453: the vote time of the steps after this slice starts when they start
         code, why, restarts = self.once(deadline, drain_at)
         if why == "cut":

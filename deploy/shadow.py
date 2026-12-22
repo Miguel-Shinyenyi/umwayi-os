@@ -38,6 +38,16 @@ from umwayi import panel
 TOOL = str(Path(__file__).resolve().parent.parent)
 RESULTS = "panel-shadow.jsonl"
 JUDGE_TIMEOUT_S = 1800
+MIN_ASK_S = 20  # G-0453b: a judge turn near the end of the slice still gets this long
+DEADLINE = None  # G-0453b: the slice's own deadline on the monotonic clock, set by the driver while a slice runs
+
+
+def ask_timeout(now=None) -> int:
+    """G-0453b: the seconds a judge turn may take: JUDGE_TIMEOUT_S, or the seconds left to the slice deadline when that is less (never under MIN_ASK_S)."""
+    if DEADLINE is None:
+        return JUDGE_TIMEOUT_S
+    left = DEADLINE - (time.monotonic() if now is None else now)
+    return int(max(MIN_ASK_S, min(JUDGE_TIMEOUT_S, left)))
 MAX_DIFF_CHARS = 60_000  # a larger change is not judged from a cut text: it goes to the owner as `too_large`
 OPEN_GOALS_MAX = 10  # Q-0511: at most this many open goals are listed for a judge
 OPEN_GOAL_FILES_MAX = 10  # Q-0511: at most this many task files are listed per open goal
@@ -282,7 +292,7 @@ def _note(why: str, code=None, limit: bool = False, klass=None) -> None:
 def _proc(root: str, helper: str, text: str):
     """One `umwayi agent run HELPER -` process with `text` on its input."""
     return subprocess.run(judge_argv(root, helper), input=text, text=True,
-                          capture_output=True, cwd=TOOL, timeout=JUDGE_TIMEOUT_S, check=False,
+                          capture_output=True, cwd=TOOL, timeout=ask_timeout(), check=False,
                           env={**os.environ, "PYTHONPATH": TOOL})
 
 
