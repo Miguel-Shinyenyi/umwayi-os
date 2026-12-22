@@ -36,6 +36,14 @@ LINE_NEW = "Panel: judge %s session primed (new session)."
 LINE_NEW_DAY = "Panel: judge %s session primed (resumed, not primed today)."
 LINE_HELD = "Panel: judge %s session primed (resumed, already primed)."
 LINE_FAILED = "Panel: judge %s session primer failed, the vote goes on."
+LINE_OUT = "Panel: judge %s primer ended in %s, the vote is not asked."  # G-0476: a fixed class word, never the run's text
+OUT_CLASSES = ("usage_limit", "refused", "no_login")  # G-0476: a primer that ends so makes the ask fail at once too: it is not sent
+
+
+class Out(str):
+    """G-0476: the vote prompt of a judge whose primer turn ended in one of OUT_CLASSES. The caller does not send it: the primer's own run
+    stands for the ask, so the judge is marked out at once and the 62 s of the primer are not spent twice. `klass` is the class word."""
+    klass = None
 WHY_FILE = ".umwayi/panel-judge-why.log"
 WHY_LINES = 200
 WHY_TAIL = 6
@@ -108,8 +116,9 @@ def session_state(root, helper):
 LINE_SESSION = "Session: %s %s (judge run)"
 
 
-def before_vote(root, name: str, helper: str, prompt: str, turn, resume_platforms, out=print) -> str:
-    """The prompt to send for this vote. May run the primer turn first through `turn(text)` (exit code, or an exception). Never raises."""
+def before_vote(root, name: str, helper: str, prompt: str, turn, resume_platforms, out=print, ended=None) -> str:
+    """The prompt to send for this vote. May run the primer turn first through `turn(text)` (exit code, or an exception). Never raises.
+    G-0476: `ended()` (optional) names the class word of the primer run after a bad exit; one of OUT_CLASSES returns an `Out` prompt."""
     try:
         if os.environ.get(OFF) == "0" or not is_vote(prompt):
             return prompt
@@ -129,6 +138,15 @@ def before_vote(root, name: str, helper: str, prompt: str, turn, resume_platform
             ok = turn(primer_text()) == 0
         except Exception:  # noqa: BLE001  a primer that fails never fails the vote
             ok = False
+        try:
+            klass = None if ok or ended is None else ended()
+        except Exception:  # noqa: BLE001
+            klass = None
+        if klass in OUT_CLASSES:
+            out(LINE_OUT % (name, klass))
+            gone = Out(prompt)
+            gone.klass = klass
+            return gone
         if ok and helpersession.set_judge_primed(root, key, day):
             out((LINE_NEW_DAY if resumed else LINE_NEW) % name)
         else:

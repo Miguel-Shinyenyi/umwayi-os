@@ -336,18 +336,34 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
         def turn(text):  # G-0472: the primer turn is timed apart, so the log can say where the seconds went
             t0 = time.monotonic()
             try:
-                return _proc(root, helper, text).returncode
+                primer["p"] = _proc(root, helper, text)
+                return primer["p"].returncode
             finally:
                 primer["s"] = time.monotonic() - t0
-        prompt = judgeprime.before_vote(root, agent, helper, prompt, turn, JUDGE_RESUME_PLATFORMS)
+
+        def ended():  # G-0476: the class of a primer run that ended badly; a limit, a refusal or no login ends the vote's ask too
+            p0 = primer.get("p")
+            if p0 is None or p0.returncode in (0, None):
+                return None
+            from umwayi import verdictwhy
+            both0 = (p0.stdout or "") + "\n" + (p0.stderr or "")
+            found = verdictwhy.refusal(both0) if p0.returncode == 2 else None
+            klass0 = found["klass"] if found else verdictwhy.run_class(both0)
+            if klass0 != "usage_limit" and any(w in both0.lower() for w in LIMIT_WORDS):
+                klass0 = "usage_limit"
+            return klass0
+        prompt = judgeprime.before_vote(root, agent, helper, prompt, turn, JUDGE_RESUME_PLATFORMS, ended=ended)
     began = time.monotonic()
-    try:
-        p = _proc(root, helper, prompt)
-    except (OSError, subprocess.SubprocessError):
-        _note("no_finish")
-        if seat is not None:
-            seatwire.finish(root, seat, -1, "", user_text=user_text)
-        raise
+    if isinstance(prompt, judgeprime.Out):  # G-0476: the primer run itself stands for the ask: no second process, no second wait
+        p, began = primer["p"], time.monotonic()
+    else:
+        try:
+            p = _proc(root, helper, prompt)
+        except (OSError, subprocess.SubprocessError):
+            _note("no_finish")
+            if seat is not None:
+                seatwire.finish(root, seat, -1, "", user_text=user_text)
+            raise
     if seat is not None:
         seatwire.finish(root, seat, p.returncode, (p.stdout or "") + "\n" + (p.stderr or ""), user_text=user_text)
     both = (p.stdout or "") + "\n" + (p.stderr or "")

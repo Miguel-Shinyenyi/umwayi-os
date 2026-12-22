@@ -1704,6 +1704,10 @@
    "seconds": 8.6,
    "shard": 1
   },
+  "tests/test_g0476_panel_order.py": {
+   "seconds": 8.6,
+   "shard": 6
+  },
   "tests/test_g0477_copilot_repair.py": {
    "seconds": 8.6,
    "shard": 5

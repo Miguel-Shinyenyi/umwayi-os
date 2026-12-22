@@ -132,7 +132,7 @@ class StepTests(Case):
         a, b, c = self.fakes()
         with a, b, c:
             self.d.vote_waiting()
-        self.assertEqual([k for k, _ in self.calls], ["plan", "answer", "queue", "plan"])
+        self.assertEqual([k for k, _ in self.calls], ["answer", "plan", "queue", "plan"])
         self.assertFalse(self.calls[0][1], "the first pass of a vote holds its rechecks back")
         self.assertTrue(self.calls[3][1], "the late pass may recheck while the vote time lasts")
 
@@ -140,7 +140,7 @@ class StepTests(Case):
         a, b, c = self.fakes(cost=700)  # 600 s are allowed: the first vote uses it all
         with a, b, c:
             self.d.vote_waiting()
-        self.assertEqual([k for k, _ in self.calls], ["plan", "queue"], "G-0455: the queue step still takes its first three rows")
+        self.assertEqual([k for k, _ in self.calls], ["answer", "queue"], "G-0476: the answer used the time; G-0455: the queue step still takes its first three rows")
         used = [x for x in self.out if x.startswith("Panel: vote time used up for this slice")]
         self.assertEqual(used, ["Panel: vote time used up for this slice (700 s), the rest waits for the next slice."])
 
@@ -217,7 +217,7 @@ class DeadlineTests(StepTests):
         self.d._slice_deadline = self.clock + 30
         with a, b, c:
             self.d.vote_waiting()
-        self.assertEqual([k for k, _ in self.calls], ["plan"])
+        self.assertEqual([k for k, _ in self.calls], ["answer"])  # G-0476: the answer comes first, it was the vote that started before the deadline
 
     def test_the_next_slice_resumes(self):
         a, b, c = self.fakes()
@@ -227,7 +227,7 @@ class DeadlineTests(StepTests):
         self.d.reset_vote_clock()
         with a, b, c:
             self.d.vote_waiting()
-        self.assertEqual([k for k, _ in self.calls], ["plan", "answer", "queue", "plan"])
+        self.assertEqual([k for k, _ in self.calls], ["answer", "plan", "queue", "plan"])
 
 
 class AskCapTests(unittest.TestCase):
@@ -290,19 +290,19 @@ class ReserveTests(StepTests):
         with mock.patch.object(rootstate, "read", return_value=plans), mock.patch.object(panelstep, "plan", plan), \
                 mock.patch.object(panelstep, "answer", answer), mock.patch.object(panelstep, "queue_decisions", queue):
             self.d.vote_waiting(phase="first")
-            self.assertEqual(calls, ["plan", "answer", "queue"], "one plan vote used its share; the answers and the queue step ran")
+            self.assertEqual(calls, ["answer", "plan", "plan", "queue"], "G-0476: the answers first; each plan vote is slow, the plans use their share, the queue step ran")
             self.d.vote_waiting(phase="late")
         self.assertLessEqual(self.clock, 1800 + 200, "the slice ends at 1800 s plus at most one helper turn")
-        self.assertEqual(calls[3:], ["plan"], "the rechecks came last and stopped at the slice end")
+        self.assertEqual(calls[4:], ["plan"], "the rechecks came last and stopped at the slice end")
 
     def test_the_first_phase_keeps_the_rechecks_and_the_late_phase_takes_them(self):
         a, b, c = self.fakes()
         self.d._reserve_start, self.d._reserve_s, self.d._slice_deadline = self.clock, 540, self.clock + 540
         with a, b, c:
             self.d.vote_waiting(phase="first")
-            self.assertEqual([k for k, _ in self.calls], ["plan", "answer", "queue"])
+            self.assertEqual([k for k, _ in self.calls], ["answer", "plan", "queue"])
             self.d.vote_waiting(phase="late")
-        self.assertEqual([k for k, _ in self.calls], ["plan", "answer", "queue", "plan"])
+        self.assertEqual([k for k, _ in self.calls], ["answer", "plan", "queue", "plan"])
 
 
 DROID_402 = ('402 {"detail":"You\'re out of free usage. Add a payment method to continue.","title":"Payment Required",'
