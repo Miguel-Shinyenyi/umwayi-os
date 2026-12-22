@@ -210,7 +210,16 @@ CHILD_ENV_NAMES = ("HOME", "USER", "LOGNAME", "PATH", "SHELL", "LANG", "LANGUAGE
 CHILD_ENV_SET = {"CLAUDE_AGENT_ACP_PROTOCOL": "v1"}
 
 
+MUSE_FIRST_MODEL = "muse-spark-1.3"  # G-0449: the standing Muse model, the first of a Muse turn when the agent names none
 ROUTE_DEFAULT_MODEL = "default"  # G-0444: the memory key of a route CLI's own model (no model flag), the first candidate of its turn
+
+
+def _muse_word_ok(word) -> bool:
+    try:
+        muse.check_model(word)
+        return True
+    except ValueError:
+        return False
 
 
 def route_usage_limit(code) -> bool:
@@ -793,8 +802,13 @@ def check_text(text: str, root: Path) -> tuple:
                         and all(routeplatform.model_word_ok(m) for m in models) and len(set(models)) == len(models)):
                     problem(f"{label}: models must be a list of 1 to {MAX_MODELS} further model words of this CLI "
                             f"({routeplatform.MODEL_WORD_RULE}), each named once", "agents", i, "models")
+            elif pname == "muse":  # G-0449: further Muse models, used only on a usage limit, after muse-spark-1.3
+                if not (isinstance(models, list) and 0 < len(models) <= MAX_MODELS and len(set(map(str, models))) == len(models)
+                        and all(isinstance(m, str) and _muse_word_ok(m) for m in models) and model not in models and MUSE_FIRST_MODEL not in models):
+                    problem(f"{label}: models must be a list of 1 to {MAX_MODELS} further Muse model words ({muse.MODEL_MESSAGE}), "
+                            f"each named once and none of them the model or {MUSE_FIRST_MODEL}", "agents", i, "models")
             elif pname != "opencode":
-                problem(f"{label}: models is only for platform opencode, {', '.join(routeplatform.MODEL_PLATFORMS)}", "agents", i, "models")
+                problem(f"{label}: models is only for platform opencode, muse, {', '.join(routeplatform.MODEL_PLATFORMS)}", "agents", i, "models")
             elif not (isinstance(models, list) and 0 < len(models) <= MAX_MODELS
                       and all(isinstance(m, str) and _OPENCODE_MODEL.fullmatch(m) for m in models)
                       and len(set(models)) == len(models) and model not in models):
@@ -963,7 +977,7 @@ def check_text(text: str, root: Path) -> tuple:
                                 tuple(env_keep) if isinstance(env_keep, list) else (), confine is True,
                                 token_env if isinstance(token_env, str) and pname == "claude-code" else None,
                                 writes is True and (pname == "muse" or routeplatform.is_route_platform(pname)),
-                                tuple(models) if isinstance(models, list) and (pname == "opencode" or pname in routeplatform.MODEL_PLATFORMS) else (),
+                                tuple(models) if isinstance(models, list) and (pname in ("opencode", "muse") or pname in routeplatform.MODEL_PLATFORMS) else (),
                                 tuple(fallbacks) if isinstance(fallbacks, list) and pname == "muse" else (),
                                 compaction if isinstance(compaction, str) and pname == "muse" else None,
                                 tool_bytes if isinstance(tool_bytes, int) and not isinstance(tool_bytes, bool)
@@ -2621,6 +2635,7 @@ class _Run:
         self.gate = None  # login: the gate of the checks before the sign-in (the program found, for the check after)
         self.budget = None  # budget governor: the reservation of this start (run id, micros, units, receiver)
         self.model_gone_name = None  # try 7, Opt-2: the gone model when a Muse run ends with the model_gone refusal, else None
+        self.model_used_up = False  # G-0449: a Muse run that ends with the usage credits used up; the ACP end sets it for OpenCode
         self.muse_output = bytearray()  # a Muse run: the first bytes of its standard output, for the model_gone scan
         self._muse_thread = None  # a Muse run: the thread that drains its standard output to the terminal
         self._err_spool = None  # G-0430: a route run: its error stream goes to a temporary file, is read back, then written to the same place
@@ -4013,6 +4028,11 @@ class _Run:
         seconds = round(time.monotonic() - self.started)
         gone = self._model_gone(code)
         self.model_gone_name = gone[0] if gone is not None else None
+        if gone is None and self.mode == RUN and a.platform == "muse" and code != 0:  # G-0449: Muse's usage limit signal: its credits used up
+            try:
+                self.model_used_up = muse.no_credits(bytes(self.muse_output).decode("utf-8", "replace"))
+            except (OSError, ValueError):
+                self.model_used_up = False
         if gone is not None:
             name, line = gone
             why = self.log(f"Agent {a.name} ended: model_gone (model {name}) after {seconds} s",
@@ -4164,8 +4184,9 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
         if problem is not None:
             raise UsageError(f"agent: {problem}. Nothing was started.")
     route_turn = agent.platform in routeplatform.MODEL_PLATFORMS and bool(agent.models)  # G-0444: a route CLI with further model words
-    turn_base = replace(agent, model=ROUTE_DEFAULT_MODEL) if route_turn else agent  # its own default model is the first candidate
-    if (agent.platform == "opencode" or route_turn) and modelturn.all_used_up(root, turn_base, str(clock())[:10]):
+    muse_turn = agent.platform == "muse" and bool(agent.models) and not agent.fallback_models  # G-0449: further Muse models, only on a usage limit
+    turn_base = replace(agent, model=ROUTE_DEFAULT_MODEL) if route_turn else (replace(agent, model=agent.model or MUSE_FIRST_MODEL) if muse_turn else agent)  # its own default model is the first candidate
+    if (agent.platform == "opencode" or route_turn or muse_turn) and modelturn.all_used_up(root, turn_base, str(clock())[:10]):
         return Result(2, [f"Agent {agent.name}: every model is used-up for today. Nothing was started. (exit 2)"])
 
     def start(a, text, wait_s, opts=None):
@@ -4193,6 +4214,12 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
                        worktree=None if workdir is None else os.path.basename(a.workdir), scope_file=scope_file,
                        task_id=task_id, session=sess)
             result = run.go()
+            try:  # G-0449: a usage limit in any role writes the at-limit record that every draw reads (an agent with `models:` turns instead)
+                if result.code != 0 and not a.models and (getattr(run, "model_used_up", False) is True
+                                                           or (a.platform in routeplatform.declared() and _LAST_ROUTE.get("klass") == "usage_limit")):
+                    modelturn.note_usage_limit(root, a.name, str(clock())[:10])
+            except Exception:  # noqa: BLE001  a record that cannot be written never changes a run
+                pass
             if sess is not None:
                 # A run that was refused or asked (2, 3, 64) before any program started made no session: write nothing down
                 # and say nothing about it, or the next start would look for a session that never existed.
@@ -4262,7 +4289,7 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
             lines.append(fallback_line(agent.name, gone, nxt))
             using = replace(agent, model=nxt)
 
-    if (agent.platform != "opencode" and not route_turn) or not agent.models:
+    if (agent.platform != "opencode" and not route_turn and not muse_turn) or not agent.models:
         return once(agent)[1]
     # The owner, 2026-12-12: "have it change across the free multiple models when one is used up". A model that answers
     # that its usage limit is reached is written down for the day, and the run is done again with the next model of the

@@ -72,6 +72,25 @@ def _session(root, helper):
         return None
 
 
+def session_state(root, helper):
+    """G-0449: `new`, `resumed` or `none` for the session a judge run of `helper` uses, read from the session record (counts and keys,
+    never text), or None when agents.yaml cannot say. Never raises."""
+    try:
+        found = _session(root, helper)
+        if found is None:
+            return None
+        key = found[1]
+        if key is None:
+            return "none"
+        record = helpersession.read_record(root, key)
+        return "resumed" if record and record.get("count", 0) > 0 else "new"
+    except Exception:  # noqa: BLE001
+        return None
+
+
+LINE_SESSION = "Session: %s %s (judge run)"
+
+
 def before_vote(root, name: str, helper: str, prompt: str, turn, resume_platforms, out=print) -> str:
     """The prompt to send for this vote. May run the primer turn first through `turn(text)` (exit code, or an exception). Never raises."""
     try:

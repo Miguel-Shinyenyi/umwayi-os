@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 import time
 
-from deploy import judgelimit, shadow
+from deploy import judgelimit, judgeprime, shadow
 from umwayi import failurectx, panel, verdictwhy
 
 LINE_UNCLEAR = "gave no verdict line, counted as reject (unclear)"
@@ -45,6 +45,7 @@ class JudgeLog:
         self.asks, self.last, self.root = 0, {}, None
         self.retry, self.retried, self._again = retry, set(), None  # G-0415: one more ask per silent judge per vote
         self.unavailable, self.one_word = set(), set()  # G-0446: judges out for this vote; judges asked for one word
+        self.noted = set()  # G-0449: one failure row per silent judge and vote, whatever the number of asks
 
     def run(self, root, agent, prompt, *args, **kw):
         self._again = None
@@ -118,6 +119,7 @@ class JudgeLog:
         self.root = root
         shadow.forget_outcome()  # a fixed fact of an earlier run is never read for this one
         start, text, fault = self.clock(), None, None
+        state = judgeprime.session_state(root, agent) if isinstance(root, (str, bytes)) or hasattr(root, "__fspath__") else None  # G-0449: before the run
         try:
             text = inner(root, agent, prompt, *args, **kw)
             return text
@@ -126,6 +128,11 @@ class JudgeLog:
             raise
         finally:
             self._say(agent, prompt, text, round(self.clock() - start, 1), fault)
+            if state is not None:
+                try:
+                    self.out(judgeprime.LINE_SESSION % (agent, state))  # G-0449: one fixed line per judge run, from the session record
+                except Exception:  # noqa: BLE001  a line never breaks a vote
+                    pass
 
     def _say(self, agent, prompt, text, took, fault) -> None:
         try:
@@ -171,7 +178,8 @@ class JudgeLog:
                 self._again = word  # G-0415: the run ended well and said nothing usable: one more ask is worth it
             elif not fault and not limit and why == "ran" and code == 2 and klass and klass not in verdictwhy.NO_RETRY:
                 self._again = klass  # G-0425 (Q-1188): a bad exit of a kind that can pass (not a sign in, a model or an argument): one more ask
-            if self.root is not None:  # G-0400 (Q-1154): the same facts, kept for the next plan and vote
+            if self.root is not None and agent not in self.noted:  # G-0400 (Q-1154): the same facts, kept for the next plan and vote
+                self.noted.add(agent)
                 failurectx.note(self.root, "silent_judge", agent=agent, cls="usage_limit" if limit else "no_answer",
                                 code=code if isinstance(code, int) else None, seconds=took, limit=limit)
         except Exception:  # noqa: BLE001  a line about a judge never breaks a vote

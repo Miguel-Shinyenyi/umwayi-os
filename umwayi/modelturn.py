@@ -67,6 +67,16 @@ def mark_helper_limit(root, agent, today: str) -> bool:
         return False
 
 
+def note_usage_limit(root, agent_name: str, today: str) -> bool:
+    """G-0449: a run of any role (builder, tester, guide, judge) ended with a usage limit: the agent is written into the day record
+    that every role draw reads, as a judge's limit is (`roleseats.mark_out`). True when it was written."""
+    try:
+        from umwayi import roleseats
+        return bool(roleseats.mark_out(root, agent_name, today))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _switch_run_ids(root, agent_name: str) -> tuple:
     """(the latest budget run id of the agent or None, the supervised run id or None). Reads only, never raises."""
     bud, sup = None, None

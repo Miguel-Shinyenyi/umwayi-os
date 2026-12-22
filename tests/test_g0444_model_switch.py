@@ -52,11 +52,10 @@ class ValidatorTests(unittest.TestCase):
                 _, problems = check(row("a", "droid", "droid", f"    models: {bad}\n"), self.root, self.work)
                 self.assertTrue(problems)
 
-    def test_models_stay_refused_for_muse(self):  # G-0448: copilot, cursor, grok and hermes take `models:` too (tests/test_g0448_model_rotation_all.py)
-        for platform, command in (("muse", "muse"),):
-            with self.subTest(platform=platform):
-                _, problems = check(row("a", platform, command, "    models: [m-one]\n"), self.root, self.work)
-                self.assertTrue(problems)
+    def test_muse_takes_models_but_not_the_standing_model_or_a_bad_word(self):  # G-0449: Muse takes `models:` (tests/test_g0449_limits_session_muse.py)
+        for bad in ("[muse-spark-1.3]", "[a b]"):
+            _, problems = check(row("a", "muse", "muse", f"    models: {bad}\n"), self.root, self.work)
+            self.assertTrue(problems, bad)
 
     def test_a_model_key_is_still_refused_for_a_route_cli(self):
         _, problems = check(row("a", "droid", "droid", "    model: m-one\n"), self.root, self.work)
