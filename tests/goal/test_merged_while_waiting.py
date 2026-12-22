@@ -5,7 +5,9 @@ were opened. Both pull requests were repaired and merged, and both tasks went on
 """
 from __future__ import annotations
 
+import os
 import unittest
+from unittest import mock
 
 from tests.goal import cmdsupport as cs
 from tests.goal import runsupport as rs
@@ -15,6 +17,15 @@ from umwayi import taskqueue
 
 
 class MergedWhileWaitingTests(cs.CmdCase):
+    def setUp(self):
+        super().setUp()
+        # The goal claim (G-0352) is not under test here: with it set in the caller's environment a plan is refused.
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("UMWAYI_CLAIM", None)
+        os.environ.pop("UMWAYI_QUEUE_SIDE", None)  # a side letter changes the goal number the test expects
+
     def waiting(self, reason="fix_cap"):
         """A task whose work is on its branch and that then went to the owner, as after the fix cap."""
         goal = self.g_approved()

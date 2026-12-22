@@ -244,6 +244,20 @@ def state_error(v):
     return error_line(v) or bool(publish_names(v))
 
 
+CHAT_BY = ("owner", "panel")  # M0030: who gave the merge authority in the chat (a fixed short word)
+CHAT_WORDS_MAX = 200
+
+
+def chat_by(v):
+    """True for a fixed word of CHAT_BY."""
+    return isinstance(v, str) and v in CHAT_BY
+
+
+def chat_words(v):
+    """True for the owner's words of a chat yes: one printable line of 1 to 200 characters, no line break."""
+    return isinstance(v, str) and 1 <= len(v) <= CHAT_WORDS_MAX and v.isprintable()
+
+
 def failure_line(v):
     """True for a line a fix try may show as its Failure: the checker's error line, the publish test line or the CI line
     of test ids."""
@@ -260,7 +274,7 @@ def _merge_main(v):
 # muse try 6, step 18: the verdicts of the combined-tip recheck read as the tester's (and the guide's) verdicts do,
 # marked with `"combined": True`, so a reader can tell the combined run from the task's own runs.
 _COMBINED_MARK = {"combined": lambda v: v is True}
-OPTIONAL_KEYS = {"state": {"error": state_error}, PANEL_KIND: {"lines": panel_lines},
+OPTIONAL_KEYS = {"state": {"error": state_error, "by": chat_by, "words": chat_words}, PANEL_KIND: {"lines": panel_lines},
                  "check_result": _COMBINED_MARK, "guide_check": _COMBINED_MARK,
                  # muse try 6, step 8: a main merge names the tip of origin/main it tried against
                  MAIN_MERGE_KIND: {"main": _merge_main},
