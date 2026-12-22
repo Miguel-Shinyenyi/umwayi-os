@@ -264,7 +264,8 @@ class BuilderTurnTests(Case):
         turns = ("claude-build", "oc-build", "claude-build2")
         self.assertEqual(self.approve(turns), (True, "oc-build", "ollama/m", ""))  # OpenCode runs its own model, no effort
         self.assertEqual(self.approve(turns), (True, "claude-build2", "sonnet", "high"))  # what the owner chose for that helper
-        self.assertEqual(self.approve(turns), (True, "claude-build", "sonnet", "high"))
+        # G-0437: claude-build2 and claude-build are one helper, so the helper that built last is not drawn again: OpenCode builds
+        self.assertEqual(self.approve(turns), (True, "oc-build", "ollama/m", ""))
         self.assertEqual(sum("take turns" in line for line in self.said), 3)
 
     def test_a_builder_goal_approve_refuses_is_passed_and_the_next_one_builds(self):
@@ -369,8 +370,9 @@ class TaskTurnTests(Case):
         for r in roles:
             self.assertNotEqual(r["builder"], r["tester"])
         # the next goal goes on from the builder of the last task, not from the goal's first builder
+        # G-0437: and the helper that held the builder seat of the last goal (OpenCode) is not drawn again at once
         _goal, roles = self.approve(builders, tasks=1)
-        self.assertEqual([r["builder"] for r in roles], ["oc-build"])
+        self.assertEqual([r["builder"] for r in roles], ["claude-build2"])
 
     def test_the_testers_take_turns_for_each_task_and_never_test_their_own_build(self):
         self.g_approved()
@@ -591,7 +593,11 @@ class PlanVoteShadowRowTests(Case):
             return line(nonce, "accept", ["ok"], "fine")
         self.assertEqual(panelstep.plan(self.root, goal2, "claude-guide", ["claude-guide", "muse-code", "opencode"],
                                         run=silent_run, when=self.when, out=self.out.append, seed=SEED,
-                                        shadow_file=self.shadow, auto=True), "owner")
+                                        shadow_file=self.shadow, auto=True), "wait")  # G-0437: a silent judge makes the vote wait
+        calls.clear()
+        self.assertEqual(panelstep.plan(self.root, goal2, "claude-guide", ["claude-guide", "muse-code", "opencode"],
+                                        run=silent_run, when=self.when, out=self.out.append, seed=SEED,
+                                        shadow_file=self.shadow, auto=False), "owner")
         row = shadow.read_rows(self.shadow)[-1]
         self.assertEqual(row["word"], "judge_silent")
         self.assertTrue(any("judge_silent" in found for found in self.out))

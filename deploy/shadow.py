@@ -645,10 +645,15 @@ def seats_line(roles) -> str | None:
     """The one fixed line of a vote with a rotation, or None for a vote drawn by the seed alone."""
     if getattr(roles, "vote", None) is None:
         return None
-    const = roles.constant or "none (the author is of that helper)"
-    drawn = roles.judges[1:] if roles.constant else roles.judges
-    return (f"Panel seats: constant {const}, drawn {' and '.join(drawn)}, reserve {roles.reserve or 'none'} "
+    return (f"Panel seats: judges {' and '.join(roles.judges)}, reserve {roles.reserve or 'none'} "
             f"(vote {roles.vote} of the rotation).")
+
+
+def rotation_lines(roles) -> list:
+    """G-0437: one fixed line for each seat that a helper holds again because no other candidate was left."""
+    from umwayi import rolerotation
+    seats = {"judge1": roles.judges[0], "judge2": roles.judges[1], "reserve": roles.reserve}
+    return [rolerotation.repeat_line(seats[r], r) for r in getattr(roles, "repeats", ()) if seats.get(r)]
 
 
 def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Roles:
@@ -669,8 +674,16 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
     platforms = platforms_of(root, names)
     mine = platforms[names.index(builder)] if builder in names else platforms_of(root, [builder])[0]
     writers = writers_of(root, names)
-    return panel.pick(seed, key, builder, mine, [(n, p) for n, p in zip(names, platforms) if n not in writers],
-                      constant=CONSTANT_JUDGE_PLATFORM, pool=JUDGE_RESUME_PLATFORMS, vote=next_vote(root, seed))
+    from umwayi import rolerotation
+    members = [(n, p) for n, p in zip(names, platforms) if n not in writers]
+    roles = panel.pick(seed, key, builder, mine, members, pool=JUDGE_RESUME_PLATFORMS, vote=next_vote(root, seed),
+                       last=rolerotation.last_helpers(root))  # G-0437: no constant seat; no helper twice in a row in one seat
+    if roles.vote is not None:
+        plat = dict(members)
+        for seat, name in (("judge1", roles.judges[0]), ("judge2", roles.judges[1]), ("reserve", roles.reserve)):
+            if name:
+                rolerotation.save(root, seat, name, plat.get(name, ""))
+    return roles
 
 
 def seat_of(root, author: str, names) -> str | None:
@@ -872,7 +885,6 @@ def retry_due(file, number, head, day_left, today=None) -> bool:
 
 # The owner, 2026-12-21 (Q-1145): a judge is called in only from the platforms proven to resume their session.
 JUDGE_RESUME_PLATFORMS = ("claude-code", "muse", "opencode", "copilot", "droid", "codex", "antigravity", "vibe")  # G-0398: the Mac test of 2026-12-21 resumed codex, agy and vibe too; hermes has no read only word, amp, kimi and gemini are off the free rule
-CONSTANT_JUDGE_PLATFORM = "claude-code"  # the owner, 2026-12-21: the Claude Code agent always judges; the other seats shuffle
 
 
 def reseat_next(root, builder, names, roles: panel.Roles, silent: str):

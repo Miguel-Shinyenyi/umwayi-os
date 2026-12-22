@@ -197,6 +197,28 @@ A rule in `rules.yaml` or a named guard of the code (`umwayi/amend.py`, registry
 - 2026-12-13 (owner, "a lot of unneeded waiting"): the judges vote while the checks run, and a vote is kept for its head and taken once (`panel-votes.jsonl`, [how the driver uses it](modal-deploy.md)). The merge conditions are unchanged.
 - 2026-12-12 (owner): approving a plan and answering a retry should not need the owner's hands at a terminal. `goal approve` and `goal answer` take the panel's way when the owner's rules say Yes to `panel_approve` or `panel_answer`; `goal merged` does not.
 
+## Role rotation (G-0437)
+
+The constant Claude Code seat of 2026-12-21 is gone (owner, 2026-12-22): every seat shuffles, and the seats line reads `Panel seats: judges A and B, reserve C (vote N of the rotation).` The helper chosen for a role (judge seat 1, judge seat 2, reserve, builder, tester) is not the helper that held that role last time (`umwayi/rolerotation.py`, record `.umwayi/role-rotation.json`, mode 0600, role to agent and helper only); a repeat happens only when no other candidate is left and prints `Role rotation: NAME held ROLE last time and is the only candidate left.` The author never judges, silent judges are replaced, switched off CLIs are never drawn, and builder, tester and guide of one goal stay three different agents. The guide is drawn by the loop's own turn (`goalloop._guide_turn`), which already moves on from the last guide.
+
+## What the panel answers on the needs you list
+
+G-0437 (owner, 2026-12-22). A task that waits as `needs owner` gets a panel vote (`deploy/panelstep.py`). The table of every cause is `umwayi/needsyou.py` `TABLE`, pinned by `tests/test_g0437_panel_answers_needs_you.py` so a new cause cannot wait without a row. The panel still needs the owner's `panel_answer` rule and the shadow rows. One automatic answer for each task and cause (`auto_answered` in the task file); the second wait goes to the owner. The word `0` in `UMWAYI_NEEDS_YOU_PANEL` turns the two new steps off; the kill switch stops them.
+
+| Cause | Who | Safe step |
+| --- | --- | --- |
+| `busy`, `stale` retries | panel | yes (as before) |
+| `leftover` with only its own clean worktree and branch | panel | remove the worktree (no force, branch kept), then yes |
+| `leftover` that is dirty, unlisted or at the cap | owner | none |
+| `fix_cap` after two exit classes that are helper faults (`no_model`, `no_login`, `acp_session`, `acp_prompt`, `acp_closed`, `usage_limit`, `timed_out`, `network`, `refused`, `bad_args`) | panel | the next builder of the project list on another platform whose CLI is on, then yes |
+| `fix_cap` after a failed check or tests (`other`, `exit_code`) | owner | none |
+| read only `ask`, a tester that all passed (`unclear`) | panel | yes once (as before) |
+| budget, broker, guard files, unchecked tool call, dirty worktree, closed pull request, set up faults | owner | none |
+
+Plan votes (`PLAN_TABLE`). When both seated judges refuse a plan with a reason word, the goal is not sent to the owner: the goal is stopped and its queue row is planned again by `goal next`, with the reason words (and how many judges gave each) and the refused task sentences added to the goal text as data, not instructions. The first plan is round 1; there are at most `MAX_PLAN_ROUNDS` = 5 plans (4 replans). Each round prints `Plan round N of 5 for goal G-X: judges refused (reasons: WORD N); the plan is made again with these reasons.`; after round 5 it prints `Plan refused in 5 rounds, goal G-X goes to the owner.` and the row waits for the owner as before. A silent judge is never an answer: a reserve judge sits in (up to three times), and with none left the vote waits for the next slice. `panel.decide` says when a vote is complete (two verdicts, never a missing one). The two steps need `panel_approves` and are off with `UMWAYI_NEEDS_YOU_PANEL=0` and under the kill switch.
+
+The panel reads fixed words only: the cause, the exit class lines the run writes to the owner's why file (`<role> helper exit class WORD`, our own line, never helper text), yes or no for a clean worktree, and names from the project's lists. It prints one line: `Needs you: goal G-X task T-N cause WORD answered by the panel: ACTION`.
+
 ## Open questions
 
 - **Q-p1.** Which three agent names form the panel, and which of them may build? Recommendation: decide after each has one recorded read only judge run.

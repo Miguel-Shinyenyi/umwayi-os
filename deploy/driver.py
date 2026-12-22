@@ -1302,6 +1302,9 @@ class Driver:
                 jl.summary(f"goal {goal}")
                 voted += 1
                 lines.append(REVET_VOTED.format(goal=goal, word=what))
+                if auto and what == "replan" and self.stop_refused_plan(goal, why="its plan was refused and is made again from its row"):  # G-0437
+                    stopped += 1
+                    lines.append(REVET_STOPPED.format(goal=goal, reason="replan"))
                 if auto and what == "refuse" and self.stop_refused_plan(goal):
                     stopped += 1
                     lines.append(REVET_STOPPED.format(goal=goal, reason="judges_refuse"))
@@ -1362,6 +1365,8 @@ class Driver:
                                                 **({"run": jl.run} if plan is None else {}))
                 jl.summary(f"goal {goal}")
                 done += 1
+                if auto and what == "replan":
+                    self.stop_refused_plan(goal, why="its plan was refused and is made again from its row")  # G-0437
                 if auto and what == "refuse":
                     self.stop_refused_plan(goal)
             for (goal, task), st in sorted((state.tasks or {}).items()):
@@ -1369,7 +1374,8 @@ class Driver:
                 if st != "needs owner" or done >= MAX_JUDGED or f"answer:{goal}:{task}" in voted or not self.seated(builder):
                     continue
                 jl = judgelog.JudgeLog(self.out)
-                what = (answer or panelstep.answer)(str(self.root), goal, task, builder, list(self.p.panel), **kw,
+                more = {"builders": tuple(self.p.builders)} if getattr(self.p, "builders", ()) and answer is None else {}  # G-0437
+                what = (answer or panelstep.answer)(str(self.root), goal, task, builder, list(self.p.panel), **kw, **more,
                                                     **({"run": jl.run} if answer is None else {}))
                 jl.summary(f"goal {goal} task {task}")
                 done += 1

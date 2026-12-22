@@ -274,7 +274,7 @@ def _check_allowances(v):
 
 def _check_goal(obj, goal):
     keys = set(obj) - {PLAN_SPENT_KEY, REFUSED_CONTEXT_KEY, REFUSED_SIZE_KEY, REFUSED_PROTECTED_KEY, REFUSED_SHAPE_KEY, REFUSED_ASK_KEY,
-                       REFUSED_EXIT_KEY, REFUSED_REQUESTS_KEY, REFUSED_MAX_TURNS_KEY, PR_MODE_KEY, ALLOWANCES_KEY}
+                       REFUSED_EXIT_KEY, REFUSED_REQUESTS_KEY, REFUSED_MAX_TURNS_KEY, PR_MODE_KEY, ALLOWANCES_KEY, ROUNDS_KEY, REASONS_KEY}
     if keys != set(GOAL_KEYS) or obj["goal"] != goal or obj["version"] != 1:
         raise GoalError("the goal file has the wrong shape")
     if PR_MODE_KEY in obj and obj[PR_MODE_KEY] not in PR_MODES:
@@ -301,6 +301,19 @@ def _check_goal(obj, goal):
             raise GoalError("the goal file has the wrong shape")
     if ALLOWANCES_KEY in obj:
         _check_allowances(obj[ALLOWANCES_KEY])
+    if ROUNDS_KEY in obj:
+        n = obj[ROUNDS_KEY]
+        if not (isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= MAX_PLAN_ROUNDS):
+            raise GoalError("the goal file has the wrong shape")
+    if REASONS_KEY in obj:
+        r = obj[REASONS_KEY]
+        ok = (isinstance(r, dict) and set(r) == {"words", "titles"} and isinstance(r["words"], dict) and len(r["words"]) <= 12
+              and all(isinstance(k, str) and re.fullmatch(r"[a-z_]{1,24}", k) and isinstance(v, int) and not isinstance(v, bool)
+                      and 1 <= v <= 2 for k, v in r["words"].items())
+              and isinstance(r["titles"], list) and len(r["titles"]) <= 8
+              and all(isinstance(t, str) and len(t) <= 160 for t in r["titles"]))
+        if not ok:
+            raise GoalError("the goal file has the wrong shape")
     return obj
 
 
@@ -416,6 +429,16 @@ def _check_roles(r):
 
 # Muse try 7, budget: the one allowance of a task answered yes with its budget spent. Optional, so older task
 # files read. Both keys go together: the UU added to the task budget once, and the day it was granted.
+# G-0437: the causes the panel or the loop already answered for this task by itself (`umwayi/needsyou.py`): fixed words, so a
+# second automatic answer for the same cause is refused and the owner gets it. Optional, so older task files read.
+AUTO_KEY = "auto_answered"
+# G-0437 (owner, 2026-12-22): a plan the judges refused is made again from its queue row with their reasons. `plan_rounds` is the
+# round of this goal's plan (1 for the first); `plan_reasons` the fixed reason words with their counts and the task sentences
+# of the refused plan, which the next planning text carries as data (`goal._next_text`).
+ROUNDS_KEY = "plan_rounds"
+REASONS_KEY = "plan_reasons"
+MAX_PLAN_ROUNDS = 5
+_AUTO_WORD = re.compile(r"^[a-z_]{1,32}$")
 ALLOWANCE_UU_KEY = "allowance_uu"
 ALLOWANCE_AT_KEY = "allowance_at"
 _ALLOWANCE_DAY_RX = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -459,7 +482,7 @@ def builder_of(root, goal, task):
 
 
 def _check_task(obj, task):
-    keys = set(obj) - {BLOCKED_KEY, MEASURED_KEY, ROLES_KEY, ALLOWANCE_UU_KEY, ALLOWANCE_AT_KEY}
+    keys = set(obj) - {BLOCKED_KEY, MEASURED_KEY, ROLES_KEY, ALLOWANCE_UU_KEY, ALLOWANCE_AT_KEY, AUTO_KEY}
     if keys != set(TASK_KEYS) or obj["id"] != task or obj["version"] != 1 or obj["state"] not in TASK_STATES:
         raise GoalError("the task file has the wrong shape")
     if BLOCKED_KEY in obj:
@@ -470,6 +493,10 @@ def _check_task(obj, task):
         _check_measured(obj[MEASURED_KEY])
     if ROLES_KEY in obj:
         _check_roles(obj[ROLES_KEY])
+    if AUTO_KEY in obj:
+        auto = obj[AUTO_KEY]
+        if not (isinstance(auto, list) and len(auto) <= 8 and all(isinstance(w, str) and _AUTO_WORD.fullmatch(w) for w in auto)):
+            raise GoalError("the task file has the wrong shape")
     if (ALLOWANCE_UU_KEY in obj) != (ALLOWANCE_AT_KEY in obj):
         raise GoalError("the task file has the wrong shape")
     if ALLOWANCE_UU_KEY in obj:

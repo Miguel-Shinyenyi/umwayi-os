@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from umwayi import kill, logbook, routeplatform, rules, watched
+from umwayi.rolerotation import take
 
 SOURCE = "umwayi panel"
 TAG = "UMWAYI-VERDICT"
@@ -62,14 +63,17 @@ def read_only_block(blocked) -> bool:
 PLAIN_REASON = "leftover"  # the owner, 2026-12-14 (fewer asks): a leftover wait with nothing in the way is a retry too
 
 
-def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False) -> bool:
+def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False, swap=False) -> bool:
     """May the panel answer a task that needs the owner? A retry (busy, stale) as before; once for a task, an
     `ask` whose block is `read_only_block`; and, once for a task, a `leftover` wait that is `plain`: the caller looked
     and nothing is left over but the task's own branch (`panelstep.plain_leftover`), so a yes only starts the task again
     where its work is; and, once for a task, an `unclear` wait whose recorded tester verdicts all passed
     (`panelstep.tester_all_passed`), so a yes only answers a result the tester already passed. `earlier`: how many
     votes on an answer this task already had. A second such wait goes to the owner: a task that stops the same way
-    twice needs a person."""
+    twice needs a person. G-0437: and, once for a task, a `fix_cap` wait when `swap` is True: the caller found that the last tries
+    ended in a helper fault and that another builder can go on (`needsyou.infra_failure`, `needsyou.next_builder`)."""
+    if reason == "fix_cap":
+        return swap is True and earlier == 0
     if reason == PLAIN_REASON:
         return plain is True and earlier == 0
     if reason == "unclear":
@@ -125,7 +129,8 @@ class Roles:
     same_helper: bool = False  # one judge is of the author's helper (a panel of two helpers)
     reserve: str | None = None  # the third seat: the first to sit in for a judge that stays silent (drawn with the two)
     vote: int | None = None  # the vote number of the rotation that gave the drawn seats (None: drawn by the seed alone)
-    constant: str | None = None  # the judge of the constant seat, when this vote has one
+    constant: str | None = None  # not used since G-0437 (the owner removed the constant seat, 2026-12-22): always None
+    repeats: tuple = ()  # the seats (`rolerotation` words) held by the same helper as last time because no other candidate was left
 
 
 @dataclass(frozen=True)
@@ -173,7 +178,7 @@ def _drawn(by_helper, rank, closed, pool, vote) -> list:
     return [min(by_helper[p], key=rank) for p in helpers[start:] + helpers[:start]]
 
 
-def pick(seed: str, key: str, author: str, author_platform, members, constant=None, pool=None, vote=None) -> Roles:
+def pick(seed: str, key: str, author: str, author_platform, members, constant=None, pool=None, vote=None, last=None) -> Roles:
     """The two judges of one vote, by helper. `members` are the panel's (name, platform) pairs that may judge. The author
     is never a judge. Each helper other than the author's gives at most one judge, drawn by the seed among its agents.
 
@@ -182,11 +187,11 @@ def pick(seed: str, key: str, author: str, author_platform, members, constant=No
     judge and the second is another agent of the author's helper, never the author; `same_helper` is then true, because
     that judge shares the author's blind spots, and the caller writes it down.
 
-    Constant seat (the owner, 2026-12-21): when `constant` names a helper (claude-code) that has an agent on the panel and
-    is not the author's, that helper's agent is always the first judge. The second judge is drawn fresh for each vote
-    among the other helpers, and the third seat, `reserve`, is drawn with it and is the first to sit in for a silent
-    judge. Only helpers of `pool` (those that can resume their session) are drawn. If the author is of the constant
-    helper, or the panel has no such agent, or too few helpers remain, the draw is the plain one above."""
+    Rotation (G-0437, the owner, 2026-12-22: no constant seat, no helper twice in a row in one role): with a `vote` number and a
+    `pool` (the helpers that can resume their session) the other helpers take the seats in turn, one agent each. A seat is not
+    given to the helper that held it last time (`last`: seat word -> helper, from `rolerotation`); only when no other helper is left
+    does that helper sit again, and the seat is named in `Roles.repeats`. `constant` is kept for old callers and is not used.
+    With no vote or too few helpers the draw is the plain one above."""
     if not isinstance(seed, str) or not _SEED.fullmatch(seed):
         raise PanelError("the seed is 16 to 64 hex digits")
     if not isinstance(author, str) or not _NAME.fullmatch(author) or author_platform not in PANEL_PLATFORMS:
@@ -197,15 +202,21 @@ def pick(seed: str, key: str, author: str, author_platform, members, constant=No
         if p in PANEL_PLATFORMS and n != author and isinstance(n, str) and _NAME.fullmatch(n):
             by_helper.setdefault(p, set()).add(n)
     others = sorted((min(names, key=rank) for p, names in by_helper.items() if p != author_platform), key=rank)
-    if constant and constant != author_platform and by_helper.get(constant):
-        fixed = min(by_helper[constant], key=rank)
-        drawn = _drawn(by_helper, rank, (author_platform, constant), pool, vote)
-        if drawn:
-            return Roles(author, (fixed, drawn[0]), False, drawn[1] if len(drawn) > 1 else None, vote, fixed)
-    if constant and constant == author_platform and vote is not None:
+    if vote is not None and pool is not None:
         drawn = _drawn(by_helper, rank, (author_platform,), pool, vote)
         if len(drawn) >= 2:
-            return Roles(author, (drawn[0], drawn[1]), False, drawn[2] if len(drawn) > 2 else None, vote, None)
+            plat = {n: p for n, p in members}
+            helper_of = plat.get
+            left, seats, repeats = list(drawn), [], []
+            for seat in ("judge1", "judge2", "reserve"):
+                got, again = take(left, (last or {}).get(seat), helper_of)
+                if got is None:
+                    break
+                left.remove(got)
+                seats.append(got)
+                if again:
+                    repeats.append(seat)
+            return Roles(author, (seats[0], seats[1]), False, seats[2] if len(seats) > 2 else None, vote, None, tuple(repeats))
     if len(others) >= 2:
         reserve = others[2] if len(others) > 2 else None
         return Roles(author, (others[0], others[1]), False, reserve)

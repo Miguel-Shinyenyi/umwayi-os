@@ -240,6 +240,8 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0403_cursor_grok_hermes_image.py` | `.github`, `docs`, `docs-parts` |
 | `tests/test_g0420_approval_template_panel.py` | `umwayi.json` |
 | `tests/test_g0429_orient_failure_reason.py` | `docs` |
+| `tests/test_g0437_panel_answers_needs_you.py` | `umwayi.json` |
+| `tests/test_g0437b_role_rotation.py` | `umwayi.json` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |
