@@ -437,7 +437,7 @@ AUTO_KEY = "auto_answered"
 # of the refused plan, which the next planning text carries as data (`goal._next_text`).
 ROUNDS_KEY = "plan_rounds"
 REASONS_KEY = "plan_reasons"
-MAX_PLAN_ROUNDS = 5
+MAX_PLAN_ROUNDS = 6  # G-0440: the first plan and 5 replans
 _AUTO_WORD = re.compile(r"^[a-z_]{1,32}$")
 ALLOWANCE_UU_KEY = "allowance_uu"
 ALLOWANCE_AT_KEY = "allowance_at"

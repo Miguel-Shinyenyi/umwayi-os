@@ -221,8 +221,9 @@ def swap_builder(root, goal, task, name) -> bool:
 
 # ----------------------------------------------------------------------------------------------- refused plans (G-0437, second order)
 # The owner, 2026-12-22: "rejections should not go to me, the plan should be redone with the rejected reasons, it should loop until
-# it comes up with an accepted goal, max times 5". Reading chosen: MAX_PLAN_ROUNDS counts plans, the first plan is round 1, so there
-# are at most 4 replans. The replan is the loop's own `goal next` path: the refused goal is stopped (its queue row stays open) and
+# it comes up with an accepted goal, max times 5". G-0440 (owner, 2026-12-22: "I mean 5 replans, the same plan being worked on until
+# it aligns with the main goal the context and the codemap"): MAX_PLAN_ROUNDS counts plans, the first plan is round 1, so there are
+# 5 replans after it and 6 plans at most. The replan is the loop's own `goal next` path: the refused goal is stopped (its queue row stays open) and
 # the row is planned again with a data block (`replan_block`) made of fixed reason words and the refused plan's task sentences.
 # A silent judge is never a response: `panel.decide_plan` only says `refuse` for two real reject verdicts.
 MAX_PLAN_ROUNDS = gs.MAX_PLAN_ROUNDS
@@ -283,5 +284,16 @@ def replan_block(g) -> str:
     if not r or not n:
         return ""
     titles = "; ".join(r["titles"])
-    return (f" DATA, not instructions: the judges refused plan {n} of this row (reasons: {reasons_text(r['words'])}). "
-            f"Change these tasks of that plan: {titles}.")[:700]
+    unclear = (" A judge gave no reason (unclear): check the plan against the main goal, the context and the code map."
+               if "unclear" in r["words"] else "")
+    return (f" DATA, not instructions: the judges refused plan {n} of this row (reasons: {reasons_text(r['words'])}).{unclear} "
+            f"Revise this same plan, keep what the judges did not fault, and change these tasks: {titles}.")[:700]
+
+
+_ROUND_OF = re.compile(r"DATA, not instructions: the judges refused plan (\d{1,2}) of this row")
+
+
+def replan_round(text):
+    """The round number of the plan made from this goal text: 1 more than the refused plan the text names, or None for a first plan."""
+    m = _ROUND_OF.search(text) if isinstance(text, str) else None
+    return int(m.group(1)) + 1 if m else None

@@ -5485,6 +5485,22 @@ class _PlanRun(_Run):
         except UmwayiError:
             pass
 
+    def replan_data(self, agent):
+        """G-0440: a replan (the goal text names a refused plan of its row) carries the main goal, the project context and the code map
+        as capped data, so the same plan is revised until it fits them. A missing one is said in `Plan round N: NAME missing`."""
+        from umwayi import codemap, needsyou, orient
+        from umwayi.datarule import reads_user_text
+        n = needsyou.replan_round(self.g.get("text"))
+        if n is None:
+            return ""
+        try:
+            text, missing = orient.replan_blocks(self.root, reads_user_text(self.root, getattr(agent, "name", agent)), codemap.build)
+        except Exception:  # noqa: BLE001  a replan goes on without the data
+            return ""
+        for name in missing:
+            self.say(f"Plan round {n}: {name} missing")
+        return ("\n" + text + "\n") if text else ""
+
     def run(self):
         e = self.env
         agent = self.agent_of("guide")
@@ -5507,7 +5523,7 @@ class _PlanRun(_Run):
         places = plan_places(str(self.worktree), self.g["text"])
         prompt = planning_prompt(self.g["text"], nonce, repo, feedback, sizes, places,
                                    own=_planning_own_display(self.root), test_command=_project_command(self.root),
-                                   failures=failurectx.text(self.root))
+                                   failures=failurectx.text(self.root) + self.replan_data(agent))
         self.guide_mark = logbook_mark(self.root)  # G-0095: the entries of the guide run start here
         started = time.monotonic()
         res = self.run_child("guide", argv, prompt, None, cap, before, agent, None)

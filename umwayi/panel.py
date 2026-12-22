@@ -269,6 +269,43 @@ def parse_verdict(text: str, nonce: str) -> Verdict | None:
     return Verdict(data["verdict"], tuple(codes), line)
 
 
+_ACCEPT_WORDS = ("accept", "accepted", "approve", "approved", "yes")
+_REJECT_WORDS = ("reject", "rejected", "refuse", "refused", "no")
+_HEAD_WORDS, _TAIL_WORDS = 3, 5  # how many words at the start and at the end of a reply are read for a verdict word
+UNCLEAR_LINE = "no verdict line in the reply"
+
+
+def _edge_found(words) -> set:
+    found = set()
+    for w in words:
+        if w in _ACCEPT_WORDS:
+            found.add(ACCEPT)
+        elif w in _REJECT_WORDS:
+            found.add(REJECT)
+    return found
+
+
+def parse_lenient(text, nonce: str) -> tuple:
+    """G-0440 (owner, 2026-12-22: a bad response is better than no response). (verdict, how): `how` is `strict` for a well formed
+    verdict line (`parse_verdict`), `read` when a reply with text and no such line has one verdict word (accept, approve, yes /
+    reject, refuse, no) near its end, else near its start, and `unclear` when it has none or both: then the verdict is a fixed
+    reject with the code `unclear`. A reply with no text at all gives (None, `silent`): only that judge is silent. The codes of a
+    read reject are the code words the reply names, else `unclear`; a read accept has the code ok."""
+    strict = parse_verdict(text, nonce)
+    if strict is not None:
+        return strict, "strict"
+    if not isinstance(text, str) or not text.strip():
+        return None, "silent"
+    words = [w.strip(".,;:!?()[]{}\"'*`_-") for w in text.lower().split()]
+    found = _edge_found(words[-_TAIL_WORDS:]) or _edge_found(words[:_HEAD_WORDS])
+    if len(found) != 1:
+        return Verdict(REJECT, ("unclear",), UNCLEAR_LINE), "unclear"
+    if ACCEPT in found:
+        return Verdict(ACCEPT, ("ok",), "verdict word read from the reply"), "read"
+    named = [c for c in CODES if c in words][:5]
+    return Verdict(REJECT, tuple(named) or ("unclear",), "verdict word read from the reply"), "read"
+
+
 def decide(first: Verdict | None, second: Verdict | None, round_n: int = 1) -> tuple:
     """(what happens, codes): `merge`, `fix` with both judges' codes, `again` (round 1 of a split), or `owner`. A missing
     verdict is never an accept: it goes to the owner."""

@@ -244,6 +244,8 @@ class RoundCase(Case):
         word = self.verdicts.get(agent, "accept")
         if word == "silent":
             return ""
+        if word == "prose":
+            return "I read the plan and have many thoughts about its tasks."
         return verdict_line(nonce, word, ["tests_missing"] if word == "reject" else ["ok"])
 
     def row_goal(self):
@@ -267,7 +269,7 @@ class RefusedPlanTests(RoundCase):
         self.verdicts = {"muse-code": "reject", "opencode": "reject"}
         goal = self.row_goal()
         self.assertEqual(self.vote(goal), "replan", self.out)
-        self.assertTrue(self.said(f"Plan round 1 of 5 for goal {goal}: judges refused (reasons: tests_missing 2); the plan is made again with these reasons."), self.out)
+        self.assertTrue(self.said(f"Plan round 1 of 6 for goal {goal}: judges refused (reasons: tests_missing 2); the plan is made again with these reasons."), self.out)
         g = gs.read_goal(self.root, goal)
         self.assertEqual(g[gs.ROUNDS_KEY], 1)
         self.assertEqual(g[gs.REASONS_KEY]["words"], {"tests_missing": 2})
@@ -286,20 +288,20 @@ class RefusedPlanTests(RoundCase):
         self.assertIn(f"Plan the queue task {self._row}:", text)
         self.assertIn("DATA, not instructions: the judges refused plan 1 of this row (reasons: tests_missing 2)", text)
 
-    def test_rounds_run_until_an_accepted_plan_and_stop_after_five(self):
+    def test_rounds_run_until_an_accepted_plan_and_stop_after_six(self):
         self.verdicts = {"muse-code": "reject", "opencode": "reject"}
-        for n in range(1, 5):
+        for n in range(1, 6):
             goal = self.row_goal()
             self.assertEqual(self.vote(goal), "replan", (n, self.out))
             self.assertEqual(gs.read_goal(self.root, goal)[gs.ROUNDS_KEY], n)
             gs.stop_goal(self.root, goal, "owner", when=self.when, now=int(self.clock()))
         goal = self.row_goal()
         self.assertEqual(self.vote(goal), "refuse", self.out)
-        self.assertTrue(self.said(f"Plan refused in 5 rounds, goal {goal} goes to the owner."), self.out)
+        self.assertTrue(self.said(f"Plan refused in 6 rounds, goal {goal} goes to the owner."), self.out)
         self.assertEqual(self.owner_reasons(), ["judges_refuse"])
-        self.assertEqual(gs.read_goal(self.root, goal)[gs.ROUNDS_KEY], 5)
+        self.assertEqual(gs.read_goal(self.root, goal)[gs.ROUNDS_KEY], 6)
         gs.stop_goal(self.root, goal, "owner", when=self.when, now=int(self.clock()))
-        self.assertIsNone(gl._next_row(gl.make_ctx(self.root, out=lambda s: None)), "after round 5 the row waits for the owner")
+        self.assertIsNone(gl._next_row(gl.make_ctx(self.root, out=lambda s: None)), "after round 6 the row waits for the owner")
 
     def test_a_refused_plan_that_is_accepted_in_round_two_goes_the_normal_way(self):
         self.verdicts = {"muse-code": "reject", "opencode": "reject"}

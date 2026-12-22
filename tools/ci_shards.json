@@ -1576,6 +1576,10 @@
    "seconds": 8.6,
    "shard": 4
   },
+  "tests/test_g0440_replans_no_silent_judge.py": {
+   "seconds": 8.6,
+   "shard": 3
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

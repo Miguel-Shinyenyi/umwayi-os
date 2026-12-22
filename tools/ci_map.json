@@ -425,6 +425,7 @@
   "tests/test_g0437b_role_rotation.py": ["umwayi.json"],
   "tests/test_g0438_catalog_not_ready.py": [],
   "tests/test_g0439_needs_you_switch.py": ["umwayi.json"],
+  "tests/test_g0440_replans_no_silent_judge.py": ["umwayi.json"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
