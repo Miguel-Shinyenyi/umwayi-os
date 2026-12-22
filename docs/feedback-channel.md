@@ -37,6 +37,8 @@ One strict table in the file `CHANNEL.md` of the folder:
 - `umwayi feedback ack ID --folder PATH` marks the entry as read by writing one logbook line with the id and the reader, counts only and no text of the entry. It changes nothing in the folder.
 - A test with a planted fault: an open entry for the reader that the inbox does not show fails the build (`missing_from_inbox` in `tests/test_channel.py`). `ack` refuses an unknown id and an entry addressed to someone else (exit 64) and writes nothing. Exit codes: 0, 2 (the logbook did not pass its check) or 64, never 1 or 3.
 
+The done or open table for the guide rows G-0328 to G-0347 is in [the guide points table](guide-points-g0328-g0347.md).
+
 ## Decisions log
 
 - 2026-11-24 (owner): the folder is the link between the guide and the builder, and both read it at the start of each session and on every periodic check.
