@@ -83,6 +83,8 @@ REVIEW_WAIT_S = 3600  # the longest the steps after a slice wait for the review 
 PLAN_END_AFTER_S = 30  # the plan lane is not asked to end in its first seconds: it must have started up to be asked
 PANEL_LOOK_S = 60      # how often, during a slice, the driver looks whether the panel has something to do (120 until 2026-12-13)
 MAIN_GOAL_FILE = "main-goal.md"  # the owner's file in the root (deploy/maingoal.py); like a credit reading, it may wait uncommitted
+VOTE_SHARE = 0.6  # G-0453: the panel's vote steps after a slice (and the one before it) use at most this share of slice_seconds
+LINE_VOTE_TIME = "Panel: vote time used up for this slice ({n} s), the rest waits for the next slice."
 MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper runs
 REVET_MAX_DAYS = 3  # G-0401 (Q-1155): a plan that waited longer than this is stopped by the panel at the start of a slice
 REVET_HEAD = "Re-vet: {n} waiting plans, {m} voted, {k} stopped."
@@ -745,6 +747,7 @@ class Driver:
             self.out(f"No: project {self.p.id} could not be prepared ({problem}). Nothing was started.")
             return Result(2, problem)
         self.print_boot_today()
+        self.start_judge_slice()
         self.care_root()
         self.record_merged()
         self.care_goals()
@@ -1278,6 +1281,8 @@ class Driver:
             for goal in waiting:
                 if goal in done_today or voted >= MAX_JUDGED:
                     continue
+                if not self.vote_time_ok():  # G-0453
+                    break
                 guide = gs.read_goal(self.root, goal).get("guide")
                 if not self.seated(guide):
                     continue
@@ -1298,7 +1303,7 @@ class Driver:
                     more["testers"] = tuple(self.p.testers)
                 jl = judgelog.JudgeLog(self.out)
                 what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw, **more,
-                                                **({"run": jl.run} if plan is None else {}))
+                                                **({"run": jl.run, "recheck_ok": self.vote_time_ok} if plan is None else {}))
                 jl.summary(f"goal {goal}")
                 voted += 1
                 lines.append(REVET_VOTED.format(goal=goal, word=what))
@@ -1316,6 +1321,32 @@ class Driver:
         except Exception as e:  # noqa: BLE001  the class only, never the text
             self.out(f"Project {self.p.id}: the waiting plans could not be voted again (fault {type(e).__name__}).")
             return 0
+
+    def start_judge_slice(self) -> None:
+        """G-0453: a new slice stamp for `deploy/judgeslice.py`: the judges out for the last slice are in again."""
+        try:
+            from deploy import judgeslice
+            judgeslice.begin(self.root, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.now())))
+        except Exception:  # noqa: BLE001  a record of judges never stops a slice
+            pass
+
+    def reset_vote_clock(self) -> None:
+        """G-0453: a new slice starts the vote time again; it is counted from the first vote step that asks for it."""
+        self._vote_t0, self._vote_said = None, False
+
+    def vote_time_ok(self) -> bool:
+        """G-0453: True while the vote steps of this slice have time: VOTE_SHARE of slice_seconds, counted from the first call.
+        The first call that finds it used up says one fixed line, and every later call is False with no more text."""
+        now = self.mono()
+        if getattr(self, "_vote_t0", None) is None:
+            self._vote_t0, self._vote_said = now, False
+        used = now - self._vote_t0
+        if used < int(self.slice_s * VOTE_SHARE):
+            return True
+        if not getattr(self, "_vote_said", False):
+            self._vote_said = True
+            self.out(LINE_VOTE_TIME.format(n=int(used)))
+        return False
 
     def vote_waiting(self, plan=None, answer=None) -> int:
         """For a project that names a panel: the two judges vote on each plan that waits for approval and on each task
@@ -1342,11 +1373,40 @@ class Driver:
             if self.post is not None:
                 kw["post"] = self.post
             rows = {r.get("id"): r for r in shadow.read_rows(file)}
-            for goal in sorted(state.plans or (), reverse=True):  # the newest plan first: an old plan that waits is rarely the one to build
-                guide = gs.read_goal(self.root, goal).get("guide")
+            later = []  # G-0453: split votes and answers to ask again, taken last
+
+            def more_of(guide):
                 more = {"builders": tuple(self.p.builders)} if getattr(self.p, "builders", ()) else {}
                 if getattr(self.p, "testers", ()):
                     more["testers"] = tuple(self.p.testers)
+                return more
+
+            def vote_plan(goal, guide, rc):
+                jl = judgelog.JudgeLog(self.out)  # G-0385 (Q-1129): what each judge did is said, for the default judge run only
+                what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw, **more_of(guide),
+                                                **({"run": jl.run, "recheck_ok": rc} if plan is None else {}))
+                jl.summary(f"goal {goal}")
+                if auto and what == "replan":
+                    self.stop_refused_plan(goal, why="its plan was refused and is made again from its row")  # G-0437
+                if auto and what == "refuse":
+                    self.stop_refused_plan(goal)
+                return what
+
+            def vote_answer(goal, task, builder, rc):
+                jl = judgelog.JudgeLog(self.out)
+                more = {"builders": tuple(self.p.builders)} if getattr(self.p, "builders", ()) and answer is None else {}  # G-0437
+                what = (answer or panelstep.answer)(str(self.root), goal, task, builder, list(self.p.panel), **kw, **more,
+                                                    **({"run": jl.run, "recheck_ok": rc} if answer is None else {}))
+                jl.summary(f"goal {goal} task {task}")
+                if auto and what == "answered_yes":
+                    self.clear_task(goal, task)
+                return what
+
+            def hold():  # G-0453: the first pass never rechecks a split vote: that comes last
+                return False
+
+            for goal in sorted(state.plans or (), reverse=True):  # the newest plan first: an old plan that waits is rarely the one to build
+                guide = gs.read_goal(self.root, goal).get("guide")
                 # Both judges accepted this plan before and it still waits (2026-12-13: the approval of G-0173 could not
                 # be written): the approval is tried again with no new vote, a few times in the life of this driver.
                 row = rows.get(f"plan:{goal}") or {}
@@ -1356,39 +1416,43 @@ class Driver:
                     tried[goal] = tried.get(goal, 0) + 1
                     panelstep.approve_voted(str(self.root), goal, shadow_file=file, out=self.out, needed=self.p.panel_after,
                                               environ=self.environ,
-                                              **({} if self.post is None else {"post": self.post}), **more)
+                                              **({} if self.post is None else {"post": self.post}), **more_of(guide))
                     continue
                 if done >= MAX_JUDGED or f"plan:{goal}" in voted or not self.seated(guide):
                     continue
-                jl = judgelog.JudgeLog(self.out)  # G-0385 (Q-1129): what each judge did is said, for the default judge run only
-                what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw, **more,
-                                                **({"run": jl.run} if plan is None else {}))
-                jl.summary(f"goal {goal}")
+                if not self.vote_time_ok():  # G-0453
+                    break
                 done += 1
-                if auto and what == "replan":
-                    self.stop_refused_plan(goal, why="its plan was refused and is made again from its row")  # G-0437
-                if auto and what == "refuse":
-                    self.stop_refused_plan(goal)
+                if vote_plan(goal, guide, hold) == panelstep.DEFERRED:
+                    later.append(("plan", goal, None, guide))
             for (goal, task), st in sorted((state.tasks or {}).items()):
                 builder = gs.builder_of(self.root, goal, task) if st == "needs owner" else None
                 if st != "needs owner" or done >= MAX_JUDGED or not self.seated(builder):
                     continue
-                if f"answer:{goal}:{task}" in voted and not (auto and self.recheck_due(goal, task, rows.get(f"answer:{goal}:{task}"))):
+                if f"answer:{goal}:{task}" in voted:
+                    if auto and self.recheck_due(goal, task, rows.get(f"answer:{goal}:{task}")):
+                        later.append(("answer", goal, task, builder))  # G-0453: a vote asked again is a recheck: it goes last
                     continue
-                jl = judgelog.JudgeLog(self.out)
-                more = {"builders": tuple(self.p.builders)} if getattr(self.p, "builders", ()) and answer is None else {}  # G-0437
-                what = (answer or panelstep.answer)(str(self.root), goal, task, builder, list(self.p.panel), **kw, **more,
-                                                    **({"run": jl.run} if answer is None else {}))
-                jl.summary(f"goal {goal} task {task}")
+                if not self.vote_time_ok():
+                    break
                 done += 1
-                if auto and what == "answered_yes":
-                    self.clear_task(goal, task)
+                if vote_answer(goal, task, builder, hold) == panelstep.DEFERRED:
+                    later.append(("answer", goal, task, builder))
             author = (tuple(getattr(self.p, "builders", ())) or tuple(self.p.panel))[0]
-            if auto and self.seated(author):  # G-0441: the open decision rows of the queue, at most 3 per tick
+            if auto and self.seated(author) and self.vote_time_ok():  # G-0441: the open decision rows of the queue, at most 3 per tick
                 jl = judgelog.JudgeLog(self.out)
+                kwq = {"time_ok": self.vote_time_ok}
                 panelstep.queue_decisions(str(self.root), author, list(self.p.panel), when=None, out=self.out, environ=self.environ,
-                                          auto=auto, run=jl.run)
+                                          auto=auto, run=jl.run, **kwq)
                 jl.summary("the queue decisions")
+            for kind, goal, task, who in later:  # G-0453: the rechecks last; they stop when the vote time is used up and go on next slice
+                if not self.vote_time_ok():
+                    break
+                done += 1
+                if kind == "plan":
+                    vote_plan(goal, who, self.vote_time_ok)
+                else:
+                    vote_answer(goal, task, who, self.vote_time_ok)
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel could not vote on what waits.")
         self.out(f"Panel: {done} votes this slice")  # G-0344 point 4: each vote spends helper allowance, so the count is said
@@ -2188,6 +2252,8 @@ class Driver:
             for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
                 if number in seen or done >= MAX_JUDGED or self.checks_still_run(number, running):
                     continue
+                if not self.vote_time_ok():  # G-0453
+                    break
                 builder = gs.builder_of(self.root, goal, task)
                 if not self.seated(builder):
                     self.out(f"Project {self.p.id}: pull request #{number} was built by an agent whose helper has no seat "
@@ -2236,6 +2302,7 @@ class Driver:
                      "Nothing more starts.")
             return Result(3, "daily_cap", None, 0)
         self.tail.clear()
+        self.reset_vote_clock()  # G-0453: the vote time of the steps after this slice starts when they start
         code, why, restarts = self.once(deadline, drain_at)
         if why == "cut":
             self.out(f"No: project {self.p.id}: the loop did not end in time and was stopped. A task that was running is "

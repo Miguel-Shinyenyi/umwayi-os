@@ -13,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from deploy import judgelimit, judgelog, judgeprime, panelstep, shadow
+from deploy import judgelimit, judgelog, judgeprime, judgeslice, panelstep, shadow
 from tests.test_g0437_panel_answers_needs_you import Base, RoundCase, verdict_line
 from tests.test_panel import SEED
 from umwayi import acp, clienable, goalstate as gs, helpersession, needsyou, panel, rolerotation, routeplatform
@@ -242,6 +242,8 @@ class NoSilentJudgeTests(RoundCase):
     def run_vote(self, cause, reserve):
         said, note = CAUSES[cause]
         self.reserve, self.asked, self.state = reserve, [], {}
+        self.slices = getattr(self, "slices", 0) + 1
+        judgeslice.begin(self.root, f"slice-{self.slices}")  # G-0453: each cause is a slice of its own; a judge that failed twice would be out for the slice
         goal = self.row_goal()
 
         def inner(root, agent, prompt, *a, **k):

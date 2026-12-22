@@ -979,11 +979,14 @@ def _revote(root, builder, names, roles, first, second, round_n, what, out, ask,
     return new, first, second, round_n
 
 
-def _split_rechecks(root, goal, task, builder, names, roles, first, second, round_n, what, out, ask, environ, auto):
+def _split_rechecks(root, goal, task, builder, names, roles, first, second, round_n, what, out, ask, environ, auto, recheck_ok=None):
     """G-0446 (the owner, 2026-12-22: a split must not go to the owner at once): a vote whose judges split (one accept against a real
     reject, or an `unclear` reject) is taken again, each time a fresh vote with the context blocks, up to MAX_RECHECKS times for this plan
     (the goal record) or this answer (the task record). A silent judge is seated out as for any vote. After the last one the owner
-    gets it, as before. Not for a vote that only reads (`auto` false) and not with the switch word 0. Returns roles, votes, round, what."""
+    gets it, as before. Not for a vote that only reads (`auto` false) and not with the switch word 0. Returns roles, votes, round, what.
+    G-0453: `recheck_ok` (a function, default none) says whether a recheck may run now. When it says no, nothing is counted, the vote
+    is not kept and the word is `deferred`: the driver takes the rechecks after the other panel steps and within the slice's vote time,
+    and the counts of the goal and task records carry on in the next slice."""
     if what != "owner" or not auto or not needsyou.enabled(environ):
         return roles, first, second, round_n, what
     kind = "plan" if task is None else "answer"
@@ -991,6 +994,8 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
         word = needsyou.split_word(first, second)
         if word is None:
             break
+        if recheck_ok is not None and not recheck_ok():  # G-0453
+            return roles, first, second, round_n, DEFERRED
         n = needsyou.plan_recheck_bump(root, goal) if task is None else needsyou.split_bump(root, goal, task)
         if n is None:
             break
@@ -1001,6 +1006,9 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
                                                 more=needsyou.MAX_RESEATS)
         what = panel.decide_plan(first, second, round_n)
     return roles, first, second, round_n, what
+
+
+DEFERRED = "deferred"  # G-0453: a split vote whose rechecks wait for later in the tick or for the next slice
 
 
 LINE_DAY_HELD = "Needs you: the day ceiling of {n} goal starts is reached ({t} today), so this step goes to the owner."
@@ -1064,7 +1072,7 @@ def _replan_step(root, goal: str, first, second, auto, environ, out):
 
 def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None, post=None,
          seed=None, shadow_file=None, auto=False, approve=_approve_as_before, needed=panel.SHADOW_NEEDED,
-         builders=(), testers=()) -> str:
+         builders=(), testers=(), recheck_ok=None) -> str:
     """The judges' vote on a goal's plan: `approve`, `refuse`, or `owner`. With `shadow_file` the vote is one pending
     shadow row. It approves nothing itself unless `auto`: then two accepts approve the plan with no terminal when the
     plan names no file of the never list, shadow mode has 20 matching plan rows, and the owner's rules answer Yes to
@@ -1098,7 +1106,9 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
                                             more=needsyou.MAX_RESEATS if auto and needsyou.enabled(environ) else 0)
     what = panel.decide_plan(first, second, round_n)
     roles, first, second, round_n, what = _split_rechecks(root, goal, None, builder, names, roles, first, second, round_n, what,
-                                                          out, ask, environ, auto)  # G-0446
+                                                          out, ask, environ, auto, recheck_ok)  # G-0446
+    if what == DEFERRED:  # G-0453: no row, no word to the owner: the recheck comes later
+        return DEFERRED
     panel_result = {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER)
 
     def keep(word):
@@ -1312,7 +1322,7 @@ def _give_after(root, goal: str, task: str, word: str, out, give, step, when) ->
 
 
 def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None,
-           post=None, seed=None, shadow_file=None, auto=False, give=_answer_for, needed=panel.SHADOW_NEEDED, builders=()) -> str:
+           post=None, seed=None, shadow_file=None, auto=False, give=_answer_for, needed=panel.SHADOW_NEEDED, builders=(), recheck_ok=None) -> str:
     """The judges' vote on a task that needs an answer: `yes`, `no`, or `owner`. With `shadow_file` the vote is one
     pending shadow row. It answers nothing itself unless `auto`: then it answers with no terminal only for a task whose
     reason is one of `panel.ANSWER_REASONS` (a retry: busy, stale), with 20 matching answer rows in shadow mode and a
@@ -1348,7 +1358,9 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "answer", out, ask)
     what = panel.decide_plan(first, second, round_n)
     roles, first, second, round_n, what = _split_rechecks(root, goal, task, builder, names, roles, first, second, round_n, what,
-                                                          out, ask, environ, auto)  # G-0446
+                                                          out, ask, environ, auto, recheck_ok)  # G-0446
+    if what == DEFERRED:  # G-0453
+        return DEFERRED
     if shadow_file is not None:
         shadow.append_row(shadow_file, panel.vote_row("answer", goal, task, {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER), None,
                                                       roles=roles, first=first, second=second, round_n=round_n))
@@ -1405,7 +1417,7 @@ QUEUE_QUESTION = ("Accept means the recommendation is right and safe for this pr
 
 
 def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None, seed=None,
-                    auto=False, allowed=None, limit=queuedecide.MAX_ROWS_PER_TICK) -> list:
+                    auto=False, allowed=None, limit=queuedecide.MAX_ROWS_PER_TICK, time_ok=None) -> list:
     """G-0441 (owner, 2026-12-22): the judges vote on up to `limit` open decision rows of the queue, ALL of them. Each prompt holds the
     row's words and recommendation, and the main goal, the project context and the code map as data (`_vote_text`); two judges, a silent
     judge never counts (a reserve judge sits in), a reply with text and no verdict line is a reject `unclear`. With `auto` and the owner's
@@ -1420,6 +1432,8 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
     for line in queuedecide.owner_lines(root):
         out(line)
     for row in queuedecide.candidates(root, limit):
+        if time_ok is not None and not time_ok():  # G-0453: the vote time of the slice is used up, the rest waits
+            break
         try:
             roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"queue {row.id}", root=root)
             text = f"Queue decision {row.id}: {row.title}\nRecommendation of the guide: {row.recommendation}"

@@ -728,8 +728,8 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
     mine = platforms[names.index(builder)] if builder in names else platforms_of(root, [builder])[0]
     writers = writers_of(root, names)
     from umwayi import rolerotation
-    from deploy import judgelimit
-    gone = judgelimit.out_today(root)  # G-0446: a judge at its usage limit today is not drawn
+    from deploy import judgelimit, judgeslice
+    gone = judgelimit.out_today(root) | judgeslice.out_slice(root)  # G-0446: a judge at its usage limit today is not drawn; G-0453: nor one that is out for the slice
     members = [(n, p) for n, p in zip(names, platforms) if n not in writers and n not in gone]
     roles = panel.pick(seed, key, builder, mine, members, pool=judge_pool(), vote=next_vote(root, seed),
                        last=rolerotation.last_helpers(root),  # G-0437: no constant seat; no helper twice in a row in one seat
@@ -965,8 +965,8 @@ JUDGE_RESUME_PLATFORMS = ("claude-code", "muse", "opencode", "copilot", "droid",
 
 
 def _limit_names(root) -> set:
-    from deploy import judgelimit
-    return judgelimit.out_today(root)
+    from deploy import judgelimit, judgeslice
+    return judgelimit.out_today(root) | judgeslice.out_slice(root)  # G-0453: a judge out for the slice never sits in as a reserve
 
 
 def reseat_next(root, builder, names, roles: panel.Roles, silent: str):

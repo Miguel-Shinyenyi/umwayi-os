@@ -438,6 +438,7 @@
   "tests/test_g0449_limits_session_muse.py": [],
   "tests/test_g0450_session_holding.py": [],
   "tests/test_g0451_pins_warm.py": ["agents.example.yaml"],
+  "tests/test_g0453_judge_breaker.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

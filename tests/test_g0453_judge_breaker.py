@@ -1,0 +1,199 @@
+"""G-0453: a judge that gives no answer twice in a row is out for the slice, a failing helper costs two asks and not three, and the vote
+steps of the driver have a time budget with the rechecks last. All with fakes: no Modal run, no network, no helper CLI."""
+import dataclasses
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from deploy import judgelimit, judgelog, judgeslice, panelstep, shadow
+from tests.test_deploy_driver import Case, PROJECT
+from tests.test_g0415_judge_why import Fake, N, line, prompt, GOOD
+from deploy import rootstate
+from umwayi import goalstate as gs, needsyou, panel
+
+
+class Other(Fake):
+    """A run of exit 2 and the class `other`, as the e2e slice showed for u-opencode and u-droid."""
+    def __call__(self, root, agent, p, *a, **kw):
+        self.prompts.append(p)
+        shadow._note(self.why, self.code, self.limit, klass="other")
+        return self.answers.pop(0)
+
+
+class BreakerTests(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.lines = []
+        self.ticks = iter(range(100, 900))
+
+    def log(self, fake, **kw):
+        return judgelog.JudgeLog(self.lines.append, inner=fake, clock=lambda: float(next(self.ticks)), **kw)
+
+    def bad(self):  # exit 2 of the class `other`, no text
+        return Other(["", "", "", ""], code=2)
+
+    def test_two_runs_in_a_row_with_no_verdict_and_a_bad_exit_put_the_judge_out_once(self):
+        judgeslice.begin(self.root, "s1")
+        for _ in range(2):
+            self.log(self.bad()).run(self.root, "u-droid", prompt())
+        self.assertEqual(judgeslice.out_slice(self.root), {"u-droid"})
+        said = [x for x in self.lines if x == judgeslice.LINE % "u-droid"]
+        self.assertEqual(said, ["Panel: judge u-droid gave no answer twice in a row, it is out for this slice."])
+        again = self.bad()
+        out = self.log(again).run(self.root, "u-droid", prompt())
+        self.assertEqual((out, again.prompts), ("", []), "an out judge is not asked")
+        self.assertEqual(len([x for x in self.lines if "gave no answer twice" in x]), 1)
+
+    def test_one_bad_run_is_not_enough_and_an_answer_resets_the_count(self):
+        judgeslice.begin(self.root, "s1")
+        self.log(self.bad()).run(self.root, "u-opencode", prompt())
+        self.log(Fake([line(GOOD)])).run(self.root, "u-opencode", prompt())
+        self.log(self.bad()).run(self.root, "u-opencode", prompt())
+        self.assertEqual(judgeslice.out_slice(self.root), set())
+        self.log(self.bad()).run(self.root, "u-opencode", prompt())
+        self.assertEqual(judgeslice.out_slice(self.root), {"u-opencode"})
+
+    def test_a_new_slice_stamp_starts_again_and_the_same_stamp_does_not(self):
+        judgeslice.begin(self.root, "s1")
+        for _ in range(2):
+            self.log(self.bad()).run(self.root, "u-droid", prompt())
+        self.assertFalse(judgeslice.begin(self.root, "s1"))
+        self.assertEqual(judgeslice.out_slice(self.root), {"u-droid"})
+        self.assertTrue(judgeslice.begin(self.root, "s2"))
+        self.assertEqual(judgeslice.out_slice(self.root), set())
+        data = json.loads((Path(self.root) / judgeslice.FILE).read_text())
+        self.assertEqual(data, {"count": {}, "out": [], "slice": "s2"})
+
+    def test_the_draw_leaves_the_judge_out_and_the_reserve_never_is_it(self):
+        judgeslice.begin(self.root, "s1")
+        judgeslice.fail(self.root, "u-droid")
+        self.assertNotIn("u-droid", shadow._limit_names(self.root))
+        self.assertTrue(judgeslice.fail(self.root, "u-droid"))
+        self.assertIn("u-droid", shadow._limit_names(self.root))
+        self.assertEqual(judgelimit.out_today(self.root), set(), "the day list of usage limits is not touched")
+
+    def test_a_bad_exit_two_costs_two_asks_and_an_empty_exit_zero_reply_still_costs_three(self):
+        fake = self.bad()
+        self.log(fake).run(self.root, "u-droid", prompt())
+        self.assertEqual(len(fake.prompts), 2)
+        self.assertNotIn("asking once more for one word", " ".join(self.lines))
+        self.lines.clear()
+        calm = Fake(["", "", ""], code=0)
+        self.log(calm).run(self.root, "u-copilot", prompt())
+        self.assertEqual(len(calm.prompts), 3)
+        self.assertIn("asking once more for one word", " ".join(self.lines))
+
+    def test_a_silent_vote_of_a_failing_judge_stays_silent_for_the_reserve(self):
+        log = self.log(self.bad())
+        text = log.run(self.root, "u-droid", prompt())
+        self.assertEqual(text, "")
+        self.assertIsNone(log.last["u-droid"])
+
+
+class StepTests(Case):
+    def setUp(self):
+        super().setUp()
+        self.calls = []
+        self.d = self.driver(dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_approves=True), slice_s=1000)
+        self.home.mkdir(parents=True, exist_ok=True)
+        self.state = rootstate.RootState(False, 0, (), {("G-0001", "T-01"): "needs owner"}, ("G-0007",), {})
+        for p in (mock.patch.object(rootstate, "read", return_value=self.state),
+                  mock.patch.object(gs, "read_goal", return_value={"guide": "a", "builder": "b"}),
+                  mock.patch.object(gs, "builder_of", return_value="b"),
+                  mock.patch.object(self.d, "seated", return_value=True),
+                  mock.patch.object(self.d, "_vote_skipped", return_value=None),
+                  mock.patch.object(self.d, "clear_task", lambda *a: None)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def fakes(self, plan_words=("deferred", "owner"), cost=0):
+        words = list(plan_words)
+
+        def plan(root, goal, guide, names, **kw):
+            self.calls.append(("plan", kw.get("recheck_ok") is not None and kw["recheck_ok"]()))
+            self.clock += cost
+            return words.pop(0)
+
+        def answer(root, goal, task, builder, names, **kw):
+            self.calls.append(("answer", None))
+            self.clock += cost
+            return "owner"
+
+        def queue(root, author, names, **kw):
+            self.calls.append(("queue", kw["time_ok"]()))
+            return []
+        return (mock.patch.object(panelstep, "plan", plan), mock.patch.object(panelstep, "answer", answer),
+                mock.patch.object(panelstep, "queue_decisions", queue))
+
+    def test_needs_you_and_queue_decisions_come_before_the_rechecks_of_a_split_plan(self):
+        a, b, c = self.fakes()
+        with a, b, c:
+            self.d.vote_waiting()
+        self.assertEqual([k for k, _ in self.calls], ["plan", "answer", "queue", "plan"])
+        self.assertFalse(self.calls[0][1], "the first pass of a vote holds its rechecks back")
+        self.assertTrue(self.calls[3][1], "the late pass may recheck while the vote time lasts")
+
+    def test_the_vote_time_is_sixty_percent_of_the_slice_and_the_line_is_said_once(self):
+        a, b, c = self.fakes(cost=700)  # 600 s are allowed: the first vote uses it all
+        with a, b, c:
+            self.d.vote_waiting()
+        self.assertEqual([k for k, _ in self.calls], ["plan"])
+        used = [x for x in self.out if x.startswith("Panel: vote time used up for this slice")]
+        self.assertEqual(used, ["Panel: vote time used up for this slice (700 s), the rest waits for the next slice."])
+
+    def test_a_new_slice_gives_the_vote_time_again(self):
+        a, b, c = self.fakes(cost=700)
+        with a, b, c:
+            self.d.vote_waiting()
+            self.assertFalse(self.d.vote_time_ok())
+            self.d.reset_vote_clock()
+            self.assertTrue(self.d.vote_time_ok())
+
+    def test_a_stopped_recheck_counts_nothing_and_resumes_from_the_kept_count(self):
+        first, second = panel.Verdict("accept", ("ok",), "fine"), panel.Verdict("reject", ("scope",), "no")
+        roles = panel.Roles("b", ("j1", "j2"))
+        asked = []
+
+        def ask(r):
+            asked.append(r)
+            return first, second, 1
+        with mock.patch.object(needsyou, "enabled", return_value=True), \
+                mock.patch.object(needsyou, "plan_recheck_bump", return_value=3) as bump:
+            held = panelstep._split_rechecks("/r", "G-1", None, "b", ["a"], roles, first, second, 1, "owner", lambda t: None, ask, {}, True,
+                                             lambda: False)
+            self.assertEqual(held[4], panelstep.DEFERRED)
+            bump.assert_not_called()
+            self.assertEqual(asked, [])
+            seen = []
+            go = iter([True, False])
+            with mock.patch.object(panel, "decide_plan", return_value="owner"), \
+                    mock.patch.object(panelstep, "_revote", lambda *a, **k: (a[3], first, second, 1)):
+                got = panelstep._split_rechecks("/r", "G-1", None, "b", ["a"], roles, first, second, 1, "owner", seen.append, ask, {}, True,
+                                                lambda: next(go))
+            self.assertEqual(got[4], panelstep.DEFERRED)
+            bump.assert_called_once()
+            self.assertIn("recheck 3 of 5", seen[0])
+
+    def test_queue_decisions_stop_when_the_vote_time_is_used_up(self):
+        rows = [mock.Mock(id=f"Q-{i}", title="t", recommendation="r") for i in range(3)]
+        taken = []
+        ok = iter([True, False])
+        with mock.patch.object(panelstep.queuedecide, "enabled", return_value=True), \
+                mock.patch.object(panelstep.queuedecide, "owner_lines", return_value=[]), \
+                mock.patch.object(panelstep.queuedecide, "candidates", return_value=rows), \
+                mock.patch.object(panelstep.shadow, "judges_for", side_effect=lambda *a, **k: taken.append(1) or (_ for _ in ()).throw(panel.PanelError("x"))), \
+                mock.patch.object(panelstep.queuedecide, "LINE_OWNER", "%s %s"):
+            panelstep.queue_decisions("/r", "b", ["a"], auto=True, allowed=lambda r: True, time_ok=lambda: next(ok), out=lambda t: None)
+        self.assertEqual(len(taken), 1)
+
+    def test_the_slice_stamp_is_set_at_the_start_of_a_run_step(self):
+        self.d.now = lambda: 0
+        self.d.start_judge_slice()
+        data = json.loads((self.d.root / judgeslice.FILE).read_text())
+        self.assertEqual(data["slice"], "1970-01-01T00:00:00Z")
+
+
+if __name__ == "__main__":
+    unittest.main()
