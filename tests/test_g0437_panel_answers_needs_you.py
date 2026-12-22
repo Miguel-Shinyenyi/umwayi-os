@@ -312,6 +312,36 @@ class RefusedPlanTests(RoundCase):
         gs.stop_goal(self.root, goal, "owner", when=self.when, now=int(self.clock()))
         self.assertIsNone(gl._next_row(gl.make_ctx(self.root, out=lambda s: None)), "after round 6 the row waits for the owner")
 
+    def test_a_refusal_prints_no_hard_stop_line_and_says_the_goal_was_stopped(self):  # G-0488
+        from deploy import autocount
+        self.verdicts = {"muse-code": "reject", "opencode": "reject"}
+        goal = self.row_goal()
+        folder = self.root / autocount.MARKER_DIR
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{autocount.COUNT_PREFIX}{autocount.today()}").write_text("12\n", encoding="ascii")
+        told = []
+        with mock.patch.object(panelstep, "_tell", lambda kind, text, environ, post: told.append(text)):
+            self.assertEqual(self.vote(goal, environ={}), "refuse", self.out)
+        self.assertFalse(self.said("hard stop of"), self.out)
+        self.assertTrue(self.said("not made again today, because the day ceiling of automatic starts is reached"), self.out)
+        self.assertTrue(self.said(f"the judges refused the plan of goal {goal} (judges_refuse), so the goal is stopped."), self.out)
+        self.assertFalse(self.said("goes to the owner (judges_refuse)"), self.out)
+        self.assertEqual(len(told), 1, told)
+        self.assertIn("so the goal was stopped. Its queue row stays open.", told[0])
+        self.assertNotIn("goes to you", told[0])
+
+    def test_without_auto_a_refusal_still_goes_to_the_owner_in_the_old_words(self):  # G-0488
+        self.verdicts = {"muse-code": "reject", "opencode": "reject"}
+        goal = self.row_goal()
+        self.assertEqual(self.vote(goal, auto=False), "refuse")
+        self.assertTrue(self.said(f"the plan of goal {goal} goes to the owner (judges_refuse)"), self.out)
+
+    def test_a_refusal_with_room_for_a_start_prints_no_hard_stop_line(self):  # G-0488
+        self.verdicts = {"muse-code": "reject", "opencode": "reject"}
+        goal = self.row_goal()
+        self.assertEqual(self.vote(goal), "replan", self.out)
+        self.assertFalse(self.said("hard stop of"), self.out)
+
     def test_a_refused_plan_that_is_accepted_in_round_two_goes_the_normal_way(self):
         self.verdicts = {"muse-code": "reject", "opencode": "reject"}
         first = self.row_goal()
@@ -372,4 +402,4 @@ class RefusedPlanTests(RoundCase):
             self.assertEqual(self.vote(goal), "refuse")
 
     def owner_reasons(self):
-        return [line.split("(")[1].split(")")[0] for line in self.out if "goes to the owner (" in line]
+        return [line.split("(")[1].split(")")[0] for line in self.out if "goes to the owner (" in line or "the judges refused the plan of goal" in line]  # G-0488: a refusal is stopped, not sent

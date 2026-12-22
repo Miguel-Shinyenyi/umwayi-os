@@ -85,11 +85,17 @@ PLAN_OWNER_REASONS = ("shadow_not_enough", "approve_refused", "needs_person", "g
                       "judge_silent", "judges_refuse")
 
 
-def _plan_owner(root, goal, roles, first, second, round_n, why, sentence, when, out, environ, post, result) -> str:
+def _plan_owner(root, goal, roles, first, second, round_n, why, sentence, when, out, environ, post, result, stopped=False) -> str:
     """One path that sends a plan to the owner (Q-0590): the driver's log, the logbook entry and the message the owner
     sees all name the fixed reason word and the plain sentence. `result` is the vote's word (`owner` for a plan the
     owner decides, `approve` for an accepted plan that still waits, `refuse`); the word rides in the logbook result as
     `word (why)`. Returns `result`."""
+    if stopped:  # G-0488: the panel stops a refused plan; it does not go to the owner and its queue row stays open
+        out(f"Panel: the judges refused the plan of goal {goal} ({why}), so the goal is stopped. {sentence}")
+        shadow.log_vote(root, f"the plan of goal {goal}", roles, first, second, round_n, f"{result} ({why})", when)
+        _tell(f"plan:{goal}", f"Panel: the judges refused the plan of goal {goal} ({why}), so the goal was stopped. "
+                              f"Its queue row stays open. {sentence}", environ, post)
+        return result
     out(f"Panel: the plan of goal {goal} goes to the owner ({why}). {sentence}")
     shadow.log_vote(root, f"the plan of goal {goal}", roles, first, second, round_n, f"{result} ({why})", when)
     _tell(f"plan:{goal}", f"Panel: the plan of goal {goal} goes to you ({why}). {sentence}", environ, post)
@@ -1089,6 +1095,10 @@ def _day_gate(root, environ, out, count_it=False) -> bool:
     return True
 
 
+LINE_NO_REPLAN = ("Panel: the plan of goal {goal} is refused and is not made again today, because the day ceiling of automatic starts "
+                  "is reached. The refusal stands; the count starts again at 00:00 UTC.")
+
+
 def _replan_step(root, goal: str, first, second, auto, environ, out):
     """G-0437 (owner, 2026-12-22): both seated judges refused the plan with a reason word. For a goal planned from a queue row, with
     rounds left (`needsyou.MAX_PLAN_ROUNDS`, the first plan is round 1), the reasons and the refused task sentences are written
@@ -1105,7 +1115,9 @@ def _replan_step(root, goal: str, first, second, auto, environ, out):
         words = needsyou.reason_counts(first, second)
         if m is None or not words or kill.stopped(kill.state(Path(root))):
             return None
-        if not _day_gate(root, environ, out, count_it=True):
+        quiet = []  # G-0488: a refusal needs no start; only the replan does, so the hard stop line is not printed for the refusal
+        if not _day_gate(root, environ, quiet.append, count_it=True):
+            out(LINE_NO_REPLAN.format(goal=goal))
             return None
         n = len(gl._row_goals(ctx).get(m.group(1), [])) or 1
         titles = needsyou.plan_titles(root, goal)
@@ -1210,7 +1222,7 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
             return again
         return _plan_owner(root, goal, roles, first, second, round_n, "judges_refuse",
                            "Both judges refuse the plan. Start a new goal with a better text.",
-                           when, out, environ, post, "refuse")
+                           when, out, environ, post, "refuse", stopped=bool(auto))
     if what == "approve":
         keep("gate_asks")
         return _plan_owner(root, goal, roles, first, second, round_n, "gate_asks",

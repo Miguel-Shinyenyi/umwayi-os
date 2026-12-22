@@ -687,6 +687,10 @@ class Env:
         return dict(os.environ if self.environ is None else self.environ)
 
 
+CUT_STATUS_ENTRY = "(git status listed more files than the 1 MB cap; the rest are not shown)"
+CUT_DIFF_LINE = "\n# (git diff `fix_diff` was cut at the 1 MB cap; the rest is not shown)\n"
+
+
 class _Git:
     """The questions the supervisor asks of git, each one a call into `umwayi/goalgit.py` (the only place git is started).
     No argument list is built here. A non-zero answer of a read is `Refused("config")`, never a guess."""
@@ -706,6 +710,8 @@ class _Git:
         for e in r.out.split(b"\0"):
             if e:
                 out.append((e[:2].decode("ascii", "replace"), e[3:].decode("utf-8", "replace")))
+        if r.cut:  # G-0488: more untracked or changed files than the cap lets git list; the tree is not clean, and one entry says so
+            out.append(("??", CUT_STATUS_ENTRY))
         return out
 
     def head(self, root, path):
@@ -751,7 +757,8 @@ class _Git:
         r = self._ask("fix_diff", root, worktree=path, BASE=base)
         if not r.ok:
             raise gg.Refused("config")
-        return r.out.decode("utf-8", "replace")
+        text = r.out.decode("utf-8", "replace")
+        return text + CUT_DIFF_LINE if r.cut else text
 
     def changed_between(self, root, base, tip):
         """G-0091: as `changed`, from BASE to the commit TIP."""
@@ -3801,6 +3808,8 @@ class _Run:
             diff = GIT.fix_diff(self.root, self.worktree, self.base)
         except (gg.Refused, ValueError):  # no worktree or an unreadable diff: nothing to read, so a pass
             return False
+        if diff.endswith(CUT_DIFF_LINE):  # G-0488: the guard read the first part only; it says so, it does not stop the task
+            self.say(f"Goal {self.goal} task {self.task}: the shadow guard read the first 1 MB of the diff only (git diff fix_diff was cut at the cap).")
         problem = goalci.shadow_guard(diff)
         if not problem:
             return False
