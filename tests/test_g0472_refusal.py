@@ -88,7 +88,7 @@ class Real(unittest.TestCase):
         root = tempfile.mkdtemp()
         with mock.patch("deploy.seatwire.pick", lambda *a, **k: None), \
                 mock.patch.object(shadow, "judge_argv", lambda r, a, beside=None: child(text, stream)), \
-                mock.patch.object(judgeprime, "before_vote", lambda root, name, helper, p, turn, plats, out=print: (turn("x"), p)[1]):
+                mock.patch.object(judgeprime, "before_vote", lambda root, name, helper, p, turn, plats, out=print, ended=None: (turn("x"), p)[1]):
             lines = []
             judgelog.JudgeLog(lines.append, retry=False).run(root, "u-droid", prompt(), False)
         self.assertTrue(any("took" in x and "(primer " in x and " s, ask " in x for x in lines), lines)

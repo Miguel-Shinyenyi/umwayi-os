@@ -22,6 +22,7 @@ from deploy import judgelimit, judgeprime, judgeslice, shadow
 from umwayi import failurectx, limitwindows, panel, verdictwhy
 
 LINE_UNCLEAR = "gave no verdict line, counted as reject (unclear)"
+LINE_SLICE_OVER = "Panel judge %s: no ask was run, the slice time is used up (this is not a timeout of the judge)."  # G-0481
 LINE_REFUSED = "Panel judge %s: its run was refused by agent run (%s)."  # G-0472: a fixed word of `verdictwhy.REFUSAL_WORDS`, never the sentence
 
 
@@ -44,6 +45,12 @@ UNAVAILABLE = ("usage_limit", "refused", "catalog_not_ready", "no_login", "no_mo
 ONE_WORD = "Answer with exactly one word: accept or reject, then a reason word."
 GAVE_NOTHING = "Judge gave nothing usable."  # `panel.parse_lenient` reads it as a reject with the code unclear
 _NONCE = re.compile(r"^Nonce: ([0-9a-f]+)\s*$", re.MULTILINE)
+# G-0477: the repair of a judge that keeps its vote in a resumed session is SHORT. The vote (8 to 11 KB) is in the session already;
+# the first repair sent it a second time with the shape lines after it, and the one word repair put `Answer with exactly one word` under a
+# prompt that asks for a verdict line (two asks that disagree). A real copilot run on the Mac (2026-12-22) answered a 562 byte repair of
+# a vote held in its session with a well formed verdict line. It names no vote text, so it never starts the primer turn (`is_vote`).
+SAME_VOTE = ("This is a repair of the vote you were asked in your last turn of this session, not a new vote. Judge it from what you "
+             "were given there. ")
 
 
 def _codes(v) -> str:
@@ -117,13 +124,28 @@ class JudgeLog:
             try:
                 found = _NONCE.findall(prompt)
                 self.out(f"Panel judge {agent}: asking once more with the verdict line shape (why {again}).")
-                text = self._call(root, agent, prompt + "\n\n" + verdictwhy.reminder(found[-1]), *args, **kw)
+                tail = verdictwhy.reminder(found[-1])
+                text = self._call(root, agent, self._short(root, agent, found[-1], tail) or prompt + "\n\n" + tail, *args, **kw)
             except Exception:  # noqa: BLE001  the extra ask never loses the first answer: it was a silent one, kept as it was
                 pass
         if agent in self.unavailable:
             self.last[agent] = None
             return text if isinstance(text, str) else ""
         return self._repair(root, agent, prompt, text, args, kw)
+
+    def _short(self, root, agent, nonce, tail) -> str | None:
+        """G-0477: the short repair prompt (`SAME_VOTE`, the tail, the nonce line) when the judge's last run left the vote in a resumed
+        session of a platform that resumes (`shadow.JUDGE_RESUME_PLATFORMS`), else None (the full prompt goes again, as before)."""
+        try:
+            if not (isinstance(root, (str, bytes)) or hasattr(root, "__fspath__")):
+                return None
+            if shadow.platforms_of(root, [agent])[0] not in shadow.JUDGE_RESUME_PLATFORMS:
+                return None
+            if judgeprime.session_state(root, agent) != "resumed":
+                return None
+        except Exception:  # noqa: BLE001  closed: the full prompt goes again
+            return None
+        return SAME_VOTE + tail + "\nNonce: " + nonce
 
     def _repair(self, root, agent, prompt, text, args, kw):
         """G-0446: a reply with no verdict word at all is asked for one word, once; if that gives nothing, the judge's vote is a real
@@ -144,7 +166,7 @@ class JudgeLog:
         except Exception:  # noqa: BLE001  a line never breaks a vote
             pass
         try:
-            said = self._call(root, agent, prompt + "\n\n" + ONE_WORD, *args, **kw)
+            said = self._call(root, agent, self._short(root, agent, found[-1], ONE_WORD) or prompt + "\n\n" + ONE_WORD, *args, **kw)
         except Exception:  # noqa: BLE001
             said = ""
         if agent in self.unavailable:
@@ -224,7 +246,7 @@ class JudgeLog:
             limit = bool(note.get("limit")) or any(w in reply.lower() for w in shadow.LIMIT_WORDS)
             code = note.get("exit")
             why = note.get("why") or "none"
-            word = verdictwhy.why_not(reply, found[-1]) if found else None  # G-0415: a fixed word, never reply text
+            word = verdictwhy.why_not(reply, found[-1], fault) if found else None  # G-0415: a fixed word, never reply text
             klass = note.get("klass")
             if (isinstance(code, int) and code != 0 and klass != "usage_limit" and not limit) or fault == "TimeoutExpired":
                 self.bad[agent] = True  # G-0453
@@ -236,10 +258,19 @@ class JudgeLog:
                      f"exit {code if isinstance(code, int) else 'none'}, run {why}, limit words: {'yes' if limit else 'no'}, "
                      f"error class {fault or 'none'}" + (f", exit class {klass}" if klass else "") + ")"
                      + (f", why {word}." if word else "."))
+            if fault == verdictwhy.TIMEOUT_FAULT:  # G-0481: a timeout, said once with where the seconds went; the judge is not asked again in this vote
+                sp = note.get("split") if isinstance(note.get("split"), dict) else {}
+                self.out(verdictwhy.LINE_TIMEOUT % (agent, took, f" (primer {round(float(sp.get('primer') or 0), 1)} s, ask {round(float(sp.get('run') or 0), 1)} s)"))
             if klass == "refused" and code == 2 and note.get("words") and not fault:
                 self.bad[agent] = True  # G-0472: `agent run` itself refused the run, and the same ask is refused again: the first one ends the judge for the slice
                 self.hard.add(agent)
                 self.out(LINE_REFUSED % (agent, note["words"]))
+            if why == "slice_over":  # G-0481: no ask started, or the slice deadline cut it: not a failure of the judge, it does not count
+                self.bad.pop(agent, None)
+                self.unavailable.add(agent)
+                self._again = None
+                self.out(LINE_SLICE_OVER % agent)
+                return
             if klass in UNAVAILABLE or fault == "TimeoutExpired" or why in ("seat_fault", "not_seated", "no_finish") \
                     or (limit and not fault):  # limit words and no verdict at all: a limit (G-0442), out for this vote
                 if limit and klass in (None, "other") and why == "ran" and isinstance(code, int) and code != 0:

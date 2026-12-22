@@ -33,6 +33,7 @@ _PLAIN_RE = re.compile(r"\b" + _UUID + r"\b")
 _BANNER_RE = re.compile(r"(?im)^\s*(?:session|thread|conversation) id:\s*(" + _UUID + r")\s*$")
 JSON_KEYS = ("session_id", "sessionId", "sessionID", "thread_id", "threadId", "conversation_id", "conversationId")
 MAX_TEXT = 64 * 1024
+ANSWER_MAX = 1024 * 1024  # G-0477: the reply of a JSON turn is read from this much of the output (what a run keeps: `agents.MUSE_OUTPUT_MAX`); a copilot turn prints about 40 KB of events before its `assistant.message` for an 11 KB prompt, so the 64 KB cap left no margin
 ANSWER_CLIS = ("copilot", "vibe", "agy", "amp")  # G-0381: their turn prints JSON that echoes the prompt, so the answer is read from the reply field
 WORKSPACE_REFUSED = re.compile(r"(?i)created in workspace")  # G-0381 (Q-1090): Muse refused to resume a session outside the folder it was made in
 MUSE_DROP_AUDIT = "Session probe: %s muse session dropped on %s: it was made in a folder this run cannot use (one try, not a second one against the cap)"  # G-0382 (Q-1100)
@@ -213,13 +214,15 @@ def answer_text(cli, text):
     if not isinstance(text, str):
         return None
     found = None
-    for value in _json_values(text[:MAX_TEXT]):
+    for value in _json_values(text[:ANSWER_MAX]):
         items = value if isinstance(value, list) else [value]
         for item in items:
             if not isinstance(item, dict):
                 continue
             if cli == "copilot" and item.get("type") == "assistant.message" and isinstance(item.get("data"), dict):
-                found = _parts_text(item["data"].get("content"))
+                said = _parts_text(item["data"].get("content"))
+                if said or found is None:  # G-0477: a later message with no words (a tool turn) never wipes the words of an earlier one
+                    found = said
             elif cli == "vibe" and item.get("role") == "assistant":
                 found = _parts_text(item.get("content"))
             elif cli == "agy" and isinstance(item.get("response"), str):

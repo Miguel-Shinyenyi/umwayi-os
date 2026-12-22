@@ -285,6 +285,7 @@ def combine_text(root, goal: str, tasks) -> tuple:
         parts.append(f"# {goal} {task}\n\n{body}")
         total += int(t.get("spent_uu") or 0)
         for c in (t.get("packet") or {}).get("checks", ()):
+            c = goalpr._last_line(c)  # G-0483: one check is its last line here too, as in a task's own pull request
             if c not in checks:
                 checks.append(c)
     head = [say(mark["name"], f"umwayi-os built this goal itself, as {len(tasks)} tasks combined into one pull request."),

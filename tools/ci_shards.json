@@ -452,6 +452,10 @@
    "seconds": 9.3,
    "shard": 4
   },
+  "tests/goal/test_goal_spent_per_role.py": {
+   "seconds": 8.6,
+   "shard": 3
+  },
   "tests/goal/test_goal_why.py": {
    "seconds": 2.1,
    "shard": 5
@@ -1699,6 +1703,42 @@
   "tests/test_g0472_refusal.py": {
    "seconds": 8.6,
    "shard": 6
+  },
+  "tests/test_g0473_guide_review_g0364.py": {
+   "seconds": 8.6,
+   "shard": 1
+  },
+  "tests/test_g0476_panel_order.py": {
+   "seconds": 8.6,
+   "shard": 6
+  },
+  "tests/test_g0477_copilot_repair.py": {
+   "seconds": 8.6,
+   "shard": 5
+  },
+  "tests/test_g0480_reply_shape.py": {
+   "seconds": 8.6,
+   "shard": 2
+  },
+  "tests/test_g0481_judge_timeout.py": {
+   "seconds": 8.6,
+   "shard": 4
+  },
+  "tests/test_g0482_clock_resets.py": {
+   "seconds": 8.6,
+   "shard": 1
+  },
+  "tests/test_g0483_loop_interrupt.py": {
+   "seconds": 8.6,
+   "shard": 5
+  },
+  "tests/test_g0483_model_check.py": {
+   "seconds": 8.6,
+   "shard": 6
+  },
+  "tests/test_g0483_route_roles.py": {
+   "seconds": 8.6,
+   "shard": 2
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,

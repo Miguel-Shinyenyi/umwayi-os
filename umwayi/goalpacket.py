@@ -459,6 +459,15 @@ def _int(v):
     return isinstance(v, int) and not isinstance(v, bool)
 
 
+# G-0483 B: the lines of the rules card that the builder, tester and checker prompts carry (goalrun.rules_card). The planning prompt
+# carries none, but a guide that copied one on a single line would pass the shape rule, so a check that starts like one is refused.
+_RULES_LINE = re.compile(r"\s*(?:Rules? in force|- No, |- and \d+ more No rules|Shell commands that a Yes rule)", re.IGNORECASE)
+
+
+def _check_ok(s):
+    return _text_ok(s) and _RULES_LINE.match(s) is None
+
+
 def _text_ok(s):
     return isinstance(s, str) and TEXT_MIN <= len(s) <= TEXT_MAX and s.isprintable() and not _SECOND_SENTENCE.search(s)
 
@@ -670,7 +679,7 @@ def _guide_task(t, i, file_size, is_private, allow=(), trimmed=None):
     if total > MAX_CONTEXT_BYTES:
         context, total = _trim_context(t, i, context, sizes, total, trimmed)
     checks = t["checks"]
-    if not isinstance(checks, list) or not 1 <= len(checks) <= MAX_CHECKS or not all(_text_ok(c) for c in checks):
+    if not isinstance(checks, list) or not 1 <= len(checks) <= MAX_CHECKS or not all(_check_ok(c) for c in checks):
         raise PlanError("checks", i)
     if any(unrunnable_check(c) for c in checks):
         raise PlanError(UNRUNNABLE, i)

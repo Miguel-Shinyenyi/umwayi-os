@@ -114,10 +114,12 @@ def log_limit_text(root, name, text, now=None) -> bool:
         path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
         try:
+            if os.fstat(fd).st_mode & 0o077:  # G-0473: a file that exists with a wider mode is not trusted and not written (no chmod)
+                return False
             os.write(fd, (line + "\n").encode("utf-8"))
         finally:
             os.close(fd)
-        return True  # the file is made with mode 600 above; no chmod outside the places that make a file
+        return True  # a new file gets mode 600 from the open above (the umask can only narrow it); no chmod outside the places that make a file
     except (OSError, ValueError, TypeError, UmwayiError):
         return False
 

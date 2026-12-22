@@ -32,6 +32,17 @@ class ParserTests(unittest.TestCase):
         self.assertEqual((err.word, err.index), ("checks", 2))
         self.assertIn(err.word, gp.SHAPE_RULES)
 
+    def test_a_check_with_a_line_break_or_a_rules_card_line_is_refused_with_the_checks_word(self):
+        # G-0483 B: where a rules line could enter a check. A line break is not printable; the card's lines are refused on one line.
+        for check in ("Rules in force for claude-code (rules.yaml): 0 No, 1 Ask me first.\nThe subject of the first check holds",
+                      "Rules in force for claude-code: 0 No and 3 general rules",
+                      "- No, R-12: the helper never pushes to main",
+                      "- and 4 more No rules",
+                      "Shell commands that a Yes rule allows here: git status"):
+            err = self.refused(line_with(checks=[check]))
+            self.assertEqual((err.word, err.index), ("checks", 2), check)
+        gp.parse_plan(json.dumps(line_with(checks=["The rules file stays as it is"])["body"]).encode("utf-8"), file_size=lambda path: 10)
+
     def test_a_goal_over_200_characters_names_its_task_and_the_goal_rule(self):
         self.assertGreater(len(LONG_GOAL), gp.TEXT_MAX)
         err = self.refused(line_with(goal=LONG_GOAL))

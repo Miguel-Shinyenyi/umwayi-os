@@ -86,7 +86,15 @@ PANEL_LOOK_S = 60      # how often, during a slice, the driver looks whether the
 MAIN_GOAL_FILE = "main-goal.md"  # the owner's file in the root (deploy/maingoal.py); like a credit reading, it may wait uncommitted
 VOTE_RESERVE = 0.3  # G-0453c: the end of a slice is kept for the panel steps; the goal loops stop at 70 percent of slice_seconds
 RESERVE_MIN_SLICE_S = 600  # a smaller slice keeps the old rule: the loops use all of it
-STEP_PLANS, STEP_ANSWERS, STEP_QUEUE = 0.2, 0.4, 0.7  # G-0453c: each step's own end, as a share of the reserve
+# G-0476 (e2e eleven: four waits that block a builder got no panel turn, because a long plan vote used up the answers' share first): the order of
+# one panel phase is the order of what blocks work, as a scheduler's priority classes run. First the needs you answers (a builder waits on
+# each), then the plans, then the queue decisions, which get what is left and at most QUEUE_MAX_SHARE of the reserve, so they never take the
+# time of the first two. Each step's own end is a share of the reserve; a step that ends early leaves its time to the next one.
+STEP_ANSWERS, STEP_PLANS, STEP_QUEUE = 0.3, 0.6, 1.0  # G-0453c, reordered by G-0476
+QUEUE_MAX_SHARE = 0.5  # G-0476: the queue decisions take at most this share of the reserve
+QUEUE_AGED_SHARE = 0.3  # G-0468: the share of an aged queue turn
+ANSWER_ORDER = ("leftover", "unclear", "ask")  # G-0476: the reasons of a wait that blocks a builder, the first to answer
+MAX_ANSWERS = 8  # G-0476: needs you answers asked in one slice; they are not counted with MAX_JUDGED, the time share limits them
 # G-0468 (e2e ten: the panel took the whole slice and no builder ran). Time slicing as a scheduler does it (weighted fair queueing, and the
 # aging that keeps a low class from starving): the loop is the class with the weight. A plan or an answer that waits ends the loop only
 # after it ran LOOP_MIN_SHARE of slice_seconds when a task waits to be built; a pull request whose checks ended always ends it. A queue
@@ -285,7 +293,10 @@ class Driver:
             return 0
         try:
             from deploy import container
-            return (warm or container.warm_opencode_agents)(self.p, self.out, direct=True)
+            done = (warm or container.warm_opencode_agents)(self.p, self.out, direct=True)
+            if warm is None:
+                container.check_agent_models(self.p, self.out)  # G-0483: a log line only, the files stay as they are
+            return done
         except Exception:  # noqa: BLE001
             return 0
 
@@ -696,6 +707,9 @@ class Driver:
                                 why = "panel_work"
                     elif tick % PANEL_LOOK_S == 0 and self.loop_interrupted(self.mono() - begun):
                         why = "panel_work"
+                        if self._work_kind == "pull" and self._work_pr is not None:  # G-0483: the proof of the interrupt, one line
+                            self.out(f"Loop: interrupted for pull request #{self._work_pr} "
+                                     f"({'checks finished' if self._work_done else 'checks still run, read meanwhile'})")
                         self.out(f"Project {self.p.id}: the panel has something to do (a pull request whose checks ended, "
                                  "or a plan or a question that waits). The loop ends after the work in hand, the panel "
                                  "acts, and the next slice starts.")
@@ -789,16 +803,21 @@ class Driver:
         self.log_helpers()
         before = rootstate.read(self.root, self.today())
         shadow.BESIDE = getattr(self.p, "lanes", False) is True  # a judge of the review lane runs beside a build
+        loop_from = self.mono()
         result = self.slice()
+        loop_s = int(self.mono() - loop_from)
+        panel_from = self.mono()
         self._slice_why = result.reason  # G-0468: `queue_turn` reads how the loop ended
         self.seat_summary()
         self.review_wait()  # the review lane of this slice ends before the steps after it: never two at once
         self.tell(before)
         self.make_clip()
-        self.vote_waiting(phase="first")  # G-0453c: plan votes, needs you answers and queue decisions before any judging of pull requests
+        self.vote_waiting(phase="answers")  # G-0476: the needs you answers first: a builder waits on each
         self.judge_new()
         self.merge_judged()
+        self.vote_waiting(phase="first")  # G-0476: then the plans and the queue decisions
         self.vote_waiting(phase="late")  # the rechecks last
+        self.out(f"Slice: loop {loop_s} s, panel {int(self.mono() - panel_from)} s")  # G-0483
         self.maybe_scan()  # muse try 6, step 15: at most one scan a day, in an idle pass only, code only
         return result
 
@@ -1371,6 +1390,20 @@ class Driver:
         start, length = getattr(self, "_reserve_start", None), getattr(self, "_reserve_s", 0)
         self._step_until = None if share is None or start is None or not length else start + share * length
 
+    def step_queue(self) -> None:
+        """G-0476: the end of the queue step: what is left of the reserve, and at most QUEUE_MAX_SHARE of it counted from now."""
+        start, length = getattr(self, "_reserve_start", None), getattr(self, "_reserve_s", 0)
+        self._step_until = None if start is None or not length else min(start + STEP_QUEUE * length, self.mono() + QUEUE_MAX_SHARE * length)
+
+    def answer_rank(self, goal, task) -> int:
+        """G-0476: the place of a needs you wait among the answers: leftover, check unclear, the budget ask, then the rest."""
+        try:
+            from umwayi import goalstate as gs
+            reason = gs.read_task(self.root, goal, task).get("reason")
+            return ANSWER_ORDER.index(reason) if reason in ANSWER_ORDER else len(ANSWER_ORDER)
+        except Exception:  # noqa: BLE001
+            return len(ANSWER_ORDER)
+
     def reset_vote_clock(self) -> None:
         """G-0453: a new slice starts the vote time again; it is counted from the first vote step that asks for it."""
         self._vote_t0, self._vote_said = None, False
@@ -1407,13 +1440,16 @@ class Driver:
         (`panel_approve`, `panel_answer`). Without them it only votes. A failure here never changes how the slice
         ended. Returns how many votes were taken.
         G-0453c: `phase` "first" takes the first votes of plans, the needs you answers and the queue decisions, each in its own share
-        of the reserved end of the slice, and keeps the rechecks; "late" takes only those rechecks; None takes all, as before."""
+        of the reserved end of the slice, and keeps the rechecks; "late" takes only those rechecks; None takes all, as before.
+        G-0476: the order is the needs you answers, the judging of pull requests, the plans, the queue decisions. `phase` "answers" takes the
+        first of these only; "first" after it takes the plans and the queue decisions (with no "answers" before it, the answers as well)."""
         why = self._vote_skipped()
         if why is not None:
             if why and self._something_waits():  # G-0383 (Q-1113): a skip is said once, and only when something waits
                 self.out(LINE_NO_VOTE.format(project=self.p.id, why=why))
             return 0
-        done = getattr(self, "_done_first", 0) if phase == "late" else 0
+        taken = phase == "first" and getattr(self, "_answers_taken", False)  # G-0476: the answers of this slice ran before the pull requests
+        done = getattr(self, "_done_first", 0) if phase == "late" or taken else 0
         try:
             from deploy import panelstep
             from umwayi import goalstate as gs
@@ -1426,9 +1462,12 @@ class Driver:
             if self.post is not None:
                 kw["post"] = self.post
             rows = {r.get("id"): r for r in shadow.read_rows(file)}
-            later = list(getattr(self, "_later_pending", ())) if phase == "late" else []  # G-0453: split votes and answers to ask again, taken last
+            later = list(getattr(self, "_later_pending", ())) if phase == "late" or taken else []  # G-0453: split votes and answers to ask again, taken last
             first_pass = phase != "late"
-            self.step_until(STEP_PLANS if first_pass else None)
+            self._answers_taken = phase == "answers"
+            do_answers = first_pass and not taken
+            do_rest = first_pass and phase != "answers"
+            self.step_until(STEP_ANSWERS if first_pass else None)  # G-0476: the needs you answers come first
 
             def more_of(guide):
                 more = {"builders": tuple(self.p.builders)} if getattr(self.p, "builders", ()) else {}
@@ -1460,7 +1499,28 @@ class Driver:
             def hold():  # G-0453: the first pass never rechecks a split vote: that comes last
                 return False
 
-            for goal in (sorted(state.plans or (), reverse=True) if first_pass else ()):  # the newest plan first: an old plan that waits is rarely the one to build
+            asked_n = 0
+            for (goal, task), st in (sorted((state.tasks or {}).items(), key=lambda kv: (self.answer_rank(*kv[0]), kv[0])) if do_answers else ()):
+                builder = gs.builder_of(self.root, goal, task) if st == "needs owner" else None
+                if st != "needs owner" or asked_n >= MAX_ANSWERS or not self.seated(builder):
+                    continue
+                if f"answer:{goal}:{task}" in voted:
+                    if auto and self.recheck_due(goal, task, rows.get(f"answer:{goal}:{task}")):
+                        later.append(("answer", goal, task, builder))  # G-0453: a vote asked again is a recheck: it goes last
+                    continue
+                if not self.vote_time_ok():
+                    break
+                done += 1
+                asked_n += 1
+                if vote_answer(goal, task, builder, hold) == panelstep.DEFERRED:
+                    later.append(("answer", goal, task, builder))
+            self.step_until(STEP_PLANS if do_rest else None)
+            if phase == "answers":  # G-0476: the pull requests are judged next; plans and queue decisions follow
+                self._later_pending, self._done_first = later, done
+                self.step_until(None)
+                return done
+            plans_n = 0
+            for goal in (sorted(state.plans or (), reverse=True) if do_rest else ()):  # the newest plan first: an old plan that waits is rarely the one to build
                 guide = gs.read_goal(self.root, goal).get("guide")
                 # Both judges accepted this plan before and it still waits (2026-12-13: the approval of G-0173 could not
                 # be written): the approval is tried again with no new vote, a few times in the life of this driver.
@@ -1473,37 +1533,24 @@ class Driver:
                                               environ=self.environ,
                                               **({} if self.post is None else {"post": self.post}), **more_of(guide))
                     continue
-                if done >= MAX_JUDGED or f"plan:{goal}" in voted or not self.seated(guide):
+                if plans_n >= MAX_JUDGED or f"plan:{goal}" in voted or not self.seated(guide):
                     continue
                 if not self.vote_time_ok():  # G-0453
                     break
                 done += 1
+                plans_n += 1
                 if vote_plan(goal, guide, hold) == panelstep.DEFERRED:
                     later.append(("plan", goal, None, guide))
-            self.step_until(STEP_ANSWERS if first_pass else None)
-            for (goal, task), st in (sorted((state.tasks or {}).items()) if first_pass else ()):
-                builder = gs.builder_of(self.root, goal, task) if st == "needs owner" else None
-                if st != "needs owner" or done >= MAX_JUDGED or not self.seated(builder):
-                    continue
-                if f"answer:{goal}:{task}" in voted:
-                    if auto and self.recheck_due(goal, task, rows.get(f"answer:{goal}:{task}")):
-                        later.append(("answer", goal, task, builder))  # G-0453: a vote asked again is a recheck: it goes last
-                    continue
-                if not self.vote_time_ok():
-                    break
-                done += 1
-                if vote_answer(goal, task, builder, hold) == panelstep.DEFERRED:
-                    later.append(("answer", goal, task, builder))
             author = (tuple(getattr(self.p, "builders", ())) or tuple(self.p.panel))[0]
-            self.step_until(STEP_QUEUE if first_pass else None)
-            if first_pass and auto and self.seated(author) and self.vote_before_deadline() and self.queue_turn():  # G-0441: the open decision rows of the queue, at most 3 per tick
+            self.step_queue() if do_rest else self.step_until(None)  # G-0476: the queue gets what is left, at most half
+            if do_rest and auto and self.seated(author) and self.vote_before_deadline() and self.queue_turn():  # G-0441: the open decision rows of the queue, at most 3 per tick
                 jl = judgelog.JudgeLog(self.out)
                 kwq = {"time_ok": self.vote_time_ok, "hard_ok": self.vote_before_deadline}
                 panelstep.queue_decisions(str(self.root), author, list(self.p.panel), when=None, out=self.out, environ=self.environ,
                                           auto=auto, run=jl.run, **kwq)
                 jl.summary("the queue decisions")
             self.step_until(None)
-            if phase == "first":  # the rechecks wait until the other panel steps of the slice have run
+            if phase in ("first", "answers"):  # the rechecks wait until the other panel steps of the slice have run
                 self._later_pending, self._done_first = later, done
                 return done
             for kind, goal, task, who in later:  # G-0453: the rechecks last; they stop when the vote time is used up and go on next slice
@@ -1780,7 +1827,7 @@ class Driver:
         vote is a shadow row, and a refused merge is remembered with its head (`merge_judged`), so this never spins.
         Read only. A failure here is False: the slice goes on as before. G-0468: `self._work_kind` says what it was, "pull" (a pull
         request) or "plan" (a plan or an answer that can unblock a goal task); queue rows and votes taken again never count."""
-        self._work_kind = None
+        self._work_kind, self._work_pr, self._work_done = None, None, False
         try:
             if len(getattr(self.p, "panel", ())) < shadow.panel.MIN_PANEL or not self.panel_ok():
                 return False
@@ -1816,24 +1863,24 @@ class Driver:
                 running = shadow.ci_running(str(self.root), number)
                 if running is True and shadow.kept_says(self.home / shadow.VOTES, number,
                                                         head_of(number)) is None:
-                    self._work_kind = "pull"
+                    self._work_kind, self._work_pr, self._work_done = "pull", number, False
                     return True  # to be read while its checks run
                 if running is not False:
                     continue
                 if number not in seen:
-                    self._work_kind = "pull"
+                    self._work_kind, self._work_pr, self._work_done = "pull", number, True
                     return True
                 if getattr(self.p, "panel_merges", False):
                     head = head_of(number)
                     wait = waits.get(str(number))
                     if wait is not None and wait["head"] == head:
                         if self.now() >= wait["at"]:
-                            self._work_kind = "pull"
+                            self._work_kind, self._work_pr, self._work_done = "pull", number, True
                             return True  # the veto window has passed: the merge is to be finished
                         continue         # inside the window: nothing to do yet, the slice goes on
                     if not self.refused_here(number, head, asked) \
                             and capped.get(str(number), {}).get("count", 0) < MAX_MERGE_ASKS_PER_DAY:
-                        self._work_kind = "pull"
+                        self._work_kind, self._work_pr, self._work_done = "pull", number, True
                         return True
             for goal in state.plans or ():
                 if f"plan:{goal}" not in voted and self.seated(gs.read_goal(self.root, goal).get("guide")):
@@ -1858,6 +1905,7 @@ class Driver:
     def loop_interrupted(self, ran_s) -> bool:
         """G-0468: whether the panel ends the loop now. A pull request whose checks ended: always. A plan or an answer that waits: only
         once the loop ran LOOP_MIN_SHARE of the slice, or when no task waits to be built (nothing to starve)."""
+        self._work_pr, self._work_done = None, False
         self._work_kind = "pull"  # a stand in for `panel_work` that sets no kind is a pull request
         if not self.panel_work():
             return False
@@ -1875,7 +1923,7 @@ class Driver:
         skips = getattr(self, "_queue_skips", 0) + 1
         if skips > QUEUE_AGE_SLICES:
             self._queue_skips = 0
-            self._step_until = self.mono() + (STEP_QUEUE - STEP_ANSWERS) * length
+            self._step_until = self.mono() + QUEUE_AGED_SHARE * length
             return True
         self._queue_skips = skips
         self.out(LINE_QUEUE_LATER.format(n=skips, m=QUEUE_AGE_SLICES))

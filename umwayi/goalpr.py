@@ -73,6 +73,13 @@ def _clean(text, limit):
     return t[:limit]
 
 
+def _last_line(text):
+    """The last non-empty line of a check. A check is one sentence; a line before it (a rules line from the task text) is not
+    part of it, and `_clean` would join the two into one garbled sentence."""
+    lines = [x for x in str(text).splitlines() if x.strip()]
+    return lines[-1] if lines else ""
+
+
 STORY_MIN_WORDS = 100    # the plan job of CI asks for a story of at least this many words
 STORY_MAX_CHARS = 3000
 STORY_MAX_PARAGRAPHS = 8
@@ -219,7 +226,7 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
     with none, it is today's `umwayi/` name."""
     p = t["packet"]
     sentence = _clean(p.get("goal", ""), 200)
-    checks = [_clean(c, 300) for c in p.get("checks", ())]
+    checks = [_clean(_last_line(c), 300) for c in p.get("checks", ())]  # G-0474: one check is its last line, no rules line before it
     latest = {}  # Q-0541: one entry for each check, by its latest verdict; a tester that ran again counts once
     for n, v in verdicts or ():
         latest[n] = v
@@ -246,8 +253,7 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
         f"the guide checked the result against the plan and accepted it. umwayi pushed the branch and opened this pull request as a "
         "draft. The goal loop does not merge it. A running goal loop may mark the pull request ready once, so that CI starts.",
         "",
-        "Like a carpenter's piece that a second carpenter has measured before it leaves the shop. That picture stops being true in "
-        "one place: the second carpenter only measured what the checks name, so a fault outside the checks can still be here.",
+        "The second helper only measured what the checks name, so a fault outside the checks can still be here.",
         "",
         "What the owner checks by hand: the diff, the checks below, and whether the change is what the goal asked for.",
     ]

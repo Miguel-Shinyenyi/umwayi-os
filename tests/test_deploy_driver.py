@@ -381,7 +381,7 @@ class LaneTests(Case):
                 self.assertEqual(reviews[0][1:], ["-m", "deploy.driver", "review", "toy", "--home", str(self.home),
                                                   "--projects", "/the/projects.json"])
         # in this program the steps run only after a slice: during it they are the review program's, never a thread's
-        self.assertEqual(steps, ["vote", "judge", "merge", "vote"] * 2)  # G-0453c: the panel steps first, the rechecks last
+        self.assertEqual(steps, ["vote", "judge", "merge", "vote", "vote"] * 2)  # G-0476: the answers, the pull requests, the plans and queue, the rechecks
         self.assertEqual(len([line for line in self.out if "in the review lane, while the loops go on" in line]), 1)
 
     @needs_usr1
@@ -835,7 +835,7 @@ class ShadowTests(Case):
         self.assertEqual(go(PROJECT), 0)  # no panel: nothing
         with_panel = dataclasses.replace(PROJECT, panel=("a", "b", "c"))
         self.assertEqual(go(with_panel), 2)
-        self.assertEqual(votes, [("plan", "G-0007", "a", False), ("answer", "G-0001", "T-01", False)])  # votes only
+        self.assertEqual(votes, [("answer", "G-0001", "T-01", False), ("plan", "G-0007", "a", False)])  # votes only; G-0476: the answer first
         votes.clear()
         self.assertEqual(go(dataclasses.replace(with_panel, panel_approves=True)), 1)  # the plan has its row; the answer again
         self.assertEqual(votes, [("answer", "G-0001", "T-01", True)])
@@ -1936,7 +1936,7 @@ class LoopBeforePanelTests(Case):
         self.assertEqual(len([line for line in self.out if "queue decisions wait for the reserved end" in line]), 2)
         d._step_until = None
         self.assertTrue(d.queue_turn())  # aged: it runs, with the length of its own share counted from now
-        self.assertAlmostEqual(d._step_until - self.clock, (driver.STEP_QUEUE - driver.STEP_ANSWERS) * 300)
+        self.assertAlmostEqual(d._step_until - self.clock, driver.QUEUE_AGED_SHARE * 300)
         self.assertFalse(d.queue_turn())  # the count started again
         d._slice_why = "loop_ended"
         self.assertTrue(d.queue_turn())  # the loop ended on its own: the reserved end is the queue's

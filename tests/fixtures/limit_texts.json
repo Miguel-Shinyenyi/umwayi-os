@@ -14,9 +14,9 @@
  },
  {
   "helper": "claude-code",
-  "text": "You've hit your limit · resets 3pm",
-  "source": "tests/goal/test_usage_pause.py LIMIT_LINE (Claude Code limit line as the repo's test records it)",
-  "parsed_wait_s": null
+  "text": "You've hit your limit \u00b7 resets 3pm",
+  "source": "tests/goal/test_usage_pause.py LIMIT_LINE (Claude Code limit line as the repo's test records it); G-0482: parsed at the test clock 1800000000 as the next 15:00 UTC (zone missing, UNVERIFIED)",
+  "parsed_wait_s": 25200
  },
  {
   "helper": "opencode",
