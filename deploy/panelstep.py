@@ -643,7 +643,7 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
                  judgeprime.TOP_LINE,  # G-0455: the verdict line instruction at the top too, for a prompt that is cut
                  question, f"Codes you may use: {', '.join(panel.CODES)}. An accept has exactly the code ok.",
                  "A reject with the code scope must name a file it judges in its one short sentence.",
-                 diligence.JUDGE_BLOCK.rstrip("\n")]  # G-0464: outside the capped context blocks
+                 (diligence.JUDGE_BLOCK_PLAN if subject.startswith("the plan of goal") else diligence.JUDGE_BLOCK).rstrip("\n")]  # G-0464, G-0494: outside the capped context blocks; a plan has no report
         if data:
             lines += shadow.data_block(n, "What you judge", data)
         if goals:

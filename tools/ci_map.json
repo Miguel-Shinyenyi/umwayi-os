@@ -471,6 +471,7 @@
   "tests/test_g0485_guide_g0366.py": [".gitignore", "PROJECT.md", "README.md", "docs", "docs-parts"],
   "tests/test_g0486_slow_start.py": [],
   "tests/test_g0488_git_cap.py": ["umwayi.json"],
+  "tests/test_g0494_plan_judge_block.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
