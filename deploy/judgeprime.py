@@ -16,10 +16,11 @@ This module starts no program: the caller hands it `turn(text)`, which runs one 
 from __future__ import annotations
 
 import os
+import re
 import time
 from pathlib import Path
 
-from umwayi import helpersession, panel, sessionfacts
+from umwayi import helpersession, panel, scribe, sessionfacts
 
 OFF = "UMWAYI_JUDGE_PRIMER"  # `0` turns the primer off
 PRIMER_ASK = "This is a primer for your role, not a vote. Reply with the single word ready."
@@ -190,8 +191,31 @@ def keep_reason(root, name, verdict, now=None) -> bool:
         return False
 
 
-def keep_why(root, name, code, seconds, klass, text, now=None, words=None) -> bool:
-    """Private note of a judge run that was silent or had no verdict tag. True when written. A fault here is never an error."""
+SHAPE_HEAD = 200  # G-0480: characters of the reply kept in the shape line of the private note
+_MODEL_KEY = re.compile(r'"model"\s*:\s*"([A-Za-z0-9._:/-]{1,64})"')
+
+
+def reply_shape(reply, stdout=None, code=None) -> str:
+    """G-0480 (e2e eleven: Copilot judged in prose with no tag line 14 times and the real shape on Modal was unknown): ONE line, for the
+    private note only, that shows the shape of a reply with no verdict tag: its first 200 characters (scrubbed by `scribe.scrub_message`),
+    its length, its number of lines, whether any line starts with a verdict word, the model name when the JSONL output names one, and the
+    helper's exit code. Total: never raises."""
+    try:
+        text = reply if isinstance(reply, str) else ""
+        words = ("accept", "reject", "approve", "refuse", "yes", "no")
+        starts = any((ln.strip().lstrip("*>`#- ").lower().split(None, 1) or [""])[0].strip(".,:;!*`") in words for ln in text.splitlines())
+        found = _MODEL_KEY.search(stdout if isinstance(stdout, str) else text)
+        head = scribe.scrub_message(" ".join(text[:SHAPE_HEAD * 3].split()), SHAPE_HEAD)
+        return "  shape: %d chars, %d lines, verdict word at a line start: %s, model %s, exit %s, head: %s" % (
+            len(text), len(text.splitlines()), "yes" if starts else "no", found.group(1) if found else "none",
+            code if isinstance(code, int) and not isinstance(code, bool) else "none", head[:SHAPE_HEAD])
+    except Exception:  # noqa: BLE001
+        return "  shape: unreadable"
+
+
+def keep_why(root, name, code, seconds, klass, text, now=None, words=None, reply=None, stdout=None) -> bool:
+    """Private note of a judge run that was silent or had no verdict tag. True when written. A fault here is never an error.
+    G-0480: with `reply` (the answer the vote reads) the note also has one `shape:` line (see `reply_shape`); a reply with no text adds none."""
     try:
         home, user = os.path.expanduser("~"), os.environ.get("USER", "")
         tail = [ln.strip() for ln in str(text or "").splitlines() if ln.strip()][-WHY_TAIL:]
@@ -201,6 +225,8 @@ def keep_why(root, name, code, seconds, klass, text, now=None, words=None) -> bo
         if isinstance(words, str) and words:  # G-0472: the fixed words of a refusal by `agent run`
             head += ", refused by agent run (%s)" % words
         new = [head] + ["  line, data: " + sessionfacts._scrub(ln, home, user)[:200] for ln in tail]
+        if isinstance(reply, str) and reply.strip():
+            new.append(reply_shape(reply, stdout, code))
         return _append_note(root, new)
     except Exception:  # noqa: BLE001
         return False

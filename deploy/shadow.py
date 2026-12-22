@@ -307,6 +307,15 @@ def _proc(root: str, helper: str, text: str):
                           env={**os.environ, "PYTHONPATH": TOOL})
 
 
+def _tag_unread(prompt, reply) -> bool:
+    """G-0480: True when the vote prompt's nonce is known and the reply has no well formed verdict line for it (the `bad_codes` case)."""
+    try:
+        found = re.findall(r"^Nonce: ([0-9a-f]+)\s*$", prompt, re.MULTILINE) if isinstance(prompt, str) else []
+        return bool(found) and panel.parse_verdict(reply, found[-1]) is None
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> str:
     """One helper run, answered as text ("" when it failed). G-0318: the named helper runs as whatever holds its seat
     now (`deploy/seatwire.py`), and how the run ended is told to the switch, so a helper that reached its limit is
@@ -374,16 +383,18 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
     if "s" in primer:
         split["primer"] = primer["s"]
     _note("ran", p.returncode, any(w in both.lower() for w in LIMIT_WORDS), klass=klass, refusal=refusal, split=split)
-    if vote and (p.returncode != 0 or panel.TAG not in both):  # G-0446: the private note of a silent judge run
-        judgeprime.keep_why(root, agent, p.returncode, time.monotonic() - began, _LAST.get("klass"), both, words=_LAST.get("words"))
     from umwayi import muse  # a Muse run prints an event stream: its answer is inside the last event, not on a line
+    answer = muse.final_text(p.stdout)
+    said = p.stdout if answer is None else answer
+    if vote and (p.returncode != 0 or panel.TAG not in both or _tag_unread(prompt, said)):  # G-0446: the private note of a silent judge run
+        judgeprime.keep_why(root, agent, p.returncode, time.monotonic() - began, _LAST.get("klass"), both, words=_LAST.get("words"),
+                            reply=said, stdout=p.stdout)  # G-0480: and the shape of the reply (bad_codes too: a tag that does not parse)
     if p.returncode != 0:
         if muse.no_credits(p.stdout):  # the owner, 2026-12-12: credits that ended stop Muse for the day and the owner is told
             muse.mark_no_credits(root, time.strftime("%Y-%m-%d", time.gmtime()))
             muse.keep_no_credits_words(root, p.stdout)  # the first real words are kept, to be pinned in a test
         return ""
-    answer = muse.final_text(p.stdout)
-    return p.stdout if answer is None else answer
+    return said
 
 
 
