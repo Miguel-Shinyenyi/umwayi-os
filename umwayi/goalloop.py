@@ -145,6 +145,7 @@ MAIN_MERGE_MAX = 3  # muse try 6, step 8: the most merges of main tried for one 
 RETRY_BUSY_MAX = 6      # scan 7: how often a fix retry that met a busy lock is asked for again (2, 4 ... 64 passes apart)
 PLAN_AGAIN_PASSES = 10  # scan 11: passes after a call of `goal next` before the need for a plan is looked at again
 PLAN_AGAIN_MAX = 120    # the longest such wait, in passes
+NO_NEW_LINE = "Loop: no new task starts, the panel is waiting"  # G-0491: a drain that came in the middle of a pass
 RESTART = 75  # G-0135: main moved, so the loop must be run again to use the new code
 RESTART_LINE = "Loop: main was fast-forwarded to origin/main. Start the loop again to run the new code."
 
@@ -2627,6 +2628,9 @@ def _pass_steps(ctx, goal, st):
     if full:
         st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task of "
                      f"{'that goal' if len(full) == 1 else 'those goals'} starts; another goal goes on.")
+    if _DRAIN.is_set():  # G-0491: the drain came during this pass (publish, repair): a task that never builds is not prepared
+        ctx.say(NO_NEW_LINE)
+        return OK
     picked_goal, task = pick
     _note_past(ctx, st, picked_goal, task)
     goalpr.memo_end()  # a task may run from here on, and it takes long

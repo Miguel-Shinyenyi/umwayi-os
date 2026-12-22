@@ -3,6 +3,7 @@ queue as an open task row."""
 import os
 import signal
 import unittest
+from unittest import mock
 
 from tests.goal import test_goal_loop as loop_tests
 from umwayi import goalloop, goalstate as gs, taskqueue
@@ -29,6 +30,27 @@ class DrainTests(loop_tests.LoopCase):
         self.assertEqual(self.states(goal)[0], "in review")  # the task in hand reached its own end
         self.assertEqual(self.out.count(goalloop.DRAIN_LINE), 1)
         self.assertEqual(self.naps, 0)
+
+    @needs_usr1
+    def test_a_drain_during_the_publish_starts_no_new_task_and_prepares_none(self):
+        """G-0491: the drain came in the middle of a pass (the publish step); the pass used to go on to take main and start
+        the next task. Now it says one line and ends before the preparation."""
+        goal = self.g_ready(3)
+        real = goalloop._publish
+
+        def publish(ctx, st, every):
+            real(ctx, st, every)
+            self.drain()  # arrives while the pass is publishing, before the next task is picked
+
+        prepared = []
+        with mock.patch.object(goalloop, "_publish", publish), \
+                mock.patch.object(goalloop.goalsync, "take_main", lambda root: prepared.append(1)):
+            self.assertEqual(self.loop(goal), 0, self.err)
+        self.assertEqual(self.started, [])
+        self.assertEqual(prepared, [])  # no merge of main, no worktree, no claim for a task that never builds
+        self.assertEqual(self.states(goal), ["queued"] * 3)
+        self.assertEqual(self.out.count(goalloop.NO_NEW_LINE), 1)
+        self.assertNotIn(goalloop.DRAIN_LINE, self.out)
 
     @needs_usr1
     def test_a_drain_during_a_wait_ends_the_loop_within_a_second_of_it(self):

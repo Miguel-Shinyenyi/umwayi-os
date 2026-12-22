@@ -88,7 +88,7 @@ A `main` that you move by hand (a `git pull` in the root) does not restart the l
 
 ### The loop ends after the work in hand (G-0256)
 
-`SIGUSR1` asks a running `goal loop` to drain. The pass that is going ends as it would: a running task reaches its own end and nothing is cut. The halt check of the next pass, or of the next second of a wait, then ends the loop with exit 0 and the line `Loop: asked to end after the work in hand (SIGUSR1). The goal loop ends. Nothing more starts.` The kill switch still comes first. The signal is for one run of the loop; the handler of before comes back when the loop ends.
+`SIGUSR1` asks a running `goal loop` to drain. The pass that is going ends as it would: a running task reaches its own end and nothing is cut. The halt check of the next pass, or of the next second of a wait, then ends the loop with exit 0 and the line `Loop: asked to end after the work in hand (SIGUSR1). The goal loop ends. Nothing more starts.` The drain is also looked at before a task is picked: a drain that came in the middle of a pass (the publish or a repair step) ends the loop with exit 0 and the line `Loop: no new task starts, the panel is waiting`, before main is merged or a worktree made for a task that would not build (G-0491). A task already started finishes. The kill switch still comes first. The signal is for one run of the loop; the handler of before comes back when the loop ends.
 
 The loop itself still starts no process. The starter is outside the goal system: [`deploy/driver.py`](modal-deploy.md#projects-that-run-by-themselves-g-0256) starts the loop, starts it again after the [restart exit](#the-loop-asks-to-be-started-again-g-0135) and sends the drain before its time is up. Test: `tests/goal/test_loop_drain.py`.
 
