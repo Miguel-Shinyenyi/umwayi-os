@@ -98,6 +98,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_goal_loop_conflict.py` | `umwayi.json` |
 | `tests/goal/test_goal_loop_repair.py` | `umwayi.json` |
 | `tests/goal/test_goal_map.py` | `umwayi.json` |
+| `tests/goal/test_goal_merge_commit.py` | `umwayi.json` |
 | `tests/goal/test_goal_next.py` | `umwayi.json` |
 | `tests/goal/test_goal_pr_mode.py` | `umwayi.json` |
 | `tests/goal/test_goal_repair_lock.py` | `umwayi.json` |

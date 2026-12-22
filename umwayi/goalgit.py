@@ -157,6 +157,13 @@ MAIN_COMMANDS = {
     "origin_main_tip": ("root", ("rev-parse", "--verify", "refs/remotes/origin/main"), False),
     "fork_point": ("root", ("merge-base", "refs/heads/main", "refs/heads/{BRANCH}"), False),
 }
+# The read of `merge_commit`: every commit reachable from the local `main`, newest first, with its full hash and subject.
+# Reads only; it moves no ref and touches no index or work tree. Kept apart from COMMANDS for the same reason as
+# FIX_COMMANDS.
+MERGE_COMMIT_COMMANDS = {
+    "main_subjects": ("root", ("--no-replace-objects", "log", "--no-show-signature", "--encoding=UTF-8",
+                               "--format=%H%x00%s", "refs/heads/main", "--"), False),
+}
 # G-0129 T-01: the reads that judge a merge of main and a generated files commit after the reviewed tip. Is a commit on
 # origin/main, the tree of a commit, the tree git's own merge of two commits gives (`merge-tree` may add loose objects; it
 # moves no ref and touches no index or work tree) and the list of generated files as a commit holds it.
@@ -325,9 +332,10 @@ def spawn_env(home: bool = False, environ=None) -> dict:
 
 
 def _command(name: str, root=None) -> tuple:
-    """The entry of `COMMANDS`, `FIX_COMMANDS`, `PUBLISH_COMMANDS`, `MAIN_COMMANDS`, `STOPPED_COMMANDS`, `RESUME_COMMANDS`,
-    `FIX_TEST_COMMANDS`, `COMBINE_COMMANDS` or `KEPT_COMMANDS` for `name`. ValueError for any other name. With a root,
-    the words name the project's own remote and base; with no root, or a default config, they are today's words."""
+    """The entry of `COMMANDS`, `FIX_COMMANDS`, `PUBLISH_COMMANDS`, `MAIN_COMMANDS`, `MERGE_COMMIT_COMMANDS`,
+    `STOPPED_COMMANDS`, `RESUME_COMMANDS`, `FIX_TEST_COMMANDS`, `COMBINE_COMMANDS` or `KEPT_COMMANDS` for `name`.
+    ValueError for any other name. With a root, the words name the project's own remote and base; with no root, or a
+    default config, they are today's words."""
     entry = None
     if isinstance(name, str):
         if name in COMMANDS:
@@ -338,6 +346,8 @@ def _command(name: str, root=None) -> tuple:
             entry = PUBLISH_COMMANDS[name]
         elif name in MAIN_COMMANDS:
             entry = MAIN_COMMANDS[name]
+        elif name in MERGE_COMMIT_COMMANDS:
+            entry = MERGE_COMMIT_COMMANDS[name]
         elif name in STOPPED_COMMANDS:
             entry = STOPPED_COMMANDS[name]
         elif name in RESUME_COMMANDS:
@@ -692,6 +702,37 @@ def stale(root) -> bool:
     if not r.ok or not r.text().isascii() or not r.text().isdigit():
         raise Refused("config")
     return int(r.text()) > 0
+
+
+def merge_commit(root, number: int) -> str | None:
+    """The one commit on the local `main` whose subject ends with `(#N)` for the pull request number `number`, or None
+    when none or more than one matches. Reads only (the `main_subjects` log): main, every branch and every worktree
+    stay as they were. ValueError when `number` is not a positive whole number."""
+    if not (isinstance(number, int) and not isinstance(number, bool) and number > 0):
+        raise ValueError("bad pull request number")
+    try:
+        r = run_git("main_subjects", root)
+    except (GitError, ValueError):
+        return None
+    if not r.ok:
+        return None
+    try:
+        text = r.out.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    suffix = f"(#{number})"
+    found = []
+    for line in text.split("\n"):
+        if not line:
+            continue
+        sha, sep, subject = line.partition("\x00")
+        if not sep or _SHA.fullmatch(sha) is None:
+            return None
+        if subject.endswith(suffix):
+            found.append(sha)
+            if len(found) > 1:
+                return None
+    return found[0] if len(found) == 1 else None
 
 
 def _ancestor(name: str, root, **params) -> bool:
