@@ -779,12 +779,36 @@ class Driver:
             line = goalcost.cost_line(self.root, self.today())
             if line:
                 self.out(f"Project {self.p.id}: {line}")
+
+    def _timed(self, phase, fn):
+        """G-0485: run `fn` and add its seconds (this driver's clock) to the panel phase `phase`."""
+        start = self.mono()
+        try:
+            return fn()
+        finally:
+            self._phase_s[phase] = self._phase_s.get(phase, 0) + (self.mono() - start)
+
+    def phases_line(self) -> str:
+        s = getattr(self, "_phase_s", {})
+        return ("Panel phases: " + ", ".join(f"{name} {int(s.get(name, 0))} s" for name in
+                                             ("answers", "pull requests", "plans", "queue", "late")))
+
+    def print_role_candidates(self) -> None:
+        """G-0485: one line with the candidates of each role from the project's agents.yaml, and one fixed warning line when a role has
+        fewer than MIN_CANDIDATES. A failure here never stops the slice."""
+        try:
+            from umwayi import agents, rolerotation
+            counts = rolerotation.role_candidates(agents.load(self.root))
+            self.out(rolerotation.candidates_line(counts))
+            if rolerotation.thin_roles(counts):
+                self.out(rolerotation.LINE_FEW)
         except Exception:  # noqa: BLE001
             pass
 
     def run(self) -> Result:
         self._slice_deadline, shadow.DEADLINE = None, None  # G-0453b: set again by `slice`
         self._reserve_start, self._reserve_s, self._step_until, self._later_pending, self._done_first = None, 0, None, [], 0
+        self._phase_s, self._answer_turns = {}, (0, 0)  # G-0485: the seconds of each panel phase and the answers that got a turn
         if not self.p.enabled:
             self.out(f"Ask me first: project {self.p.id} is not enabled in the projects file. Nothing was started.")
             return Result(3, "not_enabled")
@@ -812,6 +836,7 @@ class Driver:
         self.boot_first_goal()
         self.ask_main_goal()
         self.log_helpers()
+        self.print_role_candidates()  # G-0485
         before = rootstate.read(self.root, self.today())
         shadow.BESIDE = getattr(self.p, "lanes", False) is True  # a judge of the review lane runs beside a build
         loop_from = self.mono()
@@ -825,11 +850,12 @@ class Driver:
         self.tell(before)
         self.make_clip()
         self.vote_waiting(phase="answers")  # G-0476: the needs you answers first: a builder waits on each
-        self.judge_new()
-        self.merge_judged()
-        self.vote_waiting(phase="first")  # G-0476: then the plans and the queue decisions
-        self.vote_waiting(phase="late")  # the rechecks last
+        self._timed("pull requests", lambda: (self.judge_new(), self.merge_judged()))
+        self.vote_waiting(phase="first")  # G-0476: then the plans and the queue decisions (G-0485: it times both itself)
+        self._timed("late", lambda: self.vote_waiting(phase="late"))  # the rechecks last
         self.out(f"Slice: loop {loop_s} s, panel {int(self.mono() - panel_from)} s")  # G-0483
+        self.out(self.phases_line())  # G-0485
+        self.out(f"Panel turns: answers {self._answer_turns[0]} of {self._answer_turns[1]}")
         self.maybe_scan()  # muse try 6, step 15: at most one scan a day, in an idle pass only, code only
         return result
 
@@ -1512,6 +1538,9 @@ class Driver:
                 return False
 
             asked_n = 0
+            answers_from = self.mono()  # G-0485
+            if do_answers:
+                self._answer_turns = (0, sum(1 for st in (state.tasks or {}).values() if st == "needs owner"))  # G-0485
             for (goal, task), st in (sorted((state.tasks or {}).items(), key=lambda kv: (self.answer_rank(*kv[0]), kv[0])) if do_answers else ()):
                 builder = gs.builder_of(self.root, goal, task) if st == "needs owner" else None
                 if st != "needs owner" or asked_n >= MAX_ANSWERS or not self.seated(builder):
@@ -1524,14 +1553,19 @@ class Driver:
                     break
                 done += 1
                 asked_n += 1
+                self._answer_turns = (asked_n, self._answer_turns[1])
                 if vote_answer(goal, task, builder, hold) == panelstep.DEFERRED:
                     later.append(("answer", goal, task, builder))
+            if do_answers:
+                ph = self.__dict__.setdefault("_phase_s", {})
+                ph["answers"] = ph.get("answers", 0) + (self.mono() - answers_from)
             self.step_until(STEP_PLANS if do_rest else None)
             if phase == "answers":  # G-0476: the pull requests are judged next; plans and queue decisions follow
                 self._later_pending, self._done_first = later, done
                 self.step_until(None)
                 return done
             plans_n = 0
+            plans_from = self.mono()  # G-0485
             for goal in (sorted(state.plans or (), reverse=True) if do_rest else ()):  # the newest plan first: an old plan that waits is rarely the one to build
                 guide = gs.read_goal(self.root, goal).get("guide")
                 # Both judges accepted this plan before and it still waits (2026-12-13: the approval of G-0173 could not
@@ -1553,6 +1587,10 @@ class Driver:
                 plans_n += 1
                 if vote_plan(goal, guide, hold) == panelstep.DEFERRED:
                     later.append(("plan", goal, None, guide))
+            if do_rest:
+                ph = self.__dict__.setdefault("_phase_s", {})
+                ph["plans"] = ph.get("plans", 0) + (self.mono() - plans_from)
+            queue_from = self.mono()  # G-0485
             author = (tuple(getattr(self.p, "builders", ())) or tuple(self.p.panel))[0]
             self.step_queue() if do_rest else self.step_until(None)  # G-0476: the queue gets what is left, at most half
             if do_rest and auto and self.seated(author) and self.vote_before_deadline() and self.queue_turn():  # G-0441: the open decision rows of the queue, at most 3 per tick
@@ -1561,6 +1599,9 @@ class Driver:
                 panelstep.queue_decisions(str(self.root), author, list(self.p.panel), when=None, out=self.out, environ=self.environ,
                                           auto=auto, run=jl.run, **kwq)
                 jl.summary("the queue decisions")
+            if do_rest:
+                ph = self.__dict__.setdefault("_phase_s", {})
+                ph["queue"] = ph.get("queue", 0) + (self.mono() - queue_from)
             self.step_until(None)
             if phase in ("first", "answers"):  # the rechecks wait until the other panel steps of the slice have run
                 self._later_pending, self._done_first = later, done
