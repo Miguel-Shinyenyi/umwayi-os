@@ -4221,8 +4221,9 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
                        worktree=None if workdir is None else os.path.basename(a.workdir), scope_file=scope_file,
                        task_id=task_id, session=sess)
             result = run.go()
-            try:  # G-0450: one fixed fact in the agent's ledger (an exit word and the day), for a helper whose own session is lost
-                sessionledger.note(root, a.name, "agent", "run exit %d" % int(result.code), day=str(clock())[:10])
+            try:  # G-0450: one fixed fact in the agent's ledger (an exit word and the day), for a helper whose own session is lost; never for a run that was refused
+                if getattr(run, "started", None) is not None:
+                    sessionledger.note(root, a.name, "agent", "run exit %d" % int(result.code), day=str(clock())[:10])
             except Exception:  # noqa: BLE001
                 pass
             try:  # G-0449: a usage limit in any role writes the at-limit record that every draw reads (an agent with `models:` turns instead)

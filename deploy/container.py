@@ -147,6 +147,7 @@ def child_environ(project, environ) -> dict:
             continue
         if environ.get(name) and not muse_route.is_key_variable(name):
             env[name] = environ[name]
+    env["UMWAYI_ALL_HELPERS"] = "0" if str((environ or {}).get("UMWAYI_ALL_HELPERS", "")).strip() == "0" else "1"  # G-0451a: every helper that is on takes part in the role draws (umwayi/roleseats.py)
     env["UMWAYI_CLAIM"] = "1"  # G-0352: a goal is claimed on the remote before it starts (umwayi/goalclaim.py); a word, never a value
     if token_allowed(project, environ):  # G-0402: the admin's project only; a word, never a value (umwayi/agents.py cooperative_container)
         env["UMWAYI_COOPERATIVE_CONTAINER"] = "1"

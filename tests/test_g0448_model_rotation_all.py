@@ -97,7 +97,7 @@ class DrawSkipsTheHelperTests(Planted):
             self.assertFalse(any(self.plat[n] == "droid" for n in names), kind)
         from deploy import judgelimit
         self.assertTrue({"r-droid", "w-droid"} <= judgelimit.out_today(self.root))
-        seen = {self.plat[self.draw("tester", ["r-codex"])] for _ in range(9)}
+        seen = {self.plat[self.draw("tester", ["r-codex", "r-claude-code"])] for _ in range(9)}
         self.assertEqual(seen, set(__import__("tests.test_g0447_all_role_rotation", fromlist=["READERS"]).READERS) - {"droid"})
         with mock.patch.object(roleseats, "today", lambda: "2099-01-01"):
             self.assertTrue(any(self.plat[n] == "droid" for n in roleseats.eligible(self.root, "tester")))

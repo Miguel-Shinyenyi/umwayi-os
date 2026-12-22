@@ -14,6 +14,7 @@ usage limit today (the `.umwayi/judges-at-limit.json` day record). The rules tha
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -120,14 +121,19 @@ def eligible(root, kind, environ=None) -> list:
     return out
 
 
+ALL_ENV = "UMWAYI_ALL_HELPERS"  # `1`: the pools take every eligible helper; the container sets it for the driver, so a test or a run by hand keeps the owner's list as it is
+
+
 def pool(root, kind, listed, environ=None) -> tuple:
-    """The project's own list (the owner's order and names stay) with every other eligible agent added after it, minus the agents at
-    their usage limit today. With no list the project has not opted in to turns and the result is none."""
+    """The project's own list (the owner's order and names stay), minus the agents at their usage limit today. With `UMWAYI_ALL_HELPERS=1`
+    (set by the container for every slice) and a list of two or more names, every other eligible agent is added after it; a list of
+    exactly one name is a deliberate constant and stays that one. With no list the project has not opted in to turns and the result is none."""
     names = [n for n in (listed or ()) if isinstance(n, str)]
     if not names:
         return ()
     gone = out_today(root)
-    extra = [n for n in eligible(root, kind, environ) if n not in names]
+    env = os.environ if environ is None else environ
+    extra = [n for n in eligible(root, kind, environ) if n not in names] if len(names) >= 2 and str(env.get(ALL_ENV, "")).strip() == "1" else []
     return tuple(n for n in names + extra if n not in gone)
 
 

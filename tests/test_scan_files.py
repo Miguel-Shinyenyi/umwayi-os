@@ -32,7 +32,8 @@ from tests.whole_system_support import REPO, World
 PKG = REPO / "umwayi"
 OUTSIDE = "OUTSIDE-CONTENT-must-not-change\n"
 # made only while it holds a secret or an approval-like token: 0600 or 0700 whatever the umask (S-Q9)
-PRIVATE = {".umwayi/logbook.pending": 0o600, "canary folder": 0o700, "canary file": 0o600, "capture file": 0o600}
+PRIVATE = {".umwayi/sessions/reviewer.ledger.json": 0o600,  # G-0450: the ledger holds a scrubbed gist, so it is private
+           ".umwayi/logbook.pending": 0o600, "canary folder": 0o700, "canary file": 0o600, "capture file": 0o600}
 
 
 def mode(p: Path) -> int:

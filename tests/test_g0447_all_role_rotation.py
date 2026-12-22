@@ -19,6 +19,9 @@ def _row(name, plat, writes, work):
     return ["  - name: " + name, "    platform: " + plat, "    command: " + cmd, f"    workdir: {work}"] + extra + (["    writes: true"] if writes else [])
 
 
+LISTED = {"builder": ["w-claude-code", "w-codex"], "tester": ["r-claude-code", "r-codex"], "guide": ["r-claude-code", "r-codex"]}  # a project list of two or more names is extended (G-0451a)
+
+
 class Planted(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -34,6 +37,9 @@ class Planted(unittest.TestCase):
             lines += _row("w-" + p, p, p not in ("claude-code", "opencode"), work)
         (self.root / "agents.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
         self.plat = needsyou._platforms(self.root)
+        env = mock.patch.dict("os.environ", {roleseats.ALL_ENV: "1"})  # the container sets this word for every slice (G-0451a)
+        env.start()
+        self.addCleanup(env.stop)
 
     def draw(self, kind, listed, avoid=()):
         """One draw as the seats make it: the pool, the least recently used helper first, no helper twice in a row, then it is marked."""
@@ -62,6 +68,11 @@ class PoolTests(Planted):
         self.assertEqual({self.plat[n] for n in got}, set(READERS))
         self.assertEqual(roleseats.pool(self.root, "tester", []), (), "no list: the project has not opted in")
 
+    def test_a_list_of_one_name_and_a_run_without_the_word_keep_the_owners_list(self):
+        self.assertEqual(roleseats.pool(self.root, "guide", ["r-codex"]), ("r-codex",))
+        with mock.patch.dict("os.environ", {roleseats.ALL_ENV: "0"}):
+            self.assertEqual(roleseats.pool(self.root, "tester", ["r-codex", "r-claude-code"]), ("r-codex", "r-claude-code"))
+
     def test_a_switched_off_cli_is_not_drawn(self):
         with mock.patch.dict("os.environ", {clienable.env_name("cursor"): "0"}):
             self.assertNotIn("cursor", {self.plat[n] for n in roleseats.eligible(self.root, "tester", None)})
@@ -70,14 +81,14 @@ class PoolTests(Planted):
 class RotationTests(Planted):
     def test_every_eligible_helper_is_seated_in_each_kind_before_any_repeats(self):
         for kind, helpers in (("builder", WRITERS), ("tester", READERS), ("guide", READERS)):
-            seen = [self.plat[self.draw(kind, [f"{'w' if kind == 'builder' else 'r'}-claude-code"])] for _ in range(len(helpers))]
+            seen = [self.plat[self.draw(kind, LISTED[kind])] for _ in range(len(helpers))]
             self.assertEqual(sorted(seen), sorted(helpers), kind)
-            nxt = self.plat[self.draw(kind, [f"{'w' if kind == 'builder' else 'r'}-claude-code"])]
+            nxt = self.plat[self.draw(kind, LISTED[kind])]
             self.assertEqual(nxt, seen[0], "after a full round the one seated longest ago sits again")
 
     def test_a_helper_never_seated_goes_before_one_that_was(self):
         roleseats.mark(self.root, "tester", "codex")
-        first = self.draw("tester", ["r-codex"])
+        first = self.draw("tester", ["r-codex", "r-claude-code"])
         self.assertNotEqual(self.plat[first], "codex")
 
     def test_a_kind_does_not_count_the_other_kinds(self):
@@ -90,7 +101,7 @@ class RotationTests(Planted):
         judgelimit.mark(self.root, "w-grok")
         self.assertNotIn("r-cursor", roleseats.pool(self.root, "tester", ["r-cursor", "r-codex"]))
         self.assertNotIn("w-grok", roleseats.eligible(self.root, "builder"))
-        seen = {self.plat[self.draw("tester", ["r-codex"])] for _ in range(8)}
+        seen = {self.plat[self.draw("tester", ["r-codex", "r-claude-code"])] for _ in range(8)}
         self.assertEqual(seen, set(READERS) - {"cursor"})
         self.assertEqual(judgelimit.out_today(self.root), {"r-cursor", "w-grok"})
 

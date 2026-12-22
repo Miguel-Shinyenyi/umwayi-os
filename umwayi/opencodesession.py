@@ -35,8 +35,7 @@ def db_path(root, name):
 def ensure_dir(root) -> bool:
     try:
         folder = Path(os.path.realpath(str(root))) / DB_DIR
-        folder.mkdir(parents=True, exist_ok=True)
-        os.chmod(folder, 0o700)
+        os.makedirs(folder, mode=0o700, exist_ok=True)  # a new folder is private; one that exists keeps its mode
         return True
     except OSError:
         return False
