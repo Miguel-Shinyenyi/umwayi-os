@@ -190,6 +190,10 @@ def context_block(root, agent, cache, say=None) -> str:
     if say is not None and ("said", agent) not in cache:
         cache[("said", agent)] = True
         say(line)
+    try:  # G-0472: the same short block as the queue and plan votes (G-0455) for a helper that takes its prompt as one argv word
+        text = judgeprime.cap_data(text, platforms_of(root, [agent])[0]) if text else text
+    except Exception:  # noqa: BLE001  a platform that cannot be read leaves the block whole, as before
+        pass
     return text
 
 
@@ -284,11 +288,15 @@ def forget_outcome() -> None:
     _LAST.clear()
 
 
-def _note(why: str, code=None, limit: bool = False, klass=None) -> None:
+def _note(why: str, code=None, limit: bool = False, klass=None, refusal=None, split=None) -> None:
     _LAST.clear()
     _LAST.update(why=why, exit=code, limit=bool(limit))
     if isinstance(klass, str):  # G-0425: a fixed word of `verdictwhy.EXIT_CLASSES` for a bad exit, never text
         _LAST["klass"] = klass
+    if refusal:  # G-0472: what `agent run` itself said when it refused or stopped: fixed words and a return time, never its sentence
+        _LAST["words"], _LAST["until"] = refusal.get("words"), refusal.get("until")
+    if split:  # G-0472: where the seconds went: the primer turn and the ask itself
+        _LAST["split"] = dict(split)
 
 
 def _proc(root: str, helper: str, text: str):
@@ -322,9 +330,15 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
             _note("not_seated")
             return ""
     vote = judgeprime.is_vote(prompt)
+    primer = {}
     if vote:  # G-0446: the primer turn (same session, reply thrown away) or the shape lines in front; never fails the vote
-        prompt = judgeprime.before_vote(root, agent, helper, prompt, lambda text: _proc(root, helper, text).returncode,
-                                        JUDGE_RESUME_PLATFORMS)
+        def turn(text):  # G-0472: the primer turn is timed apart, so the log can say where the seconds went
+            t0 = time.monotonic()
+            try:
+                return _proc(root, helper, text).returncode
+            finally:
+                primer["s"] = time.monotonic() - t0
+        prompt = judgeprime.before_vote(root, agent, helper, prompt, turn, JUDGE_RESUME_PLATFORMS)
     began = time.monotonic()
     try:
         p = _proc(root, helper, prompt)
@@ -337,10 +351,14 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
         seatwire.finish(root, seat, p.returncode, (p.stdout or "") + "\n" + (p.stderr or ""), user_text=user_text)
     both = (p.stdout or "") + "\n" + (p.stderr or "")
     from umwayi import verdictwhy
-    _note("ran", p.returncode, any(w in both.lower() for w in LIMIT_WORDS),
-          klass=verdictwhy.run_class(both) if p.returncode not in (0, None) else None)
+    refusal = verdictwhy.refusal(both) if p.returncode == 2 else None  # G-0472: `agent run` refused or stopped the run (exit 2): read its sentence
+    klass = refusal["klass"] if refusal else (verdictwhy.run_class(both) if p.returncode not in (0, None) else None)
+    split = {"run": time.monotonic() - began}
+    if "s" in primer:
+        split["primer"] = primer["s"]
+    _note("ran", p.returncode, any(w in both.lower() for w in LIMIT_WORDS), klass=klass, refusal=refusal, split=split)
     if vote and (p.returncode != 0 or panel.TAG not in both):  # G-0446: the private note of a silent judge run
-        judgeprime.keep_why(root, agent, p.returncode, time.monotonic() - began, _LAST.get("klass"), both)
+        judgeprime.keep_why(root, agent, p.returncode, time.monotonic() - began, _LAST.get("klass"), both, words=_LAST.get("words"))
     from umwayi import muse  # a Muse run prints an event stream: its answer is inside the last event, not on a line
     if p.returncode != 0:
         if muse.no_credits(p.stdout):  # the owner, 2026-12-12: credits that ended stop Muse for the day and the owner is told

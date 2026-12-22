@@ -6,7 +6,9 @@ It reads a reply and a nonce and returns a word from WORDS. It never returns, co
 """
 from __future__ import annotations
 
+import calendar
 import json
+import re
 
 from umwayi import panel
 
@@ -95,3 +97,39 @@ def exit_class(text) -> str:
         if any(n in low for n in needles):
             return word
     return "other"
+
+
+# G-0472: `umwayi agent run` ends with exit 2 when it REFUSES or stops a run, and says so in one sentence on its own output (umwayi/agents.py).
+# A judge wrapper reads that sentence here, as a supervisor reads the exit status of a service (systemd `status=2/INVALIDARGUMENT`, curl's
+# exit codes): the status says which class, the sentence only adds fixed words. Pure, total, never returns any part of the text.
+REFUSAL_WORDS = ("every_model_used_up", "gate", "limit", "rules", "kill_switch", "run_lock", "stopped", "not_started")
+_USED_UP = re.compile(r"every model is used up until (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) UTC", re.I)
+_REFUSAL_KEYS = (  # the first needle that stands in the sentence names the words
+    ("gate", ("cannot be gated", "not gated")),
+    ("limit", ("limit", "budget", "cap ", "unit")),
+    ("kill_switch", ("kill switch",)),
+    ("run_lock", ("run lock",)),
+    ("rules", ("ask me first", "rule")),
+    ("stopped", ("was stopped",)),
+)
+
+
+def refusal(text) -> dict | None:
+    """What `agent run` said about itself with exit 2: {"klass": "usage_limit" with the "until" epoch (UTC) for `every model is used up until
+    TIME`, or "refused"; "words": a word of REFUSAL_WORDS; "until": epoch or None}, else None when no sentence of the refusals stands in the text."""
+    if not isinstance(text, str):
+        return None
+    m = _USED_UP.search(text)
+    if m:
+        try:
+            until = calendar.timegm(tuple(int(x) for x in m.groups()) + (0,))
+        except (OverflowError, ValueError):
+            until = None
+        return {"klass": "usage_limit", "words": "every_model_used_up", "until": until}
+    low = text.lower()
+    if "nothing was started" not in low and "(exit 2)" not in low:
+        return None
+    for word, needles in _REFUSAL_KEYS:
+        if any(n in low for n in needles):
+            return {"klass": "refused", "words": word, "until": None}
+    return {"klass": "refused", "words": "not_started", "until": None}

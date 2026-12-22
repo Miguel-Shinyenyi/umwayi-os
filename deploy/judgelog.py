@@ -22,6 +22,19 @@ from deploy import judgelimit, judgeprime, judgeslice, shadow
 from umwayi import failurectx, limitwindows, panel, verdictwhy
 
 LINE_UNCLEAR = "gave no verdict line, counted as reject (unclear)"
+LINE_REFUSED = "Panel judge %s: its run was refused by agent run (%s)."  # G-0472: a fixed word of `verdictwhy.REFUSAL_WORDS`, never the sentence
+
+
+def _split(split) -> str:
+    """G-0472: where the seconds of a run went, as ` (primer 55.0 s, ask 3.2 s)`; nothing when no primer turn was run."""
+    try:
+        if isinstance(split, dict) and isinstance(split.get("primer"), (int, float)):
+            return f" (primer {round(split['primer'], 1)} s, ask {round(split.get('run') or 0, 1)} s)"
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
 LINE_READ = "gave no verdict line, read as %s from its words"
 # G-0446 (the owner, 2026-12-22: "no silent judges unless it is the usage limit, which triggers a revote after rotation"). A judge that cannot
 # answer at all (these exit classes, or a run that timed out) is OUT FOR THIS VOTE: its seat is silent, so `panelstep._revote` seats the next
@@ -142,14 +155,14 @@ class JudgeLog:
         self.last[agent] = panel.Verdict(panel.REJECT, ("unclear",), panel.UNCLEAR_LINE)
         return GAVE_NOTHING
 
-    def _mark_limit(self, agent, reply) -> bool:
+    def _mark_limit(self, agent, reply, until=None) -> bool:
         """G-0456: the agent is out until the time its limit message names, else its helper's window, else one hour (a probe that failed again: one hour)."""
         try:
             plat = shadow.platforms_of(self.root, [agent])[0]
         except Exception:  # noqa: BLE001
             plat = None
         now = time.time()
-        if not judgelimit.mark(self.root, agent, until=limitwindows.parse_reset(reply, now), now=now, window=limitwindows.window_s(plat, now)):
+        if not judgelimit.mark(self.root, agent, until=until or limitwindows.parse_reset(reply, now), now=now, window=limitwindows.window_s(plat, now)):
             return False
         try:  # G-0465: a helper with no other agent free, or every model out, is out for the roles too, with the same return time
             from umwayi import modelturn, roleseats
@@ -219,17 +232,21 @@ class JudgeLog:
                     self.hard.add(agent)  # G-0471
             else:
                 self.bad.pop(agent, None)  # no answer, but not a failed run either: it neither counts nor resets
-            self.out(f"Panel judge {agent}: no verdict line (reply {len(reply)} chars, took {took} s, "
+            self.out(f"Panel judge {agent}: no verdict line (reply {len(reply)} chars, took {took} s{_split(note.get('split'))}, "
                      f"exit {code if isinstance(code, int) else 'none'}, run {why}, limit words: {'yes' if limit else 'no'}, "
                      f"error class {fault or 'none'}" + (f", exit class {klass}" if klass else "") + ")"
                      + (f", why {word}." if word else "."))
+            if klass == "refused" and code == 2 and note.get("words") and not fault:
+                self.bad[agent] = True  # G-0472: `agent run` itself refused the run, and the same ask is refused again: the first one ends the judge for the slice
+                self.hard.add(agent)
+                self.out(LINE_REFUSED % (agent, note["words"]))
             if klass in UNAVAILABLE or fault == "TimeoutExpired" or why in ("seat_fault", "not_seated", "no_finish") \
                     or (limit and not fault):  # limit words and no verdict at all: a limit (G-0442), out for this vote
                 if limit and klass in (None, "other") and why == "ran" and isinstance(code, int) and code != 0:
                     klass = "usage_limit"  # limit words and a bad exit: the usage limit, named as one (G-0455: also when the exit class said `other`, as for Droid's 402)
                 self.unavailable.add(agent)  # G-0446: out for this vote; the rotation seats another helper and the vote is asked again
                 self._again = None
-            if klass == "usage_limit" and not fault and self.root is not None and self._mark_limit(agent, reply):
+            if klass == "usage_limit" and not fault and self.root is not None and self._mark_limit(agent, reply, note.get("until")):
                 self.out(judgelimit.line(self.root, agent))  # G-0446, G-0456: out until its return time; after it the next ask is the probe
             elif agent in self.unavailable:
                 pass

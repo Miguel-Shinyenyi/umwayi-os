@@ -172,7 +172,7 @@ def keep_reason(root, name, verdict, now=None) -> bool:
         return False
 
 
-def keep_why(root, name, code, seconds, klass, text, now=None) -> bool:
+def keep_why(root, name, code, seconds, klass, text, now=None, words=None) -> bool:
     """Private note of a judge run that was silent or had no verdict tag. True when written. A fault here is never an error."""
     try:
         home, user = os.path.expanduser("~"), os.environ.get("USER", "")
@@ -180,6 +180,8 @@ def keep_why(root, name, code, seconds, klass, text, now=None) -> bool:
         head = "%s judge %s: exit %s, %.1f s, class %s" % (
             time.strftime("%Y-%m-%d", time.gmtime(time.time() if now is None else now)), name,
             code if isinstance(code, int) and not isinstance(code, bool) else "none", seconds, klass or "none")
+        if isinstance(words, str) and words:  # G-0472: the fixed words of a refusal by `agent run`
+            head += ", refused by agent run (%s)" % words
         new = [head] + ["  line, data: " + sessionfacts._scrub(ln, home, user)[:200] for ln in tail]
         return _append_note(root, new)
     except Exception:  # noqa: BLE001
