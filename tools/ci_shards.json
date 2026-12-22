@@ -1728,6 +1728,18 @@
    "seconds": 8.6,
    "shard": 1
   },
+  "tests/test_g0483_loop_interrupt.py": {
+   "seconds": 8.6,
+   "shard": 5
+  },
+  "tests/test_g0483_model_check.py": {
+   "seconds": 8.6,
+   "shard": 6
+  },
+  "tests/test_g0483_route_roles.py": {
+   "seconds": 8.6,
+   "shard": 2
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 4

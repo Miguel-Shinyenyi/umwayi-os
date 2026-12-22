@@ -293,7 +293,10 @@ class Driver:
             return 0
         try:
             from deploy import container
-            return (warm or container.warm_opencode_agents)(self.p, self.out, direct=True)
+            done = (warm or container.warm_opencode_agents)(self.p, self.out, direct=True)
+            if warm is None:
+                container.check_agent_models(self.p, self.out)  # G-0483: a log line only, the files stay as they are
+            return done
         except Exception:  # noqa: BLE001
             return 0
 
@@ -704,6 +707,9 @@ class Driver:
                                 why = "panel_work"
                     elif tick % PANEL_LOOK_S == 0 and self.loop_interrupted(self.mono() - begun):
                         why = "panel_work"
+                        if self._work_kind == "pull" and self._work_pr is not None:  # G-0483: the proof of the interrupt, one line
+                            self.out(f"Loop: interrupted for pull request #{self._work_pr} "
+                                     f"({'checks finished' if self._work_done else 'checks still run, read meanwhile'})")
                         self.out(f"Project {self.p.id}: the panel has something to do (a pull request whose checks ended, "
                                  "or a plan or a question that waits). The loop ends after the work in hand, the panel "
                                  "acts, and the next slice starts.")
@@ -797,7 +803,10 @@ class Driver:
         self.log_helpers()
         before = rootstate.read(self.root, self.today())
         shadow.BESIDE = getattr(self.p, "lanes", False) is True  # a judge of the review lane runs beside a build
+        loop_from = self.mono()
         result = self.slice()
+        loop_s = int(self.mono() - loop_from)
+        panel_from = self.mono()
         self._slice_why = result.reason  # G-0468: `queue_turn` reads how the loop ended
         self.seat_summary()
         self.review_wait()  # the review lane of this slice ends before the steps after it: never two at once
@@ -808,6 +817,7 @@ class Driver:
         self.merge_judged()
         self.vote_waiting(phase="first")  # G-0476: then the plans and the queue decisions
         self.vote_waiting(phase="late")  # the rechecks last
+        self.out(f"Slice: loop {loop_s} s, panel {int(self.mono() - panel_from)} s")  # G-0483
         self.maybe_scan()  # muse try 6, step 15: at most one scan a day, in an idle pass only, code only
         return result
 
@@ -1817,7 +1827,7 @@ class Driver:
         vote is a shadow row, and a refused merge is remembered with its head (`merge_judged`), so this never spins.
         Read only. A failure here is False: the slice goes on as before. G-0468: `self._work_kind` says what it was, "pull" (a pull
         request) or "plan" (a plan or an answer that can unblock a goal task); queue rows and votes taken again never count."""
-        self._work_kind = None
+        self._work_kind, self._work_pr, self._work_done = None, None, False
         try:
             if len(getattr(self.p, "panel", ())) < shadow.panel.MIN_PANEL or not self.panel_ok():
                 return False
@@ -1853,24 +1863,24 @@ class Driver:
                 running = shadow.ci_running(str(self.root), number)
                 if running is True and shadow.kept_says(self.home / shadow.VOTES, number,
                                                         head_of(number)) is None:
-                    self._work_kind = "pull"
+                    self._work_kind, self._work_pr, self._work_done = "pull", number, False
                     return True  # to be read while its checks run
                 if running is not False:
                     continue
                 if number not in seen:
-                    self._work_kind = "pull"
+                    self._work_kind, self._work_pr, self._work_done = "pull", number, True
                     return True
                 if getattr(self.p, "panel_merges", False):
                     head = head_of(number)
                     wait = waits.get(str(number))
                     if wait is not None and wait["head"] == head:
                         if self.now() >= wait["at"]:
-                            self._work_kind = "pull"
+                            self._work_kind, self._work_pr, self._work_done = "pull", number, True
                             return True  # the veto window has passed: the merge is to be finished
                         continue         # inside the window: nothing to do yet, the slice goes on
                     if not self.refused_here(number, head, asked) \
                             and capped.get(str(number), {}).get("count", 0) < MAX_MERGE_ASKS_PER_DAY:
-                        self._work_kind = "pull"
+                        self._work_kind, self._work_pr, self._work_done = "pull", number, True
                         return True
             for goal in state.plans or ():
                 if f"plan:{goal}" not in voted and self.seated(gs.read_goal(self.root, goal).get("guide")):
@@ -1895,6 +1905,7 @@ class Driver:
     def loop_interrupted(self, ran_s) -> bool:
         """G-0468: whether the panel ends the loop now. A pull request whose checks ended: always. A plan or an answer that waits: only
         once the loop ran LOOP_MIN_SHARE of the slice, or when no task waits to be built (nothing to starve)."""
+        self._work_pr, self._work_done = None, False
         self._work_kind = "pull"  # a stand in for `panel_work` that sets no kind is a pull request
         if not self.panel_work():
             return False
