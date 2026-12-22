@@ -140,6 +140,18 @@ class TextTests(unittest.TestCase):
         self.assertIn("The free text is the story of this change", goalrun._STATUS_FORMAT)
         self.assertIn("one everyday picture that fits this change and no other", goalrun._STATUS_FORMAT)
 
+    def test_the_story_prompt_has_the_plain_words_rule(self):
+        from umwayi import goalrun
+        self.assertIn("No comparisons or metaphors; plain words only", goalrun._STATUS_FORMAT)
+
+    def test_a_check_with_a_rules_line_before_it_renders_without_that_line(self):
+        rules = "Layer 13 rules: a decision records what would change my mind."
+        check = "A squash commit whose subject ends with (#42) is found for pull request 42."
+        task = dict(TASKFILE, packet=dict(TASKFILE["packet"], checks=["Check one passes.", rules + "\n" + check]))
+        _title, body = goalpr.pr_text(GOAL, TASK, task, GOALFILE, VERDICTS, 5)
+        self.assertIn("- Check 2: " + check, body)
+        self.assertNotIn("Layer 13", body)
+
     def test_the_real_pr_story_check_passes_it(self):
         title, body = self.text()
         failures, _warnings = pr_story.check("pull_request", body)

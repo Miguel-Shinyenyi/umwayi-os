@@ -452,6 +452,10 @@
    "seconds": 9.3,
    "shard": 4
   },
+  "tests/goal/test_goal_spent_per_role.py": {
+   "seconds": 8.6,
+   "shard": 3
+  },
   "tests/goal/test_goal_why.py": {
    "seconds": 2.1,
    "shard": 5
