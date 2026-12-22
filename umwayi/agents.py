@@ -63,7 +63,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from umwayi import __version__, acp, agentflags, budget, clienable, codemap, confine, credits, helpersession, kill, logbook, miniyaml, modelturn, muse, orient, routeplatform, routetable, routetable, rules, runlock, seatbelt, taskqueue, telemetry, toolcheck, trouble, units, watched
+from umwayi import __version__, acp, agentflags, budget, clienable, codemap, confine, credits, helpersession, kill, logbook, miniyaml, modelturn, muse, orient, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 AGENTS_FILE = "agents.yaml"
@@ -3921,7 +3921,7 @@ class _Run:
                                "No prompt was sent.")
             else:
                 why = self.log(f"ACP chat with agent {a.name} ended: {outcome[1]}", "the agent was stopped", NOT_LOGGED)
-            return self.result(2, list(outcome[2]), why)
+            return self.result(2, sessionfacts.with_words(sessionfacts.with_facts(outcome[2], a.workdir), getattr(chat, "last_error", None), a.workdir), why)
         # the owner ended it (:quit or the end of input): the agent gets the end of its stdin and should exit
         if claude or opencode:
             self._track()  # what it started, before its exit orphans it
@@ -3962,7 +3962,7 @@ class _Run:
                 self.model_used_up = outcome[1] == acp.MODEL_USED_UP  # `run_agent` then takes the agent's next model
                 why = self.log(f"ACP run of agent {a.name} ended: {outcome[1]}"
                                + (f" (model {a.model})" if self.model_used_up else ""), "the agent was stopped", NOT_LOGGED)
-            return self.result(2, list(outcome[2]), why)
+            return self.result(2, sessionfacts.with_words(sessionfacts.with_facts(outcome[2], a.workdir), getattr(run, "last_error", None), a.workdir), why)
         self._track()  # what it started, before its exit orphans it
         self._end_line(run)
         try:
