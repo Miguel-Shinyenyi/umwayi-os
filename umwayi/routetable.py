@@ -70,7 +70,7 @@ def _r(name, label, command, flags, roles, patterns, reset, data="unverified", c
 
 
 _ALL = ("builder", "reviewer", "guide", "tester")
-_RATE = (r"(?i)rate.?limit", r"(?i)quota", r"(?i)too many requests", r"\b429\b")
+_RATE = (r"(?i)rate.?limit", r"(?i)usage.?limit", r"(?i)quota", r"(?i)too many requests", r"\b429\b")  # G-0445: Droid says `"error_code":"usage_limit"`, with an underscore
 
 ROUTES = {
     "gemini": _r("gemini", "Gemini CLI", "gemini", ("-p",), _ALL, _RATE + (r"(?i)resource.?exhausted",),
