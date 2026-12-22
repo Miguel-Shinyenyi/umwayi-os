@@ -459,6 +459,56 @@ def warm_opencode_catalog(project, out, which=None, runner=None, clock=time.mono
     return code
 
 
+LINE_CATALOG_AGENT = "OpenCode catalog: %d models listed for %s"
+
+
+def warm_opencode_agents(project, out, which=None, runner=None, agents_of=None, chown=os.chown) -> int:
+    """G-0451 point 3: an OpenCode agent runs on its OWN database (`umwayi/opencodesession.py`, `OPENCODE_DB`), so the warm up of the
+    catalog fills that database, once per OpenCode agent, with the same allow listed environment as the plain warm up. One fixed line each:
+    `OpenCode catalog: N models listed for NAME`. A failure is one line and the slice goes on. Returns how many agents were warmed.
+    `UMWAYI_OPENCODE_OWN_DB=0` turns the own databases (and this warm up) off."""
+    from umwayi import opencodesession
+    if os.environ.get("UMWAYI_OPENCODE_OWN_DB") == "0":
+        return 0
+    root = os.path.join(project.home, "root")
+    try:
+        if agents_of is not None:
+            names = list(agents_of(root))
+        else:
+            from pathlib import Path
+            from umwayi import agents as agent_file
+            names = [a.name for a in agent_file.load(Path(root)) if a.platform == "opencode"]
+    except Exception:  # noqa: BLE001  no readable agents.yaml: nothing to warm
+        return 0
+    found = (which or shutil.which)("opencode") or "opencode"
+    done = 0
+    for name in names:
+        db = opencodesession.db_path(root, name)
+        if db is None or not opencodesession.ensure_dir(root):
+            continue
+        ids = _user_ids(project)
+        if ids is not None:
+            try:
+                for part in (os.path.dirname(db), os.path.dirname(os.path.dirname(db))):
+                    chown(part, *ids)
+            except OSError:
+                pass
+        env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user, "LOGNAME": project.user,
+               "LANG": "C.UTF-8"}
+        argv = runuser_argv(project.user, ["env", f"OPENCODE_DB={db}", found, "models"])
+        try:
+            code, count = (runner or _models_run)(argv, env, project.home, CATALOG_WARM_S)
+        except (subprocess.SubprocessError, OSError, ValueError):
+            out(f"project {project.id}: OpenCode catalog warm up failed for {name} (exit none)")
+            continue
+        if code != 0:
+            out(f"project {project.id}: OpenCode catalog warm up failed for {name} (exit {code})")
+            continue
+        out(LINE_CATALOG_AGENT % (count, name))
+        done += 1
+    return done
+
+
 def _user_exists(project) -> bool:
     """Whether the project's user is in the passwd file. The first sign in report of a slice runs before `ensure_user`, so on a
     new container the user is not there yet and `runuser` fails for that reason alone (Q-0900)."""
@@ -927,6 +977,10 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
                 out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[NO_SIGN_IN]}. Nothing was started.")
                 return dict(result, exit=3, why=NO_SIGN_IN)
         hermes_handoff(project, run, out)  # G-0404: before anything starts as the project user
+        try:
+            warm_opencode_agents(project, out, which)  # G-0451: the catalog of each OpenCode agent's own database
+        except Exception:  # noqa: BLE001  a warm up never stops a slice
+            pass
         mirror_flag(project, store)
         env = child_environ(project, environ)
         env[VERSIONS_ENV], env[PIN_ENV] = result["helpers"], pin or "none"  # the driver writes them into the logbook

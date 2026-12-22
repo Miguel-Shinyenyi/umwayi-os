@@ -211,6 +211,11 @@ CHILD_ENV_SET = {"CLAUDE_AGENT_ACP_PROTOCOL": "v1"}
 
 
 MUSE_FIRST_MODEL = "muse-spark-1.3"  # G-0449: the standing Muse model, the first of a Muse turn when the agent names none
+# G-0451 (owner, 2026-12-22: "claude and muse have specific models to stick to sonnet 5.5 and spark 1.3, change it to per agent"): a run of a
+# Claude Code or Muse agent uses ITS entry's model and effort, with these words when the entry names none. A model or effort given at
+# a goal's approval (`--model`, `--effort`) never overrides the pin of these two platforms.
+PINNED_MODEL = {"claude-code": "claude-sonnet-5-5", "muse": MUSE_FIRST_MODEL}
+PINNED_EFFORT = "medium"
 ROUTE_DEFAULT_MODEL = "default"  # G-0444: the memory key of a route CLI's own model (no model flag), the first candidate of its turn
 
 
@@ -4168,6 +4173,9 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
     workdir (W9.6b) is a worktree umwayi made; the helper then works in it in place of the workdir of agents.yaml."""
     root = _root(root)
     agent = find(load(root, given), name)
+    if agent.platform in PINNED_MODEL:  # G-0451: the agent's own pin, whatever the task or the approval names
+        model = effort = None
+        agent = replace(agent, model=agent.model or PINNED_MODEL[agent.platform], effort=agent.effort or PINNED_EFFORT)
     _opencode_run_options(agent, model, effort)
     if agent.platform == "opencode":
         model = None  # the agent's own model is the one in the inline config; nothing is passed on the command line

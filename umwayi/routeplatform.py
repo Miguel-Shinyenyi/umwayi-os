@@ -27,6 +27,11 @@ TRIAL = ("cursor", "grok", "hermes")  # G-0391: a shape and the words of the CLI
 # with the fixed words `not usable on the free rule (REASON)`, and the reason is one fact of that test, never a guess.
 FREE_RULE = {"amp": "needs paid credits", "kimi": "no read only turn", "gemini": "client retired for individuals"}
 NO_READ_ONLY = ("amp", "hermes")  # their --help has no word that makes a run read only: only a builder (writes: true) may start
+# G-0451 (hermes as a reader, owner 2026-12-22): `hermes chat --help` has `-t TOOLSETS` and `hermes tools list` names the toolsets (terminal, file,
+# code_execution, browser, web, vision, skills, todo, memory ...). `file` holds reads and writes together and `terminal` and `code_execution`
+# run commands, so a toolset list without them could stop writes but would also stop reading the repo, and what a toolset list really
+# blocks was NOT proven: that needs a model turn, which needs the real login (a temp HOME cannot start hermes at all: "no dependency
+# environment is committed for this install"). So Hermes stays a builder only until a read only word is proven by a real turn.
 TRIAL_DETAIL = "trial (not proven yet; a failure is logged and shuffled)"
 NO_READ_ONLY_WORD = "not built yet (no read only words)"
 SKIPPED = ("ollama", "ollama-modal")  # local model servers, not helper CLIs of this kind

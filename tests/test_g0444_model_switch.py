@@ -195,9 +195,9 @@ class StandingWordsTests(unittest.TestCase):
     def test_every_route_effort_is_medium_and_the_example_file_names_the_standing_words(self):
         self.assertTrue(all(routetable.get(n).effort == "medium" for n in routetable.names()))
         text = (REPO / "agents.example.yaml").read_text(encoding="utf-8")
-        for word in ("# model: claude-sonnet-5-5", "# model: muse-spark-1.3"):
+        for word in ("    model: claude-sonnet-5-5", "    model: muse-spark-1.3"):  # G-0451: per agent, not comments
             self.assertIn(word, text)
-        self.assertEqual(text.count("# effort: medium"), 2)
+        self.assertEqual(text.count("    effort: medium"), 2)
         self.assertNotIn("# effort: high", text)
 
 
