@@ -942,7 +942,8 @@ class Driver:
         container prints the switch line before the root is restored, and the counter lives in the root, so this line follows it
         directly. A report line never stops the slice."""
         try:
-            from deploy import boot
+            from deploy import autocount, boot
+            self.out(f"[{self.p.id}] " + autocount.today_line(self.root, self.today()))  # G-0459: the first line of a slice
             self.out(f"[{self.p.id}] " + boot.today_line(self.root, self.today(), self.environ))
         except Exception:  # noqa: BLE001
             pass

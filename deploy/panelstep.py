@@ -1006,9 +1006,13 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
             break
         if recheck_ok is not None and not recheck_ok():  # G-0453
             return roles, first, second, round_n, DEFERRED
+        from deploy import autocount
+        if not autocount.allowed(root, out):  # G-0459: the hard stop; the vote goes on to the owner
+            break
         n = needsyou.plan_recheck_bump(root, goal) if task is None else needsyou.split_bump(root, goal, task)
         if n is None:
             break
+        autocount.count_one(root)  # G-0459: a recheck is an automatic start
         out((needsyou.LINE_SPLIT_PLAN % (goal, word, n, needsyou.MAX_RECHECKS)) if task is None
             else (needsyou.LINE_SPLIT_ANSWER % (goal, task, word, n, needsyou.MAX_RECHECKS)))
         first, second, round_n = ask(roles)
@@ -1031,8 +1035,10 @@ def _day_gate(root, environ, out, count_it=False) -> bool:
     while the limits are paused the ceiling is counted and printed, not enforced; else a count at or over the ceiling, or a counter that
     cannot be read, stops the step. The hard stop of Boot is never lifted. `count_it` (a replan is a goal start) counts one more today."""
     import datetime
-    from deploy import boot
+    from deploy import autocount, boot
     from umwayi import goalgrow
+    if not autocount.allowed(root, out):  # G-0459: the hard stop of automatic starts, never lifted by the pause
+        return False
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     count, top = boot.read_count(root, today), boot.ceiling(environ)
     if count is None or count >= boot.BOOT_HARD_STOP_PER_DAY:
@@ -1045,6 +1051,7 @@ def _day_gate(root, environ, out, count_it=False) -> bool:
         out(LINE_DAY_PAUSED.format(n=top, t=count))
     if count_it:
         boot.raise_count(root, today)
+        autocount.count_one(root)  # G-0459: a replan is an automatic start
     return True
 
 
@@ -1407,6 +1414,9 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
                 and (not needsyou.enabled(environ) or _day_gate(root, environ, out))  # G-0439
                 and _give_after(root, goal, task, word, out, give, step, when, roles.judges)):
             _count_recheck(root, goal, task, reason, word, step, out)
+            if needsyou.enabled(environ):
+                from deploy import autocount
+                autocount.count_one(root)  # G-0459: an automatic answer is an automatic start
             out(f"Panel: both judges say {word} for goal {goal} task {task} ({reason}), and it is answered.")
             return "answered_" + word
         out(f"Panel: both judges say {word} for goal {goal} task {task}. It waits for the owner ({reason or 'unknown'}: not a "

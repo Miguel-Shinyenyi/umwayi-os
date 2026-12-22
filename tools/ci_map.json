@@ -443,6 +443,7 @@
   "tests/test_g0456_return_times.py": [],
   "tests/test_g0457_panel_guarantees.py": ["adapters", "umwayi.json"],
   "tests/test_g0458_judge_not_builder.py": [],
+  "tests/test_g0459_auto_hard_stop.py": ["umwayi.json"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
