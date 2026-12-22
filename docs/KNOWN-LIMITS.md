@@ -2616,14 +2616,6 @@ When the owner answers yes to a task whose spent UU is at or over its task budge
 - The packet sha is renewed with the new budget, so the next start does not stop for a changed packet. The raised budget may pass the per-day limit; each run is still capped by the per-run and day limits.
 - The allowance line also shows on the resume paths (a yes that goes on from a kept commit), since those print the same budget lines. Only the answer yes path grants; every other command is unchanged.
 
-### 571. The merge commit finder matches only a subject ending in the pull request number in parentheses
-
-The finder reads the local `main` history only and looks for exactly one commit whose subject ends literally with
-`(#N)`. It returns nothing when two commits match, when the subject merely contains `(#N)` earlier (as GitHub's default
-merge message does), when the commit is only on another branch, or when the commit has not reached the local repository.
-It does not fetch, verify that the commit is a squash merge, or read GitHub, and every git read is capped by the module's
-output limit.
-
 ## Agents
 
 ### 363. tests/agents/test_launch_env.py still expects other credentials to reach a cooperative helper
@@ -4940,3 +4932,5 @@ These are facts of the code and docs of this change. Nothing ran on Modal with i
 ### 569. A plan refused for one task's shape names the task and the rule
 
 A plan that is refused because one task broke a shape rule (`type`, `field`, `goal`, `checks` or `files` of `goalpacket.SHAPE_RULES`) now keeps `{"task": N, "rule": WORD}` in the goal file, and `goal show`, `goal status` and the refusal line print `WORD: task N, rule WORD (the rule in plain words)`. The plan's text is never stored. A refusal from a plan with no task number (the whole plan: count, total minutes, depth) still shows only its word, and so does a wrong task `size`, whose plain word `refused (size)` is pinned by `tests/goal/test_goal_words.py`. The rule text says "one sentence" for a goal or check, which is the second sentence test of the packet reader and not a grammar check. This task was planned by umwayi itself on Modal (goal G-M0004) and built by a fork at the owner's word; unverified on Modal.
+
+The merge commit finder (pull request 541) reads the local `main` history only and looks for exactly one commit whose subject ends literally with `(#N)`. It returns nothing when two commits match, when the subject merely contains `(#N)` earlier, when the commit is only on another branch, or when it has not reached the local repository. It does not fetch, verify a squash merge or read GitHub, and every git read is capped by the module output limit.
