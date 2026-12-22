@@ -147,7 +147,15 @@ class JudgeLog:
         except Exception:  # noqa: BLE001
             plat = None
         now = time.time()
-        return judgelimit.mark(self.root, agent, until=limitwindows.parse_reset(reply, now), now=now, window=limitwindows.window_s(plat, now))
+        if not judgelimit.mark(self.root, agent, until=limitwindows.parse_reset(reply, now), now=now, window=limitwindows.window_s(plat, now)):
+            return False
+        try:  # G-0465: a helper with no other agent free, or every model out, is out for the roles too, with the same return time
+            from umwayi import modelturn, roleseats
+            modelturn.mark_helper_after_judge_limit(self.root, agent, roleseats.read_until(self.root, roleseats.LIMIT_FILE, "names").get(agent),
+                                                    judgelimit.today(), now=now)
+        except Exception:  # noqa: BLE001  the judge mark stands
+            pass
+        return True
 
     def _call(self, root, agent, prompt, *args, **kw):
         inner = self.inner or shadow._agent_run

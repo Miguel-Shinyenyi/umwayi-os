@@ -101,6 +101,27 @@ def mark_helper_limit(root, agent, today: str, now=None) -> bool:
         return False
 
 
+def mark_helper_after_judge_limit(root, agent_name: str, until, today: str, now=None) -> bool:
+    """G-0465: a JUDGE run of `agent_name` ended with a usage limit and the agent is marked out until `until`. When every model of the agent is
+    out (`back_at`), or no other agent of its helper is free (each is in the judge record), the helper (platform word) is written into the
+    helper record with the same return time, so every role draw skips it until then. True when written. Never raises."""
+    try:
+        from pathlib import Path
+        from umwayi import agents, roleseats
+        t = _now(now)
+        if not isinstance(until, (int, float)) or until <= t:
+            return False
+        loaded = agents.load(Path(root))
+        me = agents.find(loaded, agent_name)
+        spent = back_at(root, me, today, t) is not None
+        if not spent:
+            gone = roleseats.out_today_names(root, now=t) | {agent_name}
+            spent = all(a.name in gone for a in loaded if a.platform == me.platform)
+        return bool(spent and roleseats.mark_helper(root, me.platform, until=int(until), now=t))
+    except Exception:  # noqa: BLE001  unreadable state never refuses a run
+        return False
+
+
 def note_usage_limit(root, agent_name: str, today: str, platform=None, text="", now=None) -> bool:
     """G-0449, G-0456: a run of any role (builder, tester, guide, judge) ended with a usage limit: the agent is written into the record that
     every role draw reads until the time its message names, else its helper's window; a probe that fails again waits one hour. True when written."""
