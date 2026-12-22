@@ -34,7 +34,8 @@ def mark(root, name, day=None) -> bool:
         day = day or today()
         if not isinstance(name, str) or not _NAME.fullmatch(name):
             return False
-        names = sorted(out_today(root, day) | {name})[:MAX_NAMES]
+        from umwayi import roleseats
+        names = sorted(roleseats.out_today_names(root, day) | {name})[:MAX_NAMES]  # G-0448: only the names written here, not the agents of a helper at its limit
         path = Path(root) / FILE
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".tmp")

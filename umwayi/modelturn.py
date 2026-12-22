@@ -51,6 +51,22 @@ def all_used_up(root, agent, today: str) -> bool:
         return False
 
 
+HELPER_LINE = "Helper %s: every free model is used up today, the next helper takes the seat."
+
+
+def mark_helper_limit(root, agent, today: str) -> bool:
+    """G-0448 (the owner, 2026-12-22: "when all models are spent then move on to another helper"): when every listed model of the
+    agent is used up for `today`, its helper (platform word) and the agent are written into the day records that every role draw
+    reads (`umwayi/roleseats.py`, `.umwayi/helpers-at-limit.json`, `.umwayi/judges-at-limit.json`). True when they were written."""
+    try:
+        if not all_used_up(root, agent, today):
+            return False
+        from umwayi import roleseats
+        return bool(roleseats.mark_helper(root, agent.platform, today) and roleseats.mark_out(root, agent.name, today))
+    except Exception:  # noqa: BLE001  unreadable state never refuses a run
+        return False
+
+
 def _switch_run_ids(root, agent_name: str) -> tuple:
     """(the latest budget run id of the agent or None, the supervised run id or None). Reads only, never raises."""
     bud, sup = None, None

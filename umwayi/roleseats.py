@@ -18,25 +18,74 @@ import re
 import time
 from pathlib import Path
 
-from umwayi import clienable, probecount, rolerotation, routeplatform, routetable
+from umwayi import clienable, fsutil, probecount, rolerotation, routeplatform, routetable
 from umwayi.errors import UmwayiError
 
 KINDS = ("builder", "tester", "guide")
 HELPERS = ("claude-code", "muse", "opencode") + tuple(routeplatform.BUILT) + tuple(routeplatform.TRIAL)
 LIMIT_FILE = ".umwayi/judges-at-limit.json"
+HELPER_FILE = ".umwayi/helpers-at-limit.json"  # G-0448: the helpers (platform words) whose every free model is used up, and the day
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 NEVER = -1  # the tick of a helper that never held a seat of the kind: it sorts first
 
 
-def out_today(root, day=None) -> set:
-    """The agent names at their usage limit today (the record of `deploy/judgelimit.py`). Unreadable or another day: none."""
+def today() -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime())
+
+
+def _day_names(root, rel, key, day) -> set:
     try:
-        data = json.loads((Path(root) / LIMIT_FILE).read_text(encoding="utf-8"))
-        if data.get("day") != (day or time.strftime("%Y-%m-%d", time.gmtime())):
+        data = json.loads((Path(root) / rel).read_text(encoding="utf-8"))
+        if data.get("day") != day:
             return set()
-        return {n for n in data.get("names", []) if isinstance(n, str) and _NAME.fullmatch(n)}
+        return {n for n in data.get(key, []) if isinstance(n, str) and _NAME.fullmatch(n)}
     except (OSError, ValueError, AttributeError, TypeError):
         return set()
+
+
+def _write_day(root, rel, key, names, day) -> bool:
+    try:
+        path = Path(root) / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        body = json.dumps({"day": day, key: sorted(names)[:32]}, sort_keys=True) + "\n"
+        fsutil.atomic_write(path, body.encode("utf-8"), 0o600)
+        return True
+    except (OSError, UmwayiError, ValueError):
+        return False
+
+
+def helpers_out(root, day=None) -> set:
+    """G-0448: the helpers (platform words) at their usage limit today because every free model of theirs is used up. Another day: none."""
+    return _day_names(root, HELPER_FILE, "helpers", day or today())
+
+
+def mark_helper(root, helper, day=None) -> bool:
+    day = day or today()
+    return isinstance(helper, str) and _NAME.fullmatch(helper) is not None and _write_day(root, HELPER_FILE, "helpers", helpers_out(root, day) | {helper}, day)
+
+
+def mark_out(root, name, day=None) -> bool:
+    """The agent `name` is at its usage limit today (the judge day record)."""
+    day = day or today()
+    return isinstance(name, str) and _NAME.fullmatch(name) is not None and _write_day(root, LIMIT_FILE, "names", out_today_names(root, day) | {name}, day)
+
+
+def out_today_names(root, day=None) -> set:
+    return _day_names(root, LIMIT_FILE, "names", day or today())
+
+
+def out_today(root, day=None) -> set:
+    """The agent names at their usage limit today: those in the judge day record (`deploy/judgelimit.py`) and every agent of a helper
+    whose every free model is used up (G-0448). Unreadable or another day: none."""
+    names = out_today_names(root, day)
+    helpers = helpers_out(root, day)
+    if helpers:
+        try:
+            from umwayi import agents
+            names = names | {a.name for a in agents.load(Path(root)) if a.platform in helpers}
+        except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
+            pass
+    return names
 
 
 def fits(agent, kind) -> bool:

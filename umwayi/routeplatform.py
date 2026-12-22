@@ -72,7 +72,7 @@ _VIBE_WRITE = ("--auto-approve",)
 # G-0444 (the owner, 2026-12-22: "use the models as they are until usage limit response and switch between them"): a CLI that has
 # a model flag in the route table may be given further model words in agents.yaml (`models:`). The first candidate is always the
 # CLI's own default (no model flag, as every run is now); a further word is sent only after a usage limit reply of the one before.
-MODEL_PLATFORMS = ("codex", "droid", "vibe", "antigravity")
+MODEL_PLATFORMS = ("codex", "droid", "vibe", "antigravity", "copilot", "cursor", "grok", "hermes")  # G-0448: every route CLI whose own --help names a model flag (`copilot --model`, `agent --model`, `grok -m/--model`, `hermes chat -m/--model`); `amp --help` names none (only --mode), `kimi` is declared and refused (FREE_RULE)
 MODEL_WORD_RULE = "1 to 64 letters, digits, '.', '_', ':', '/' or '-', not starting with '-', and not the word default"
 _MODEL_WORD = re.compile(r"[A-Za-z0-9._/:][A-Za-z0-9._/:-]{0,63}")
 

@@ -4294,6 +4294,8 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
         kept = modelturn.mark_used_up(root, turn_base, using.model, today)
         after = modelturn.model_now(root, turn_base, today)
         if not kept or after == using.model or modelturn._used_up(root).get(agent.name, {}).get(after) == today:
+            if kept and modelturn.mark_helper_limit(root, turn_base, today):  # G-0448: every model is used up, the helper is out for the day
+                lines.append(modelturn.HELPER_LINE % agent.name)
             return Result(result.code, lines + list(result.lines)
                           + [f"Agent {agent.name}: no further model is left for today." if kept else
                              f"Agent {agent.name}: the used up model could not be written down, so no other one was tried."])

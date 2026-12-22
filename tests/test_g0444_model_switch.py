@@ -52,8 +52,8 @@ class ValidatorTests(unittest.TestCase):
                 _, problems = check(row("a", "droid", "droid", f"    models: {bad}\n"), self.root, self.work)
                 self.assertTrue(problems)
 
-    def test_models_stay_refused_for_the_other_route_cli_and_for_muse(self):
-        for platform, command in (("copilot", "copilot"), ("cursor", "agent"), ("grok", "grok"), ("hermes", "hermes"), ("muse", "muse")):
+    def test_models_stay_refused_for_muse(self):  # G-0448: copilot, cursor, grok and hermes take `models:` too (tests/test_g0448_model_rotation_all.py)
+        for platform, command in (("muse", "muse"),):
             with self.subTest(platform=platform):
                 _, problems = check(row("a", platform, command, "    models: [m-one]\n"), self.root, self.work)
                 self.assertTrue(problems)
@@ -84,9 +84,9 @@ class ArgvTests(unittest.TestCase):
         self.assertNotIn("resume", routeplatform.exec_argv("codex", "/x/codex", "P", sid, True, model="m-two"))
 
     def test_a_cli_with_no_model_support_refuses_a_model(self):
-        for cli in ("copilot", "cursor", "grok", "hermes"):
+        for cli in ("amp", "kimi", "claude-code"):  # G-0448: copilot, cursor, grok and hermes have a model flag now
             with self.assertRaises(ValueError):
-                routeplatform.exec_argv(cli, "/x/" + cli, "P", model="m-two")
+                routeplatform.model_words(cli, "m-two")
         with self.assertRaises(ValueError):
             routeplatform.exec_argv("droid", "/x/droid", "P", model="-x")
 
