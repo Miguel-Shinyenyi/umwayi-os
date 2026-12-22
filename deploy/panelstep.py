@@ -1463,6 +1463,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
     clock the old count of 3 holds (`limit` sets another)."""
     if not (auto and queuedecide.enabled(environ)):
         return []
+    from deploy import autocount
     done = []
     if allowed is None:
         allowed = _queue_allowed(root, when)
@@ -1474,6 +1475,8 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
         if timed and n >= queuedecide.MIN_ROWS_PER_SLICE and not time_ok():  # G-0453: the vote time of the slice is used up, the rest waits
             break
         if timed and hard_ok is not None and not hard_ok():  # G-0455: never past the slice's own end
+            break
+        if not autocount.allowed(root, out):  # G-0469: the hard stop of 12 a UTC day holds for queue rows too; the rest waits for the owner
             break
         try:
             roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"queue {row.id}", root=root)
@@ -1493,6 +1496,8 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                 done.append("owner")
                 continue
             done.append(queuedecide.settle(root, row, first, second, roles.judges, shadow.log_today(root, when), out, allowed))
+            if done[-1] in ("answered", "closed", "recheck"):
+                autocount.count_one(root)  # G-0469: every queue answer, close and recheck is an automatic start
         except (panel.PanelError, UmwayiError, OSError):
             out(queuedecide.LINE_OWNER % (row.id, "no panel could be seated"))
             done.append("owner")

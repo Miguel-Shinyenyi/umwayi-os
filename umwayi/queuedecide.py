@@ -39,8 +39,9 @@ NEVER = {
 }
 # G-0463: a word also matches its other forms. `delete` is `delete`, `deletes`, `deleted`, `deleting`, `deletion`; `destroy`, `publish` and `post`
 # the same way. Whole words only: `postgres`, `postpone`, `poster` and `republishing` are not hits (the first letter before and the rest after must not
-# be a letter, a digit or one of `_ . -`). Every other word of the table takes an optional `s`.
-_FORMS = {"delete": r"delet(?:e|es|ed|ing|ion|ions)", "destroy": r"destroy(?:s|ed|ing)?", "publish": r"publish(?:es|ed|ing)?", "post": r"post(?:s|ed|ing)?"}
+# be a letter, a digit or one of `_ . -`). `payment` also takes `pay`, `pays`, `paid`, `paying`; `spend` also `spent`, `spending` (G-0469). Every other word of the table takes an optional `s`.
+_FORMS = {"delete": r"delet(?:e|es|ed|ing|ion|ions)", "destroy": r"destroy(?:s|ed|ing)?", "publish": r"publish(?:es|ed|ing)?", "post": r"post(?:s|ed|ing)?",
+          "payment": r"(?:pay(?:s|ed|ing|ment|ments)?|paid)", "spend": r"(?:spend(?:s|ing)?|spent)"}
 _WORDS = {w: re.compile(r"(?<![A-Za-z0-9_.-])" + _FORMS.get(w, re.escape(w) + "s?") + r"(?![A-Za-z0-9_-])", re.IGNORECASE) for w in NEVER}
 ANSWER_ACCEPT = "accept the recommendation"
 ANSWER_REJECT = "reject"
