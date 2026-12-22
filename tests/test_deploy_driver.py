@@ -371,7 +371,7 @@ class LaneTests(Case):
             with mock.patch.object(drv, "panel_work", lambda: bool(work and work.pop())), \
                     mock.patch.object(drv, "judge_new", lambda: steps.append("judge")), \
                     mock.patch.object(drv, "merge_judged", lambda: steps.append("merge")), \
-                    mock.patch.object(drv, "vote_waiting", lambda: steps.append("vote")):
+                    mock.patch.object(drv, "vote_waiting", lambda **kw: steps.append("vote")):
                 r = drv.run()
             self.assertEqual(r.reason, want, self.out)
             self.assertFalse(drv.review_going())
@@ -381,7 +381,7 @@ class LaneTests(Case):
                 self.assertEqual(reviews[0][1:], ["-m", "deploy.driver", "review", "toy", "--home", str(self.home),
                                                   "--projects", "/the/projects.json"])
         # in this program the steps run only after a slice: during it they are the review program's, never a thread's
-        self.assertEqual(steps, ["judge", "merge", "vote"] * 2)
+        self.assertEqual(steps, ["vote", "judge", "merge", "vote"] * 2)  # G-0453c: the panel steps first, the rechecks last
         self.assertEqual(len([line for line in self.out if "in the review lane, while the loops go on" in line]), 1)
 
     @needs_usr1
@@ -389,7 +389,7 @@ class LaneTests(Case):
         drv = self.lanes(slice_s=400)  # a driver that was not started from a projects file
         self.modes("drain", "drain")
         with mock.patch.object(drv, "panel_work", lambda: True), mock.patch.object(drv, "judge_new", lambda: 0), \
-                mock.patch.object(drv, "merge_judged", lambda: 0), mock.patch.object(drv, "vote_waiting", lambda: 0):
+                mock.patch.object(drv, "merge_judged", lambda: 0), mock.patch.object(drv, "vote_waiting", lambda **kw: 0):
             r = drv.run()
         self.assertEqual(r.reason, "panel_work", self.out)
         self.assertEqual(len(self.spawned), 2)
@@ -444,7 +444,7 @@ class LaneTests(Case):
         self.modes("drain", "drain")
         with mock.patch.object(d, "fix_wanted", lambda: {"7": {"goal": "G-0001", "task": "T-01", "head": "h"}}), \
                 mock.patch.object(d, "merge_judged", lambda: 0), mock.patch.object(d, "judge_new", lambda: 0), \
-                mock.patch.object(d, "vote_waiting", lambda: 0):
+                mock.patch.object(d, "vote_waiting", lambda **kw: 0):
             r = d.run()
         self.assertEqual(r.reason, "panel_work", self.out)
 

@@ -249,3 +249,57 @@ class AskCapTests(unittest.TestCase):
             shadow._proc("/r", "a", "text")
         self.assertLessEqual(run.call_args.kwargs["timeout"], 45)
         self.assertGreaterEqual(run.call_args.kwargs["timeout"], 40)
+
+
+class ReserveTests(StepTests):
+    """G-0453c: the goal loops stop at 70 percent of the slice and the panel steps have the reserved end, each step its own share."""
+
+    def test_a_big_slice_gives_the_loops_70_percent_and_keeps_the_slice_deadline(self):
+        d = self.driver(PROJECT, slice_s=1800)
+        got = []
+        with mock.patch.object(d, "once", lambda deadline, drain_at, restarts=0: got.append((deadline, drain_at)) or (0, None, 0)):
+            d.slice()
+        self.assertEqual(got[0][0], 1260)  # the loops end at 1260 s
+        self.assertEqual((d._reserve_start, d._reserve_s, d._slice_deadline), (1260, 540, 1800))
+
+    def test_a_small_slice_keeps_the_old_rule(self):
+        d = self.driver(PROJECT, slice_s=400)
+        got = []
+        with mock.patch.object(d, "once", lambda deadline, drain_at, restarts=0: got.append(deadline) or (0, None, 0)):
+            d.slice()
+        self.assertEqual((got, d._reserve_s), ([400], 0))
+
+    def test_an_endless_plan_vote_loop_cannot_starve_the_answers_and_the_queue_step(self):
+        plans = rootstate.RootState(False, 0, (), {("G-0001", "T-01"): "needs owner"}, ("G-0009", "G-0008", "G-0007"), {})
+        self.clock = 1260
+        self.d._reserve_start, self.d._reserve_s, self.d._slice_deadline = 1260, 540, 1800
+        calls = []
+
+        def plan(root, goal, guide, names, **kw):
+            calls.append("plan")
+            self.clock += 200  # each plan vote is slow and splits: it never ends well
+            return "deferred"
+
+        def answer(root, goal, task, builder, names, **kw):
+            calls.append("answer")
+            return "owner"
+
+        def queue(root, author, names, **kw):
+            calls.append("queue")
+            return []
+        with mock.patch.object(rootstate, "read", return_value=plans), mock.patch.object(panelstep, "plan", plan), \
+                mock.patch.object(panelstep, "answer", answer), mock.patch.object(panelstep, "queue_decisions", queue):
+            self.d.vote_waiting(phase="first")
+            self.assertEqual(calls, ["plan", "answer", "queue"], "one plan vote used its share; the answers and the queue step ran")
+            self.d.vote_waiting(phase="late")
+        self.assertLessEqual(self.clock, 1800 + 200, "the slice ends at 1800 s plus at most one helper turn")
+        self.assertEqual(calls[3:], ["plan"], "the rechecks came last and stopped at the slice end")
+
+    def test_the_first_phase_keeps_the_rechecks_and_the_late_phase_takes_them(self):
+        a, b, c = self.fakes()
+        self.d._reserve_start, self.d._reserve_s, self.d._slice_deadline = self.clock, 540, self.clock + 540
+        with a, b, c:
+            self.d.vote_waiting(phase="first")
+            self.assertEqual([k for k, _ in self.calls], ["plan", "answer", "queue"])
+            self.d.vote_waiting(phase="late")
+        self.assertEqual([k for k, _ in self.calls], ["plan", "answer", "queue", "plan"])
