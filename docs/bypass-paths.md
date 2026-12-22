@@ -41,3 +41,5 @@ of path 2. It may not be used for path 1, for a push, or for a real run. Confine
   later pull request that changes the scan (an owner stop).
 - **Q-b2.** Should the table be generated from the test so a new path cannot be added to one and not the other? Recommendation: keep it by
   hand for now; `test_the_note_has_six_paths_and_this_file_has_a_test_for_each` already ties the note to the test, and a later check can tie this file to it.
+
+The test modules whose kernel parts run only in CI are listed in [the CI only tests note](ci-only-tests.md).
