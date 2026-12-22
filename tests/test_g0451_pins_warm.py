@@ -145,6 +145,34 @@ class WarmTests(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertTrue(lines[0].startswith("OpenCode warm up: no OpenCode agent found"))
 
+    def test_g0468_the_warm_up_lists_agents_only_after_the_seed_placed_agents_yaml(self):
+        from deploy import seed
+        home = Path(self.PROJECT.home)
+        (home / "root").mkdir()
+        (home / ".seed").mkdir()
+        (home / ".seed" / "agents.yaml").write_text(
+            "agents:\n  - name: oc-a\n    platform: opencode\n    command: opencode\n    provider: opencode\n"
+            "    model: opencode/big-pickle\n    workdir: /no-such-owner-folder/work\n", encoding="utf-8")
+        lines, calls = [], []
+        self.assertEqual(container.warm_opencode_agents(self.PROJECT, lines.append, direct=True), 0)  # the old order: nothing is readable yet
+        self.assertEqual(lines, ["OpenCode warm up: no OpenCode agent found (agents.yaml not readable)"])
+        seed.place(home, home / "root", lines.append, "self")  # what the driver's prepare does
+        lines.clear()
+        n = container.warm_opencode_agents(self.PROJECT, lines.append, which=lambda name: "/usr/bin/opencode", direct=True,
+                                           runner=lambda argv, env, cwd, timeout: (calls.append(argv), (0, 3))[1])
+        self.assertEqual((n, lines), (1, ["OpenCode warm up: oc-a ok (0 s)"]))
+        self.assertEqual(calls[0][0], "env")  # direct: the driver already runs as the project user, no runuser
+
+    def test_g0468_the_driver_warms_after_prepare_and_only_when_the_container_asked(self):
+        from deploy import driver
+        d = driver.Driver(self.PROJECT, home=self.PROJECT.home, environ={}, out=lambda line: None)
+        got = []
+        self.assertEqual(d.warm_opencode(warm=lambda *a, **k: got.append(k) or 1), 0)  # not asked: nothing runs
+        d.environ[driver.WARM_ENV] = "1"
+        self.assertEqual(d.warm_opencode(warm=lambda *a, **k: got.append(k) or 1), 1)
+        self.assertEqual(got, [{"direct": True}])
+        self.assertEqual(d.warm_opencode(warm=lambda *a, **k: 1 / 0), 0)  # a fault never stops a slice
+
     def test_the_switch_turns_it_off(self):
         with mock.patch.dict("os.environ", {"UMWAYI_OPENCODE_OWN_DB": "0"}):
             self.assertEqual(container.warm_opencode_agents(self.PROJECT, print, agents_of=lambda root: ["oc-a"]), 0)

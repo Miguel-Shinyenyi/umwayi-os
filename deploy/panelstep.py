@@ -615,10 +615,11 @@ def _judge_data(root, agent, cache, say=None) -> list:
 
 
 def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secrets.token_hex(8), data=None,
-               changed=None, planned=None, out=None) -> tuple:
+               changed=None, planned=None, out=None, single=False) -> tuple:
     """The two judges' vote on a plan or an answer. The prompt lists the root's open goals with the files of their
     tasks, as fixed lines and data, capped (Q-0511). With `changed` and `planned` a reject with the code `scope` that
-    names no file it judges is asked once more and, still nameless, recorded as `unclear`."""
+    names no file it judges is asked once more and, still nameless, recorded as `unclear`. G-0468: with `single` only the first judge is asked, once, and its
+    verdict stands for both (a row that only gets a recommendation needs one ask, not two)."""
     try:
         goals = shadow.open_goals_block(root)
     except Exception:  # noqa: BLE001  closed: a root that cannot be read judges as before
@@ -665,6 +666,9 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
     def ask_again(name):
         return ask(name, None, shadow.SCOPE_NOTE)
 
+    if single:
+        first = ask(roles.judges[0])
+        return first, first, 1
     first, second = ask(roles.judges[0]), ask(roles.judges[1])
     if panel.decide(first, second, 1)[0] != panel.AGAIN:
         first, second = shadow.rescope((first, second), roles.judges, changed, planned, ask_again)[:2]
@@ -1475,10 +1479,14 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
             roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"queue {row.id}", root=root)
             text = f"Queue decision {row.id}: {row.title}\nRecommendation of the guide: {row.recommendation}"
 
-            def ask(r, row=row, text=text):
-                return _vote_text(root, f"queue decision {row.id}", QUEUE_QUESTION, r, run, data=text, changed=None, planned=[], out=out)
+            only = queuedecide.never_word(row) is not None  # G-0468: a row that only gets a recommendation costs one judge ask
+
+            def ask(r, row=row, text=text, only=only):
+                return _vote_text(root, f"queue decision {row.id}", QUEUE_QUESTION, r, run, data=text, changed=None, planned=[], out=out,
+                                  single=only)
             first, second, round_n = ask(roles)
-            roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "queue", out, ask)
+            if not only:
+                roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "queue", out, ask)
             said = queuedecide.meaning(first, second) or "split"  # G-0463: the vote is in the logbook, naming the two judges, before any answer
             if not shadow.log_vote(root, f"queue decision {row.id}", roles, first, second, round_n, said, when):
                 out(queuedecide.LINE_OWNER % (row.id, "the vote could not be written to the logbook"))

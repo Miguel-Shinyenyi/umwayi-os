@@ -77,6 +77,7 @@ MERGE_WAITS = "merge-wait.json"  # pull request -> the head the panel accepted a
 MERGE_ASK_COUNTS = "merge-ask-counts.json"  # Q-0506: pull request -> the day and how often the merge lane asked about it
 MAX_MERGE_ASKS_PER_DAY = 3  # Q-0506: at most this many judging asks per pull request and day, however its head moves
 OUTSIDE_ASKED = "outside-asked.json"  # Q-0463: outside pull request -> the head told to the owner (`Owner stop: yes`)
+WARM_ENV = "UMWAYI_WARM_OPENCODE"  # G-0468: "1" from the container: warm each OpenCode agent's database once the seed has placed agents.yaml
 LANE_ENV = "UMWAYI_LANE"  # umwayi/goalloop.py: "plan" or "build"; the driver of a project with `lanes` names it
 MAX_PLAN_TRIES = 3  # how often one driver tries again to approve a plan both judges accepted and that still waits
 REVIEW_WAIT_S = 3600  # the longest the steps after a slice wait for the review lane of that slice
@@ -86,6 +87,14 @@ MAIN_GOAL_FILE = "main-goal.md"  # the owner's file in the root (deploy/maingoal
 VOTE_RESERVE = 0.3  # G-0453c: the end of a slice is kept for the panel steps; the goal loops stop at 70 percent of slice_seconds
 RESERVE_MIN_SLICE_S = 600  # a smaller slice keeps the old rule: the loops use all of it
 STEP_PLANS, STEP_ANSWERS, STEP_QUEUE = 0.2, 0.4, 0.7  # G-0453c: each step's own end, as a share of the reserve
+# G-0468 (e2e ten: the panel took the whole slice and no builder ran). Time slicing as a scheduler does it (weighted fair queueing, and the
+# aging that keeps a low class from starving): the loop is the class with the weight. A plan or an answer that waits ends the loop only
+# after it ran LOOP_MIN_SHARE of slice_seconds when a task waits to be built; a pull request whose checks ended always ends it. A queue
+# decision runs in its reserved share at the end of the slice, and after QUEUE_AGE_SLICES slices that ended early it runs anyway, with
+# only the length of that share, so it is never starved either.
+LOOP_MIN_SHARE = 0.5
+QUEUE_AGE_SLICES = 2
+LINE_QUEUE_LATER = "Panel: the queue decisions wait for the reserved end of a slice (the loop was ended early; {n} of {m})."
 VOTE_SHARE = 0.6  # G-0453: the panel's vote steps after a slice (and the one before it) use at most this share of slice_seconds
 LINE_VOTE_TIME = "Panel: vote time used up for this slice ({n} s), the rest waits for the next slice."
 MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper runs
@@ -267,6 +276,18 @@ class Driver:
         if not safety.install_hook(self.root, self.p.kind, TOOL, repo=self.p.repo):
             return "hook_not_installed"
         return None
+
+    def warm_opencode(self, warm=None) -> int:
+        """G-0468 (e2e ten): the OpenCode warm up ran in the container BEFORE this driver's seed step had placed and rewritten
+        agents.yaml, and said `agents.yaml not readable`. It runs here, right after `prepare`, and reads the file the slice uses.
+        Only when the container asked (`WARM_ENV`); a failure never stops a slice. Returns how many agents were warmed."""
+        if self.environ.get(WARM_ENV) != "1":
+            return 0
+        try:
+            from deploy import container
+            return (warm or container.warm_opencode_agents)(self.p, self.out, direct=True)
+        except Exception:  # noqa: BLE001
+            return 0
 
     def _behind_count(self) -> int:
         """How many slices in a row the root care step left the root behind, from a small file of the home."""
@@ -643,6 +664,7 @@ class Driver:
         if lanes:
             envs.append(dict(env, **{LANE_ENV: "plan"}))
         kids = [self._start(e) for e in envs]
+        begun = self.mono()  # G-0468: the loop's own time in this slice, for its guaranteed share
         codes, why, tick, plan_asked = [], None, 0, False
         recent = []  # when the loops were started again in this slice (RESTART_WINDOW_S)
         watch = {}  # the watchdog's memory: the last mark and when it was first seen (`stuck`)
@@ -672,7 +694,7 @@ class Driver:
                                          "lane, while the loops go on.")
                             else:  # the review lane cannot be started: as without lanes, the loops end and the panel acts
                                 why = "panel_work"
-                    elif tick % PANEL_LOOK_S == 0 and self.panel_work():
+                    elif tick % PANEL_LOOK_S == 0 and self.loop_interrupted(self.mono() - begun):
                         why = "panel_work"
                         self.out(f"Project {self.p.id}: the panel has something to do (a pull request whose checks ended, "
                                  "or a plan or a question that waits). The loop ends after the work in hand, the panel "
@@ -752,6 +774,7 @@ class Driver:
             self.out(f"No: project {self.p.id} could not be prepared ({problem}). Nothing was started.")
             return Result(2, problem)
         self.print_boot_today()
+        self.warm_opencode()
         self.start_judge_slice()
         self.care_root()
         self.record_merged()
@@ -767,6 +790,7 @@ class Driver:
         before = rootstate.read(self.root, self.today())
         shadow.BESIDE = getattr(self.p, "lanes", False) is True  # a judge of the review lane runs beside a build
         result = self.slice()
+        self._slice_why = result.reason  # G-0468: `queue_turn` reads how the loop ended
         self.seat_summary()
         self.review_wait()  # the review lane of this slice ends before the steps after it: never two at once
         self.tell(before)
@@ -1472,7 +1496,7 @@ class Driver:
                     later.append(("answer", goal, task, builder))
             author = (tuple(getattr(self.p, "builders", ())) or tuple(self.p.panel))[0]
             self.step_until(STEP_QUEUE if first_pass else None)
-            if first_pass and auto and self.seated(author) and self.vote_before_deadline():  # G-0441: the open decision rows of the queue, at most 3 per tick
+            if first_pass and auto and self.seated(author) and self.vote_before_deadline() and self.queue_turn():  # G-0441: the open decision rows of the queue, at most 3 per tick
                 jl = judgelog.JudgeLog(self.out)
                 kwq = {"time_ok": self.vote_time_ok, "hard_ok": self.vote_before_deadline}
                 panelstep.queue_decisions(str(self.root), author, list(self.p.panel), when=None, out=self.out, environ=self.environ,
@@ -1754,7 +1778,9 @@ class Driver:
         head; a plan that waits and has no vote; a task that needs the owner and has no vote. `once` then ends the loop
         after the work in hand, the steps after the slice run, and the next slice starts. Each thing counts once: a
         vote is a shadow row, and a refused merge is remembered with its head (`merge_judged`), so this never spins.
-        Read only. A failure here is False: the slice goes on as before."""
+        Read only. A failure here is False: the slice goes on as before. G-0468: `self._work_kind` says what it was, "pull" (a pull
+        request) or "plan" (a plan or an answer that can unblock a goal task); queue rows and votes taken again never count."""
+        self._work_kind = None
         try:
             if len(getattr(self.p, "panel", ())) < shadow.panel.MIN_PANEL or not self.panel_ok():
                 return False
@@ -1790,30 +1816,69 @@ class Driver:
                 running = shadow.ci_running(str(self.root), number)
                 if running is True and shadow.kept_says(self.home / shadow.VOTES, number,
                                                         head_of(number)) is None:
+                    self._work_kind = "pull"
                     return True  # to be read while its checks run
                 if running is not False:
                     continue
                 if number not in seen:
+                    self._work_kind = "pull"
                     return True
                 if getattr(self.p, "panel_merges", False):
                     head = head_of(number)
                     wait = waits.get(str(number))
                     if wait is not None and wait["head"] == head:
                         if self.now() >= wait["at"]:
+                            self._work_kind = "pull"
                             return True  # the veto window has passed: the merge is to be finished
                         continue         # inside the window: nothing to do yet, the slice goes on
                     if not self.refused_here(number, head, asked) \
                             and capped.get(str(number), {}).get("count", 0) < MAX_MERGE_ASKS_PER_DAY:
+                        self._work_kind = "pull"
                         return True
             for goal in state.plans or ():
                 if f"plan:{goal}" not in voted and self.seated(gs.read_goal(self.root, goal).get("guide")):
+                    self._work_kind = "plan"
                     return True
             for (goal, task), st in (state.tasks or {}).items():
                 if st == "needs owner" and f"answer:{goal}:{task}" not in voted \
                         and self.seated(gs.builder_of(self.root, goal, task)):
+                    self._work_kind = "plan"
                     return True
         except Exception:  # noqa: BLE001
             return False
+        return False
+
+    def build_waits(self) -> bool:
+        """G-0468: True when a goal task is queued, that is, a builder has something to start. Read only; unreadable is False."""
+        try:
+            return "queued" in (rootstate.read(self.root, self.today()).tasks or {}).values()
+        except Exception:  # noqa: BLE001
+            return False
+
+    def loop_interrupted(self, ran_s) -> bool:
+        """G-0468: whether the panel ends the loop now. A pull request whose checks ended: always. A plan or an answer that waits: only
+        once the loop ran LOOP_MIN_SHARE of the slice, or when no task waits to be built (nothing to starve)."""
+        self._work_kind = "pull"  # a stand in for `panel_work` that sets no kind is a pull request
+        if not self.panel_work():
+            return False
+        if self._work_kind != "plan":
+            return True
+        return ran_s >= LOOP_MIN_SHARE * self.slice_s or not self.build_waits()
+
+    def queue_turn(self) -> bool:
+        """G-0468: queue decisions run in their reserved share at the end of the slice. A slice whose loop the panel ended early skips them,
+        up to QUEUE_AGE_SLICES times in a row; then they run with their own share of the reserve, counted from now."""
+        start, length = getattr(self, "_reserve_start", None), getattr(self, "_reserve_s", 0)
+        if getattr(self, "_slice_why", None) != "panel_work" or start is None or not length or self.mono() >= start:
+            self._queue_skips = 0
+            return True
+        skips = getattr(self, "_queue_skips", 0) + 1
+        if skips > QUEUE_AGE_SLICES:
+            self._queue_skips = 0
+            self._step_until = self.mono() + (STEP_QUEUE - STEP_ANSWERS) * length
+            return True
+        self._queue_skips = skips
+        self.out(LINE_QUEUE_LATER.format(n=skips, m=QUEUE_AGE_SLICES))
         return False
 
     def checks_still_run(self, number, running=None) -> bool:
