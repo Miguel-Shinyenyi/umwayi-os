@@ -13,6 +13,7 @@ Pure functions, no network, no subprocess, no file. The files are read and writt
 from __future__ import annotations
 
 import calendar
+import datetime
 import re
 import time
 
@@ -62,9 +63,66 @@ _UNIT = r"(?:" + _ALT + r")(?![A-Za-z])"  # G-0470: not `\b`, so `69h19m14s` (th
 _AMOUNT = re.compile(r"(\d+(?:\.\d+)?)\s*(" + _ALT + r")(?![A-Za-z])", re.I)
 _IN = re.compile(r"(?:reset|resets|retry|try again|available|back|refresh(?:es)?)[^.\n]{0,40}?\b(?:in|after)\s+((?:\d+(?:\.\d+)?\s*" + _UNIT + r"[\s,and]*){1,3})", re.I)
 _RETRY_HEADER = re.compile(r"retry-after\s*[:=]\s*(\d{1,7})\b", re.I)
-_AT_TIME = re.compile(r"(?:reset|resets|retry|try again|available|back|refresh(?:es)?)[^.\n]{0,40}?\bat\s+(\d{1,2}):(\d{2})\s*(am|pm)?\s*(?:utc|gmt|z)?", re.I)
+_ZONE = r"(?:\(([A-Za-z][A-Za-z_]*(?:/[A-Za-z_+\-0-9]+)*)\)|\b(utc|gmt)\b|\b(z)\b)?"
+# G-0482: a wall clock time, with `at` or bare: `resets at 14:00 UTC`, `resets 3pm`, `resets 4:30pm (Asia/Calcutta)`, `resets 15:00`. A bare number
+# with no colon and no am/pm is not a time.
+_AT_TIME = re.compile(r"(?:reset|resets|retry|try again|available|back|refresh(?:es)?)(?:[^.\n]{0,40}?\bat)?\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?![\w:])\s*" + _ZONE, re.I)
 _ISO = re.compile(r"(?:reset|resets|retry|try again|available|back|refresh(?:es)?)[^.\n]{0,40}?\b(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?\s*(?:z|utc)?", re.I)
 _EPOCH = re.compile(r"reset[s_ ]*(?:at|time)?\W{0,3}(1[5-9]\d{8})\b", re.I)
+
+
+def _clock(text, now):
+    """The next wall time after `now` that a `resets 3pm` style text names. A zone in brackets is read with `zoneinfo`; no zone reads as UTC
+    (UNVERIFIED: the Claude Code line prints the time in the machine's own zone, which is not known here). A zone that is not known gives None."""
+    m = _AT_TIME.search(text)
+    if not m or (m.group(2) is None and not m.group(3)):
+        return None
+    hh, mm, half = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or "").lower()
+    if half and not 1 <= hh <= 12:
+        return None
+    if half == "pm" and hh < 12:
+        hh += 12
+    elif half == "am" and hh == 12:
+        hh = 0
+    if hh >= 24 or mm >= 60:
+        return None
+    zone = m.group(4)
+    if zone:
+        tz = _zone(zone)
+        if tz is None:  # unknown zone, or no zone data on this machine
+            return None
+        local = datetime.datetime.fromtimestamp(now, tz)
+        cand = local.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        found = int(cand.timestamp())
+        if found <= now + MIN_S:
+            found = int((cand + datetime.timedelta(days=1)).replace(hour=hh, minute=mm).timestamp())
+        return found
+    t = time.gmtime(now)
+    found = calendar.timegm((t.tm_year, t.tm_mon, t.tm_mday, hh, mm, 0))
+    return found + 86400 if found <= now + MIN_S else found
+
+
+# The Claude Code CLI prints some zones by their old names (`Asia/Calcutta` in a real report). A machine whose tz data has no
+# legacy links (a newer Ubuntu image keeps them in a separate package) knows only the new name, so the new name is tried second.
+LEGACY_ZONES = {"Asia/Calcutta": "Asia/Kolkata", "Asia/Saigon": "Asia/Ho_Chi_Minh", "Asia/Katmandu": "Asia/Kathmandu",
+                "Asia/Rangoon": "Asia/Yangon", "Asia/Dacca": "Asia/Dhaka", "Europe/Kiev": "Europe/Kyiv",
+                "America/Buenos_Aires": "America/Argentina/Buenos_Aires"}
+
+
+def _zone(name):
+    """The `zoneinfo` zone of a name, the old name's new spelling second; None when neither is known here."""
+    try:
+        from zoneinfo import ZoneInfo
+    except ImportError:
+        return None
+    for word in (name, LEGACY_ZONES.get(name)):
+        if not word:
+            continue
+        try:
+            return ZoneInfo(word)
+        except Exception:
+            continue
+    return None
 
 
 def parse_reset(text, now) -> int | None:
@@ -96,18 +154,7 @@ def parse_reset(text, now) -> int | None:
             except (OverflowError, ValueError):
                 found = None
     if found is None:
-        m = _AT_TIME.search(text)
-        if m:
-            hh, mm, half = int(m.group(1)), int(m.group(2)), (m.group(3) or "").lower()
-            if half == "pm" and hh < 12:
-                hh += 12
-            elif half == "am" and hh == 12:
-                hh = 0
-            if hh < 24 and mm < 60:
-                t = time.gmtime(now)
-                found = calendar.timegm((t.tm_year, t.tm_mon, t.tm_mday, hh, mm, 0))
-                if found <= now + MIN_S:
-                    found += 86400
+        found = _clock(text, now)
     if found is None or not MIN_S <= found - now <= MAX_S:
         return None
     return int(min(found, now + MAX_WAIT_S))

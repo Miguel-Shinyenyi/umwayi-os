@@ -96,9 +96,9 @@ ROUTES = {
     "vibe": _r("vibe", "Mistral Vibe", "vibe", ("-p",), _ALL, _RATE, "unverified", model_flag="--model",
                 effort_flag=("--thinking", "{effort}"), base=("--trust",)),  # G-0373: `vibe --help`: --thinking low|medium|high..., --trust
     "kimi": _r("kimi", "Kimi Code", "kimi", ("-p",), _ALL, _RATE, "unverified", model_flag="-m", signin="kimi login"),
-    "hermes": _r("hermes", "Hermes Agent", "hermes", ("chat", "-q"), ("reviewer", "tester"), _RATE, "unverified", model_flag="-m",
+    "hermes": _r("hermes", "Hermes Agent", "hermes", ("chat", "-q"), ("builder",), _RATE, "unverified", model_flag="-m",
                     effort_flag=("--reasoning", "{effort}"), prefix_len=1),
-    "amp": _r("amp", "Amp", "amp", ("-x",), ("reviewer", "tester"), _RATE + (r"(?i)out of credits",), "unverified", model_flag="--model",
+    "amp": _r("amp", "Amp", "amp", ("-x",), ("builder",), _RATE + (r"(?i)out of credits",), "unverified", model_flag="--model",
                 effort_flag=("--effort", "{effort}"), signin="amp login",
                 candidates=("openai/gpt-6-luna", "anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-5", None)),
     "droid": _r("droid", "Droid", "droid", ("exec",), _ALL, _RATE + _FREE_USED_UP, "unverified", model_flag="-m", effort_flag=("-r", "{effort}"), prefix_len=1),

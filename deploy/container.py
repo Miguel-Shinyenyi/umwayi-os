@@ -464,6 +464,49 @@ LINE_WARM_AGENT = "OpenCode warm up: %s %s (%d s)"  # G-0466 (e2e nine): one fix
 LINE_WARM_NONE = "OpenCode warm up: no OpenCode agent found (%s)"
 
 
+def _probe_run(argv, env, cwd, timeout):
+    """G-0483: one fail fast start of a helper with a model it cannot know: its output (the list it prints), never kept."""
+    done = subprocess.run(_found(argv), env=env, cwd=cwd, timeout=timeout, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, check=False)
+    return done.stdout.decode("utf-8", "replace")
+
+
+def check_agent_models(project, out, which=None, runner=None, agents_of=None, cache=None) -> int:
+    """G-0483 (Q-1221): at the warm up, each `models:` entry of an agent is checked against the list its helper prints (modelcheck).
+    One LOG line for each unknown name: `Models: u-droid lists mistral-5-nano, droid does not know it`. Nothing is edited and no name is
+    removed. The helper is started once for each platform (`cache`), with an invalid model, which fails at once. A failure is silent.
+    Returns how many lines were printed."""
+    from deploy import modelcheck
+    root = os.path.join(project.home, "root")
+    try:
+        if agents_of is not None:
+            rows = list(agents_of(root))
+        else:
+            from pathlib import Path
+            from umwayi import agents as agent_file
+            rows = [(a.name, a.platform, tuple(a.models or ())) for a in agent_file.load(Path(root))]
+    except Exception:  # noqa: BLE001
+        return 0
+    listed = {} if cache is None else cache
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user, "LOGNAME": project.user,
+           "LANG": "C.UTF-8"}
+    printed = 0
+    for name, platform, models in rows:
+        if platform not in modelcheck.PROBE_ARGV or not models:
+            continue
+        if platform not in listed:
+            found = (which or shutil.which)(platform) or platform
+            try:
+                text = (runner or _probe_run)([found, *modelcheck.PROBE_ARGV[platform]], env, project.home, 60)
+            except (subprocess.SubprocessError, OSError, ValueError):
+                text = ""
+            listed[platform] = modelcheck.PARSERS[platform](text)
+        for bad in modelcheck.unknown(models, listed[platform]):
+            out(modelcheck.line(name, platform, bad))
+            printed += 1
+    return printed
+
+
 def warm_opencode_agents(project, out, which=None, runner=None, agents_of=None, chown=os.chown, clock=time.monotonic,
                          direct=False) -> int:
     """G-0451 point 3: an OpenCode agent runs on its OWN database (`umwayi/opencodesession.py`, `OPENCODE_DB`), so the warm up of the

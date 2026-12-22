@@ -4,7 +4,8 @@ Messages are built here from fixed sentences, ids and counts. Nothing of a helpe
 can be part of one: `events` takes two `rootstate.RootState` values and returns words and numbers only. The topic is read
 from the environment variable NTFY_TOPIC at the moment of sending (a Modal Secret sets it) and is never printed, logged
 or kept. Each message sent, or not taken, over a usable topic prints one line with the UTC time, the title and the text.
-A message that cannot be sent is counted and never raises: the work goes on.
+A message that cannot be sent is counted and never raises: the work goes on. Every attempt through `tell` also keeps
+one record in the state file with the UTC time, the text and the result word, never the topic.
 
 Sent at once: needs owner (an open decision row, a task that needs the owner, a plan to approve, a stopped or failed
 task), budget (50, 20, 10 percent of the day's cap left, and the stop at 5), done (a pull request opened, every task
@@ -27,6 +28,7 @@ SERVER_ENV = "NTFY_SERVER"
 DEFAULT_SERVER = "https://ntfy.sh"
 TIMEOUT_S = 10
 MAX_TEXT = 300
+MAX_RECORDS = 200  # how many newest per-notification records the state file keeps
 BUDGET_STEPS = (50, 20, 10)  # percent of the day's cap that is left
 STOP_PERCENT = 5
 _TOPIC = re.compile(r"[A-Za-z0-9_-]{16,64}")  # long, so it cannot be guessed
@@ -215,16 +217,45 @@ def send(message: Message, environ=None, post=_post, log=_print, clock=_now) -> 
     return ok
 
 
+def _clean_records(value) -> list:
+    """The records of a state file, or [] when it has none or they cannot be read. A record holds the UTC time, the
+    text and the result word only, so a missed alert can be told from a sent one. The topic is never part of one."""
+    if not isinstance(value, list):
+        return []
+    out = []
+    for r in value:
+        if (isinstance(r, dict) and isinstance(r.get("time"), str) and isinstance(r.get("text"), str)
+                and isinstance(r.get("result"), str)):
+            out.append({"time": r["time"], "text": r["text"], "result": r["result"]})
+    return out[-MAX_RECORDS:]
+
+
+def _record_time(clock) -> str:
+    try:
+        return clock().astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _mask(text: str, topic: str) -> str:
+    try:
+        return text.replace(topic, "***") if topic else text
+    except Exception:  # noqa: BLE001
+        return text
+
+
 def load_sent(path) -> dict:
-    """{"sent": [keys], "digest": "YYYY-MM-DD" or ""} of the state file, or the empty one when it cannot be read."""
+    """{"sent": [keys], "digest": "YYYY-MM-DD" or "", "records": [{time, text, result}]} of the state file, or the
+    empty one when it cannot be read. A file written before records existed loads as before, with no records."""
     try:
         with open(path, "rb") as f:
             data = json.loads(f.read(1 << 20))
         if isinstance(data, dict) and isinstance(data.get("sent"), list) and all(isinstance(k, str) for k in data["sent"]):
-            return {"sent": data["sent"][-2000:], "digest": data.get("digest") if isinstance(data.get("digest"), str) else ""}
+            return {"sent": data["sent"][-2000:], "digest": data.get("digest") if isinstance(data.get("digest"), str) else "",
+                    "records": _clean_records(data.get("records"))}
     except (OSError, ValueError):
         pass
-    return {"sent": [], "digest": ""}
+    return {"sent": [], "digest": "", "records": []}
 
 
 def save_sent(path, state: dict) -> bool:
@@ -233,7 +264,8 @@ def save_sent(path, state: dict) -> bool:
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"sent": state["sent"][-2000:], "digest": state.get("digest", "")}, f)
+            json.dump({"sent": state["sent"][-2000:], "digest": state.get("digest", ""),
+                       "records": _clean_records(state.get("records", []))}, f)
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)
@@ -270,32 +302,53 @@ def tell(project: str, day: str, old, new, cap_uu: int, state_path, environ=None
     remembered, so the next look sends it again. With no topic set and a `show`, each message is given to `show` as one
     line and is remembered as told: a slice on a laptop loses no message (seen 2026-12-12: 0 sent, 4 not sent)."""
     state = load_sent(state_path)
+    env = os.environ if environ is None else environ
+    try:
+        topic_value = env.get(TOPIC_ENV, "")
+    except Exception:  # noqa: BLE001
+        topic_value = ""
+    if not isinstance(topic_value, str):
+        topic_value = ""
     if show is not None and not has_topic(environ):
         todo = fresh(events(project, day, old, new, cap_uu, open_mode=open_mode) + list(extra), state["sent"])
         if state["digest"] != day:
             todo.append(digest(project, day, new, cap_uu, open_mode=open_mode))
         for m in todo:
             show(f"{KINDS[m.kind][1] if m.kind in KINDS else m.kind}: {m.text}")
+            state.setdefault("records", []).append(
+                {"time": _record_time(clock), "text": _mask(m.text, topic_value), "result": "no topic"})
             if m.kind == "digest":
                 state["digest"] = day
             else:
                 state["sent"].append(m.key)
         if todo:
+            state["records"] = _clean_records(state.get("records", []))
             save_sent(state_path, state)
         return 0, 0
     todo = fresh(events(project, day, old, new, cap_uu, open_mode=open_mode) + list(extra), state["sent"])
     if state["digest"] != day:
         todo.append(digest(project, day, new, cap_uu, open_mode=open_mode))
+    no_topic = not has_topic(environ)
     ok = bad = 0
     for m in todo:
+        if no_topic:
+            state.setdefault("records", []).append(
+                {"time": _record_time(clock), "text": _mask(m.text, topic_value), "result": "no topic"})
+            bad += 1
+            continue
         if send(m, environ, post, log, clock):
             ok += 1
+            state.setdefault("records", []).append(
+                {"time": _record_time(clock), "text": _mask(m.text, topic_value), "result": "sent"})
             if m.kind == "digest":
                 state["digest"] = day
             else:
                 state["sent"].append(m.key)
         else:
             bad += 1
-    if ok:
+            state.setdefault("records", []).append(
+                {"time": _record_time(clock), "text": _mask(m.text, topic_value), "result": "not sent"})
+    if ok or (bad and todo):
+        state["records"] = _clean_records(state.get("records", []))
         save_sent(state_path, state)
     return ok, bad

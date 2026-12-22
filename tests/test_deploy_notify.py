@@ -271,7 +271,7 @@ class TellTests(unittest.TestCase):
 
     def test_a_broken_state_file_is_the_empty_state_and_the_file_is_private(self):
         self.path.write_text("not json")
-        self.assertEqual(notify.load_sent(self.path), {"sent": [], "digest": ""})
+        self.assertEqual(notify.load_sent(self.path), {"sent": [], "digest": "", "records": []})
         self.tell(state(kill=True))
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
         self.assertNotIn(TOPIC, self.path.read_text())

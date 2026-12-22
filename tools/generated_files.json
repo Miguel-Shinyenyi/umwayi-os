@@ -8,6 +8,12 @@
    "writes": ["docs-parts"]
   },
   {
+   "path": "docs/status-log-archive.md",
+   "regenerate": [{"argv": ["python", "-m", "umwayi", "goal", "docs", "build"]}],
+   "verify": [{"argv": ["python", "-m", "umwayi", "goal", "docs", "check"]}],
+   "writes": ["docs-parts"]
+  },
+  {
    "path": "docs/KNOWN-LIMITS.md",
    "regenerate": [{"argv": ["python", "-m", "umwayi", "goal", "docs", "build"]}],
    "verify": [{"argv": ["python", "-m", "umwayi", "goal", "docs", "check"]}],

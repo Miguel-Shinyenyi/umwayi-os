@@ -12,6 +12,12 @@ each task writes only its own part files, and this module builds the two files f
 The status log is head, then the rows of the status parts newest first, then the old rows, one blank line, the tail.
 KNOWN-LIMITS is the base, then each new section (in the order of the first part that uses it) with its entries.
 
+When the built status log would reach ARCHIVE_AT lines (590), `build` (never `check`) moves the oldest status parts into
+docs/status-log-archive.md (a page with its own text; the tool adds the rows at the top of its table, newest first) and
+deletes those part files, until the log has at most ARCHIVE_TO lines (580). A status part that has a limits part of the same id is never
+moved. The archive itself must stay under 600 lines, and a log that cannot get under 600 is refused. The next build
+finds nothing to move.
+
 Strict and fail closed: a part that does not parse, a file in a parts folder that is not a part, a number the build
 did not give, a link that does not resolve or an em dash in the output refuses the whole build with a fixed message
 that names the file. A bad part is never skipped. Nothing is written unless everything is valid; the parts' numbers
@@ -42,6 +48,9 @@ FIRST_NUMBER_AFTER = 212  # entries 1 to 212 are the old ones; the W9 spec took 
 MAX_PART_BYTES = 65536
 MAX_BASE_BYTES = 4 * 1024 * 1024
 MAX_STATUS_LINES = 600  # a doc must have fewer lines than this (tests/test_docs.py)
+ARCHIVE_FILE = "docs/status-log-archive.md"
+ARCHIVE_AT = 590  # a log of this many lines or more is cut down by `build`
+ARCHIVE_TO = 580  # to at most this many
 PR_NONE_TEXT = "see the pull request"
 EM_DASH = "\u2014"
 DOC_PARTS = ("Purpose", "Current state", "Decisions log", "Open questions")
@@ -51,6 +60,12 @@ _KV = re.compile(r"([a-z]+): (\S(?:.*\S)?)")
 _NUMBER = re.compile(r"[1-9][0-9]{0,5}")
 _TABLE_HEAD = "| date | PR |"
 _TABLE_SEP = "| --- | --- | --- | --- |"
+ARCHIVE_HEAD = (
+    "# Status log archive\n\n"
+    "The older rows of the [status log](status-log.md), newest first. The docs build writes this file when the log "
+    "grows long: do not edit it by hand.\n\n"
+    "| date | PR | what | tests after it (Python 3.10 to 3.13) |\n" + _TABLE_SEP + "\n"
+)
 _TAIL_START = "A blank count means"
 _FENCE = re.compile(r"^\s{0,3}(```|~~~)")
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
@@ -99,6 +114,8 @@ class Plan:
     numbered: dict  # relative path of a limits part -> its new bytes, for the parts that had no number
     status_parts: int
     limits_parts: int
+    archive: str | None = None  # the text of docs/status-log-archive.md after the build (None: there is none)
+    archived: tuple = ()  # the status parts moved into it by this build (never in check)
 
 
 @dataclass(frozen=True)
@@ -385,6 +402,65 @@ def _limits_text(part: LimitsPart) -> bytes:
     return f"section: {part.section}\ntitle: {part.title}\nnumber: {part.number}\n\n{part.body}\n".encode("utf-8")
 
 
+# ---------------------------------------------------------------- the archive of older rows
+
+def _split_archive(text: str):
+    """(head, rows, rest) of the archive file: head ends with the separator line of the table, rows are the table rows
+    that follow it, rest is everything after them (the other sections of the page). PartError if there is no table."""
+    lines = [line + "\n" for line in text.split("\n")[:-1]] if text.endswith("\n") else None
+    if lines is None or _TABLE_SEP + "\n" not in lines:
+        raise PartError("has no table of pull requests or does not end with a newline")
+    i = j = lines.index(_TABLE_SEP + "\n") + 1
+    while j < len(lines) and lines[j].startswith("| ") and lines[j].endswith("|\n"):
+        j += 1
+    return "".join(lines[:i]), lines[i:j], "".join(lines[j:])
+
+
+def _read_archive(root: Path, problems: list):
+    """The archive file as text, or None when there is none. A bad file adds a problem."""
+    try:
+        os.lstat(Path(root) / ARCHIVE_FILE)
+    except OSError:
+        return None
+    text = _read_base_text(root, ARCHIVE_FILE, problems)
+    if text is not None:
+        try:
+            _split_archive(text)
+        except PartError as e:
+            problems.append(f"{ARCHIVE_FILE}: {e}")
+            return None
+    return text
+
+
+def _lines(text: str) -> int:
+    return len(text.rstrip("\n").split("\n"))
+
+
+def _archive_moves(head, rows, tail, parts, pinned, current):
+    """(the parts to move, the archive text, the log text) for a log that is too long; ([], current, the log) when it is
+    not. PartsRefused when the log cannot get under MAX_STATUS_LINES or the archive would not."""
+    status = compose_status(head, rows, tail, parts)
+    if _lines(status) < ARCHIVE_AT:
+        return [], current, status
+    movable = sorted((p for p in parts if p.id not in pinned), key=status_key)
+    moved = []
+    while movable and _lines(compose_status(head, rows, tail, [p for p in parts if p not in moved])) > ARCHIVE_TO:
+        moved.append(movable.pop(0))
+    keep = [p for p in parts if p not in moved]
+    status = compose_status(head, rows, tail, keep)
+    if _lines(status) >= MAX_STATUS_LINES:
+        raise PartsRefused([f"{STATUS_FILE} has {_lines(status)} lines and the parts that could move into {ARCHIVE_FILE} "
+                            f"are all used up (every part left has a limits part of the same id), so it cannot get "
+                            f"under {MAX_STATUS_LINES}: move a section out by hand"])
+    if not moved:
+        return [], current, status
+    a_head, a_rows, a_rest = _split_archive(current) if current is not None else (ARCHIVE_HEAD, [], "")
+    have = set(a_rows)
+    fresh = [status_row(p) + "\n" for p in sorted(moved, key=status_key, reverse=True)]
+    text = a_head + "".join(r for r in fresh if r not in have) + "".join(a_rows) + a_rest
+    return moved, text, status
+
+
 # ---------------------------------------------------------------- the checker of the output
 
 def _outside_code(text: str) -> list:
@@ -422,14 +498,24 @@ def _links(text: str) -> list:
     return [(n, m.group(1)) for n, line in _outside_code(text) for m in _LINK.finditer(_CODE_SPAN.sub("", line))]
 
 
-def check_output(root: Path, status: str, limits: str) -> list:
+def check_output(root: Path, status: str, limits: str, archive: str | None = None) -> list:
     """The documentation rules of tests/test_docs.py for the two built files, on the text before it is written:
     no em dash, the four parts and under 600 lines for the status log, every relative link and #anchor resolves
     (a link to one of the two files reads the built text). Empty list when all is well."""
     root = Path(root).resolve()
     built = {(root / STATUS_FILE).resolve(): status, (root / LIMITS_FILE).resolve(): limits}
     names = {(root / STATUS_FILE).resolve(): STATUS_FILE, (root / LIMITS_FILE).resolve(): LIMITS_FILE}
-    problems = []
+    if archive is not None:
+        built[(root / ARCHIVE_FILE).resolve()] = archive
+        names[(root / ARCHIVE_FILE).resolve()] = ARCHIVE_FILE
+        if _lines(archive) >= MAX_STATUS_LINES:
+            problems_archive = [f"{ARCHIVE_FILE} would have {_lines(archive)} lines, not under {MAX_STATUS_LINES}: "
+                                "split it by year by hand"]
+        else:
+            problems_archive = []
+    else:
+        problems_archive = []
+    problems = list(problems_archive)
     for path, text in built.items():
         rel = names[path]
         for n, line in enumerate(text.split("\n"), 1):
@@ -470,14 +556,16 @@ def _link_problem(root, path, rel, n, target, built) -> list:
 
 # ---------------------------------------------------------------- plan, build, check
 
-def plan(root) -> Plan:
-    """Everything the build would do, in memory. Raises PartsRefused, and writes nothing."""
+def plan(root, archive: bool = False) -> Plan:
+    """Everything the build would do, in memory. Raises PartsRefused, and writes nothing. Only the build passes
+    archive=True: it may then move the oldest status parts into the archive file; the check never does."""
     root = Path(root)
     problems = []
     head = _read_base_text(root, f"{STATUS_DIR}/00-head.md", problems)
     rows = _read_base_text(root, f"{STATUS_DIR}/00-rows.md", problems)
     tail = _read_base_text(root, f"{STATUS_DIR}/00-tail.md", problems)
     base = _read_base_text(root, f"{LIMITS_DIR}/00-base.md", problems)
+    current_archive = _read_archive(root, problems)
     if None not in (head, rows, tail):
         problems += _validate_status_base(head, rows, tail)
     if base is not None and not base.endswith("\n"):
@@ -533,12 +621,17 @@ def plan(root) -> Plan:
     if len(set(numbers)) != len(numbers):
         raise PartsRefused(["docs-parts/known-limits: two entries would get the same number"])
 
-    status = compose_status(head, rows, tail, status_parts)
+    moved, archive_text = [], current_archive
+    if archive:
+        pinned = {p.id for p in limits_parts}
+        moved, archive_text, status = _archive_moves(head, rows, tail, status_parts, pinned, current_archive)
+    else:
+        status = compose_status(head, rows, tail, status_parts)
     limits = compose_limits(base, final)
-    found = check_output(root, status, limits)
+    found = check_output(root, status, limits, archive_text)
     if found:
         raise PartsRefused(found)
-    return Plan(status, limits, written, len(status_parts), len(limits_parts))
+    return Plan(status, limits, written, len(status_parts) - len(moved), len(limits_parts), archive_text, tuple(moved))
 
 
 def _count(n: int, word: str) -> str:
@@ -557,12 +650,17 @@ def build(root) -> Result:
     """Write the numbers into the parts that lack one, then docs/status-log.md and docs/KNOWN-LIMITS.md."""
     root = Path(root)
     try:
-        p = plan(root)
+        p = plan(root, archive=True)
     except PartsRefused as e:
         return Result(2, ["docs: the build is refused and nothing was written:"] + e.problems)
     for rel, data in p.numbered.items():
         fsutil.atomic_write(root / rel, data)
     changed = []
+    if p.archived:  # the archive first, then the parts: a build stopped in between finds the rows already there
+        fsutil.atomic_write(root / ARCHIVE_FILE, p.archive.encode("utf-8"))
+        for part in p.archived:
+            os.unlink(root / part.rel)
+        changed.append(ARCHIVE_FILE)
     for rel, text in ((STATUS_FILE, p.status), (LIMITS_FILE, p.limits)):
         data = text.encode("utf-8")
         if _current(root, rel) != data:
@@ -573,6 +671,8 @@ def build(root) -> Result:
                           "Nothing was written."])
     lines = [f"docs: built from {_count(p.status_parts, 'status part')} and {_count(p.limits_parts, 'limits part')}."]
     lines += [f"Wrote {rel}." for rel in changed]
+    if p.archived:
+        lines.append(f"docs: archived {len(p.archived)} status rows into {ARCHIVE_FILE}")
     if p.numbered:
         lines.append(f"Gave a number to {_count(len(p.numbered), 'limits part')} and wrote it into the part file.")
     return Result(0, lines)
@@ -586,7 +686,7 @@ def check(root) -> Result:
     except PartsRefused as e:
         return Result(2, ["docs: the parts are refused:"] + e.problems)
     lines = []
-    for rel, text in ((STATUS_FILE, p.status), (LIMITS_FILE, p.limits)):
+    for rel, text in ((STATUS_FILE, p.status), (LIMITS_FILE, p.limits)):  # the archive is never rebuilt, only read
         if _current(root, rel) != text.encode("utf-8"):
             lines.append(f"docs: {rel} differs from the build of the parts")
     n = len(p.numbered)

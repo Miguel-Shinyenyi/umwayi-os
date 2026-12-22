@@ -13,7 +13,11 @@ import re
 from umwayi import panel
 
 WORDS = ("empty_reply", "no_tag_line", "tag_line_twice", "wrong_nonce", "too_long", "bad_json", "wrong_keys", "bad_verdict",
-         "bad_codes", "line_not_printable", "accept_codes_not_ok")
+         "bad_codes", "line_not_printable", "accept_codes_not_ok", "timeout")
+
+TIMEOUT_FAULT = "TimeoutExpired"  # G-0481: the error class name of a run that ran past its deadline
+LINE_TIMEOUT = "Panel judge %s: its run timed out after %s s%s."  # G-0481: the second %s is `(primer P s, ask A s)` or nothing
+
 
 REMINDER = ("Your last reply had no usable verdict line. Reply again. End with exactly one line, and nothing after it: "
             "%s %s {\"verdict\": \"accept\" or \"reject\", \"codes\": [...], \"line\": \"one short sentence\"}. "
@@ -25,8 +29,11 @@ def reminder(nonce: str) -> str:
     return REMINDER % (panel.TAG, nonce, ", ".join(c for c in panel.CODES if c != "ok"))
 
 
-def why_not(text, nonce) -> str | None:
-    """The first check of `panel.parse_verdict` that a reply fails, as a word of WORDS, or None when the reply holds a verdict."""
+def why_not(text, nonce, fault=None) -> str | None:
+    """The first check of `panel.parse_verdict` that a reply fails, as a word of WORDS, or None when the reply holds a verdict.
+    G-0481: a run that timed out (`fault` is the name `TimeoutExpired`) is `timeout`, not an empty reply."""
+    if fault == TIMEOUT_FAULT:
+        return "timeout"
     if not isinstance(text, str) or not text.strip():
         return "empty_reply"
     if not isinstance(nonce, str) or not panel._NONCE.fullmatch(nonce):
@@ -59,12 +66,12 @@ def why_not(text, nonce) -> str | None:
 
 
 # G-0425 (Q-1188): why a judge run ended with a bad exit, in one fixed word. The text is the run's own output (never kept, never copied).
-EXIT_CLASSES = ("usage_limit", "no_login", "catalog_not_ready", "no_model", "bad_args", "refused", "acp_closed", "acp_session", "acp_prompt", "timed_out", "network", "no_output", "other")
+EXIT_CLASSES = ("usage_limit", "no_login", "catalog_not_ready", "no_model", "bad_args", "refused", "acp_closed", "acp_session", "acp_prompt", "timed_out", "timeout", "network", "no_output", "other")
 NO_RETRY = ("usage_limit", "no_login", "no_model", "bad_args", "refused")  # asking the same judge again cannot help these
 _EXIT_WORDS = (
     ("no_login", ("no active subscription", "no_active_subscription")),  # G-0471: Droid's real 402 with no plan (read on the Mac, 2026-12-22): an account fault, not a used up pool; before usage_limit, whose `payment required` also fits it
     ("usage_limit", ("class rate_limited", "usage limit", "limit reached", "rate limit", "quota reached", "individual quota", "resource_exhausted", "too many requests",
-                     "increase your limits", "out of credits",
+                     "increase your limits", "out of credits", "hit your limit", "hit your session limit", "hit your weekly limit", "hit your opus limit", "hit your sonnet limit", "free usage exceeded",  # G-0482: Claude Code `You've hit your limit` (claudeissues.com/issue/47878; code.claude.com/docs/en/errors); OpenCode `Free usage exceeded` (github.com/anomalyco/opencode/issues/32391)
                      "out of free usage", "free_droid_core_unavailable", "payment required",
                      "premium request", "monthly limit", "quota exceeded", "exceeded your quota", "no quota")),  # G-0466: Copilot's monthly premium requests used up (its limit pattern already matched, its exit class said other, so no agent was marked out)  # G-0455: Droid's free pool used up (402) is a usage limit  # G-0430: agy printed `Individual quota reached` and `RESOURCE_EXHAUSTED` (e2e four); no bare `quota`
     ("no_login", ("not logged in", "not signed in", "sign in", "sign-in", "log in", "login", "unauthorized", "authentication", "credential",

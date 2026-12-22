@@ -1781,6 +1781,7 @@ def report_lines(ctx, goal):
         lines += [f"- Check {i}: {c}" for i, c in enumerate(p.checks, 1)]
         lines += [f"- Runs: " + (", ".join(f"{r['role']} {r['agent']} (cap {r['cap_uu']} UU)" for r in runs) or "none"),
                   f"- Minutes: {minutes}", f"- Spent: {int(t.get('spent_uu') or 0)} of {p.budget_uu} UU",
+                  *_measured_line(t),
                   _branch_line(t, runs),
                   *_worktree_line(ctx, goal, t, runs),
                   f"- Files changed: {_files_changed(ctx, goal, task, bases.get(task) or t['base'])}",
@@ -1805,6 +1806,17 @@ def report_lines(ctx, goal):
     lines.append("- " + (d or "Docs: current"))
     lines += ["", "This is a draft for you. It holds no diff, no file content and no output of a helper."]
     return lines
+
+
+def _measured_line(t):
+    """G-0474: `- Spent per role: builder 90 UU, tester 40 UU, check unmeasured` from the task file's measured spend, read only.
+    Nothing when the task file keeps none. The planning run and the guide's judging runs are not in it, and no spend per run
+    is kept: the event log has the cap of each run (`started`), not its spend."""
+    m = t.get(gs.MEASURED_KEY)
+    if not isinstance(m, dict) or not m:
+        return []
+    return ["- Spent per role: " + ", ".join(f"{r} {m[r]} UU" if isinstance(m[r], int) else f"{r} unmeasured"
+                                             for r in gs.MEASURED_ROLES if r in m)]
 
 
 def _branch_line(t, runs):

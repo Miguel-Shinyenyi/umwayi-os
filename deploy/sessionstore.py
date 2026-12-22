@@ -16,6 +16,7 @@ row is refused (the table names and a row count are read, never a value). Files 
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sqlite3
 import stat as _stat
@@ -91,6 +92,41 @@ def credential_rows(db: Path) -> int:
             con.close()
     except (sqlite3.Error, OSError):
         return -1
+
+
+_CRED_NAME = re.compile(r"(?i)auth|token|key|secret|credential|password|account")
+
+
+def credential_report(root) -> list:
+    """G-0473 (guide G-0364 point 5): for each `<root>/.umwayi/opencode/*.db`, opened read only, `{"db": file name, "tables": [names],
+    "columns": ["table.column" whose name looks like auth, token, key, secret, credential or password], "rows": how many rows hold a value
+    in such a column, "error": bool}`. Names and counts only, never a value. A database that cannot be read has `error` true and rows 0."""
+    out = []
+    folder = Path(root) / ".umwayi" / "opencode"
+    try:
+        dbs = sorted(p for p in folder.glob("*.db") if p.is_file() and not p.is_symlink())
+    except OSError:
+        return out
+    for db in dbs:
+        item = {"db": db.name, "tables": [], "columns": [], "rows": 0, "error": False}
+        try:
+            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+            try:
+                item["tables"] = sorted(r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'"))
+                for t in item["tables"]:
+                    cols = [r[1] for r in con.execute(f'PRAGMA table_info("{t}")') if _CRED_NAME.search(str(r[1]))]
+                    item["columns"] += [f"{t}.{c}" for c in cols]
+                    if _CRED_NAME.search(t):  # a table named like a sign in table: every row counts
+                        item["rows"] += con.execute(f'SELECT count(*) FROM "{t}"').fetchone()[0]
+                    elif cols:
+                        where = " OR ".join(f'"{c}" IS NOT NULL AND "{c}" != \'\'' for c in cols)
+                        item["rows"] += con.execute(f'SELECT count(*) FROM "{t}" WHERE {where}').fetchone()[0]
+            finally:
+                con.close()
+        except (sqlite3.Error, OSError):
+            item["error"] = True
+        out.append(item)
+    return out
 
 
 def _write_atomic(dest: Path, writer) -> bool:
