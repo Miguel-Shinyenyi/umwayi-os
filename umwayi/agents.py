@@ -3973,7 +3973,7 @@ class _Run:
                                f"within {acp.GATE_WAIT:.0f} s of session/new; the agent was stopped",
                                "No prompt was sent.")
             else:
-                outcome = (outcome[0], outcome[1], list(getattr(run, "catalog_notes", [])) + list(outcome[2]))  # G-0438: the retry lines first
+                outcome = (outcome[0], outcome[1], list(getattr(run, "catalog_notes", [])) + list(getattr(run, "catalog_facts", [])) + list(outcome[2]))  # G-0438: the retry lines first; G-0446: the numbers
                 self.model_used_up = outcome[1] == acp.MODEL_USED_UP  # `run_agent` then takes the agent's next model
                 why = self.log(f"ACP run of agent {a.name} ended: {outcome[1]}"
                                + (f" (model {a.model})" if self.model_used_up else ""), "the agent was stopped", NOT_LOGGED)

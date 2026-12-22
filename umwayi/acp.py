@@ -165,6 +165,7 @@ def error_tag(msg) -> str:
 CATALOG_WAITS = (2, 4, 6, 8, 10, 12)  # seconds before each of the six new asks (42 s in all)
 CATALOG_LINE = "The agent said its model catalog is not ready (try {n} of 6), waiting {s} s.\n"
 CATALOG_GIVE_UP = "The model catalog never became ready (6 tries)."
+CATALOG_FACTS = "Catalog facts: initialize answered in %.1f s, session/new asked %d times over %.1f s, last error name %s."  # G-0446: numbers and one plain word
 
 
 def catalog_not_ready(msg) -> bool:
@@ -247,6 +248,7 @@ class Chat:
         self.load_note = None  # one fixed line when a load was tried and a new session was made instead
         self.pause = None  # G-0438: a test replaces the wait of the catalog retry (a function of the seconds)
         self.catalog_gave_up = False
+        self.catalog_facts = []  # G-0446: one fixed line of numbers when the catalog never became ready (private why file)
         self.catalog_notes = []  # G-0438: the fixed retry lines (a Run prints only the agent's text, so agents.py reads these)
 
     # ------------------------------------------------------------ called from the SIGINT handler
@@ -502,8 +504,10 @@ class Chat:
     # ------------------------------------------------------------ the chat
 
     def _start_session(self) -> None:
+        began = time.monotonic()
         init = self._call("initialize", {"protocolVersion": PROTOCOL_VERSION, "clientCapabilities": {},
                                          "clientInfo": {"name": "umwayi", "version": self.client_version}})
+        init_s = time.monotonic() - began
         self._check_error(init, "initialize")
         version = (init.get("result") or {}).get("protocolVersion") if isinstance(init.get("result"), dict) else None
         if not (isinstance(version, int) and not isinstance(version, bool) and version == PROTOCOL_VERSION):
@@ -515,6 +519,7 @@ class Chat:
             params["_meta"] = self.session_meta
         new = self._try_load(init, params) if self.load_id else None
         if new is None:
+            first_ask = time.monotonic()
             new = self._call("session/new", params)
             for number, seconds in enumerate(CATALOG_WAITS, 1):  # G-0438: the catalog loads in the background
                 if not catalog_not_ready(new):
@@ -524,6 +529,11 @@ class Chat:
                 self._wait(seconds)
                 new = self._call("session/new", params)
             self.catalog_gave_up = catalog_not_ready(new)
+            if self.catalog_gave_up:  # G-0446: what the next Modal run must show: how long, how often, and the error name
+                data = (new.get("error") or {}).get("data")
+                name = data.get("errorName") if isinstance(data, dict) else None
+                word = name if isinstance(name, str) and re.fullmatch(r"[A-Za-z]{1,40}", name) else "other"
+                self.catalog_facts.append(CATALOG_FACTS % (init_s, len(CATALOG_WAITS) + 1, time.monotonic() - first_ask, word))
             self._check_error(new, "session/new")
         sid = (new.get("result") or {}).get("sessionId") if isinstance(new.get("result"), dict) else None
         if not (isinstance(sid, str) and _SESSION_ID.match(sid)):

@@ -80,6 +80,7 @@ NO_RESUME = ()  # platforms a real run showed cannot resume (empty: every helper
 ENV_OFF = "UMWAYI_SESSIONS"  # `0` turns every helper session off (the tests of the old argv shapes use it); unset is on
 ENV_SEATS = "UMWAYI_SEATS"  # the container sets it: the busy redirect works only with seats, as the builder seats do
 _KEYS = ("agent", "platform", "project", "generation", "started", "count")
+PRIMED_KEY = "judge_primed"  # G-0446: the day a judge's primer turn was given in this session (deploy/judgeprime.py)
 
 
 def project_key(root, environ=None) -> str:
@@ -267,6 +268,15 @@ def set_oriented(root, agent_name: str, size: int, platform=None, given=None) ->
     return done
 
 
+def set_judge_primed(root, agent_name: str, day: str) -> bool:
+    """G-0446: write `judge_primed` (a day, nothing else) into the record. False when there is no record or it cannot be written."""
+    record = read_record(root, agent_name)
+    if record is None or not (isinstance(day, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", day)):
+        return False
+    record[PRIMED_KEY] = day
+    return _write_record(root, agent_name, record)
+
+
 def claude_session_exists(session_id: str, home) -> bool:
     """Whether Claude Code's own store holds this session: a file named ID.jsonl under HOME/.claude/projects/*/. Only the
     name is looked at, never a content. A lost store reads as no session."""
@@ -344,6 +354,8 @@ class Session:
                   "generation": self.generation, "started": started, "count": count}
         if old.get("generation") == self.generation and isinstance(old.get("oriented"), dict) and not fresh:
             record["oriented"] = old["oriented"]
+        if old.get("generation") == self.generation and isinstance(old.get(PRIMED_KEY), str) and not fresh:
+            record[PRIMED_KEY] = old[PRIMED_KEY]
         kept = cli_id or (None if fresh or old.get("generation") != self.generation else old.get("cli_id"))
         if isinstance(kept, str) and kept:
             record["cli_id"] = kept

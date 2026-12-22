@@ -21,6 +21,18 @@ MAX_BYTES = 4096
 LINE_REPEAT = "Role rotation: %s held %s last time and is the only candidate left."
 
 
+KINDS = ("judge", "reserve", "builder", "tester", "guide")  # G-0446: a kind is a pool of seats; judge1, judge2 and reserve count as one `judge` pool
+MAX_SEEN = 32
+
+
+def _all(root) -> dict:
+    try:
+        data = json.loads(fsutil.read_regular(Path(root) / FILE, MAX_BYTES + 1).decode("utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, UmwayiError, ValueError, AttributeError):
+        return {}
+
+
 def load(root) -> dict:
     """role -> {"agent": name, "helper": helper word}. Empty for a missing or unreadable record (nothing is invented)."""
     try:
@@ -46,11 +58,48 @@ def save(root, role, agent, helper) -> bool:
     try:
         roles = load(root)
         roles[role] = {"agent": agent[:64], "helper": helper[:64]}
-        path = Path(root) / FILE
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fsutil.atomic_write(path, (json.dumps({"roles": roles}, sort_keys=True) + "\n").encode("utf-8"), 0o600)
-        return True
+        return _write(root, roles, _all(root).get("used"))
     except (OSError, UmwayiError, ValueError):
+        return False
+
+
+def _write(root, roles, used) -> bool:
+    path = Path(root) / FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = {"roles": roles}
+    if isinstance(used, dict) and used:
+        body["used"] = used
+    fsutil.atomic_write(path, (json.dumps(body, sort_keys=True) + "\n").encode("utf-8"), 0o600)
+    return True
+
+
+def used(root, kind) -> dict:
+    """G-0446: helper word -> the tick at which it last held ANY seat of this kind (a bigger tick is more recent). A helper never
+    seated is not in it. Empty for a missing or unreadable record."""
+    raw = ((_all(root).get("used") or {}).get(kind) or {}).get("seen") if kind in KINDS else None
+    return {k[:64]: v for k, v in (raw or {}).items()
+            if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0} if isinstance(raw, dict) else {}
+
+
+def mark_used(root, kind, helpers) -> bool:
+    """G-0446: the helpers (in seat order) that now hold the seats of `kind`: each gets the next tick, so the last one is the most
+    recent. Helper words only. False when it cannot be written (the draw then has no memory of use, as before)."""
+    if kind not in KINDS:
+        return False
+    try:
+        every = _all(root)
+        table = dict(every.get("used") or {})
+        entry = dict(table.get(kind) or {})
+        tick = entry.get("tick") if isinstance(entry.get("tick"), int) and not isinstance(entry.get("tick"), bool) else 0
+        seen = used(root, kind)
+        for h in helpers:
+            if isinstance(h, str) and h:
+                tick += 1
+                seen[h[:64]] = tick
+        seen = dict(sorted(seen.items(), key=lambda kv: kv[1])[-MAX_SEEN:])
+        table[kind] = {"tick": tick, "seen": seen}
+        return _write(root, load(root), table)
+    except (OSError, UmwayiError, ValueError, TypeError):
         return False
 
 

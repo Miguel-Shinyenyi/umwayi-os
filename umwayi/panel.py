@@ -85,7 +85,9 @@ def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False
 # project's panel list only.
 # G-0388 (the owner, 2026-12-21: "build copilot as a platform ... and any other route CLI like opencode"): a route platform that is BUILT
 # (`umwayi/routeplatform.py`, one real smoke passed) may sit on a panel too. A route CLI that is only declared is refused.
-PANEL_PLATFORMS = ("claude-code", "muse", "opencode") + tuple(routeplatform.BUILT)
+# G-0446 (the owner, 2026-12-22: every helper that is on by default takes part in all role rotations): the trial CLIs (cursor, grok, hermes)
+# may sit on a panel too. A CLI with no read only word (`routeplatform.NO_READ_ONLY`: amp, hermes) builds, but is never a judge.
+PANEL_PLATFORMS = ("claude-code", "muse", "opencode") + tuple(routeplatform.BUILT) + tuple(routeplatform.TRIAL)
 MIN_PANEL = 2
 SHADOW_NEEDED = 20
 VETO_MINUTES = 3  # the owner, 2026-12-12: "the veto window is too long for now make 3 minutes" (it was 30)
@@ -166,7 +168,7 @@ def platforms_problem(platforms) -> str | None:
     return None if ok else "not_three_platforms"
 
 
-def _drawn(by_helper, rank, closed, pool, vote) -> list:
+def _drawn(by_helper, rank, closed, pool, vote, used=None) -> list:
     """The agents that may take the drawn seats, one per helper, in the order of the draw: by the seed alone when `vote`
     is None, else a rotation over the helpers (in the order of `pool`): the vote number moves the start by two places, so
     the next vote seats the next two helpers and every helper sits before one sits again."""
@@ -174,11 +176,14 @@ def _drawn(by_helper, rank, closed, pool, vote) -> list:
     if vote is None:
         return sorted((min(by_helper[p], key=rank) for p in helpers), key=rank)
     helpers.sort(key=lambda p: (list(pool).index(p) if pool is not None else 0, p))
+    if used is not None:  # G-0446: least recently used first; a helper never seated comes before any that was
+        helpers.sort(key=lambda p: used.get(p, -1))
+        return [min(by_helper[p], key=rank) for p in helpers]
     start = (2 * vote) % len(helpers) if helpers else 0
     return [min(by_helper[p], key=rank) for p in helpers[start:] + helpers[:start]]
 
 
-def pick(seed: str, key: str, author: str, author_platform, members, constant=None, pool=None, vote=None, last=None) -> Roles:
+def pick(seed: str, key: str, author: str, author_platform, members, constant=None, pool=None, vote=None, last=None, used=None) -> Roles:
     """The two judges of one vote, by helper. `members` are the panel's (name, platform) pairs that may judge. The author
     is never a judge. Each helper other than the author's gives at most one judge, drawn by the seed among its agents.
 
@@ -191,6 +196,8 @@ def pick(seed: str, key: str, author: str, author_platform, members, constant=No
     `pool` (the helpers that can resume their session) the other helpers take the seats in turn, one agent each. A seat is not
     given to the helper that held it last time (`last`: seat word -> helper, from `rolerotation`); only when no other helper is left
     does that helper sit again, and the seat is named in `Roles.repeats`. `constant` is kept for old callers and is not used.
+    G-0446: with `used` (helper word -> tick of its last judge seat, `rolerotation.used`) the helpers take the seats LEAST RECENTLY USED
+    first, a helper never seated before any that was; the rule above (never the helper that held the same seat last) stays hard.
     With no vote or too few helpers the draw is the plain one above."""
     if not isinstance(seed, str) or not _SEED.fullmatch(seed):
         raise PanelError("the seed is 16 to 64 hex digits")
@@ -199,11 +206,11 @@ def pick(seed: str, key: str, author: str, author_platform, members, constant=No
     rank = lambda n: hashlib.sha256(f"{seed}|{key}|{n}".encode()).hexdigest()  # noqa: E731
     by_helper = {}
     for n, p in members:
-        if p in PANEL_PLATFORMS and n != author and isinstance(n, str) and _NAME.fullmatch(n):
+        if p in PANEL_PLATFORMS and p not in routeplatform.NO_READ_ONLY and n != author and isinstance(n, str) and _NAME.fullmatch(n):
             by_helper.setdefault(p, set()).add(n)
     others = sorted((min(names, key=rank) for p, names in by_helper.items() if p != author_platform), key=rank)
     if vote is not None and pool is not None:
-        drawn = _drawn(by_helper, rank, (author_platform,), pool, vote)
+        drawn = _drawn(by_helper, rank, (author_platform,), pool, vote, used)
         if len(drawn) >= 2:
             plat = {n: p for n, p in members}
             helper_of = plat.get

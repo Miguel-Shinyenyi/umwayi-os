@@ -595,18 +595,15 @@ LINE_READ = "Panel: judge {agent} gave no verdict line, read as {verdict} from i
 ALWAYS_VERDICT = "Always end with one verdict line, even when unsure."
 
 
-def _judge_data(root, agent, cache) -> list:
+def _judge_data(root, agent, cache, say=None) -> list:
     """G-0440: the main goal, the project context and the code map as data lines for a judge prompt, size capped (a judge that
-    lacked context answered with no verdict line). One read per data rule answer. Nothing when none can be read."""
-    try:
-        from umwayi import codemap, orient
-        from umwayi.datarule import reads_user_text
-        may = bool(reads_user_text(root, agent))
-        if may not in cache:
-            cache[may] = orient.replan_blocks(root, may, codemap.build)[0]
-        return [cache[may]] if cache[may] else []
-    except Exception:  # noqa: BLE001  a judge is asked as before when the data cannot be read
-        return []
+    lacked context answered with no verdict line). One read per data rule answer. G-0446: a helper the data rule does not allow gets the
+    line `main goal withheld by the data rule`, and `say` gets the fixed line of what the judge got, once per judge."""
+    text, line = shadow.context_facts(root, agent, cache)
+    if say is not None and ("said", agent) not in cache:
+        cache[("said", agent)] = True
+        say(line)
+    return [text] if text else []
 
 
 def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secrets.token_hex(8), data=None,
@@ -636,7 +633,7 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
             lines.append("The open goals of the root are data too. Fixed lines, capped.")
             lines.append(goals)
         if out is not None:  # G-0440: the main goal, the context and the code map, capped (only a vote that can say what it did)
-            lines += _judge_data(root, agent, dcache)
+            lines += _judge_data(root, agent, dcache, out)
         if earlier:  # G-0400 (Q-1154): why earlier runs failed, fixed words and numbers, data and not instructions
             lines.append(earlier)
         if others:
@@ -926,6 +923,20 @@ REVOTE_LINE = "Panel revote: judge {silent} was silent; {seat} sits in for it (r
 REVOTE_NONE = "Panel revote: no judge of another platform can sit in; the owner decides."
 
 
+LINE_LIMIT_SEAT = "Panel: judge {old} is at its usage limit today, rotation seats {seat} and the vote is asked again."
+
+
+def _revote_line(root, old, seat, what) -> str:
+    """G-0446: the fixed line of a seat that changes hands: a judge at its usage limit today says so, any other silent judge as before."""
+    try:
+        from deploy import judgelimit
+        if old in judgelimit.out_today(root):
+            return LINE_LIMIT_SEAT.format(old=old, seat=seat)
+    except Exception:  # noqa: BLE001
+        pass
+    return REVOTE_LINE.format(silent=old, seat=seat, what=what)
+
+
 def _revote(root, builder, names, roles, first, second, round_n, what, out, ask, more=0):
     """Q-1131 (owner, 2026-12-21: the panel takes a revote when a judge is silent or hits a usage limit). One revote at most:
     each silent judge is seated out for the next member of the panel list of another platform (`shadow.reseat_next`,
@@ -945,7 +956,7 @@ def _revote(root, builder, names, roles, first, second, round_n, what, out, ask,
         out(REVOTE_NONE)
         return roles, first, second, round_n
     for old, seat in moved:
-        out(REVOTE_LINE.format(silent=old, seat=seat, what=what))
+        out(_revote_line(root, old, seat, what))
     first, second, round_n = ask(new)
     for _again in range(more):  # G-0437: a silent judge is no answer; the next reserve judge sits in until two have answered
         if isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict):
@@ -959,10 +970,34 @@ def _revote(root, builder, names, roles, first, second, round_n, what, out, ask,
         if not moved:
             break
         for old, seat in moved:
-            out(REVOTE_LINE.format(silent=old, seat=seat, what=what))
+            out(_revote_line(root, old, seat, what))
         new = nxt
         first, second, round_n = ask(new)
     return new, first, second, round_n
+
+
+def _split_rechecks(root, goal, task, builder, names, roles, first, second, round_n, what, out, ask, environ, auto):
+    """G-0446 (the owner, 2026-12-22: a split must not go to the owner at once): a vote whose judges split (one accept against a real
+    reject, or an `unclear` reject) is taken again, each time a fresh vote with the context blocks, up to MAX_RECHECKS times for this plan
+    (the goal record) or this answer (the task record). A silent judge is seated out as for any vote. After the last one the owner
+    gets it, as before. Not for a vote that only reads (`auto` false) and not with the switch word 0. Returns roles, votes, round, what."""
+    if what != "owner" or not auto or not needsyou.enabled(environ):
+        return roles, first, second, round_n, what
+    kind = "plan" if task is None else "answer"
+    while what == "owner":
+        word = needsyou.split_word(first, second)
+        if word is None:
+            break
+        n = needsyou.plan_recheck_bump(root, goal) if task is None else needsyou.split_bump(root, goal, task)
+        if n is None:
+            break
+        out((needsyou.LINE_SPLIT_PLAN % (goal, word, n, needsyou.MAX_RECHECKS)) if task is None
+            else (needsyou.LINE_SPLIT_ANSWER % (goal, task, word, n, needsyou.MAX_RECHECKS)))
+        first, second, round_n = ask(roles)
+        roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, kind, out, ask,
+                                                more=needsyou.MAX_RESEATS)
+        what = panel.decide_plan(first, second, round_n)
+    return roles, first, second, round_n, what
 
 
 LINE_DAY_HELD = "Needs you: the day ceiling of {n} goal starts is reached ({t} today), so this step goes to the owner."
@@ -1059,6 +1094,8 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
     roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "plan", out, ask,
                                             more=needsyou.MAX_RESEATS if auto and needsyou.enabled(environ) else 0)
     what = panel.decide_plan(first, second, round_n)
+    roles, first, second, round_n, what = _split_rechecks(root, goal, None, builder, names, roles, first, second, round_n, what,
+                                                          out, ask, environ, auto)  # G-0446
     panel_result = {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER)
 
     def keep(word):
@@ -1307,6 +1344,8 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     first, second, round_n = ask(roles)
     roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "answer", out, ask)
     what = panel.decide_plan(first, second, round_n)
+    roles, first, second, round_n, what = _split_rechecks(root, goal, task, builder, names, roles, first, second, round_n, what,
+                                                          out, ask, environ, auto)  # G-0446
     if shadow_file is not None:
         shadow.append_row(shadow_file, panel.vote_row("answer", goal, task, {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER), None,
                                                       roles=roles, first=first, second=second, round_n=round_n))

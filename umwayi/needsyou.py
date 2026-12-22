@@ -179,6 +179,51 @@ def bump(root, goal, task, cause) -> int | None:
         return None
 
 
+SPLIT = "judges_split"  # G-0446: the cause word of a vote whose judges split (one accept against a real reject, or an `unclear` reject)
+LINE_SPLIT_PLAN = "Panel: the plan of goal %s split (reason %s), recheck %d of %d."
+LINE_SPLIT_ANSWER = "Panel: the answer for goal %s task %s split (reason %s), recheck %d of %d."
+
+
+def split_word(first, second):
+    """G-0446: the fixed reason word of a vote that split, or None when it did not split. Both verdicts are real and differ. The word is
+    `unclear` when the reject has no reason of its own, else its first code word. Never a judge's sentence."""
+    verdicts = [v for v in (first, second) if getattr(v, "verdict", None) in ("accept", "reject")]
+    if len(verdicts) != 2 or verdicts[0].verdict == verdicts[1].verdict:
+        return None
+    codes = [c for v in verdicts if v.verdict == "reject" for c in v.codes if c != "ok"]
+    return codes[0] if codes and re.fullmatch(r"[a-z_]{1,24}", str(codes[0])) else "unclear"
+
+
+def plan_recheck_count(root, goal):
+    try:
+        return int(gs.read_goal(root, goal).get(gs.PLAN_RECHECKS_KEY, 0))
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def plan_recheck_bump(root, goal):
+    """Count one more recheck of a split plan vote. The new count, or None (cannot be written, kill switch, or none left)."""
+    try:
+        if kill.stopped(kill.state(root)):
+            return None
+        g = gs.read_goal(root, goal)
+        n = int(g.get(gs.PLAN_RECHECKS_KEY, 0))
+        if n >= MAX_RECHECKS:
+            return None
+        gs.write_goal(root, goal, dict(g, **{gs.PLAN_RECHECKS_KEY: n + 1}))
+        return n + 1
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+        return None
+
+
+def split_bump(root, goal, task):
+    """Count one more recheck of a split answer vote (the task's `recheck_counts`, cause `judges_split`). The new count, or None when
+    none is left or it cannot be written."""
+    if not recheck_left(root, goal, task, SPLIT):
+        return None
+    return bump(root, goal, task, SPLIT)
+
+
 def recheckable(reason) -> bool:
     """True for a reason word the panel may answer again (G-0441): one of RECHECK_REASONS and never a never-panel cause."""
     return reason in RECHECK_REASONS and not never_panel(reason)

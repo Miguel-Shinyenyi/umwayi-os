@@ -31,7 +31,7 @@ import sys
 import time
 from pathlib import Path
 
-from deploy import notify
+from deploy import judgeprime, notify
 from deploy.shadow_report import append_run_record, run_record  # noqa: F401  one JSONL run record per task run
 from umwayi import panel
 
@@ -148,18 +148,39 @@ def rescope(verdicts, judges, diff_paths, plan_files, ask) -> list:
 ALWAYS_VERDICT = "Always end with one verdict line, even when unsure."  # G-0441: the same sentence as the plan votes (G-0440)
 
 
-def context_block(root, agent, cache) -> str:
-    """G-0441: the main goal, the project context and the code map as data lines for a judge of a pull request (size capped, one read per
-    data rule answer), as the plan votes carry them (G-0440). An empty text when none can be read."""
+LINE_CONTEXT = "Panel: judge {agent} has context {c}, code map {m}, main goal {g}."
+MAIN_GOAL_WITHHELD = "main goal withheld by the data rule"
+
+
+def context_facts(root, agent, cache) -> tuple:
+    """G-0446 (the owner, 2026-12-22: a judge without the project context and the code map would not know what to do with the question):
+    (text, line). `text` is the main goal, the project context and the code map as data lines (G-0440, size capped, one read per data
+    rule answer); a helper the data rule does not allow gets the fixed line `MAIN_GOAL_WITHHELD` in place of the main goal. `line` is the
+    fixed public line that says which of the three the judge got. A block that cannot be read is said `missing` and the vote still goes."""
     try:
         from umwayi import codemap, orient
         from umwayi.datarule import reads_user_text
         may = bool(reads_user_text(root, agent))
         if may not in cache:
-            cache[may] = orient.replan_blocks(root, may, codemap.build)[0]
-        return cache[may]
+            cache[may] = orient.replan_blocks(root, may, codemap.build)
+        text, missing = cache[may]
     except Exception:  # noqa: BLE001  a judge is asked as before when the data cannot be read
-        return ""
+        text, missing, may = "", ["main goal", "context", "code map"], True
+    if not may:
+        text = (text + "\n" if text else "") + MAIN_GOAL_WITHHELD
+    goal = "withheld" if not may else ("missing" if "main goal" in missing else "yes")
+    return text, LINE_CONTEXT.format(agent=agent, c="missing" if "context" in missing else "yes",
+                                     m="missing" if "code map" in missing else "yes", g=goal)
+
+
+def context_block(root, agent, cache, say=None) -> str:
+    """G-0441: the text of `context_facts` for a judge of a pull request (as the plan votes carry it, G-0440). With `say` the fixed line
+    of what the judge got is said once per judge (G-0446)."""
+    text, line = context_facts(root, agent, cache)
+    if say is not None and ("said", agent) not in cache:
+        cache[("said", agent)] = True
+        say(line)
+    return text
 
 
 def judge_prompt(number: int, nonce: str, others=None, diff: str | None = None, goals: str | None = None,
@@ -258,6 +279,13 @@ def _note(why: str, code=None, limit: bool = False, klass=None) -> None:
         _LAST["klass"] = klass
 
 
+def _proc(root: str, helper: str, text: str):
+    """One `umwayi agent run HELPER -` process with `text` on its input."""
+    return subprocess.run(judge_argv(root, helper), input=text, text=True,
+                          capture_output=True, cwd=TOOL, timeout=JUDGE_TIMEOUT_S, check=False,
+                          env={**os.environ, "PYTHONPATH": TOOL})
+
+
 def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> str:
     """One helper run, answered as text ("" when it failed). G-0318: the named helper runs as whatever holds its seat
     now (`deploy/seatwire.py`), and how the run ended is told to the switch, so a helper that reached its limit is
@@ -281,10 +309,13 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
         if helper is None:
             _note("not_seated")
             return ""
+    vote = judgeprime.is_vote(prompt)
+    if vote:  # G-0446: the primer turn (same session, reply thrown away) or the shape lines in front; never fails the vote
+        prompt = judgeprime.before_vote(root, agent, helper, prompt, lambda text: _proc(root, helper, text).returncode,
+                                        JUDGE_RESUME_PLATFORMS)
+    began = time.monotonic()
     try:
-        p = subprocess.run(judge_argv(root, helper), input=prompt, text=True,
-                           capture_output=True, cwd=TOOL, timeout=JUDGE_TIMEOUT_S, check=False,
-                           env={**os.environ, "PYTHONPATH": TOOL})
+        p = _proc(root, helper, prompt)
     except (OSError, subprocess.SubprocessError):
         _note("no_finish")
         if seat is not None:
@@ -296,6 +327,8 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
     from umwayi import verdictwhy
     _note("ran", p.returncode, any(w in both.lower() for w in LIMIT_WORDS),
           klass=verdictwhy.exit_class(both) if p.returncode not in (0, None) else None)
+    if vote and (p.returncode != 0 or panel.TAG not in both):  # G-0446: the private note of a silent judge run
+        judgeprime.keep_why(root, agent, p.returncode, time.monotonic() - began, _LAST.get("klass"), both)
     from umwayi import muse  # a Muse run prints an event stream: its answer is inside the last event, not on a line
     if p.returncode != 0:
         if muse.no_credits(p.stdout):  # the owner, 2026-12-12: credits that ended stop Muse for the day and the owner is told
@@ -695,14 +728,18 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
     mine = platforms[names.index(builder)] if builder in names else platforms_of(root, [builder])[0]
     writers = writers_of(root, names)
     from umwayi import rolerotation
-    members = [(n, p) for n, p in zip(names, platforms) if n not in writers]
-    roles = panel.pick(seed, key, builder, mine, members, pool=JUDGE_RESUME_PLATFORMS, vote=next_vote(root, seed),
-                       last=rolerotation.last_helpers(root))  # G-0437: no constant seat; no helper twice in a row in one seat
+    from deploy import judgelimit
+    gone = judgelimit.out_today(root)  # G-0446: a judge at its usage limit today is not drawn
+    members = [(n, p) for n, p in zip(names, platforms) if n not in writers and n not in gone]
+    roles = panel.pick(seed, key, builder, mine, members, pool=judge_pool(), vote=next_vote(root, seed),
+                       last=rolerotation.last_helpers(root),  # G-0437: no constant seat; no helper twice in a row in one seat
+                       used=rolerotation.used(root, "judge"))  # G-0446: the helper that held any judge seat longest ago sits first
     if roles.vote is not None:
         plat = dict(members)
         for seat, name in (("judge1", roles.judges[0]), ("judge2", roles.judges[1]), ("reserve", roles.reserve)):
             if name:
                 rolerotation.save(root, seat, name, plat.get(name, ""))
+        rolerotation.mark_used(root, "judge", [plat.get(n, "") for n in (*roles.judges, roles.reserve) if n])
     return roles
 
 
@@ -911,18 +948,37 @@ def retry_due(file, number, head, day_left, today=None) -> bool:
 
 
 # The owner, 2026-12-21 (Q-1145): a judge is called in only from the platforms proven to resume their session.
+JUDGE_ORDER = ("claude-code", "muse", "opencode") + tuple(panel.routeplatform.BUILT) + tuple(panel.routeplatform.TRIAL)
+
+
+def judge_pool(environ=None) -> tuple:
+    """G-0446 (the owner, 2026-12-22: "every helper that is on by default should be in use in all role rotations"): the platforms that may
+    sit as a judge or reserve: every helper of the panel platforms that is switched on (`clienable`) and can start as a reader (a CLI
+    with no read only word, `routeplatform.NO_READ_ONLY`, builds only). `JUDGE_RESUME_PLATFORMS` no longer picks the pool: it only says
+    whether a separate primer turn is possible."""
+    from umwayi import clienable
+    ro = panel.routeplatform.NO_READ_ONLY
+    return tuple(p for p in JUDGE_ORDER if p not in ro and clienable.agent_is_on(p, environ))
+
+
 JUDGE_RESUME_PLATFORMS = ("claude-code", "muse", "opencode", "copilot", "droid", "codex", "antigravity", "vibe")  # G-0398: the Mac test of 2026-12-21 resumed codex, agy and vibe too; hermes has no read only word, amp, kimi and gemini are off the free rule
+
+
+def _limit_names(root) -> set:
+    from deploy import judgelimit
+    return judgelimit.out_today(root)
 
 
 def reseat_next(root, builder, names, roles: panel.Roles, silent: str):
     """The next member of the panel's list that can sit in for a judge that stayed silent, or None. It is of another
     platform than the silent judge and than the judge that answered, so the vote stays one of two different helpers;
-    it is not the author, not a seated judge and not an agent that writes, and its platform is one of
-    `JUDGE_RESUME_PLATFORMS`. None when there is no such member."""
+    it is not the author, not a seated judge, not an agent that writes and not a judge at its usage limit today, and its
+    platform is one of `judge_pool()`. None when there is no such member."""
     try:
         order = list(names)
         plats = platforms_of(root, order)
-        writers = writers_of(root, order)
+        writers = writers_of(root, order) | _limit_names(root)  # G-0446: a judge at its limit today does not sit in
+        pool = judge_pool()
         seated = [j for j in roles.judges if j != silent]
         closed = {plats[order.index(j)] for j in seated if j in order}
         mine = plats[order.index(silent)]
@@ -930,14 +986,14 @@ def reseat_next(root, builder, names, roles: panel.Roles, silent: str):
         spare = getattr(roles, "reserve", None)
         if spare in order and spare not in (silent, builder, *seated) and spare not in writers:
             plat = plats[order.index(spare)]
-            if plat is not None and plat != mine and plat not in closed and plat in JUDGE_RESUME_PLATFORMS:
+            if plat is not None and plat != mine and plat not in closed and plat in pool:
                 return spare
         for pos in range(len(order)):
             name = order[(start + pos) % len(order)]
             if name in (silent, builder, *seated) or name in writers:
                 continue
             plat = plats[order.index(name)]
-            if plat is None or plat == mine or plat in closed or plat not in JUDGE_RESUME_PLATFORMS:
+            if plat is None or plat == mine or plat in closed or plat not in pool:
                 continue
             return name
     except Exception:  # noqa: BLE001  closed: with no seat the vote is as it was
@@ -1103,7 +1159,7 @@ def vote(root: str, number: int, roles: panel.Roles, run=_code_run, nonce=lambda
 
     def ask(agent, others=None, scope_note=None):
         n = nonce()
-        context = context_block(root, agent, ctx_cache) if root is not None else ""
+        context = context_block(root, agent, ctx_cache, print) if root is not None else ""
         # G-0441: a reply with text and no verdict line is a real reject `unclear`; only no text is silent (`parse_lenient`)
         reply = run(root, agent, judge_prompt(number, n, others, diff, goals, scope_note, context))
         v, how = panel.parse_lenient(reply, n)

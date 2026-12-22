@@ -274,7 +274,7 @@ def _check_allowances(v):
 
 def _check_goal(obj, goal):
     keys = set(obj) - {PLAN_SPENT_KEY, REFUSED_CONTEXT_KEY, REFUSED_SIZE_KEY, REFUSED_PROTECTED_KEY, REFUSED_SHAPE_KEY, REFUSED_ASK_KEY,
-                       REFUSED_EXIT_KEY, REFUSED_REQUESTS_KEY, REFUSED_MAX_TURNS_KEY, PR_MODE_KEY, ALLOWANCES_KEY, ROUNDS_KEY, REASONS_KEY}
+                       REFUSED_EXIT_KEY, REFUSED_REQUESTS_KEY, REFUSED_MAX_TURNS_KEY, PR_MODE_KEY, ALLOWANCES_KEY, ROUNDS_KEY, REASONS_KEY, PLAN_RECHECKS_KEY}
     if keys != set(GOAL_KEYS) or obj["goal"] != goal or obj["version"] != 1:
         raise GoalError("the goal file has the wrong shape")
     if PR_MODE_KEY in obj and obj[PR_MODE_KEY] not in PR_MODES:
@@ -301,6 +301,10 @@ def _check_goal(obj, goal):
             raise GoalError("the goal file has the wrong shape")
     if ALLOWANCES_KEY in obj:
         _check_allowances(obj[ALLOWANCES_KEY])
+    if PLAN_RECHECKS_KEY in obj:
+        n = obj[PLAN_RECHECKS_KEY]
+        if not (isinstance(n, int) and not isinstance(n, bool) and 0 <= n <= MAX_RECHECKS):
+            raise GoalError("the goal file has the wrong shape")
     if ROUNDS_KEY in obj:
         n = obj[ROUNDS_KEY]
         if not (isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= MAX_PLAN_ROUNDS):
@@ -441,6 +445,8 @@ MAX_RECHECKS = 5
 # of the refused plan, which the next planning text carries as data (`goal._next_text`).
 ROUNDS_KEY = "plan_rounds"
 REASONS_KEY = "plan_reasons"
+# G-0446 (owner, 2026-12-22): a plan vote that split is voted again up to MAX_RECHECKS times; `plan_rechecks` counts them. Optional.
+PLAN_RECHECKS_KEY = "plan_rechecks"
 MAX_PLAN_ROUNDS = 6  # G-0440: the first plan and 5 replans
 _AUTO_WORD = re.compile(r"^[a-z_]{1,32}$")
 ALLOWANCE_UU_KEY = "allowance_uu"

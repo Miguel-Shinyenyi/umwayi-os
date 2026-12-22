@@ -432,6 +432,7 @@
   "tests/test_g0443_pending_rows.py": [],
   "tests/test_g0444_model_switch.py": ["agents.example.yaml"],
   "tests/test_g0445_droid_usage_limit.py": [],
+  "tests/test_g0446_silent_judges.py": ["umwayi.json"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

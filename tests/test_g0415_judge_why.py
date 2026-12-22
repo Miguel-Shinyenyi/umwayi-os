@@ -109,14 +109,17 @@ class RetryTests(unittest.TestCase):
         log = self.log(fake)
         log.run("/r", "u-copilot", prompt())
         log.run("/r", "u-copilot", prompt())
-        self.assertEqual(len(fake.prompts), 3)  # 2 for the first call, 1 for the second (no second retry)
-        self.assertEqual(log.asks, 3)
+        self.assertEqual(len(fake.prompts), 4)  # 3 for the first call (G-0446: and one for one word), 1 for the second (no second retry)
+        self.assertEqual(log.asks, 4)
 
     def test_no_second_ask_after_a_usage_limit_a_fault_or_a_failed_run(self):
-        for fake in (Fake([""], limit=True), Fake([""], code=1), Fake([""], why="no_finish", code=None), Fake([""], why="seat_fault")):
+        for fake in (Fake([""], limit=True), Fake([""], why="no_finish", code=None), Fake([""], why="seat_fault")):
             self.lines.clear()
             self.log(fake).run("/r", "u-droid", prompt())
-            self.assertEqual(len(fake.prompts), 1, fake.why)
+            self.assertEqual(len(fake.prompts), 1, fake.why)  # G-0446: out for this vote, the rotation seats another
+        fake = Fake([""], code=1)
+        self.log(fake).run("/r", "u-droid", prompt())
+        self.assertEqual(len(fake.prompts), 2, "a failed run of no special class is asked once for one word")
 
         def boom(root, agent, p, *a, **kw):
             raise OSError("x")
@@ -137,7 +140,7 @@ class RetryTests(unittest.TestCase):
             if len(calls) == 2:
                 raise OSError("down")
             return "prose"
-        self.assertEqual(self.log(inner).run("/r", "u-muse", prompt()), "prose")
+        self.assertEqual(self.log(inner).run("/r", "u-muse", prompt()), judgelog.GAVE_NOTHING)  # G-0446: "prose" has no verdict word: a real reject, unclear
 
     def test_retry_can_be_turned_off(self):
         fake = Fake(["prose", line(GOOD)])

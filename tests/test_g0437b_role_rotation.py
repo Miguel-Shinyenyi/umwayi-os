@@ -50,7 +50,7 @@ class SeatTests(Planted):
         path = Path(self.root) / rolerotation.FILE
         self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
         data = json.loads(path.read_text())
-        self.assertEqual(set(data), {"roles"})
+        self.assertLessEqual(set(data), {"roles", "used"})  # G-0446: `used` holds helper words and ticks only
         for rec in data["roles"].values():
             self.assertEqual(set(rec), {"agent", "helper"})
 
