@@ -62,7 +62,8 @@ EXIT_CLASSES = ("usage_limit", "no_login", "catalog_not_ready", "no_model", "bad
 NO_RETRY = ("usage_limit", "no_login", "no_model", "bad_args", "refused")  # asking the same judge again cannot help these
 _EXIT_WORDS = (
     ("usage_limit", ("class rate_limited", "usage limit", "limit reached", "rate limit", "quota reached", "individual quota", "resource_exhausted", "too many requests",
-                     "increase your limits", "out of credits")),  # G-0430: agy printed `Individual quota reached` and `RESOURCE_EXHAUSTED` (e2e four); no bare `quota`
+                     "increase your limits", "out of credits",
+                     "out of free usage", "free_droid_core_unavailable", "payment required")),  # G-0455: Droid's free pool used up (402) is a usage limit  # G-0430: agy printed `Individual quota reached` and `RESOURCE_EXHAUSTED` (e2e four); no bare `quota`
     ("no_login", ("not logged in", "not signed in", "sign in", "sign-in", "log in", "login", "unauthorized", "authentication", "credential",
                   "401", "403", "class auth_required")),
     ("catalog_not_ready", ("class catalog_not_ready", "model catalog never became ready")),  # G-0438: before no_model, whose needle `no model` also fits `No models are available`

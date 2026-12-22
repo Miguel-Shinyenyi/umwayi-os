@@ -1336,6 +1336,11 @@ class Driver:
         except Exception:  # noqa: BLE001  a record of judges never stops a slice
             pass
 
+    def vote_before_deadline(self) -> bool:
+        """G-0455: True while the slice's own end has not passed. It ignores the share of a step: the queue step takes at least 3 rows."""
+        stop = getattr(self, "_slice_deadline", None)
+        return stop is None or self.mono() < stop
+
     def step_until(self, share) -> None:
         """G-0453c: the end of one panel step as a share of the reserved end of the slice (None: only the slice's own end)."""
         start, length = getattr(self, "_reserve_start", None), getattr(self, "_reserve_s", 0)
@@ -1466,9 +1471,9 @@ class Driver:
                     later.append(("answer", goal, task, builder))
             author = (tuple(getattr(self.p, "builders", ())) or tuple(self.p.panel))[0]
             self.step_until(STEP_QUEUE if first_pass else None)
-            if first_pass and auto and self.seated(author) and self.vote_time_ok():  # G-0441: the open decision rows of the queue, at most 3 per tick
+            if first_pass and auto and self.seated(author) and self.vote_before_deadline():  # G-0441: the open decision rows of the queue, at most 3 per tick
                 jl = judgelog.JudgeLog(self.out)
-                kwq = {"time_ok": self.vote_time_ok}
+                kwq = {"time_ok": self.vote_time_ok, "hard_ok": self.vote_before_deadline}
                 panelstep.queue_decisions(str(self.root), author, list(self.p.panel), when=None, out=self.out, environ=self.environ,
                                           auto=auto, run=jl.run, **kwq)
                 jl.summary("the queue decisions")

@@ -202,8 +202,8 @@ class JudgeLog:
                      + (f", why {word}." if word else "."))
             if klass in UNAVAILABLE or fault == "TimeoutExpired" or why in ("seat_fault", "not_seated", "no_finish") \
                     or (limit and not fault):  # limit words and no verdict at all: a limit (G-0442), out for this vote
-                if limit and klass is None and why == "ran" and isinstance(code, int) and code != 0:
-                    klass = "usage_limit"  # limit words and a bad exit: the usage limit, named as one
+                if limit and klass in (None, "other") and why == "ran" and isinstance(code, int) and code != 0:
+                    klass = "usage_limit"  # limit words and a bad exit: the usage limit, named as one (G-0455: also when the exit class said `other`, as for Droid's 402)
                 self.unavailable.add(agent)  # G-0446: out for this vote; the rotation seats another helper and the vote is asked again
                 self._again = None
             if klass == "usage_limit" and not fault and self.root is not None and judgelimit.mark(self.root, agent):

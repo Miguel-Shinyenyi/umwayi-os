@@ -40,6 +40,23 @@ WHY_FILE = ".umwayi/panel-judge-why.log"
 WHY_LINES = 200
 WHY_TAIL = 6
 VOTE_START = "You are a judge"
+# G-0455: helpers whose prompt is one argv word (`copilot -p TEXT`, `codex exec TEXT`, `vibe -p`, `kimi -p`, `hermes chat -q`, `droid exec`):
+# no prompt on stdin (copilot reads piped stdin as context only). A long vote prompt may lose its tail there, so these get the verdict line
+# instruction at the top as well and a smaller data block.
+ARGV_PROMPT_PLATFORMS = ("copilot", "vibe", "kimi", "hermes", "codex", "droid")
+ARGV_DATA_CAP = 6 * 1024  # bytes of the context blocks (main goal, context, code map) in a vote prompt for such a helper
+TOP_LINE = "Your reply must end with one verdict line that starts with %s. Its exact shape is given at the end of this prompt." % panel.TAG
+
+
+def is_argv_platform(platform) -> bool:
+    return platform in ARGV_PROMPT_PLATFORMS
+
+
+def cap_data(text: str, platform) -> str:
+    """The context blocks cut to ARGV_DATA_CAP bytes for a helper that takes its prompt as one argv word; any other helper gets them whole."""
+    if not is_argv_platform(platform) or len(text.encode("utf-8")) <= ARGV_DATA_CAP:
+        return text
+    return text.encode("utf-8")[:ARGV_DATA_CAP].decode("utf-8", "ignore").rstrip() + "\n(cut: this helper takes a short prompt)"
 
 
 def today() -> str:

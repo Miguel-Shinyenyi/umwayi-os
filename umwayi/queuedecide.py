@@ -25,7 +25,8 @@ from umwayi.errors import UmwayiError
 
 FILE = ".umwayi/queue-rechecks.json"
 MAX_RECHECKS = 5
-MAX_ROWS_PER_TICK = 3
+MAX_ROWS_PER_TICK = 3  # with no clock given
+MIN_ROWS_PER_SLICE, MAX_ROWS_PER_SLICE = 3, 12  # G-0455: with a clock the step takes rows until its share of the slice is used, at least 3 and at most 12
 MAX_FILE = 16 * 1024
 # The words (whole words, a trailing s allowed, case ignored) of a row's title or recommendation that keep it with the owner at
 # once. Row: word -> why. Never delegated: security, secrets, money, public posting, destroying, the rules and the guards.

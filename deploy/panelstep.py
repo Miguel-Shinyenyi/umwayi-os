@@ -39,7 +39,7 @@ import sys
 import time
 from pathlib import Path
 
-from deploy import notify, review, shadow
+from deploy import judgeprime, notify, review, shadow
 from umwayi import failurectx, kill, logbook, needsyou, panel, queuedecide, rolerotation, roleseats, rules
 from umwayi.errors import UmwayiError
 
@@ -595,6 +595,13 @@ LINE_READ = "Panel: judge {agent} gave no verdict line, read as {verdict} from i
 ALWAYS_VERDICT = "Always end with one verdict line, even when unsure."
 
 
+def _platform_of(root, agent):
+    try:
+        return shadow.platforms_of(root, [agent])[0]
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _judge_data(root, agent, cache, say=None) -> list:
     """G-0440: the main goal, the project context and the code map as data lines for a judge prompt, size capped (a judge that
     lacked context answered with no verdict line). One read per data rule answer. G-0446: a helper the data rule does not allow gets the
@@ -603,6 +610,7 @@ def _judge_data(root, agent, cache, say=None) -> list:
     if say is not None and ("said", agent) not in cache:
         cache[("said", agent)] = True
         say(line)
+    text = judgeprime.cap_data(text, _platform_of(root, agent)) if text else text  # G-0455: a short prompt for a helper with the prompt in argv
     return [text] if text else []
 
 
@@ -625,6 +633,7 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
     def ask(agent, others=None, scope_note=None):
         n = nonce()
         lines = [f"You are a judge. You only read: change no file, run nothing that writes. Use no tool. Subject: {subject}.",
+                 judgeprime.TOP_LINE,  # G-0455: the verdict line instruction at the top too, for a prompt that is cut
                  question, f"Codes you may use: {', '.join(panel.CODES)}. An accept has exactly the code ok.",
                  "A reject with the code scope must name a file it judges in its one short sentence."]
         if data:
@@ -1417,13 +1426,16 @@ QUEUE_QUESTION = ("Accept means the recommendation is right and safe for this pr
 
 
 def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None, seed=None,
-                    auto=False, allowed=None, limit=queuedecide.MAX_ROWS_PER_TICK, time_ok=None) -> list:
+                    auto=False, allowed=None, limit=None, time_ok=None, hard_ok=None) -> list:
     """G-0441 (owner, 2026-12-22): the judges vote on up to `limit` open decision rows of the queue, ALL of them. Each prompt holds the
     row's words and recommendation, and the main goal, the project context and the code map as data (`_vote_text`); two judges, a silent
     judge never counts (a reserve judge sits in), a reply with text and no verdict line is a reject `unclear`. With `auto` and the owner's
     Yes to `queue_answer`, two matching verdicts answer the row (`queuedecide.settle`); both naming `stale` close it. A row of
     `queuedecide.NEVER` gets the same loop but only a logged recommendation. A split or failed vote is one recheck of at most 5. The switch
-    word 0 turns it off. Returns the words of the rows taken."""
+    word 0 turns it off. Returns the words of the rows taken.
+    G-0455: with `time_ok` (the step's share of the reserved end of the slice) the batch is time based: rows are taken until the share is used up,
+    at least MIN_ROWS_PER_SLICE (3) and at most MAX_ROWS_PER_SLICE (12); `hard_ok` (the slice's own end not passed) still stops the first three. With no
+    clock the old count of 3 holds (`limit` sets another)."""
     if not (auto and queuedecide.enabled(environ)):
         return []
     done = []
@@ -1431,8 +1443,12 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
         allowed = _queue_allowed(root, when)
     for line in queuedecide.owner_lines(root):
         out(line)
-    for row in queuedecide.candidates(root, limit):
-        if time_ok is not None and not time_ok():  # G-0453: the vote time of the slice is used up, the rest waits
+    timed = time_ok is not None
+    rows = queuedecide.candidates(root, limit if limit is not None else (queuedecide.MAX_ROWS_PER_SLICE if timed else queuedecide.MAX_ROWS_PER_TICK))
+    for n, row in enumerate(rows):
+        if timed and n >= queuedecide.MIN_ROWS_PER_SLICE and not time_ok():  # G-0453: the vote time of the slice is used up, the rest waits
+            break
+        if timed and hard_ok is not None and not hard_ok():  # G-0455: never past the slice's own end
             break
         try:
             roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"queue {row.id}", root=root)
