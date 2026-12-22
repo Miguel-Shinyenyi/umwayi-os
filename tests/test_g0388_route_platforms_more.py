@@ -135,10 +135,10 @@ class SeatingTests(unittest.TestCase):
     def test_the_project_self_role_lists_name_copilot_in_the_places_of_opencode(self):
         raw = json.loads((REPO / "deploy" / "projects.json").read_text(encoding="utf-8"))
         project = [p for p in raw["projects"] if p.get("id") == "self"][0]
-        self.assertEqual(project["panel"], ["u-guide", "u-muse", "u-opencode", "u-copilot", "u-droid"])  # G-0394: five names, the Claude seat constant
-        self.assertEqual(project["guides"], ["u-guide2", "u-muse", "u-copilot", "u-opencode"] + [f"u-{c}" for c in ['droid', 'codex', 'vibe', 'agy', 'cursor', 'grok']])  # hermes is a builder only: a reader of it cannot start. G-0424: the other CLI agents join  # G-0391: OpenCode is unbenched
-        self.assertEqual(project["builders"], ["u-builder", "u-muse-build", "u-copilot-build", "u-opencode-build"] + [f"u-{c}-build" for c in ['droid', 'codex', 'vibe', 'agy', 'cursor', 'grok', 'hermes']])
-        self.assertEqual(project["testers"], ["u-tester", "u-muse", "u-copilot", "u-opencode"] + [f"u-{c}" for c in ['droid', 'codex', 'vibe', 'agy', 'cursor', 'grok']])
+        self.assertEqual(project["panel"], ["u-guide", "u-opencode", "u-copilot", "u-droid"])  # G-0394, Muse benched 2026-12-23: four names, the Claude seat constant
+        self.assertEqual(project["guides"], ["u-guide2", "u-copilot", "u-opencode"] + [f"u-{c}" for c in ['droid', 'codex', 'vibe', 'agy', 'cursor', 'grok']])  # hermes is a builder only: a reader of it cannot start. G-0424: the other CLI agents join  # G-0391: OpenCode is unbenched
+        self.assertEqual(project["builders"], ["u-builder", "u-copilot-build", "u-opencode-build"] + [f"u-{c}-build" for c in ['droid', 'codex', 'vibe', 'agy', 'cursor', 'grok', 'hermes']])
+        self.assertEqual(project["testers"], ["u-tester", "u-copilot", "u-opencode"] + [f"u-{c}" for c in ['droid', 'codex', 'vibe', 'agy', 'cursor', 'grok']])
         self.assertIn("u-copilot", project["panel"])  # G-0394: copilot and OpenCode both sit on the five name panel
 
     def test_every_built_platform_shares_one_session_record_for_all_its_agent_names(self):

@@ -495,7 +495,8 @@ def run_git(name: str, root, worktree: str | None = None, at_root: bool = False,
         params = dict(params, PATH=check_path(root, params["PATH"]))
     bounded = name in BOUNDED_READS
     try:
-        code, out = _spawn(argv_for(name, directory, _root=root, **params), bounded=bounded)
+        argv = argv_for(name, directory, _root=root, **params)
+        code, out = _spawn(argv, bounded=True) if bounded else _spawn(argv)  # G-0488: only a bounded read passes the word
     except GitError as e:
         if "more output than the cap" in str(e):  # G-0488: name the read, never its arguments or paths
             raise GitError(f"git read `{name}` gave more than {OUTPUT_CAP // 1000} KB of output, over the cap; "

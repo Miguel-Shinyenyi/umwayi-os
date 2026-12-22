@@ -177,6 +177,7 @@ record `shared-antigravity`.
 **The rows** (new, for the owner's `agents.yaml` of each root; `WORKDIR` is the agent work folder of that root, the same as the
 `u-opencode` rows). OpenCode is benched by the owner's order of 2026-12-21: its rows and its adapter stay, and it is out of the role
 lists of `deploy/projects.json`. To seat it back, put `u-opencode` and `u-opencode-build` in place of `u-copilot` and `u-copilot-build`.
+Muse Code is benched by the owner's word of 2026-12-23 (its team spend limit, a 429, held every Muse run for minutes): `u-muse` and `u-muse-build` are out of the `panel`, `guides`, `builders` and `testers` lists of project `self` in `deploy/projects.json`, and its rows stay in `agents.yaml`. To seat it back, put the two names in those lists again.
 
 ```yaml
   - name: u-copilot
