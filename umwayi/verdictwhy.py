@@ -71,7 +71,7 @@ NO_RETRY = ("usage_limit", "no_login", "no_model", "bad_args", "refused")  # ask
 _EXIT_WORDS = (
     ("no_login", ("no active subscription", "no_active_subscription")),  # G-0471: Droid's real 402 with no plan (read on the Mac, 2026-12-22): an account fault, not a used up pool; before usage_limit, whose `payment required` also fits it
     ("usage_limit", ("class rate_limited", "usage limit", "limit reached", "rate limit", "quota reached", "individual quota", "resource_exhausted", "too many requests",
-                     "increase your limits", "out of credits",
+                     "increase your limits", "out of credits", "hit your limit", "hit your session limit", "hit your weekly limit", "hit your opus limit", "hit your sonnet limit", "free usage exceeded",  # G-0482: Claude Code `You've hit your limit` (claudeissues.com/issue/47878; code.claude.com/docs/en/errors); OpenCode `Free usage exceeded` (github.com/anomalyco/opencode/issues/32391)
                      "out of free usage", "free_droid_core_unavailable", "payment required",
                      "premium request", "monthly limit", "quota exceeded", "exceeded your quota", "no quota")),  # G-0466: Copilot's monthly premium requests used up (its limit pattern already matched, its exit class said other, so no agent was marked out)  # G-0455: Droid's free pool used up (402) is a usage limit  # G-0430: agy printed `Individual quota reached` and `RESOURCE_EXHAUSTED` (e2e four); no bare `quota`
     ("no_login", ("not logged in", "not signed in", "sign in", "sign-in", "log in", "login", "unauthorized", "authentication", "credential",
