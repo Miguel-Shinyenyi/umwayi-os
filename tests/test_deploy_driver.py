@@ -1881,5 +1881,83 @@ class TimedOutputTests(Case):
         self.assertEqual(self.lines(), [])
 
 
+class LoopBeforePanelTests(Case):
+    """G-0468 (e2e ten): the panel took the slice and no builder ran. The loop has its share; the queue has its reserved end."""
+
+    def quiet(self, d, kind, queued):
+        def work():
+            d._work_kind = kind
+            return True
+        return (mock.patch.object(d, "panel_work", work), mock.patch.object(d, "build_waits", lambda: queued),
+                mock.patch.object(d, "judge_new", lambda: 0), mock.patch.object(d, "merge_judged", lambda: 0),
+                mock.patch.object(d, "vote_waiting", lambda **kw: 0))
+
+    def run_with(self, kind, queued, slice_s=400):
+        d = self.driver(slice_s=slice_s)
+        self.modes("drain")
+        patches = self.quiet(d, kind, queued)
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        r = d.run()
+        return r, self.clock
+
+    @needs_usr1
+    def test_a_plan_that_waits_does_not_end_a_loop_that_has_a_task_to_build_before_half_the_slice(self):
+        r, clock = self.run_with("plan", True)
+        self.assertEqual(r.reason, "panel_work", self.out)
+        self.assertGreaterEqual(clock, 0.5 * 400)  # the first look at or after 200 s: 240 s
+
+    @needs_usr1
+    def test_a_pull_request_with_finished_checks_still_ends_the_loop_at_the_first_look(self):
+        r, clock = self.run_with("pull", True)
+        self.assertEqual(r.reason, "panel_work", self.out)
+        self.assertLess(clock, 0.5 * 400)
+
+    @needs_usr1
+    def test_a_plan_ends_the_loop_at_the_first_look_when_no_task_waits_to_be_built(self):
+        r, clock = self.run_with("plan", False)
+        self.assertEqual(r.reason, "panel_work", self.out)
+        self.assertLess(clock, 0.5 * 400)
+
+    def test_queue_rows_and_votes_taken_again_are_not_panel_work(self):
+        d = self.driver()
+        d._work_kind = "stale"
+        d.panel_ok = lambda: False
+        self.assertFalse(d.panel_work())
+        self.assertIsNone(d._work_kind)
+
+    def test_the_queue_decisions_wait_for_the_reserved_end_then_run_with_only_their_own_share(self):
+        d = self.driver(slice_s=1000)
+        d._reserve_start, d._reserve_s, d._slice_why = 700.0, 300, "panel_work"
+        self.clock = 100.0
+        self.assertFalse(d.queue_turn())
+        self.assertFalse(d.queue_turn())
+        self.assertEqual(len([line for line in self.out if "queue decisions wait for the reserved end" in line]), 2)
+        d._step_until = None
+        self.assertTrue(d.queue_turn())  # aged: it runs, with the length of its own share counted from now
+        self.assertAlmostEqual(d._step_until - self.clock, (driver.STEP_QUEUE - driver.STEP_ANSWERS) * 300)
+        self.assertFalse(d.queue_turn())  # the count started again
+        d._slice_why = "loop_ended"
+        self.assertTrue(d.queue_turn())  # the loop ended on its own: the reserved end is the queue's
+        d._slice_why, self.clock = "panel_work", 750.0
+        self.assertTrue(d.queue_turn())  # the loop was ended early but the reserved end has come
+
+    def test_the_driver_warms_opencode_after_prepare_in_run(self):
+        d = self.driver()
+        order = []
+        d.prepare = lambda: order.append("prepare")
+        d.warm_opencode = lambda: order.append("warm")
+        d.start_judge_slice = d.care_root = d.record_merged = d.care_goals = d.stop_old_plans = d.revet_plans = lambda: None
+        d.push_seeded_main_goal = lambda: "none"
+        d.push_seeded_queue = d.print_spent = d.ask_main_goal = d.log_helpers = d.make_clip = d.maybe_scan = lambda *a, **k: None
+        d.boot_first_goal = d.print_boot_today = d.tell = d.seat_summary = d.review_wait = lambda *a, **k: None
+        d.slice = lambda: order.append("slice") or driver.Result(0, "loop_ended")
+        d.vote_waiting = lambda **kw: 0
+        d.judge_new = d.merge_judged = lambda: 0
+        d.run()
+        self.assertEqual(order[:3], ["prepare", "warm", "slice"])
+
+
 if __name__ == "__main__":
     unittest.main()

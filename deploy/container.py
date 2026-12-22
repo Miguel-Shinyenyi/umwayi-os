@@ -464,12 +464,15 @@ LINE_WARM_AGENT = "OpenCode warm up: %s %s (%d s)"  # G-0466 (e2e nine): one fix
 LINE_WARM_NONE = "OpenCode warm up: no OpenCode agent found (%s)"
 
 
-def warm_opencode_agents(project, out, which=None, runner=None, agents_of=None, chown=os.chown, clock=time.monotonic) -> int:
+def warm_opencode_agents(project, out, which=None, runner=None, agents_of=None, chown=os.chown, clock=time.monotonic,
+                         direct=False) -> int:
     """G-0451 point 3: an OpenCode agent runs on its OWN database (`umwayi/opencodesession.py`, `OPENCODE_DB`), so the warm up of the
     catalog fills that database, once per OpenCode agent, with the same allow listed environment as the plain warm up. G-0466: one fixed
     line per agent, `OpenCode warm up: NAME ok (N s)` or `... NAME failed (N s)`, and one line when no agent could be listed (e2e nine
     printed nothing, so a silent skip looked like a warm up that never ran). Returns how many agents were warmed.
-    `UMWAYI_OPENCODE_OWN_DB=0` turns the own databases (and this warm up) off."""
+    `UMWAYI_OPENCODE_OWN_DB=0` turns the own databases (and this warm up) off.
+    G-0468 (e2e ten): the driver calls this after its seed step has placed and rewritten the root's agents.yaml (the slice start here
+    ran before that file was readable). `direct` is that call: the driver already runs as the project user, so no `runuser` and no chown."""
     from umwayi import opencodesession
     if os.environ.get("UMWAYI_OPENCODE_OWN_DB") == "0":
         return 0
@@ -495,7 +498,7 @@ def warm_opencode_agents(project, out, which=None, runner=None, agents_of=None, 
         if db is None or not opencodesession.ensure_dir(root):
             out(LINE_WARM_AGENT % (name, "failed", 0))
             continue
-        ids = _user_ids(project)
+        ids = None if direct else _user_ids(project)
         if ids is not None:
             try:
                 for part in (os.path.dirname(db), os.path.dirname(os.path.dirname(db))):
@@ -504,7 +507,8 @@ def warm_opencode_agents(project, out, which=None, runner=None, agents_of=None, 
                 pass
         env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": project.home, "USER": project.user, "LOGNAME": project.user,
                "LANG": "C.UTF-8"}
-        argv = runuser_argv(project.user, ["env", f"OPENCODE_DB={db}", found, "models"])
+        inner = ["env", f"OPENCODE_DB={db}", found, "models"]
+        argv = inner if direct else runuser_argv(project.user, inner)
         try:
             code, _count = (runner or _models_run)(argv, env, project.home, CATALOG_WARM_S)
         except (subprocess.SubprocessError, OSError, ValueError):
@@ -985,10 +989,6 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
                 out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[NO_SIGN_IN]}. Nothing was started.")
                 return dict(result, exit=3, why=NO_SIGN_IN)
         hermes_handoff(project, run, out)  # G-0404: before anything starts as the project user
-        try:
-            warm_opencode_agents(project, out, which)  # G-0451: the catalog of each OpenCode agent's own database
-        except Exception:  # noqa: BLE001  a warm up never stops a slice
-            pass
         mirror_flag(project, store)
         env = child_environ(project, environ)
         env[VERSIONS_ENV], env[PIN_ENV] = result["helpers"], pin or "none"  # the driver writes them into the logbook
@@ -1022,6 +1022,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         out(gate_env_line(env))  # G-0399 (Q-1159): the names the Claude gate check would receive, never a value
         from umwayi import helpersession as _hs
         out(_hs.mode_line(os.path.join(project.home, "root"), environ))  # G-0390: one line, the mode and its record count
+        env[driver.WARM_ENV] = "0" if os.environ.get("UMWAYI_OPENCODE_OWN_DB") == "0" else "1"  # G-0468: the driver warms each OpenCode agent's database after its seed step
         env["UMWAYI_SEED_GOAL"] = "1" if states["seed_goal"] else "0"  # the driver child reads these two (the seed steps)
         env["UMWAYI_SEED_QUEUE"] = "1" if states["seed_queue"] else "0"
         got = {}

@@ -7,8 +7,9 @@ from pathlib import Path
 from unittest import mock
 
 from deploy import autocount, driver, panelstep
-from tests.test_g0437_panel_answers_needs_you import Base
+from tests.test_g0437_panel_answers_needs_you import Base, RoundCase
 from tests.test_g0441_recheck_loops import LIST
+from umwayi import taskqueue
 
 PAUSED = {"UMWAYI_LIMITS_PAUSED": "1"}
 DAY1 = datetime.datetime(2026, 12, 22, 23, 59, tzinfo=datetime.timezone.utc)
@@ -106,6 +107,49 @@ class HardStopTests(Base):
         self.assertEqual(autocount.read_count(self.root, "2026-12-22"), 12)
         self.assertFalse(panelstep._day_gate(self.root, PAUSED, out.append, count_it=True))
         self.assertIn("hard stop", out[-1])
+
+
+class QueueCountTests(RoundCase):
+    """G-0469 (guide G-0362 point 2): every queue answer, close and recheck is one automatic start, and the counter file is per UTC day,
+    not per slice: 12 queue rows in one slice leave no room for 12 more in a later slice of the same UTC day."""
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(autocount, "today", lambda now=None: fake_today(now))
+        p.start()
+        self.addCleanup(p.stop)
+        Clock.now = DAY1
+
+    def slice(self):
+        return panelstep.queue_decisions(self.root, "claude-build", ["claude-build", "muse-code", "opencode"], run=self.judge, when=self.when,
+                                         out=self.out.append, seed="ab" * 8, auto=True, allowed=lambda rid: True, limit=12)
+
+    def test_two_slices_of_twelve_rows_the_same_utc_day_answer_twelve_not_twenty_four(self):
+        for n in range(24):
+            taskqueue.add(self.root, "decision", f"Rename helper {n}", "Do it.", self.when)
+        first = self.slice()
+        self.assertEqual(first, ["answered"] * 12, self.out)
+        self.assertEqual(autocount.read_count(self.root, "2026-12-22"), 12)
+        Clock.now = DAY1.replace(hour=23, minute=59)  # a later slice of the same UTC day
+        self.assertEqual(self.slice(), [], self.out)
+        self.assertEqual(autocount.read_count(self.root, "2026-12-22"), 12)
+        self.assertEqual(len(taskqueue.list_rows(self.root, status="open", kind="decision")), 12)
+        self.assertTrue(any("hard stop of 12 automatic starts" in l and "next UTC day" in l for l in self.out), self.out)
+        Clock.now = DAY2  # 00:00 UTC: the count starts again
+        self.assertEqual(self.slice(), ["answered"] * 12, self.out)
+        self.assertEqual(autocount.read_count(self.root, "2026-12-23"), 12)
+
+    def test_a_close_and_a_recheck_count_and_a_recommendation_does_not(self):
+        taskqueue.add(self.root, "decision", "Rename the helper file", "Do it.", self.when)
+        self.verdicts = {"muse-code": "accept", "opencode": "reject"}  # a split: one recheck
+        self.assertEqual(self.slice(), ["recheck"], self.out)
+        self.assertEqual(autocount.read_count(self.root, "2026-12-22"), 1)
+        self.verdicts = {}
+        self.assertEqual(self.slice(), ["answered"], self.out)
+        self.assertEqual(autocount.read_count(self.root, "2026-12-22"), 2)
+        taskqueue.add(self.root, "decision", "Rotate the key", "Do it.", self.when)
+        self.assertEqual(self.slice(), ["recommended"], self.out)
+        self.assertEqual(autocount.read_count(self.root, "2026-12-22"), 2)
 
 
 if __name__ == "__main__":

@@ -615,10 +615,11 @@ def _judge_data(root, agent, cache, say=None) -> list:
 
 
 def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secrets.token_hex(8), data=None,
-               changed=None, planned=None, out=None) -> tuple:
+               changed=None, planned=None, out=None, single=False) -> tuple:
     """The two judges' vote on a plan or an answer. The prompt lists the root's open goals with the files of their
     tasks, as fixed lines and data, capped (Q-0511). With `changed` and `planned` a reject with the code `scope` that
-    names no file it judges is asked once more and, still nameless, recorded as `unclear`."""
+    names no file it judges is asked once more and, still nameless, recorded as `unclear`. G-0468: with `single` only the first judge is asked, once, and its
+    verdict stands for both (a row that only gets a recommendation needs one ask, not two)."""
     try:
         goals = shadow.open_goals_block(root)
     except Exception:  # noqa: BLE001  closed: a root that cannot be read judges as before
@@ -651,7 +652,7 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
         if scope_note:
             lines.append(scope_note)
         lines += [f'End with exactly one line: {panel.TAG} {n} {{"verdict": "accept" or "reject", "codes": [...], "line": "one short sentence"}}',
-                  ALWAYS_VERDICT, f"Nonce: {n}"]
+                  panel.REASON_ASK, ALWAYS_VERDICT, f"Nonce: {n}"]  # G-0471
         reply = run(str(root), agent, "\n".join(lines))
         if out is None:
             return panel.parse_verdict(reply, n)
@@ -665,6 +666,9 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
     def ask_again(name):
         return ask(name, None, shadow.SCOPE_NOTE)
 
+    if single:
+        first = ask(roles.judges[0])
+        return first, first, 1
     first, second = ask(roles.judges[0]), ask(roles.judges[1])
     if panel.decide(first, second, 1)[0] != panel.AGAIN:
         first, second = shadow.rescope((first, second), roles.judges, changed, planned, ask_again)[:2]
@@ -1459,6 +1463,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
     clock the old count of 3 holds (`limit` sets another)."""
     if not (auto and queuedecide.enabled(environ)):
         return []
+    from deploy import autocount
     done = []
     if allowed is None:
         allowed = _queue_allowed(root, when)
@@ -1471,20 +1476,28 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
             break
         if timed and hard_ok is not None and not hard_ok():  # G-0455: never past the slice's own end
             break
+        if not autocount.allowed(root, out):  # G-0469: the hard stop of 12 a UTC day holds for queue rows too; the rest waits for the owner
+            break
         try:
             roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"queue {row.id}", root=root)
             text = f"Queue decision {row.id}: {row.title}\nRecommendation of the guide: {row.recommendation}"
 
-            def ask(r, row=row, text=text):
-                return _vote_text(root, f"queue decision {row.id}", QUEUE_QUESTION, r, run, data=text, changed=None, planned=[], out=out)
+            only = queuedecide.never_word(row) is not None  # G-0468: a row that only gets a recommendation costs one judge ask
+
+            def ask(r, row=row, text=text, only=only):
+                return _vote_text(root, f"queue decision {row.id}", QUEUE_QUESTION, r, run, data=text, changed=None, planned=[], out=out,
+                                  single=only)
             first, second, round_n = ask(roles)
-            roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "queue", out, ask)
+            if not only:
+                roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "queue", out, ask)
             said = queuedecide.meaning(first, second) or "split"  # G-0463: the vote is in the logbook, naming the two judges, before any answer
             if not shadow.log_vote(root, f"queue decision {row.id}", roles, first, second, round_n, said, when):
                 out(queuedecide.LINE_OWNER % (row.id, "the vote could not be written to the logbook"))
                 done.append("owner")
                 continue
             done.append(queuedecide.settle(root, row, first, second, roles.judges, shadow.log_today(root, when), out, allowed))
+            if done[-1] in ("answered", "closed", "recheck"):
+                autocount.count_one(root)  # G-0469: every queue answer, close and recheck is an automatic start
         except (panel.PanelError, UmwayiError, OSError):
             out(queuedecide.LINE_OWNER % (row.id, "no panel could be seated"))
             done.append("owner")

@@ -1,0 +1,27 @@
+[
+ {
+  "helper": "droid",
+  "text": "402 {\"detail\":\"You're out of free usage. Add a payment method to continue.\",\"title\":\"Payment Required\",\"code\":\"free_droid_core_unavailable\"}",
+  "source": "routetable.py comment G-0454 and tests/test_g0453_judge_breaker.py (Droid free pool used up, exit 2)",
+  "parsed_wait_s": null
+ },
+ {
+  "helper": "agy",
+  "text": "error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 69h19m14s.",
+  "source": "once-self e2e run 4 log, 2026-12-21, real Antigravity CLI output",
+  "parsed_wait_s": 86400,
+  "named_wait_s": 249554
+ },
+ {
+  "helper": "claude-code",
+  "text": "You've hit your limit · resets 3pm",
+  "source": "tests/goal/test_usage_pause.py LIMIT_LINE (Claude Code limit line as the repo's test records it)",
+  "parsed_wait_s": null
+ },
+ {
+  "helper": "opencode",
+  "text": "Free usage limit reached. Connect a provider or subscribe to keep going, or switch models.",
+  "source": "tests/agents/fake_opencode.py, the free model limit message (FreeUsageLimitError)",
+  "parsed_wait_s": null
+ }
+]

@@ -136,7 +136,7 @@ class SliceTests(Case):
         # no Muse or Meta key variable is passed on, ever; G-0263: versions, no secret
         self.assertEqual(sorted(env), ["GH_TOKEN", "HOME", "LANG", "LOGNAME", "NTFY_SERVER", "NTFY_TOPIC", "PATH",
                                        "PYTHONPATH", "UMWAYI_ALL_HELPERS", "UMWAYI_CLAIM", "UMWAYI_HELPER_PIN", "UMWAYI_HELPER_VERSIONS", "UMWAYI_LIMITS_PAUSED", "UMWAYI_LIMITS_PAUSED_UNTIL", "UMWAYI_NEEDS_YOU_PANEL", "UMWAYI_PIN_MODELS", "UMWAYI_QUEUE_SIDE",
-                                       "UMWAYI_SEED_GOAL", "UMWAYI_SEED_QUEUE", "UMWAYI_SPENT_ROWS", "UMWAYI_SPENT_SESSION", "USER"])  # G-0376: two numbers, no secret
+                                       "UMWAYI_SEED_GOAL", "UMWAYI_SEED_QUEUE", "UMWAYI_SPENT_ROWS", "UMWAYI_SPENT_SESSION", "UMWAYI_WARM_OPENCODE", "USER"])  # G-0376: two numbers, no secret
         self.assertEqual((env["HOME"], env["USER"], env["PYTHONPATH"]), (self.p.home, "umwayi-toy", container.TOOL))
         self.assertNotIn(secret, "\n".join(self.out))
 

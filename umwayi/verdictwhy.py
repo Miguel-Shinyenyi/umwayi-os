@@ -6,7 +6,9 @@ It reads a reply and a nonce and returns a word from WORDS. It never returns, co
 """
 from __future__ import annotations
 
+import calendar
 import json
+import re
 
 from umwayi import panel
 
@@ -29,11 +31,10 @@ def why_not(text, nonce) -> str | None:
         return "empty_reply"
     if not isinstance(nonce, str) or not panel._NONCE.fullmatch(nonce):
         return "no_tag_line"
-    prefix = f"{panel.TAG} {nonce} "
-    lines = text.split("\n")
-    found = [ln[len(prefix):] for ln in lines if ln.startswith(prefix)]
+    found, lines = panel.tag_lines(text, nonce)  # G-0471: the same reading as the parser (fence, quote, bold marks)
+    found = [rest for _i, rest in found]
     if not found:
-        return "wrong_nonce" if any(ln.startswith(panel.TAG + " ") for ln in lines) else "no_tag_line"
+        return "wrong_nonce" if any(ln.lstrip(panel._MD_LEAD).startswith(panel.TAG + " ") for ln in lines) else "no_tag_line"
     if len(found) != 1:
         return "tag_line_twice"
     if len(found[0].encode("utf-8", "replace")) > panel.MAX_VERDICT_BYTES:
@@ -42,7 +43,7 @@ def why_not(text, nonce) -> str | None:
         data = json.loads(found[0])
     except ValueError:
         return "bad_json"
-    if not isinstance(data, dict) or set(data) != {"verdict", "codes", "line"}:
+    if not isinstance(data, dict) or not {"verdict", "codes", "line"} <= set(data) <= {"verdict", "codes", "line", "reason"}:
         return "wrong_keys"
     if data["verdict"] not in (panel.ACCEPT, panel.REJECT):
         return "bad_verdict"
@@ -58,9 +59,10 @@ def why_not(text, nonce) -> str | None:
 
 
 # G-0425 (Q-1188): why a judge run ended with a bad exit, in one fixed word. The text is the run's own output (never kept, never copied).
-EXIT_CLASSES = ("usage_limit", "no_login", "catalog_not_ready", "no_model", "bad_args", "refused", "acp_closed", "acp_session", "acp_prompt", "timed_out", "network", "other")
+EXIT_CLASSES = ("usage_limit", "no_login", "catalog_not_ready", "no_model", "bad_args", "refused", "acp_closed", "acp_session", "acp_prompt", "timed_out", "network", "no_output", "other")
 NO_RETRY = ("usage_limit", "no_login", "no_model", "bad_args", "refused")  # asking the same judge again cannot help these
 _EXIT_WORDS = (
+    ("no_login", ("no active subscription", "no_active_subscription")),  # G-0471: Droid's real 402 with no plan (read on the Mac, 2026-12-22): an account fault, not a used up pool; before usage_limit, whose `payment required` also fits it
     ("usage_limit", ("class rate_limited", "usage limit", "limit reached", "rate limit", "quota reached", "individual quota", "resource_exhausted", "too many requests",
                      "increase your limits", "out of credits",
                      "out of free usage", "free_droid_core_unavailable", "payment required",
@@ -80,6 +82,12 @@ _EXIT_WORDS = (
 )
 
 
+def run_class(text) -> str:
+    """G-0471: `exit_class` of the output of a judge run with a bad exit, and `no_output` when the run printed nothing at all (Droid, exit 2,
+    no text: e2e ten). Pure, total, never returns any part of the text."""
+    return "no_output" if isinstance(text, str) and not text.strip() else exit_class(text)
+
+
 def exit_class(text) -> str:
     """A word of EXIT_CLASSES for the output of a run that exited with a bad code. Pure, total, never returns any part of the text."""
     if not isinstance(text, str):
@@ -89,3 +97,39 @@ def exit_class(text) -> str:
         if any(n in low for n in needles):
             return word
     return "other"
+
+
+# G-0472: `umwayi agent run` ends with exit 2 when it REFUSES or stops a run, and says so in one sentence on its own output (umwayi/agents.py).
+# A judge wrapper reads that sentence here, as a supervisor reads the exit status of a service (systemd `status=2/INVALIDARGUMENT`, curl's
+# exit codes): the status says which class, the sentence only adds fixed words. Pure, total, never returns any part of the text.
+REFUSAL_WORDS = ("every_model_used_up", "gate", "limit", "rules", "kill_switch", "run_lock", "stopped", "not_started")
+_USED_UP = re.compile(r"every model is used up until (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) UTC", re.I)
+_REFUSAL_KEYS = (  # the first needle that stands in the sentence names the words
+    ("gate", ("cannot be gated", "not gated")),
+    ("limit", ("limit", "budget", "cap ", "unit")),
+    ("kill_switch", ("kill switch",)),
+    ("run_lock", ("run lock",)),
+    ("rules", ("ask me first", "rule")),
+    ("stopped", ("was stopped",)),
+)
+
+
+def refusal(text) -> dict | None:
+    """What `agent run` said about itself with exit 2: {"klass": "usage_limit" with the "until" epoch (UTC) for `every model is used up until
+    TIME`, or "refused"; "words": a word of REFUSAL_WORDS; "until": epoch or None}, else None when no sentence of the refusals stands in the text."""
+    if not isinstance(text, str):
+        return None
+    m = _USED_UP.search(text)
+    if m:
+        try:
+            until = calendar.timegm(tuple(int(x) for x in m.groups()) + (0,))
+        except (OverflowError, ValueError):
+            until = None
+        return {"klass": "usage_limit", "words": "every_model_used_up", "until": until}
+    low = text.lower()
+    if "nothing was started" not in low and "(exit 2)" not in low:
+        return None
+    for word, needles in _REFUSAL_KEYS:
+        if any(n in low for n in needles):
+            return {"klass": "refused", "words": word, "until": None}
+    return {"klass": "refused", "words": "not_started", "until": None}

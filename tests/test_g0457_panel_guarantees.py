@@ -159,6 +159,20 @@ class NeverTableTests(QueueCase):
         for text in ("postgres", "postpone it", "the poster", "a lamppost", "republishing", "undeleted", "post-merge check", "Keep the keyboard map", "Use a monkey"):
             self.assertIsNone(queuedecide.never_word(row(text)), text)
 
+    def test_every_family_in_a_past_tense_and_a_plural_is_caught_and_harmless_sentences_are_not(self):
+        """G-0469 (guide G-0362 point 4): the table neither misses a form nor swallows everything."""
+        row = lambda text: type("R", (), {"title": text, "recommendation": ""})
+        caught = {"The user pays for it": "payment", "It was paid last week": "payment", "paying the vendor": "payment", "Two payments": "payment",
+                  "We spent the credit": "spend", "spending more": "spend", "He spends it": "spend", "deleting the log": "delete", "It was deleted": "delete",
+                  "Rotate the keys": "key", "Revoke all tokens": "token", "secrets in the file": "secret", "passwords": "password",
+                  "publishing the page": "publish", "She posted it": "post", "destroyed data": "destroy", "The guards": "guard",
+                  "public pages": "public", "billing runs": "billing", "security checks": "security"}
+        for text, hit in caught.items():
+            self.assertEqual(queuedecide.never_word(row(text)), hit, text)
+        for text in ("Rename the helper file", "Close the row for the finished goal", "Keep the keyboard map and the paywall copy", "Add a test for the payload size",
+                     "Use the postgres docs and republishing notes", "Split shard 3 of the CI map", "Tidy the status log"):
+            self.assertIsNone(queuedecide.never_word(row(text)), text)
+
 
 class RemoveKeepsWorkTests(tw.GitGoalCase):
     """A real git repository and a real worktree. `needsyou.remove_clean` is the step the panel takes for a clean leftover."""

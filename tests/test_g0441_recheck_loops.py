@@ -110,6 +110,26 @@ class QueueDecisionTests(RoundCase):
                             and l.endswith("the answer stays with the owner (never-panel: key, a key).") for l in self.out), self.out)
         self.assertEqual(self.run_rows(), [], "the recommendation is given once")
 
+    def test_g0468_a_never_panel_row_costs_one_judge_ask_and_a_silent_judge_is_no_revote(self):
+        asked = []
+        inner = self.judge
+        self.judge = lambda root, agent, prompt: (asked.append(agent), inner(root, agent, prompt))[1]
+        row = self.row("Rotate the key of the deploy", "Do it.")
+        self.assertEqual(self.run_rows(), ["recommended"], self.out)
+        self.assertEqual(len(asked), 1, asked)
+        self.assertTrue(any(l.startswith("Queue decision %s: panel recommends accept the recommendation after 1 rechecks (judges " % row.id)
+                            and l.endswith("the answer stays with the owner (never-panel: key, a key).") for l in self.out), self.out)
+        asked.clear()
+        self.judge = lambda root, agent, prompt: (asked.append(agent), "")[1]  # silent: one ask, no seat change, a counted recheck
+        self.row("Delete the old token file")
+        self.run_rows()
+        self.assertEqual(len(asked), 1, asked)
+        asked.clear()
+        self.judge = lambda root, agent, prompt: (asked.append(agent), inner(root, agent, prompt))[1]
+        self.row("Rename the helper file")  # a plain row keeps two asks; the silent never row is asked once more (a recheck)
+        self.run_rows()
+        self.assertEqual(len(asked), 3, asked)
+
     def test_a_split_is_a_recheck_and_five_leave_it_to_the_owner(self):
         self.verdicts = {"muse-code": "accept", "opencode": "reject"}
         row = self.row("Rename the helper file")

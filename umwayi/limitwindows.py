@@ -19,6 +19,7 @@ import time
 DEFAULT_S = 3600  # a helper that is not in the table
 PROBE_S = 3600  # after a probe that failed again
 MIN_S, MAX_S = 60, 35 * 86400  # a parsed time outside this distance from now is not trusted
+MAX_WAIT_S = 86400  # G-0470: a parsed wait is cut to this, so a wrong parse holds a helper out one day at most
 RETAIN_S = 12 * 3600  # an expired mark is kept this long, so a limit hit right after the return reads as a failed probe
 MONTH = "month_utc"  # the window is the rest of the calendar month, UTC
 
@@ -57,8 +58,8 @@ def window_s(platform, now=None) -> int:
 _UNITS = {"s": 1, "sec": 1, "secs": 1, "second": 1, "seconds": 1, "m": 60, "min": 60, "mins": 60, "minute": 60, "minutes": 60,
           "h": 3600, "hr": 3600, "hrs": 3600, "hour": 3600, "hours": 3600, "d": 86400, "day": 86400, "days": 86400}
 _ALT = r"seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|[smhd]"
-_UNIT = r"(?:" + _ALT + r")\b"
-_AMOUNT = re.compile(r"(\d+(?:\.\d+)?)\s*(" + _ALT + r")\b", re.I)
+_UNIT = r"(?:" + _ALT + r")(?![A-Za-z])"  # G-0470: not `\b`, so `69h19m14s` (the real Antigravity text) reads
+_AMOUNT = re.compile(r"(\d+(?:\.\d+)?)\s*(" + _ALT + r")(?![A-Za-z])", re.I)
 _IN = re.compile(r"(?:reset|resets|retry|try again|available|back|refresh(?:es)?)[^.\n]{0,40}?\b(?:in|after)\s+((?:\d+(?:\.\d+)?\s*" + _UNIT + r"[\s,and]*){1,3})", re.I)
 _RETRY_HEADER = re.compile(r"retry-after\s*[:=]\s*(\d{1,7})\b", re.I)
 _AT_TIME = re.compile(r"(?:reset|resets|retry|try again|available|back|refresh(?:es)?)[^.\n]{0,40}?\bat\s+(\d{1,2}):(\d{2})\s*(am|pm)?\s*(?:utc|gmt|z)?", re.I)
@@ -69,7 +70,8 @@ _EPOCH = re.compile(r"reset[s_ ]*(?:at|time)?\W{0,3}(1[5-9]\d{8})\b", re.I)
 def parse_reset(text, now) -> int | None:
     """The epoch (seconds) a limit message says the limit is lifted, or None. Reads fixed patterns only: "resets in 3 hours", "try again in
     2h 15m", "retry after 90 seconds", `Retry-After: 120`, "resets at 14:00 UTC" (the next such time), an ISO date or date time, and a
-    10 digit epoch after the word reset. A time less than a minute or more than 35 days away is not trusted."""
+    10 digit epoch after the word reset. A time less than a minute or more than 35 days away is not trusted; a time more than 24 hours
+    away is cut to 24 hours (`MAX_WAIT_S`, G-0470), as a client caps an HTTP `Retry-After` it does not trust."""
     if not isinstance(text, str) or not text or not isinstance(now, (int, float)):
         return None
     found = None
@@ -108,7 +110,7 @@ def parse_reset(text, now) -> int | None:
                     found += 86400
     if found is None or not MIN_S <= found - now <= MAX_S:
         return None
-    return int(found)
+    return int(min(found, now + MAX_WAIT_S))
 
 
 def until_for(platform, text, now, again=False) -> int:

@@ -107,7 +107,7 @@ class AgentRunOutcomeTests(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.assertEqual(shadow._agent_run("/r", "u-opencode", "p"), "")
-        self.assertEqual(shadow.last_outcome(), {"why": "ran", "exit": 1, "limit": True, "klass": "usage_limit"})  # G-0425: a bad exit also names its class; G-0430: a limit word is the class usage_limit
+        self.assertEqual({k: v for k, v in shadow.last_outcome().items() if k != "split"}, {"why": "ran", "exit": 1, "limit": True, "klass": "usage_limit"})  # G-0425: a bad exit also names its class; G-0430: a limit word is the class usage_limit
 
     def test_a_run_that_cannot_finish_notes_it_and_raises(self):
         patches = [mock.patch.object(shadow.subprocess, "run", side_effect=OSError("x")),

@@ -138,7 +138,41 @@ def before_vote(root, name: str, helper: str, prompt: str, turn, resume_platform
         return prompt
 
 
-def keep_why(root, name, code, seconds, klass, text, now=None) -> bool:
+def _append_note(root, new) -> bool:
+    """Append lines to the private note (0600, last WHY_LINES lines). Raises on a fault: callers catch."""
+    path = Path(root) / WHY_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        old = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        old = []
+    keep = (old + list(new))[-WHY_LINES:]
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        os.write(fd, ("\n".join(keep) + "\n").encode("utf-8", "replace"))
+    finally:
+        os.close(fd)
+    os.replace(tmp, path)
+    return True
+
+
+def keep_reason(root, name, verdict, now=None) -> bool:
+    """G-0471: the judge's own reason (scrubbed and capped by `panel.scrub_reason`) as one line of the private note `WHY_FILE`
+    (0600, same file and cap as `keep_why`). True when written. Nothing when the verdict has no reason. A fault here is never an error."""
+    try:
+        reason = panel.scrub_reason(getattr(verdict, "reason", ""))
+        if not reason:
+            return False
+        home, user = os.path.expanduser("~"), os.environ.get("USER", "")
+        reason = sessionfacts._scrub(reason, home, user)[:panel.MAX_REASON]
+        day = time.strftime("%Y-%m-%d", time.gmtime(time.time() if now is None else now))
+        return _append_note(root, ["%s judge %s: %s, reason: %s" % (day, name, verdict.verdict, reason)])
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def keep_why(root, name, code, seconds, klass, text, now=None, words=None) -> bool:
     """Private note of a judge run that was silent or had no verdict tag. True when written. A fault here is never an error."""
     try:
         home, user = os.path.expanduser("~"), os.environ.get("USER", "")
@@ -146,21 +180,9 @@ def keep_why(root, name, code, seconds, klass, text, now=None) -> bool:
         head = "%s judge %s: exit %s, %.1f s, class %s" % (
             time.strftime("%Y-%m-%d", time.gmtime(time.time() if now is None else now)), name,
             code if isinstance(code, int) and not isinstance(code, bool) else "none", seconds, klass or "none")
+        if isinstance(words, str) and words:  # G-0472: the fixed words of a refusal by `agent run`
+            head += ", refused by agent run (%s)" % words
         new = [head] + ["  line, data: " + sessionfacts._scrub(ln, home, user)[:200] for ln in tail]
-        path = Path(root) / WHY_FILE
-        path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            old = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
-            old = []
-        keep = (old + new)[-WHY_LINES:]
-        tmp = path.with_name(path.name + ".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        try:
-            os.write(fd, ("\n".join(keep) + "\n").encode("utf-8", "replace"))
-        finally:
-            os.close(fd)
-        os.replace(tmp, path)
-        return True
+        return _append_note(root, new)
     except Exception:  # noqa: BLE001
         return False
