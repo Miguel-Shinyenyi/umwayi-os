@@ -40,7 +40,7 @@ import time
 from pathlib import Path
 
 from deploy import judgeprime, notify, review, shadow
-from umwayi import failurectx, kill, logbook, needsyou, panel, queuedecide, rolerotation, roleseats, rules
+from umwayi import diligence, failurectx, kill, logbook, needsyou, panel, queuedecide, rolerotation, roleseats, rules
 from umwayi.errors import UmwayiError
 
 VETO_FILE = "STOP-MERGE"
@@ -635,7 +635,8 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
         lines = [f"You are a judge. You only read: change no file, run nothing that writes. Use no tool. Subject: {subject}.",
                  judgeprime.TOP_LINE,  # G-0455: the verdict line instruction at the top too, for a prompt that is cut
                  question, f"Codes you may use: {', '.join(panel.CODES)}. An accept has exactly the code ok.",
-                 "A reject with the code scope must name a file it judges in its one short sentence."]
+                 "A reject with the code scope must name a file it judges in its one short sentence.",
+                 diligence.JUDGE_BLOCK.rstrip("\n")]  # G-0464: outside the capped context blocks
         if data:
             lines += shadow.data_block(n, "What you judge", data)
         if goals:
