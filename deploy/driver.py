@@ -779,6 +779,8 @@ class Driver:
             line = goalcost.cost_line(self.root, self.today())
             if line:
                 self.out(f"Project {self.p.id}: {line}")
+        except Exception:  # noqa: BLE001
+            pass
 
     def _timed(self, phase, fn):
         """G-0485: run `fn` and add its seconds (this driver's clock) to the panel phase `phase`."""
