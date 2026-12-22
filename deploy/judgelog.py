@@ -44,6 +44,12 @@ UNAVAILABLE = ("usage_limit", "refused", "catalog_not_ready", "no_login", "no_mo
 ONE_WORD = "Answer with exactly one word: accept or reject, then a reason word."
 GAVE_NOTHING = "Judge gave nothing usable."  # `panel.parse_lenient` reads it as a reject with the code unclear
 _NONCE = re.compile(r"^Nonce: ([0-9a-f]+)\s*$", re.MULTILINE)
+# G-0477: the repair of a judge that keeps its vote in a resumed session is SHORT. The vote (8 to 11 KB) is in the session already;
+# the first repair sent it a second time with the shape lines after it, and the one word repair put `Answer with exactly one word` under a
+# prompt that asks for a verdict line (two asks that disagree). A real copilot run on the Mac (2026-12-22) answered a 562 byte repair of
+# a vote held in its session with a well formed verdict line. It names no vote text, so it never starts the primer turn (`is_vote`).
+SAME_VOTE = ("This is a repair of the vote you were asked in your last turn of this session, not a new vote. Judge it from what you "
+             "were given there. ")
 
 
 def _codes(v) -> str:
@@ -117,13 +123,28 @@ class JudgeLog:
             try:
                 found = _NONCE.findall(prompt)
                 self.out(f"Panel judge {agent}: asking once more with the verdict line shape (why {again}).")
-                text = self._call(root, agent, prompt + "\n\n" + verdictwhy.reminder(found[-1]), *args, **kw)
+                tail = verdictwhy.reminder(found[-1])
+                text = self._call(root, agent, self._short(root, agent, found[-1], tail) or prompt + "\n\n" + tail, *args, **kw)
             except Exception:  # noqa: BLE001  the extra ask never loses the first answer: it was a silent one, kept as it was
                 pass
         if agent in self.unavailable:
             self.last[agent] = None
             return text if isinstance(text, str) else ""
         return self._repair(root, agent, prompt, text, args, kw)
+
+    def _short(self, root, agent, nonce, tail) -> str | None:
+        """G-0477: the short repair prompt (`SAME_VOTE`, the tail, the nonce line) when the judge's last run left the vote in a resumed
+        session of a platform that resumes (`shadow.JUDGE_RESUME_PLATFORMS`), else None (the full prompt goes again, as before)."""
+        try:
+            if not (isinstance(root, (str, bytes)) or hasattr(root, "__fspath__")):
+                return None
+            if shadow.platforms_of(root, [agent])[0] not in shadow.JUDGE_RESUME_PLATFORMS:
+                return None
+            if judgeprime.session_state(root, agent) != "resumed":
+                return None
+        except Exception:  # noqa: BLE001  closed: the full prompt goes again
+            return None
+        return SAME_VOTE + tail + "\nNonce: " + nonce
 
     def _repair(self, root, agent, prompt, text, args, kw):
         """G-0446: a reply with no verdict word at all is asked for one word, once; if that gives nothing, the judge's vote is a real
@@ -144,7 +165,7 @@ class JudgeLog:
         except Exception:  # noqa: BLE001  a line never breaks a vote
             pass
         try:
-            said = self._call(root, agent, prompt + "\n\n" + ONE_WORD, *args, **kw)
+            said = self._call(root, agent, self._short(root, agent, found[-1], ONE_WORD) or prompt + "\n\n" + ONE_WORD, *args, **kw)
         except Exception:  # noqa: BLE001
             said = ""
         if agent in self.unavailable:

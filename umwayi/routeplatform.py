@@ -243,7 +243,7 @@ def reply_text(cli, stdout):
     `assistant.message` line). The echo of the prompt never counts."""
     if not isinstance(stdout, str):
         return None
-    text = clisession.answer_text(SHAPE_OF.get(cli, cli), stdout[:clisession.MAX_TEXT])
+    text = clisession.answer_text(SHAPE_OF.get(cli, cli), stdout[:clisession.ANSWER_MAX])
     return None if text is None else text[:MAX_REPLY]
 
 
