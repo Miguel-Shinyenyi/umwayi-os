@@ -24,7 +24,7 @@ import sys
 import time
 from pathlib import Path
 
-from umwayi import scan, taskqueue
+from umwayi import goalpacket, scan, taskqueue
 from umwayi.errors import UmwayiError
 from umwayi.fsutil import atomic_write
 
@@ -41,7 +41,13 @@ DOC_DIR = "docs"
 STAMP = "scan-dead-day.json"
 LINE = "Scan: %d candidates, %d rows queued"
 LINE_SKIPPED = "Scan: skipped, done today"
-RECOMMENDATION = "Plan this as a task: check the candidate, then remove it or say why it stays. Answering this queue item starts nothing."
+RECOMMENDATION = "Plan this as a task: check the candidate and say whether it is still needed. Answering this queue item starts nothing."
+SUFFIX = "; plan whether it is still needed"
+# G-0512: the guard files and never-panel paths the scan never names. The list of `goalpacket.PROTECTED` (the goal guard) and
+# `scan.NEVER_FILES` and `scan.NEVER_DIRS` are read live, so they cannot drift; these are the guarded panel files on top.
+GUARD_FILES = ("rules.yaml", "agents.yaml", "units.yaml", "autonomy.yaml", "guidance.yaml", "credits.yaml", "jobs.yaml",
+               "queue.md", "main-goal.md", ".github/", "deploy/panelstep.py", "umwayi/panel.py", "deploy/shadow.py",
+               "deploy/judgelog.py", "deploy/driver.py", "deploy/judgeprime.py", "deploy/autocount.py", "umwayi/goalloop.py")
 _DOC_PATH = re.compile(r"`((?:umwayi|deploy|tools|tests)/[A-Za-z0-9_./-]+\.(?:py|md|json|yaml))`")
 _PLACEHOLDER = re.compile(r"[<>*{}$]|NNNN|NN\b|XXXX|_NNNN")
 _GOAL_DIR = ".umwayi/goals"
@@ -55,7 +61,19 @@ def say(line) -> None:
 
 
 def _never(rel: str) -> bool:
-    return scan._skip_rel(rel)
+    """True for a path no row may name: the scan's never list, the goal guard list, or a guarded panel file."""
+    if scan._skip_rel(rel) or goalpacket.is_protected(rel):
+        return True
+    for g in GUARD_FILES:
+        if rel == g or (g.endswith("/") and rel.startswith(g)) or ("/" not in g and rel.rsplit("/", 1)[-1] == g):
+            return True
+    return False
+
+
+def guarded(finding) -> bool:
+    """True when the finding's file or any path in its reason is a never path."""
+    words = re.findall(r"[A-Za-z0-9_.][A-Za-z0-9_./-]*", "%s %s" % (finding.get("file", ""), finding.get("why", "")))
+    return any(_never(w) for w in words)
 
 
 def find_modules(root, budget=None) -> list:
@@ -153,11 +171,11 @@ def find(root, goal_text="", now=None) -> list:
 
 def title(finding) -> str:
     """`Shadow: scan: dead code candidate: module umwayi/x.py (why)`. Fixed words and a path only."""
-    text = "%s %s %s (%s)" % (HEAD, finding["kind"], finding["file"], finding["why"])
-    text = text.replace("|", "/")
-    if len(text) > taskqueue.MAX_TITLE:
-        text = text[:taskqueue.MAX_TITLE - 4].rstrip() + " ..."
-    return text
+    text = ("%s %s %s (%s)" % (HEAD, finding["kind"], finding["file"], finding["why"])).replace("|", "/")
+    room = taskqueue.MAX_TITLE - len(SUFFIX)
+    if len(text) > room:
+        text = text[:room - 4].rstrip() + " ..."
+    return text + SUFFIX
 
 
 def _open_rows(root) -> list:
@@ -178,6 +196,8 @@ def queue(root, findings, when) -> int:
         open_n = len(_open_rows(root))
         closed = _closed_titles(root)
         for f in findings:
+            if guarded(f):
+                continue
             if added >= MAX_NEW or open_n + added >= MAX_OPEN:
                 break
             text = title(f)

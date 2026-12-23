@@ -3254,6 +3254,59 @@ class Q0593Step14OrphanBranchTests(RunCmdCase):
         path = gg.worktree_path(gg.real_root(self.root), goal, self.T1)
         self.assertTrue(os.path.lexists(path), "a tree with a change stays")
 
+    def _kept_with_uncommitted(self, touch):
+        """G-0512: the merge tool leaves uncommitted work in the re-made tree (`touch(path)`) and fails. The removal refuses."""
+        goal = self.capped_answered()
+        self.unhouse(goal)
+        calls = []
+
+        def merge(wt, env):
+            calls.append(wt)
+            touch(wt)
+            return 3
+        self.start_with_merge(goal, merge)
+        path = gg.worktree_path(gg.real_root(self.root), goal, self.T1)
+        self.assertTrue(os.path.lexists(path), "the tree with uncommitted work stays")
+        self.assertTrue(rs.git(path, "status", "--porcelain").strip(), "the work is still there")
+        self.assertTrue(self.branch_tip(), "the branch stays")
+        self.assertEqual(len(calls), 1)
+        return goal
+
+    def test_removal_refuses_with_an_untracked_file_and_keeps_tree_and_branch(self):
+        def touch(wt):
+            with open(os.path.join(wt, "untracked.txt"), "w", encoding="utf-8") as f:
+                f.write("mine\n")
+        self._kept_with_uncommitted(touch)
+
+    def test_removal_refuses_with_a_modified_tracked_file_and_keeps_tree_and_branch(self):
+        def touch(wt):
+            name = rs.git(wt, "ls-files").split()[0]
+            with open(os.path.join(wt, name), "a", encoding="utf-8") as f:
+                f.write("\nchanged\n")
+        self._kept_with_uncommitted(touch)
+
+    def test_the_merge_retry_runs_once_for_one_head_across_two_passes(self):
+        # G-0512: the tool fails twice for the same head. Pass one: the first run and one retry, 2 calls. Pass two in the same
+        # slice (the tree is made again at the same head): the memo `merge_retry_head` is found, one call only, no retry.
+        goal = self.capped_answered()
+        self.unhouse(goal)
+        calls = []
+
+        def merge(wt, env):
+            calls.append(wt)
+            return 3
+        self.start_with_merge(goal, merge)
+        self.assertEqual(len(calls), 2, "the first run and one retry")
+        from umwayi import goalstate as gs
+        memo = gs.goal_dir(self.root, goal) / "T-01.merge-retry.json"
+        self.assertTrue(memo.exists())
+        self.assertEqual(json.loads(memo.read_text(encoding="utf-8"))["merge_retry_head"], self.branch_tip())
+        self.assertEqual(self.task_state(goal), ("needs owner", "stale"), self.warned)
+        self.assertEqual(self.answer(goal, "yes"), 0, self.warned)
+        self.start_with_merge(goal, merge)
+        self.assertEqual(len(calls), 3, "the second pass for the same head runs the tool once and retries nothing")
+        self.assertFalse(any("runs once more" in line for line in self.said), self.said)
+
     def test_an_empty_branch_is_kept_and_the_task_builds_from_the_start_in_it(self):
         goal = self.empty_answered()
         base = self.record(goal)["base"]

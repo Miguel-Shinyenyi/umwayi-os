@@ -3763,6 +3763,30 @@ class _Run:
         except (UmwayiError, gg.GitError, gg.Refused, gg.PathRefused, ValueError, OSError):
             return False
 
+    def merge_retry_path(self):
+        """G-0512: the memo of the one retry, `T-NN.merge-retry.json` beside the task file (a name the task list does not match)."""
+        return gs.goal_dir(self.root, self.goal) / f"{gs._task_id(self.task)}.merge-retry.json"
+
+    def merge_retry_head(self):
+        """The head the one retry was already used for, else ''. Unreadable is ''."""
+        try:
+            data = json.loads(self.merge_retry_path().read_text(encoding="utf-8"))
+            return data.get("merge_retry_head", "") if isinstance(data, dict) else ""
+        except (OSError, ValueError, UmwayiError):
+            return ""
+
+    def merge_retry_once(self):
+        """G-0512: True once per head. The head is written to the memo before the retry runs, so a later pass in the same slice or
+        a later slice (a tree made again at the same head) finds it and runs no second retry. A memo that cannot be written is False."""
+        try:
+            head = GIT.head(self.root, self.worktree)
+            if not head or self.merge_retry_head() == head:
+                return False
+            fsutil.atomic_write(self.merge_retry_path(), (json.dumps({"merge_retry_head": head}) + "\n").encode("utf-8"), 0o600)
+            return True
+        except (UmwayiError, gg.GitError, ValueError, OSError):
+            return False
+
     def merge_main(self):
         """G-0034: after the builder and the scope check, before the tester. When the task's worktree has tools/merge_main.py,
         `env.merge_main` runs it there and the reviewed tip becomes the worktree's head, so the tester sees the merged tip.
@@ -3772,7 +3796,7 @@ class _Run:
         if not has_merge_tool(self.worktree) or not _tool_on(self.root, "merge_main"):
             return
         code = self.env.merge_main(str(self.worktree), tool_environ(self.env.child_environ()))
-        if code != 0 and self.merge_retry_ok():
+        if code != 0 and self.merge_retry_ok() and self.merge_retry_once():
             # G-0502 (e2e 13): the root holds the remote main and the tree is as it was, so the first exit may be a hiccup of the
             # fetch. One more run before the task parks as `stale` and waits for a loop pass to queue it again.
             self.say(f"Goal {self.goal} task {self.task}: tools.merge_main ended with exit "
