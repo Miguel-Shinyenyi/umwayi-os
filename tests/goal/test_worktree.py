@@ -425,9 +425,9 @@ class OwnerCopyTests(RepoMixin, FakeRoot):
         seen = []
         real = gg._spawn
 
-        def spy(argv):
+        def spy(argv, **kw):
             seen.append(list(argv))
-            return real(argv)
+            return real(argv, **kw)
 
         with mock.patch.object(gg, "_spawn", spy):
             made = self.start()
