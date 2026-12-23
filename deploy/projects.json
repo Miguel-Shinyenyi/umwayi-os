@@ -15,9 +15,9 @@
       "panel": ["u-guide", "u-opencode", "u-copilot", "u-droid"],
       "panel_approves": true,
       "panel_after": 3,
-      "guides": ["u-guide2", "u-copilot", "u-opencode", "u-droid", "u-codex", "u-vibe", "u-agy", "u-cursor", "u-grok", "u-bedrock-gptoss", "u-bedrock-qwen", "u-bedrock-nova"],
+      "guides": ["u-guide2", "u-copilot", "u-opencode", "u-droid", "u-codex", "u-vibe", "u-agy", "u-cursor", "u-grok", "u-bedrock-qwen"],
       "builders": ["u-builder", "u-copilot-build", "u-opencode-build", "u-droid-build", "u-codex-build", "u-vibe-build", "u-agy-build", "u-cursor-build", "u-grok-build", "u-hermes-build"],
-      "testers": ["u-tester", "u-copilot", "u-opencode", "u-droid", "u-codex", "u-vibe", "u-agy", "u-cursor", "u-grok", "u-bedrock-gptoss", "u-bedrock-qwen", "u-bedrock-nova"]
+      "testers": ["u-tester", "u-copilot", "u-opencode", "u-droid", "u-codex", "u-vibe", "u-agy", "u-cursor", "u-grok"]
     }
   ]
 }
