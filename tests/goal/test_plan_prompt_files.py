@@ -23,6 +23,13 @@ class PlanPromptFilesTests(unittest.TestCase):
     def test_it_says_to_list_every_existing_test_that_pins_the_changed_behavior(self):
         self.assertIn("List in the files every existing test that pins the behavior the change alters", self.prompt)
 
+    def test_a_file_that_defines_a_changed_name_belongs_in_files_not_in_context(self):
+        """Q-1234: its own constant, one fixed sentence, once, before the owner text."""
+        line = ("A file that the change edits, or that defines a name the change edits, belongs in Files, not in Context.")
+        self.assertEqual(gr.FILES_NOT_CONTEXT_LINE, line + "\n")
+        self.assertEqual(self.prompt.count(line), 1)
+        self.assertLess(self.prompt.index(line), self.prompt.index("-----BEGIN OWNER TEXT-----"))
+
     def test_the_part_files_are_still_added_by_right_and_not_listed(self):
         self.assertIn("umwayi adds two files to every task by right: docs-parts/status-log/G-NNNN-T-NN.md and "
                       "docs-parts/known-limits/G-NNNN-T-NN.md", self.prompt)

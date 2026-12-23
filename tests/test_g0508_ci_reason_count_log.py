@@ -43,6 +43,20 @@ class ReadRunsWhy(unittest.TestCase):
                            (b"Unknown JSON field: \"attempt\"", "field"), (b"boom", "gh_error")):
             self.assertEqual(goalpr.why_word(text), word)
 
+    def test_the_two_callers_share_one_reason_table(self):
+        """G-0529: goalpr and goalci take their words from umwayi/ghwhy.py, not from copies."""
+        from umwayi import ghwhy
+        self.assertIs(goalpr.ghwhy, ghwhy)
+        self.assertIs(goalci.ghwhy, ghwhy)
+        self.assertEqual(goalpr.why_word, ghwhy.why_word)
+        for word in ("permission", "auth", "rate_limit", "not_found", "field", "network", "timeout", "no_gh", "gh_error",
+                     "bad_call", "not_json", "not_list", "bad_row", "unknown"):
+            self.assertIn(word, ghwhy.ALL_WORDS)
+        words = {self.read(1, b"", w)[1] for w in ghwhy.CALL_WORDS}
+        words |= {self.read(0, b"nope")[1], self.read(0, b"{}")[1], self.read(0, json.dumps(rows(attempt=0)).encode())[1],
+                  goalci.read_runs_why("gh", REPO, SHA)[1]}
+        self.assertLessEqual(words, set(ghwhy.ALL_WORDS))
+
     def test_read_runs_keeps_the_word(self):
         with mock.patch.object(goalpr, "_gh", lambda argv: (1, b"")):
             self.assertIsNone(goalci.read_runs(GH, REPO, SHA))

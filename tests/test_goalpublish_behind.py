@@ -171,7 +171,7 @@ class FixedArgvTests(Behind):
         self.in_review()
         starts = []
 
-        def fake_spawn(argv, cwd, environ):
+        def fake_spawn(argv, cwd, environ, **kw):
             # Q-0542: the root's own copy runs with the worktree as its folder; the double exits 0 and merges nothing
             starts.append((argv, cwd, environ))
             proc = mock.Mock()

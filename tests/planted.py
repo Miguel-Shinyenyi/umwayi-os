@@ -9,6 +9,7 @@ Standard library only.
 from __future__ import annotations
 
 import subprocess
+import tempfile
 from pathlib import Path
 
 FILES = {
@@ -125,6 +126,16 @@ RULES = (
     "    matchers:\n"
     "      type: write_file\n"
 )
+
+
+def planted_tmp() -> tempfile.TemporaryDirectory:
+    """A temp folder for a planted project whose name cannot match a rule.
+
+    The rules match on the absolute path, and a random temp name that ends in
+    "db" puts "db/" in every path under it, so every file asks (G-0521). The
+    fixed ending "-x" closes that: the random part is never followed by a slash.
+    """
+    return tempfile.TemporaryDirectory(prefix="planted-", suffix="-x")
 
 
 def add_rules_file(root, text: str = RULES) -> Path:

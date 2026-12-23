@@ -23,6 +23,7 @@ class RootState:
     pulls: dict = field(default_factory=dict)  # (goal, task) -> pull request number, for tasks in review
     task_reasons: dict = field(default_factory=dict)  # (goal, task) -> reason word
     plan_reasons: dict = field(default_factory=dict)  # goal -> fixed reason word of a waiting plan
+    handled: tuple = ()  # G-0527: (goal, task) of a task that needs the owner whose gap row is open: nobody needs to tell the owner
 
 
 def spent_today_uu(root, day: str) -> int | None:
@@ -105,6 +106,15 @@ def _plan_guard_file(root, goal: str) -> bool:
     return False
 
 
+def _handled(root, goal, task, reason) -> bool:
+    """G-0527: True when the gap row of this wait is open (`goal.handled_gap`), so the panel and goal creation act."""
+    try:
+        from umwayi import goal as gl
+        return gl.handled_gap(root, goal, task, reason) is not None
+    except Exception:  # noqa: BLE001  an unread row is a wait the owner is told
+        return False
+
+
 def read(root, day: str) -> RootState:
     root = Path(root)
     try:
@@ -115,7 +125,7 @@ def read(root, day: str) -> RootState:
         rows = tuple(r.id for r in taskqueue.list_rows(root, status="open", kind="decision"))
     except (UmwayiError, OSError):
         rows = None if (root / "queue.md").exists() else ()
-    tasks, plans, pulls, task_reasons, plan_reasons = {}, [], {}, {}, {}
+    tasks, plans, pulls, task_reasons, plan_reasons, handled = {}, [], {}, {}, {}, []
     try:
         for goal in gs.list_goals(root):
             g = gs.read_goal(root, goal)
@@ -132,6 +142,8 @@ def read(root, day: str) -> RootState:
                 reason = got.get("reason")
                 if isinstance(reason, str) and reason:
                     task_reasons[(goal, task)] = reason
+                    if state == "needs owner" and _handled(root, goal, task, reason):
+                        handled.append((goal, task))
                 if state == "in review":
                     try:
                         number = goalpr.own_number(root, goal, task)
@@ -142,4 +154,4 @@ def read(root, day: str) -> RootState:
     except (UmwayiError, OSError, KeyError, TypeError):
         tasks, plans, task_reasons, plan_reasons = None, None, {}, {}
     return RootState(killed, spent_today_uu(root, day), rows, tasks, None if plans is None else tuple(plans), pulls,
-                     task_reasons, plan_reasons)
+                     task_reasons, plan_reasons, tuple(handled))

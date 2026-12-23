@@ -43,12 +43,11 @@ A helper keeps one session per project across tasks and roles, and a busy helper
 
 ### What it does not do
 
-- It does not swap during a pause: the same helper starts again after the wait (`usagepause`), as before.
+- It does not swap during a pause. A builder that reaches its limit is swapped at once by the limit swap when another helper is free (G-0531, see [helper sessions](helper-sessions.md), `Limit swap carries the work`); only when none is free does the same helper start again after the wait (`usagepause`).
 - It does not add a route or a page: a swap that waits on a person is shown by the existing switch list (`seats.waiting`) and the
   existing ask path.
 - It does not choose a builder that no approved goal names (the same rule as the fix try rotation).
-- It does not carry the previous helper's uncommitted files across: a swapped builder gets the notes, the code map slice and
-  the diff of its worktree as text (see `## Hand over`), and the worktree is the one the loop made for it.
+- A swapped builder keeps the worktree: the files the previous helper left uncommitted are still in it (G-0531), and the hand over text names them, with the notes, the code map slice and the diff (see `## Hand over`).
 
 Files: `umwayi/seats.py` (`builder_choice`, `builder_limited`), `umwayi/datarule.py` (`reads_user_text`), `umwayi/goalrun.py` (`SEATS_ENV`,
 `_Run.agent_of`, `_Run.seated`, `_Run._pick_seated`, `_Run.seat_limited`, the model drop in `prepare_role`, the hook in

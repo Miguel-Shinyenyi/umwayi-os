@@ -452,6 +452,127 @@ MERGE_ARGV = (sys.executable, os.path.join(str(_UMWAYI_ROOT), "tools", "merge_ma
 MERGE_TIMEOUT_S = 3600.0
 
 
+def merge_failed_path(root, goal, task):
+    """G-0522: the memo `T-NN.merge-failed.json` beside the task file (a name the task list does not match)."""
+    return gs.goal_dir(root, goal) / f"{gs._task_id(task)}.merge-failed.json"
+
+
+def merge_failed_cause(root, goal, task) -> str:
+    """G-0522: the cause word of a merge tool that failed for the branch as it is now, else ''. The loop does not queue a stale wait
+    again while this is set: the same tree would fail the same way. A moved branch, a missing or a bad memo is ''. Reads only."""
+    try:
+        data = json.loads(merge_failed_path(root, goal, task).read_text(encoding="utf-8"))
+        head = GIT.branch_tip(root, gp.branch_name(goal, task))
+        if isinstance(data, dict) and head and data.get("head") == head and data.get("cause") in MERGE_CAUSES:
+            return data["cause"]
+    except (OSError, ValueError, UmwayiError):
+        pass
+    return ""
+
+
+def merge_noise_path(root, goal, task):
+    """G-0526 (Q-1238): the memo `T-NN.merge-noise.json` beside the task file: the branch tip for which the loop already cleaned its own
+    files out of the tree and made the one extra merge attempt (`head`), and the tip for which it said the dirty line (`said`)."""
+    return gs.goal_dir(root, goal) / f"{gs._task_id(task)}.merge-noise.json"
+
+
+def _read_noise_memo(root, goal, task) -> dict:
+    try:
+        data = json.loads(merge_noise_path(root, goal, task).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError, UmwayiError):
+        return {}
+
+
+def _write_noise_memo(root, goal, task, **change) -> bool:
+    data = dict(_read_noise_memo(root, goal, task), **change)
+    try:
+        fsutil.atomic_write(merge_noise_path(root, goal, task), (json.dumps(data) + "\n").encode("utf-8"), 0o600)
+        return True
+    except (UmwayiError, OSError):
+        return False
+
+
+def clear_own_noise(root, goal, task):
+    """G-0526 (Q-1238): the tree the merge tool ran in holds files of the loop's own (`goalgit.OWN_NOISE_DIRS`, `OWN_NOISE_SUFFIXES`: the
+    `.umwayi` folder, caches, `.pyc`) and the tool refused with "the tree has changes". Delete those files, and only those: an untracked file
+    of the loop's own, never a tracked change, never any other file. Returns the entries (status code and path) that are left in the tree
+    after that; [] means it is clean, or the folder is gone. Never raises."""
+    try:
+        path = gg.worktree_path(gg.real_root(root), goal, task)
+        if not os.path.lexists(path):
+            return []
+        entries = GIT.status(root, path)
+        noise = [p for code, p in entries if code == "??" and gg.is_noise(p)]
+        if noise:
+            gg.clear_noise(path, noise)
+            entries = GIT.status(root, path)
+        return entries
+    except (gg.Refused, gg.GitError, gg.PathRefused, UmwayiError, ValueError, OSError):
+        return [("??", "(the tree could not be read)")]
+
+
+def merge_noise_once(root, goal, task, say=None) -> bool:
+    """G-0526 (Q-1238): for a task parked by `tools.merge_main` with the cause `root_dirty`. True once per branch tip when its tree holds
+    no change that is not the loop's own noise after the noise is deleted: the loop may then queue the task for the one extra merge
+    attempt (the memo is written first). When anything else is in the tree, the task stays parked and one fixed line names the tree's
+    first five paths (`goalgit.dirty_line`), once per tip. Never raises; False for any doubt."""
+    try:
+        head = GIT.branch_tip(root, gp.branch_name(goal, task))
+        if not head:
+            return False
+        memo = _read_noise_memo(root, goal, task)
+        if memo.get("head") == head:
+            return False
+        left = clear_own_noise(root, goal, task)
+        if left:
+            if say is not None and memo.get("said") != head and _write_noise_memo(root, goal, task, said=head):
+                say(gg.dirty_line(goal, task, left) + ". It stays parked until the owner looks.")
+            return False
+        return _write_noise_memo(root, goal, task, head=head)
+    except (gg.Refused, gg.GitError, UmwayiError, ValueError, OSError):
+        return False
+
+
+def scope_out_path(root, goal, task):
+    """G-0526 (Q-1237): the memo `T-NN.scope-out.json` beside the task file (a name the task list does not match): the paths a failed try
+    changed outside its packet, the commit before the try and the branch tip the failure left."""
+    return gs.goal_dir(root, goal) / f"{gs._task_id(task)}.scope-out.json"
+
+
+def read_scope_out(root, goal, task):
+    """The memo as a dict with `before`, `tip` and `paths` (pairs of name-status code and path), or None when there is none or it is bad."""
+    try:
+        data = json.loads(scope_out_path(root, goal, task).read_text(encoding="utf-8"))
+    except (OSError, ValueError, UmwayiError):
+        return None
+    ok = isinstance(data, dict) and all(isinstance(data.get(k), str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", data[k])
+                                        for k in ("before", "tip"))
+    paths = data.get("paths") if ok else None
+    if not (isinstance(paths, list) and 0 < len(paths) <= MAX_SCOPE_OUT
+            and all(isinstance(e, list) and len(e) == 2 and all(isinstance(x, str) for x in e) for e in paths)):
+        return None
+    return {"before": data["before"], "tip": data["tip"], "paths": [(c, p) for c, p in paths]}
+
+
+MAX_SCOPE_OUT = 200
+
+
+def drop_scope_out(root, goal, task):
+    try:
+        scope_out_path(root, goal, task).unlink()
+    except OSError:
+        pass
+
+
+def reverted_line(paths) -> str:
+    """G-0526: the fixed part of the fix brief that names the paths umwayi took out of the branch again: at most 5, each cut at 80
+    characters, only printable characters, with the number of the rest. The paths are data from git, not words of a helper."""
+    shown = ["".join(c if c.isprintable() else "?" for c in p)[:gg.SHOWN_PATH_CHARS] for p in list(paths)[:gg.SHOWN_PATHS]]
+    more = len(paths) - len(shown)
+    return ", ".join(shown) + (f" and {more} more" if more > 0 else "")
+
+
 def has_merge_tool(worktree):
     """True when the task's worktree holds tools/merge_main.py as a regular file (not a link, not a folder)."""
     try:
@@ -483,7 +604,7 @@ def _run_tool(argv, worktree, environ):
     if time_left() == 0:
         return None
     try:
-        proc = _spawn(list(argv), worktree, environ)
+        proc = _spawn(list(argv), worktree, environ, stderr=subprocess.STDOUT)  # G-0522: one pipe, so the tool's own line can be named
     except (OSError, ValueError):
         return None
     return _finish_tool(proc)[0]
@@ -500,6 +621,26 @@ def last_tool_output() -> bytes:
 
 def clear_tool_output() -> None:
     _TOOL_OUT[0] = b""
+
+
+MERGE_CAUSES = ("merge_conflict", "root_dirty", "other")  # G-0522: the fixed cause words of a merge tool that could not run
+
+
+def merge_cause(text) -> tuple:
+    """G-0522: (cause word, one line of the tool's own words) of the output of a failed `tools.merge_main`. The tool writes fixed
+    sentences ("Ask me first: the tree has changes ...", "... these paths conflict ..."), so the cause is read from them: `root_dirty`,
+    `merge_conflict`, else `other`. The line is the tool's own "Ask me first" line, else its first line, redacted and cut; never the
+    lines after it (they name files). No output gives ("other", "")."""
+    try:
+        lines = [ln.strip() for ln in (text.decode("utf-8", "replace") if isinstance(text, bytes) else str(text or "")).splitlines()
+                 if ln.strip()]
+    except (AttributeError, ValueError):
+        return "other", ""
+    ask = next((ln for ln in lines if ln.startswith("Ask me first:")), "")
+    low = ask.lower()
+    cause = "root_dirty" if "tree has changes" in low else "merge_conflict" if "conflict" in low else "other"
+    pick = ask or (lines[0] if lines else "")
+    return cause, _gate_text(pick) if pick else ""
 
 
 def _finish_tool(proc):
@@ -1152,6 +1293,13 @@ def _test_paragraphs(test_command):
             "no discover, no whole test folder.\n")
 
 
+# G-0527: Codex wrote a plan line with one closing brace too many, so the plan was refused as unclear. The model text is never repaired;
+# every guide is told the rule instead.
+PLAN_JSON_RULE = ("The JSON on the UMWAYI-PLAN line must be one line with balanced braces and brackets; check that it parses "
+                  "before you answer.\n")
+FILES_NOT_CONTEXT_LINE = ("A file that the change edits, or that defines a name the change edits, belongs in Files, not in Context.\n")  # Q-1234
+
+
 def _planning_text(goal_text, nonce, more="", own=None, test_command=None):
     own_line, test_line, check_line, scope_line = _own_paragraph(own), *_test_paragraphs(test_command)
     return (
@@ -1171,6 +1319,7 @@ def _planning_text(goal_text, nonce, more="", own=None, test_command=None):
         "must change but that is not listed fails the scope check.\n"
         "List in the files every existing test that pins the behavior the change alters, so the builder may update it: "
         "an old test that asserts the old behavior fails once the change is made.\n"
+        + FILES_NOT_CONTEXT_LINE
         + test_line
         + check_line
         + scope_line +
@@ -1184,6 +1333,7 @@ def _planning_text(goal_text, nonce, more="", own=None, test_command=None):
         '{"covered": true} and nothing else. Do this only after you have read the code or the test that shows it, never on a guess.\n'
         "Print exactly one last line: UMWAYI-PLAN <nonce> <json>, where <json> is one object "
         '{"tasks": [{"goal": ..., "context": [...], "checks": [...], "size": N, "files": [...]}]} on that one line.\n'
+        + PLAN_JSON_RULE
         + more +
         "The goal is the owner's text, between the marks:\n"
         "-----BEGIN OWNER TEXT-----\n" + goal_text + "\n-----END OWNER TEXT-----\n"
@@ -1204,7 +1354,10 @@ def unclear_first_word(token) -> str:
     return word if word in UNCLEAR_WORDS else "other"
 
 
-def guide_unclear_line(name, reader) -> str:
+PARSE_WORDS = ("missing", "doubled", "nonce", "json", "shape", "size")  # G-0524: the words of `goalpacket.parse_result_line`
+
+
+def guide_unclear_line(name, reader, parse=None) -> str:
     """G-0519: `Guide NAME answer refused as unclear: S chars, N lines, first word WORD`, fixed shape. `S` is the size of the
     reply the run printed, `N` its lines. The name is cut to a plain agent name; no text of the answer is in the line."""
     safe = name if isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,60}", name) else "unknown"
@@ -1213,7 +1366,15 @@ def guide_unclear_line(name, reader) -> str:
     size = size if isinstance(size, int) and not isinstance(size, bool) else 0
     lines = lines if isinstance(lines, int) and not isinstance(lines, bool) else 0
     first = unclear_first_word(getattr(reader, "first_token", None)) if size > 0 else "empty"
-    return f"Guide {safe} answer refused as unclear: {size} chars, {lines} lines, first word {first}"
+    tail = f", parse {parse}" if parse in PARSE_WORDS else ""  # G-0524: why the one tagged line did not parse (a fixed word, never text)
+    return f"Guide {safe} answer refused as unclear: {size} chars, {lines} lines, first word {first}{tail}"
+
+
+def guide_field_line(name, value) -> str:
+    """G-0524: `Guide NAME answer refused as field: the top object has N keys, tasks key yes or no`. Counts only; no key name of the answer."""
+    safe = name if isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,60}", name) else "unknown"
+    n = len(value) if isinstance(value, dict) else 0
+    return f"Guide {safe} answer refused as field: the top object has {n} keys, tasks key {'yes' if isinstance(value, dict) and 'tasks' in value else 'no'}"
 
 
 CARD_MAX_NO = 12  # the No rules named in a task card; the rest are counted
@@ -2212,6 +2373,15 @@ def lost_point(root, goal, task):
         return None
 
 
+QUEUED_TO_GO = (("queued", "answered"), ("queued", "root_current"))  # G-0522: an owner's yes, or the loop's own requeue of a stale wait
+
+
+def goes_on_from_kept(root, goal, task, events):
+    """G-0522: True when a task queued to go may take its kept commit without a builder: its fix tries are used up (step 10), or it last
+    left `running` for `needs owner (stale)` in a plain run (G-0091). `events` are the task's events. Reads only."""
+    return gf.failed_tries(events) >= gf.MAX_TRIES or gs.stale_work_stop(root, goal, task)
+
+
 def resume_point(root, goal, task):
     """G-0091: (BASE, the builder's commit, the worktree) when the work of a stale task can go on with no builder run,
     else None. All of these must hold: the task is queued by a yes; it last left `running` for `needs owner (stale)`, not
@@ -2222,7 +2392,7 @@ def resume_point(root, goal, task):
         t = gs.read_task(root, goal, task)
         branch = gp.branch_name(goal, task)
         base, tip = t.get("base") or "", t.get("tip") or ""
-        if (t["state"], t["reason"]) != ("queued", "answered") or t.get("branch") != branch:
+        if (t["state"], t["reason"]) not in QUEUED_TO_GO or t.get("branch") != branch:
             return None
         if not base or not tip or base == tip or not gs.stale_work_stop(root, goal, task):
             return None
@@ -2252,13 +2422,13 @@ def answered_cap_point(root, goal, task):
         t = gs.read_task(root, goal, task)
         branch = gp.branch_name(goal, task)
         base, tip = t.get("base") or "", t.get("tip") or ""
-        if (t["state"], t["reason"]) != ("queued", "answered") or t.get("branch") != branch:
+        if (t["state"], t["reason"]) not in QUEUED_TO_GO or t.get("branch") != branch:
             return None
-        if not gf.holds_work(t) or not base or not tip or base == tip:
+        if not gf.holds_work(dict(t, state="queued", reason="answered")) or not base or not tip or base == tip:  # G-0522: root_current too
             return None
         events = goallog.read(fsutil.read_regular(gs.events_path(root, goal, task),
                                                   goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
-        if gf.failed_tries(events) < gf.MAX_TRIES:
+        if not goes_on_from_kept(root, goal, task, events):
             return None
         path = gg.verify_tree(root, GIT.worktree_path(root, goal, task))
         if not gg.on_branch(root, path, branch) or GIT.status(root, path):
@@ -2290,13 +2460,13 @@ def answered_orphan_point(root, goal, task):
         t = gs.read_task(root, goal, task)
         branch = gp.branch_name(goal, task)
         base, tip = t.get("base") or "", t.get("tip") or ""
-        if (t["state"], t["reason"]) != ("queued", "answered") or not base:
+        if (t["state"], t["reason"]) not in QUEUED_TO_GO or not base:
             return None
         if (t.get("branch") or "") not in ("", branch):
             return None
         events = goallog.read(fsutil.read_regular(gs.events_path(root, goal, task),
                                                   goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
-        if gf.failed_tries(events) < gf.MAX_TRIES:
+        if not goes_on_from_kept(root, goal, task, events):
             return None
         if os.path.lexists(gg.worktree_path(gg.real_root(root), goal, task)):
             return None
@@ -2325,13 +2495,23 @@ SCRIBE_ENV = "UMWAYI_SCRIBE"
 _SCRIBE_STATUS = (("??", "added"), ("A", "added"), ("D", "deleted"))
 
 
-def scribe_diff(root, worktree):
+def scribe_diff(root, worktree, base=None):
     """G-0334: what the builder changed in its worktree, as the scribe reads it: `[(status, path, text)]`. The status comes
     from `git status` through `GIT` (`umwayi/goalgit.py`, the only place git is started); the text is the file as it is
-    now, cut to the scribe's bound, and is read for names only. A deleted file has no text."""
+    now, cut to the scribe's bound, and is read for names only. A deleted file has no text. G-0531: with `base`, the files that
+    are already committed since BASE are listed too, so a builder that commits as it goes (or that umwayi committed for) leaves
+    its files in the notes and the slice, not only the files still waiting in the tree."""
     out = []
-    base = Path(worktree)
-    for code, rel in GIT.status(root, worktree):
+    root_path = Path(worktree)
+    rows = [(code, rel) for code, rel in GIT.status(root, worktree)]
+    if base:
+        try:
+            waiting = {rel for _code, rel in rows}
+            rows += [(("D" if code.startswith("D") else "A" if code.startswith("A") else "M"), rel)
+                     for code, rel in GIT.changed(root, worktree, base) if rel not in waiting]
+        except Exception:  # noqa: BLE001  the committed part is a help; the working tree part stands alone
+            pass
+    for code, rel in rows:
         kind = "modified"
         for mark, word in _SCRIBE_STATUS:
             if mark in code:
@@ -2340,7 +2520,7 @@ def scribe_diff(root, worktree):
         text = ""
         if kind != "deleted":
             try:
-                with open(base / rel, "rb") as f:
+                with open(root_path / rel, "rb") as f:
                     text = f.read(scribe.MAX_TEXT).decode("utf-8", "replace")
             except OSError:
                 text = ""
@@ -2390,6 +2570,9 @@ class _Run:
             return name
 
     def agent_of(self, role):
+        swapped = self.__dict__.get("_limit_agents", {}).get(role)  # G-0531: the helper that took the role over after a usage limit
+        if swapped:
+            return swapped
         name = self.canon({"builder": self.g["builder"], "tester": self.g["tester"], "check": self.g["guide"],
                            "guide": self.g["guide"]}[role])
         return self.seated(name) if role == "builder" else name
@@ -2437,7 +2620,11 @@ class _Run:
         text after it (`umwayi/handover.py`: notes, code map slice, diff so far, task). Every other start, and every run
         without `UMWAYI_SEATS=1`, gets the prompt byte for byte. A swap refused by the data rule leaves `_seat_changed` unset,
         so no hand over is built then. A fault gives the prompt unchanged and one fixed line, once."""
-        if role != "builder" or os.environ.get(SEATS_ENV) != "1":
+        if os.environ.get(SEATS_ENV) != "1":
+            return prompt
+        if role in ("guide", "check"):  # G-0532: only after a swap at the usage limit
+            return _Run._guide_handover(self, role, agent, prompt) if self.__dict__.get("_limit_from", {}).get(role) else prompt
+        if role != "builder":
             return prompt
         came_from = self.__dict__.get("_seat_from")
         if not self.__dict__.get("_seat_changed") or not came_from or came_from == agent:
@@ -2457,12 +2644,47 @@ class _Run:
             self.say(handover.LINE_SENT % (came_from, agent, len(text.encode("utf-8", "replace"))))
         return prompt + "\n\n" + text
 
-    def _handover_diff(self):
-        """The diff of the builder's worktree since BASE, or "" (a kept worktree, the usual case after a usage limit, holds the earlier work; a worktree made new has none)."""
+    def _guide_handover(self, role, agent, prompt):
+        """G-0532: the prompt of a guide (the planning run) or of the guide's check run that took the role over from a guide at its usage
+        limit: the SAME prompt, then the hand over text of `umwayi/handover.py` (the notes the scribe kept, the code map slice, and what the
+        first guide printed before its limit). A fault gives the prompt unchanged and one fixed line, once. No swap, no change."""
+        came_from = self.__dict__.get("_limit_from", {}).get(role)
+        if not came_from or came_from == agent:
+            return prompt
         try:
-            return GIT.fix_diff(self.root, str(self.worktree), self.base) or ""
-        except Exception:
-            return ""
+            subject = "planning run" if role == "guide" else "check run"
+            task_id = scribe.handover_id(self.goal, "plan" if role == "guide" else self.task)
+            task_text = str(self.g.get("text") if role == "guide" else getattr(self.packet, "goal", "")) or ""
+            text = handover.compose(self.root, task_id, came_from, agent, task_text, None,
+                                    printed=self.__dict__.get("_limit_printed", {}).get(role), subject="%s of goal %s" % (subject, self.goal))
+            if not text:
+                return prompt
+        except Exception:  # noqa: BLE001  a fault in the hand over never stops a guide
+            if not self.__dict__.get("_handover_failed"):
+                self.__dict__["_handover_failed"] = True
+                self.say(handover.LINE_FAILED)
+            return prompt
+        if not self.__dict__.get("_handover_said_" + role):
+            self.__dict__["_handover_said_" + role] = True
+            self.say(handover.LINE_SENT % (came_from, agent, len(text.encode("utf-8", "replace"))))
+        return prompt + "\n\n" + text
+
+    def _handover_diff(self):
+        """The diff of the builder's worktree since BASE, or "" (a kept worktree, the usual case after a usage limit, holds the
+        earlier work; a worktree made new has none). G-0531: `git diff BASE HEAD` shows only what is committed, so the files that
+        the earlier helper left uncommitted (changed, new or deleted) are named after it, with a line that says to finish and commit them."""
+        try:
+            text = GIT.fix_diff(self.root, str(self.worktree), self.base) or ""
+        except Exception:  # noqa: BLE001
+            text = ""
+        try:
+            waiting = [(code.strip() or "?", rel) for code, rel in GIT.status(self.root, str(self.worktree))][:60]
+        except Exception:  # noqa: BLE001
+            waiting = []
+        if waiting:
+            text = ("Not committed yet by the earlier helper (the files are in your folder; finish them and commit):\n" +
+                    "".join(f"  {code} {rel}\n" for code, rel in waiting) + text)
+        return text
 
     def seat_limited(self, agent):
         """G-0332: the helper of `agent` stopped at its usage limit: the seat of its platform is marked used up, so the next
@@ -2819,7 +3041,10 @@ class _Run:
     def step_claim(self, state):  # 3, after the rules (G-0352): with UMWAYI_CLAIM=1 the repo says who runs this goal
         """With `UMWAYI_CLAIM=1` the goal must be claimed on the remote first. A goal another side holds is not an error
         and moves no state: this run ends with exit 2 and the cause `claim_held`. A claim that could not be made ends the same
-        way with `claim_failed` (fail closed). With the word unset nothing happens."""
+        way with `claim_failed` (fail closed). With the word unset nothing happens. G-0532: not again for a helper that takes a role
+        over after a usage limit (the goal is this run's already)."""
+        if self.__dict__.get("_swapping"):
+            return
         result = goalclaim.claim(self.root, self.goal, run_id=secrets.token_hex(4))
         if result.line:
             self.say(result.line)
@@ -3126,6 +3351,8 @@ class _Run:
         `umwayi/usagepause.py`): at most MAX_PAUSES times. Each new start has its own budget step, cap and run id. A run
         with a finding of its own (a stop, a guard file, a lost broker, an unchecked call, over its cap) is not repeated."""
         n = earlier = races = lock_races = 0
+        if role in ("guide", "check"):  # G-0532: a guide that takes the role over after a usage limit reads the same prompt
+            self.__dict__.setdefault("_redo_prompt", {})[role] = lambda text=prompt: text
         while True:
             res = self.run_child_once(role, argv, prompt, fp_fn, cap, before, agent, nonce_tag)
             usage = getattr(res.reader, "usage", None)
@@ -3168,6 +3395,11 @@ class _Run:
             if (n >= usagepause.MAX_PAUSES or not usagepause.paused(res.code, res.why, usage)
                     or res.guard or res.broker_lost or res.unchecked or res.over):
                 return dataclasses.replace(res, spent_uu=res.spent_uu + earlier) if earlier else res
+            took = self.limit_swap(role, agent, res)  # G-0531: another helper takes the work on at once, no wait
+            if took is not None:
+                earlier += res.spent_uu
+                argv, prompt, cap, before, agent = took
+                continue
             n += 1
             earlier += res.spent_uu
             stopped = self.usage_pause(role, n, usage)
@@ -3177,6 +3409,102 @@ class _Run:
             argv = list(argv)
             argv[argv.index("--cap-uu") + 1] = str(cap)
             argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
+
+    def limit_swap(self, role, agent, res):
+        """G-0531 (owner, 2026-12-23: when one helper reaches its usage limit the others go on with the work from the saved code map
+        and notes): a builder or a tester that stopped at its usage limit is replaced at once, in the same worktree, by the next
+        helper of the row, and nothing waits for the first one's allowance to return. Only with `UMWAYI_SEATS=1`. Steps:
+        the limited agent is written into the at-limit record that every role draw reads, with the return time its message named
+        (else its helper's window); a different helper that is on, not at its limit, fits the role, is not another role of this
+        goal and may see the text (`datarule`) is drawn, the one that held a seat of that kind longest ago first; its rules, gate
+        and budget step are asked as for any start; its prompt is the same brief (rebuilt for how IT commits) and, for a builder,
+        the hand over text (notes, code map slice, the files and diff left in the tree). The run is not ended, no try is counted
+        and no round is used. Returns `(argv, prompt, cap, before, agent)` or None (no other helper: the old pause follows)."""
+        if os.environ.get(SEATS_ENV) != "1" or role not in ("builder", "tester", "guide", "check") or self.worktree is None:
+            return None  # G-0532: the planning guide (role guide) and the guide's check run (role check) are swapped like a tester
+        try:
+            picked = self.pick_after_limit(role, agent, res)
+        except _Done:
+            raise
+        except Exception:  # noqa: BLE001  a fault here leaves the old pause
+            return None
+        if picked is None:
+            return None
+        new = picked
+        platform = self.platform_of(new)
+        self.__dict__.setdefault("_limit_agents", {})[role] = new
+        if role == "builder":
+            self.__dict__["_seat_changed"] = True
+            self.__dict__["_seat_from"] = agent
+            self.__dict__.pop("_seated", None)
+        self.say(f"Limit swap: the {role} helper {agent} of goal {self.goal} task {self.task} reached its usage limit, so {new} takes "
+                 f"the {role} work on in the same worktree. No try is counted.")
+        if role in ("guide", "check"):  # G-0532: what the limited guide printed goes to the next one with the notes and the code map
+            printed = self.__dict__.setdefault("_limit_printed", {}).setdefault(role, [])
+            lines = [scribe.clean_line(x, str(self.worktree)) for x in list(getattr(res.reader, "recent", ()) or [])[-40:]]
+            printed += [f"-- printed by {agent} before its limit:"] + [x for x in lines if x][-30:]
+            self.__dict__.setdefault("_limit_from", {})[role] = agent
+        self.__dict__["_swapping"] = True
+        try:
+            self.step_rules(role, new, platform)
+        finally:
+            self.__dict__.pop("_swapping", None)
+        self.step_gate(new, self.worktree)
+        cap, before = self.step_budget(role, new, platform)
+        argv = child_argv(new, cap, self.worktree, options_for(platform, None, None),
+                          self.write_scope("plan" if role == "guide" else role, platform, self.packet.files if role == "builder" else (),
+                                           self.own if role == "builder" else ()), run_id=secrets.token_hex(8))
+        redo = self.__dict__.get("_redo_prompt", {}).get(role)
+        prompt = redo() if redo is not None else ""
+        prompt = self.with_handover(role, new, prompt)
+        return argv, prompt, cap, before, new
+
+    def pick_after_limit(self, role, agent, res):
+        """The agent that takes `role` over from `agent` (which stopped at its usage limit), or None. Writes the limit record."""
+        from umwayi import datarule, modelturn, rolerotation, roleseats
+        loaded = agents.load(self.root)
+        old = agents.find(loaded, agent)
+        tail = "\n".join(str(x) for x in list(getattr(res.reader, "tail", []) or [])[-20:])
+        named = getattr(res.reader, "usage", None)  # the return time that a `usage limit reached|EPOCH` line named, else 0
+        if isinstance(named, int) and 10**9 <= named < 10**10:
+            tail += "\nreset at %d" % named
+        now = int(self.env.now()) if hasattr(self.env, "now") else int(time.time())
+        modelturn.note_usage_limit(self.root, agent, str(self.env.when())[:10], platform=old.platform, text=tail, now=now)
+        taken = {self.canon(self.g.get("guide")), self.canon(self.g.get("tester")), self.canon(self.g.get("builder"))}
+        taken |= {self.__dict__.get("_limit_agents", {}).get(r) for r in ("builder", "tester")}
+        taken |= set(_goal_judge_names(self.root, self.goal))
+        keep = taken - {agent}
+        if role == "builder":
+            keep -= {self.canon(self.g.get("builder"))}  # the goal's own builder is the one that stopped (or an earlier stand in)
+        if role in ("guide", "check"):  # G-0532: the guide is drawn from the guide pool: proven guides, or an unproven one once a day
+            roleseats.mark_guide_limited(self.root, agent, until=roleseats.read_until(self.root, roleseats.LIMIT_FILE, "names").get(agent), now=now)
+            keep |= {self.canon(self.g.get("builder")), self.canon(self.g.get("tester"))}
+        names = []
+        for name in roleseats.eligible(self.root, "guide" if role in ("guide", "check") else role):
+            other = agents.find(loaded, name)
+            if name == agent or other.platform == old.platform or name in keep:
+                continue
+            if role == "tester" and name == self.agent_of("builder"):
+                continue
+            if not datarule.reads_user_text(self.root, name):
+                continue
+            names.append(name)
+        if not names:
+            return None
+        helper_of = {a.name: a.platform for a in loaded}.get
+        kind = "guide" if role in ("guide", "check") else role
+        ordered = roleseats.lru(self.root, kind, names, helper_of)
+        if kind == "guide":  # a proven guide first; the lru order breaks a tie
+            ordered = sorted(ordered, key=lambda n: not roleseats.guide_proven(helper_of(n)))
+        pick = ordered[0]
+        roleseats.mark(self.root, kind, helper_of(pick) or "")
+        if kind == "guide":
+            roleseats.mark_guide_tried(self.root, helper_of(pick))  # an unproven platform takes one guide seat a day
+            try:
+                rolerotation.save(self.root, "guide", pick, helper_of(pick))
+            except Exception:  # noqa: BLE001
+                pass
+        return pick
 
     def usage_pause(self, role, n, reset):
         """Write the pause entry, say one line and wait in slices of a second. Returns None when the wait is over, or the
@@ -3219,13 +3547,15 @@ class _Run:
         """G-0334: the scribe beside a builder run (`umwayi/scribe.py`): it maps the build as it is built and writes the notes,
         with no model call. Only for a builder with a task and a worktree; `UMWAYI_SCRIBE=0` turns it off. A fault in it is
         swallowed (one fixed line, once) and the run goes on exactly as it would without it."""
-        if role != "builder" or os.environ.get(SCRIBE_ENV) == "0" or not self.task or self.worktree is None:
+        if role == "guide" and os.environ.get(SEATS_ENV) != "1":  # G-0532: the planning guide's notes only matter when a swap can happen
+            return None
+        if role not in ("builder", "guide") or os.environ.get(SCRIBE_ENV) == "0" or not self.task or self.worktree is None:
             return None
         try:
             tree, root = str(self.worktree), self.root
             writer = scribe.Scribe(
                 root, scribe.handover_id(self.goal, self.task), agent, tree,
-                read_diff=lambda wt: scribe_diff(root, wt), build_map=scribe_map,
+                read_diff=lambda wt: scribe_diff(root, wt, getattr(self, "base", None)), build_map=scribe_map,
                 tail=lambda: list(getattr(reader, "recent", ())), commit=lambda: GIT.head(root, tree),
                 title=str((self.t.get("title") if isinstance(self.t, dict) else "") or ""))
             writer.start()
@@ -3585,6 +3915,9 @@ class _Run:
                                 mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
                                 rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(),
                                 own=self.own, test_command=_project_command(self.root))
+        self.__dict__.setdefault("_redo_prompt", {})["builder"] = lambda: builder_prompt(  # G-0531: the same brief for a helper that takes over
+            self.packet, self.goal, self.task, self.branch, e.when(), nonce, mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
+            rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(), own=self.own, test_command=_project_command(self.root))
         res = self.start_role("builder", prompt)
         self.after_stop("builder", res)
         self.after_block(res)
@@ -3739,11 +4072,19 @@ class _Run:
             self.finish("provenance_not_recorded", facts=[("cause", {"word": "provenance_not_recorded"})])
 
 
+    def builder_now(self):
+        """G-0531: the builder that really builds: the one that took the task over after a usage limit, else the one the seats or
+        the fix rotation chose, else the goal's builder. Falls back to the goal's builder on any fault."""
+        try:
+            return self.agent_of("builder")
+        except Exception:  # noqa: BLE001
+            return self.g["builder"]
+
     def supervisor_commits(self):
         """True when the builder runs confined (Q-r4): `confine: true` in agents.yaml and a mode file that says enforced for it. Its
         own git may only read, so the supervisor makes the commit. Anything that cannot be read is False: the old path, no commit."""
         try:
-            agent = agents.find(agents.load(self.root), self.g["builder"])
+            agent = agents.find(agents.load(self.root), self.builder_now())
         except (UsageError, ConfigError, KeyError):
             return False
         if cannot_commit_itself(agent):
@@ -3757,7 +4098,7 @@ class _Run:
             return False
         if git.count_ahead(root, path, self.base) >= 1:
             try:
-                return cannot_commit_itself(agents.find(agents.load(root), self.g["builder"])) and git.commit_for_builder(root, path, self.branch)
+                return cannot_commit_itself(agents.find(agents.load(root), self.builder_now())) and git.commit_for_builder(root, path, self.branch)
             except (UsageError, ConfigError, KeyError):
                 return False
         return git.commit_for_builder(root, path, self.branch)
@@ -3773,7 +4114,7 @@ class _Run:
             seconds, res = began
             if seconds >= FAST_S:
                 return
-            name = self.g["builder"]
+            name = self.builder_now()
             code = res.code if isinstance(res.code, int) else None
             klass = _exit_class_of(res)
             limit = klass == "usage_limit"
@@ -3788,6 +4129,23 @@ class _Run:
                          f"next {HARD_FAULT_S // 3600} hours.")
         except Exception:  # noqa: BLE001  a note never changes a run
             pass
+
+    def note_scope_out(self, bad, diff, head):
+        """G-0526 (Q-1237): the scope check refused a commit that holds paths outside the packet. The kept commit stays on the branch, so
+        the next fix try takes exactly those paths out again (`_FixRun.take_scope_out`). The memo holds only the commit before this try,
+        the tip it left and the (code, path) pairs; a bad path or more than MAX_SCOPE_OUT leaves no memo and the try is refused as before."""
+        try:
+            codes = {p: c for c, p in diff}
+            paths = [[codes.get(b, "M"), b] for b in bad if isinstance(b, str)]
+            if len(paths) != len(bad) or not paths or len(paths) > MAX_SCOPE_OUT or not self.base or not head:
+                return
+            from umwayi import goalcommit  # late: only a scope failure needs it
+            if not all(goalcommit.safe_relative(p) for _c, p in paths):
+                return
+            fsutil.atomic_write(scope_out_path(self.root, self.goal, self.task),
+                                (json.dumps({"before": self.base, "tip": head, "paths": paths}) + "\n").encode("utf-8"), 0o600)
+        except (UmwayiError, gg.GitError, ValueError, OSError, TypeError):
+            return
 
     def scope_check(self):
         """After the builder exits 0, by umwayi alone (W9.R8.3): a commit, a clean tree, only allowed paths, a status file
@@ -3808,6 +4166,7 @@ class _Run:
         extra = guardask.approved_paths(self.root, f"{self.goal}-{self.task}", self.env.when()) if guardask.enabled() else ()
         bad = gp.scope_violations(changed, self.packet.files, own=tuple(self.own or ()) + extra if extra else self.own)
         if bad:
+            self.note_scope_out(bad, diff, git.head(root, path))
             # Q-0189: which files, for the owner only (the why file is 0600, redacted and capped; no entry or row names them)
             self.keep_why([f"scope: a changed file is outside the packet or protected: {b}" for b in bad[:20] if isinstance(b, str)])
             self.finish("protected_file_changed" if any(isinstance(b, str) and gp.is_protected(b) for b in bad)
@@ -3871,6 +4230,53 @@ class _Run:
         except (UmwayiError, gg.GitError, ValueError, OSError):
             return False
 
+    def clear_noise_for_retry(self):
+        """G-0526 (Q-1238): the tool refused because the tree has changes. The loop's own files (`goalgit.OWN_NOISE_DIRS`, caches, `.pyc`)
+        are deleted; when nothing else is left the merge runs once more (once per head: the noise memo is written first). True when it
+        should. Anything else in the tree, a tracked change included, is not touched and the refusal stands (`note_merge_failed`)."""
+        try:
+            head = GIT.head(self.root, self.worktree)
+            if not head or _read_noise_memo(self.root, self.goal, self.task).get("head") == head:
+                return False
+            if not any(code == "??" and gg.is_noise(p) for code, p in GIT.status(self.root, self.worktree)):
+                return False  # nothing of umwayi's own is in the tree: the refusal has another cause
+            if clear_own_noise(self.root, self.goal, self.task) or not _write_noise_memo(self.root, self.goal, self.task, head=head):
+                return False
+        except (gg.Refused, gg.GitError, UmwayiError, ValueError, OSError):
+            return False
+        self.say(f"Goal {self.goal} task {self.task}: tools.merge_main refused because the tree held files of umwayi's own. They are "
+                 "deleted and the merge runs once more.")
+        return True
+
+    def note_merge_failed(self, code):
+        """G-0522 (e2e 16, G-M0024 T-01): the merge tool could not run while the root holds the remote main, so the cause is the tool's, not
+        a hiccup of the fetch and not an old root. One fixed line names the cause word and the tool's own line, and a memo (the head and the
+        cause) tells the loop not to queue the task again while its branch is at that head (`merge_failed_cause`). The owner's answer
+        still starts it. Nothing is written for another exit code, when the root is behind origin (that stale wait clears itself), or when the memo cannot be written."""
+        try:
+            if code != 3 or gg.stale(self.root):  # exit 3 is the tool's "ask first"; another exit may be a hiccup the loop retries
+                return
+            cause, line = merge_cause(last_tool_output())
+            head = GIT.branch_tip(self.root, self.branch)
+            if not head:
+                return
+            fsutil.atomic_write(merge_failed_path(self.root, self.goal, self.task),
+                                (json.dumps({"head": head, "cause": cause}) + "\n").encode("utf-8"), 0o600)
+        except (UmwayiError, gg.GitError, gg.Refused, ValueError, OSError):
+            return
+        self.say(f"Goal {self.goal} task {self.task}: tools.merge_main ended with exit {code if isinstance(code, int) else 'none'}, "
+                 f"cause {cause}{': ' + line if line else ''}. The task waits for you (stale) and is not queued again until its "
+                 "branch changes.")
+        if cause in ("root_dirty", "other"):  # a tool that gave no words may still have found a tree with changes
+            try:
+                left = clear_own_noise(self.root, self.goal, self.task)
+                if left:  # G-0526: what the tool found, in the one fixed line of the tree (first five paths, never a content)
+                    said = gg.dirty_line(self.goal, self.task, left)
+                    self.say(said + ".")
+                    self.keep_why([said])
+            except (gg.GitError, UmwayiError, ValueError, OSError):
+                pass
+
     def merge_main(self):
         """G-0034: after the builder and the scope check, before the tester. When the task's worktree has tools/merge_main.py,
         `env.merge_main` runs it there and the reviewed tip becomes the worktree's head, so the tester sees the merged tip.
@@ -3879,14 +4285,20 @@ class _Run:
         does not use the merge tool skips it the same way, even when the worktree holds it."""
         if not has_merge_tool(self.worktree) or not _tool_on(self.root, "merge_main"):
             return
+        clear_tool_output()
         code = self.env.merge_main(str(self.worktree), tool_environ(self.env.child_environ()))
+        if code != 0 and self.clear_noise_for_retry():
+            clear_tool_output()
+            code = self.env.merge_main(str(self.worktree), tool_environ(self.env.child_environ()))
         if code != 0 and self.merge_retry_ok() and self.merge_retry_once():
             # G-0502 (e2e 13): the root holds the remote main and the tree is as it was, so the first exit may be a hiccup of the
             # fetch. One more run before the task parks as `stale` and waits for a loop pass to queue it again.
             self.say(f"Goal {self.goal} task {self.task}: tools.merge_main ended with exit "
                      f"{code if isinstance(code, int) else 'none'} while the root holds the remote main. It runs once more.")
+            clear_tool_output()
             code = self.env.merge_main(str(self.worktree), tool_environ(self.env.child_environ()))
         if code != 0:
+            self.note_merge_failed(code)
             # G-0091: the record keeps the builder's commit, so a yes can go on from it
             self.finish("main_behind_origin", branch=self.branch, tip=self.own_diff[1],
                         recommendation=f"Goal {self.goal} task {self.task}: python -m tools.merge_main in the task's worktree "
@@ -4121,6 +4533,7 @@ class _Run:
                                rules=self.card_rules("tester"), diff=getattr(self, "own_diff", None),
                                tests_open=self.fix_tests_open(), test_command=_project_command(self.root))
         before = self.tree_mark()
+        self.__dict__.setdefault("_redo_prompt", {})["tester"] = lambda: prompt  # G-0531: the tester that takes over after a limit reads the same brief
         res = self.start_role("tester", prompt)
         self.after_stop("tester", res)
         if self.tree_mark() != before or self.tip_moved():
@@ -4573,7 +4986,7 @@ def fix_data(fix):
 
 
 def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", rules=(), supervisor_commits=False,
-                       past=(), own=None, test_command=None):
+                       past=(), own=None, test_command=None, outside_patch=None, reverted=None):
     """The builder prompt of a fix try: the task's builder prompt for the fix packet, then the fix lines, the short
     block about the earlier failed tries of this task (muse try 5, step 2) and the failing names as one line of JSON
     between two marks, said to be data and not instructions, then the nonce line. `past` is `goalfix.earlier_failures`
@@ -4610,6 +5023,11 @@ def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", ru
                *judges_said] if judges_said else []),
              *history,
              *refused_block,
+             *([f"The earlier try left changes that are not on the branch. They are saved as {outside_patch} (a patch) beside the "
+                "task file, and the untracked files are in the folder of the same name. Read it if it helps. Do not copy a file "
+                "of it that this task may not change."] if outside_patch else []),
+             *([f"The earlier try changed files that this task may not change. One new commit on the branch took them out again: "
+                f"{reverted_line(reverted)}. Do not write them again."] if reverted else []),
              ("You may add a new test file, or add lines to a test file. Do not take a line out of a test file, delete one, "
               "or add a line that skips a test. Do not edit or delete a workflow, a rules file, a budget file or a guard "
               "file. A diff that does any of these fails this try." if tests_open else
@@ -4765,6 +5183,9 @@ class _FixRun(_Run):
         raise _Done(Outcome(3 if state == "needs owner" else 2, self.t["state"], self.t["reason"], cause))
 
     def agent_of(self, role):
+        swapped = self.__dict__.get("_limit_agents", {}).get(role)  # G-0531
+        if swapped:
+            return swapped
         if role == "builder":
             other = self.rotated_builder()
             if other is not None:
@@ -5016,16 +5437,18 @@ class _FixRun(_Run):
             except (gg.Refused, UmwayiError, ValueError, OSError):
                 self.finish("worktree_not_clean")
             if dirty:
-                self.finish("worktree_not_clean")
-            want = self.ci_head or self.fix.get("tip") or self.t.get("base") or ""
-            if not want or head != want or not self.holds_reviewed_tip():
-                # a clean leftover that is still the registered worktree of this same task on its branch is removed and
-                # made again, as for a missing worktree (muse try 4, Q-0544). Anything else is refused as before.
-                if not self._remake_leftover(path, head):
-                    self.finish("worktree_leftover")
+                self.set_aside_dirty(dirty)  # says what is in the tree, then saves it and clears the way, or finishes
             else:
-                self.worktree, self.base = path, head
-                return
+                want = self.ci_head or self.fix.get("tip") or self.t.get("base") or ""
+                if not want or head != want or not self.holds_reviewed_tip():
+                    # a clean leftover that is still the registered worktree of this same task on its branch is removed and
+                    # made again, as for a missing worktree (muse try 4, Q-0544). Anything else is refused as before.
+                    if not self._remake_leftover(path, head):
+                        self.finish("worktree_leftover")
+                else:
+                    self.worktree, self.base = path, head
+                    self.take_scope_out()
+                    return
         self._prune_missing_folder()
         try:
             made = _again_if_unlisted(lambda: gg.make_fix(self.root, self.branch))
@@ -5040,6 +5463,60 @@ class _FixRun(_Run):
         self.worktree, self.base, self.made_here = made.path, made.base, True
         if self.ci_head and (made.base != self.ci_head or not self.holds_reviewed_tip()):
             self.finish("worktree_leftover")
+        self.take_scope_out()
+
+    def take_scope_out(self):
+        """G-0526 (Q-1237): the tree is the task branch at its tip. When the failed try before this one was refused for paths outside its
+        packet (memo `scope-out`, `note_scope_out`) and the branch is still at the tip that failure left, one new commit on top takes exactly
+        those paths back to their state before that try (`goalcommit.revert_paths`: no rewrite of history, no reset, no force), and the
+        brief names them. A memo of another tip is dropped. A revert that cannot be done refuses the try as `worktree_not_clean` with the
+        memo kept, so the file is never merged by a try that did not know of it."""
+        if self.ci_head or self.fix.get("reason") != "scope":
+            return
+        memo = read_scope_out(self.root, self.goal, self.task)
+        if memo is None:
+            return
+        try:
+            head = GIT.head(self.root, self.worktree)
+        except (gg.Refused, UmwayiError, ValueError, OSError):
+            self.finish("worktree_not_clean")
+        if head != memo["tip"]:
+            drop_scope_out(self.root, self.goal, self.task)
+            return
+        from umwayi import goalcommit  # late: only a scope failure needs it
+        if not goalcommit.revert_paths(self.root, self.worktree, self.branch, memo["before"], memo["paths"]):
+            self.say(f"Goal {self.goal} task {self.task}: the files outside the packet could not be taken out of the branch, so the "
+                     "try is not started.")
+            self.finish("worktree_not_clean")
+        drop_scope_out(self.root, self.goal, self.task)
+        self.base = GIT.head(self.root, self.worktree)
+        self.reverted_out = [p for _c, p in memo["paths"]]
+        said = (f"Goal {self.goal} task {self.task}: the earlier try changed files outside the packet. One new commit on the branch took "
+                f"them out again: {reverted_line(self.reverted_out)}.")
+        self.say(said)
+        self.keep_why([said])
+
+    SET_ASIDE_REASONS = ("scope", "outcome")  # a try that failed and may have left its own changes in the tree
+
+    def set_aside_dirty(self, dirty):
+        """G-0523 (e2e 15 and 16, G-M0044 T-01): the tree of the task holds a change that is not the loop's own noise. The line that
+        names what is in it (count, first five paths, kinds, never a content) is said and kept for the report. After a failed try
+        (reason `scope` or `outcome`) the changes are saved whole (`goalworktree.set_aside`: a patch and a folder of the untracked
+        files beside the task file) and the tree is made again from the task branch below, so the next try is not refused for ever.
+        Any other reason, or a save that does not work, ends as `worktree_not_clean` with the tree untouched."""
+        line = gg.dirty_line(self.goal, self.task, dirty)
+        self.say(line + ".")
+        self.keep_why([line])
+        if self.fix.get("reason") in self.SET_ASIDE_REASONS and not kill.stopped(kill.state(self.root)):
+            name = goalworktree.set_aside(self.root, self.goal, self.task)
+            if name:
+                self.outside_patch = name
+                said = (f"Goal {self.goal} task {self.task}: those changes are saved in {name} (untracked files in the folder of the "
+                        "same name) beside the task file, and the tree is made again from the task branch.")
+                self.say(said)
+                self.keep_why([said])
+                return
+        self.finish("worktree_not_clean")
 
     def _prune_missing_folder(self):
         """G-0520 (owner yes, 2026-12-23, case d): the folder of this task's worktree is gone and git still lists it. One
@@ -5257,7 +5734,14 @@ class _FixRun(_Run):
         prompt = fix_builder_prompt(self.packet, self.fix, self.goal, self.task, self.branch, e.when(), nonce,
                                     mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
                                     rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(),
-                                    past=self.fix_past(), own=self.own, test_command=_project_command(self.root))
+                                    past=self.fix_past(), own=self.own, test_command=_project_command(self.root),
+                                    outside_patch=getattr(self, "outside_patch", None),
+                                    reverted=getattr(self, "reverted_out", None))
+        self.__dict__.setdefault("_redo_prompt", {})["builder"] = lambda: fix_builder_prompt(  # G-0531
+            self.packet, self.fix, self.goal, self.task, self.branch, e.when(), nonce, mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
+            rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(), past=self.fix_past(), own=self.own,
+            test_command=_project_command(self.root), outside_patch=getattr(self, "outside_patch", None),
+            reverted=getattr(self, "reverted_out", None))
         res = self.start_role("builder", prompt)
         self.after_stop("builder", res)
         self.after_block(res)
@@ -5497,10 +5981,24 @@ class _PlanRun(_Run):
         return self.writer
 
     def agent_of(self, role):
-        return self.canon(self.g["guide"])
+        swapped = self.__dict__.get("_limit_agents", {}).get("guide")  # G-0532: the guide that took the plan over after a usage limit
+        return swapped or self.canon(self.g["guide"])
 
     def model_effort(self, role):
+        if self.__dict__.get("_limit_agents", {}).get("guide"):
+            return "", ""  # the goal's model words belong to the guide that was swapped out
         return self.g["guide_model"], self.g["guide_effort"]
+
+    def current_guide(self, agent, platform, argv):
+        """G-0532: the (agent, platform, argv) for the next planning start: when the guide was swapped at its usage limit the new guide
+        goes on (a second request to the same plan is never sent to the limited one), else the arguments as they were."""
+        now = self.agent_of("guide")
+        if now == agent:
+            return agent, platform, argv
+        platform = self.platform_of(now)
+        cap = int(argv[argv.index("--cap-uu") + 1])
+        return now, platform, child_argv(now, cap, self.worktree, options_for(platform, None, None), self.write_scope("plan", platform, (), ()),
+                                         run_id=secrets.token_hex(8))
 
     def ask_owner(self, cause, title):
         """Ask me first, a closed door, or a config problem before the plan exists: one queue decision, exit 3, and no
@@ -5713,8 +6211,9 @@ class _PlanRun(_Run):
         self.guide_mark = logbook_mark(self.root)  # G-0095: the entries of the guide run start here
         started = time.monotonic()
         res = self.run_child("guide", argv, prompt, None, cap, before, agent, None)
+        agent, platform, argv = self.current_guide(agent, platform, argv)  # G-0532: a guide swapped at its usage limit plans on
         word = self.plan_word(res, nonce)
-        if word == "builder":  # G-0397 (Q-1138): how the helper's run ended, in fixed words and numbers, never its text
+        if word in ("builder", "usagelimit"):  # G-0397 (Q-1138): how the helper's run ended, in fixed words and numbers, never its text
             self.say(guide_outcome_line(self.goal, res, time.monotonic() - started, getattr(self, "refused_requests", None)))
             _fc_code, _fc_limit, _fc_cls = _guide_facts(res)  # G-0400 (Q-1154): the same facts, kept for the next plan and vote
             failurectx.note(self.root, "refused_plan", goal=self.goal, agent=agent, cls=_fc_cls if _fc_cls in failurectx.CLASSES else
@@ -5745,6 +6244,7 @@ class _PlanRun(_Run):
         the task or name fewer files. A second plan that is still too large is refused as today with its own counts;
         a second answer that is not usable leaves the first refusal as it was. The second run is not started when the
         plan budget left does not cover it. The limit is never raised. Reads only; nothing is recorded."""
+        agent, platform, argv = self.current_guide(agent, platform, argv)  # G-0532
         first_res, size = res, getattr(self, "refused_size", None)
         lines = self.plan_size_lines_for(size, res, nonce)
         if not lines:
@@ -5812,6 +6312,7 @@ class _PlanRun(_Run):
         does not end as a valid plan (unclear, no answer, a refusal, a helper error, a cut off, a budget that does
         not cover it), the first valid plan stands and goes on to the judges with the facts, as before the replan.
         The second run is not started when the plan budget left does not cover it. Reads only; nothing is recorded."""
+        agent, platform, argv = self.current_guide(agent, platform, argv)  # G-0532
         first, first_res = getattr(self, "packets", None), res
         if not first:
             return res, None
@@ -5931,6 +6432,8 @@ class _PlanRun(_Run):
             if kept is not None:
                 self.packets = kept
             return "budget"
+        if res.code != 0 and getattr(res.reader, "usage", None) is not None:
+            return "usagelimit"  # G-0532: the guide stopped at its usage limit and no other guide took the plan on: not a refused plan
         if res.code != 0:
             b = block_since(self.root, run_mark(self.guide_mark, getattr(self, "my_runs", ())), only="Ask me first")  # G-0095: a later No does not replace it
             if b is not None:
@@ -5944,7 +6447,7 @@ class _PlanRun(_Run):
             return "builder"
         parsed = gp.parse_result_line(res.reader.tagged_text(), "UMWAYI-PLAN", nonce, gp.MAX_PLAN_BYTES)
         if not parsed.ok:
-            self.say(guide_unclear_line(self.agent_of("guide"), res.reader))  # G-0519: the shape of the answer, never its text
+            self.say(guide_unclear_line(self.agent_of("guide"), res.reader, parsed.word))  # G-0519: the shape of the answer, never its text
             return "unclear"
         allow = ()
         while True:
@@ -5957,6 +6460,8 @@ class _PlanRun(_Run):
                     self.say(trim_line(item))
                 break
             except gp.PlanError as err:
+                if err.word == "field" and not err.index:  # G-0524: the top object is wrong: say how many keys and whether `tasks` is one
+                    self.say(guide_field_line(self.agent_of("guide"), parsed.value))
                 if err.word == "protected" and not allow:  # G-0339: ask the panel before the owner (UMWAYI_GUARD_ASK=0: no)
                     allow = self.guard_allow(parsed.raw)
                     if allow:

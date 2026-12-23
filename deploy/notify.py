@@ -125,9 +125,11 @@ def events(project: str, day: str, old, new, cap_uu: int, open_mode: bool = Fals
     task_reasons = getattr(new, "task_reasons", None)
     if not isinstance(task_reasons, dict):
         task_reasons = {}
+    handled = set(getattr(new, "handled", ()) or ())
+    old_handled = set(getattr(old, "handled", ()) or ()) if old is not None else set()
     for state, kind, words in (("needs owner", "owner", "needs you"), ("failed", "owner", "failed"),
                                ("stopped", "owner", "was stopped")):
-        found = {k for k, s in tasks.items() if s == state and was.get(k) != state
+        found = {k for k, s in tasks.items() if s == state and (was.get(k) != state or k in old_handled) and k not in handled  # G-0527: handled by goal creation is no notice; once it is not, it is one
                  and isinstance(k, tuple) and len(k) == 2 and pair_ok(*k)}  # an id of another shape is dropped
         if not found:
             continue

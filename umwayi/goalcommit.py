@@ -59,6 +59,86 @@ def commit_worktree(root, worktree: str, branch: str) -> bool:
         return False
 
 
+# ----------------------------------------------------------------------------------------------- the revert of a scope failure (G-0526)
+
+# G-0526 (Q-1237): a first build wrote a file outside its packet and the supervisor commit took it into the branch. The fix try starts from
+# the kept branch and takes exactly those paths back to their state before the failed try with ONE new commit on top: no rewrite of history,
+# no reset, no force. The one new argument list is `RESTORE` (`restore --source=SHA --worktree -- PATH...`, with `--literal-pathspecs`);
+# a path the failed try added is deleted as a file, and the stage list and the commit list above are the ones that already exist.
+RESTORE_FIXED = ("restore", "--worktree")
+MAX_REVERT_PATHS = 200
+_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+
+
+def safe_relative(path) -> bool:
+    """True for a plain repo relative path: no leading slash, no `..`, no NUL, newline or backslash, nothing inside `.git`."""
+    if not isinstance(path, str) or not path or len(path) > 4096 or path.startswith("/"):
+        return False
+    if any(c in path for c in ("\0", "\n", "\\")):
+        return False
+    parts = path.split("/")
+    return all(p not in ("", ".", "..", ".git") for p in parts)
+
+
+def restore_argv(directory: str, source: str, paths) -> list:
+    """The one new argument list. Pure. A bad directory, source or path is a ValueError."""
+    if not (isinstance(directory, str) and directory.startswith("/") and "\x00" not in directory and "\n" not in directory):
+        raise ValueError("bad directory")
+    if not (isinstance(source, str) and _SHA.fullmatch(source)):
+        raise ValueError("bad source")
+    paths = list(paths)
+    if not paths or len(paths) > MAX_REVERT_PATHS or not all(safe_relative(p) for p in paths):
+        raise ValueError("bad paths")
+    return [*_PREFIX[:-1], "--literal-pathspecs", "-C", directory, *RESTORE_FIXED, f"--source={source}", "--", *paths]
+
+
+def _drop_added(directory: str, rel: str) -> bool:
+    """Delete a file (or link) the failed try added, inside the worktree only."""
+    root = os.path.realpath(directory)
+    full = os.path.join(root, *rel.split("/"))
+    if os.path.realpath(os.path.dirname(full)) != os.path.dirname(full) or not full.startswith(root + os.sep):
+        return False
+    try:
+        if os.path.lexists(full):
+            os.unlink(full)
+    except OSError:
+        return False
+    d = os.path.dirname(full)
+    while d.startswith(root + os.sep):
+        try:
+            os.rmdir(d)  # only a folder with nothing in it goes
+        except OSError:
+            break
+        d = os.path.dirname(d)
+    return True
+
+
+def revert_paths(root, worktree: str, branch: str, before: str, entries) -> bool:
+    """Take `entries` ((name-status code, path) pairs, the paths a failed try changed outside its scope) back to their state at the commit
+    `before`, in a clean worktree at the branch tip, and commit that on the branch. True only when the commit was made. A path with code
+    `A` was added by the failed try and is deleted; any other code is restored from `before`. Anything that fails puts the tree back to
+    its head (`restore --source=HEAD`, the list `abort_merge` already uses), so the tree is as it was found."""
+    entries = [(c, p) for c, p in entries]
+    if not entries or len(entries) > MAX_REVERT_PATHS or not all(isinstance(c, str) and safe_relative(p) for c, p in entries):
+        return False
+    try:
+        directory = gg.check_path(root, worktree, must_exist=True)
+        added = [p for c, p in entries if c == "A"]
+        kept = [p for c, p in entries if c != "A"]
+        if _in(directory, "status", "--porcelain", "--untracked-files=all")[1].strip():
+            return False
+        ok = True
+        if kept:
+            ok = _git(restore_argv(directory, before, kept))[0] == 0
+        ok = ok and all(_drop_added(directory, p) for p in added)
+        if ok and commit_worktree(root, worktree, branch):
+            return True
+        _in(directory, "restore", "--source=HEAD", "--staged", "--worktree", "--", ".")
+        return False
+    except (gg.GitError, gg.PathRefused, ValueError):
+        return False
+
+
 # ----------------------------------------------------------------------------------------------- the merge by hand (G-0127)
 
 # The supervisor starts the merge of origin/main and leaves its conflicts in the task's worktree, a builder edits the

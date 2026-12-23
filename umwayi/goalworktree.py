@@ -24,6 +24,7 @@ The start of every goal run (`goalrun`) calls `sweep_stopped(root)`, which does 
 from __future__ import annotations
 
 import os
+import shutil
 
 from umwayi import anyproject
 from umwayi import fsutil, goalgit as gg, goalstate as gs, kill, logbook
@@ -152,3 +153,82 @@ def prune_once(root, goal: str, task: str, when=None):
     except Exception:  # noqa: BLE001 the entry is visibility only
         pass
     return True, PRUNE_LINE % (task, goal)
+
+
+# G-0523 (e2e 15 and 16, G-M0044 T-01): a try that failed and left changes in its tree (an out of scope file, a stray file, work that
+# was never committed) left the next fix try at `worktree_not_clean` for good. The way out keeps every change and loses none: the
+# changes of tracked files are saved as a patch, the untracked files are copied, both beside the task file, and only then is the folder
+# of the tree removed and unregistered, so the fix try makes it again from the kept commit. Nothing is saved, nothing is removed.
+OUTSIDE_TRIES = 5            # patch sets kept per task: T-NN.outside.patch, T-NN.outside-2.patch, ...
+OUTSIDE_MAX_FILES = 200
+OUTSIDE_MAX_FILE = 1_000_000
+OUTSIDE_MAX_TOTAL = 5_000_000
+
+
+def outside_name(task: str, n: int = 1) -> str:
+    """`T-01.outside.patch` for the first set, `T-01.outside-2.patch` for the next."""
+    return f"{task}.outside.patch" if n == 1 else f"{task}.outside-{n}.patch"
+
+
+def _outside_free(base, task):
+    for n in range(1, OUTSIDE_TRIES + 1):
+        name = outside_name(task, n)
+        if not os.path.lexists(base / name):
+            return n, name
+    return None, ""
+
+
+def set_aside(root, goal: str, task: str) -> str:
+    """Save what the task's tree holds that its branch does not, then make the tree ready to be made again. Returns the patch file
+    name (beside the task file; untracked files are in the folder of the same name without `.patch`), or '' when anything cannot
+    be saved whole or removed: then nothing was removed and the tree stays as it is. Never with the kill switch on."""
+    try:
+        if kill.stopped(kill.state(root)):
+            return ""
+        wt = gg.worktree_path(gg.real_root(root), goal, task)
+        gg.check_path(root, wt, must_exist=True)
+        st = gg.run_git("status", root, worktree=wt)
+        diff = gg.run_git("dirty_diff", root, worktree=wt)
+        if not st.ok or st.cut or not diff.ok or diff.cut:
+            return ""
+        entries = gg.status_entries(st.out)
+        base = gs.goal_dir(root, goal)
+        n, name = _outside_free(base, task)
+        if n is None or not entries:
+            return ""
+        untracked = [p for code, p in entries if code == "??"]
+        folder = base / name[:-len(".patch")]
+        total, copies = len(diff.out), []
+        for rel in untracked:
+            parts = rel.split("/")
+            if ".." in parts or rel.startswith("/") or not rel:
+                return ""
+            src = os.path.join(wt, *parts)
+            info = os.lstat(src)
+            if not (os.path.isfile(src) and not os.path.islink(src)) or info.st_size > OUTSIDE_MAX_FILE:
+                return ""
+            total += info.st_size
+            copies.append((src, rel, info.st_size))
+        if len(copies) > OUTSIDE_MAX_FILES or total > OUTSIDE_MAX_TOTAL:
+            return ""
+        for src, rel, size in copies:
+            dest = folder.joinpath(*rel.split("/"))
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with open(src, "rb") as f:
+                data = f.read(OUTSIDE_MAX_FILE + 1)
+            if len(data) != size:
+                return ""
+            fsutil.atomic_write(dest, data, 0o600)
+            if dest.stat().st_size != size:
+                return ""
+        fsutil.atomic_write(base / name, diff.out, 0o600)
+        if (base / name).stat().st_size != len(diff.out):
+            return ""
+        shutil.rmtree(wt)  # the changes are saved and checked above
+        try:
+            gg.prune_missing(root, goal, task)  # a prune that does not run is the fix try's own `_prune_missing_folder`
+        except (UmwayiError, gg.GitError, gg.Refused, gg.PathRefused, ValueError, OSError):
+            pass
+        return name
+    except (UmwayiError, gg.GitError, gg.Refused, gg.PathRefused, ValueError, OSError):
+        return ""

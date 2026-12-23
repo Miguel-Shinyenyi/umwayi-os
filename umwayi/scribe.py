@@ -226,6 +226,43 @@ def _index(record):
     return out
 
 
+EARLIER_MAX = 12 * 1024  # bytes of the earlier helpers' part of the notes
+EARLIER_HEAD = "## Earlier helper "
+
+
+def earlier_part(prior, agent) -> list:
+    """G-0531: the lines of the notes that the NEXT scribe of the same task keeps, so a swap never loses what the first helper
+    left. `prior` is the notes file as the earlier run wrote it, `agent` the helper that now builds. The earlier run's files and
+    last printed lines become a part named after it (when it was another helper); parts the earlier file already held stay. Cut to
+    EARLIER_MAX bytes, oldest part first. Pure; a text of another shape gives no lines."""
+    if not isinstance(prior, str) or not prior.strip():
+        return []
+    lines = prior.splitlines()
+    who = None
+    for line in lines:
+        if line.startswith("Agent: "):
+            who = line[7:].strip()
+            break
+    parts, cur = [], None
+    for line in lines:
+        if line.startswith(EARLIER_HEAD):
+            cur = [line]
+            parts.append(cur)
+        elif line.startswith("## "):
+            cur = None
+            if who and who != agent and (line.startswith("## Files") or line.startswith("## The last lines")):
+                cur = next((p for p in parts if p[0] == EARLIER_HEAD + who), None)
+                if cur is None:
+                    cur = [EARLIER_HEAD + who]
+                    parts.append(cur)
+                cur.append("### " + line[3:] + " (of " + who + ")")
+        elif cur is not None:
+            cur.append(line)
+    while parts and sum(len("\n".join(p).encode("utf-8")) + 1 for p in parts) > EARLIER_MAX:
+        parts.pop(0)
+    return [line for p in parts for line in p + [""]]
+
+
 def _atomic(path, text, cap):
     """Write `text` (at most `cap` bytes) whole: a temp file in the same folder, then a rename. A crash between the two
     leaves the old file as it was."""
@@ -263,6 +300,7 @@ class Scribe:
         self._map = None
         self._map_paths = None
         self._map_at = None
+        self._earlier = []
 
     # -- the thread ---------------------------------------------------------------------------------------------------
 
@@ -270,6 +308,10 @@ class Scribe:
         try:
             if self._thread is not None or paths(self.root, self.task_id) is None:
                 return
+            try:  # G-0531: a second helper of the task starts from the first one's notes, not over them
+                self._earlier = earlier_part((read(self.root, self.task_id) or {}).get("notes", ""), self.agent)
+            except Exception:  # noqa: BLE001
+                self._earlier = []
             self._thread = threading.Thread(target=self._run, name="scribe", daemon=True)
             self._thread.start()
         except Exception as exc:  # noqa: BLE001  a scribe that cannot start leaves the build as it was
@@ -409,4 +451,6 @@ class Scribe:
             if cleaned:
                 shown.append(cleaned)
         lines += [f"    {text}" for text in shown[-MAX_TAIL:]] or ["    none"]
+        if self._earlier:
+            lines += [""] + list(self._earlier)
         return "\n".join(lines) + "\n"

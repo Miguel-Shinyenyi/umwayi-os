@@ -93,6 +93,10 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_g0514_no_fix_start.py` | `umwayi.json` |
 | `tests/goal/test_g0518_clean_fix_start.py` | `umwayi.json` |
 | `tests/goal/test_g0520_prune_missing.py` | `umwayi.json` |
+| `tests/goal/test_g0522_kept_commit_cycle.py` | `umwayi.json` |
+| `tests/goal/test_g0523_dirty_scope.py` | `umwayi.json` |
+| `tests/goal/test_g0526_merge_noise.py` | `umwayi.json` |
+| `tests/goal/test_g0526_scope_revert.py` | `umwayi.json` |
 | `tests/goal/test_gen.py` | `umwayi.json` |
 | `tests/goal/test_goal_ci.py` | `umwayi.json` |
 | `tests/goal/test_goal_fix_cmd.py` | `umwayi.json` |
@@ -119,6 +123,8 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_guidance_lessons.py` | `docs` |
 | `tests/goal/test_guide_why.py` | `umwayi.json` |
 | `tests/goal/test_idle.py` | `umwayi.json` |
+| `tests/goal/test_limit_swap.py` | `umwayi.json` |
+| `tests/goal/test_limit_swap_guide.py` | `umwayi.json` |
 | `tests/goal/test_log.py` | `umwayi.json` |
 | `tests/goal/test_loop_drain.py` | `umwayi.json` |
 | `tests/goal/test_loop_keeps_ready.py` | `umwayi.json` |
@@ -209,6 +215,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_deploy_review.py` | `umwayi.json` |
 | `tests/test_docs.py` | `.gitignore`, `PROJECT.md`, `README.md`, `docs` |
 | `tests/test_enforce.py` | `README.md`, `docs` |
+| `tests/test_environment_doc.py` | `docs` |
 | `tests/test_feedback.py` | `.github`, `README.md`, `docs` |
 | `tests/test_fewer_asks.py` | `umwayi.json` |
 | `tests/test_frontier_practices.py` | `.kiro`, `docs`, `guidance.yaml` |
@@ -272,6 +279,9 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0506_rounds_complete.py` | `umwayi.json` |
 | `tests/test_g0509_task_uu.py` | `umwayi.json` |
 | `tests/test_g0519_guide_unclear.py` | `umwayi.json` |
+| `tests/test_g0524_guide_proven.py` | `umwayi.json` |
+| `tests/test_g0525_stuck_tasks.py` | `umwayi.json` |
+| `tests/test_g0527_handled_gaps.py` | `umwayi.json` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |

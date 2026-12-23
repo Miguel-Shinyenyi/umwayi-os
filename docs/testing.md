@@ -119,6 +119,8 @@ Cause word `proc`: umwayi finds the descendants of an agent through `/proc`, whi
 
 Cause word `clock`: a run with `TZ` other than UTC (for example `Pacific/Pago_Pago`) can write a logbook date earlier than the last entry, so the run exits 2. Run the modules `tests.agents.test_broker_wiring` and `tests.agents.test_unchecked_tool_calls` under `TZ=UTC`, as CI does. Both pass alone under `TZ=UTC` on this Mac.
 
+Cause word `sandbox`: `tests.test_broker` (including `StartTests.test_b1_the_broker_is_a_separate_process_that_can_write_what_a_confined_one_could_not`) makes its folders under `/tmp` and binds a unix socket there. A builder shell with the sandbox on cannot write `/tmp`, so the module errors. Run it with the sandbox off: all 34 tests pass on this Mac, with or without `TZ=UTC`, and in CI.
+
 ## Decisions log
 
 Newest first. Each row names where it was decided.

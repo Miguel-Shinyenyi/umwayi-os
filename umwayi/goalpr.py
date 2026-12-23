@@ -42,7 +42,7 @@ import subprocess
 import tempfile
 from functools import partial
 
-from umwayi import anyproject, fsutil, goalfix as gf, goallog, goalpacket as gp, goalpublish, goalpush
+from umwayi import anyproject, fsutil, ghwhy, goalfix as gf, goallog, goalpacket as gp, goalpublish, goalpush
 from umwayi import goalstate as gs, kill, logbook
 from umwayi.errors import UmwayiError
 
@@ -116,7 +116,7 @@ def story_of(text) -> list | None:
     for block in re.split(r"\n\s*\n", text.strip()):
         line = " ".join(block.split()).replace("|", "/").replace("`", "'").replace("@", "(at) ")
         line = line.replace("<", "").replace(">", "").replace("\u2014", ", ").lstrip("#").strip()
-        if line:
+        if line and not line.lower().startswith("closes queue rows"):  # G-0530: that line is made by umwayi, never by the builder
             paragraphs.append(line)
     if not paragraphs or len(paragraphs) > STORY_MAX_PARAGRAPHS or sum(len(p.split()) for p in paragraphs) < STORY_MIN_WORDS:
         return None
@@ -231,6 +231,26 @@ def task_run_names(root, goal: str, task: str, g, t):
     return made or builder, tester
 
 
+_QROW = re.compile(r"Q-[A-Z]?[0-9]{4,}")
+
+
+def closes_line(g, t) -> str | None:
+    """G-0530 (Q-0978, guide G-0337 point 5): `Closes queue rows: Q-NNNN, Q-NNNN`, or None when the task names none. The ids are the
+    goal's source row (the goal text `Plan the queue task Q-NNNN:`) and any gap rows kept in a `closes` list of the goal or the task
+    file, each checked against the row id shape. Built by umwayi from the records, never from the builder's story. Pure."""
+    found = []
+    text = g.get("text") if isinstance(g, dict) else None
+    m = re.match(r"Plan the queue task (" + _QROW.pattern + r"):", text) if isinstance(text, str) else None
+    if m:
+        found.append(m.group(1))
+    for rec in (g, t):
+        extra = rec.get("closes") if isinstance(rec, dict) else None
+        for x in extra if isinstance(extra, (list, tuple)) else ():
+            if isinstance(x, str) and _QROW.fullmatch(x) and x not in found:
+                found.append(x)
+    return "Closes queue rows: " + ", ".join(found) if found else None
+
+
 def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int, story=None, video=False,
             builder=None, tester=None, project="umwayi-os", header=None, branch=None) -> tuple:
     """(title, body) of the draft pull request of one task. Pure. `t` is the task file, `g` the goal file, `verdicts` the tester's
@@ -285,6 +305,7 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
                  f"How it was made: task {task} of goal {goal}, planned by the guide {guide}. The tester {tester}, which did not "
                  f"build it, passed {passed} of the {len(checks)} acceptance checks, and the guide accepted the result against the plan."]
     script = video_script(sentence, told) if video else None
+    closes = closes_line(g, t)
     video_line = ("Video: on. The script is under the story; the clip is made after a slice and is not posted by umwayi." if script
                   else "Video: none, videos are off in units.yaml." if not video
                   else "Video: none, the builder wrote no usable story to make it from." if told is None
@@ -292,6 +313,7 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
     body = [anyproject.header_for(project, header), "", say(project, "Owner stop: yes. umwayi-os opened this pull request itself. The owner merges it, or the panel under the "
             "owner's rule for merges; the goal loop never does."),
             video_line,
+            *([closes] if closes else []),
             "Limits and honesty: the tester and the guide are AI helpers; their pass is not a proof. Cooperative today.", "",
             "## Story", "", *story, "",
             *([*script, ""] if script else []),
@@ -353,16 +375,7 @@ def _gh(argv: list) -> tuple:
 LAST_WHY = ""  # G-0508: the fixed word for why the last `_gh` call failed ("" when it did not)
 
 
-def why_word(stderr) -> str:
-    """G-0508: one fixed word for the stderr of a failed gh call, so a log line says why without any text of GitHub in it."""
-    t = (stderr or b"").decode("utf-8", "replace").lower()
-    for word, marks in (("permission", ("resource not accessible", "http 403", "must have admin", "saml")),
-                        ("auth", ("http 401", "gh auth login", "bad credentials", "not logged in", "authentication")),
-                        ("rate_limit", ("rate limit",)), ("not_found", ("http 404", "could not resolve", "not found")),
-                        ("field", ("unknown json field",)), ("network", ("error connecting", "timeout", "dial tcp", "tls"))):
-        if any(m in t for m in marks):
-            return word
-    return "gh_error"
+why_word = ghwhy.why_word  # G-0529: the table of words is `umwayi/ghwhy.py`, shared with `umwayi/goalci.py`
 
 
 def list_argv(gh: str, repo: str) -> list:

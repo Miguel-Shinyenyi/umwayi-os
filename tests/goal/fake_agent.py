@@ -23,6 +23,7 @@ FAKE_GOAL_SCRIPT, one after the other. A script says what it does:
                                        ask the real Kiro hook (adapters/kiro/hook.py --root $FAKE_UMWAYI_ROOT) about
                                        one tool call, as Kiro does before it runs the tool (W56); when the hook blocks
                                        (exit 2) and "exit_if_blocked" is given, exit with that code
+  {"prompt_to": PATH}                  write the prompt this run was given to PATH (an absolute path)
   {"exit": CODE}                       exit with CODE
 
 With no script it prints one line and exits 0. The session id is new for every run.
@@ -50,6 +51,9 @@ def main():
             print(step.get("print", step.get("error")), flush=True)
         elif "sleep" in step or "silent" in step:
             time.sleep(float(step.get("sleep", step.get("silent"))))
+        elif "prompt_to" in step:
+            with open(step["prompt_to"], "w", encoding="utf-8") as f:
+                f.write(prompt)
         elif "write" in step:
             path = step["write"]
             os.makedirs(os.path.dirname(path) or ".", exist_ok=True)

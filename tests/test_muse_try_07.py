@@ -21,7 +21,7 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from tests.planted import add_rules_file, commit_all, make_planted_project  # noqa: E402
+from tests.planted import planted_tmp, add_rules_file, commit_all, make_planted_project  # noqa: E402
 from umwayi import codemap  # noqa: E402
 
 FORBIDDEN = ("umwayi/", "deploy/", "tools/", "tests/goal")
@@ -44,7 +44,7 @@ class Step01PlantedProjectTests(unittest.TestCase):
     """A planted web front and database, no test map and no rules file."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = planted_tmp()
         self.root = make_planted_project(Path(self.tmp.name) / "planted")
 
     def tearDown(self):
@@ -128,7 +128,7 @@ class Step01PlantedRulesTests(unittest.TestCase):
     src/ and asks for db/ and for the rules file itself."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = planted_tmp()
         self.root = make_planted_project(Path(self.tmp.name) / "planted")
         add_rules_file(self.root)
 
@@ -155,6 +155,73 @@ class Step01PlantedRulesTests(unittest.TestCase):
         self.assertEqual(files["src/cart.ts"]["rules"], "yes")
         self.assertEqual(files["db/schema.sql"]["rules"], "ask")
         self.assertIn(files["rules.yaml"]["rules"], ("ask", "no"))
+
+
+class PlantedPathIsNotARuleInputTests(unittest.TestCase):
+    """G-0521: the rules match on the absolute path, so a temp folder whose
+    random name ends in "db" made every file ask (a flake on main)."""
+
+    def test_a_folder_name_ending_db_makes_every_file_ask(self):
+        with tempfile.TemporaryDirectory(suffix="db") as tmp:
+            root = make_planted_project(Path(tmp) / "planted")
+            add_rules_file(root)
+            files = by_path(codemap.build(root))
+        self.assertEqual(files["src/cart.ts"]["rules"], "ask")
+
+    def test_the_planted_folder_name_never_ends_in_a_rule_word(self):
+        for _ in range(50):
+            with planted_tmp() as tmp:
+                self.assertTrue(tmp.endswith("-x"), tmp)
+                root = make_planted_project(Path(tmp) / "planted")
+                add_rules_file(root)
+                files = by_path(codemap.build(root))
+                self.assertEqual(files["src/cart.ts"]["rules"], "yes")
+
+    def test_a_random_name_ending_db_still_gives_yes(self):
+        real = tempfile._RandomNameSequence.__next__
+        with mock.patch.object(tempfile._RandomNameSequence, "__next__",
+                               lambda self: "abcdefdb"):
+            with planted_tmp() as tmp:
+                root = make_planted_project(Path(tmp) / "planted")
+                add_rules_file(root)
+                files = by_path(codemap.build(root))
+        self.assertEqual(files["src/cart.ts"]["rules"], "yes")
+        self.assertIsNotNone(real)
+
+
+class PlantedTmpScanTests(unittest.TestCase):
+    """Q-1236: a test that plants a path matcher rule must build its root with
+    planted_tmp(), or a random temp name that ends in a rule word flakes."""
+
+    TESTS = Path(__file__).resolve().parent
+
+    def offenders(self):
+        found = []
+        for path in sorted(self.TESTS.rglob("*.py")):
+            if path.name == "planted.py" or path.resolve() == Path(__file__).resolve():
+                continue
+            text = path.read_text(encoding="utf-8")
+            imports = re.search(r"^from tests\.planted import (.*)$", text, re.M)
+            if imports is None:
+                continue
+            names = imports.group(1)
+            plants = "path__" in text or "add_rules_file" in names or "RULES" in names
+            if not plants:
+                continue
+            for line in text.splitlines():
+                if re.search(r"\b(TemporaryDirectory|mkdtemp)\(", line) and "suffix=" not in line:
+                    found.append(path.relative_to(self.TESTS.parent).as_posix())
+                    break
+        return found
+
+    def test_no_test_that_plants_a_path_rule_makes_its_own_temp_folder(self):
+        found = self.offenders()
+        self.assertEqual(
+            found, [],
+            "These test files plant a path matcher rule but build their root with "
+            "TemporaryDirectory or mkdtemp. Use planted_tmp() from tests/planted.py: "
+            + ", ".join(found),
+        )
 
 
 RUN_RULES = (
@@ -198,7 +265,7 @@ class Step01FromImportTests(unittest.TestCase):
     indent, in parentheses over several lines. A bare mention is no cover."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = planted_tmp()
         self.root = make_planted_project(Path(self.tmp.name) / "planted")
         extra = {
             "py/purse.py": "class Purse:\n    def __init__(self):\n        self.coins = []\n",
@@ -238,7 +305,7 @@ class Step01BuilderRunRulesTests(unittest.TestCase):
     protected path says no, and a file the rules really ask about says ask."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = planted_tmp()
         self.root = make_planted_project(Path(self.tmp.name) / "planted")
 
     def tearDown(self):
@@ -286,7 +353,7 @@ class Step01CapTests(unittest.TestCase):
     """A file many tests touch lists at most twelve, with the real total."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = planted_tmp()
         self.root = make_planted_project(Path(self.tmp.name) / "planted")
 
     def tearDown(self):
@@ -310,7 +377,7 @@ class Step01PlantedTestMapTests(unittest.TestCase):
     """With a test map file, the map says how map."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = planted_tmp()
         self.root = make_planted_project(Path(self.tmp.name) / "planted")
 
     def tearDown(self):
@@ -375,7 +442,7 @@ class Step01DeterminismTests(unittest.TestCase):
     """Two builds of the same tree give the same record apart from made."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = planted_tmp()
         self.root = make_planted_project(Path(self.tmp.name) / "planted")
 
     def tearDown(self):
@@ -394,7 +461,7 @@ class Step01SkippedTests(unittest.TestCase):
     """A binary file and a too large file land in skipped."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = planted_tmp()
         self.root = make_planted_project(Path(self.tmp.name) / "planted")
         blob = self.root / "assets" / "logo.png"
         blob.parent.mkdir(parents=True, exist_ok=True)
@@ -430,7 +497,7 @@ class Step01CommandTests(unittest.TestCase):
     """`umwayi map build` writes the record; `umwayi map show` prints it."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = planted_tmp()
         self.root = make_planted_project(Path(self.tmp.name) / "planted")
 
     def tearDown(self):

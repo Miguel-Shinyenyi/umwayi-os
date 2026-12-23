@@ -4703,9 +4703,9 @@ class OpenModeWaitingTests(_goalsupport19.GoalCase):
 
     def test_wait_text_capped_has_no_mode_line(self):
         goal = self.approved(n=1)
-        self.move(goal, "T-01", "needs owner", "ask")
+        self.move(goal, "T-01", "needs owner", "dirty")  # G-0527: an `ask` wait with its gap row open counts as handled; `dirty` stays the owner's
         lines = self._waiting("capped")
-        self.assertTrue(any("needs you (ask)" in line for line in lines), lines)
+        self.assertTrue(any("needs you (dirty)" in line for line in lines), lines)
         self.assertFalse(any("budget mode is open" in line for line in lines))
 
     def test_failed_budget_task_takes_fix_run(self):

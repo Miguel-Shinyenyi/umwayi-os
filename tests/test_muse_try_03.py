@@ -47,7 +47,7 @@ class RootMergeToolTests(unittest.TestCase):
     def start(self, starter, worktree):
         seen = []
 
-        def fake_spawn(argv, cwd, environ):
+        def fake_spawn(argv, cwd, environ, **kw):
             seen.append((list(argv), cwd))
             proc = mock.Mock()
             proc.communicate.return_value = (b"", b"")

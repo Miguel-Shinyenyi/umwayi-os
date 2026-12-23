@@ -44,7 +44,7 @@ import json
 import re
 import shutil
 
-from umwayi import fsutil, goal as gl, goalfix, goalgit as gg, goallog, goalpacket as gp, goalpr, goalpublish, goalpush
+from umwayi import fsutil, ghwhy, goal as gl, goalfix, goalgit as gg, goallog, goalpacket as gp, goalpr, goalpublish, goalpush
 from umwayi import goalrun as gr, goalstate as gs, kill, logbook
 from umwayi.errors import UmwayiError
 
@@ -148,7 +148,7 @@ RUNS_WHY = ""  # G-0508: the word of the last `read_runs` ("" when it read them)
 
 def runs_word():
     """The word for a `read_runs` that gave None, "unknown" when none was kept."""
-    return RUNS_WHY or "unknown"
+    return ghwhy.kept_word(RUNS_WHY, ghwhy.UNKNOWN)
 
 
 def read_runs_why(gh, repo, sha):
@@ -159,21 +159,21 @@ def read_runs_why(gh, repo, sha):
     try:
         argv = runs_argv(gh, repo, sha)
     except ValueError:
-        return None, "bad_call"
+        return None, ghwhy.BAD_CALL
     goalpr.LAST_WHY = ""
     out = _ask(argv)
     if out is None:
-        return None, goalpr.LAST_WHY or "gh_error"
+        return None, ghwhy.kept_word(goalpr.LAST_WHY, ghwhy.GH_ERROR)
     try:
         d = json.loads(out.decode("utf-8"))
     except (ValueError, UnicodeDecodeError, RecursionError):
-        return None, "not_json"
+        return None, ghwhy.NOT_JSON
     if not isinstance(d, list):
-        return None, "not_list"
+        return None, ghwhy.NOT_LIST
     for r in d:
         if not (isinstance(r, dict) and _id(r.get("databaseId")) and _id(r.get("attempt")) and r.get("headSha") == sha
                 and isinstance(r.get("status"), str) and isinstance(r.get("workflowName"), str)):
-            return None, "bad_row"
+            return None, ghwhy.BAD_ROW
     newest = {}
     for r in sorted(d, key=lambda r: r["databaseId"]):
         if r.get("conclusion") != "skipped":

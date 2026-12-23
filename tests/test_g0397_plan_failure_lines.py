@@ -57,7 +57,7 @@ class OutcomeLineTests(unittest.TestCase):
 
     def test_the_plan_run_says_it_only_for_a_plan_refused_as_builder(self):
         src = Path(goalrun.__file__).read_text(encoding="utf-8")
-        self.assertIn('if word == "builder":  # G-0397 (Q-1138)', src)
+        self.assertIn('if word in ("builder", "usagelimit"):  # G-0397 (Q-1138)', src)  # G-0532: a plan that ended at the usage limit is told the same way
 
 
 class GateLineTests(unittest.TestCase):

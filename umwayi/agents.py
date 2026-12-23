@@ -63,7 +63,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from umwayi import __version__, acp, agentflags, budget, clienable, codemap, confine, credits, helpersession, kill, limitwindows, logbook, miniyaml, modelturn, muse, opencodesession, orient, sessionledger, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, watched
+from umwayi import __version__, acp, agentflags, budget, clienable, codemap, confine, credits, helpersession, kill, limitwindows, logbook, miniyaml, modelturn, muse, opencodesession, orient, sessionledger, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, usagepause, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 AGENTS_FILE = "agents.yaml"
@@ -226,6 +226,26 @@ def _muse_word_ok(word) -> bool:
         return True
     except ValueError:
         return False
+
+
+def limit_line(name, text) -> str:
+    """G-0531: the one fixed line a run that ended at its usage limit adds to its own output, so the goal loop (`umwayi/usagepause.py`)
+    sees the limit of every platform (a route CLI's words, Muse's used up credits) and not only the phrases of Claude Code and
+    OpenCode. It carries the return time the message named, when there is one (`usage limit reached|EPOCH`, read by `usagepause.seen`).
+    Never any other text of the run."""
+    try:
+        until = limitwindows.parse_reset(text, time.time())
+    except Exception:  # noqa: BLE001
+        until = None
+    mark = "|%d" % until if isinstance(until, int) and 10**9 <= until < 10**10 else ""
+    return "Agent %s: usage limit reached%s" % (name, mark)
+
+
+def claude_limit(platform, text) -> bool:
+    """G-0532 (owner, 2026-12-23): True for a Claude Code run whose own words say its usage limit was reached (`You've hit your limit`,
+    `usage limit reached|EPOCH`, read by `usagepause.seen`). Claude Code sets no used up flag and is no route CLI, so its limit was never
+    written into the at-limit record that every role draw reads. Only the platform word and fixed patterns are used."""
+    return platform == "claude-code" and usagepause.seen(text) is not None
 
 
 def route_usage_limit(code) -> bool:
@@ -4239,9 +4259,17 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
             except Exception:  # noqa: BLE001
                 pass
             try:  # G-0449: a usage limit in any role writes the at-limit record that every draw reads (an agent with `models:` turns instead)
+                limit_text = "\n".join(str(x) for x in result.lines[-20:])
+                named = usagepause.seen(limit_text) if a.platform == "claude-code" else None
+                if named:  # `usage limit reached|EPOCH`: the return time that Claude Code names, in words `limitwindows.parse_reset` reads
+                    limit_text += "\nreset at %d" % named
                 if result.code != 0 and not a.models and (getattr(run, "model_used_up", False) is True
-                                                           or (a.platform in routeplatform.declared() and _LAST_ROUTE.get("klass") == "usage_limit")):
-                    modelturn.note_usage_limit(root, a.name, str(clock())[:10], platform=a.platform, text="\n".join(str(x) for x in result.lines[-20:]))
+                                                           or (a.platform in routeplatform.declared() and _LAST_ROUTE.get("klass") == "usage_limit")
+                                                           or claude_limit(a.platform, limit_text)):  # G-0532: Claude Code too
+                    modelturn.note_usage_limit(root, a.name, str(clock())[:10], platform=a.platform, text=limit_text)
+                    if a.platform == "claude-code":  # one login serves every Claude Code agent: the helper is out, not only this name
+                        modelturn.note_helper_limit(root, a.platform, text=limit_text)
+                    result = Result(result.code, list(result.lines) + [limit_line(a.name, limit_text)])  # G-0531: the goal loop reads this fixed line
             except Exception:  # noqa: BLE001  a record that cannot be written never changes a run
                 pass
             if sess is not None:

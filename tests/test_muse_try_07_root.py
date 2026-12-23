@@ -17,14 +17,13 @@ the real vet and the real slice builder. Standard library and umwayi only.
 from __future__ import annotations
 
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from tests.planted import commit_all, make_planted_project  # noqa: E402
+from tests.planted import commit_all, make_planted_project, planted_tmp  # noqa: E402
 from umwayi import codemap, codeslice, goaltree, goalvet, goalvote  # noqa: E402
 
 TODAY = "2026-12-17"
@@ -63,7 +62,7 @@ def npm_only(name):
 
 
 def planted_root(extra=(), rules=None):
-    tmp = tempfile.TemporaryDirectory()
+    tmp = planted_tmp()
     root = make_planted_project(Path(tmp.name) / "planted")
     if not extra and rules is None:
         return tmp, root
