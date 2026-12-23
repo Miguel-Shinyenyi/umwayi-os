@@ -877,6 +877,7 @@ class Driver:
             self.review_wait()
             self.panel_steps(loop_s, panel_from, again)
         self.maybe_scan()  # muse try 6, step 15: at most one scan a day, in an idle pass only, code only
+        self.maybe_scan_dead()  # G-0505: the daily dead code scan feeds queue rows to goal creation
         return result
 
     def panel_steps(self, loop_s, panel_from, restarts=0) -> None:
@@ -1178,6 +1179,22 @@ class Driver:
                                          is_idle=lambda root: _scan.idle_now(
                                              root, read_state=lambda: rootstate.read(root, day))))
         except Exception:  # noqa: BLE001  a scan that cannot start waits for a later pass
+            return False
+
+    def maybe_scan_dead(self) -> bool:
+        """G-0505 (owner, 2026-12-23): once per UTC day and project the read only dead code scan runs (`umwayi/scan_dead.py`):
+        at most 3 new queue rows a day for goal creation to plan. The main goal text is read to drop what it names and goes
+        nowhere else. Never raises, never stops the slice."""
+        try:
+            from deploy import maingoal
+            from umwayi import scan_dead
+            try:
+                goal_text = maingoal.read(self.root)
+            except Exception:  # noqa: BLE001  no main goal: the scan runs without it
+                goal_text = ""
+            return bool(scan_dead.maybe_run(self.root, self.home, self.today(), goal_text,
+                                            out=lambda line: self.out(f"Project {self.p.id}: {line}")))
+        except Exception:  # noqa: BLE001
             return False
 
     def keep(self, pause_s: int = KEEP_PAUSE_S, rounds=None) -> Result:
