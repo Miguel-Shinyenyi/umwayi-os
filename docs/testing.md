@@ -110,6 +110,15 @@ Pull request 366 rebuilt lost task handling, the run lock, the conflict fix try,
 - `tests/test_generated_files.py`, `RealListTests.test_the_real_list_loads_and_names_the_seven_files_in_this_order`: the list now holds `ui/src/data/cli-map.json` before `ui/dist/build.json`.
 - `tests/test_goal_loop_adopt_pr.py`, `RecordTests.test_it_is_said_in_one_line_and_not_again_by_later_passes_or_a_restarted_loop`: lines starting with two spaces for the owner list are also ignored when counting the one line.
 
+### Tests that fail on this Mac and pass in CI
+
+Cause word `proc`: umwayi finds the descendants of an agent through `/proc`, which macOS does not have, so a background command in its own session is never seen and never stopped. CI runs Linux and passes.
+
+- `tests.agents.test_agents_opencode_faults.LastTrackTests.test_a_background_command_started_in_the_last_turn_is_stopped_after_a_clean_exit`: `proc`.
+- `tests.agents.test_agents_opencode_faults.LastTrackTests.test_the_kill_switch_stops_a_background_command_that_left_the_group`: `proc`.
+
+Cause word `clock`: a run with `TZ` other than UTC (for example `Pacific/Pago_Pago`) can write a logbook date earlier than the last entry, so the run exits 2. Run the modules `tests.agents.test_broker_wiring` and `tests.agents.test_unchecked_tool_calls` under `TZ=UTC`, as CI does. Both pass alone under `TZ=UTC` on this Mac.
+
 ## Decisions log
 
 Newest first. Each row names where it was decided.

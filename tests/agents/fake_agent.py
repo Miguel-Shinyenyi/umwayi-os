@@ -409,19 +409,29 @@ for step in json.loads(os.environ.get("FAKE_SCRIPT", "[]")):
         except OSError as e:
             code = e.errno
         rec(event="try_read", path=step["path"], errno=code)
-    elif kind == "kill_broker":  # W78 5a3: end the enforcement broker the way a crash would (Linux: it finds the process by its socket path)
+    elif kind == "kill_broker":  # W78 5a3: end the enforcement broker the way a crash would (it finds the process by its socket path: /proc, or ps where there is none)
         sock = None
         for g in groups:
             for h in g.get("hooks", []):
                 a = h.get("args", [])
                 if "--broker" in a:
                     sock = a[a.index("--broker") + 1]
-        for pid in [p for p in os.listdir("/proc") if p.isdigit()]:
-            try:
-                if sock and sock.encode() in open(f"/proc/{pid}/cmdline", "rb").read() and b"umwayi.broker" in open(f"/proc/{pid}/cmdline", "rb").read():
-                    os.kill(int(pid), signal.SIGKILL)
-            except OSError:
-                pass
+        if os.path.isdir("/proc"):
+            for pid in [p for p in os.listdir("/proc") if p.isdigit()]:
+                try:
+                    if sock and sock.encode() in open(f"/proc/{pid}/cmdline", "rb").read() and b"umwayi.broker" in open(f"/proc/{pid}/cmdline", "rb").read():
+                        os.kill(int(pid), signal.SIGKILL)
+                except OSError:
+                    pass
+        elif sock:  # macOS has no /proc: the same match on the command lines that ps prints
+            import subprocess as _sp
+            for line in _sp.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout.splitlines():
+                pid, _, cmd = line.strip().partition(" ")
+                if sock in cmd and "umwayi.broker" in cmd and pid.isdigit() and int(pid) != os.getpid():
+                    try:
+                        os.kill(int(pid), signal.SIGKILL)
+                    except OSError:
+                        pass
         time.sleep(0.3)
         rec(event="kill_broker", sock=sock)
     elif kind == "write":  # W78 step 3: change a file of the root, the way a helper that left its folder could
