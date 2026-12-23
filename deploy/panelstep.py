@@ -1097,7 +1097,7 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
         if recheck_ok is not None and not recheck_ok():  # G-0453
             return roles, first, second, round_n, DEFERRED
         from deploy import autocount
-        if not autocount.allowed(root, out):  # G-0459: the hard stop; the vote goes on to the owner
+        if not autocount.allowed(root, out, reason="rechecks", ids=[goal] + ([] if task is None else [task])):  # G-0459: the hard stop; the vote goes on to the owner
             break
         n = needsyou.plan_recheck_bump(root, goal) if task is None else needsyou.split_bump(root, goal, task)
         if n is None:
@@ -1123,7 +1123,7 @@ LINE_DAY_HELD = "Needs you: the day ceiling of {n} goal starts is reached ({t} t
 LINE_DAY_PAUSED = "Needs you: the day ceiling of {n} goal starts is counted, not enforced (limits paused); {t} of {n} today, so this step goes on."
 
 
-def _day_gate(root, environ, out, count_it=False, ref=None, say=None) -> bool:
+def _day_gate(root, environ, out, count_it=False, ref=None, say=None, reason="answers", ids=(), held_out=None) -> bool:
     """G-0439: True when a replan or an automatic answer may go on. It reuses the day ceiling of Boot (`boot.ceiling`, `boot.read_count`,
     `boot.BOOT_HARD_STOP_PER_DAY`) and its pause (`goalgrow.limits_pause`, the word `UMWAYI_LIMITS_PAUSED`), as every other loop step does:
     while the limits are paused the ceiling is counted and printed, not enforced; else a count at or over the ceiling, or a counter that
@@ -1131,7 +1131,11 @@ def _day_gate(root, environ, out, count_it=False, ref=None, say=None) -> bool:
     import datetime
     from deploy import autocount, boot
     from umwayi import goalgrow
+<<<<<<< HEAD
     if not autocount.allowed(root, out, environ=environ):  # G-0459: the hard stop of automatic starts, never lifted by the pause
+=======
+    if not autocount.allowed(root, out, reason=reason, ids=ids, held_out=held_out):  # G-0459, G-0537: the hard stop, never lifted by the pause; said once per slice
+>>>>>>> 6da5a19a (G-0537: fix try log names the failed check; hard stop line said once per slice at every site)
         return False
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     count, top = boot.read_count(root, today), boot.ceiling(environ)
@@ -1172,7 +1176,7 @@ def _replan_step(root, goal: str, first, second, auto, environ, out, *, words=No
         if m is None or not words or kill.stopped(kill.state(Path(root))):
             return None
         quiet = []  # G-0488: a refusal needs no start; only the replan does, so the hard stop line is not printed for the refusal
-        if not _day_gate(root, environ, quiet.append):  # G-0492: only looks; the replan is counted below, once it really goes
+        if not _day_gate(root, environ, quiet.append, reason="plans", ids=[goal], held_out=out):  # G-0492: only looks; G-0537: the hard stop line is not quiet; the replan is counted below, once it really goes
             if not precheck:
                 out(LINE_NO_REPLAN.format(goal=goal))
             return None
@@ -1576,7 +1580,7 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
             return word
         if (panel.may_answer(reason, blocked, earlier, plain, tester_ok, swap=step[0] == needsyou.FIX_CAP)
                 and panel.may_turn_on(rows, "answer", needed)[0]
-                and (not needsyou.enabled(environ) or _day_gate(root, environ, out))  # G-0439
+                and (not needsyou.enabled(environ) or _day_gate(root, environ, out, ids=[goal, task]))  # G-0439
                 and _give_after(root, goal, task, word, out, give, step, when, roles.judges)):
             _count_recheck(root, goal, task, reason, word, step, out)
             if needsyou.enabled(environ):
@@ -1637,7 +1641,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
             break
         if timed and hard_ok is not None and not hard_ok():  # G-0455: never past the slice's own end
             break
-        if not autocount.allowed(root, out):  # G-0469: the hard stop of 12 a UTC day holds for queue rows too; the rest waits for the owner
+        if not autocount.allowed(root, out, reason="queue", ids=[r.id for r in rows[n:]]):  # G-0469: the hard stop of 12 a UTC day holds for queue rows too; the rest waits for the owner
             break
         try:
             roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"queue {row.id}", root=root)

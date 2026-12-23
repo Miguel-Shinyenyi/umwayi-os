@@ -1109,9 +1109,14 @@ class Driver:
         directly. A report line never stops the slice."""
         try:
             from deploy import autocount, boot
+<<<<<<< HEAD
             if testmode.on(self.environ):  # G-0534: one fixed line, the first of the slice log
                 self.out(f"[{self.p.id}] " + testmode.LINE)
             self.out(f"[{self.p.id}] " + autocount.today_line(self.root, self.today(), self.environ))  # G-0459: the first line of a slice
+=======
+            autocount.reset_said()  # G-0537: a new slice says the hard stop once per reason again
+            self.out(f"[{self.p.id}] " + autocount.today_line(self.root, self.today()))  # G-0459: the first line of a slice
+>>>>>>> 6da5a19a (G-0537: fix try log names the failed check; hard stop line said once per slice at every site)
             self.out(f"[{self.p.id}] " + boot.today_line(self.root, self.today(), self.environ))
         except Exception:  # noqa: BLE001
             pass

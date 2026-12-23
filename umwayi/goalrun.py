@@ -330,10 +330,29 @@ class Outcome:
     state: str = ""
     reason: str = ""
     word: str = ""
+    note: str = field(default="", compare=False)  # G-0537: the failed check of a fix try, scrubbed, for the `Fix try` log line only
 
     @property
     def ok(self):
         return self.exit == 0
+
+
+NOTE_MAX = 120  # G-0537: characters of the check text and of the last output line in the fix try log line
+
+
+def fail_note(checks, failing) -> str:
+    """G-0537: `check K failed: TEXT; its output ended: LAST` for the first failing check of a fix try. `checks` are the plan's check
+    sentences, `failing` is `[(n, evidence)]` (the tester's evidence is one printable line of 5 to 300 characters). Both parts are scrubbed (`scribe.scrub_message`) and cut to NOTE_MAX; helper text is
+    never printed raw. Empty when no failing check is known."""
+    for n, evidence in failing or ():
+        if not (isinstance(n, int) and 1 <= n <= len(checks or ())):
+            continue
+        text = scribe.scrub_message(checks[n - 1], NOTE_MAX)
+        lines = [ln for ln in str(evidence or "").splitlines() if ln.strip()]
+        last = scribe.scrub_message(lines[-1], 4 * NOTE_MAX) if lines else ""  # the end of a long line says most: keep the tail
+        last = last if len(last) <= NOTE_MAX else "..." + last[-(NOTE_MAX - 3):]
+        return f"check {n} failed: {text}" + (f"; its output ended: {last}" if last else "")
+    return ""
 
 
 # `reason_for` is the only chooser of a reason word (W9.R6.2): this module names causes, never reasons.
@@ -4548,6 +4567,7 @@ class _Run:
         self.verdicts = parsed.value
         words = {v for _n, v, _e in parsed.value}
         if "fail" in words:
+            self.fail_note = fail_note(self.packet.checks, [(n, e) for n, v, e in parsed.value if v == "fail"])  # G-0537
             self.finish("check_failed")
         if "unclear" in words:
             self.finish("check_unclear")
@@ -5303,16 +5323,22 @@ class _FixRun(_Run):
             self.cut()
         if not self.fix_started:
             self.refuse(cause)
+        note = getattr(self, "fail_note", "") if cause == "check_failed" else ""  # G-0537
         try:
             super().finish(cause, **kw)
-        except _Done:
+        except _Done as d:
             if self.capped:
-                raise _Done(_outcome(gf.CAP_CAUSE)) from None
-            if self.reverted:
-                raise _Done(Outcome(2, "in review", "checked", cause)) from None
-            if self.blocked_failed:
-                raise _Done(Outcome(2, "failed", "builder", cause)) from None
-            raise
+                done = _Done(_outcome(gf.CAP_CAUSE))
+            elif self.reverted:
+                done = _Done(Outcome(2, "in review", "checked", cause))
+            elif self.blocked_failed:
+                done = _Done(Outcome(2, "failed", "builder", cause))
+            else:
+                done = d
+            done.outcome = dataclasses.replace(done.outcome, note=note)
+            if done is d:
+                raise
+            raise done from None
 
     def move(self, new, reason, **kw):
         """A move to `failed` after the start is a failed try: one `fix_try` event first, and the third one becomes

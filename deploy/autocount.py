@@ -23,6 +23,29 @@ LINE_COUNTED = "Automatic answer counted: {kind} {ref}"  # G-0508: one line per 
 LINE_UNREADABLE = "Automatic answers today: ? of {n} (the counter could not be read, so the stop holds)"
 LINE_HELD = ("Needs you: the hard stop of {n} automatic starts a day is reached ({t} today), so this item waits for the owner; "
              "the count starts again at 00:00 UTC (the next UTC day).")
+LINE_HELD_WHO = " Stopped step: {reason}. Waiting: {ids}."  # G-0537: ids only, never a title or any helper text
+REASON_WORDS = ("answers", "rechecks", "plans", "queue", "reached")
+_SAID = set()  # G-0537: (root, reason) pairs already said in this slice
+
+
+def reset_said() -> None:
+    """G-0537: a new slice says the held line again once per reason. The driver calls it where it prints the day's count."""
+    _SAID.clear()
+
+
+def say_held(root, out, reason, ids=(), count=None) -> bool:
+    """G-0537: the held line, ONCE per slice per `reason` (`answers`, `rechecks`, `plans`, `queue`, or `reached` for the count that
+    made the stop), with the ids of the items that wait (ids only, at most 12). Every place the count stops the panel calls it, so the
+    log shows each stop even where the step prints into a quiet list. True when the line was printed now. The ceiling is read from
+    HARD_PER_DAY here; when deploy/testmode.py lands, both must agree on one ceiling."""
+    key = (str(root), reason)
+    if key in _SAID:
+        return False
+    _SAID.add(key)
+    shown = [str(i) for i in ids if str(i).replace("-", "").replace("_", "").replace(" ", "").isalnum()][:12]
+    out(LINE_HELD.format(n=HARD_PER_DAY, t="?" if count is None else count)
+        + LINE_HELD_WHO.format(reason=reason, ids=", ".join(shown) or "none named"))
+    return True
 
 
 def today(now=None) -> str:
@@ -84,6 +107,7 @@ def raise_count(root, day, kind="other") -> bool:
         return False
 
 
+<<<<<<< HEAD
 def ceiling(environ=None) -> int:
     """HARD_PER_DAY, or the lifted ceiling in test mode (G-0534)."""
     return testmode.ceiling(HARD_PER_DAY, environ)
@@ -94,6 +118,18 @@ def allowed(root, out, day=None, environ=None) -> bool:
     count, top = read_count(root, day or today()), ceiling(environ)
     if count is None or count >= top:
         out(LINE_HELD.format(n=top, t="?" if count is None else count))
+=======
+def allowed(root, out, day=None, reason=None, ids=(), held_out=None) -> bool:
+    """True while fewer than HARD_PER_DAY starts were made today. Prints the held line otherwise. Reads only. G-0537: with a `reason`
+    word the line is `say_held` (once per slice per reason, with the ids), printed to `held_out` when the caller's `out` is a quiet
+    list; with none it is the old line, printed each time."""
+    count = read_count(root, day or today())
+    if count is None or count >= HARD_PER_DAY:
+        if reason is None:
+            out(LINE_HELD.format(n=HARD_PER_DAY, t="?" if count is None else count))
+        else:
+            say_held(root, held_out or out, reason, ids, count)
+>>>>>>> 6da5a19a (G-0537: fix try log names the failed check; hard stop line said once per slice at every site)
         return False
     return True
 
@@ -105,6 +141,8 @@ def count_one(root, day=None, kind="other", ref=None, out=None) -> bool:
     done = raise_count(root, day or today(), kind)
     if done and out is not None:
         out(LINE_COUNTED.format(kind=kind if kind in KINDS else "other", ref=ref or "unnamed"))
+        if read_count(root, day or today()) == HARD_PER_DAY:  # G-0537: the count that makes the stop says so, once
+            say_held(root, out, "reached", [x for x in (ref or "").split() if x[:2] in ("G-", "T-", "Q-")], HARD_PER_DAY)
     return done
 
 
