@@ -26,7 +26,8 @@ class GapCase(tf.FixCase):
     def task_rows(self):
         try:
             # the row of a failed task (owner, 2026-12-11) is not a gap row; tests/goal/test_goal_why.py covers it
-            return [r for r in taskqueue.list_rows(self.root) if r.kind == "task" and "failed and waits" not in r.title]
+            return [r for r in taskqueue.list_rows(self.root) if r.kind == "task" and "failed and waits" not in r.title
+                    and " parked as " not in r.title]  # G-0495: the feed back rows are counted in tests.test_g0495_gap_feed
         except Exception:
             return []  # no queue.md yet: no row
 

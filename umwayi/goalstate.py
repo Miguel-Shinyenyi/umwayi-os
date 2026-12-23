@@ -1680,6 +1680,9 @@ def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=N
         data["words"] = words
         data["claimed"] = f'claimed by {by}: "{words}"'  # G-0489: a claim of the caller, not a proof
     _commit(root, when, now, path, entries, files, queue=queue, event=("state", data), tidy=tidy)
+    if new == "needs owner":
+        from umwayi import gapfeed  # G-0495: a wait that is a gap becomes a queue task; late import, needsyou reads this module
+        gapfeed.feed(root, goal, task, reason, facts, when)
     return obj
 
 

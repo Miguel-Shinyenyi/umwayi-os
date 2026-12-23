@@ -1768,6 +1768,10 @@
    "seconds": 7.5,
    "shard": 5
   },
+  "tests/test_g0495_gap_feed.py": {
+   "seconds": 7.5,
+   "shard": 1
+  },
   "tests/test_g0496_loop_restart.py": {
    "seconds": 7.5,
    "shard": 6
