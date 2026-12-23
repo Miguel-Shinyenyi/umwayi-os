@@ -544,6 +544,10 @@
    "seconds": 0.8,
    "shard": 3
   },
+  "tests/goal/test_limit_swap.py": {
+   "seconds": 7.5,
+   "shard": 6
+  },
   "tests/goal/test_log.py": {
    "seconds": 1.4,
    "shard": 6
@@ -1879,6 +1883,10 @@
   "tests/test_g0527_handled_gaps.py": {
    "seconds": 7.5,
    "shard": 1
+  },
+  "tests/test_g0531_limit_parts.py": {
+   "seconds": 7.5,
+   "shard": 3
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
