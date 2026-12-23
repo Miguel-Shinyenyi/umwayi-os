@@ -40,3 +40,4 @@ outbox/
 .umwayi/goal.lock
 # W49: provenance records of goal tasks (beside the work, never in it)
 .umwayi/provenance/
+root/
