@@ -23,6 +23,8 @@ import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from umwayi import goalpacket as gp
+
 TOPIC_ENV = "NTFY_TOPIC"  # the name only; the value is the owner's secret
 SERVER_ENV = "NTFY_SERVER"
 DEFAULT_SERVER = "https://ntfy.sh"
@@ -52,6 +54,20 @@ def safe(text: str) -> bool:
     return isinstance(text, str) and bool(_SAFE.fullmatch(text))
 
 
+_GOAL_ID = re.compile(r"G-[A-Z]?\d{4}")  # G-0497 (guide review G-0368, point 2): the only shapes a notice builds a command from
+_TASK_ID = re.compile(r"T-\d{2}")
+PLAN_REASONS = frozenset({"guard file"})  # the fixed reason words a notice may name
+TASK_REASONS = frozenset(gp.REASONS["needs owner"])
+
+
+def goal_ok(goal) -> bool:
+    return isinstance(goal, str) and bool(_GOAL_ID.fullmatch(goal))
+
+
+def pair_ok(goal, task) -> bool:
+    return goal_ok(goal) and isinstance(task, str) and bool(_TASK_ID.fullmatch(task))
+
+
 def _ids(pairs) -> str:
     shown = [f"{g} {t}" for g, t in sorted(pairs)[:5]]
     more = len(pairs) - len(shown)
@@ -77,10 +93,14 @@ REFUSE_HINT = " Write no in place of yes to refuse."
 
 def answer_line(goal: str, task: str) -> str:
     """The whole line, so it can be pasted as it is. Yes is the answer that goes on; `REFUSE_HINT` says the other."""
+    if not pair_ok(goal, task):  # a goal or task id of another shape never reaches a command line
+        return ""
     return f"umwayi goal answer {goal} {task} yes"
 
 
 def plan_lines(goal: str) -> tuple:
+    if not goal_ok(goal):
+        return ()
     return (f"umwayi goal show {goal}", f"umwayi goal approve {goal} --builder NAME --tester NAME")
 
 
@@ -107,13 +127,14 @@ def events(project: str, day: str, old, new, cap_uu: int, open_mode: bool = Fals
         task_reasons = {}
     for state, kind, words in (("needs owner", "owner", "needs you"), ("failed", "owner", "failed"),
                                ("stopped", "owner", "was stopped")):
-        found = {k for k, s in tasks.items() if s == state and was.get(k) != state}
+        found = {k for k, s in tasks.items() if s == state and was.get(k) != state
+                 and isinstance(k, tuple) and len(k) == 2 and pair_ok(*k)}  # an id of another shape is dropped
         if not found:
             continue
         by_reason, plain = {}, set()
         for key in found:
             reason = task_reasons.get(key) if state == "needs owner" else None
-            if isinstance(reason, str) and reason and safe(reason):
+            if isinstance(reason, str) and reason in TASK_REASONS:
                 by_reason.setdefault(reason, set()).add(key)
             else:
                 plain.add(key)
@@ -132,7 +153,7 @@ def events(project: str, day: str, old, new, cap_uu: int, open_mode: bool = Fals
             if reason is not None:
                 key += f":{reason}"
             out.append(Message(key, kind, text))
-    plans = set(new.plans or ()) - set((old.plans or ()) if old is not None else ())
+    plans = {g for g in set(new.plans or ()) - set((old.plans or ()) if old is not None else ()) if goal_ok(g)}
     plan_reasons = getattr(new, "plan_reasons", None)
     if not isinstance(plan_reasons, dict):
         plan_reasons = {}
@@ -140,7 +161,7 @@ def events(project: str, day: str, old, new, cap_uu: int, open_mode: bool = Fals
         by_reason, plain = {}, set()
         for goal in plans:
             reason = plan_reasons.get(goal)
-            if isinstance(reason, str) and reason and safe(reason):
+            if isinstance(reason, str) and reason in PLAN_REASONS:
                 by_reason.setdefault(reason, set()).add(goal)
             else:
                 plain.add(goal)
@@ -154,7 +175,8 @@ def events(project: str, day: str, old, new, cap_uu: int, open_mode: bool = Fals
             key = "plans:" + ",".join(sorted(group)) + (f":{reason}" if reason is not None else "")
             out.append(Message(key, "owner",
                                with_lines(head + ".", [line for goal in sorted(group) for line in plan_lines(goal)])))
-    for (goal, task), number in sorted(new.pulls.items()):
+    for (goal, task), number in sorted((k, v) for k, v in new.pulls.items()
+                                       if isinstance(k, tuple) and len(k) == 2 and pair_ok(*k) and type(v) is int):
         out.append(Message(f"pull:{number}", "done", f"{p}: pull request #{number} is open for {goal} {task}."))
     if tasks and all(s == "merged" for s in tasks.values()) and not all(s == "merged" for s in was.values() or ("",)):
         out.append(Message(f"merged:{len(tasks)}:{day}", "done", f"{p}: every task is merged ({len(tasks)})."))
@@ -231,7 +253,7 @@ def _log_line(word: str, title: str, text: str, topic: str, log, clock) -> None:
     as it could name the URL, and the topic is masked. A log or clock that fails changes nothing for the caller."""
     try:
         when = clock().astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        log(f"{when} notify {word}: {title}: {text}".replace(topic, "***"))
+        log(_mask(f"{when} notify {word}: {title}: {text}", topic))
     except Exception:  # noqa: BLE001
         pass
 
@@ -275,9 +297,20 @@ def _record_time(clock) -> str:
         return ""
 
 
+MIN_MASK_SUBSTRING = 4
+
+
 def _mask(text: str, topic: str) -> str:
+    """The text with the topic replaced by `***`. G-0484 rule: a topic of 4 or more characters is masked wherever it
+    stands, also inside a longer word (a leak in a word is still a leak). A topic under 4 characters (a mistake in the
+    environment: a usable topic has 16 to 64) is masked only as a whole token, with no letter, digit, `_` or `-` on
+    either side, so a topic of one or two characters never blanks every such letter of the text."""
     try:
-        return text.replace(topic, "***") if topic else text
+        if not topic:
+            return text
+        if len(topic) < MIN_MASK_SUBSTRING:
+            return re.sub(rf"(?<![A-Za-z0-9_-]){re.escape(topic)}(?![A-Za-z0-9_-])", "***", text)
+        return text.replace(topic, "***")
     except Exception:  # noqa: BLE001
         return text
 

@@ -3511,7 +3511,7 @@ class Q0600BodyTests(unittest.TestCase):
     GOAL = ("G-0219", "T-03")
     STORY = ("Before this change a skipped check failed the build, so the owner had to read three logs to learn why "
              "it failed, and that cost a morning each time it happened in every project we run.\n\n"
-             "Think of a train that halts between two stations and the driver says nothing. The riders do not know "
+             "A train halts between two stations and the driver says nothing. The riders do not know "
              "whether to wait or to walk. Now the driver reads out the reason over the speaker as soon as the train "
              "stops, in one plain sentence that every rider can follow.\n\n"
              "The picture stops being true in one place: a driver can see the track ahead, and umwayi only reports "

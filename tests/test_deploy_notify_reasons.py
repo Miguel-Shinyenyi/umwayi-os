@@ -203,5 +203,143 @@ class RealRootReasonTests(GoalCase):
         self.assertTrue(notify.safe(msgs[0].text))
 
 
+BAD_GOALS = ("G-0002 x", "G-0002;rm", "G-0002\nyes", "G-0002$(id)", "G-0002`id`", "G-0002 && yes", "g-0002", "G-00021",
+             "G-0002\n", "", None, 7)
+
+
+class CommandTextTests(unittest.TestCase):
+    """G-0497 (guide review G-0368, point 2): a notice only names a command. The ids are fixed shapes and the reason is a
+    fixed word, so goal text cannot make the command say something else."""
+
+    def test_nothing_in_deploy_or_umwayi_runs_the_command_text(self):
+        repo = Path(__file__).resolve().parents[1]
+        text = (repo / "deploy" / "notify.py").read_text(encoding="utf-8")
+        for word in ("subprocess", "os.system", "os.popen", "shlex", "exec(", "eval("):
+            self.assertNotIn(word, text)
+        users = []
+        for folder in ("deploy", "umwayi"):
+            for f in sorted((repo / folder).glob("*.py")):
+                body = f.read_text(encoding="utf-8")
+                if f.name != "notify.py" and any(w in body for w in ("answer_line", "plan_lines", "REFUSE_HINT",
+                                                                   "with_lines")):
+                    users.append(f.name)
+        self.assertEqual(users, [])  # no other module builds or runs a notice command
+
+    def test_the_command_lines_are_built_from_valid_ids_only(self):
+        self.assertEqual(notify.answer_line("G-M0034", "T-01"), "umwayi goal answer G-M0034 T-01 yes")
+        self.assertEqual(notify.plan_lines("G-0497")[0], "umwayi goal show G-0497")
+        for bad in BAD_GOALS:
+            with self.subTest(goal=bad):
+                self.assertEqual(notify.answer_line(bad, "T-01"), "")
+                self.assertEqual(notify.plan_lines(bad), ())
+        for bad in ("T-1", "T-011", "T-01 x", "T-01;", "T-01\n", "T-0$(", None):
+            with self.subTest(task=bad):
+                self.assertEqual(notify.answer_line("G-0002", bad), "")
+
+    def test_a_bad_goal_id_is_dropped_from_every_message(self):
+        for bad in BAD_GOALS:
+            with self.subTest(goal=bad):
+                new = state(plans=(bad, "G-0003"), plan_reasons={bad: "guard file", "G-0003": "guard file"},
+                            tasks={(bad, "T-01"): "needs owner", ("G-0003", "T-01"): "needs owner"},
+                            task_reasons={(bad, "T-01"): "ask", ("G-0003", "T-01"): "ask"},
+                            pulls={(bad, "T-01"): 5, ("G-0003", "T-02"): 6})
+                for m in notify.events("toy", DAY, state(), new, 100):
+                    self.assertTrue(notify.safe(m.text), m.text)
+                    for ch in (";", "$", "`", "\n", "&", "|", "/"):
+                        self.assertNotIn(ch, m.text)
+                    if bad:
+                        self.assertNotIn(str(bad).strip()[:6] + " ", m.text.replace("G-0003 ", ""))
+                    self.assertNotIn("G-0002", m.text)
+                    self.assertNotIn("#5", m.text)
+
+    def test_a_reason_outside_the_fixed_words_is_never_named(self):
+        for reason in ("ask yes", "guard file x", "refuse", "Ask", "tests", "$(id)"):
+            with self.subTest(reason=reason):
+                msgs = notify.events("toy", DAY, state(), state(plans=("G-0002",), plan_reasons={"G-0002": reason},
+                                                                 tasks={T1: "needs owner"}, task_reasons={T1: reason}), 100)
+                for m in msgs:
+                    self.assertNotIn("reason", m.text)
+
+    def test_a_title_or_name_that_is_not_safe_text_is_never_sent(self):
+        for bad in ("a;b", "a\nb", "a$(b)", "a/b", "a\"b"):
+            self.assertFalse(notify.safe(bad))
+        m = notify.Message("k", "owner", "Project toy: x; umwayi goal answer G-0002 T-01 yes")
+        self.assertFalse(notify.safe(m.text))
+        self.assertEqual(notify.with_lines("Project toy: 1 task(s).", ["umwayi goal answer G-0002 T-01 yes; rm"]),
+                         "Project toy: 1 task(s).")
+
+
+class NoPathInTheNoticeTests(GoalCase):
+    """G-0497 (guide review G-0368, point 5): a guard file plan names the fixed words `guard file` and the goal id, never
+    the path, and a path that leaves the root is never read (point 3)."""
+
+    def plan_with(self, files):
+        goal = self.started()
+        body = json.dumps({"tasks": [{"goal": "Change the one planned file safely.", "context": [],
+                                      "checks": ["Check the one planned change can be answered pass or fail."],
+                                      "size": 40, "files": files}]}).encode("utf-8")
+        gs.record_plan(self.root, goal, gp.parse_plan(body), "claude-guide", when=self.when, now=self.clock())
+        return goal
+
+    def test_the_notice_never_names_the_path(self):
+        for path in ("journal/entries/secret-name.md", "deploy/projects.json", "umwayi/guardask.py"):
+            with self.subTest(path=path):
+                goal = self.plan_with([path])
+                s = rs.read(self.root, self.when)
+                msgs = [m for m in notify.events("toy", self.when, None, s, 100) if goal in m.text]
+                self.assertEqual(len(msgs), 1)
+                text = msgs[0].text
+                self.assertIn(f"({goal}), reason guard file.", text)
+                for part in path.replace(".", "/").split("/") + ["secret-name"]:
+                    self.assertNotIn(part, text.replace("deploy", "").replace("umwayi goal", ""))
+                self.assertNotIn("/", text)
+                self.assertNotIn(path, text)
+                self.assertTrue(notify.safe(text))
+                self.refuse_all()
+
+    def set_files(self, goal, files):
+        """The plan file as a helper could leave it: the parser would refuse these paths, the file reader sees them."""
+        path = gs.goal_dir(self.root, goal) / "plan.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["tasks"][0]["files"] = files
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def refuse_all(self):
+        for goal in gs.list_goals(self.root):
+            g = gs.read_goal(self.root, goal)
+            g["refused"] = True
+            path = gs.goal_dir(self.root, goal) / "goal.json"
+            path.write_text(json.dumps(g, sort_keys=True), encoding="utf-8")
+
+    def test_a_path_outside_the_root_and_a_dotdot_path_are_not_read_as_guard_files(self):
+        for path in ("/etc/passwd", "../outside/deploy/projects.json", "a/../../x", "/tmp/journal/entries/x.md"):
+            with self.subTest(path=path):
+                self.assertFalse(rs._inside_root(self.root, path))
+        goal = self.plan_with(["umwayi/guardask.py"])
+        self.set_files(goal, ["../deploy/projects.json"])
+        s = rs.read(self.root, self.when)
+        self.assertEqual(s.plans, (goal,))
+        self.assertEqual(s.plan_reasons, {})
+
+    def test_a_link_inside_the_root_that_points_outside_is_not_followed(self):
+        with tempfile.TemporaryDirectory() as out:
+            link = self.root / "docs-link"
+            link.symlink_to(out, target_is_directory=True)
+            self.assertFalse(rs._inside_root(self.root, "docs-link/journal/entries/x.md"))
+            flink = self.root / "one.md"
+            flink.symlink_to(Path(out) / "secret.md")
+            self.assertFalse(rs._inside_root(self.root, "one.md"))
+            self.assertTrue(rs._inside_root(self.root, "umwayi/guardask.py"))
+            real = self.root / "real"
+            real.mkdir()
+            (self.root / "inner").symlink_to(real, target_is_directory=True)
+            self.assertTrue(rs._inside_root(self.root, "inner/x.md"))  # a link that stays inside is fine
+            goal = self.plan_with(["umwayi/guardask.py"])
+            self.set_files(goal, ["docs-link/deploy/projects.json"])
+            s = rs.read(self.root, self.when)
+            self.assertEqual(s.plan_reasons, {})
+            self.assertEqual(s.plans, (goal,))
+
+
 if __name__ == "__main__":
     unittest.main()

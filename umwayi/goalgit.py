@@ -401,6 +401,7 @@ def argv_for(name: str, directory: str, _root=None, **params) -> list:
 class GitResult:
     code: int
     out: bytes
+    cut: bool = False  # G-0488: a bounded read gave more than the cap; `out` holds the first part only
 
     @property
     def ok(self) -> bool:
@@ -415,8 +416,10 @@ class GitResult:
         return t[:-1] if t.endswith("\n") else t
 
 
-def _spawn(argv: list, home: bool = False) -> tuple:
-    """Run one argument list: no shell, a clean environment (with `HOME` only when `home`), 20 seconds, 1 MB. Returns (code, output)."""
+def _spawn(argv: list, home: bool = False, bounded: bool = False) -> tuple:
+    """Run one argument list: no shell, a clean environment (with `HOME` only when `home`), 20 seconds, 1 MB. Returns (code, output).
+    More than the cap is a GitError, unless `bounded`: then git is stopped, the first 1 MB comes back with code 0 and the
+    caller says it was cut (`_spawn_cut`)."""
     try:
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 env=spawn_env(home), cwd=os.sep, start_new_session=True)
@@ -448,6 +451,8 @@ def _spawn(argv: list, home: bool = False) -> tuple:
             buf += chunk
             if len(buf) > OUTPUT_CAP:
                 kill()
+                if bounded:
+                    return _CUT, bytes(buf[:OUTPUT_CAP])
                 raise GitError("git gave more output than the cap")
         proc.wait(timeout=max(deadline - time.monotonic(), 0.1))
     except subprocess.TimeoutExpired:
@@ -456,6 +461,13 @@ def _spawn(argv: list, home: bool = False) -> tuple:
     finally:
         proc.stdout.close()
     return proc.returncode, bytes(buf)
+
+
+_CUT = -1000  # the code `_spawn` gives a bounded read that was cut at the cap
+
+# G-0488: the reads whose answer may be longer than the cap on a real run (a tree full of untracked files, a diff that holds
+# a merge of main). Each is cut at the cap and flagged (`GitResult.cut`); each caller says what a cut answer means.
+BOUNDED_READS = ("status", "fix_diff")
 
 
 def real_root(root) -> str:
@@ -481,7 +493,18 @@ def run_git(name: str, root, worktree: str | None = None, at_root: bool = False,
         if "PATH" not in params:
             raise ValueError("wrong parameters")
         params = dict(params, PATH=check_path(root, params["PATH"]))
-    code, out = _spawn(argv_for(name, directory, _root=root, **params))
+    bounded = name in BOUNDED_READS
+    try:
+        argv = argv_for(name, directory, _root=root, **params)
+        code, out = _spawn(argv, bounded=True) if bounded else _spawn(argv)  # G-0488: only a bounded read passes the word
+    except GitError as e:
+        if "more output than the cap" in str(e):  # G-0488: name the read, never its arguments or paths
+            raise GitError(f"git read `{name}` gave more than {OUTPUT_CAP // 1000} KB of output, over the cap; "
+                           "nothing was changed") from None
+        raise
+    if code == _CUT:  # whole records only: a status entry ends at a NUL, a diff line at a newline
+        out = out[:out.rfind(b"\0" if name == "status" else b"\n") + 1]
+        return GitResult(0, out, cut=True)
     return GitResult(code, out)
 
 

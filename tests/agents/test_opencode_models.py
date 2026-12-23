@@ -172,8 +172,11 @@ class TheFileAndTheTurnTests(RunCase):
         return datetime.date.today().isoformat()
 
     def yesterday(self):
+        """A day that is over in UTC and in local time. A mark of a day is read as the end of that UTC day (G-0456), so the local
+        date alone gave a mark that still held for three hours a day on a machine ahead of UTC."""
         import datetime
-        return (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+        utc = datetime.datetime.now(datetime.timezone.utc).date()
+        return (min(datetime.date.today(), utc) - datetime.timedelta(days=1)).isoformat()
 
     def config_model(self):
         return json.loads(self.start_record()["config_content"])["model"]

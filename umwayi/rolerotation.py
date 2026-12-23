@@ -124,3 +124,45 @@ def order(candidates, last_helper, helper_of):
 
 def repeat_line(agent, role) -> str:
     return LINE_REPEAT % (agent, role)
+
+
+# G-0485 (guide G-0366 point 4): how many agents can take each role, counted from the project's agents file.
+MIN_CANDIDATES = 3
+CANDIDATE_ROLES = ("builder", "tester", "guide", "judge")
+LINE_FEW = "Role candidates: fewer than 3 candidates for a role, so the rotation will repeat a helper there."
+
+
+def _can(agent) -> tuple:
+    """The roles one agent can hold, read from its platform and its `writes` word (the real agents file has a reader and a writing agent
+    for most helpers). A route CLI holds the roles of its table row (`reviewer` counts as `judge`; Hermes and Amp are builder only); a
+    route agent that writes is a builder, one that does not holds the reader roles. A Muse agent that writes only builds; one that does
+    not is read only and judges or guides (it cannot test). Claude Code, Kiro and OpenCode agents hold every role."""
+    from umwayi import routetable
+    platform, writes = getattr(agent, "platform", None), getattr(agent, "writes", False) is True
+    route = routetable.ROUTES.get(platform)
+    if route is not None:
+        roles = tuple("judge" if r == "reviewer" else r for r in route.roles)
+        if roles == ("builder",):
+            return roles
+        return ("builder",) if writes else tuple(r for r in roles if r != "builder")
+    if platform == "muse":
+        return ("builder",) if writes else ("judge", "guide")  # G-0487: started read only, a Muse agent runs no test
+    return CANDIDATE_ROLES
+
+
+def role_candidates(agents) -> dict:
+    """role -> how many of `agents` can hold it."""
+    counts = dict.fromkeys(CANDIDATE_ROLES, 0)
+    for a in agents:
+        for r in _can(a):
+            if r in counts:
+                counts[r] += 1
+    return counts
+
+
+def candidates_line(counts) -> str:
+    return "Role candidates: " + ", ".join(f"{r} {counts.get(r, 0)}" for r in CANDIDATE_ROLES)
+
+
+def thin_roles(counts) -> list:
+    return [r for r in CANDIDATE_ROLES if counts.get(r, 0) < MIN_CANDIDATES]

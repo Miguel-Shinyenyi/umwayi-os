@@ -13,7 +13,7 @@ from umwayi import goalpr
 
 STORY = ("Before this change a stopped task gave no reason, so the owner had to open three files to learn why work had ended. "
          "That cost a morning each time it happened, and it happened most weeks.\n\n"
-         "Think of a train that halts between two stations and the driver says nothing. The riders do not know whether to wait "
+         "Picture a train that halts between two stations and the driver says nothing. The riders do not know whether to wait "
          "or to walk. Now the driver reads out the reason over the speaker as soon as the train stops, in one plain sentence.\n\n"
          "The picture stops being true in one place: a driver can see the track ahead, and umwayi only reports the reason it wrote "
          "down at the time, which may be less than the whole cause.\n\n"
@@ -42,7 +42,7 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(title, "Make a stopped task say why it stopped.")
         self.assertEqual(len(captions), 4)
         self.assertTrue(captions[0].startswith("Before this change a stopped task gave no reason"))  # the hook: what was missing
-        self.assertEqual(captions[1], "Think of a train that halts between two stations and the driver says nothing. "
+        self.assertEqual(captions[1], "Picture a train that halts between two stations and the driver says nothing. "
                                       "The riders do not know whether to wait or to walk.")
         self.assertTrue(captions[-1].startswith("It does not start the task again"))               # last: what it does not do
         self.assertTrue(all(len(c) <= goalpr.VIDEO_CAPTION for c in captions))
@@ -56,11 +56,11 @@ class ScriptTests(unittest.TestCase):
         short = body(story="Too short.")
         self.assertNotIn(goalpr.VIDEO_HEAD, short)                             # the fixed story is never made into a video
         self.assertIn("Video: none, the builder wrote no usable story", short)  # a skipped video says why
-        banned = STORY.replace("Think of a train that halts", "Think of an enforced train that halts")
+        banned = STORY.replace("Picture a train that halts", "Picture an enforced train that halts")
         self.assertNotIn(goalpr.VIDEO_HEAD, body(story=banned))                # the owner's rule for every video
         self.assertIn("Video: none, a word on screen is not allowed", body(story=banned))
         self.assertNotIn(goalpr.VIDEO_HEAD, body(packet_goal="Make the sandboxed start say why."))
-        self.assertIn("Think of an enforced train", body(story=banned))        # the story itself stays in the text
+        self.assertIn("Picture an enforced train", body(story=banned))        # the story itself stays in the text
 
     def test_the_real_pr_story_check_still_passes(self):
         from tools import pr_story
@@ -105,7 +105,7 @@ class CardTests(unittest.TestCase):
         self.assertIsNone(storyclip.problem(["the jdoes came"], user="jdoe"))  # a whole word only
 
     def test_no_control_character_reaches_the_terminal(self):
-        dirty = body().replace("Think of a train", "Think of \x1b[31ma\x07 train")
+        dirty = body().replace("Picture a train", "Picture \x1b[31ma\x07 train")
         text = " ".join(" ".join(lines) for lines in self.cards(dirty))
         self.assertTrue(text.isprintable())
 
@@ -161,7 +161,7 @@ class ClipTests(unittest.TestCase):
         return storyclip.make(7, text or body(), self.out, **args)
 
     def test_the_files_only_print_the_builders_words_and_every_card_says_made_with_ai(self):
-        tricky = body(story=STORY.replace("Think of a train", "Think of $(rm -rf x); a train"))
+        tricky = body(story=STORY.replace("Picture a train", "Picture $(rm -rf x); a train"))
         self.assertIsNone(self.make(tricky, which=lambda name: None))   # no tools: the files are written, nothing is handed over
         work = self.out / "pr-7"
         show = (work / "show.sh").read_text(encoding="utf-8")

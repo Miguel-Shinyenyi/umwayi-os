@@ -85,11 +85,17 @@ PLAN_OWNER_REASONS = ("shadow_not_enough", "approve_refused", "needs_person", "g
                       "judge_silent", "judges_refuse")
 
 
-def _plan_owner(root, goal, roles, first, second, round_n, why, sentence, when, out, environ, post, result) -> str:
+def _plan_owner(root, goal, roles, first, second, round_n, why, sentence, when, out, environ, post, result, stopped=False) -> str:
     """One path that sends a plan to the owner (Q-0590): the driver's log, the logbook entry and the message the owner
     sees all name the fixed reason word and the plain sentence. `result` is the vote's word (`owner` for a plan the
     owner decides, `approve` for an accepted plan that still waits, `refuse`); the word rides in the logbook result as
     `word (why)`. Returns `result`."""
+    if stopped:  # G-0488: the panel stops a refused plan; it does not go to the owner and its queue row stays open
+        out(f"Panel: the judges refused the plan of goal {goal} ({why}), so the goal is stopped. {sentence}")
+        shadow.log_vote(root, f"the plan of goal {goal}", roles, first, second, round_n, f"{result} ({why})", when)
+        _tell(f"plan:{goal}", f"Panel: the judges refused the plan of goal {goal} ({why}), so the goal was stopped. "
+                              f"Its queue row stays open. {sentence}", environ, post)
+        return result
     out(f"Panel: the plan of goal {goal} goes to the owner ({why}). {sentence}")
     shadow.log_vote(root, f"the plan of goal {goal}", roles, first, second, round_n, f"{result} ({why})", when)
     _tell(f"plan:{goal}", f"Panel: the plan of goal {goal} goes to you ({why}). {sentence}", environ, post)
@@ -637,7 +643,7 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
                  judgeprime.TOP_LINE,  # G-0455: the verdict line instruction at the top too, for a prompt that is cut
                  question, f"Codes you may use: {', '.join(panel.CODES)}. An accept has exactly the code ok.",
                  "A reject with the code scope must name a file it judges in its one short sentence.",
-                 diligence.JUDGE_BLOCK.rstrip("\n")]  # G-0464: outside the capped context blocks
+                 (diligence.JUDGE_BLOCK_PLAN if subject.startswith("the plan of goal") else diligence.JUDGE_BLOCK).rstrip("\n")]  # G-0464, G-0494: outside the capped context blocks; a plan has no report
         if data:
             lines += shadow.data_block(n, "What you judge", data)
         if goals:
@@ -762,8 +768,11 @@ def _builder_words(root, name, approved):
         mine = agents.find(agents.load(Path(root)), name)
     except UmwayiError:
         return None
+    if mine.platform == "muse" and getattr(mine, "writes", False) is not True:
+        return None  # G-0487: started read only, a Muse agent builds nothing
     if mine.platform in gl.OWN_MODEL:
         return (None, None)
+    own = (mine.model, mine.effort) if mine.model and mine.effort else None  # G-0487: the agent's own words are always allowed
     same_helper = None
     for goal, g in reversed(approved):
         if "_template_words" in g:  # G-0422: the approval template of this root (the goal itself is on the other machine)
@@ -777,13 +786,19 @@ def _builder_words(root, name, approved):
         if None in words:
             continue
         if g["builder"] == name:
-            return words
+            return _fit(words, own, mine.model)
         try:
             if same_helper is None and agents.find(agents.load(Path(root)), g["builder"]).platform == mine.platform:
                 same_helper = words
         except UmwayiError:
             continue
-    return same_helper
+    return _fit(same_helper, own, mine.model) if same_helper is not None else own
+
+
+def _fit(words, own, model):
+    """G-0487: the last approved goal's model and effort stay only when this agent allows them: an agent that names its own
+    model takes that model (and its effort) in place of one copied from a goal made for another builder."""
+    return own if own is not None and model and words[0] != model else words
 
 
 def _tester_words(root, name, approved):
@@ -795,6 +810,8 @@ def _tester_words(root, name, approved):
         mine = agents.find(agents.load(Path(root)), name)
     except UmwayiError:
         return None
+    if mine.platform == "muse" and getattr(mine, "writes", False) is not True:
+        return None  # G-0487: started read only, a Muse agent runs no test: never asked, so no refusal line is logged for it
     if mine.platform in gl.OWN_MODEL:
         return ("", "")
     same_helper = None
@@ -868,13 +885,15 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
             tries = [(g["builder"], g["_template_words"] if template is not None
                       else (tasks[0]["packet"].get("model") or None, tasks[0]["packet"].get("effort") or None))]
         last = (g["tester"], (g.get("tester_model") or "", g.get("tester_effort") or ""))
+        if _tester_words(root, last[0], approved) is None:
+            last = (None, ("", ""))  # G-0487: the last tester cannot test (a read only Muse agent): it is no fall back
         for builder, (builder_model, builder_effort) in tries:
             turn = [(t, _tester_words(root, t, approved)) for t in roleseats.lru(root, "tester", next_builders(testers, last_roles["tester"], (builder, mine.get("guide"))), helper_of)]
             turn = [(t, w) for t, w in turn if w is not None]
             t_order, tester_repeat = rolerotation.order([t for t, _w in turn], held.get("tester"), helper_of)  # G-0439: the repeat line only when no other candidate was left
             turn = [next(t for t in turn if t[0] == n) for n in t_order][:1]  # the next tester not of the last holder's helper, then the last one as the fall back
             why = ""
-            for tester, (tester_model, tester_effort) in turn + ([last] if last[0] != builder and last not in turn else []):
+            for tester, (tester_model, tester_effort) in turn + ([last] if last[0] is not None and last[0] != builder and last not in turn else []):
                 quiet = bool(builders) or bool(testers)
                 said = []  # Q-0324: what `goal approve` printed for this pair, kept so that a refusal can be named
                 # The owner, 2026-12-13: the helpers take turns for each task too, so one helper does not build every
@@ -1030,7 +1049,7 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
         n = needsyou.plan_recheck_bump(root, goal) if task is None else needsyou.split_bump(root, goal, task)
         if n is None:
             break
-        autocount.count_one(root)  # G-0459: a recheck is an automatic start
+        autocount.count_one(root, kind="recheck")  # G-0459: a recheck is an automatic start
         out((needsyou.LINE_SPLIT_PLAN % (goal, word, n, needsyou.MAX_RECHECKS)) if task is None
             else (needsyou.LINE_SPLIT_ANSWER % (goal, task, word, n, needsyou.MAX_RECHECKS)))
         first, second, round_n = ask(roles)
@@ -1072,8 +1091,12 @@ def _day_gate(root, environ, out, count_it=False) -> bool:
         out(LINE_DAY_PAUSED.format(n=top, t=count))
     if count_it:
         boot.raise_count(root, today)
-        autocount.count_one(root)  # G-0459: a replan is an automatic start
+        autocount.count_one(root, kind="replan")  # G-0459: a replan is an automatic start
     return True
+
+
+LINE_NO_REPLAN = ("Panel: the plan of goal {goal} is refused and is not made again today, because the day ceiling of automatic starts "
+                  "is reached. The refusal stands; the count starts again at 00:00 UTC.")
 
 
 def _replan_step(root, goal: str, first, second, auto, environ, out):
@@ -1092,7 +1115,9 @@ def _replan_step(root, goal: str, first, second, auto, environ, out):
         words = needsyou.reason_counts(first, second)
         if m is None or not words or kill.stopped(kill.state(Path(root))):
             return None
-        if not _day_gate(root, environ, out, count_it=True):
+        quiet = []  # G-0488: a refusal needs no start; only the replan does, so the hard stop line is not printed for the refusal
+        if not _day_gate(root, environ, quiet.append):  # G-0492: only looks; the replan is counted below, once it really goes
+            out(LINE_NO_REPLAN.format(goal=goal))
             return None
         n = len(gl._row_goals(ctx).get(m.group(1), [])) or 1
         titles = needsyou.plan_titles(root, goal)
@@ -1102,6 +1127,11 @@ def _replan_step(root, goal: str, first, second, auto, environ, out):
             return None
         if not needsyou.note_refused(root, goal, n, words, titles):
             return None
+        _day_gate(root, environ, quiet.append, count_it=True)  # G-0492: the one count of this replan, after the last way out
+        for line in quiet:  # G-0494: the line of a paused limit says the count is not enforced; the owner testing needs it in the log
+            if "counted, not enforced" in line:
+                out(line)
+                break
         out(needsyou.round_line(n, goal, words))
         return "replan"
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
@@ -1197,7 +1227,7 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
             return again
         return _plan_owner(root, goal, roles, first, second, round_n, "judges_refuse",
                            "Both judges refuse the plan. Start a new goal with a better text.",
-                           when, out, environ, post, "refuse")
+                           when, out, environ, post, "refuse", stopped=bool(auto))
     if what == "approve":
         keep("gate_asks")
         return _plan_owner(root, goal, roles, first, second, round_n, "gate_asks",
@@ -1443,7 +1473,7 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
             _count_recheck(root, goal, task, reason, word, step, out)
             if needsyou.enabled(environ):
                 from deploy import autocount
-                autocount.count_one(root)  # G-0459: an automatic answer is an automatic start
+                autocount.count_one(root, kind="answer")  # G-0459: an automatic answer is an automatic start
             out(f"Panel: both judges say {word} for goal {goal} task {task} ({reason}), and it is answered.")
             return "answered_" + word
         out(f"Panel: both judges say {word} for goal {goal} task {task}. It waits for the owner ({reason or 'unknown'}: not a "
@@ -1523,7 +1553,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                 continue
             done.append(queuedecide.settle(root, row, first, second, roles.judges, shadow.log_today(root, when), out, allowed))
             if done[-1] in ("answered", "closed", "recheck"):
-                autocount.count_one(root)  # G-0469: every queue answer, close and recheck is an automatic start
+                autocount.count_one(root, kind="queue")  # G-0469: every queue answer, close and recheck is an automatic start
         except (panel.PanelError, UmwayiError, OSError):
             out(queuedecide.LINE_OWNER % (row.id, "no panel could be seated"))
             done.append("owner")

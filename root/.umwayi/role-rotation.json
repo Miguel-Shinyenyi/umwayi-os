@@ -1,0 +1,1 @@
+{"roles": {"judge1": {"agent": "b", "helper": "muse"}, "judge2": {"agent": "c", "helper": "opencode"}}, "used": {"judge": {"seen": {"muse": 1, "opencode": 2}, "tick": 2}}}

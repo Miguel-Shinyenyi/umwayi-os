@@ -33,6 +33,15 @@ JUDGE_BLOCK = (
     "such a system does, or when the builder gave no Research line. Never accept a weak solution only because the tests pass.\n"
 )
 
+# G-0494: a plan has no report, so no `Read:` or `Research:` line to check. A judge of a plan checks the plan itself. The first
+# run after PR 544 (e2e twelve) saw judges refuse plans for "no Research line", which a plan cannot hold.
+JUDGE_BLOCK_PLAN = (
+    "Diligence of a judge of a plan (fixed words from umwayi): read the context file and the code map you are given. A plan has "
+    "no report, so do not ask it for `Read:` or `Research:` lines. Check that the files the task lists can hold the change: reject "
+    "with the code scope, naming a file, when a name the task uses is defined in a file the task does not list. Check that each "
+    "check can be run and would fail without the change. Never accept a plan only because it sounds right.\n"
+)
+
 
 def block(role: str = "builder") -> str:
     """The block of a role. The guide's answer is a plan that is parsed, so it gets no report lines; a builder and a tester do.

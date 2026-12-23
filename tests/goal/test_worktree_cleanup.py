@@ -82,9 +82,9 @@ class KeptTests(CleanupCase):
         (self.wt(goal) / "late-file.txt").write_text("changed after review\n")
         real, seen = gg._spawn, []
 
-        def spy(argv, home=False):
+        def spy(argv, home=False, **kw):
             seen.append(list(argv))
-            return real(argv, home)
+            return real(argv, home, **kw)
         with mock.patch.object(gg, "_spawn", spy):
             done = gg.remove_after_ended(self.root, goal, "T-01")
             self.assertEqual(gr.cleanup_ended(self.env, goal, "T-01"), "kept")
@@ -184,9 +184,9 @@ class ReclaimTests(CleanupCase):
         self.idle()
         seen, real = [], gg._spawn
 
-        def spy(argv, home=False):
+        def spy(argv, home=False, **kw):
             seen.append(list(argv))
-            return real(argv, home)
+            return real(argv, home, **kw)
 
         with mock.patch.object(gg, "_spawn", spy):
             self.assertEqual(len(gr.reclaim_worktrees(self.root)), 1)

@@ -43,7 +43,7 @@ class ReplanDataEndToEnd(RoundCase):
         return gs.list_goals(self.root)[-1]
 
     def owner_reasons(self):
-        return [line.split("(")[1].split(")")[0] for line in self.out if "goes to the owner (" in line]
+        return [line.split("(")[1].split(")")[0] for line in self.out if "goes to the owner (" in line or "the judges refused the plan of goal" in line]  # G-0488: a refusal is stopped, not sent
 
     def stop(self, goal):
         gs.stop_goal(self.root, goal, "owner", when=self.when, now=int(self.clock()))

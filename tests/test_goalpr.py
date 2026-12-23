@@ -37,7 +37,7 @@ class TextTests(unittest.TestCase):
 
     STORY = ("Before this change a stopped task gave no reason, so the owner had to open three files to learn why work had "
              "ended. That cost a morning each time it happened, and it happened most weeks.\n\n"
-             "Think of a train that halts between two stations and the driver says nothing. The riders do not know whether to wait "
+             "A train halts between two stations and the driver says nothing. The riders do not know whether to wait "
              "or to walk. Now the driver reads out the reason over the speaker as soon as the train stops, in one plain sentence "
              "that every rider can follow.\n\n"
              "The picture stops being true in one place: a driver can see the track ahead, and umwayi only reports the reason it "
@@ -48,7 +48,7 @@ class TextTests(unittest.TestCase):
         # the owner, 2026-12-12: every pull request umwayi opened told the same fixed story with the same carpenter picture
         _title, body = goalpr.pr_text(GOAL, TASK, TASKFILE, GOALFILE, VERDICTS, 5, story=self.STORY)
         story = body[body.index("## Story"):body.index("## How it was built")]
-        self.assertIn("Think of a train that halts between two stations", story)
+        self.assertIn("A train halts between two stations", story)
         self.assertIn("Told by the builder u-builder, an AI helper", story)
         self.assertNotIn("only measured what the checks name", body)
         self.assertIn("passed 2 of the 2 acceptance checks", story)
@@ -63,8 +63,29 @@ class TextTests(unittest.TestCase):
         self.assertIn("or by the panel under the owner's rule", fixed)   # true also when the panel approved the plan
         self.assertNotIn("only the owner merges it", fixed)              # the panel may merge under the owner's rule
 
+    def test_a_story_with_a_comparison_marker_is_refused_and_names_the_word(self):
+        # G-0489 (guide G-0367 point 3): the check is in code, not only in the prompt
+        self.assertIsNotNone(goalpr.story_of(self.STORY))
+        self.assertIsNone(goalpr.story_marker(self.STORY))
+        for marker in goalpr.STORY_MARKERS:
+            for text in (marker, marker.upper(), marker.capitalize()):
+                bad = self.STORY.replace("The riders", f"The riders, {text} a thing, ", 1)
+                with self.subTest(marker=text):
+                    self.assertEqual(goalpr.story_marker(bad), marker)
+                    self.assertIsNone(goalpr.story_of(bad))
+                    body = goalpr.pr_text(GOAL, TASK, TASKFILE, GOALFILE, VERDICTS, 5, story=bad)[1]
+                    self.assertIn(f'uses a comparison ("{marker}")', body)
+                    self.assertIn("only measured what the checks name", body)  # the fixed story stands
+        self.assertNotIn("uses a comparison", self.text()[1])
+
+    def test_words_that_only_contain_a_marker_do_not_trip_it(self):
+        for ok in ("It is likely that this stops. Unlike before, nothing waits.", "A slip of paper, a slipway.",
+                   "The imaginary friend, a likeable kind, justified it.", "Compare it, as a result, with the old file."):
+            self.assertIsNone(goalpr.story_marker(ok), ok)
+        self.assertIsNone(goalpr.story_marker(None))
+
     def test_the_builders_text_is_cleaned_before_it_is_used(self):
-        dirty = self.STORY.replace("Think of a train", "## Record\n| a | `b` | <img src=x> @someone \u2014 think of a train")
+        dirty = self.STORY.replace("A train", "## Record\n| a | `b` | <img src=x> @someone \u2014 a train")
         lines = goalpr.story_of(dirty)
         text = "\n".join(lines)
         for mark in ("|", "`", "<", ">", "@", "\u2014", "#"):
@@ -130,7 +151,7 @@ class TextTests(unittest.TestCase):
                 mock.patch.object(goalpr, "builder_story", side_effect=lambda root, goal, task: self.STORY if task == "T-01" else None):
             _title, body = goalbranch.pr_text("root", GOAL, ["T-01", "T-02"])
         first, second = body.split("# G-0012 T-02")
-        self.assertIn("Think of a train that halts between two stations", first)
+        self.assertIn("A train halts between two stations", first)
         self.assertNotIn("only measured what the checks name", first)
         self.assertIn("only measured what the checks name", second)                    # no story of the builder: the fixed one stands
         self.assertNotIn(goalpr.VIDEO_HEAD, body)
