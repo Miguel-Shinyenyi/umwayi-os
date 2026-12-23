@@ -1131,11 +1131,7 @@ def _day_gate(root, environ, out, count_it=False, ref=None, say=None, reason="an
     import datetime
     from deploy import autocount, boot
     from umwayi import goalgrow
-<<<<<<< HEAD
-    if not autocount.allowed(root, out, environ=environ):  # G-0459: the hard stop of automatic starts, never lifted by the pause
-=======
-    if not autocount.allowed(root, out, reason=reason, ids=ids, held_out=held_out):  # G-0459, G-0537: the hard stop, never lifted by the pause; said once per slice
->>>>>>> 6da5a19a (G-0537: fix try log names the failed check; hard stop line said once per slice at every site)
+    if not autocount.allowed(root, out, environ=environ, reason=reason, ids=ids, held_out=held_out):  # G-0459, G-0537: the hard stop, never lifted by the pause; said once per slice
         return False
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     count, top = boot.read_count(root, today), boot.ceiling(environ)
