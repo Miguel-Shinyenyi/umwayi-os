@@ -30,13 +30,15 @@ from umwayi.errors import ConfigError
 FILE_NAME = "credits.yaml"
 MAX_BYTES = 16 * 1024
 STALE_DAYS = 7  # a new reading is due once a week; a notice, never a stop
+TOTAL_PROVIDER = "bedrock"  # G-0551: the one provider whose entry holds total_uu (see umwayi/bedrockgate.py)
 _NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 
 
 @dataclass(frozen=True)
 class Reading:
-    left_uu: int
+    left_uu: int  # for a provider with total_uu and no left_uu (bedrock): the total
     read: str  # YYYY-MM-DD
+    total_uu: int | None = None  # G-0551: only bedrock names a total (the credits at the start, for the 5 percent stop)
 
 
 class CreditsError(ConfigError):
@@ -58,14 +60,26 @@ def parse(text: str) -> dict:
     for name, item in raw.items():
         if not (isinstance(name, str) and _NAME.match(name)):
             raise CreditsError(f"{FILE_NAME}: a provider name is a lowercase letter, then lowercase letters, digits and '-'")
-        if not isinstance(item, dict) or set(item) != {"left_uu", "read"}:
-            raise CreditsError(f"{FILE_NAME}: {name} has exactly left_uu and read, and nothing else")
-        left, when = item["left_uu"], item["read"]
-        if isinstance(left, bool) or not isinstance(left, int) or not 0 <= left <= units.MAX_NUMBER:
-            raise CreditsError(f"{FILE_NAME}: {name}.left_uu is a whole number of UU")
+        if name == TOTAL_PROVIDER:  # G-0551: total_uu and read, and optionally left_uu (the credits left when read)
+            if not isinstance(item, dict) or not {"total_uu", "read"} <= set(item) <= {"total_uu", "left_uu", "read"}:
+                raise CreditsError(f"{FILE_NAME}: {name} has total_uu and read, and optionally left_uu, and nothing else")
+            total = item["total_uu"]
+            if isinstance(total, bool) or not isinstance(total, int) or not 1 <= total <= units.MAX_NUMBER:
+                raise CreditsError(f"{FILE_NAME}: {name}.total_uu is a whole number of UU above zero")
+            left = item.get("left_uu", total)
+            if isinstance(left, bool) or not isinstance(left, int) or not 0 <= left <= total:
+                raise CreditsError(f"{FILE_NAME}: {name}.left_uu is a whole number of UU, at most total_uu")
+        else:
+            if not isinstance(item, dict) or set(item) != {"left_uu", "read"}:
+                raise CreditsError(f"{FILE_NAME}: {name} has exactly left_uu and read, and nothing else")
+            total = None
+            left = item["left_uu"]
+            if isinstance(left, bool) or not isinstance(left, int) or not 0 <= left <= units.MAX_NUMBER:
+                raise CreditsError(f"{FILE_NAME}: {name}.left_uu is a whole number of UU")
+        when = item["read"]
         if not units._real_date(when):
             raise CreditsError(f"{FILE_NAME}: {name}.read is a real date YYYY-MM-DD")
-        out[name] = Reading(left, when)
+        out[name] = Reading(left, when, total)
     return out
 
 
@@ -106,6 +120,8 @@ def lines(u, readings: dict, today: str) -> list:
     """The `umwayi budget status` lines of the readings. A provider that units.yaml does not name is said so, not hidden."""
     out = []
     for name, r in sorted(readings.items()):
+        if r.total_uu is not None:
+            continue  # the bedrock line needs the ledger: budget status writes it (umwayi/bedrockgate.py)
         age = age_days(r, today)
         if age < 0:
             state = "dated in the future, not used"

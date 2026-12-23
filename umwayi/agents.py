@@ -63,7 +63,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from umwayi import __version__, acp, agentflags, budget, clienable, codemap, confine, credits, headroom, helpersession, kill, limitwindows, logbook, miniyaml, modelturn, muse, opencodesession, orient, sessionledger, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, usagepause, watched
+from umwayi import __version__, acp, agentflags, bedrockgate, budget, clienable, codemap, confine, credits, headroom, helpersession, kill, limitwindows, logbook, miniyaml, modelturn, muse, opencodesession, orient, sessionledger, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, usagepause, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 AGENTS_FILE = "agents.yaml"
@@ -3084,6 +3084,17 @@ class _Run:
             led = budget.read_ledger(root)
         except UmwayiError as e:
             return Result(2, [f"{str(e).rstrip('. ')}. {not_started} (exit 2)"])
+        if a.platform == "bedrock":  # G-0551: the stop at 5 percent of the credits, read from credits.yaml and the ledger (local files only, no AWS call)
+            try:
+                readings = credits.read(root)
+            except ConfigError:
+                readings = None  # a broken credits.yaml is no reading
+            stop = bedrockgate.check(readings, led, self.clock())
+            if stop is not None:
+                why = self.log(f"Refused agent {a.name}: {stop}", "the gate checks passed, then the public mark, then the credit reading and the ledger "
+                               "were checked against the 5 percent stop", "Nothing was started.")
+                code = 3 if stop == bedrockgate.NO_READING else 2
+                return self.result(code, [f"agent: {stop}. {not_started} (exit {code})"], why)
         change = budget.pending_change(u, led)
         if change is not None:
             why = self._log_change(u)

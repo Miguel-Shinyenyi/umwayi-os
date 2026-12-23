@@ -626,11 +626,13 @@ class DocsTests(unittest.TestCase):
         self.assertEqual((loaded.providers["bedrock"].cost_kind, loaded.providers["bedrock"].region), ("paid", "us-east-1"))
         self.assertEqual(loaded.providers["bedrock"].limit["cap_uu"] if isinstance(getattr(loaded.providers["bedrock"], "limit", None), dict) else 11400, 11400)
         self.assertIn("muse", loaded.providers)  # the real file's own provider is kept
-        for model in ("global.amazon.ergo-1.0", "global.moonshotai.kimi-k3.1", "global.zai.glm-5.4", "qwen.qwen3-coder-next", "qwen.qwen3-next-80b-a3b",
-                      "minimax.minimax-m2.5"):
-            self.assertIn(model, loaded.models)
+        for a in found:  # G-0551: every model of every proposed agent has a rate block, with both rates dated and sourced
+            for model in a.models:
+                self.assertEqual(sorted(loaded.models[model]), ["input", "output"], model)
+                self.assertTrue(all(r.date == "2026-12-23" and r.source.startswith("https://") for r in loaded.models[model].values()), model)
+        self.assertEqual(loaded.models["openai.gpt-oss-120b-1:0"]["input"].value, 150000)
         (root / "credits.yaml").write_text("version: 1\n" + blocks["credits"], encoding="utf-8")
-        self.assertEqual(credits.read(root)["bedrock"].left_uu, 12000)
+        self.assertEqual((credits.read(root)["bedrock"].left_uu, credits.read(root)["bedrock"].total_uu), (12000, 12000))
         from umwayi import rules
         rules_file = root / "rules.yaml"
         rules_file.write_text("rules:\n" + blocks["rules"], encoding="utf-8")

@@ -31,11 +31,22 @@ DEFAULT_MODELS = (  # the ACTIVE ids of the owner's list, 2026-12-23
     "openai.gpt-oss-120b-1:0", "openai.gpt-oss-20b-1:0", "qwen.qwen3-coder-next", "qwen.qwen3-next-80b-a3b", "qwen.qwen3-32b-v1:0",
     "minimax.minimax-m2.5", "amazon.nova-pro-v1:0", "amazon.nova-micro-v1:0", "global.amazon.nova-2-lite-v1:0",
     "global.moonshotai.kimi-k3.1", "global.zai.glm-5.4", "global.amazon.ergo-1.0")
-# Dollars per 1M tokens (input, output). Only a price that has a source is here; every other id has none, and its cost is `unknown`.
+# Dollars per 1M tokens (input, output), read 2026-12-23, the same numbers as the rate blocks of docs/bedrock.md. The plain ids are the in region
+# us-east-1 on demand standard prices of the AWS public Price List files (AmazonBedrock, AmazonBedrockFoundationModels; https://aws.amazon.com/bedrock/pricing/).
+# The `global.` ids are global profile prices (the in region profile of Nova 2 Lite is 0.33 and 2.75, the US profile of Ergo 1.10 and 3.30).
 PRICES = {
-    "global.amazon.ergo-1.0": (1.00, 3.00),  # the AWS model card, 2026-12-23 (owner's list)
-    "global.moonshotai.kimi-k3.1": (4.00, 20.00),  # the AWS model card, 2026-12-23
-    "global.zai.glm-5.4": (1.40, 4.40),  # the AWS model card, 2026-12-23
+    "openai.gpt-oss-120b-1:0": (0.15, 0.60),  # Price List, us-east-1
+    "openai.gpt-oss-20b-1:0": (0.07, 0.30),  # Price List, us-east-1
+    "qwen.qwen3-32b-v1:0": (0.15, 0.60),  # Price List, us-east-1
+    "qwen.qwen3-coder-next": (0.50, 1.20),  # Price List, us-east-1
+    "qwen.qwen3-next-80b-a3b": (0.14, 1.20),  # Price List, us-east-1 (the instruct variant line)
+    "minimax.minimax-m2.5": (0.30, 1.20),  # Price List, us-east-1
+    "amazon.nova-pro-v1:0": (0.80, 3.20),  # Price List, us-east-1
+    "amazon.nova-micro-v1:0": (0.035, 0.14),  # Price List, us-east-1
+    "global.amazon.nova-2-lite-v1:0": (0.30, 2.50),  # Price List, global profile
+    "global.amazon.ergo-1.0": (1.00, 3.00),  # Price List, global profile
+    "global.moonshotai.kimi-k3.1": (4.00, 20.00),  # the AWS model card, 2026-12-23 (global; no Price List row)
+    "global.zai.glm-5.4": (1.40, 4.40),  # the AWS model card, 2026-12-23 (global; no Price List row)
 }
 CASES = ("judge_good", "judge_bad", "plan_good", "plan_bad", "goal_plan", "tester", "judge_big")
 CASE_NUMBER = {name: i for i, name in enumerate(CASES, 1)}

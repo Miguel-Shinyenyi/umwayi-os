@@ -23,7 +23,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from umwayi import credits, logbook, runlock, units
+from umwayi import bedrockgate, credits, logbook, runlock, units
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 try:
@@ -430,9 +430,13 @@ def status(root: Path, day: str, today: str) -> tuple:
                      "run umwayi budget settle-lost --by NAME")
     lines += units.goal_lines(u)
     try:
-        lines += credits.lines(u, credits.read(root), today)
+        readings = credits.read(root)
+        lines += credits.lines(u, readings, today)
     except ConfigError as e:
+        readings = None
         lines.append(f"{e}. The reading is ignored.")
+    if "bedrock" in u.providers:  # G-0551: the 5 percent stop of the Bedrock route
+        lines += bedrockgate.line(readings, led, today) or [bedrockgate.NO_READING]
     if pending_change(u, led) is not None:
         lines.append("units.yaml changed since the last logged change; the change is logged before the next start")
     if not u.present:

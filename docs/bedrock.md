@@ -31,7 +31,7 @@ The owner does this by hand. umwayi never creates, reads, prints or logs a key.
 
 1. Open the login shell of the Modal app and run `export HOME=/logins`.
 2. Run `aws configure`. Enter the access key id, the secret key, the region (`us-east-1`) and `json`. Enter a region, so both files are written. The files `~/.aws/credentials` and `~/.aws/config` land on the logins Volume like the files of other CLIs.
-3. Put the text under Proposed owner text below into agents.yaml and units.yaml (the owner's files). Fill the model prices from the AWS price page (the unpriced ids are listed there).
+3. Put the text under Proposed owner text below into agents.yaml and units.yaml (the owner's files). The model prices are in the text below (read 2026-12-23).
 4. Enable the CLI: `python3 -m deploy.container cli PROJECT enable bedrock`.
 5. Say yes in writing for the first real call (the credit rules below). Only then type `accept bedrock` in `.umwayi/routes-accepted.txt` if the route may take a seat in the shuffle. Without that line an agent row still runs when named.
 
@@ -40,7 +40,7 @@ With no file under `.aws` the gate check `sign in` fails with `Bedrock: no AWS l
 ## Credit rules (owner, 2026-12-23)
 
 - Public umwayi-os work only. The run is refused in a root without `public: true`.
-- Credits total US$120 (US$100 Free Tier, US$20 Bedrock playground). Stop all Bedrock runs when 5 percent of the credits is left: take the `cap_uu` of the provider as the credits left and lower it by hand.
+- Credits total US$120 (US$100 Free Tier, US$20 Bedrock playground). Stop all Bedrock runs when 5 percent of the credits is left. The stop is automatic (G-0551, `umwayi/bedrockgate.py`, wired in `agents._Run._reserve` after the public mark and the provider check). The gate reads only local files: `credits.yaml` `bedrock:` (`total_uu`, optional `left_uu`, `read`) and the spend ledger. Credits left = `left_uu` (else `total_uu`) as of `read`, minus the Bedrock UU of the ledger reserved on `read` or later (a settled run at its settled micros, a run with no settle at its reservation, a model with no rate block at the unknown worst case that its settle already holds). The ledger knows days, so a run of the day of `read` counts again: the safe side. When the credits left are at or under 5 percent of `total_uu` (600 UU of 12000) every Bedrock run is refused (exit 2) with `Bedrock: stop, 5 percent of the credits is left (left N UU of M)`. With no entry, a broken file or a reading dated in the future the run is refused (exit 3) with `Bedrock: no credit reading in credits.yaml, route off`: the owner gives the reading. `umwayi budget status` shows the credits left and the stop line. After each read of the billing page the owner writes the new `left_uu` and `read`. The gate makes no AWS call. `cap_uu` of the provider stays as a second limit.
 - A UU cap per task: start a goal task with `--cap-uu N`.
 - One small test call first, then wait for the billing check. If the card is charged, stop every Bedrock call and tell the owner.
 - No Anthropic model on this route: the first call to one creates an AWS Marketplace agreement that can bill outside the credits.
@@ -117,7 +117,10 @@ agents:
 "testers": ["u-tester", "u-copilot", "u-opencode", "u-droid", "u-codex", "u-vibe", "u-agy", "u-cursor", "u-grok", "u-bedrock-gptoss", "u-bedrock-qwen", "u-bedrock-kimi", "u-bedrock-glm", "u-bedrock-minimax", "u-bedrock-ergo", "u-bedrock-nova"]
 ```
 
-(c) units.yaml. One UU is one US cent (`MICROS_PER_UU = 10000`). The credits are US$120 and the stop is at 5 percent left, so US$114 is usable: 11400 UU. Lower `cap_uu` by hand as credits are used. Rates are micros of a dollar per million tokens. Six ids have a priced block (Ergo, Kimi K3.1 and GLM 5.4 from the AWS cards, the GLM price is the global one, $1.40 and $4.40; the Qwen3 Coder Next, Qwen3 Next and MiniMax M2.5 prices from the pricing page, US East). No source was found for gpt-oss-120b, gpt-oss-20b, Qwen3 32B (the page shows only Sydney), Nova Pro, Nova Lite, Nova Micro, Nova 2 Lite: they get no rate block and run at `limits.unknown_worst_case` until the owner adds one.
+(c) units.yaml. One UU is one US cent (`MICROS_PER_UU = 10000`). The credits are US$120 and the stop is at 5 percent left, so US$114 is usable: 11400 UU. Lower `cap_uu` by hand as credits are used. Rates are micros of a dollar per million tokens (US$0.15 is 150000). All twelve Active models of the seven agents have a rate block, dated 2026-12-23. Ten come from the AWS public Price List files (AmazonBedrock and AmazonBedrockFoundationModels, region us-east-1, on demand standard, input and output per 1000 tokens times 1000); their `source` is the pricing page https://aws.amazon.com/bedrock/pricing/ (a rate source must be an https URL). Kimi K3.1 and GLM 5.4 have no row in the price list files: their prices are from the AWS model cards, and their `source` is the cards index https://docs.aws.amazon.com/bedrock/latest/userguide/model-cards.html (no card slug was read). Which price is which:
+
+- Global profile prices (the id starts with `global.`): Nova 2 Lite 0.30 and 2.50 (in region profile 0.33 and 2.75, not used), Ergo 1.00 and 3.00 (US profile 1.10 and 3.30, not used), Kimi K3.1 4.00 and 20.00, GLM 5.4 1.40 and 4.40. The price list shows Kimi K3 (Legacy) at 3.00 and 15.00: it is not used for K3.1.
+- In region prices (us-east-1, plain ids): gpt-oss-120b 0.15 and 0.60, gpt-oss-20b 0.07 and 0.30, Qwen3 32B 0.15 and 0.60, Qwen3 Coder Next 0.50 and 1.20, Qwen3 Next 80B A3B 0.14 and 1.20 (the price list line is the instruct variant; the earlier page read said 0.15), MiniMax M2.5 0.30 and 1.20, Nova Pro 0.80 and 3.20, Nova Micro 0.035 and 0.14. Nova Lite (0.06 and 0.24) has no agent and no rate block.
 
 ```yaml
 platforms:
@@ -130,31 +133,22 @@ providers:
     limit:
       cap_uu: 11400
 models:
-  global.amazon.ergo-1.0:
+  openai.gpt-oss-120b-1:0:
     input:
-      value: 1000000
+      value: 150000
       date: 2026-12-23
       source: https://aws.amazon.com/bedrock/pricing/
     output:
-      value: 3000000
+      value: 600000
       date: 2026-12-23
       source: https://aws.amazon.com/bedrock/pricing/
-  global.moonshotai.kimi-k3.1:
+  openai.gpt-oss-20b-1:0:
     input:
-      value: 4000000
+      value: 70000
       date: 2026-12-23
       source: https://aws.amazon.com/bedrock/pricing/
     output:
-      value: 20000000
-      date: 2026-12-23
-      source: https://aws.amazon.com/bedrock/pricing/
-  global.zai.glm-5.4:
-    input:
-      value: 1400000
-      date: 2026-12-23
-      source: https://aws.amazon.com/bedrock/pricing/
-    output:
-      value: 4400000
+      value: 300000
       date: 2026-12-23
       source: https://aws.amazon.com/bedrock/pricing/
   qwen.qwen3-coder-next:
@@ -168,11 +162,20 @@ models:
       source: https://aws.amazon.com/bedrock/pricing/
   qwen.qwen3-next-80b-a3b:
     input:
-      value: 150000
+      value: 140000
       date: 2026-12-23
       source: https://aws.amazon.com/bedrock/pricing/
     output:
       value: 1200000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
+  qwen.qwen3-32b-v1:0:
+    input:
+      value: 150000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
+    output:
+      value: 600000
       date: 2026-12-23
       source: https://aws.amazon.com/bedrock/pricing/
   minimax.minimax-m2.5:
@@ -184,13 +187,68 @@ models:
       value: 1200000
       date: 2026-12-23
       source: https://aws.amazon.com/bedrock/pricing/
+  amazon.nova-pro-v1:0:
+    input:
+      value: 800000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
+    output:
+      value: 3200000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
+  amazon.nova-micro-v1:0:
+    input:
+      value: 35000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
+    output:
+      value: 140000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
+  global.amazon.nova-2-lite-v1:0:
+    input:
+      value: 300000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
+    output:
+      value: 2500000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
+  global.moonshotai.kimi-k3.1:
+    input:
+      value: 4000000
+      date: 2026-12-23
+      source: https://docs.aws.amazon.com/bedrock/latest/userguide/model-cards.html
+    output:
+      value: 20000000
+      date: 2026-12-23
+      source: https://docs.aws.amazon.com/bedrock/latest/userguide/model-cards.html
+  global.zai.glm-5.4:
+    input:
+      value: 1400000
+      date: 2026-12-23
+      source: https://docs.aws.amazon.com/bedrock/latest/userguide/model-cards.html
+    output:
+      value: 4400000
+      date: 2026-12-23
+      source: https://docs.aws.amazon.com/bedrock/latest/userguide/model-cards.html
+  global.amazon.ergo-1.0:
+    input:
+      value: 1000000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
+    output:
+      value: 3000000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
 ```
 
-(d) credits.yaml holds a dollar credit as UU, like Muse's (`left_uu` and `read`), and `umwayi budget status` shows it. Only the Muse gates read it for a stop (`muse.gates`). For Bedrock the 5 percent stop is NOT automatic: nothing reads this figure to refuse a Bedrock run, so the owner lowers `cap_uu` and the figure by hand.
+(d) credits.yaml. The Bedrock entry holds the credits in all, optionally the credits left, and the day the owner last read the billing page. All in UU (one UU is one US cent). This is the reading the automatic stop uses (`umwayi/bedrockgate.py`, see Credit rules). The loader allows `total_uu`, `left_uu` and `read` for `bedrock` and exactly `left_uu` and `read` for any other provider.
 
 ```yaml
 credits:
   bedrock:
+    total_uu: 12000
     left_uu: 12000
     read: 2026-12-23
 ```
@@ -235,7 +293,7 @@ credits:
 | `tester` | the tester prompt | skipped: `needs tools: not possible on this route` |
 | `judge_big` | judge a good diff padded to about 6000 tokens | accept, code ok (a format stress) |
 
-Result per model and case: `ok`, `wrong_answer`, `bad_format` (the word of the real parser: `no_verdict_line`, `wrong_nonce`, `bad_json`, `bad_codes`, `no_plan_line`, `files_omitted`, `files_wrong` and the `PlanError` words), `refused_by_model`, `error` (an AWS error class word such as ThrottlingException, AccessDeniedException, ValidationException, MPAgreementBeingCreated), `skipped` or `not_run`. The table also shows input and output tokens, seconds and dollars. Dollars are known only for Ergo, Kimi K3.1 and GLM 5.4 (the prices in `PRICES`, from the AWS cards); every other model shows `unknown`. No model text and no prompt is printed or stored, only words, numbers and ids.
+Result per model and case: `ok`, `wrong_answer`, `bad_format` (the word of the real parser: `no_verdict_line`, `wrong_nonce`, `bad_json`, `bad_codes`, `no_plan_line`, `files_omitted`, `files_wrong` and the `PlanError` words), `refused_by_model`, `error` (an AWS error class word such as ThrottlingException, AccessDeniedException, ValidationException, MPAgreementBeingCreated), `skipped` or `not_run`. The table also shows input and output tokens, seconds and dollars. Dollars come from `PRICES` (the same numbers as the rate blocks of the proposed units.yaml text, global profile prices for the `global.` ids), so all twelve models show a cost. No model text and no prompt is printed or stored, only words, numbers and ids.
 
 How the owner runs it, in the Modal login shell (the repo is at `/opt/umwayi-os` in that image):
 
@@ -267,5 +325,6 @@ Decision rule: a model is proposed as a judge or a guide only when it is `ok` on
 
 - The PGP signature of the AWS CLI zip (only the sha256 is pinned in `deploy/imagecmds.py`).
 - Whether a builder role on Bedrock is wanted: it needs a tool loop that this route does not have.
-- Whether the stop at 5 percent of the credits should read a `credits.yaml` reading like Muse does, in place of a hand lowered `cap_uu`.
+- The ledger has days, not hours: a run of the day of `read` is counted again. Whether `read` should carry a time.
+- The Free Tier credit may expire or bill differently from the list price: the reading of the billing page is the truth, the ledger only estimates between readings.
 - `maxTokens` is fixed at 4096 in code (`routeplatform.BEDROCK_MAX_TOKENS`); the owner may want it in units.yaml.

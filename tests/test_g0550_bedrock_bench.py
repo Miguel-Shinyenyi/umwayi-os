@@ -138,7 +138,13 @@ class RunTests(BenchBase):
         self.assertAlmostEqual(rows["judge_good"]["cost_usd"], 1000 * 1.40 / 1e6 + 200 * 4.40 / 1e6, places=6)
         self.assertEqual(rows["tester"]["word"], bench.NEEDS_TOOLS_LINE)
 
-    def test_unknown_price_is_shown_as_unknown(self):
+    def test_every_default_model_has_a_price_and_a_missing_one_shows_unknown(self):
+        self.assertEqual(set(bench.DEFAULT_MODELS) - set(bench.PRICES), set())
+        code, text = self.run_bench("--go", models="openai.gpt-oss-20b-1:0")
+        self.assertNotIn("   unknown", text)  # the usd column of the table (the footer names the word too)
+        self.assertAlmostEqual(self.rows()["judge_good"]["cost_usd"], 1000 * 0.07 / 1e6 + 200 * 0.30 / 1e6, places=6)
+        saved = bench.PRICES.pop("openai.gpt-oss-20b-1:0")
+        self.addCleanup(bench.PRICES.__setitem__, "openai.gpt-oss-20b-1:0", saved)
         code, text = self.run_bench("--go", models="openai.gpt-oss-20b-1:0")
         self.assertIn("unknown", text)
         self.assertIsNone(self.rows()["judge_good"]["cost_usd"])

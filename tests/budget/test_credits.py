@@ -93,7 +93,7 @@ class StaleTests(unittest.TestCase):
 class WiringTests(unittest.TestCase):
     def test_the_status_command_shows_the_lines_and_ignores_a_bad_file_with_a_message(self):
         src = (REPO / "umwayi" / "budget.py").read_text(encoding="utf-8")
-        self.assertIn("credits.lines(u, credits.read(root), today)", src)
+        self.assertIn("credits.lines(u, readings, today)", src)
         self.assertIn("The reading is ignored.", src)
 
     def test_the_committed_file_is_valid_rounded_and_holds_only_a_number_and_a_date(self):

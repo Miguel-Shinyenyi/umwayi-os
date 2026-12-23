@@ -522,6 +522,7 @@
   "tests/test_g0546_headroom.py": [],
   "tests/test_g0548_bedrock.py": ["docs"],
   "tests/test_g0550_bedrock_bench.py": [],
+  "tests/test_g0551_bedrock_stop.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
