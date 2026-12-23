@@ -92,6 +92,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_g0501_no_build_start.py` | `umwayi.json` |
 | `tests/goal/test_g0514_no_fix_start.py` | `umwayi.json` |
 | `tests/goal/test_g0518_clean_fix_start.py` | `umwayi.json` |
+| `tests/goal/test_g0520_prune_missing.py` | `umwayi.json` |
 | `tests/goal/test_gen.py` | `umwayi.json` |
 | `tests/goal/test_goal_ci.py` | `umwayi.json` |
 | `tests/goal/test_goal_fix_cmd.py` | `umwayi.json` |

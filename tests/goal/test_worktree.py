@@ -228,8 +228,13 @@ class ListGuardTests(unittest.TestCase):
             if isinstance(n, (ast.Tuple, ast.List)):
                 words |= {e.value for e in n.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)}
         self.assertIn("worktree", words)
+        # G-0520: the one tuple that holds `prune` is the owner's allowed list `("worktree", "prune")` (PRUNE_COMMANDS)
+        lists = [tuple(e.value for e in n.elts if isinstance(e, ast.Constant)) for n in ast.walk(tree)
+                 if isinstance(n, (ast.Tuple, ast.List)) and any(isinstance(e, ast.Constant) and e.value == "prune" for e in n.elts)]
+        self.assertEqual(lists, [("worktree", "prune")])
         for w in FORBIDDEN:
-            self.assertNotIn(w, words, f"the module holds the word {w!r}")
+            if w != "prune":
+                self.assertNotIn(w, words, f"the module holds the word {w!r}")
         imports = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
         imports |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
         self.assertFalse(imports & {"socket", "urllib", "http", "ssl", "requests", "ftplib", "smtplib", "xmlrpc"})

@@ -2416,7 +2416,47 @@ def _requeue_stale(ctx, st):
         return
 
 
-def _clear_leftover_task(ctx, goal, task, t):
+def _prune_memo(ctx, goal, task):
+    """G-0520: the memo of the one prune of a task, `T-NN.prune-once.json` beside the task file (a name the task list does not match)."""
+    return gs.goal_dir(ctx.root, goal) / f"{gs._task_id(task)}.prune-once.json"
+
+
+def _prune_own(ctx, goal, task, st):
+    """G-0520 (owner yes, 2026-12-23): a registration whose folder is gone is unregistered with one `git worktree prune`, at most
+    once per task, never with the kill switch on, and only when it is the one missing record (`goalgit.prune_missing`). True
+    when the record is gone and the branch is kept. When other records are missing too, nothing runs and one line says so."""
+    from umwayi import goalgit
+    memo = _prune_memo(ctx, goal, task)
+    if kill.stopped(kill.state(ctx.root)) or memo.exists():
+        return False
+
+    def mark():
+        try:
+            fsutil.atomic_write(memo, b'{"pruned": true}\n', 0o600)
+            return True
+        except (UmwayiError, OSError):
+            return False
+
+    res = goalgit.prune_missing(ctx.root, goal, task, before=mark)
+    if res.why == "others" and st is not None:
+        st.note(ctx, f"Worktree: the folder of task {task} of goal {goal} is missing, but another registered folder is "
+                     "missing too, so nothing was pruned. The owner runs git worktree prune.")
+    if res.pruned:
+        line = (f"Worktree: the missing folder of task {task} of goal {goal} was unregistered (one prune), "
+                "the branch is kept.")
+        if st is not None:
+            st.note(ctx, line)
+        else:
+            ctx.say(line)
+        try:
+            logbook.append(ctx.root, logbook.Entry(ctx.when, "umwayi goal loop",
+                                                   "pruned %s %s missing_worktree" % (goal, task), "none", "nothing"))
+        except Exception:  # noqa: BLE001 the entry is visibility only
+            pass
+    return res.pruned
+
+
+def _clear_leftover_task(ctx, goal, task, t, st=None):
     """G-0518 (e2e 15, G-M0024 T-01): the loop's own answer to a wait whose reason is `leftover` when nothing in the way holds
     work: its clean worktree (or only files of the loop's own) is removed, the branch stays, and the task is queued as the
     owner's yes would queue it. No `Approval answered` entry, because the owner did not answer. Counted as one automatic
@@ -2431,8 +2471,13 @@ def _clear_leftover_task(ctx, goal, task, t):
     if "folder" in kinds:
         if not needsyou.clean_leftover(ctx.root, goal, task) or not needsyou.remove_clean(ctx.root, goal, task):
             return False
+    elif "registration" in kinds:
+        if not _prune_own(ctx, goal, task, st):  # G-0520: the one prune of the task's own missing folder
+            return False
+        if {kind for kind, _what in goalgit.leftover(ctx.root, goal, task)} - {"task-branch"}:
+            return False
     elif kinds != {"task-branch"}:
-        return False  # a registration of a folder that is gone: git prune is the owner's (umwayi never prunes)
+        return False
     a = t.get("approval") or {}
     row = a.get("row")
     next_state, reason = gp.reason_for("owner_answered_yes")
@@ -2469,7 +2514,7 @@ def _clear_leftover(ctx, st):
                         t = gs.read_task(ctx.root, goal, task)
                         if t["state"] != "needs owner" or t.get("reason") != "leftover":
                             continue
-                        if _clear_leftover_task(ctx, goal, task, t):
+                        if _clear_leftover_task(ctx, goal, task, t, st):
                             st.note(ctx, f"Loop: goal {goal} task {task} waited for the owner (leftover). Its worktree held "
                                          "no work, so it was removed (the branch stays) and the task is queued again.")
                     except (UmwayiError, OSError, ValueError, gr.gg.Refused):

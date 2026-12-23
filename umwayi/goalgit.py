@@ -15,7 +15,8 @@ Rules this module keeps (requirements W9.R8.1 and W9.R8.9 to W9.R8.16):
   `origin/main` and the fork point of a task branch from `main`, are the two entries of `MAIN_COMMANDS`. The rename
   of a refused task branch to a kept name (`rename_kept`: `kept_create`, then `kept_drop_old`) and the read that finds
   the first free kept name are the entries of `KEPT_COMMANDS`. No list holds push, merge, rebase, pull, fetch, reset,
-  clean, checkout, switch, branch, tag, stash, commit, prune, lock, move, repair, --force or -f. There is no force
+  clean, checkout, switch, branch, tag, stash, commit, prune, lock, move, repair, --force or -f, except the one list of
+  `PRUNE_COMMANDS` (G-0520: `worktree prune`, run by `prune_missing` only). There is no force
   flag anywhere. The rename drops the old name only while it still points at the recorded tip, and only after the
   kept name was made at that tip (the old value of zeros refuses a kept name that is already there); a drop that
   fails removes the kept name again only while it still points at the same tip (`kept_undo`). Every commit stays
@@ -232,6 +233,13 @@ KEPT_COMMANDS = {
     "kept_drop_old": ("root", ("update-ref", "-d", "refs/heads/{BRANCH}", "{TIP}"), True),
     "kept_undo": ("root", ("update-ref", "-d", "refs/heads/{KEPT}", "{TIP}"), True),
 }
+# G-0520 (owner yes, 2026-12-23): the one prune. `git worktree prune` has no path option, so it drops every record whose folder is
+# gone. `prune_missing` runs it only when the task's own record is the ONLY one whose folder is gone, the folder is absent, the
+# record is not locked and the kill switch is off; the caller allows it once per task. It deletes no branch and no folder. This is
+# the only list that holds the word `prune`, and no other module starts it. Kept apart from COMMANDS for the same reason as FIX_COMMANDS.
+PRUNE_COMMANDS = {
+    "worktree_prune": ("root", ("worktree", "prune"), True),
+}
 _PREFIX = ("git", "-c","core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C")
 _GOALBRANCH = re.compile(r"umwayi/g-[a-z]?[0-9]{4,6}")
 _KEPT = re.compile(r"umwayi/kept/g-[a-z]?[0-9]{4,}-t-[0-9]{2}-[1-9][0-9]*")
@@ -358,6 +366,8 @@ def _command(name: str, root=None) -> tuple:
             entry = COMBINE_COMMANDS[name]
         elif name in KEPT_COMMANDS:
             entry = KEPT_COMMANDS[name]
+        elif name in PRUNE_COMMANDS:
+            entry = PRUNE_COMMANDS[name]
     if entry is None:
         raise ValueError("unknown git command")
     if root is None:
@@ -1342,3 +1352,42 @@ def remove_plan(root, goal: str, base: str | None = None) -> Removal:
     if base is not None and not (isinstance(base, str) and _SHA.fullmatch(base)):
         raise ValueError("bad BASE")
     return _remove_clean(root, goal, None, base)
+
+
+@dataclass(frozen=True)
+class Pruned:
+    pruned: bool
+    why: str  # pruned, present, not listed, locked, others, memo, git refused
+
+
+def prune_missing(root, goal: str, task: str, before=None) -> Pruned:
+    """G-0520: unregister the task's own worktree whose folder is gone, with one `git worktree prune`. It runs only when the
+    path is the task's own under the worktree root, the folder is absent, git lists it and it is not locked, and NO other record
+    git lists has a missing folder (plain prune would drop those too: `others`, and nothing runs). The branch is never touched.
+    The caller checks the kill switch. `before()` runs just before the prune (the caller writes its once-per-task memo there);
+    a False answer stops with `memo` and nothing runs. Afterwards the record must be gone and the branch must stay."""
+    _ids(goal, task)
+    base = real_root(root)
+    path = worktree_path(base, goal, task)
+    if _lstat(path) is not None:
+        return Pruned(False, "present")
+    recs = listed(root)
+    own = [r for r in recs if r["worktree"] == path or os.path.realpath(r["worktree"]) == path]
+    if not own:
+        return Pruned(False, "not listed")
+    if "locked" in own[0]:
+        return Pruned(False, "locked")
+    for rec in recs:
+        if rec is not own[0] and (_lstat(rec["worktree"]) is None or "prunable" in rec):
+            return Pruned(False, "others")
+    branch = task_branch(goal, task, _prefix(root))
+    had_branch = run_git("branch_exists", root, BRANCH=branch).ok
+    if before is not None and not before():
+        return Pruned(False, "memo")
+    if not run_git("worktree_prune", root).ok:
+        return Pruned(False, "git refused")
+    if any(r["worktree"] == path for r in listed(root)):
+        return Pruned(False, "git refused")
+    if had_branch and not run_git("branch_exists", root, BRANCH=branch).ok:
+        return Pruned(False, "git refused")  # cannot happen: prune never touches a branch
+    return Pruned(True, "pruned")

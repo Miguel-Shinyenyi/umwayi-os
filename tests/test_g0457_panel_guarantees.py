@@ -243,6 +243,7 @@ class RemoveKeepsWorkTests(tw.GitGoalCase):
                 self.assertFalse("branch" in words and any(w in ("-d", "-D", "--delete") for w in words))
                 self.assertFalse("update-ref" in words)
         self.assertEqual(gg.COMMANDS["worktree_remove"][1], ("worktree", "remove", "{PATH}"))
+        self.assertEqual(gg.PRUNE_COMMANDS, {"worktree_prune": ("root", ("worktree", "prune"), True)})  # G-0520: the one allowed prune
 
     def test_every_remove_function_runs_only_the_worktree_remove_list_command(self):
         seen = []
