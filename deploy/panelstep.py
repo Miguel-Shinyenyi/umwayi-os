@@ -1153,7 +1153,7 @@ LINE_NO_REPLAN = ("Panel: the plan of goal {goal} is refused and is not made aga
                   "is reached. The refusal stands; the count starts again at 00:00 UTC.")
 
 
-def _replan_step(root, goal: str, first, second, auto, environ, out, *, words=None, files=(), precheck=False):
+def _replan_step(root, goal: str, first, second, auto, environ, out, *, words=None, files=(), precheck=False, suggested=()):
     """G-0437 (owner, 2026-12-22): both seated judges refused the plan with a reason word. For a goal planned from a queue row, with
     rounds left (`needsyou.MAX_PLAN_ROUNDS`, the first plan is round 1), the reasons and the refused task sentences are written
     into the goal record and the fixed round line is printed: returns `replan` (the driver stops the goal, `goal next` plans the
@@ -1184,7 +1184,7 @@ def _replan_step(root, goal: str, first, second, auto, environ, out, *, words=No
             needsyou.note_refused(root, goal, needsyou.MAX_PLAN_ROUNDS, words, titles)
             out(needsyou.LINE_GIVEN_UP % (needsyou.MAX_PLAN_ROUNDS, goal))
             return None
-        if not needsyou.note_refused(root, goal, n, words, titles, files):
+        if not needsyou.note_refused(root, goal, n, words, titles, files, suggested):
             return None
         _day_gate(root, environ, quiet.append, count_it=True, ref=f"goal {goal}", say=out)  # G-0492: the one count of this replan, after the last way out
         for line in quiet:  # G-0494: the line of a paused limit says the count is not enforced; the owner testing needs it in the log
@@ -1203,8 +1203,9 @@ def _precheck_step(root, goal: str, auto, environ, out):
     """G-0500: the pre-vote check. umwayi reads the tree before the judges are asked (`planfiles.facts`): when it names a file that
     holds a name of a task (`The task's words match the name X, which is defined in F`) and no file of the task covers it, the plan
     goes back to the guide at once with the exact files (`planfiles.omitted`), as a plan round that costs no judge ask. A guide that
-    says in its Goal why the task only reads the file is not blocked for good: after `planfiles.MAX_PRE_ROUNDS` such rounds for the
-    same files the vote goes ahead. Returns `replan` or None (vote as before; also for a tree that cannot be read)."""
+    says in its Goal why the task only reads the file is not blocked for good: G-0541: after `planfiles.MAX_PRE_ROUNDS` such refusals of
+    the row, whatever files they named, the vote goes ahead (a set that changed each round had kept the old same-set rule from ever
+    matching: Modal run e2e18 reached round 4). The second refusal carries `suggested_files`. Returns `replan` or None (vote as before; also for a tree that cannot be read)."""
     if not (auto and needsyou.enabled(environ)):
         return None
     try:
@@ -1217,14 +1218,18 @@ def _precheck_step(root, goal: str, auto, environ, out):
         files = [f"{f} ({name})" for f, name in found]
         ctx = gl.make_ctx(root)
         m = gl._ROW_OF.match(gl.gs.read_goal(Path(root), goal).get("text") or "")
-        before = 0
+        earlier = []  # G-0541: the files of each earlier pre-vote refusal of this row, whatever set it named
         if m is not None:
-            for _n, g in gl._row_goals(ctx).get(m.group(1), []):
-                earlier = (g.get(gl.gs.REASONS_KEY) or {}).get("files") or []
-                before += 1 if {e.split(" (")[0] for e in earlier} == {f for f, _n in found} else 0
-        if before >= planfiles.MAX_PRE_ROUNDS:
+            for name, g in gl._row_goals(ctx).get(m.group(1), []):
+                if name != goal and (g.get(gl.gs.REASONS_KEY) or {}).get("files"):
+                    earlier.append(g[gl.gs.REASONS_KEY]["files"])
+        if len(earlier) >= planfiles.MAX_PRE_ROUNDS:
             return None
-        return _replan_step(root, goal, None, None, auto, environ, out, words={"files_omitted": 1}, files=files, precheck=True)
+        suggested = []
+        if earlier:  # G-0541: from the second refusal umwayi adds the missing paths to the Files line it suggests: ids and paths only
+            suggested = planfiles.suggested_files([f for p in packets for f in p.files], [f for f, _n in found],
+                                                  [e.split(" (")[0] for fs in earlier for e in fs])
+        return _replan_step(root, goal, None, None, auto, environ, out, words={"files_omitted": 1}, files=files, precheck=True, suggested=suggested)
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
         return None
 

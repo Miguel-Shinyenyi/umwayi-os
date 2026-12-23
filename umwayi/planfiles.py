@@ -21,7 +21,8 @@ MAX_NAMES = 40  # names shown for one listed file
 MAX_FOUND = 6  # names shown as defined elsewhere, for one task
 MIN_NAME = 8  # shorter names match too much by chance (`state_of`, `one_line` were kept out only partly by this)
 MAX_HOMES = 2  # a name defined in more files than this is a common one, not a place
-MAX_PRE_ROUNDS = 2  # plans sent back before the vote for the same omitted files; then the vote goes ahead
+MAX_PRE_ROUNDS = 2  # plans sent back before the vote for omitted files, whatever files they named (G-0541); then the vote goes ahead
+MAX_SUGGESTED = 6  # paths in one suggested Files line
 FAULT_MAX_FILES = 6  # missing files named for one task; past it the rest are left out
 SKIP_DIRS = ("tests", "test", "node_modules", "dist", "build")
 _DEF = re.compile(r"^[ \t]*(?:async[ \t]+def|def|class)[ \t]+([A-Za-z_][A-Za-z0-9_]*)|^([A-Z][A-Z0-9_]{3,})[ \t]*(?::[^=\n]*)?=", re.M)
@@ -243,3 +244,13 @@ def omitted_line(pairs) -> str:
     names = ", ".join(dict.fromkeys(n for _f, n in pairs))
     paths = ", ".join(dict.fromkeys(f for f, _n in pairs))
     return f"Add these files to Files, or remove the word {names} from the checks: {paths}"[:400]
+
+
+def suggested_files(listed, missing, earlier=()) -> list:
+    """G-0541: the Files line umwayi suggests from the second pre-vote refusal on: the files the plan lists, then the paths of this
+    and of the earlier refusals, each once, in that order, at most MAX_SUGGESTED. Paths only: a text that is no plain path is left out."""
+    out = []
+    for path in [*listed, *missing, *earlier]:
+        if isinstance(path, str) and _PATH.fullmatch(path) and path not in out:
+            out.append(path)
+    return out[:MAX_SUGGESTED]

@@ -429,14 +429,14 @@ def plan_titles(root, goal) -> list:
         return []
 
 
-def note_refused(root, goal, rounds, words, titles, files=()) -> bool:
+def note_refused(root, goal, rounds, words, titles, files=(), suggested=()) -> bool:
     """Write the round, the reason words and the refused task sentences into the goal record. False when it cannot be written
     or the kill switch is on."""
     try:
         if kill.stopped(kill.state(root)):
             return False
         g = gs.read_goal(root, goal)
-        gs.write_goal(root, goal, dict(g, **{gs.ROUNDS_KEY: int(rounds), gs.REASONS_KEY: dict({"words": dict(words), "titles": list(titles)}, **({"files": list(files)} if files else {}))}))
+        gs.write_goal(root, goal, dict(g, **{gs.ROUNDS_KEY: int(rounds), gs.REASONS_KEY: dict({"words": dict(words), "titles": list(titles)}, **({"files": list(files)} if files else {}), **({"suggested_files": list(suggested)} if files and suggested else {}))}))
         return True
     except (UmwayiError, OSError, KeyError, TypeError, ValueError):
         return False
@@ -468,6 +468,8 @@ def replan_block(g) -> str:
     omitted = r.get("files")
     if omitted:  # G-0500: the pre-vote check names the exact files, after the cap so the line is never cut
         head = head[:400] + " " + _omitted_text(omitted)
+        if r.get("suggested_files"):  # G-0541: from the second refusal, the Files line made by umwayi; the guide's own text stays
+            head += " Suggested Files line: " + ", ".join(r["suggested_files"]) + "."
     return head
 
 
