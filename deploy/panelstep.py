@@ -1579,28 +1579,6 @@ def _give_after(root, goal: str, task: str, word: str, out, give, step, when, ju
     return True
 
 
-def _not_taken_line(root, goal, task, word, reason, reason_ok, rows_ok, matching, needed, day_ok) -> str:
-    """G-0542: the one fixed line of an answer the panel did not take, naming the one cause that applies (the Modal log said all three
-    at once, so the owner could not tell). In the order of the chain: the reason is not one the panel answers; the matching shadow rows are
-    fewer than the needed number; the day gate held it (it said why above); no Yes rule for panel_answer in rules.yaml; else the answer
-    itself did not start. Fixed words and numbers only."""
-    head = f"Panel: both judges say {word} for goal {goal} task {task}. It waits for the owner"
-    tail = f"answer it: umwayi goal answer {goal} {task} yes|no"
-    if not reason_ok:
-        cause = f"the reason {reason or 'unknown'} is not a reason the panel answers"
-    elif not rows_ok:
-        top = needed if panel.needed_ok(needed) else panel.SHADOW_NEEDED
-        cause = (f"{matching} of {top} matching answer rows" if matching < top
-                 else f"the newest {top} answer rows do not all match, or a merge needed a fix")
-    elif not day_ok:
-        cause = "the day gate held it (the line above says why)"
-    elif not _yes_rule(root, "panel_answer", goal, task):
-        cause = "there is no Yes rule for panel_answer in rules.yaml"
-    else:
-        cause = "the answer itself did not start"
-    return f"{head} ({cause}); {tail}."
-
-
 def _yes_rule(root, action_type, goal, task) -> bool:
     """True when the owner's rules answer Yes to the action, read only (nothing is logged)."""
     try:
@@ -1683,19 +1661,6 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
         if shut:
             out(LINE_LEFT % (goal, task, reason or "unknown", shut))
             return word
-<<<<<<< HEAD
-        swap = step[0] == needsyou.FIX_CAP
-        day = [True]  # G-0542: which step of the chain said no, so the line names that one cause only
-
-        def _day():
-            day[0] = not needsyou.enabled(environ) or _day_gate(root, environ, out, ids=[goal, task])  # G-0439
-            return day[0]
-
-        if (panel.may_answer(reason, blocked, earlier, plain, tester_ok, swap=swap)
-                and panel.may_turn_on(rows, "answer", needed)[0]
-                and _day()
-                and _give_after(root, goal, task, word, out, give, step, when, roles.judges)):
-=======
         word_why = None
         if not panel.may_answer(reason, blocked, earlier, plain, tester_ok, swap=step[0] == needsyou.FIX_CAP):
             word_why = "not_a_panel_reason"
@@ -1703,21 +1668,17 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
             word_why = "too_few_rows"
         elif needsyou.enabled(environ) and not _day_gate(root, environ, out, ids=[goal, task]):  # G-0439
             word_why = "day_gate"
+        elif not _yes_rule(root, "panel_answer", goal, task):  # G-0542: the one cause, named
+            word_why = "no_yes_rule"
         elif not _give_after(root, goal, task, word, out, give, step, when, roles.judges):
             word_why = "answer_not_given"
         if word_why is None:
->>>>>>> 71c89530 (G-0545: a yes or no of both judges on a fix_cap or leftover wait ends in the table's gap row; one fixed line when a wait stays with the owner)
             _count_recheck(root, goal, task, reason, word, step, out)
             if needsyou.enabled(environ):
                 from deploy import autocount
                 autocount.count_one(root, kind="answer", out=out, ref=f"goal {goal} task {task}")  # G-0459: an automatic answer is an automatic start
             out(f"Panel: both judges say {word} for goal {goal} task {task} ({reason}), and it is answered.")
             return "answered_" + word
-<<<<<<< HEAD
-        turned = panel.may_turn_on(rows, "answer", needed)
-        out(_not_taken_line(root, goal, task, word, reason, panel.may_answer(reason, blocked, earlier, plain, tester_ok, swap=swap),
-                            turned[0], turned[1], needed, day[0]))
-=======
         if word_why == "not_a_panel_reason" and reason in GAP_REASONS:
             # G-0545: the table (docs/panel.md, Stuck tasks and who answers) says a `fix_cap` or `leftover` wait that no builder swap or
             # clean up answers goes to goal creation as a gap row. Both judges said so: the panel does it now, in this slice.
@@ -1726,7 +1687,6 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
                 return HANDED
             word_why = left
         out(LINE_LEFT % (goal, task, reason or "unknown", word_why))
->>>>>>> 71c89530 (G-0545: a yes or no of both judges on a fix_cap or leftover wait ends in the table's gap row; one fixed line when a wait stays with the owner)
         return word
     if what == "approve" and _ask(root, "panel_answer", goal, task, when):
         out(f"Panel: both judges say yes for goal {goal} task {task} and the rules allow it. A person runs: umwayi goal "

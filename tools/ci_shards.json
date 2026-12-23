@@ -1940,6 +1940,18 @@
    "seconds": 7.5,
    "shard": 4
   },
+  "tests/test_g0543_grok_guide.py": {
+   "seconds": 7.5,
+   "shard": 1
+  },
+  "tests/test_g0544_close_by_merge.py": {
+   "seconds": 7.5,
+   "shard": 2
+  },
+  "tests/test_g0545_stuck_yes.py": {
+   "seconds": 7.5,
+   "shard": 5
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 5
