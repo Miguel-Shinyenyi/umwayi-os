@@ -1469,6 +1469,64 @@ def _needs_you_step(root, goal: str, task: str, reason, builders, environ, plain
     return None, None
 
 
+GAP_REASONS = ("fix_cap", "leftover")  # G-0545: the waits whose table row is a gap row for goal creation
+HANDED = "handed_to_goal_creation"
+LINE_LEFT = "Panel: %s %s reason %s is left to the owner: %s"
+LINE_HANDED = "Needs you: goal %s task %s cause %s answered by the panel: gap row %s is with goal creation (round %d of %d)"
+
+
+def _hand_to_goal_creation(root, goal: str, task: str, reason: str, when, out):
+    """G-0545: after a yes or no of both judges on a `fix_cap` or `leftover` wait that no swap or clean up answers: make sure the gap row
+    of the wait is open (`gapfeed`, fed once with the real cause: the same title never twice), then say so. The task stays `needs owner`
+    and shows as handled (`goal.handled_gap`). Returns None when the row is open, else a fixed word that says why not
+    (`gap_row_closed`, `gap_rows_full`, `no_gap_row`, `owner_cause`). Never raises."""
+    try:
+        from umwayi import gapfeed, goal as gl, taskqueue
+        if needsyou.owner_cause(root, goal, task, reason) is not None or not gapfeed.feedable(reason):
+            return "owner_cause"
+        if gl.handled_gap(Path(root), goal, task, reason) is None:
+            if reason == "fix_cap":
+                gapfeed.feed_failed(Path(root), goal, task, reason, True, when)
+            else:
+                gapfeed.feed(Path(root), goal, task, reason, (), when)
+        got = gl.handled_gap(Path(root), goal, task, reason)
+        if got is None:
+            text = gapfeed.title(goal, task, reason)
+            if gapfeed.closed_gap(Path(root), text):
+                return "gap_row_closed"
+            if sum(gapfeed.MARK in r.title for r in taskqueue.open_tasks(Path(root))) >= gapfeed.MAX_OPEN:
+                return "gap_rows_full"
+            return "no_gap_row"
+        out(LINE_HANDED % (goal, task, reason, got[0], got[1], got[2]))
+        try:
+            logbook.append(root, logbook.Entry(shadow.log_today(root, when), "umwayi panel", "handed %s %s %s" % (goal, task, reason),
+                                               "both judges said the same", "nothing"))
+        except Exception:  # noqa: BLE001 the entry is visibility only
+            pass
+        return None
+    except Exception:  # noqa: BLE001  closed: the owner keeps it
+        return "no_gap_row"
+
+
+def hand_voted(root, goal: str, task: str, row, when=None, out=print, environ=None) -> bool:
+    """G-0545: a `fix_cap` or `leftover` wait whose vote row was kept (both judges agreed, nothing was done, as in e2e18) is handed to goal
+    creation in the next slice with no new vote, once its gap row is not open. True when the row is open after this call and it was this
+    call that fed it. A vote that did not agree, a switch word 0, a reason of another kind or an owner cause do nothing."""
+    try:
+        from umwayi import goal as gl, goalstate as gs
+        if not (needsyou.enabled(environ) and isinstance(row, dict) and row.get("panel") in (panel.MERGE, panel.FIX)):
+            return False
+        reason = gs.read_task(Path(root), goal, task).get("reason")
+        if reason not in GAP_REASONS or gl.handled_gap(Path(root), goal, task, reason) is not None:
+            return False
+        if _hand_to_goal_creation(root, goal, task, reason, shadow.log_today(root, when), out) is None:
+            return True
+        out(LINE_LEFT % (goal, task, reason, "gap_row_not_open"))
+    except Exception:  # noqa: BLE001  closed
+        pass
+    return False
+
+
 def _rechecks_used(root, goal: str, task: str, out) -> bool:
     """G-0441: True (and one line said) when this task's reason is one the panel rechecks and it already used all of its
     MAX_RECHECKS. Any other reason, or one with rechecks left, is False. The caller sends it to the owner with no vote."""
@@ -1623,8 +1681,9 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
         shut = shut or (("the cause is the owner's (%s)" % c) if (c := needsyou.owner_cause(root, goal, task, reason)) else None)
         shut = shut or (None if logged else "the vote could not be written to the logbook")
         if shut:
-            out(f"Panel: both judges say {word} for goal {goal} task {task}. It waits for the owner ({shut}).")
+            out(LINE_LEFT % (goal, task, reason or "unknown", shut))
             return word
+<<<<<<< HEAD
         swap = step[0] == needsyou.FIX_CAP
         day = [True]  # G-0542: which step of the chain said no, so the line names that one cause only
 
@@ -1636,15 +1695,38 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
                 and panel.may_turn_on(rows, "answer", needed)[0]
                 and _day()
                 and _give_after(root, goal, task, word, out, give, step, when, roles.judges)):
+=======
+        word_why = None
+        if not panel.may_answer(reason, blocked, earlier, plain, tester_ok, swap=step[0] == needsyou.FIX_CAP):
+            word_why = "not_a_panel_reason"
+        elif not panel.may_turn_on(rows, "answer", needed)[0]:
+            word_why = "too_few_rows"
+        elif needsyou.enabled(environ) and not _day_gate(root, environ, out, ids=[goal, task]):  # G-0439
+            word_why = "day_gate"
+        elif not _give_after(root, goal, task, word, out, give, step, when, roles.judges):
+            word_why = "answer_not_given"
+        if word_why is None:
+>>>>>>> 71c89530 (G-0545: a yes or no of both judges on a fix_cap or leftover wait ends in the table's gap row; one fixed line when a wait stays with the owner)
             _count_recheck(root, goal, task, reason, word, step, out)
             if needsyou.enabled(environ):
                 from deploy import autocount
                 autocount.count_one(root, kind="answer", out=out, ref=f"goal {goal} task {task}")  # G-0459: an automatic answer is an automatic start
             out(f"Panel: both judges say {word} for goal {goal} task {task} ({reason}), and it is answered.")
             return "answered_" + word
+<<<<<<< HEAD
         turned = panel.may_turn_on(rows, "answer", needed)
         out(_not_taken_line(root, goal, task, word, reason, panel.may_answer(reason, blocked, earlier, plain, tester_ok, swap=swap),
                             turned[0], turned[1], needed, day[0]))
+=======
+        if word_why == "not_a_panel_reason" and reason in GAP_REASONS:
+            # G-0545: the table (docs/panel.md, Stuck tasks and who answers) says a `fix_cap` or `leftover` wait that no builder swap or
+            # clean up answers goes to goal creation as a gap row. Both judges said so: the panel does it now, in this slice.
+            left = _hand_to_goal_creation(root, goal, task, reason, when, out)
+            if left is None:
+                return HANDED
+            word_why = left
+        out(LINE_LEFT % (goal, task, reason or "unknown", word_why))
+>>>>>>> 71c89530 (G-0545: a yes or no of both judges on a fix_cap or leftover wait ends in the table's gap row; one fixed line when a wait stays with the owner)
         return word
     if what == "approve" and _ask(root, "panel_answer", goal, task, when):
         out(f"Panel: both judges say yes for goal {goal} task {task} and the rules allow it. A person runs: umwayi goal "

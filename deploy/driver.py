@@ -1715,6 +1715,10 @@ class Driver:
                     if auto and self.recheck_due(goal, task, rows.get(f"answer:{goal}:{task}")):
                         later.append(("answer", goal, task, builder))  # G-0453: a vote asked again is a recheck: it goes last
                         continue
+                    if auto and panelstep.hand_voted(str(self.root), goal, task, rows.get(f"answer:{goal}:{task}"), out=self.out,
+                                                     environ=self.environ):  # G-0545: a kept yes or no ends in the gap row, no new vote
+                        self._answer_skips.append(f"{goal} {task} handed_to_goal_creation")
+                        continue
                     if not (auto and self.silent_retry_due(file, goal, task)):  # G-0536: a silent vote is no vote
                         self._answer_skips.append(f"{goal} {task} already_voted")
                         continue
