@@ -2416,6 +2416,70 @@ def _requeue_stale(ctx, st):
         return
 
 
+def _clear_leftover_task(ctx, goal, task, t):
+    """G-0518 (e2e 15, G-M0024 T-01): the loop's own answer to a wait whose reason is `leftover` when nothing in the way holds
+    work: its clean worktree (or only files of the loop's own) is removed, the branch stays, and the task is queued as the
+    owner's yes would queue it. No `Approval answered` entry, because the owner did not answer. Counted as one automatic
+    answer (`needsyou.bump`), so a task that parks again goes to the owner after MAX_RECHECKS. True when it was queued."""
+    from umwayi import goalgit, needsyou
+    if kill.stopped(kill.state(ctx.root)) or not needsyou.enabled() \
+            or not needsyou.recheck_left(ctx.root, goal, task, "leftover"):
+        return False
+    kinds = {kind for kind, _what in goalgit.leftover(ctx.root, goal, task)}
+    if not kinds or not kinds <= {"folder", "registration", "task-branch"}:
+        return False
+    if "folder" in kinds:
+        if not needsyou.clean_leftover(ctx.root, goal, task) or not needsyou.remove_clean(ctx.root, goal, task):
+            return False
+    elif kinds != {"task-branch"}:
+        return False  # a registration of a folder that is gone: git prune is the owner's (umwayi never prunes)
+    a = t.get("approval") or {}
+    row = a.get("row")
+    next_state, reason = gp.reason_for("owner_answered_yes")
+    try:
+        gs.change_state(ctx.root, goal, task, next_state, reason, when=ctx.when, now=ctx.now,
+                        close_row=(row, "Leftover cleared") if row else None)
+    except (UmwayiError, OSError):
+        return False
+    needsyou.bump(ctx.root, goal, task, "leftover")
+    try:
+        logbook.append(ctx.root, logbook.Entry(ctx.when, "umwayi goal loop",
+                                               "requeued %s %s leftover_cleared" % (goal, task), "none", "nothing"))
+    except Exception:  # noqa: BLE001 the entry is visibility only
+        pass
+    return True
+
+
+def _clear_leftover(ctx, st):
+    """G-0518: `_clear_leftover_task` for every task that needs the owner with the reason `leftover`. The loop answers a plain
+    leftover itself, so it does not wait for the panel or the owner. Never raises."""
+    try:
+        goals = gs.list_goals(ctx.root)
+    except UmwayiError:
+        return
+    try:
+        with gr.waited_goal_lock(ctx.root, ctx.env().sleep):
+            for goal in sorted(goals):
+                try:
+                    tasks = gs.list_tasks(ctx.root, goal)
+                except UmwayiError:
+                    continue
+                for task in sorted(tasks):
+                    try:
+                        t = gs.read_task(ctx.root, goal, task)
+                        if t["state"] != "needs owner" or t.get("reason") != "leftover":
+                            continue
+                        if _clear_leftover_task(ctx, goal, task, t):
+                            st.note(ctx, f"Loop: goal {goal} task {task} waited for the owner (leftover). Its worktree held "
+                                         "no work, so it was removed (the branch stays) and the task is queued again.")
+                    except (UmwayiError, OSError, ValueError, gr.gg.Refused):
+                        continue
+    except gs.GoalLockBusy:
+        return  # another goal command holds the goal lock: the next pass looks again
+    except (UmwayiError, OSError):
+        return
+
+
 def _may_start(ctx, goal, st):
     """Steps 5 and 6: (True, None, halted goals), or (False, what the pass returns, None) when nothing may start."""
     end, halted = _end_all(ctx, st) if goal == ALL else (_end(ctx, goal), set())
@@ -2626,6 +2690,7 @@ def _pass_steps(ctx, goal, st):
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
         return None
     _requeue_stale(ctx, st)  # Auto-7: a stale wait whose root is current goes back to queued
+    _clear_leftover(ctx, st)  # G-0518: a leftover that holds no work is cleared by the loop itself
     every = goal == ALL
     _adopt(ctx, st)
     _publish(ctx, st, every)

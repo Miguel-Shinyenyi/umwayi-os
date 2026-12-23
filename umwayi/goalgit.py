@@ -969,6 +969,94 @@ def leftover(root, goal: str, task: str | None = None) -> list:
     return found
 
 
+# G-0518: the files the loop's own runs leave in a worktree: a mark folder of umwayi and the caches of the test runs of the
+# builder, the tester and the check. They are untracked, hold no work and are not a change that makes a tree "not clean". One list.
+OWN_NOISE_DIRS = (".umwayi", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache")
+OWN_NOISE_SUFFIXES = (".pyc",)
+
+
+def is_noise(path: str) -> bool:
+    """True for a relative path of the loop's own files (`OWN_NOISE_DIRS` as a folder of the path, `OWN_NOISE_SUFFIXES` as its end)."""
+    if not isinstance(path, str) or not path or path.startswith("/") or ".." in path.split("/"):
+        return False
+    return any(p in OWN_NOISE_DIRS for p in path.split("/")) or path.endswith(OWN_NOISE_SUFFIXES)
+
+
+def noise_only(entries) -> list | None:
+    """The paths of `entries` ((code, path) pairs) when there is at least one and every one is an untracked file of the
+    loop's own (`is_noise`, code `??`). Anything else, a changed tracked file included, gives None."""
+    paths = []
+    for code, path in entries:
+        if code != "??" or not is_noise(path):
+            return None
+        paths.append(path)
+    return paths or None
+
+
+def clear_noise(worktree: str, paths) -> bool:
+    """Delete untracked files of the loop's own (`is_noise` paths) from a worktree, then the folders that are left with nothing in them. Only a
+    file or a link goes, never a folder with content, and never a path outside the worktree. True when all are gone."""
+    root = os.path.realpath(worktree)
+    ok = True
+    for rel in paths:
+        full = os.path.join(root, *rel.split("/")) if is_noise(rel) else None
+        if full is None or os.path.realpath(os.path.dirname(full)) != os.path.dirname(full) \
+                or not full.startswith(root + os.sep):
+            ok = False
+            continue
+        try:
+            if os.path.lexists(full):
+                os.unlink(full)
+        except OSError:
+            ok = False
+            continue
+        d = os.path.dirname(full)
+        while d.startswith(root + os.sep):
+            try:
+                os.rmdir(d)  # only an empty folder goes
+            except OSError:
+                break
+            d = os.path.dirname(d)
+    return ok
+
+
+def status_entries(out: bytes) -> list:
+    """(code, path) of the output of `status --porcelain=v1 -z`. A rename or copy has a code that is not `??`, and its second path is skipped."""
+    res, fields, i = [], out.split(b"\0"), 0
+    while i < len(fields):
+        e = fields[i]
+        i += 1
+        if len(e) < 4:
+            continue
+        code = e[:2].decode("ascii", "replace")
+        res.append((code, e[3:].decode("utf-8", "replace")))
+        if "R" in code or "C" in code:
+            i += 1
+    return res
+
+
+def clean_status(root, path: str, clear: bool = False) -> bool:
+    """True when the worktree at `path` is clean or holds only untracked files of the loop's own (`noise_only`). With
+    `clear` those files are deleted first (`clear_noise`), so `worktree remove` accepts the tree. Raises Refused('config')
+    when git cannot say. False when anything else is there."""
+    st = run_git("status", root, worktree=path)
+    if not st.ok:
+        raise Refused("config")
+    if not st.out:
+        return True
+    paths = noise_only(status_entries(st.out))
+    if paths is None:
+        return False
+    if not clear:
+        return True
+    if not clear_noise(path, paths):
+        return False
+    st = run_git("status", root, worktree=path)
+    if not st.ok:
+        raise Refused("config")
+    return not st.out
+
+
 def dirty(root, goal: str, task: str | None = None, tip: str | None = None) -> str | None:
     """None if the worktree is clean (and its tip is `tip`, when given); else `uncommitted`, `moved` or `missing`."""
     base = real_root(root)
@@ -977,10 +1065,7 @@ def dirty(root, goal: str, task: str | None = None, tip: str | None = None) -> s
         check_path(root, path, must_exist=True)
     except PathRefused:
         return "missing"
-    st = run_git("status", root, worktree=path)
-    if not st.ok:
-        raise Refused("config")
-    if st.out:
+    if not clean_status(root, path):
         return "uncommitted"
     if tip is not None:
         if _SHA.fullmatch(tip) is None:
@@ -1184,8 +1269,7 @@ def _remove_clean(root, goal, task, at: str | None) -> Removal:
     except PathRefused:
         return Removal(False, "gone" if _lstat(path) is None else "git refused")
     try:
-        st = run_git("status", root, worktree=path)
-        if not st.ok or st.out:
+        if not clean_status(root, path, clear=True):
             return Removal(False, "not clean")
         if at is not None:
             head = run_git("head", root, worktree=path)
@@ -1193,7 +1277,7 @@ def _remove_clean(root, goal, task, at: str | None) -> Removal:
                 return Removal(False, "not at base")
         if not run_git("worktree_remove", root, PATH=path).ok:
             return Removal(False, "git refused")
-    except GitError:
+    except (GitError, Refused):
         return Removal(False, "git refused")
     return Removal(True, "removed")
 

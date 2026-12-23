@@ -4977,6 +4977,12 @@ class _FixRun(_Run):
         if os.path.lexists(path):
             try:
                 dirty = GIT.status(self.root, path)
+                if dirty and not kill.stopped(kill.state(self.root)):
+                    # G-0518 (e2e 15, G-M0044 T-01): files of the loop's own (`gg.OWN_NOISE_DIRS`, a cache of a test run) are no
+                    # change; they are deleted and the tree is clean. Any other file, tracked or not, stays and refuses.
+                    noise = gg.noise_only(dirty)
+                    if noise is not None and gg.clear_noise(path, noise):
+                        dirty = GIT.status(self.root, path)
                 head = GIT.head(self.root, path)
             except (gg.Refused, UmwayiError, ValueError, OSError):
                 self.finish("worktree_not_clean")
