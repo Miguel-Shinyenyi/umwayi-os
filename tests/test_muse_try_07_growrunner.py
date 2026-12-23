@@ -124,7 +124,7 @@ class SettingsTests(PlantedGrowCase):
         self.assertEqual(maingoal._project_panel("/home/umwayi-self/root", path),
                          ("g-guide", "j-one", "j-two"))
         self.assertEqual(maingoal._project_panel("/home/umwayi-self/root"),
-                         ("u-guide", "u-muse", "u-opencode", "u-copilot", "u-droid"))  # the shipped file: the self panel (G-0394: five names)
+                         ("u-guide", "u-opencode", "u-copilot", "u-droid"))  # the shipped file: the self panel (four names: Muse is benched by the owner's word of 2026-12-23)
 
     def test_a_named_file_seats_from_projects(self):
         from deploy import maingoal

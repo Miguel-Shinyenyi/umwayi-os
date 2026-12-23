@@ -177,6 +177,8 @@ def fits(agent, kind) -> bool:
     writes = bool(getattr(agent, "writes", False))
     if kind == "builder":
         return writes or plat in ("claude-code", "opencode")
+    if plat == "muse" and kind == "tester":  # G-0487: a Muse agent is started read only unless `writes: true`: it judges and guides, it runs no test
+        return False
     return plat not in routeplatform.NO_READ_ONLY and not writes
 
 

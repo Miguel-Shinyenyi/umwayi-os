@@ -222,6 +222,12 @@ MORE_AGENTS = """  - name: claude-build2
     workdir: {work}
     timeout_minutes: 90
     writes: true
+  - name: cop-build
+    platform: copilot
+    command: copilot
+    workdir: {work}
+    timeout_minutes: 90
+    writes: true
   - name: oc-short
     platform: opencode
     command: opencode
@@ -320,11 +326,8 @@ class BuilderTurnTests(Case):
         self.g_approved()  # claude-build builds, kiro-test tests
         ok, builder, tester = self.approve_with((), ("muse-reads", "muse-writes"))
         self.assertEqual((ok, builder), (True, "claude-build"))
-        self.assertNotEqual(tester, "muse-reads")  # passed over: the last tester stays
-        self.assertTrue(any("muse-reads could not be the tester" in line for line in self.said), self.said)
-        # Q-0324: the refusal is said with the command's own line, not dropped (G-0175 was refused and nothing said why)
-        named = [line for line in self.said if "muse-reads could not be the tester" in line]
-        self.assertRegex(named[0], r"\(the approval was refused: .*muse-reads.*\)\. The next one is tried\.$")
+        # G-0487: it is never asked, so no refusal line is logged for it (the 2026-12-22 run logged one for each builder)
+        self.assertEqual((tester, [ln for ln in self.said if "muse-reads" in ln]), ("muse-writes", []), self.said)
         ok, builder, tester = self.approve_with(("muse-reads", "muse-writes"), ("kiro-test",))
         self.assertEqual((ok, builder, tester), (True, "muse-writes", "kiro-test"), self.said)  # and builds; the other is passed over
         self.assertEqual(self.approve_with(("claude-build",), ("muse-writes",)), (True, "claude-build", "muse-writes"))  # a Muse agent that writes tests
@@ -335,6 +338,27 @@ class BuilderTurnTests(Case):
             self.assertEqual(self.g_approve(goal, **roles), 2)
             self.assertTrue(any("is a Muse agent that is started read only" in line for line in self.err), self.err)
         self.assertFalse(gs.read_goal(self.root, goal)["approved"])
+
+    def test_a_route_builder_with_no_model_is_approved_and_the_tester_is_not_asked_first_when_it_cannot_test(self):
+        """G-0487 (run of 2026-12-22): u-copilot-build was refused for "the model, the effort or a budget" because the packet
+        had no model word, and a read only Muse agent was asked as tester again for every builder."""
+        self.g_approved()
+        ok, builder, tester = self.approve_with(("cop-build",), ("muse-reads", "kiro-test"))
+        self.assertEqual((ok, builder, tester), (True, "cop-build", "kiro-test"), self.said)
+        self.assertEqual([ln for ln in self.said if "could not be" in ln], [], self.said)
+        goal = self.g_start()
+        self.assertEqual(self.g_approve(goal, builder="cop-build", tester="kiro-test", model=None, effort=None), 0, self.err)
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")["packet"]["model"], "default")
+
+    def test_a_builders_own_model_beats_the_model_of_a_goal_made_for_another_builder(self):
+        from deploy import panelstep
+        self.g_approved()  # claude-build on sonnet / high
+        approved = [(g, gs.read_goal(self.root, g)) for g in gs.list_goals(self.root)] if hasattr(gs, "list_goals") else None
+        if approved is not None:
+            words = panelstep._builder_words(str(self.root), "claude-build", approved)
+            self.assertEqual(words, ("sonnet", "high"))
+            self.assertEqual(panelstep._fit(("sonnet", "high"), ("opus", "low"), "opus"), ("opus", "low"))
+            self.assertEqual(panelstep._fit(("sonnet", "high"), ("sonnet", "low"), "sonnet"), ("sonnet", "high"))
 
     def test_the_panel_step_passes_the_projects_builders_on(self):
         self.g_approved()

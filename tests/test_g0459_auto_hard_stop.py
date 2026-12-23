@@ -33,7 +33,8 @@ class CounterTests(unittest.TestCase):
         self.assertEqual(autocount.today_line(self.root, "2026-12-22"), "Automatic answers today: 0 of 12")
         for _ in range(3):
             self.assertTrue(autocount.raise_count(self.root, "2026-12-22"))
-        self.assertEqual(autocount.today_line(self.root, "2026-12-22"), "Automatic answers today: 3 of 12")
+        self.assertEqual(autocount.today_line(self.root, "2026-12-22"),
+                         "Automatic answers today: 3 of 12 (answers 0, rechecks 0, replans 0, queue 0, other 3)")
         self.assertEqual(autocount.read_count(self.root, "2026-12-23"), 0, "a new day starts at 0")
 
     def test_the_thirteenth_is_held_with_the_reset_said_and_a_bad_file_holds(self):
@@ -54,6 +55,60 @@ class CounterTests(unittest.TestCase):
         driver.Driver.print_boot_today(d)
         self.assertEqual(lines[0], "[self] Automatic answers today: 0 of 12")
         self.assertTrue(lines[1].startswith("[self] Boot today:"))
+
+
+class KindTests(unittest.TestCase):
+    """G-0492: the file keeps the kind of each count; an old file with a whole number only reads as `other`."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.root, ignore_errors=True))
+
+    def test_the_line_says_what_the_count_was_made_of_and_the_stop_reads_only_the_total(self):
+        for kind in ("answer", "answer", "replan", "queue", "queue", "queue", "recheck", "nonsense"):
+            self.assertTrue(autocount.raise_count(self.root, "d", kind))
+        self.assertEqual(autocount.read_count(self.root, "d"), 8)
+        self.assertEqual(autocount.today_line(self.root, "d"),
+                         "Automatic answers today: 8 of 12 (answers 2, rechecks 1, replans 1, queue 3, other 1)")
+
+    def test_an_old_record_with_one_number_reads_as_other_and_new_counts_add_to_it(self):
+        folder = Path(self.root) / autocount.MARKER_DIR
+        folder.mkdir()
+        (folder / "auto-count-d").write_text("5\n", encoding="ascii")
+        self.assertEqual(autocount.read_kinds(self.root, "d")["other"], 5)
+        autocount.raise_count(self.root, "d", "queue")
+        self.assertEqual(autocount.read_count(self.root, "d"), 6)
+        self.assertEqual(autocount.read_kinds(self.root, "d"), {"answer": 0, "recheck": 0, "replan": 0, "queue": 1, "other": 5})
+
+    def test_the_count_is_kept_on_disk_so_a_restarted_slice_reads_it_and_a_new_day_starts_at_zero(self):
+        autocount.raise_count(self.root, "2026-12-22", "answer")
+        self.assertEqual(autocount.read_count(self.root, "2026-12-22"), 1)  # a new reader, as a new slice has
+        self.assertEqual(autocount.read_count(self.root, "2026-12-23"), 0)
+        self.assertEqual(autocount.today_line(self.root, "2026-12-23"), "Automatic answers today: 0 of 12")
+
+
+class ReplanCountTests(RoundCase):
+    """G-0492: a replan is counted once, and only when it really goes. A refusal at the last round starts nothing and costs nothing."""
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(autocount, "today", lambda now=None: fake_today(now))
+        p.start()
+        self.addCleanup(p.stop)
+        Clock.now = DAY1
+        self.verdicts = {"muse-code": "reject", "opencode": "reject"}
+
+    def test_a_replan_counts_one_replan(self):
+        goal = self.row_goal()
+        self.assertEqual(self.vote(goal), "replan", self.out)
+        self.assertEqual(autocount.read_count(self.root, "2026-12-22"), 1)
+        self.assertEqual(autocount.read_kinds(self.root, "2026-12-22")["replan"], 1)
+
+    def test_a_refusal_at_the_last_round_counts_nothing(self):
+        goal = self.row_goal()
+        with mock.patch.object(panelstep.needsyou, "MAX_PLAN_ROUNDS", 1):
+            self.assertNotEqual(self.vote(goal), "replan", self.out)
+        self.assertEqual(autocount.read_count(self.root, "2026-12-22"), 0, self.out)
 
 
 class HardStopTests(Base):

@@ -141,6 +141,16 @@ Row G-0331 and row G-0332 hold the same four points. Each row is listed with its
 | G-0362 | 3 and 4 | return times with real limit text; never words in past tense and plural | done (PR 542) | `tests/test_g0470_limit_texts.py`; G-0364 states points 2, 3, 4 and 7 are answered |
 | G-0363 | 2, 3, 6 | where 624 UU went; the garbled check 2; who calls `merge_commit` | open | repeated in G-0364 point 8; not found in the docs |
 
+### The five that matter most
+
+Chosen on 2026-12-23 (G-0485, guide row G-0366 point 3) from the open points about spend, secrets and gates, after reading the table and the code. Each has one owner.
+
+1. **G-0345 p2, spend, owner.** An only-this run is never capped by the day record. The owner's go is then the only cap, so the owner must say in the doc that this is the rule or ask for the cap.
+2. **G-0341 p4, spend, umwayi.** A probe has no timeout of its own equal to the time left, so one slow helper can use the rest of a slice. A test with a slow fake CLI is missing.
+3. **G-0339 p2, secrets, umwayi.** The `.seed-backup` folder holds dated copies of seed files, nothing prunes it and the snapshot does not leave it out, so old copies pile up where a snapshot reader can see them.
+4. **G-0346 p3, secrets, umwayi.** No test shows that `cli_id` stays out of logs, panel text and the self view, so a later change could leak it unseen.
+5. **G-0361 p3, gate, owner.** The panel approves plans alone only after the owner writes the Yes for the plan class in `rules.yaml`. Until then every plan waits for the owner.
+
 ## Decisions log
 
 - 2026-12-22 (G-0475): the table covers G-0328 to G-0347 in full and the later rows only for the points that were repeated. The guide's "table owed" lines in the later rows are one ask, answered by this file.

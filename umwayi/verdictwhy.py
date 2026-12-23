@@ -66,7 +66,7 @@ def why_not(text, nonce, fault=None) -> str | None:
 
 
 # G-0425 (Q-1188): why a judge run ended with a bad exit, in one fixed word. The text is the run's own output (never kept, never copied).
-EXIT_CLASSES = ("usage_limit", "no_login", "catalog_not_ready", "no_model", "bad_args", "refused", "acp_closed", "acp_session", "acp_prompt", "timed_out", "timeout", "network", "no_output", "other")
+EXIT_CLASSES = ("usage_limit", "no_login", "catalog_not_ready", "no_model", "bad_args", "refused", "acp_closed", "acp_session", "acp_prompt", "timed_out", "timeout", "slow_start", "network", "no_output", "other")
 NO_RETRY = ("usage_limit", "no_login", "no_model", "bad_args", "refused")  # asking the same judge again cannot help these
 _EXIT_WORDS = (
     ("no_login", ("no active subscription", "no_active_subscription")),  # G-0471: Droid's real 402 with no plan (read on the Mac, 2026-12-22): an account fault, not a used up pool; before usage_limit, whose `payment required` also fits it

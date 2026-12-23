@@ -12,6 +12,9 @@ from tests.test_deploy_driver import Case, PROJECT, needs_usr1
 class LoopInterruptTests(Case):
     def setUp(self):
         super().setUp()
+        patch = mock.patch.object(driver, "MAX_LOOP_RESTARTS", 0)  # G-0496: these tests pin the first interrupt; restarts have their own tests
+        patch.start()
+        self.addCleanup(patch.stop)
         self.project = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True)
         self.home.mkdir(parents=True, exist_ok=True)
         self.state = rootstate.RootState(False, 0, (), {("G-0001", "T-01"): "in review", ("G-0001", "T-02"): "queued"}, (),

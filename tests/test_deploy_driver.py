@@ -1884,6 +1884,12 @@ class TimedOutputTests(Case):
 class LoopBeforePanelTests(Case):
     """G-0468 (e2e ten): the panel took the slice and no builder ran. The loop has its share; the queue has its reserved end."""
 
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(driver, "MAX_LOOP_RESTARTS", 0)  # G-0496: these tests pin the first interrupt; restarts have their own tests
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def quiet(self, d, kind, queued):
         def work():
             d._work_kind = kind

@@ -12,12 +12,12 @@
       "schedule": "0 */6 * * *",
       "enabled": true,
       "owner": "b763290f3fab2d3d",
-      "panel": ["u-guide", "u-muse", "u-opencode", "u-copilot", "u-droid"],
+      "panel": ["u-guide", "u-opencode", "u-copilot", "u-droid"],
       "panel_approves": true,
       "panel_after": 3,
-      "guides": ["u-guide2", "u-muse", "u-copilot", "u-opencode", "u-droid", "u-codex", "u-vibe", "u-agy", "u-cursor", "u-grok"],
-      "builders": ["u-builder", "u-muse-build", "u-copilot-build", "u-opencode-build", "u-droid-build", "u-codex-build", "u-vibe-build", "u-agy-build", "u-cursor-build", "u-grok-build", "u-hermes-build"],
-      "testers": ["u-tester", "u-muse", "u-copilot", "u-opencode", "u-droid", "u-codex", "u-vibe", "u-agy", "u-cursor", "u-grok"]
+      "guides": ["u-guide2", "u-copilot", "u-opencode", "u-droid", "u-codex", "u-vibe", "u-agy", "u-cursor", "u-grok"],
+      "builders": ["u-builder", "u-copilot-build", "u-opencode-build", "u-droid-build", "u-codex-build", "u-vibe-build", "u-agy-build", "u-cursor-build", "u-grok-build", "u-hermes-build"],
+      "testers": ["u-tester", "u-copilot", "u-opencode", "u-droid", "u-codex", "u-vibe", "u-agy", "u-cursor", "u-grok"]
     }
   ]
 }

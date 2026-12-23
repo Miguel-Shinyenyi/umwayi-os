@@ -248,7 +248,7 @@ class RemoveKeepsWorkTests(tw.GitGoalCase):
         seen = []
         real = gg._spawn
         self.built()
-        with mock.patch.object(gg, "_spawn", lambda argv: (seen.append(list(argv)), real(argv))[1]):
+        with mock.patch.object(gg, "_spawn", lambda argv, **kw: (seen.append(list(argv)), real(argv, **kw))[1]):
             goalworktree.remove(self.root, "G-0001", "T-01")
         written = [a for a in seen if "worktree" in a and "remove" in a]
         self.assertEqual(len(written), 1)

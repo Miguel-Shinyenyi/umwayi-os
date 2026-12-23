@@ -253,6 +253,12 @@ def chat_by(v):
     return isinstance(v, str) and v in CHAT_BY
 
 
+def chat_claim(v):
+    """G-0489: the event's claim line, `claimed by owner: "..."` or `claimed by panel: "..."`: a claim of the caller, not a proof."""
+    return (isinstance(v, str) and v.isprintable() and len(v) <= CHAT_WORDS_MAX + 40
+            and any(v.startswith(f'claimed by {b}: "') and v.endswith('"') for b in CHAT_BY))
+
+
 def chat_words(v):
     """True for the owner's words of a chat yes: one printable line of 1 to 200 characters, no line break."""
     return isinstance(v, str) and 1 <= len(v) <= CHAT_WORDS_MAX and v.isprintable()
@@ -274,7 +280,7 @@ def _merge_main(v):
 # muse try 6, step 18: the verdicts of the combined-tip recheck read as the tester's (and the guide's) verdicts do,
 # marked with `"combined": True`, so a reader can tell the combined run from the task's own runs.
 _COMBINED_MARK = {"combined": lambda v: v is True}
-OPTIONAL_KEYS = {"state": {"error": state_error, "by": chat_by, "words": chat_words}, PANEL_KIND: {"lines": panel_lines},
+OPTIONAL_KEYS = {"state": {"error": state_error, "by": chat_by, "words": chat_words, "claimed": chat_claim}, PANEL_KIND: {"lines": panel_lines},
                  "check_result": _COMBINED_MARK, "guide_check": _COMBINED_MARK,
                  # muse try 6, step 8: a main merge names the tip of origin/main it tried against
                  MAIN_MERGE_KIND: {"main": _merge_main},
