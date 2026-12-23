@@ -829,6 +829,16 @@ def rotation_lines(roles) -> list:
     return [rolerotation.repeat_line(seats[r], r) for r in getattr(roles, "repeats", ()) if seats.get(r)]
 
 
+def headroom_ticks(root, helpers, ticks) -> dict:
+    """G-0546: helper word -> its place in the headroom order (`umwayi/headroom.py`), the form `panel.pick` sorts by in place of the last
+    seat tick. Never raises: on a fault the plain ticks stand."""
+    try:
+        from umwayi import headroom
+        return {h: i for i, h in enumerate(headroom.order(root, helpers, ticks)[0])}
+    except Exception:  # noqa: BLE001
+        return ticks
+
+
 def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Roles:
     """The roles when the author is already known (a pull request, a plan, a task that waits). With `root` the judges are
     found by helper (`panel.pick`): the author's helper gives none, each other helper gives one of its agents on the
@@ -853,7 +863,7 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
     members = [(n, p) for n, p in zip(names, platforms) if n not in writers and n not in gone]
     roles = panel.pick(seed, key, builder, mine, members, pool=judge_pool(), vote=next_vote(root, seed),
                        last=rolerotation.last_helpers(root),  # G-0437: no constant seat; no helper twice in a row in one seat
-                       used=rolerotation.used(root, "judge"))  # G-0446: the helper that held any judge seat longest ago sits first
+                       used=headroom_ticks(root, [p for _n, p in members], rolerotation.used(root, "judge")))  # G-0446: the helper that held any judge seat longest ago sits first; G-0546: after the fewest runs in its window
     if roles.vote is not None:
         plat = dict(members)
         for seat, name in (("judge1", roles.judges[0]), ("judge2", roles.judges[1]), ("reserve", roles.reserve)):

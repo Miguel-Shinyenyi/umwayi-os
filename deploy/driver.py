@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from deploy import judgelog, notify, projects as pj, rootstate, safety, seed, shadow, testmode
-from umwayi import budget, fsutil, logbook, rolerotation, trouble
+from umwayi import budget, fsutil, headroom, logbook, rolerotation, trouble
 from umwayi.errors import UmwayiError
 
 TOOL = str(Path(__file__).resolve().parent.parent)
@@ -882,6 +882,7 @@ class Driver:
         self.print_role_candidates()  # G-0485
         before = rootstate.read(self.root, self.today())
         shadow.BESIDE = getattr(self.p, "lanes", False) is True  # a judge of the review lane runs beside a build
+        self._slice_from = int(time.time())  # G-0546: the slice start, for the reserve lines
         loop_from = self.mono()
         result = self.slice()
         loop_s = int(self.mono() - loop_from)
@@ -919,6 +920,9 @@ class Driver:
         self.out(judgelog.counts_line())  # G-0499: judge runs of the slice so far, with the slow_start and timeout lines
         self.out(self.phases_line())  # G-0485
         self.out(rolerotation.use_line(self.root))  # G-0504: who held a builder, tester or guide seat today
+        for line in [headroom.use_line(self.root), *headroom.kept_lines(self.root, getattr(self, "_slice_from", 0))]:
+            if line:
+                self.out(line)  # G-0546: runs per helper inside its usage window, and a helper kept in reserve
         self.out(f"Panel turns: answers {self._answer_turns[0]} of {self._answer_turns[1]}")
         skips = getattr(self, "_answer_skips", [])
         if skips:  # G-0525: e2e 16 said `answers 0 of 2` and not why

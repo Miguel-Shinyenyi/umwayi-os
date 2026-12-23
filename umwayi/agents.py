@@ -63,7 +63,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from umwayi import __version__, acp, agentflags, budget, clienable, codemap, confine, credits, helpersession, kill, limitwindows, logbook, miniyaml, modelturn, muse, opencodesession, orient, sessionledger, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, usagepause, watched
+from umwayi import __version__, acp, agentflags, budget, clienable, codemap, confine, credits, headroom, helpersession, kill, limitwindows, logbook, miniyaml, modelturn, muse, opencodesession, orient, sessionledger, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, usagepause, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 AGENTS_FILE = "agents.yaml"
@@ -4252,7 +4252,10 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
             run = _Run(root, a, given_text, clock, options=opts or options,
                        worktree=None if workdir is None else os.path.basename(a.workdir), scope_file=scope_file,
                        task_id=task_id, session=sess)
+            began_at = time.time()
             result = run.go()
+            if getattr(run, "started", None) is not None:  # G-0546: one real model run of this helper, for the headroom draw (never a refused start)
+                headroom.note_run(root, a.platform, began_at)
             try:  # G-0450: one fixed fact in the agent's ledger (an exit word and the day), for a helper whose own session is lost; never for a run that was refused
                 if getattr(run, "started", None) is not None:
                     sessionledger.note(root, a.name, "agent", "run exit %d" % int(result.code), day=str(clock())[:10])
