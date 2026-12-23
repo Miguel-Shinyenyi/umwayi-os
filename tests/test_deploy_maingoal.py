@@ -98,12 +98,12 @@ class AnswerTests(Case):
                                               {"title": "A bad | title", "what": "the queue refuses a pipe"}]})
         answer = maingoal.ask(self.root, "g", WHEN, run=run, out=self.out.append)
         self.assertFalse(answer.there)
-        self.assertEqual(self.titles(), ["Main goal: Add the page"])
+        self.assertEqual(self.titles(), ["Main goal: Site: Add the page"])
         self.assertIn("1 task row(s) added", self.out[-1])
         self.assertIn("A small open site.", run.prompts[0])  # the guide read the owner's text
         maingoal.ask(self.root, "g", WHEN, run=run, out=self.out.append)  # the same answer again adds nothing
-        self.assertEqual(self.titles(), ["Main goal: Add the page"])
-        self.assertIn("Main goal: Add the page", run.prompts[1])  # and the second question shows the row that is open
+        self.assertEqual(self.titles(), ["Main goal: Site: Add the page"])
+        self.assertIn("Main goal: Site: Add the page", run.prompts[1])  # and the second question shows the row that is open
         row = taskqueue.open_tasks(self.root)[0]
         taskqueue.close(self.root, row.id, WHEN, "built")
         maingoal.ask(self.root, "g", WHEN, run=run, out=self.out.append)  # a row that was closed is not added again
@@ -250,7 +250,7 @@ class DriverTests(Case):
         d = self.driver()
         run = guide({"there": False, "left": [{"title": "One", "what": "w"}, {"title": "Two", "what": "w"}]})
         self.assertTrue(d.ask_main_goal(run=run))
-        self.assertEqual(self.titles(), ["Main goal: One", "Main goal: Two"])
+        self.assertEqual(self.titles(), ["Main goal: Site: One", "Main goal: Site: Two"])
         self.assertFalse(d.ask_main_goal(run=run))  # two rows can be planned: the queue is not low
         for row in taskqueue.open_tasks(self.root):
             taskqueue.close(self.root, row.id, WHEN, "built")

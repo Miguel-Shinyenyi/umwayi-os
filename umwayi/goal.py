@@ -56,7 +56,7 @@ from pathlib import Path
 
 from umwayi import agents, anyproject, budget, enforce, fsutil, goalbudget, goaldocs, goalgit as gg, goallog
 from umwayi import goalclaim, goalpacket as gp, goalrun as gr, goalstate as gs
-from umwayi import goalfix, goalpropose as gpr, needsyou, roundloop
+from umwayi import gapfeed, goalfix, goalpropose as gpr, needsyou, queuedecide, roundloop
 from umwayi import goalwatch as gw, guidance, kill, logbook, rules, taskqueue, units
 from umwayi import goalwhy, goalworktree, routeplatform
 from umwayi.errors import ConfigError, UmwayiError, UsageError
@@ -356,6 +356,8 @@ def _row_of_module(row, module) -> bool:
     recommendation holds the whole module name, without regard to case. Nothing else matches."""
     lowered = module.lower()
     title = (row.title or "")
+    if gapfeed.MARK in title:
+        return True  # G-0506: a gap of a task (`gapfeed`) names no module, and is of every module: a module must not hide it from goal creation
     rec = (row.recommendation or "")
     if title.lower().startswith(_module_mark(module).lower()):
         return True
@@ -364,8 +366,9 @@ def _row_of_module(row, module) -> bool:
 
 def _next_row(ctx):
     """The open task row `goal next` plans from, or None (the owner, 2026-12-12: no duplicate work, and no row planned
-    over and over). Oldest first. A gap row that asks the owner to decide (`taskqueue.asks_the_owner`) is passed over:
-    it is a question, and a plan made from it is refused as not the goal. A row that is not of the module the root's
+    over and over). Oldest first. A gap row that asks the owner to decide (`taskqueue.asks_the_owner`) goes round goal
+    creation like any other row when the ask can be answered from the repo (G-0506, `_ask_answerable`); a row that stays the
+    owner's (never-panel) is passed over, and an ask row not answered in the last round is closed with `owner_ask_unanswered`. A row that is not of the module the root's
     main goal names (muse try 6, step 3) is passed over too. For each other row the goals already planned
     from it are looked at:
 
@@ -373,7 +376,7 @@ def _next_row(ctx):
       through the queue writer, with the goal named as the reason, and the next row is looked at;
     * a goal of it still waits, is approved or runs: the row is in work and is passed over;
     * goals of it were refused or stopped before any approval (G-0503, `roundloop`): the row is planned again, the reason of the
-      earlier plan carried in the goal text, and `Goal creation: row Q round N of 5` is said; after the last round the row is
+      earlier plan carried in the goal text, and `Goal creation: row Q round N of 6` is said; after the last round the row is
       closed and `Goal creation: row Q discarded after N rounds (reason WORD)` is said."""
     planned = _row_goals(ctx)
     asks = 0
@@ -383,8 +386,9 @@ def _next_row(ctx):
         if module is not None and not _row_of_module(row, module):
             off_module += 1  # muse try 6, step 3: not of the module the main goal names: nothing to plan from
             continue
-        if taskqueue.asks_the_owner(row.title):
-            asks += 1  # a question for the owner (a known limit, a fix cap, a failed task): nothing to plan from
+        ask_row = taskqueue.asks_the_owner(row.title)
+        if ask_row and not _ask_answerable(row):
+            asks += 1  # a question that stays the owner's (never-panel): nothing to plan from, the panel only recommends
             continue
         goals = planned.get(row.id, [])
         done = next((name for name, g in goals if g["refused"] == gp.COVERED or _goal_word(ctx, name) == "merged"), None)
@@ -400,14 +404,10 @@ def _next_row(ctx):
         words = [("refused" if g["refused"] else _goal_word(ctx, name)) for name, g in goals]
         if any(w not in ("refused", "stopped") for w in words):
             continue  # a goal of this row waits for approval, is approved or runs: the row is in work
-        # G-0437: a plan the judges refused with reasons (`plan_rounds` in its record) is planned again up to `gs.MAX_PLAN_ROUNDS`;
-        # G-0503: any other refused or stopped plan is planned again up to `roundloop.ROUNDS`; then the row is discarded
-        replan = bool(goals) and all(isinstance(g.get(gs.ROUNDS_KEY), int) and g[gs.ROUNDS_KEY] < gs.MAX_PLAN_ROUNDS
-                                     for name, g in goals if g["plan"] is not None and g["stopped"] and not g["approved"]) \
-            and any(g["plan"] is not None and g["stopped"] and not g["approved"] for name, g in goals)
-        cap = gs.MAX_PLAN_ROUNDS if replan else roundloop.ROUNDS
+        # G-0506: one cap for every kind of stop: 6 plans in all (`gs.MAX_PLAN_ROUNDS` is the same number); then the row is discarded
+        cap = roundloop.ROUNDS
         if roundloop.decide(len(goals), cap) == roundloop.DISCARD:
-            _discard_row(ctx, row, len(goals), roundloop.reason_word(goals[-1][1]))
+            _discard_row(ctx, row, len(goals), roundloop.ASK_WORD if ask_row else roundloop.reason_word(goals[-1][1]))
             continue
         ctx.say(roundloop.round_line(row.id, len(goals), cap))
         if asks:
@@ -422,6 +422,19 @@ def _next_row(ctx):
         ctx.say(f"{off_module} open queue row(s) are not of module {module}: nothing is planned from them. "
                 f"A row is marked for the module when its title starts with \"{_module_mark(module)}\".")
     return None
+
+
+_CAUSE_OF = re.compile(r"Cause: ([a-z0-9_]{1,40})\.")
+
+
+def _ask_answerable(row) -> bool:
+    """G-0506 (owner order): a row that asks the owner to decide goes round goal creation when the ask can be answered from the repo.
+    It cannot when the panel's own queue path keeps it with the owner (`queuedecide.never_word`: money, keys, public acts, rules,
+    guards) or when the cause the row names is a never-panel cause of `needsyou.TABLE`. Those stay a recommendation to the owner."""
+    if queuedecide.never_word(row) is not None:
+        return False
+    m = _CAUSE_OF.search(row.recommendation or "")
+    return not (m and m.group(1) in needsyou.TABLE and needsyou.never_panel(m.group(1)))
 
 
 def _discard_row(ctx, row, plans, word):
@@ -444,13 +457,13 @@ def _next_text(ctx):
     more = " ".join((row.recommendation or "").split())
     if more:
         text = (text + ". What the row says: " + more)[:gs.MAX_TEXT]
+    if taskqueue.asks_the_owner(row.title):  # G-0506: the row is a question; the answer is a plan for the gap
+        text = (text[:gs.MAX_TEXT - len(roundloop.ASK_BLOCK)] + roundloop.ASK_BLOCK)[:gs.MAX_TEXT]
     try:  # G-0437: the judges' reasons of the newest refused plan of this row, as data after the row's own words
         earlier = [g for _n, g in _row_goals(ctx).get(row.id, []) if g.get(gs.REASONS_KEY)]
         if earlier:
             block = needsyou.replan_block(earlier[-1])
             text = (text[:gs.MAX_TEXT - max(700, len(block))] + block)[:gs.MAX_TEXT]
-
-            text = (text[:gs.MAX_TEXT - 700] + needsyou.replan_block(earlier[-1]))[:gs.MAX_TEXT]
         else:  # G-0503: no recorded reasons: say how the newest earlier plan ended
             before = _row_goals(ctx).get(row.id, [])
             if before:

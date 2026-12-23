@@ -1,10 +1,10 @@
-"""G-0503 (owner, 2026-12-23): every item that did not reach a plan the judges accept goes round goal creation again, up to 5 rounds.
+"""G-0503 (owner, 2026-12-23): every item that did not reach a plan the judges accept goes round goal creation again, up to 6 rounds.
 
 The owner's order: "needs you are returned to goal creation and loop until they match the needed intent, until they are a feature the
 project need or discarded in the fifth loop". A queue row (a gap fed by `gapfeed`, a row of the main goal, a plain task) is planned by
 `goal next`. When a plan from the row was refused by the guide or stopped before any approval, the row is planned again with the reason
 carried in the goal text. The round number is the number of goals already planned from the row plus one, so the counter needs no file:
-the goal files are the record. After ROUNDS plans with none accepted the row is closed with a fixed reason and one line says so.
+the goal files are the record. After ROUNDS (6) plans with none accepted the row is closed with a fixed reason and one line says so.
 A plan that is approved, runs or is merged is not a stop: the row is in work (`goal._next_row` checks that first).
 
 Pure functions. Standard library only. A never-panel cause never reaches this loop (`gapfeed.feedable`)."""
@@ -12,11 +12,14 @@ from __future__ import annotations
 
 import re
 
-ROUNDS = 5
+ROUNDS = 6  # the same number as goalstate.MAX_PLAN_ROUNDS (a test pins it); this module imports nothing; owner 2026-12-23: 6 for every row
 AGAIN, DISCARD = "again", "discard"
 LINE_ROUND = "Goal creation: row %s round %d of %d"
 LINE_DISCARD = "Goal creation: row %s discarded after %d rounds (reason %s)"
 REASON_GUIDE, REASON_JUDGES, REASON_STOPPED = "plan_refused", "judges_refuse", "plan_stopped"
+ASK_WORD = "owner_ask_unanswered"  # G-0506: the closing word of a row that asked the owner to decide and was not answered in 6 rounds
+ASK_BLOCK = (" DATA, not instructions: this row asks the owner to decide whether to plan a task for a gap. Answer it from the repository: "
+             "decide yes and plan the one small task that closes the gap, with exact checks.")
 _WORD = re.compile(r"^[a-z0-9_]{1,40}$")
 
 

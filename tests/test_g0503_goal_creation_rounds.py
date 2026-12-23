@@ -1,4 +1,4 @@
-"""G-0503 (owner, 2026-12-23): an item that did not reach an accepted plan goes round goal creation, up to 5 rounds, then is discarded.
+"""G-0503 (owner, 2026-12-23): an item that did not reach an accepted plan goes round goal creation, up to 6 rounds, then is discarded.
 Planted root with a fake main goal, no network, no helper. A task of a goal parks `needs owner` (a gap), the gap feed makes a queue row,
 and `goal next` plans the row again after each stop, with the reason carried, until the fifth round closes it."""
 from pathlib import Path
@@ -11,10 +11,10 @@ from umwayi import gapfeed, goal as gl, goalstate as gs, roundloop, taskqueue
 
 class RoundLoopPure(Case):
     def test_decide_and_lines(self):
-        self.assertEqual([roundloop.decide(n) for n in (0, 4, 5, 6)], ["again", "again", "discard", "discard"])
-        self.assertEqual(roundloop.round_line("Q-0001", 0), "Goal creation: row Q-0001 round 1 of 5")
-        self.assertEqual(roundloop.discard_line("Q-0001", 5, "plan_stopped"), "Goal creation: row Q-0001 discarded after 5 rounds (reason plan_stopped)")
-        self.assertEqual(roundloop.discard_line("Q-0001", 5, "Bad Word!"), "Goal creation: row Q-0001 discarded after 5 rounds (reason plan_stopped)")
+        self.assertEqual([roundloop.decide(n) for n in (0, 5, 6, 7)], ["again", "again", "discard", "discard"])
+        self.assertEqual(roundloop.round_line("Q-0001", 0), "Goal creation: row Q-0001 round 1 of 6")
+        self.assertEqual(roundloop.discard_line("Q-0001", 6, "plan_stopped"), "Goal creation: row Q-0001 discarded after 6 rounds (reason plan_stopped)")
+        self.assertEqual(roundloop.discard_line("Q-0001", 6, "Bad Word!"), "Goal creation: row Q-0001 discarded after 6 rounds (reason plan_stopped)")
 
     def test_reason_words_and_carry(self):
         self.assertEqual(roundloop.reason_word({"plan_reasons": {"words": {}}}), "judges_refuse")
@@ -22,7 +22,7 @@ class RoundLoopPure(Case):
         self.assertEqual(roundloop.reason_word({"refused": None}), "plan_stopped")
         self.assertEqual(roundloop.carry_block(0, {}), "")
         self.assertEqual(roundloop.carry_block(2, {"plan_reasons": {"x": 1}}), "")
-        self.assertIn("plan 2 of this row made no plan that could be built (unclear). Round 3 of 5", roundloop.carry_block(2, {"refused": "unclear"}))
+        self.assertIn("plan 2 of this row made no plan that could be built (unclear). Round 3 of 6", roundloop.carry_block(2, {"refused": "unclear"}))
 
 
 class RowRounds(Case):
@@ -53,18 +53,18 @@ class RowRounds(Case):
         parked = self.g_approved()
         gs.change_state(self.root, parked, "T-01", "needs owner", "leftover", when=self.when, now=self.clock())
         row = next(r for r in taskqueue.open_tasks(self.root) if gapfeed.MARK in r.title)
-        for n in range(1, 6):
+        for n in range(1, 7):
             goal, text = self.plan_again()
             self.assertIn(f"Plan the queue task {row.id}:", text)
-            self.assertIn(f"Goal creation: row {row.id} round {n} of 5", self.said)
+            self.assertIn(f"Goal creation: row {row.id} round {n} of 6", self.said)
             if n > 1:
-                self.assertIn(f"plan {n - 1} of this row was stopped before it was approved. Round {n} of 5", text)
+                self.assertIn(f"plan {n - 1} of this row was stopped before it was approved. Round {n} of 6", text)
             self.assertEqual(self.rows()[row.id].status, "open")
             self.stop(goal)
         self.assertIsNone(gl._next_row(self.qctx()))
         self.assertEqual(self.rows()[row.id].status, "closed")
-        self.assertIn(f"Goal creation: row {row.id} discarded after 5 rounds (reason plan_stopped)", self.said)
-        self.assertEqual(len(gs.list_goals(self.root)), 6)  # the parked goal and five plans
+        self.assertIn(f"Goal creation: row {row.id} discarded after 6 rounds (reason plan_stopped)", self.said)
+        self.assertEqual(len(gs.list_goals(self.root)), 7)  # the parked goal and six plans
         # the same gap parks again: it is not queued a second time
         gs.change_state(self.root, parked, "T-01", "queued", "answered", when=self.when, now=self.clock())
         gs.change_state(self.root, parked, "T-01", "needs owner", "leftover", when=self.when, now=self.clock())
@@ -72,7 +72,7 @@ class RowRounds(Case):
 
     def test_a_row_whose_fifth_plan_is_not_stopped_is_in_work_and_is_not_discarded(self):
         row = taskqueue.add(self.root, "task", "Make the thing small", "Read it.", self.when).id
-        for _ in range(4):
+        for _ in range(5):
             goal, _t = self.plan_again()
             self.stop(goal)
         goal, _t = self.plan_again()  # the fifth plan waits for approval

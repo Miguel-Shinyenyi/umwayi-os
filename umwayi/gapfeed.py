@@ -134,6 +134,8 @@ def feed_failed(root, goal, task, reason, capped, when):
         else:
             return None
         text = title(goal, task, word)
+        if closed_gap(root, text):
+            return None  # G-0506: this failed task went round goal creation and its row is closed (done or discarded): not fed again
         if sum(MARK in r.title for r in taskqueue.open_tasks(root)) >= MAX_OPEN and taskqueue.find_open(root, "task", text) is None:
             return None
         row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
