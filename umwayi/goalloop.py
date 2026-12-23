@@ -1899,6 +1899,7 @@ def _note_guide(ctx, guide) -> None:
             ctx.say(rolerotation.repeat_line(guide, "guide"))
         rolerotation.save(ctx.root, "guide", guide, plat)
         roleseats.mark(ctx.root, "guide", plat)  # G-0447
+        roleseats.mark_guide_tried(ctx.root, plat)  # G-0524: a platform with no proven plan takes one guide seat a day
     except (UmwayiError, OSError, KeyError, TypeError, ValueError):
         return
 

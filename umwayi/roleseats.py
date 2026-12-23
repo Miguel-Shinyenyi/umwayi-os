@@ -182,6 +182,71 @@ def fits(agent, kind) -> bool:
     return plat not in routeplatform.NO_READ_ONLY and not writes
 
 
+# G-0524: a guide must return a plan line with a valid JSON object. The platforms below are PROVEN to do that in real runs (the Modal
+# e2e runs 15 and 16 gave plans from opencode and from claude; muse planned in the try 6 runs). Every other platform is tried at most
+# once a day as a guide, and a refused plan marks that agent out as a guide for GUIDE_OUT_S. The Mac runs of 2026-12-23: vibe gave a
+# plan that passed the parser once, codex gave a plan line with one closing brace too many (parse word json), droid answered a usage
+# limit (402, no subscription) before any turn. None of the three has a proven plan on Modal yet, so none is in this table.
+GUIDE_PROVEN = ("claude-code", "muse", "opencode")
+GUIDE_OUT_FILE = ".umwayi/guides-out.json"  # {name: return epoch}: an agent out as a guide only (it may still build, test and judge)
+GUIDE_TRIED_FILE = ".umwayi/guides-tried.json"  # {platform: end of the day}: an unproven platform that took a guide seat today
+GUIDE_OUT_S = 4 * 3600  # the same time as the builder mark of G-0517 (goalrun.HARD_FAULT_S)
+GUIDE_NOT_FAULT = ("covered", "budget", "guard", "stopped")  # refusal words that say nothing about whether the guide can plan
+GUIDE_OUT_LINE = "Guide %s is marked out for 4 hours: its plan was refused (reason %s)."
+_WORD = re.compile(r"[a-z0-9_]{1,40}")
+
+
+def guide_proven(platform) -> bool:
+    return platform in GUIDE_PROVEN
+
+
+def round_free(platform, word) -> bool:
+    """True when a refused plan of a guide of this platform does not use up a goal creation round: the platform is not proven as a guide and
+    the refusal word is not one of GUIDE_NOT_FAULT. The next guide plans the row again."""
+    return isinstance(word, str) and word != "" and not guide_proven(platform) and word not in GUIDE_NOT_FAULT
+
+
+def guides_blocked(root, now=None) -> set:
+    """The agent names that may not be drawn as a guide now: those marked out as a guide, and every agent of an unproven platform that
+    already took a guide seat today. Reads only; never raises."""
+    t = time.time() if now is None else now
+    try:
+        names = live(read_until(root, GUIDE_OUT_FILE, "names"), t)
+        tried = live(read_until(root, GUIDE_TRIED_FILE, "platforms"), t)
+        if tried:
+            from umwayi import agents
+            names = names | {a.name for a in agents.load(Path(root)) if a.platform in tried and not guide_proven(a.platform)}
+        return names
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
+        return set()
+
+
+def mark_guide_tried(root, platform, now=None) -> bool:
+    """An unproven platform took a guide seat: no agent of it is drawn as a guide again until the end of this UTC day."""
+    if guide_proven(platform) or not isinstance(platform, str) or not _NAME.fullmatch(platform):
+        return False
+    t = time.time() if now is None else now
+    return set_mark(root, GUIDE_TRIED_FILE, "platforms", platform, until=limitwindows.end_of_day(time.strftime("%Y-%m-%d", time.gmtime(t))), now=t)
+
+
+def mark_guide_out(root, name, word, now=None):
+    """A plan of the guide `name` was refused. For an agent of an unproven platform the agent is marked out as a guide for GUIDE_OUT_S and the
+    fixed line is returned (the caller says it); else None. The word must be a plain lower case word. Never raises."""
+    try:
+        t = time.time() if now is None else now
+        if not isinstance(name, str) or not _NAME.fullmatch(name) or not isinstance(word, str) or not _WORD.fullmatch(word):
+            return None
+        from umwayi import agents
+        plat = {a.name: a.platform for a in agents.load(Path(root))}.get(name)
+        if plat is None or not round_free(plat, word):
+            return None
+        if not set_mark(root, GUIDE_OUT_FILE, "names", name, until=int(t) + GUIDE_OUT_S, now=t):
+            return None
+        return GUIDE_OUT_LINE % (name, word)
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
+        return None
+
+
 def eligible(root, kind, environ=None) -> list:
     """The agent names of the project's agents.yaml that may hold a seat of `kind` today, in file order. Empty when the list cannot
     be read (nothing is invented)."""
@@ -190,7 +255,7 @@ def eligible(root, kind, environ=None) -> list:
         loaded = agents.load(Path(root))
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
         return []
-    gone = out_today(root)
+    gone = out_today(root) | (guides_blocked(root) if kind == "guide" else set())  # G-0524
     out = []
     for a in loaded:
         if a.name in gone or not fits(a, kind) or not clienable.agent_is_on(a.platform, environ):
@@ -213,7 +278,7 @@ def pool(root, kind, listed, environ=None) -> tuple:
     names = [n for n in (listed or ()) if isinstance(n, str)]
     if not names:
         return ()
-    gone = out_today(root)
+    gone = out_today(root) | (guides_blocked(root) if kind == "guide" else set())  # G-0524
     env = os.environ if environ is None else environ
     extra = [n for n in eligible(root, kind, environ) if n not in names] if len(names) >= 2 and str(env.get(ALL_ENV, "")).strip() == "1" else []
     return tuple(n for n in names + extra if n not in gone)

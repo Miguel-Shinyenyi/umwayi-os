@@ -58,7 +58,7 @@ from umwayi import agents, anyproject, budget, enforce, fsutil, goalbudget, goal
 from umwayi import goalclaim, goalpacket as gp, goalrun as gr, goalstate as gs
 from umwayi import gapfeed, goalfix, goalpropose as gpr, needsyou, queuedecide, roundloop
 from umwayi import goalwatch as gw, guidance, kill, logbook, rules, taskqueue, units
-from umwayi import goalwhy, goalworktree, routeplatform
+from umwayi import goalwhy, goalworktree, roleseats, routeplatform
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 OK, NO, ASK, USAGE = 0, 2, 3, 64
@@ -299,6 +299,12 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
         except UmwayiError:
             turns = ""
         ctx.warn(f"No: the plan of goal {goal} was refused ({word}).{turns} {tail}")
+        try:  # G-0524: an unproven guide whose plan was refused is out as a guide for 4 hours; its round is not used up
+            line = roleseats.mark_guide_out(ctx.root, gs.read_goal(ctx.root, goal).get("guide"), o.word or "refused")
+            if line:
+                ctx.say(line)
+        except UmwayiError:
+            pass
     return o.exit
 
 
@@ -364,6 +370,22 @@ def _row_of_module(row, module) -> bool:
     return lowered in title.lower() or lowered in rec.lower()
 
 
+def _counted_goals(ctx, goals):
+    """G-0524: the goals of a row that use up a goal creation round. A refused plan of a guide whose platform has no proven plan
+    (`roleseats.GUIDE_PROVEN`) is not counted, at most ROUNDS of them per row: the next guide plans the row again."""
+    try:
+        plat = {a.name: a.platform for a in agents.load(ctx.root)}
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+        return goals
+    spare, kept = roundloop.ROUNDS, []
+    for name, g in goals:
+        if spare > 0 and g.get("refused") and roleseats.round_free(plat.get(g.get("guide")), g["refused"]):
+            spare -= 1
+            continue
+        kept.append((name, g))
+    return kept
+
+
 def _next_row(ctx):
     """The open task row `goal next` plans from, or None (the owner, 2026-12-12: no duplicate work, and no row planned
     over and over). Oldest first. A gap row that asks the owner to decide (`taskqueue.asks_the_owner`) goes round goal
@@ -406,10 +428,11 @@ def _next_row(ctx):
             continue  # a goal of this row waits for approval, is approved or runs: the row is in work
         # G-0506: one cap for every kind of stop: 6 plans in all (`gs.MAX_PLAN_ROUNDS` is the same number); then the row is discarded
         cap = roundloop.ROUNDS
-        if roundloop.decide(len(goals), cap) == roundloop.DISCARD:
-            _discard_row(ctx, row, len(goals), roundloop.ASK_WORD if ask_row else roundloop.reason_word(goals[-1][1]))
+        counted = _counted_goals(ctx, goals)  # G-0524: a refused plan of an unproven guide is not a round
+        if roundloop.decide(len(counted), cap) == roundloop.DISCARD:
+            _discard_row(ctx, row, len(counted), roundloop.ASK_WORD if ask_row else roundloop.reason_word(counted[-1][1]))
             continue
-        ctx.say(roundloop.round_line(row.id, len(goals), cap))
+        ctx.say(roundloop.round_line(row.id, len(counted), cap))
         if asks:
             ctx.say(f"{asks} older queue row(s) ask you to decide about a gap and were passed over: nothing is planned from them.")
         if off_module:
@@ -467,7 +490,7 @@ def _next_text(ctx):
         else:  # G-0503: no recorded reasons: say how the newest earlier plan ended
             before = _row_goals(ctx).get(row.id, [])
             if before:
-                text = (text[:gs.MAX_TEXT - 300] + roundloop.carry_block(len(before), before[-1][1]))[:gs.MAX_TEXT]
+                text = (text[:gs.MAX_TEXT - 300] + roundloop.carry_block(len(_counted_goals(ctx, before)), before[-1][1]))[:gs.MAX_TEXT]
     except UmwayiError:
         pass
     if not text.isprintable():

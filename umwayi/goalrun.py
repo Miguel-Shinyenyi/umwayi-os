@@ -1204,7 +1204,10 @@ def unclear_first_word(token) -> str:
     return word if word in UNCLEAR_WORDS else "other"
 
 
-def guide_unclear_line(name, reader) -> str:
+PARSE_WORDS = ("missing", "doubled", "nonce", "json", "shape", "size")  # G-0524: the words of `goalpacket.parse_result_line`
+
+
+def guide_unclear_line(name, reader, parse=None) -> str:
     """G-0519: `Guide NAME answer refused as unclear: S chars, N lines, first word WORD`, fixed shape. `S` is the size of the
     reply the run printed, `N` its lines. The name is cut to a plain agent name; no text of the answer is in the line."""
     safe = name if isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,60}", name) else "unknown"
@@ -1213,7 +1216,15 @@ def guide_unclear_line(name, reader) -> str:
     size = size if isinstance(size, int) and not isinstance(size, bool) else 0
     lines = lines if isinstance(lines, int) and not isinstance(lines, bool) else 0
     first = unclear_first_word(getattr(reader, "first_token", None)) if size > 0 else "empty"
-    return f"Guide {safe} answer refused as unclear: {size} chars, {lines} lines, first word {first}"
+    tail = f", parse {parse}" if parse in PARSE_WORDS else ""  # G-0524: why the one tagged line did not parse (a fixed word, never text)
+    return f"Guide {safe} answer refused as unclear: {size} chars, {lines} lines, first word {first}{tail}"
+
+
+def guide_field_line(name, value) -> str:
+    """G-0524: `Guide NAME answer refused as field: the top object has N keys, tasks key yes or no`. Counts only; no key name of the answer."""
+    safe = name if isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,60}", name) else "unknown"
+    n = len(value) if isinstance(value, dict) else 0
+    return f"Guide {safe} answer refused as field: the top object has {n} keys, tasks key {'yes' if isinstance(value, dict) and 'tasks' in value else 'no'}"
 
 
 CARD_MAX_NO = 12  # the No rules named in a task card; the rest are counted
@@ -5971,7 +5982,7 @@ class _PlanRun(_Run):
             return "builder"
         parsed = gp.parse_result_line(res.reader.tagged_text(), "UMWAYI-PLAN", nonce, gp.MAX_PLAN_BYTES)
         if not parsed.ok:
-            self.say(guide_unclear_line(self.agent_of("guide"), res.reader))  # G-0519: the shape of the answer, never its text
+            self.say(guide_unclear_line(self.agent_of("guide"), res.reader, parsed.word))  # G-0519: the shape of the answer, never its text
             return "unclear"
         allow = ()
         while True:
@@ -5984,6 +5995,8 @@ class _PlanRun(_Run):
                     self.say(trim_line(item))
                 break
             except gp.PlanError as err:
+                if err.word == "field" and not err.index:  # G-0524: the top object is wrong: say how many keys and whether `tasks` is one
+                    self.say(guide_field_line(self.agent_of("guide"), parsed.value))
                 if err.word == "protected" and not allow:  # G-0339: ask the panel before the owner (UMWAYI_GUARD_ASK=0: no)
                     allow = self.guard_allow(parsed.raw)
                     if allow:
