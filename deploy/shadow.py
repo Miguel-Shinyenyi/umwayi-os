@@ -166,7 +166,7 @@ def rescope(verdicts, judges, diff_paths, plan_files, ask) -> list:
             if (isinstance(again, panel.Verdict) and again.verdict == panel.REJECT and "scope" in again.codes
                     and not scope_names_file(again.line, diff_paths, plan_files)):
                 again = panel.Verdict(panel.REJECT,
-                                      tuple("unclear" if c == "scope" else c for c in again.codes), again.line)
+                                      tuple("unclear" if c == "scope" else c for c in again.codes), again.line, again.reason, True)
             out[pos] = again
     return out
 
@@ -388,9 +388,18 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
             klass0 = found["klass"] if found else verdictwhy.run_class(both0)
             if klass0 != "usage_limit" and any(w in both0.lower() for w in LIMIT_WORDS):
                 klass0 = "usage_limit"
+            primer["klass"] = klass0
+            # G-0507: the return time of a refused primer is read from its own text (the sentence of `agent run`, else the limit message)
+            from umwayi import limitwindows
+            primer["until"] = (found or {}).get("until") or limitwindows.parse_reset(both0, time.time())
             return klass0
         prompt = judgeprime.before_vote(root, agent, helper, prompt, turn, JUDGE_RESUME_PLATFORMS, ended=ended)
     began = time.monotonic()
+    if isinstance(prompt, judgeprime.Out) and prompt.skipped:  # G-0507: the agent is out until its mark's time: no primer ran, no ask is sent
+        _note("no_finish", klass="usage_limit", refusal={"words": None, "until": prompt.back}, split={"primer": 0.0, "run": 0.0})
+        if seat is not None:
+            seatwire.finish(root, seat, -1, "", user_text=user_text)
+        return ""
     if primer.get("timeout") and primer.get("cut"):  # G-0481: the slice deadline cut the primer: not a timeout of the judge
         _note("slice_over", klass="slice_over", split={"primer": primer["s"], "run": 0.0})
         return ""
@@ -429,6 +438,9 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
     from umwayi import verdictwhy
     refusal = verdictwhy.refusal(both) if p.returncode == 2 else None  # G-0472: `agent run` refused or stopped the run (exit 2): read its sentence
     klass = refusal["klass"] if refusal else (verdictwhy.run_class(both) if p.returncode not in (0, None) else None)
+    if isinstance(prompt, judgeprime.Out) and primer.get("klass") == "usage_limit":  # G-0507: a primer that ended in a used up pool is a usage limit, with its own return time
+        klass = "usage_limit"
+        refusal = {"words": (refusal or {}).get("words"), "until": (refusal or {}).get("until") or primer.get("until")}
     split = {"run": time.monotonic() - began}
     if "s" in primer:
         split["primer"] = primer["s"]

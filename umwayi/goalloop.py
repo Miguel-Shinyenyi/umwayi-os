@@ -146,8 +146,33 @@ RETRY_BUSY_MAX = 6      # scan 7: how often a fix retry that met a busy lock is 
 PLAN_AGAIN_PASSES = 10  # scan 11: passes after a call of `goal next` before the need for a plan is looked at again
 PLAN_AGAIN_MAX = 120    # the longest such wait, in passes
 NO_NEW_LINE = "Loop: no new task starts in this pass; the loop starts again after the panel step"  # G-0491: a drain that came in the middle of a pass
+# G-0501 (e2e thirteen: a loop started with 732 s left began a task build at once; the driver ended it 60 s later and the build,
+# 11 minutes of builder time, was lost). As a scheduler does not dispatch a job whose time slice is nearly over, no task build starts
+# when fewer seconds than this are left before the loop's deadline. A build needs at least 15 minutes to finish, or to be cut at a clean
+# point by the drain. The driver names the seconds left at the start of the loop (LEFT_ENV); a loop started by hand names none.
+MIN_BUILD_START_S = 900
+LEFT_ENV = "UMWAYI_LOOP_LEFT_S"
+LINE_NO_BUILD = "Loop: no new build starts, {n} s left, a build needs at least {m} s"
+_BEGUN = [None, 0.0]  # (seconds left at the start of this loop or None, time.monotonic() then)
+_mono = time.monotonic
 RESTART = 75  # G-0135: main moved, so the loop must be run again to use the new code
 RESTART_LINE = "Loop: main was fast-forwarded to origin/main. Start the loop again to run the new code."
+
+
+def _left_from_env(environ=None):
+    """G-0501: the seconds the driver says were left before the loop's deadline when it started, or None (no word, or not a number)."""
+    try:
+        n = int((os.environ if environ is None else environ).get(LEFT_ENV) or "")
+    except ValueError:
+        return None
+    return n if n >= 0 else None
+
+
+def _build_left():
+    """G-0501: the seconds left before the loop's deadline now, or None when the driver named none."""
+    if _BEGUN[0] is None:
+        return None
+    return int(_BEGUN[0] - (_mono() - _BEGUN[1]))
 
 
 def check_wait(wait_s):
@@ -881,10 +906,11 @@ def _bring_up_goal(ctx, st, repo, open_now, mine, at, ran) -> bool:
             why("main_capped", capped, number, head)
             return True
         gh = shutil.which("gh")
+        goalci.RUNS_WHY = ""
         runs = goalci.read_runs(gh, repo, head)
         if runs is None:
-            why("main_runs", f"Main merge waits: the CI runs of pull request #{number} could not be read.", number,
-                head)
+            why("main_runs", f"Main merge waits: the CI runs of pull request #{number} could not be read "
+                             f"(reason {goalci.runs_word()}).", number, head)
             return True
         if any(r["status"] != "completed" for r in runs):
             why("main_going", f"Main merge waits: a CI run of pull request #{number} is not finished.", number, head)
@@ -1096,9 +1122,11 @@ def _bring_up(ctx, st, at, ran):
         why("main_capped", capped, number, head)
         return
     gh = shutil.which("gh")
+    goalci.RUNS_WHY = ""
     runs = goalci.read_runs(gh, repo, head)
     if runs is None:
-        why("main_runs", f"Main merge waits: the CI runs of pull request #{number} could not be read.", number, head)
+        why("main_runs", f"Main merge waits: the CI runs of pull request #{number} could not be read "
+                         f"(reason {goalci.runs_word()}).", number, head)
         return
     if any(r["status"] != "completed" for r in runs):
         why("main_going", f"Main merge waits: a CI run of pull request #{number} is not finished.", number, head)
@@ -1414,6 +1442,20 @@ def _halt_why(ctx, goal, kept):
     return "Nothing queued can start past it."
 
 
+def _feed_stuck(ctx, goal, t):
+    """G-0502 (owner, 2026-12-23): a task that stays `failed` with no fix try left to ask for (the pass got here, so none was
+    asked) is a gap, as a wait is (G-0495): one queue row for main goal creation, once per goal, task and reason. A stopped
+    task is the owner's. Never raises."""
+    if t["state"] != "failed":
+        return
+    try:
+        from umwayi import gapfeed, goalfix
+        capped = goalfix.failed_tries(gl._events(ctx, goal, t["id"])[0]) >= goalfix.MAX_TRIES
+        gapfeed.feed_failed(ctx.root, goal, t["id"], t["reason"], capped, ctx.when)
+    except Exception:  # noqa: BLE001  the loop never stops for a feed back
+        pass
+
+
 def _end(ctx, goal):
     """Step 5: None, or (exit code, line) when the loop has nothing more to do for this goal."""
     try:
@@ -1428,6 +1470,7 @@ def _end(ctx, goal):
         if t["state"] in ("failed", "stopped"):
             if any(u["state"] == "queued" and gr.start_past(ctx.root, goal, u["id"])[0] for u in kept):
                 return None  # Muse try 6, step 2 (Q-0553): a later queued task starts past it
+            _feed_stuck(ctx, goal, t)
             return NO, (f"No: goal {goal} task {t['id']} is {t['state']} ({t['reason']}). {_halt_why(ctx, goal, kept)} "
                         f"The goal loop ends and starts nothing more. Read it with: umwayi goal report {goal}")
     if kept and all(t["state"] == "merged" for t in kept):
@@ -1469,6 +1512,7 @@ def _end_all(ctx, st):
     except UmwayiError:
         return (NO, "No: the records of a goal cannot be read. The goal loop ends."), set()
     for goal, (t, kept) in halted.items():
+        _feed_stuck(ctx, goal, t)
         st.note(ctx, f"Loop: goal {goal} task {t['id']} is {t['state']} ({t['reason']}), so goal {goal} is halted. "
                      f"{_halt_why(ctx, goal, kept)} Nothing more of it starts. "
                      f"Read it with: umwayi goal report {goal}")
@@ -2631,6 +2675,12 @@ def _pass_steps(ctx, goal, st):
     if _DRAIN.is_set():  # G-0491: the drain came during this pass (publish, repair): a task that never builds is not prepared
         ctx.say(NO_NEW_LINE)
         return OK
+    left = _build_left()
+    if left is not None and left < MIN_BUILD_START_S:  # G-0501: the cheap steps above ran; a build would only be cut
+        st.idle = True
+        st.note(ctx, LINE_NO_BUILD.format(n=max(left, 0), m=MIN_BUILD_START_S))
+        _keep_ready(ctx, goal, st)
+        return None
     picked_goal, task = pick
     _note_past(ctx, st, picked_goal, task)
     goalpr.memo_end()  # a task may run from here on, and it takes long
@@ -2765,6 +2815,7 @@ def run_loop(ctx, goal, wait_s=DEFAULT_WAIT_S, max_passes=None, sleep=None):
     given a number of passes ends with 0 after the last one. Every error is an exit code; usage errors are left for the
     dispatcher (64). While it runs, SIGUSR1 asks it to end after the work in hand (G-0256)."""
     _DRAIN.clear()
+    _BEGUN[0], _BEGUN[1] = _left_from_env(), _mono()
     with _drain_signal():
         return _run_loop(ctx, goal, wait_s, max_passes, sleep)
 

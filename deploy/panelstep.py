@@ -559,12 +559,42 @@ def _plan_text(root, goal: str) -> str:
     lines = [f"Goal {goal}: {str(gs.read_goal(Path(root), goal).get('text') or '')[:2000]}"]
     packets = [p for p, _t in gl._packets(gl.make_ctx(root), goal)]
     seen = _plan_facts(root, packets)
+    floor = _task_floor(root, goal)
     for p in packets:
         lines.append(f"Task {p.id} ({p.size} min): {p.goal}")
         lines += [f"  check: {c}" for c in p.checks]
         lines.append("  files: " + ", ".join(p.files))
+        if floor is not None:
+            lines.append(_budget_text(root, p, floor))
         lines += [f"  read by umwayi in the tree: {line}" for line in seen.get(p.id, ())]
     return "\n".join(lines)[:shadow.MAX_DIFF_CHARS]
+
+
+def _task_floor(root, goal: str):
+    """G-0509: the value a task budget never falls under, the last approved goal's largest task budget or the approval
+    template's. None when the root has neither."""
+    from umwayi import approvaltemplate as at
+    from umwayi import goalstate as gs
+    try:
+        for name in reversed(gs.list_goals(Path(root))):
+            g = gs.read_goal(Path(root), name)
+            if g.get("approved") and not g.get("stopped") and name != goal:
+                return max(int(gs.read_task(Path(root), name, t)["packet"]["budget_uu"]) for t in gs.list_tasks(Path(root), name))
+        template = at.read(root)
+        return template["task_uu"] if template else None
+    except Exception:  # noqa: BLE001  a plan is judged without budgets when none can be read
+        return None
+
+
+def _task_budget(root, p, floor: int) -> tuple:
+    """G-0509: (uu, sample size, size class) the panel sets for the task packet `p`."""
+    from umwayi import taskuu
+    return taskuu.suggest(Path(root), len(p.files), "task", floor)
+
+
+def _budget_text(root, p, floor: int) -> str:
+    uu, n, cls = _task_budget(root, p, floor)
+    return f"  proposed budget: {uu} UU (floor {floor} UU; {n} measured past tasks of size class {cls})"
 
 
 def _plan_facts(root, packets) -> dict:
@@ -827,6 +857,9 @@ def _tester_words(root, name, approved):
     return same_helper if same_helper is not None else ("", "")
 
 
+TESTER_TRIES = 3  # G-0504: testers asked for one builder before the last goal's tester is the fall back (each ask runs the gate)
+
+
 def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
     """Approve the plan with the builder, tester, models and task budget of the newest approved goal of the root: what the
     owner chose last. The command asks the rules itself (`panel_approve`) and refuses without their Yes. True when the
@@ -843,6 +876,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
     from umwayi import approvaltemplate as at
     from umwayi import goal as gl
     from umwayi import goalstate as gs
+    from umwayi import taskuu
     try:
         approved = []
         for name in gs.list_goals(Path(root)):
@@ -863,7 +897,14 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
             task_uu = max(int(t["packet"]["budget_uu"]) for t in tasks)
         else:
             tasks, task_uu = [], template["task_uu"]
-        count = len(gl._packets(gl.make_ctx(root), goal))
+        # G-0509: each task gets its own budget, the 75th percentile of what past tasks of its size class measurably cost
+        # (never under task_uu, the last goal's or the template's value, and never over the per-run cap)
+        packets_now = [p for p, _t in gl._packets(gl.make_ctx(root), goal)]
+        count = len(packets_now)
+        sets = [(p.id, _task_budget(root, p, task_uu)) for p in packets_now]
+        per_task = tuple(f"{i}={uu}" for i, (uu, _n, _c) in sets)
+        goal_uu = sum(uu for _i, (uu, _n, _c) in sets)
+        budget_lines = [taskuu.log_line(goal, i, uu, n, c, task_uu) for i, (uu, n, c) in sets]
         mine = gs.read_goal(Path(root), goal)
         # the turn goes on from the helpers of the last task of the newest goal (its own, when its tasks took turns)
         if template is None:
@@ -875,6 +916,8 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
         helper_of = needsyou._platforms(root).get
         builders = roleseats.pool(root, "builder", builders)  # G-0447: every helper that is on and can write takes part
         testers = roleseats.pool(root, "tester", testers)  # G-0447: every helper that is on and can read takes part
+        builders = builders or roleseats.all_eligible(root, "builder")  # G-0504: a project with no list draws from every free helper, not the last builder
+        testers = testers or roleseats.all_eligible(root, "tester")
         if builders:
             tries = [(b, _builder_words(root, b, approved)) for b in roleseats.lru(root, "builder", next_builders(builders, last_roles["builder"], (mine.get("guide"),)), helper_of)]  # G-0447: longest ago first; the last goal's tester may build this one (the tester of THIS goal is drawn after, never the builder)
             tries = [(b, w) for b, w in tries if w is not None]
@@ -891,7 +934,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
             turn = [(t, _tester_words(root, t, approved)) for t in roleseats.lru(root, "tester", next_builders(testers, last_roles["tester"], (builder, mine.get("guide"))), helper_of)]
             turn = [(t, w) for t, w in turn if w is not None]
             t_order, tester_repeat = rolerotation.order([t for t, _w in turn], held.get("tester"), helper_of)  # G-0439: the repeat line only when no other candidate was left
-            turn = [next(t for t in turn if t[0] == n) for n in t_order][:1]  # the next tester not of the last holder's helper, then the last one as the fall back
+            turn = [next(t for t in turn if t[0] == n) for n in t_order][:TESTER_TRIES]  # G-0504: the next testers in the draw's order (a refused one passes to the next), then the last one as the fall back
             why = ""
             for tester, (tester_model, tester_effort) in turn + ([last] if last[0] is not None and last[0] != builder and last not in turn else []):
                 quiet = bool(builders) or bool(testers)
@@ -904,8 +947,8 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                     ctx = _panel_ctx(root, (lambda *a: said.extend(str(x) for x in a)) if quiet else out, "panel_approve")
                     code = gl.dispatch(ctx, _Args(goal_command="approve", goal=goal, builder=builder, tester=tester,
                                                   model=builder_model, effort=builder_effort, task_budget_uu=task_uu,
-                                                  goal_budget_uu=task_uu * count + int(mine["plan_budget_uu"]),
-                                                  budget=(), keep=None, tester_model=tester_model,
+                                                  goal_budget_uu=goal_uu + int(mine["plan_budget_uu"]),
+                                                  budget=per_task, keep=None, tester_model=tester_model,
                                                   tester_effort=tester_effort, plan_hours=None, wait_hours=None,
                                                   accept_proposed=None, turns=turns))
                     if code == 0:
@@ -917,6 +960,10 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                             out(rolerotation.repeat_line(who, role))
                         rolerotation.save(root, role, who, helper_of(who) or "")
                         roleseats.mark(root, role, helper_of(who) or "")  # G-0447
+                    out(rolerotation.draw_line(goal, builder, len(tries) if builders else 1, tester))  # G-0504
+
+                    for line in budget_lines:
+                        out(line)
                     if builders:
                         out(f"Panel: the builder of goal {goal} is {builder}: the builders of this project take turns.")
                     if testers:
@@ -1049,7 +1096,7 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
         n = needsyou.plan_recheck_bump(root, goal) if task is None else needsyou.split_bump(root, goal, task)
         if n is None:
             break
-        autocount.count_one(root, kind="recheck")  # G-0459: a recheck is an automatic start
+        autocount.count_one(root, kind="recheck", out=out, ref=f"goal {goal}" + ("" if task is None else f" task {task}"))  # G-0459: a recheck is an automatic start
         out((needsyou.LINE_SPLIT_PLAN % (goal, word, n, needsyou.MAX_RECHECKS)) if task is None
             else (needsyou.LINE_SPLIT_ANSWER % (goal, task, word, n, needsyou.MAX_RECHECKS)))
         first, second, round_n = ask(roles)
@@ -1069,7 +1116,7 @@ LINE_DAY_HELD = "Needs you: the day ceiling of {n} goal starts is reached ({t} t
 LINE_DAY_PAUSED = "Needs you: the day ceiling of {n} goal starts is counted, not enforced (limits paused); {t} of {n} today, so this step goes on."
 
 
-def _day_gate(root, environ, out, count_it=False) -> bool:
+def _day_gate(root, environ, out, count_it=False, ref=None, say=None) -> bool:
     """G-0439: True when a replan or an automatic answer may go on. It reuses the day ceiling of Boot (`boot.ceiling`, `boot.read_count`,
     `boot.BOOT_HARD_STOP_PER_DAY`) and its pause (`goalgrow.limits_pause`, the word `UMWAYI_LIMITS_PAUSED`), as every other loop step does:
     while the limits are paused the ceiling is counted and printed, not enforced; else a count at or over the ceiling, or a counter that
@@ -1091,7 +1138,7 @@ def _day_gate(root, environ, out, count_it=False) -> bool:
         out(LINE_DAY_PAUSED.format(n=top, t=count))
     if count_it:
         boot.raise_count(root, today)
-        autocount.count_one(root, kind="replan")  # G-0459: a replan is an automatic start
+        autocount.count_one(root, kind="replan", out=say, ref=ref)  # G-0459: a replan is an automatic start
     return True
 
 
@@ -1099,12 +1146,14 @@ LINE_NO_REPLAN = ("Panel: the plan of goal {goal} is refused and is not made aga
                   "is reached. The refusal stands; the count starts again at 00:00 UTC.")
 
 
-def _replan_step(root, goal: str, first, second, auto, environ, out):
+def _replan_step(root, goal: str, first, second, auto, environ, out, *, words=None, files=(), precheck=False):
     """G-0437 (owner, 2026-12-22): both seated judges refused the plan with a reason word. For a goal planned from a queue row, with
     rounds left (`needsyou.MAX_PLAN_ROUNDS`, the first plan is round 1), the reasons and the refused task sentences are written
     into the goal record and the fixed round line is printed: returns `replan` (the driver stops the goal, `goal next` plans the
     row again with the reasons as data). After the last round it says so, writes the round and returns None (the owner decides,
-    as before). None also for anything else, the switch word 0 and the kill switch."""
+    as before). None also for anything else, the switch word 0 and the kill switch.
+    G-0500: with `precheck` the reasons are `words` (`files_omitted`) and `files` names the omitted files: no judge was asked. It is a
+    plan round like any other, but after the last round nothing is given up here: None, and the vote goes ahead."""
     if not (auto and needsyou.enabled(environ)):
         return None
     try:
@@ -1112,28 +1161,63 @@ def _replan_step(root, goal: str, first, second, auto, environ, out):
         ctx = gl.make_ctx(root)
         text = gl.gs.read_goal(Path(root), goal).get("text") or ""
         m = gl._ROW_OF.match(text)
-        words = needsyou.reason_counts(first, second)
+        words = dict(words) if precheck else needsyou.reason_counts(first, second)
         if m is None or not words or kill.stopped(kill.state(Path(root))):
             return None
         quiet = []  # G-0488: a refusal needs no start; only the replan does, so the hard stop line is not printed for the refusal
         if not _day_gate(root, environ, quiet.append):  # G-0492: only looks; the replan is counted below, once it really goes
-            out(LINE_NO_REPLAN.format(goal=goal))
+            if not precheck:
+                out(LINE_NO_REPLAN.format(goal=goal))
             return None
         n = len(gl._row_goals(ctx).get(m.group(1), [])) or 1
         titles = needsyou.plan_titles(root, goal)
         if n >= needsyou.MAX_PLAN_ROUNDS:
+            if precheck:
+                return None
             needsyou.note_refused(root, goal, needsyou.MAX_PLAN_ROUNDS, words, titles)
             out(needsyou.LINE_GIVEN_UP % (needsyou.MAX_PLAN_ROUNDS, goal))
             return None
-        if not needsyou.note_refused(root, goal, n, words, titles):
+        if not needsyou.note_refused(root, goal, n, words, titles, files):
             return None
-        _day_gate(root, environ, quiet.append, count_it=True)  # G-0492: the one count of this replan, after the last way out
+        _day_gate(root, environ, quiet.append, count_it=True, ref=f"goal {goal}", say=out)  # G-0492: the one count of this replan, after the last way out
         for line in quiet:  # G-0494: the line of a paused limit says the count is not enforced; the owner testing needs it in the log
             if "counted, not enforced" in line:
                 out(line)
                 break
+        if precheck:
+            out(needsyou.LINE_PRECHECK % goal)
         out(needsyou.round_line(n, goal, words))
         return "replan"
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def _precheck_step(root, goal: str, auto, environ, out):
+    """G-0500: the pre-vote check. umwayi reads the tree before the judges are asked (`planfiles.facts`): when it names a file that
+    holds a name of a task (`The task's words match the name X, which is defined in F`) and no file of the task covers it, the plan
+    goes back to the guide at once with the exact files (`planfiles.omitted`), as a plan round that costs no judge ask. A guide that
+    says in its Goal why the task only reads the file is not blocked for good: after `planfiles.MAX_PRE_ROUNDS` such rounds for the
+    same files the vote goes ahead. Returns `replan` or None (vote as before; also for a tree that cannot be read)."""
+    if not (auto and needsyou.enabled(environ)):
+        return None
+    try:
+        from umwayi import goal as gl
+        from umwayi import planfiles
+        packets = [p for p, _t in gl._packets(gl.make_ctx(root), goal)]
+        found = planfiles.omitted([(p.id, " ".join([p.goal, *p.checks]), p.files, p.context) for p in packets], root=root)
+        if not found:
+            return None
+        files = [f"{f} ({name})" for f, name in found]
+        ctx = gl.make_ctx(root)
+        m = gl._ROW_OF.match(gl.gs.read_goal(Path(root), goal).get("text") or "")
+        before = 0
+        if m is not None:
+            for _n, g in gl._row_goals(ctx).get(m.group(1), []):
+                earlier = (g.get(gl.gs.REASONS_KEY) or {}).get("files") or []
+                before += 1 if {e.split(" (")[0] for e in earlier} == {f for f, _n in found} else 0
+        if before >= planfiles.MAX_PRE_ROUNDS:
+            return None
+        return _replan_step(root, goal, None, None, auto, environ, out, words={"files_omitted": 1}, files=files, precheck=True)
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
         return None
 
@@ -1162,13 +1246,19 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
         planned = _plan_files(root, goal)
     except (UmwayiError, OSError, KeyError, TypeError):
         planned = None
+    again = _precheck_step(root, goal, auto, environ, out)  # G-0500: a file umwayi names as missing costs no judge ask
+    if again:
+        return again
+
     def ask(r):
         return _vote_text(root, f"the plan of goal {goal}",
                           "Accept only when each task is small, has a check that can fail, names its files, and "
                           "no task touches a file only the owner decides. Lines that start with read by umwayi "
                           "in the tree are facts about the files, read by code: reject with the code scope when "
                           "the files a task lists cannot hold the change it names, and name that file in your "
-                          "line.", r, run, data=data, changed=planned, planned=[], out=out)
+                          "line. Lines that start with proposed budget are the UU limit the panel will set for the "
+                          "task, from measured spend: reject with the code scope when one is absurd for the "
+                          "task.", r, run, data=data, changed=planned, planned=[], out=out)
     first, second, round_n = ask(roles)
     try:
         roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "plan", out, ask,
@@ -1473,7 +1563,7 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
             _count_recheck(root, goal, task, reason, word, step, out)
             if needsyou.enabled(environ):
                 from deploy import autocount
-                autocount.count_one(root, kind="answer")  # G-0459: an automatic answer is an automatic start
+                autocount.count_one(root, kind="answer", out=out, ref=f"goal {goal} task {task}")  # G-0459: an automatic answer is an automatic start
             out(f"Panel: both judges say {word} for goal {goal} task {task} ({reason}), and it is answered.")
             return "answered_" + word
         out(f"Panel: both judges say {word} for goal {goal} task {task}. It waits for the owner ({reason or 'unknown'}: not a "
@@ -1553,7 +1643,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                 continue
             done.append(queuedecide.settle(root, row, first, second, roles.judges, shadow.log_today(root, when), out, allowed))
             if done[-1] in ("answered", "closed", "recheck"):
-                autocount.count_one(root, kind="queue")  # G-0469: every queue answer, close and recheck is an automatic start
+                autocount.count_one(root, kind="queue", out=out, ref=f"row {row.id}")  # G-0469: every queue answer, close and recheck is an automatic start
         except (panel.PanelError, UmwayiError, OSError):
             out(queuedecide.LINE_OWNER % (row.id, "no panel could be seated"))
             done.append("owner")

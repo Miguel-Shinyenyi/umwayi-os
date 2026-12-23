@@ -22,9 +22,51 @@ from deploy import judgelimit, judgeprime, judgeslice, shadow
 from umwayi import failurectx, limitwindows, panel, verdictwhy
 
 LINE_UNCLEAR = "gave no verdict line, counted as reject (unclear)"
-LINE_SLOW_START = "Panel judge %s: no output at all in %s s (slow_start), the run is cut and the judge is out for one hour."  # G-0486
+LINE_SLOW_START = "Panel judge %s: no output at all in %s s (slow_start), the run is cut."  # G-0486
+LINE_SLOW_OUT = "Panel judge %s: slow_start, marked out for one hour."  # G-0499
+LINE_SLOW_KEPT = "Panel judge %s: slow_start, not marked out (%s)"  # G-0499: the reason is one of the two fixed words below
+KEPT_FEW = "fewer than two judges would be left"
+KEPT_MAX = "two helpers are out for slow_start already"
 SLOW_START_OUT_S = 3600  # G-0486: a judge cut for no output is out for the time of a limit, one hour, then the next ask is the probe
+# G-0499 (guide review G-0369 point 5): timing alone never drops the panel below two judges. Before a slow_start mark is written the
+# helpers that are out now and the helpers still free for the judge seat are counted; at most MAX_SLOW_OUT helpers are out for
+# slow_start at one time. The slow_start marks are kept in a file of their own so that they can be counted apart from usage limits.
+MAX_SLOW_OUT = 2
+MIN_JUDGES = 2
+SLOW_FILE = ".umwayi/judges-slow-start.json"
+COUNTS = {"runs": 0, "slow_start": 0, "timeout": 0}  # G-0499: judge runs of this slice, for the slice end line
+
+
+def reset_counts() -> None:
+    for k in COUNTS:
+        COUNTS[k] = 0
+
+
+def counts_line() -> str:
+    return f"Judge runs: {COUNTS['runs']}, slow_start: {COUNTS['slow_start']}, timeout: {COUNTS['timeout']}"
+
+
+def slow_marked(root, now=None) -> set:
+    """The agents that are out now because of a slow_start mark (names only; a mark of a usage limit is not counted here)."""
+    from umwayi import roleseats
+    t = time.time() if now is None else now
+    return roleseats.live(roleseats.read_until(root, SLOW_FILE, "names"), t) & roleseats.out_today(root, now=t)
+
+
+def slow_refusal(root, agent, now=None):
+    """None when `agent` may be marked out for slow_start now, else the fixed reason word why it may not."""
+    try:
+        from umwayi import roleseats
+        t = time.time() if now is None else now
+        slow = slow_marked(root, t)
+        if agent not in slow and len(slow) >= MAX_SLOW_OUT:
+            return KEPT_MAX
+        free = [n for n in roleseats.eligible(root, "tester") if n != agent]
+        return None if len(free) >= MIN_JUDGES else KEPT_FEW
+    except Exception:  # noqa: BLE001  closed: what cannot be counted is not marked
+        return KEPT_FEW
 LINE_SLICE_OVER = "Panel judge %s: no ask was run, the slice time is used up (this is not a timeout of the judge)."  # G-0481
+LINE_SLOW_PRIMER = "Panel judge %s: its primer took %s s and ended in a refusal, the judge is out for this slice."  # G-0507
 LINE_REFUSED = "Panel judge %s: its run was refused by agent run (%s)."  # G-0472: a fixed word of `verdictwhy.REFUSAL_WORDS`, never the sentence
 
 
@@ -199,6 +241,7 @@ class JudgeLog:
     def _call(self, root, agent, prompt, *args, **kw):
         inner = self.inner or shadow._agent_run
         self.asks += 1
+        COUNTS["runs"] += 1  # G-0499
         self.root = root
         shadow.forget_outcome()  # a fixed fact of an earlier run is never read for this one
         start, text, fault = self.clock(), None, None
@@ -261,6 +304,7 @@ class JudgeLog:
                      f"error class {fault or 'none'}" + (f", exit class {klass}" if klass else "") + ")"
                      + (f", why {word}." if word else "."))
             if fault == verdictwhy.TIMEOUT_FAULT:  # G-0481: a timeout, said once with where the seconds went; the judge is not asked again in this vote
+                COUNTS["timeout"] += 1  # G-0499
                 sp = note.get("split") if isinstance(note.get("split"), dict) else {}
                 self.out(verdictwhy.LINE_TIMEOUT % (agent, took, f" (primer {round(float(sp.get('primer') or 0), 1)} s, ask {round(float(sp.get('run') or 0), 1)} s)"))
             if klass == "refused" and code == 2 and note.get("words") and not fault:
@@ -279,13 +323,34 @@ class JudgeLog:
                     klass = "usage_limit"  # limit words and a bad exit: the usage limit, named as one (G-0455: also when the exit class said `other`, as for Droid's 402)
                 self.unavailable.add(agent)  # G-0446: out for this vote; the rotation seats another helper and the vote is asked again
                 self._again = None
+            sp0 = note.get("split") if isinstance(note.get("split"), dict) else {}
+            if klass in ("usage_limit", "refused") and not fault and float(sp0.get("primer") or 0) > judgeprime.PRIMER_SLOW_S:
+                # G-0507 (e2e twelve: 60.6 s of primer for a 402): a slow primer that ends in a refusal ends the judge for the slice at once
+                if klass == "refused" and self.root is not None:
+                    self._mark_limit(agent, reply, note.get("until"))
+                self.bad[agent] = True
+                self.hard.add(agent)
+                self.unavailable.add(agent)
+                self._again = None
+                self.out(LINE_SLOW_PRIMER % (agent, round(float(sp0.get("primer") or 0), 1)))
             if klass == "slow_start" and not fault:  # G-0486: unavailable at once; it never counted as a timeout above (no exit code, no fault)
                 self.unavailable.add(agent)
                 self._again = None
+                COUNTS["slow_start"] += 1  # G-0499: counted for this vote even when no mark is written
                 self.out(LINE_SLOW_START % (agent, took))
                 if self.root is not None:
-                    self._mark_limit(agent, "", time.time() + SLOW_START_OUT_S)  # out for one hour in the same file as a limit; its line says the same
+                    why_not = slow_refusal(self.root, agent)  # G-0499: timing alone never leaves fewer than two judges
+                    if why_not:
+                        self.out(LINE_SLOW_KEPT % (agent, why_not))
+                    else:
+                        until = int(time.time()) + SLOW_START_OUT_S
+                        if self._mark_limit(agent, "", until):  # out for one hour in the same file as a limit
+                            from umwayi import roleseats
+                            roleseats.set_mark(self.root, SLOW_FILE, "names", agent, until)
+                            self.out(LINE_SLOW_OUT % agent)
             elif klass == "usage_limit" and not fault and self.root is not None and self._mark_limit(agent, reply, note.get("until")):
+                if not note.get("until") and not limitwindows.parse_reset(reply, time.time()):
+                    judgeprime.note_refusal(self.root, agent)  # G-0507: no return time was read: a second refusal inside 24 hours holds the agent out for 6 hours
                 self.out(judgelimit.line(self.root, agent))  # G-0446, G-0456: out until its return time; after it the next ask is the probe
             elif agent in self.unavailable:
                 pass

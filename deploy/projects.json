@@ -10,7 +10,7 @@
       "queue_file": "queue.md",
       "daily_cap_uu": 300,
       "schedule": "0 */6 * * *",
-      "enabled": true,
+      "enabled": false,
       "owner": "b763290f3fab2d3d",
       "panel": ["u-guide", "u-opencode", "u-copilot", "u-droid"],
       "panel_approves": true,

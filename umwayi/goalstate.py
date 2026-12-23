@@ -311,11 +311,14 @@ def _check_goal(obj, goal):
             raise GoalError("the goal file has the wrong shape")
     if REASONS_KEY in obj:
         r = obj[REASONS_KEY]
-        ok = (isinstance(r, dict) and set(r) == {"words", "titles"} and isinstance(r["words"], dict) and len(r["words"]) <= 12
+        ok = (isinstance(r, dict) and set(r) in ({"words", "titles"}, {"words", "titles", "files"}) and isinstance(r["words"], dict) and len(r["words"]) <= 12
               and all(isinstance(k, str) and re.fullmatch(r"[a-z_]{1,24}", k) and isinstance(v, int) and not isinstance(v, bool)
                       and 1 <= v <= 2 for k, v in r["words"].items())
               and isinstance(r["titles"], list) and len(r["titles"]) <= 8
-              and all(isinstance(t, str) and len(t) <= 160 for t in r["titles"]))
+              and all(isinstance(t, str) and len(t) <= 160 for t in r["titles"])
+              and (r.get("files") is None or (isinstance(r["files"], list) and len(r["files"]) <= 6
+                                              and all(isinstance(t, str) and re.fullmatch(r"[A-Za-z0-9_./ ()-]{1,160}", t)
+                                                      for t in r["files"]))))
         if not ok:
             raise GoalError("the goal file has the wrong shape")
     return obj

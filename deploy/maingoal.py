@@ -342,6 +342,8 @@ def ask(root, guide: str, when: str, run=None, out=print, nonce=lambda: secrets.
                 and not _row_of_module(title, what, module):
             dropped.append((pos, title))  # a row of another module: dropped, never added, never changed
             continue
+        if not _row_of_module(title, what, module):
+            title = f"{module}: {title}"  # G-0506: a row for the current module names it, or `goal next` (`goal._row_of_module`) passes it over for ever
         title = (ROW_PREFIX + title)[:taskqueue.MAX_TITLE]
         if title in known:
             continue

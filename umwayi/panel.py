@@ -141,6 +141,7 @@ class Verdict:
     codes: tuple
     line: str
     reason: str = ""  # G-0471: the judge's own short reason (`reason:` line), scrubbed and capped; "" when it gave none
+    no_file: bool = False  # G-0500: a `scope` reject that named no file, recorded as `unclear` (`shadow.rescope`); the log says scope_no_file
 
 
 def draw(seed: str, names, key: str = "") -> Roles:

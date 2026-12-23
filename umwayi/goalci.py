@@ -137,19 +137,48 @@ def read_head(gh, repo, number, branch):
 
 def read_runs(gh, repo, sha):
     """The newest run of each workflow of the commit, newest first, without skipped runs (a draft pull request leaves
-    those), or None when the answer cannot be read."""
-    d = _json(runs_argv(gh, repo, sha))
+    those), or None when the answer cannot be read. `read_runs_why` says why in one word."""
+    global RUNS_WHY
+    runs, RUNS_WHY = read_runs_why(gh, repo, sha)
+    return runs
+
+
+RUNS_WHY = ""  # G-0508: the word of the last `read_runs` ("" when it read them); a caller clears it before it asks
+
+
+def runs_word():
+    """The word for a `read_runs` that gave None, "unknown" when none was kept."""
+    return RUNS_WHY or "unknown"
+
+
+def read_runs_why(gh, repo, sha):
+    """G-0508: (runs, word). `runs` as `read_runs`; `word` is "" when they were read, else one fixed word: bad_call (gh or
+    commit outside its shape), the word of the failed call (timeout, no_gh, permission, auth, rate_limit, not_found, field,
+    network, gh_error), not_json, not_list, or bad_row. Seen live on Modal (2026-12-22, 2026-12-23): the loop said only that
+    the runs could not be read while the panel read the same pull request."""
+    try:
+        argv = runs_argv(gh, repo, sha)
+    except ValueError:
+        return None, "bad_call"
+    goalpr.LAST_WHY = ""
+    out = _ask(argv)
+    if out is None:
+        return None, goalpr.LAST_WHY or "gh_error"
+    try:
+        d = json.loads(out.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return None, "not_json"
     if not isinstance(d, list):
-        return None
+        return None, "not_list"
     for r in d:
         if not (isinstance(r, dict) and _id(r.get("databaseId")) and _id(r.get("attempt")) and r.get("headSha") == sha
                 and isinstance(r.get("status"), str) and isinstance(r.get("workflowName"), str)):
-            return None
+            return None, "bad_row"
     newest = {}
     for r in sorted(d, key=lambda r: r["databaseId"]):
         if r.get("conclusion") != "skipped":
             newest[r["workflowName"]] = r
-    return sorted(newest.values(), key=lambda r: -r["databaseId"])
+    return sorted(newest.values(), key=lambda r: -r["databaseId"]), ""
 
 
 CUT_OFF = ("cancelled", "timed_out")
@@ -637,9 +666,11 @@ def _step(ctx, say, held, repair_s, said, at):
         why("ci_tried", f"CI: this head of pull request #{number} already had its one fix try, so no other starts.")
         return False
     rerun = next((d for d in done if d["step"] == "rerun"), None)
+    global RUNS_WHY
+    RUNS_WHY = ""
     runs = read_runs(gh, repo, head)
     if runs is None:
-        why("ci_runs", f"CI waits: the CI runs of pull request #{number} could not be read.")
+        why("ci_runs", f"CI waits: the CI runs of pull request #{number} could not be read (reason {runs_word()}).")
         return False
     if not runs:
         why("ci_no_run", f"CI waits: pull request #{number} has no CI run for its head, apart from skipped ones.")

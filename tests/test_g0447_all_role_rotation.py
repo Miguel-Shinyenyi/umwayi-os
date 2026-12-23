@@ -119,7 +119,7 @@ class RotationTests(Planted):
     def test_the_record_holds_helper_words_and_ticks_only(self):
         self.draw("builder", ["w-codex"])
         data = json.loads((self.root / rolerotation.FILE).read_text())
-        self.assertEqual(set(data["used"]["builder"]), {"tick", "seen"})
+        self.assertEqual(set(data["used"]["builder"]), {"tick", "seen", "days"})  # G-0504: and the seat counts of the day
 
 
 if __name__ == "__main__":

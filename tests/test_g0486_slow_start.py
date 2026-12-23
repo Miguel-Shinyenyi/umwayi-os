@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 
 from deploy import judgelog, judgelimit, judgeprime, judgeslice, shadow
-from umwayi import panel, verdictwhy
+from umwayi import panel, roleseats, verdictwhy
 
 NONCE = "0123456789abcdef"
 PROMPT = f"You are a judge. You only read.\nEnd with exactly one line: {panel.TAG} {NONCE} {{...}}\nNonce: {NONCE}"
@@ -26,7 +26,8 @@ class SlowStartTests(unittest.TestCase):
         self.clock, self.calls, self.out, self.timeouts = Clock(), [], [], []
         shadow.forget_outcome()
         for p in (mock.patch.object(shadow.time, "monotonic", self.clock), mock.patch.object(shadow, "_proc", self.proc),
-                  mock.patch.object(judgeprime, "_session", lambda root, helper: None)):
+                  mock.patch.object(judgeprime, "_session", lambda root, helper: None),
+                  mock.patch.object(roleseats, "eligible", lambda root, kind, environ=None: ["a", "b", "u-droid"])):  # G-0499: free helpers, fake
             p.start()
             self.addCleanup(p.stop)
 

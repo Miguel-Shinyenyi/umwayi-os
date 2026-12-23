@@ -21,6 +21,7 @@ MAX_NAMES = 40  # names shown for one listed file
 MAX_FOUND = 6  # names shown as defined elsewhere, for one task
 MIN_NAME = 8  # shorter names match too much by chance (`state_of`, `one_line` were kept out only partly by this)
 MAX_HOMES = 2  # a name defined in more files than this is a common one, not a place
+MAX_PRE_ROUNDS = 2  # plans sent back before the vote for the same omitted files; then the vote goes ahead
 FAULT_MAX_FILES = 6  # missing files named for one task; past it the rest are left out
 SKIP_DIRS = ("tests", "test", "node_modules", "dist", "build")
 _DEF = re.compile(r"^[ \t]*(?:async[ \t]+def|def|class)[ \t]+([A-Za-z_][A-Za-z0-9_]*)|^([A-Z][A-Z0-9_]{3,})[ \t]*(?::[^=\n]*)?=", re.M)
@@ -209,3 +210,29 @@ def facts(root, tasks, names=None) -> dict:
         if lines:
             out[task_id] = lines
     return out
+
+
+def omitted(tasks, names=None, root=None) -> list:
+    """The pre-vote check (G-0500): for each task `(id, text, files, context)`, the files umwayi names as holding a name of
+    the task that no file of the task covers: `(file, name)` pairs, each file once, in task order, at most FAULT_MAX_FILES.
+    It is the `elsewhere` fact of `facts`, decided by code. A name with several homes gives its first (sorted) home, and
+    listing any home clears it. A home the task makes or reads by right (a test file, a docs part) is never asked for.
+    `names` is `index(root)` when left out. Reads only; nothing to read gives []."""
+    if names is None:
+        names = index(root) if root is not None else {}
+    out, seen = [], set()
+    for _task_id, text, files, context in tasks:
+        for name, homes in elsewhere(text, list(files or ()) + list(context or ()), names):
+            homes = [h for h in homes if isinstance(h, str) and h.isprintable() and not task_made(h)]
+            if homes and homes[0] not in seen:
+                seen.add(homes[0])
+                out.append((homes[0], name))
+    return out[:FAULT_MAX_FILES]
+
+
+def omitted_line(pairs) -> str:
+    """The one fixed reason line of the pre-vote check, naming the exact files, or "" for none."""
+    shown = ", ".join(f"{f} ({n})" for f, n in pairs or ())
+    if not shown:
+        return ""
+    return (f"Files omitted: {shown}. Add them to Files or say in the Goal why the task does not touch them.")[:400]

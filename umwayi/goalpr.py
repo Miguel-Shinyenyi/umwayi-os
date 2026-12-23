@@ -335,11 +335,34 @@ def create_argv(gh: str, repo: str, branch: str, title: str, body_file: str, bas
 def _gh(argv: list) -> tuple:
     """The one way this module starts gh: no shell, an allow list of environment names, 60 seconds. A test replaces it."""
     env = {k: os.environ[k] for k in _GH_ENV if k in os.environ}
+    global LAST_WHY
+    LAST_WHY = ""
     try:
         p = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=GH_TIMEOUT, check=False)
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        LAST_WHY = "timeout"
         return 1, b""
+    except OSError:
+        LAST_WHY = "no_gh"
+        return 1, b""
+    if p.returncode != 0:
+        LAST_WHY = why_word(p.stderr)
     return p.returncode, p.stdout
+
+
+LAST_WHY = ""  # G-0508: the fixed word for why the last `_gh` call failed ("" when it did not)
+
+
+def why_word(stderr) -> str:
+    """G-0508: one fixed word for the stderr of a failed gh call, so a log line says why without any text of GitHub in it."""
+    t = (stderr or b"").decode("utf-8", "replace").lower()
+    for word, marks in (("permission", ("resource not accessible", "http 403", "must have admin", "saml")),
+                        ("auth", ("http 401", "gh auth login", "bad credentials", "not logged in", "authentication")),
+                        ("rate_limit", ("rate limit",)), ("not_found", ("http 404", "could not resolve", "not found")),
+                        ("field", ("unknown json field",)), ("network", ("error connecting", "timeout", "dial tcp", "tls"))):
+        if any(m in t for m in marks):
+            return word
+    return "gh_error"
 
 
 def list_argv(gh: str, repo: str) -> list:

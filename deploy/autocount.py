@@ -16,6 +16,7 @@ COUNT_PREFIX = "auto-count-"
 LINE_TODAY = "Automatic answers today: {t} of {n}"
 LINE_KINDS = "Automatic answers today: {t} of {n} (answers {answer}, rechecks {recheck}, replans {replan}, queue {queue}, other {other})"
 KINDS = ("answer", "recheck", "replan", "queue", "other")  # a plan approval is not counted at all (G-0492)
+LINE_COUNTED = "Automatic answer counted: {kind} {ref}"  # G-0508: one line per count, so the day's count can be audited from the log alone
 LINE_UNREADABLE = "Automatic answers today: ? of {n} (the counter could not be read, so the stop holds)"
 LINE_HELD = ("Needs you: the hard stop of {n} automatic starts a day is reached ({t} today), so this item waits for the owner; "
              "the count starts again at 00:00 UTC (the next UTC day).")
@@ -89,8 +90,14 @@ def allowed(root, out, day=None) -> bool:
     return True
 
 
-def count_one(root, day=None, kind="other") -> bool:
-    return raise_count(root, day or today(), kind)
+def count_one(root, day=None, kind="other", ref=None, out=None) -> bool:
+    """One count of a kind. G-0508: with `out` the count also prints `Automatic answer counted: KIND goal G-0001 task T-01` (`ref` is
+    what was counted: `goal ID`, `goal ID task ID` or `row ID`; a count with none prints `unnamed`), so every count of the day
+    is in the log. The line prints only when the file was written."""
+    done = raise_count(root, day or today(), kind)
+    if done and out is not None:
+        out(LINE_COUNTED.format(kind=kind if kind in KINDS else "other", ref=ref or "unnamed"))
+    return done
 
 
 def today_line(root, day=None) -> str:

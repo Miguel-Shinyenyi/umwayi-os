@@ -89,6 +89,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_files.py` | `.gitignore`, `umwayi.json` |
 | `tests/goal/test_fix_try_mark.py` | `umwayi.json` |
 | `tests/goal/test_fix_try_runner.py` | `umwayi.json` |
+| `tests/goal/test_g0501_no_build_start.py` | `umwayi.json` |
 | `tests/goal/test_gen.py` | `umwayi.json` |
 | `tests/goal/test_goal_ci.py` | `umwayi.json` |
 | `tests/goal/test_goal_fix_cmd.py` | `umwayi.json` |
@@ -261,6 +262,12 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0485_guide_g0366.py` | `.gitignore`, `PROJECT.md`, `README.md`, `docs`, `docs-parts` |
 | `tests/test_g0488_git_cap.py` | `umwayi.json` |
 | `tests/test_g0495_gap_feed.py` | `umwayi.json` |
+| `tests/test_g0498_review547.py` | `umwayi.json` |
+| `tests/test_g0500_plan_precheck.py` | `umwayi.json` |
+| `tests/test_g0503_goal_creation_rounds.py` | `umwayi.json` |
+| `tests/test_g0504_role_draw.py` | `umwayi.json` |
+| `tests/test_g0506_rounds_complete.py` | `umwayi.json` |
+| `tests/test_g0509_task_uu.py` | `umwayi.json` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |

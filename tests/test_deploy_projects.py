@@ -21,9 +21,10 @@ class FileTests(unittest.TestCase):
         found = pj.load()
         self.assertEqual([p.kind for p in found].count("self"), 1)
         self.assertEqual(
-            [p.id for p in found if p.enabled], ["self"],
-            "GUARD: only the self project may be enabled in deploy/projects.json. Enabling a second project starts "
-            "unattended slices on Modal, so it is a deliberate edit by the owner, together with this test.")
+            [p.id for p in found if p.enabled], [],
+            "GUARD: no project is enabled in deploy/projects.json since the owner stopped the scheduled runs on 2026-12-23, until the "
+            "faults of the Modal runs are fixed. Enabling one (only self may be) starts unattended slices on Modal, so it is a "
+            "deliberate edit by the owner, together with this test.")
         self.assertEqual(pj.main(["check"], out=lambda s: None), 0)
 
     def test_the_example_file_shows_a_toy_and_two_hackathon_projects_and_enables_none(self):

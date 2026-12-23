@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from deploy import judgelog, notify, projects as pj, rootstate, safety, seed, shadow
-from umwayi import budget, fsutil, logbook, trouble
+from umwayi import budget, fsutil, logbook, rolerotation, trouble
 from umwayi.errors import UmwayiError
 
 TOOL = str(Path(__file__).resolve().parent.parent)
@@ -105,6 +105,8 @@ LOOP_MIN_SHARE = 0.5
 # processor back after an interrupt handler: when the panel step is done, time is left and the project has work, the loop starts again.
 MIN_LOOP_RESTART_S = 120  # less loop time than this left in the slice: no restart
 MAX_LOOP_RESTARTS = 3  # restarts of the loop in one slice, so a loop that exits at once cannot spin
+LEFT_ENV = "UMWAYI_LOOP_LEFT_S"  # G-0501: umwayi/goalloop.py reads it: the seconds left before the loop's deadline when the loop starts
+LINE_LOOP_NO_AGAIN = "Loop: not started again, the day's budget is spent (open mode is off)"  # G-0499
 LINE_LOOP_AGAIN = "Loop: started again for the rest of the slice ({n} s left)"
 QUEUE_AGE_SLICES = 2
 LINE_QUEUE_LATER = "Panel: the queue decisions wait for the reserved end of a slice (the loop was ended early; {n} of {m})."
@@ -639,6 +641,9 @@ class Driver:
                 self.sleep(1)
 
     def _start(self, env, argv=None):
+        stop = getattr(self, "_loop_deadline", None)
+        if stop is not None:  # G-0501: the loop does not start a build it has no time to finish (MIN_BUILD_START_S there)
+            env = dict(env, **{LEFT_ENV: str(max(0, int(stop - self.mono())))})
         proc = self.spawn(argv or loop_argv(str(self.root)), env)
         tail = collections.deque(maxlen=KEPT_LINES)
         reader = threading.Thread(target=self._read, args=(proc, tail), daemon=True)
@@ -679,6 +684,7 @@ class Driver:
         envs = [dict(env, **({LANE_ENV: "build"} if lanes else {})) for _ in range(getattr(self.p, "loops", 1))]
         if lanes:
             envs.append(dict(env, **{LANE_ENV: "plan"}))
+        self._loop_deadline = deadline
         kids = [self._start(e) for e in envs]
         begun = self.mono()  # G-0468: the loop's own time in this slice, for its guaranteed share
         codes, why, tick, plan_asked = [], None, 0, False
@@ -815,6 +821,7 @@ class Driver:
     def run(self) -> Result:
         self._slice_deadline, shadow.DEADLINE = None, None  # G-0453b: set again by `slice`
         self._reserve_start, self._reserve_s, self._step_until, self._later_pending, self._done_first = None, 0, None, [], 0
+        self._passed_over = {}  # G-0501: pull request number -> head the panel passed over this slice while its checks ran
         self._phase_s, self._answer_turns = {}, (0, 0)  # G-0485: the seconds of each panel phase and the answers that got a turn
         if not self.p.enabled:
             self.out(f"Ask me first: project {self.p.id} is not enabled in the projects file. Nothing was started.")
@@ -856,8 +863,8 @@ class Driver:
         self.review_wait()  # the review lane of this slice ends before the steps after it: never two at once
         self.tell(before)
         self.make_clip()
-        self.panel_steps(loop_s, panel_from)
         again = 0
+        self.panel_steps(loop_s, panel_from, again)
         while again < MAX_LOOP_RESTARTS and self.loop_restart_wanted(result):  # G-0496: the slice is not left idle while work waits
             again += 1
             left = int(self._reserve_start - self.mono())
@@ -868,18 +875,21 @@ class Driver:
             panel_from = self.mono()
             self._slice_why = result.reason
             self.review_wait()
-            self.panel_steps(loop_s, panel_from)
+            self.panel_steps(loop_s, panel_from, again)
         self.maybe_scan()  # muse try 6, step 15: at most one scan a day, in an idle pass only, code only
+        self.maybe_scan_dead()  # G-0505: the daily dead code scan feeds queue rows to goal creation
         return result
 
-    def panel_steps(self, loop_s, panel_from) -> None:
+    def panel_steps(self, loop_s, panel_from, restarts=0) -> None:
         """The panel's steps after the loop of a slice (G-0496: also after a loop that was started again)."""
         self.vote_waiting(phase="answers")  # G-0476: the needs you answers first: a builder waits on each
         self._timed("pull requests", lambda: (self.judge_new(), self.merge_judged()))
         self.vote_waiting(phase="first")  # G-0476: then the plans and the queue decisions (G-0485: it times both itself)
         self._timed("late", lambda: self.vote_waiting(phase="late"))  # the rechecks last
-        self.out(f"Slice: loop {loop_s} s, panel {int(self.mono() - panel_from)} s")  # G-0483
+        self.out(f"Slice: loop {loop_s} s, panel {int(self.mono() - panel_from)} s, loop restarts {restarts}")  # G-0483, G-0499
+        self.out(judgelog.counts_line())  # G-0499: judge runs of the slice so far, with the slow_start and timeout lines
         self.out(self.phases_line())  # G-0485
+        self.out(rolerotation.use_line(self.root))  # G-0504: who held a builder, tester or guide seat today
         self.out(f"Panel turns: answers {self._answer_turns[0]} of {self._answer_turns[1]}")
 
     def loop_has_work(self) -> bool:
@@ -893,8 +903,13 @@ class Driver:
             return False
 
     def loop_restart_wanted(self, result) -> bool:
-        """G-0496: the loop ended because the panel had work, at least MIN_LOOP_RESTART_S of loop time are left and the project has work."""
+        """G-0496: the loop ended because the panel had work, at least MIN_LOOP_RESTART_S of loop time are left and the project has work.
+        G-0499: a restart follows the day budget as the first start does: in capped mode it does not start when the day's UU is spent
+        (`over_cap`; open mode lifts the cap by design). The hard stop of 12 (`deploy/autocount.py`) does not apply: see docs/panel.md."""
         if result.reason != "panel_work" or self.stop_asked() or getattr(self, "_reserve_start", None) is None:
+            return False
+        if self.over_cap():
+            self.out(LINE_LOOP_NO_AGAIN)
             return False
         return self._reserve_start - self.mono() >= MIN_LOOP_RESTART_S and self.loop_has_work()
 
@@ -1164,6 +1179,22 @@ class Driver:
                                          is_idle=lambda root: _scan.idle_now(
                                              root, read_state=lambda: rootstate.read(root, day))))
         except Exception:  # noqa: BLE001  a scan that cannot start waits for a later pass
+            return False
+
+    def maybe_scan_dead(self) -> bool:
+        """G-0505 (owner, 2026-12-23): once per UTC day and project the read only dead code scan runs (`umwayi/scan_dead.py`):
+        at most 3 new queue rows a day for goal creation to plan. The main goal text is read to drop what it names and goes
+        nowhere else. Never raises, never stops the slice."""
+        try:
+            from deploy import maingoal
+            from umwayi import scan_dead
+            try:
+                goal_text = maingoal.read(self.root)
+            except Exception:  # noqa: BLE001  no main goal: the scan runs without it
+                goal_text = ""
+            return bool(scan_dead.maybe_run(self.root, self.home, self.today(), goal_text,
+                                            out=lambda line: self.out(f"Project {self.p.id}: {line}")))
+        except Exception:  # noqa: BLE001
             return False
 
     def keep(self, pause_s: int = KEEP_PAUSE_S, rounds=None) -> Result:
@@ -1454,6 +1485,7 @@ class Driver:
         try:
             from deploy import judgeslice
             judgeslice.begin(self.root, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.now())))
+            judgelog.reset_counts()  # G-0499
         except Exception:  # noqa: BLE001  a record of judges never stops a slice
             pass
 
@@ -1955,6 +1987,9 @@ class Driver:
                 running = shadow.ci_running(str(self.root), number)
                 if running is True and shadow.kept_says(self.home / shadow.VOTES, number,
                                                         head_of(number)) is None:
+                    seen_head = getattr(self, "_passed_over", {}).get(number, False)
+                    if seen_head is not False and seen_head == head_of(number):
+                        continue  # G-0501: the panel read it once this slice (passed over); the interrupt waits for finished checks
                     self._work_kind, self._work_pr, self._work_done = "pull", number, False
                     return True  # to be read while its checks run
                 if running is not False:
@@ -2031,6 +2066,11 @@ class Driver:
             if (running or shadow.ci_running)(str(self.root), number) is True:
                 self.out(f"Project {self.p.id}: the checks of pull request #{number} still run. It is passed over for now "
                          "and looked at again after the next slice; other work goes on.")
+                try:  # G-0501: the loop is not interrupted again for this head in this slice
+                    from deploy import panelstep
+                    self.__dict__.setdefault("_passed_over", {})[number] = panelstep._gh_head(str(self.root), number)
+                except Exception:  # noqa: BLE001
+                    self.__dict__.setdefault("_passed_over", {})[number] = None
                 return True
         except Exception:  # noqa: BLE001
             pass

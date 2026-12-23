@@ -2742,8 +2742,8 @@ A task that reaches review clean now has its worktree removed at once. Two thing
 - Since 2026-12-12 `goal next` passes over a row whose goal waits, is approved or runs, and closes a row whose goal is
   merged. What stays: the already done answer is the guide's judgment. A guide that is wrong closes a row whose work is
   not done; the closed row and the goal that closed it are in the logbook.
-- A daily budget refusal comes after `goal next` made the goal. An empty goal and its queue row stay. After two goals
-  of one row that were refused or stopped, the row is passed over and waits for you.
+- A daily budget refusal comes after `goal next` made the goal. An empty goal and its queue row stay. A row whose plans were
+  refused or stopped is planned again with the reason, up to 5 rounds (G-0503), then closed.
 - The lines of the planning run are printed when it ends, so the loop says nothing while the guide plans.
 - `loop all` takes the guide and plan budget of the newest approved goal that is not stopped.
 
@@ -3713,7 +3713,7 @@ A merge to main deploys to Modal only after the tests of that merge pass, throug
 
 ### 528. The schedule is live, and the image install steps and the Modal client are pinned by version only (G-0313, G-0314)
 
-The self project is enabled in `deploy/projects.json` (the owner, 2026-12-18). From the next deploy a slice of it is scheduled every six hours (`0 */6 * * *`), unattended. These are the facts of the code of this change. No real slice has run.
+The self project was enabled in `deploy/projects.json` by the owner on 2026-12-18 and is off again since 2026-12-23 (the owner stopped the scheduled runs until the faults of the Modal runs are fixed; a deploy now schedules nothing, and the owner turns it on again in that file with `tests/test_deploy_projects.py`). While it is on: From the next deploy a slice of it is scheduled every six hours (`0 */6 * * *`), unattended. These are the facts of the code of this change. No real slice has run.
 
 - The schedule is live from the next deploy after the merge of the enable change. A slice with no helper signed in, or with an `owner` key that is empty or not 16 lowercase hex characters, starts nothing and prints one fixed line that names the key. The two cases are tests in `tests/test_g0313_g0314.py`. Whether a real slice with a real login folder works is not proven.
 - Who can switch it off: the owner sets `"enabled": false` for the project in `deploy/projects.json` through a pull request (the next deploy removes the schedule), or stops the app `umwayi-os-projects` in the Modal dashboard at once. A flag file (`modal run deploy/modal_projects.py::flag --project ID`) ends the loop after the work in hand.

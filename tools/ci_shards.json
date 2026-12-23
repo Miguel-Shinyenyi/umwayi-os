@@ -400,6 +400,10 @@
    "seconds": 9.3,
    "shard": 4
   },
+  "tests/goal/test_g0501_no_build_start.py": {
+   "seconds": 7.5,
+   "shard": 1
+  },
   "tests/goal/test_gen.py": {
    "seconds": 0.6,
    "shard": 4
@@ -1779,6 +1783,50 @@
   "tests/test_g0496_loop_restart.py": {
    "seconds": 7.5,
    "shard": 6
+  },
+  "tests/test_g0498_review547.py": {
+   "seconds": 7.5,
+   "shard": 2
+  },
+  "tests/test_g0499_slow_cap_restart.py": {
+   "seconds": 7.5,
+   "shard": 5
+  },
+  "tests/test_g0500_plan_precheck.py": {
+   "seconds": 7.5,
+   "shard": 6
+  },
+  "tests/test_g0501_loop_slice.py": {
+   "seconds": 7.5,
+   "shard": 2
+  },
+  "tests/test_g0503_goal_creation_rounds.py": {
+   "seconds": 7.5,
+   "shard": 5
+  },
+  "tests/test_g0504_role_draw.py": {
+   "seconds": 7.5,
+   "shard": 6
+  },
+  "tests/test_g0505_scan_dead.py": {
+   "seconds": 7.5,
+   "shard": 4
+  },
+  "tests/test_g0506_rounds_complete.py": {
+   "seconds": 7.5,
+   "shard": 3
+  },
+  "tests/test_g0507_droid_primer.py": {
+   "seconds": 7.5,
+   "shard": 1
+  },
+  "tests/test_g0508_ci_reason_count_log.py": {
+   "seconds": 7.5,
+   "shard": 2
+  },
+  "tests/test_g0509_task_uu.py": {
+   "seconds": 7.5,
+   "shard": 5
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
