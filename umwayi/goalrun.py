@@ -2495,13 +2495,23 @@ SCRIBE_ENV = "UMWAYI_SCRIBE"
 _SCRIBE_STATUS = (("??", "added"), ("A", "added"), ("D", "deleted"))
 
 
-def scribe_diff(root, worktree):
+def scribe_diff(root, worktree, base=None):
     """G-0334: what the builder changed in its worktree, as the scribe reads it: `[(status, path, text)]`. The status comes
     from `git status` through `GIT` (`umwayi/goalgit.py`, the only place git is started); the text is the file as it is
-    now, cut to the scribe's bound, and is read for names only. A deleted file has no text."""
+    now, cut to the scribe's bound, and is read for names only. A deleted file has no text. G-0531: with `base`, the files that
+    are already committed since BASE are listed too, so a builder that commits as it goes (or that umwayi committed for) leaves
+    its files in the notes and the slice, not only the files still waiting in the tree."""
     out = []
-    base = Path(worktree)
-    for code, rel in GIT.status(root, worktree):
+    root_path = Path(worktree)
+    rows = [(code, rel) for code, rel in GIT.status(root, worktree)]
+    if base:
+        try:
+            waiting = {rel for _code, rel in rows}
+            rows += [(("D" if code.startswith("D") else "A" if code.startswith("A") else "M"), rel)
+                     for code, rel in GIT.changed(root, worktree, base) if rel not in waiting]
+        except Exception:  # noqa: BLE001  the committed part is a help; the working tree part stands alone
+            pass
+    for code, rel in rows:
         kind = "modified"
         for mark, word in _SCRIBE_STATUS:
             if mark in code:
@@ -2510,7 +2520,7 @@ def scribe_diff(root, worktree):
         text = ""
         if kind != "deleted":
             try:
-                with open(base / rel, "rb") as f:
+                with open(root_path / rel, "rb") as f:
                     text = f.read(scribe.MAX_TEXT).decode("utf-8", "replace")
             except OSError:
                 text = ""
@@ -2560,6 +2570,9 @@ class _Run:
             return name
 
     def agent_of(self, role):
+        swapped = self.__dict__.get("_limit_agents", {}).get(role)  # G-0531: the helper that took the role over after a usage limit
+        if swapped:
+            return swapped
         name = self.canon({"builder": self.g["builder"], "tester": self.g["tester"], "check": self.g["guide"],
                            "guide": self.g["guide"]}[role])
         return self.seated(name) if role == "builder" else name
@@ -2628,11 +2641,21 @@ class _Run:
         return prompt + "\n\n" + text
 
     def _handover_diff(self):
-        """The diff of the builder's worktree since BASE, or "" (a kept worktree, the usual case after a usage limit, holds the earlier work; a worktree made new has none)."""
+        """The diff of the builder's worktree since BASE, or "" (a kept worktree, the usual case after a usage limit, holds the
+        earlier work; a worktree made new has none). G-0531: `git diff BASE HEAD` shows only what is committed, so the files that
+        the earlier helper left uncommitted (changed, new or deleted) are named after it, with a line that says to finish and commit them."""
         try:
-            return GIT.fix_diff(self.root, str(self.worktree), self.base) or ""
-        except Exception:
-            return ""
+            text = GIT.fix_diff(self.root, str(self.worktree), self.base) or ""
+        except Exception:  # noqa: BLE001
+            text = ""
+        try:
+            waiting = [(code.strip() or "?", rel) for code, rel in GIT.status(self.root, str(self.worktree))][:60]
+        except Exception:  # noqa: BLE001
+            waiting = []
+        if waiting:
+            text = ("Not committed yet by the earlier helper (the files are in your folder; finish them and commit):\n" +
+                    "".join(f"  {code} {rel}\n" for code, rel in waiting) + text)
+        return text
 
     def seat_limited(self, agent):
         """G-0332: the helper of `agent` stopped at its usage limit: the seat of its platform is marked used up, so the next
@@ -3338,6 +3361,11 @@ class _Run:
             if (n >= usagepause.MAX_PAUSES or not usagepause.paused(res.code, res.why, usage)
                     or res.guard or res.broker_lost or res.unchecked or res.over):
                 return dataclasses.replace(res, spent_uu=res.spent_uu + earlier) if earlier else res
+            took = self.limit_swap(role, agent, res)  # G-0531: another helper takes the work on at once, no wait
+            if took is not None:
+                earlier += res.spent_uu
+                argv, prompt, cap, before, agent = took
+                continue
             n += 1
             earlier += res.spent_uu
             stopped = self.usage_pause(role, n, usage)
@@ -3347,6 +3375,80 @@ class _Run:
             argv = list(argv)
             argv[argv.index("--cap-uu") + 1] = str(cap)
             argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
+
+    def limit_swap(self, role, agent, res):
+        """G-0531 (owner, 2026-12-23: when one helper reaches its usage limit the others go on with the work from the saved code map
+        and notes): a builder or a tester that stopped at its usage limit is replaced at once, in the same worktree, by the next
+        helper of the row, and nothing waits for the first one's allowance to return. Only with `UMWAYI_SEATS=1`. Steps:
+        the limited agent is written into the at-limit record that every role draw reads, with the return time its message named
+        (else its helper's window); a different helper that is on, not at its limit, fits the role, is not another role of this
+        goal and may see the text (`datarule`) is drawn, the one that held a seat of that kind longest ago first; its rules, gate
+        and budget step are asked as for any start; its prompt is the same brief (rebuilt for how IT commits) and, for a builder,
+        the hand over text (notes, code map slice, the files and diff left in the tree). The run is not ended, no try is counted
+        and no round is used. Returns `(argv, prompt, cap, before, agent)` or None (no other helper: the old pause follows)."""
+        if os.environ.get(SEATS_ENV) != "1" or role not in ("builder", "tester") or self.worktree is None:
+            return None
+        try:
+            picked = self.pick_after_limit(role, agent, res)
+        except _Done:
+            raise
+        except Exception:  # noqa: BLE001  a fault here leaves the old pause
+            return None
+        if picked is None:
+            return None
+        new = picked
+        platform = self.platform_of(new)
+        self.__dict__.setdefault("_limit_agents", {})[role] = new
+        if role == "builder":
+            self.__dict__["_seat_changed"] = True
+            self.__dict__["_seat_from"] = agent
+            self.__dict__.pop("_seated", None)
+        self.say(f"Limit swap: the {role} helper {agent} of goal {self.goal} task {self.task} reached its usage limit, so {new} takes "
+                 f"the {role} work on in the same worktree. No try is counted.")
+        self.step_rules(role, new, platform)
+        self.step_gate(new, self.worktree)
+        cap, before = self.step_budget(role, new, platform)
+        argv = child_argv(new, cap, self.worktree, options_for(platform, None, None),
+                          self.write_scope(role, platform, self.packet.files if role == "builder" else (),
+                                           self.own if role == "builder" else ()), run_id=secrets.token_hex(8))
+        redo = self.__dict__.get("_redo_prompt", {}).get(role)
+        prompt = redo() if redo is not None else ""
+        prompt = self.with_handover(role, new, prompt)
+        return argv, prompt, cap, before, new
+
+    def pick_after_limit(self, role, agent, res):
+        """The agent that takes `role` over from `agent` (which stopped at its usage limit), or None. Writes the limit record."""
+        from umwayi import datarule, modelturn, roleseats
+        loaded = agents.load(self.root)
+        old = agents.find(loaded, agent)
+        tail = "\n".join(str(x) for x in list(getattr(res.reader, "tail", []) or [])[-20:])
+        named = getattr(res.reader, "usage", None)  # the return time that a `usage limit reached|EPOCH` line named, else 0
+        if isinstance(named, int) and 10**9 <= named < 10**10:
+            tail += "\nreset at %d" % named
+        now = int(self.env.now()) if hasattr(self.env, "now") else int(time.time())
+        modelturn.note_usage_limit(self.root, agent, str(self.env.when())[:10], platform=old.platform, text=tail, now=now)
+        taken = {self.canon(self.g.get("guide")), self.canon(self.g.get("tester")), self.canon(self.g.get("builder"))}
+        taken |= {self.__dict__.get("_limit_agents", {}).get(r) for r in ("builder", "tester")}
+        taken |= set(_goal_judge_names(self.root, self.goal))
+        keep = taken - {agent}
+        if role == "builder":
+            keep -= {self.canon(self.g.get("builder"))}  # the goal's own builder is the one that stopped (or an earlier stand in)
+        names = []
+        for name in roleseats.eligible(self.root, role):
+            other = agents.find(loaded, name)
+            if name == agent or other.platform == old.platform or name in keep:
+                continue
+            if role == "tester" and name == self.agent_of("builder"):
+                continue
+            if not datarule.reads_user_text(self.root, name):
+                continue
+            names.append(name)
+        if not names:
+            return None
+        helper_of = {a.name: a.platform for a in loaded}.get
+        pick = roleseats.lru(self.root, role, names, helper_of)[0]
+        roleseats.mark(self.root, role, helper_of(pick) or "")
+        return pick
 
     def usage_pause(self, role, n, reset):
         """Write the pause entry, say one line and wait in slices of a second. Returns None when the wait is over, or the
@@ -3395,7 +3497,7 @@ class _Run:
             tree, root = str(self.worktree), self.root
             writer = scribe.Scribe(
                 root, scribe.handover_id(self.goal, self.task), agent, tree,
-                read_diff=lambda wt: scribe_diff(root, wt), build_map=scribe_map,
+                read_diff=lambda wt: scribe_diff(root, wt, getattr(self, "base", None)), build_map=scribe_map,
                 tail=lambda: list(getattr(reader, "recent", ())), commit=lambda: GIT.head(root, tree),
                 title=str((self.t.get("title") if isinstance(self.t, dict) else "") or ""))
             writer.start()
@@ -3755,6 +3857,9 @@ class _Run:
                                 mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
                                 rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(),
                                 own=self.own, test_command=_project_command(self.root))
+        self.__dict__.setdefault("_redo_prompt", {})["builder"] = lambda: builder_prompt(  # G-0531: the same brief for a helper that takes over
+            self.packet, self.goal, self.task, self.branch, e.when(), nonce, mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
+            rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(), own=self.own, test_command=_project_command(self.root))
         res = self.start_role("builder", prompt)
         self.after_stop("builder", res)
         self.after_block(res)
@@ -3909,11 +4014,19 @@ class _Run:
             self.finish("provenance_not_recorded", facts=[("cause", {"word": "provenance_not_recorded"})])
 
 
+    def builder_now(self):
+        """G-0531: the builder that really builds: the one that took the task over after a usage limit, else the one the seats or
+        the fix rotation chose, else the goal's builder. Falls back to the goal's builder on any fault."""
+        try:
+            return self.agent_of("builder")
+        except Exception:  # noqa: BLE001
+            return self.g["builder"]
+
     def supervisor_commits(self):
         """True when the builder runs confined (Q-r4): `confine: true` in agents.yaml and a mode file that says enforced for it. Its
         own git may only read, so the supervisor makes the commit. Anything that cannot be read is False: the old path, no commit."""
         try:
-            agent = agents.find(agents.load(self.root), self.g["builder"])
+            agent = agents.find(agents.load(self.root), self.builder_now())
         except (UsageError, ConfigError, KeyError):
             return False
         if cannot_commit_itself(agent):
@@ -3927,7 +4040,7 @@ class _Run:
             return False
         if git.count_ahead(root, path, self.base) >= 1:
             try:
-                return cannot_commit_itself(agents.find(agents.load(root), self.g["builder"])) and git.commit_for_builder(root, path, self.branch)
+                return cannot_commit_itself(agents.find(agents.load(root), self.builder_now())) and git.commit_for_builder(root, path, self.branch)
             except (UsageError, ConfigError, KeyError):
                 return False
         return git.commit_for_builder(root, path, self.branch)
@@ -3943,7 +4056,7 @@ class _Run:
             seconds, res = began
             if seconds >= FAST_S:
                 return
-            name = self.g["builder"]
+            name = self.builder_now()
             code = res.code if isinstance(res.code, int) else None
             klass = _exit_class_of(res)
             limit = klass == "usage_limit"
@@ -4362,6 +4475,7 @@ class _Run:
                                rules=self.card_rules("tester"), diff=getattr(self, "own_diff", None),
                                tests_open=self.fix_tests_open(), test_command=_project_command(self.root))
         before = self.tree_mark()
+        self.__dict__.setdefault("_redo_prompt", {})["tester"] = lambda: prompt  # G-0531: the tester that takes over after a limit reads the same brief
         res = self.start_role("tester", prompt)
         self.after_stop("tester", res)
         if self.tree_mark() != before or self.tip_moved():
@@ -5011,6 +5125,9 @@ class _FixRun(_Run):
         raise _Done(Outcome(3 if state == "needs owner" else 2, self.t["state"], self.t["reason"], cause))
 
     def agent_of(self, role):
+        swapped = self.__dict__.get("_limit_agents", {}).get(role)  # G-0531
+        if swapped:
+            return swapped
         if role == "builder":
             other = self.rotated_builder()
             if other is not None:
@@ -5562,6 +5679,11 @@ class _FixRun(_Run):
                                     past=self.fix_past(), own=self.own, test_command=_project_command(self.root),
                                     outside_patch=getattr(self, "outside_patch", None),
                                     reverted=getattr(self, "reverted_out", None))
+        self.__dict__.setdefault("_redo_prompt", {})["builder"] = lambda: fix_builder_prompt(  # G-0531
+            self.packet, self.fix, self.goal, self.task, self.branch, e.when(), nonce, mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
+            rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(), past=self.fix_past(), own=self.own,
+            test_command=_project_command(self.root), outside_patch=getattr(self, "outside_patch", None),
+            reverted=getattr(self, "reverted_out", None))
         res = self.start_role("builder", prompt)
         self.after_stop("builder", res)
         self.after_block(res)

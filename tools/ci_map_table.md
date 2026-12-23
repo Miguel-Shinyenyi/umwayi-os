@@ -123,6 +123,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_guidance_lessons.py` | `docs` |
 | `tests/goal/test_guide_why.py` | `umwayi.json` |
 | `tests/goal/test_idle.py` | `umwayi.json` |
+| `tests/goal/test_limit_swap.py` | `umwayi.json` |
 | `tests/goal/test_log.py` | `umwayi.json` |
 | `tests/goal/test_loop_drain.py` | `umwayi.json` |
 | `tests/goal/test_loop_keeps_ready.py` | `umwayi.json` |

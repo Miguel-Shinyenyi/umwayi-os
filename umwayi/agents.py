@@ -228,6 +228,19 @@ def _muse_word_ok(word) -> bool:
         return False
 
 
+def limit_line(name, text) -> str:
+    """G-0531: the one fixed line a run that ended at its usage limit adds to its own output, so the goal loop (`umwayi/usagepause.py`)
+    sees the limit of every platform (a route CLI's words, Muse's used up credits) and not only the phrases of Claude Code and
+    OpenCode. It carries the return time the message named, when there is one (`usage limit reached|EPOCH`, read by `usagepause.seen`).
+    Never any other text of the run."""
+    try:
+        until = limitwindows.parse_reset(text, time.time())
+    except Exception:  # noqa: BLE001
+        until = None
+    mark = "|%d" % until if isinstance(until, int) and 10**9 <= until < 10**10 else ""
+    return "Agent %s: usage limit reached%s" % (name, mark)
+
+
 def route_usage_limit(code) -> bool:
     """G-0444 (the owner, 2026-12-22: "a swap is triggered only by a model usage limit"): True only for a failed route run whose
     end class is `usage_limit`. A good exit, or any other class (no_login, bad_args, network, other), never moves a model."""
@@ -4241,7 +4254,9 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
             try:  # G-0449: a usage limit in any role writes the at-limit record that every draw reads (an agent with `models:` turns instead)
                 if result.code != 0 and not a.models and (getattr(run, "model_used_up", False) is True
                                                            or (a.platform in routeplatform.declared() and _LAST_ROUTE.get("klass") == "usage_limit")):
-                    modelturn.note_usage_limit(root, a.name, str(clock())[:10], platform=a.platform, text="\n".join(str(x) for x in result.lines[-20:]))
+                    limit_text = "\n".join(str(x) for x in result.lines[-20:])
+                    modelturn.note_usage_limit(root, a.name, str(clock())[:10], platform=a.platform, text=limit_text)
+                    result = Result(result.code, list(result.lines) + [limit_line(a.name, limit_text)])  # G-0531: the goal loop reads this fixed line
             except Exception:  # noqa: BLE001  a record that cannot be written never changes a run
                 pass
             if sess is not None:
