@@ -4573,7 +4573,7 @@ def fix_data(fix):
 
 
 def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", rules=(), supervisor_commits=False,
-                       past=(), own=None, test_command=None):
+                       past=(), own=None, test_command=None, outside_patch=None):
     """The builder prompt of a fix try: the task's builder prompt for the fix packet, then the fix lines, the short
     block about the earlier failed tries of this task (muse try 5, step 2) and the failing names as one line of JSON
     between two marks, said to be data and not instructions, then the nonce line. `past` is `goalfix.earlier_failures`
@@ -4610,6 +4610,9 @@ def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", ru
                *judges_said] if judges_said else []),
              *history,
              *refused_block,
+             *([f"The earlier try left changes that are not on the branch. They are saved as {outside_patch} (a patch) beside the "
+                "task file, and the untracked files are in the folder of the same name. Read it if it helps. Do not copy a file "
+                "of it that this task may not change."] if outside_patch else []),
              ("You may add a new test file, or add lines to a test file. Do not take a line out of a test file, delete one, "
               "or add a line that skips a test. Do not edit or delete a workflow, a rules file, a budget file or a guard "
               "file. A diff that does any of these fails this try." if tests_open else
@@ -5016,16 +5019,17 @@ class _FixRun(_Run):
             except (gg.Refused, UmwayiError, ValueError, OSError):
                 self.finish("worktree_not_clean")
             if dirty:
-                self.finish("worktree_not_clean")
-            want = self.ci_head or self.fix.get("tip") or self.t.get("base") or ""
-            if not want or head != want or not self.holds_reviewed_tip():
-                # a clean leftover that is still the registered worktree of this same task on its branch is removed and
-                # made again, as for a missing worktree (muse try 4, Q-0544). Anything else is refused as before.
-                if not self._remake_leftover(path, head):
-                    self.finish("worktree_leftover")
+                self.set_aside_dirty(dirty)  # says what is in the tree, then saves it and clears the way, or finishes
             else:
-                self.worktree, self.base = path, head
-                return
+                want = self.ci_head or self.fix.get("tip") or self.t.get("base") or ""
+                if not want or head != want or not self.holds_reviewed_tip():
+                    # a clean leftover that is still the registered worktree of this same task on its branch is removed and
+                    # made again, as for a missing worktree (muse try 4, Q-0544). Anything else is refused as before.
+                    if not self._remake_leftover(path, head):
+                        self.finish("worktree_leftover")
+                else:
+                    self.worktree, self.base = path, head
+                    return
         self._prune_missing_folder()
         try:
             made = _again_if_unlisted(lambda: gg.make_fix(self.root, self.branch))
@@ -5040,6 +5044,28 @@ class _FixRun(_Run):
         self.worktree, self.base, self.made_here = made.path, made.base, True
         if self.ci_head and (made.base != self.ci_head or not self.holds_reviewed_tip()):
             self.finish("worktree_leftover")
+
+    SET_ASIDE_REASONS = ("scope", "outcome")  # a try that failed and may have left its own changes in the tree
+
+    def set_aside_dirty(self, dirty):
+        """G-0523 (e2e 15 and 16, G-M0044 T-01): the tree of the task holds a change that is not the loop's own noise. The line that
+        names what is in it (count, first five paths, kinds, never a content) is said and kept for the report. After a failed try
+        (reason `scope` or `outcome`) the changes are saved whole (`goalworktree.set_aside`: a patch and a folder of the untracked
+        files beside the task file) and the tree is made again from the task branch below, so the next try is not refused for ever.
+        Any other reason, or a save that does not work, ends as `worktree_not_clean` with the tree untouched."""
+        line = gg.dirty_line(self.goal, self.task, dirty)
+        self.say(line + ".")
+        self.keep_why([line])
+        if self.fix.get("reason") in self.SET_ASIDE_REASONS and not kill.stopped(kill.state(self.root)):
+            name = goalworktree.set_aside(self.root, self.goal, self.task)
+            if name:
+                self.outside_patch = name
+                said = (f"Goal {self.goal} task {self.task}: those changes are saved in {name} (untracked files in the folder of the "
+                        "same name) beside the task file, and the tree is made again from the task branch.")
+                self.say(said)
+                self.keep_why([said])
+                return
+        self.finish("worktree_not_clean")
 
     def _prune_missing_folder(self):
         """G-0520 (owner yes, 2026-12-23, case d): the folder of this task's worktree is gone and git still lists it. One
@@ -5257,7 +5283,8 @@ class _FixRun(_Run):
         prompt = fix_builder_prompt(self.packet, self.fix, self.goal, self.task, self.branch, e.when(), nonce,
                                     mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
                                     rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(),
-                                    past=self.fix_past(), own=self.own, test_command=_project_command(self.root))
+                                    past=self.fix_past(), own=self.own, test_command=_project_command(self.root),
+                                    outside_patch=getattr(self, "outside_patch", None))
         res = self.start_role("builder", prompt)
         self.after_stop("builder", res)
         self.after_block(res)

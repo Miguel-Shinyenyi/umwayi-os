@@ -188,6 +188,9 @@ RESUME_COMMANDS = {
 FIX_TEST_COMMANDS = {
     "fix_diff": ("tree", ("diff", "--unified=0", "--no-ext-diff", "--no-renames", "--no-color", "--no-textconv",
                           "{BASE}", "HEAD"), False),
+    # G-0523: the changes of tracked files in a tree that is not clean, as a patch that `git apply` takes (binary files too),
+    # saved before the tree is made again. Reads only. Untracked files are not in it; the caller copies them.
+    "dirty_diff": ("tree", ("diff", "--binary", "--no-ext-diff", "--no-renames", "--no-color", "--no-textconv", "HEAD"), False),
 }
 # The writes and reads of a goal combine (muse try 6, step 18): cut the goal branch at the tip of main and merge each
 # task branch into it in task order, all without checking anything out. merge-tree writes the result tree (it moves no
@@ -477,7 +480,7 @@ _CUT = -1000  # the code `_spawn` gives a bounded read that was cut at the cap
 
 # G-0488: the reads whose answer may be longer than the cap on a real run (a tree full of untracked files, a diff that holds
 # a merge of main). Each is cut at the cap and flagged (`GitResult.cut`); each caller says what a cut answer means.
-BOUNDED_READS = ("status", "fix_diff")
+BOUNDED_READS = ("status", "fix_diff", "dirty_diff")
 
 
 def real_root(root) -> str:
@@ -1043,6 +1046,33 @@ def status_entries(out: bytes) -> list:
         if "R" in code or "C" in code:
             i += 1
     return res
+
+
+SHOWN_PATHS = 5
+SHOWN_PATH_CHARS = 80
+
+
+def entry_kind(code: str) -> str:
+    """The word for one status entry: untracked, deleted, staged (in the index) or modified."""
+    if code == "??":
+        return "untracked"
+    if "D" in code:
+        return "deleted"
+    return "staged" if code[:1] not in (" ", "") else "modified"
+
+
+def dirty_line(goal: str, task: str, entries) -> str:
+    """G-0523: the one line that names what a tree that is not clean holds: how many entries, the first paths (at most
+    `SHOWN_PATHS`, repo relative, each cut at `SHOWN_PATH_CHARS`, never a file's content) and the kinds present. Pure."""
+    entries = list(entries)
+    shown = ["".join(c if c.isprintable() else "?" for c in p)[:SHOWN_PATH_CHARS] for _c, p in entries[:SHOWN_PATHS]]
+    kinds = []
+    for code, _p in entries:
+        k = entry_kind(code)
+        if k not in kinds:
+            kinds.append(k)
+    return (f"Worktree of task {task} of goal {goal} is not clean: {len(entries)} entries, first paths: "
+            f"{', '.join(shown)} (kind: {', '.join(kinds)})")
 
 
 def clean_status(root, path: str, clear: bool = False) -> bool:
