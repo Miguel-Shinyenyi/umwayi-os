@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import re
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -25,7 +24,7 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from tests.planted import add_rules_file, commit_all, make_planted_project  # noqa: E402
+from tests.planted import planted_tmp, add_rules_file, commit_all, make_planted_project  # noqa: E402
 from umwayi import codemap, goalevidence, goalgrow, goalproven, goaltree, panel  # noqa: E402
 
 TODAY = "2026-12-15"
@@ -53,7 +52,7 @@ SHOP_GOAL = (
 
 
 def planted_root():
-    tmp = tempfile.TemporaryDirectory()
+    tmp = planted_tmp()
     root = make_planted_project(Path(tmp.name) / "planted")
     (root / "main-goal.md").write_text(SHOP_GOAL, encoding="utf-8")
     work = Path(tmp.name) / "work"
@@ -165,7 +164,7 @@ class PromptVersionTests(unittest.TestCase):
 
 class ClaimExtendTests(unittest.TestCase):
     def test_a_claim_gains_the_area_of_a_path_the_aim_names(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = planted_tmp()
         try:
             root = make_planted_project(Path(tmp.name) / "planted")
             (root / "ui" / "dist").mkdir(parents=True)
@@ -188,7 +187,7 @@ class ClaimExtendTests(unittest.TestCase):
             tmp.cleanup()
 
     def test_a_protected_path_is_not_added(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = planted_tmp()
         try:
             root = make_planted_project(Path(tmp.name) / "planted")
             (root / "workflows").mkdir(parents=True)
@@ -219,7 +218,7 @@ class ClaimExtendTests(unittest.TestCase):
         self.assertEqual(fixed[0]["area"], "src/")
 
     def test_a_path_of_the_new_list_is_not_looked_up(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = planted_tmp()
         try:
             root = make_planted_project(Path(tmp.name) / "planted")
             files, names = files_and_names(codemap.build(root))
@@ -235,7 +234,7 @@ class ClaimExtendTests(unittest.TestCase):
             tmp.cleanup()
 
     def test_at_most_four_extra_areas_are_added(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = planted_tmp()
         try:
             root = make_planted_project(Path(tmp.name) / "planted")
             files, names = files_and_names(codemap.build(root))
@@ -252,7 +251,7 @@ class ClaimExtendTests(unittest.TestCase):
             tmp.cleanup()
 
     def test_a_bare_file_name_with_no_folder_is_not_added(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = planted_tmp()
         try:
             root = make_planted_project(Path(tmp.name) / "planted")
             add_rules_file(root)

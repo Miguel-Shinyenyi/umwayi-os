@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import ast
 import sys
-import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -21,7 +20,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from tests.planted import add_rules_file, commit_all, make_planted_project  # noqa: E402
+from tests.planted import planted_tmp, add_rules_file, commit_all, make_planted_project  # noqa: E402
 from umwayi import codemap, goaltree, goalvet  # noqa: E402
 
 TODAY = "2026-12-15"
@@ -80,7 +79,7 @@ def make_tree(child_area, new=(), checks=("true",), depends=(),
 
 
 def planted_root(extra=(), rules=None):
-    tmp = tempfile.TemporaryDirectory()
+    tmp = planted_tmp()
     root = make_planted_project(Path(tmp.name) / "planted")
     if not extra and rules is None:
         return tmp, root
@@ -451,7 +450,7 @@ class Step11CommandTests(unittest.TestCase):
                                *argv], cwd=REPO, capture_output=True, text=True)
 
     def test_vet_with_no_tree_says_so(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with planted_tmp() as tmp:
             shown = self.run_umwayi(tmp, "tree", "vet")
             self.assertEqual(shown.returncode, 0, shown.stderr)
             self.assertEqual(shown.stdout, "No tree yet.\n")

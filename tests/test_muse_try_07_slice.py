@@ -7,14 +7,13 @@ that is not Python and on a large made up record.
 
 import ast
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
 from umwayi import codeslice
 from umwayi import goalpacket
 
-from tests.planted import add_rules_file, make_planted_project
+from tests.planted import planted_tmp, add_rules_file, make_planted_project
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -362,7 +361,7 @@ class Step02SourceTests(unittest.TestCase):
 
 
 def planted_root(test):
-    tmp = tempfile.TemporaryDirectory()
+    tmp = planted_tmp()
     test.addCleanup(tmp.cleanup)
     return make_planted_project(Path(tmp.name) / "planted")
 
