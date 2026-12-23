@@ -134,6 +134,17 @@ def note_usage_limit(root, agent_name: str, today: str, platform=None, text="", 
         return False
 
 
+def note_helper_limit(root, platform, text="", now=None) -> bool:
+    """G-0532: the whole helper (every agent of its platform) is at its usage limit until the time the message names, else its window.
+    Used for Claude Code, whose one login serves all its agents. True when written."""
+    try:
+        from umwayi import roleseats
+        t = _now(now)
+        return bool(roleseats.mark_helper(root, platform, until=limitwindows.parse_reset(text, t), now=t, window=limitwindows.window_s(platform, t)))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _switch_run_ids(root, agent_name: str) -> tuple:
     """(the latest budget run id of the agent or None, the supervised run id or None). Reads only, never raises."""
     bud, sup = None, None

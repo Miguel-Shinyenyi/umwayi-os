@@ -2620,7 +2620,11 @@ class _Run:
         text after it (`umwayi/handover.py`: notes, code map slice, diff so far, task). Every other start, and every run
         without `UMWAYI_SEATS=1`, gets the prompt byte for byte. A swap refused by the data rule leaves `_seat_changed` unset,
         so no hand over is built then. A fault gives the prompt unchanged and one fixed line, once."""
-        if role != "builder" or os.environ.get(SEATS_ENV) != "1":
+        if os.environ.get(SEATS_ENV) != "1":
+            return prompt
+        if role in ("guide", "check"):  # G-0532: only after a swap at the usage limit
+            return _Run._guide_handover(self, role, agent, prompt) if self.__dict__.get("_limit_from", {}).get(role) else prompt
+        if role != "builder":
             return prompt
         came_from = self.__dict__.get("_seat_from")
         if not self.__dict__.get("_seat_changed") or not came_from or came_from == agent:
@@ -2637,6 +2641,31 @@ class _Run:
             return prompt
         if not self.__dict__.get("_handover_said"):
             self.__dict__["_handover_said"] = True
+            self.say(handover.LINE_SENT % (came_from, agent, len(text.encode("utf-8", "replace"))))
+        return prompt + "\n\n" + text
+
+    def _guide_handover(self, role, agent, prompt):
+        """G-0532: the prompt of a guide (the planning run) or of the guide's check run that took the role over from a guide at its usage
+        limit: the SAME prompt, then the hand over text of `umwayi/handover.py` (the notes the scribe kept, the code map slice, and what the
+        first guide printed before its limit). A fault gives the prompt unchanged and one fixed line, once. No swap, no change."""
+        came_from = self.__dict__.get("_limit_from", {}).get(role)
+        if not came_from or came_from == agent:
+            return prompt
+        try:
+            subject = "planning run" if role == "guide" else "check run"
+            task_id = scribe.handover_id(self.goal, "plan" if role == "guide" else self.task)
+            task_text = str(self.g.get("text") if role == "guide" else getattr(self.packet, "goal", "")) or ""
+            text = handover.compose(self.root, task_id, came_from, agent, task_text, None,
+                                    printed=self.__dict__.get("_limit_printed", {}).get(role), subject="%s of goal %s" % (subject, self.goal))
+            if not text:
+                return prompt
+        except Exception:  # noqa: BLE001  a fault in the hand over never stops a guide
+            if not self.__dict__.get("_handover_failed"):
+                self.__dict__["_handover_failed"] = True
+                self.say(handover.LINE_FAILED)
+            return prompt
+        if not self.__dict__.get("_handover_said_" + role):
+            self.__dict__["_handover_said_" + role] = True
             self.say(handover.LINE_SENT % (came_from, agent, len(text.encode("utf-8", "replace"))))
         return prompt + "\n\n" + text
 
@@ -3012,7 +3041,10 @@ class _Run:
     def step_claim(self, state):  # 3, after the rules (G-0352): with UMWAYI_CLAIM=1 the repo says who runs this goal
         """With `UMWAYI_CLAIM=1` the goal must be claimed on the remote first. A goal another side holds is not an error
         and moves no state: this run ends with exit 2 and the cause `claim_held`. A claim that could not be made ends the same
-        way with `claim_failed` (fail closed). With the word unset nothing happens."""
+        way with `claim_failed` (fail closed). With the word unset nothing happens. G-0532: not again for a helper that takes a role
+        over after a usage limit (the goal is this run's already)."""
+        if self.__dict__.get("_swapping"):
+            return
         result = goalclaim.claim(self.root, self.goal, run_id=secrets.token_hex(4))
         if result.line:
             self.say(result.line)
@@ -3319,6 +3351,8 @@ class _Run:
         `umwayi/usagepause.py`): at most MAX_PAUSES times. Each new start has its own budget step, cap and run id. A run
         with a finding of its own (a stop, a guard file, a lost broker, an unchecked call, over its cap) is not repeated."""
         n = earlier = races = lock_races = 0
+        if role in ("guide", "check"):  # G-0532: a guide that takes the role over after a usage limit reads the same prompt
+            self.__dict__.setdefault("_redo_prompt", {})[role] = lambda text=prompt: text
         while True:
             res = self.run_child_once(role, argv, prompt, fp_fn, cap, before, agent, nonce_tag)
             usage = getattr(res.reader, "usage", None)
@@ -3386,8 +3420,8 @@ class _Run:
         and budget step are asked as for any start; its prompt is the same brief (rebuilt for how IT commits) and, for a builder,
         the hand over text (notes, code map slice, the files and diff left in the tree). The run is not ended, no try is counted
         and no round is used. Returns `(argv, prompt, cap, before, agent)` or None (no other helper: the old pause follows)."""
-        if os.environ.get(SEATS_ENV) != "1" or role not in ("builder", "tester") or self.worktree is None:
-            return None
+        if os.environ.get(SEATS_ENV) != "1" or role not in ("builder", "tester", "guide", "check") or self.worktree is None:
+            return None  # G-0532: the planning guide (role guide) and the guide's check run (role check) are swapped like a tester
         try:
             picked = self.pick_after_limit(role, agent, res)
         except _Done:
@@ -3405,11 +3439,20 @@ class _Run:
             self.__dict__.pop("_seated", None)
         self.say(f"Limit swap: the {role} helper {agent} of goal {self.goal} task {self.task} reached its usage limit, so {new} takes "
                  f"the {role} work on in the same worktree. No try is counted.")
-        self.step_rules(role, new, platform)
+        if role in ("guide", "check"):  # G-0532: what the limited guide printed goes to the next one with the notes and the code map
+            printed = self.__dict__.setdefault("_limit_printed", {}).setdefault(role, [])
+            lines = [scribe.clean_line(x, str(self.worktree)) for x in list(getattr(res.reader, "recent", ()) or [])[-40:]]
+            printed += [f"-- printed by {agent} before its limit:"] + [x for x in lines if x][-30:]
+            self.__dict__.setdefault("_limit_from", {})[role] = agent
+        self.__dict__["_swapping"] = True
+        try:
+            self.step_rules(role, new, platform)
+        finally:
+            self.__dict__.pop("_swapping", None)
         self.step_gate(new, self.worktree)
         cap, before = self.step_budget(role, new, platform)
         argv = child_argv(new, cap, self.worktree, options_for(platform, None, None),
-                          self.write_scope(role, platform, self.packet.files if role == "builder" else (),
+                          self.write_scope("plan" if role == "guide" else role, platform, self.packet.files if role == "builder" else (),
                                            self.own if role == "builder" else ()), run_id=secrets.token_hex(8))
         redo = self.__dict__.get("_redo_prompt", {}).get(role)
         prompt = redo() if redo is not None else ""
@@ -3418,7 +3461,7 @@ class _Run:
 
     def pick_after_limit(self, role, agent, res):
         """The agent that takes `role` over from `agent` (which stopped at its usage limit), or None. Writes the limit record."""
-        from umwayi import datarule, modelturn, roleseats
+        from umwayi import datarule, modelturn, rolerotation, roleseats
         loaded = agents.load(self.root)
         old = agents.find(loaded, agent)
         tail = "\n".join(str(x) for x in list(getattr(res.reader, "tail", []) or [])[-20:])
@@ -3433,8 +3476,11 @@ class _Run:
         keep = taken - {agent}
         if role == "builder":
             keep -= {self.canon(self.g.get("builder"))}  # the goal's own builder is the one that stopped (or an earlier stand in)
+        if role in ("guide", "check"):  # G-0532: the guide is drawn from the guide pool: proven guides, or an unproven one once a day
+            roleseats.mark_guide_limited(self.root, agent, until=roleseats.read_until(self.root, roleseats.LIMIT_FILE, "names").get(agent), now=now)
+            keep |= {self.canon(self.g.get("builder")), self.canon(self.g.get("tester"))}
         names = []
-        for name in roleseats.eligible(self.root, role):
+        for name in roleseats.eligible(self.root, "guide" if role in ("guide", "check") else role):
             other = agents.find(loaded, name)
             if name == agent or other.platform == old.platform or name in keep:
                 continue
@@ -3446,8 +3492,18 @@ class _Run:
         if not names:
             return None
         helper_of = {a.name: a.platform for a in loaded}.get
-        pick = roleseats.lru(self.root, role, names, helper_of)[0]
-        roleseats.mark(self.root, role, helper_of(pick) or "")
+        kind = "guide" if role in ("guide", "check") else role
+        ordered = roleseats.lru(self.root, kind, names, helper_of)
+        if kind == "guide":  # a proven guide first; the lru order breaks a tie
+            ordered = sorted(ordered, key=lambda n: not roleseats.guide_proven(helper_of(n)))
+        pick = ordered[0]
+        roleseats.mark(self.root, kind, helper_of(pick) or "")
+        if kind == "guide":
+            roleseats.mark_guide_tried(self.root, helper_of(pick))  # an unproven platform takes one guide seat a day
+            try:
+                rolerotation.save(self.root, "guide", pick, helper_of(pick))
+            except Exception:  # noqa: BLE001
+                pass
         return pick
 
     def usage_pause(self, role, n, reset):
@@ -3491,7 +3547,9 @@ class _Run:
         """G-0334: the scribe beside a builder run (`umwayi/scribe.py`): it maps the build as it is built and writes the notes,
         with no model call. Only for a builder with a task and a worktree; `UMWAYI_SCRIBE=0` turns it off. A fault in it is
         swallowed (one fixed line, once) and the run goes on exactly as it would without it."""
-        if role != "builder" or os.environ.get(SCRIBE_ENV) == "0" or not self.task or self.worktree is None:
+        if role == "guide" and os.environ.get(SEATS_ENV) != "1":  # G-0532: the planning guide's notes only matter when a swap can happen
+            return None
+        if role not in ("builder", "guide") or os.environ.get(SCRIBE_ENV) == "0" or not self.task or self.worktree is None:
             return None
         try:
             tree, root = str(self.worktree), self.root
@@ -5923,10 +5981,24 @@ class _PlanRun(_Run):
         return self.writer
 
     def agent_of(self, role):
-        return self.canon(self.g["guide"])
+        swapped = self.__dict__.get("_limit_agents", {}).get("guide")  # G-0532: the guide that took the plan over after a usage limit
+        return swapped or self.canon(self.g["guide"])
 
     def model_effort(self, role):
+        if self.__dict__.get("_limit_agents", {}).get("guide"):
+            return "", ""  # the goal's model words belong to the guide that was swapped out
         return self.g["guide_model"], self.g["guide_effort"]
+
+    def current_guide(self, agent, platform, argv):
+        """G-0532: the (agent, platform, argv) for the next planning start: when the guide was swapped at its usage limit the new guide
+        goes on (a second request to the same plan is never sent to the limited one), else the arguments as they were."""
+        now = self.agent_of("guide")
+        if now == agent:
+            return agent, platform, argv
+        platform = self.platform_of(now)
+        cap = int(argv[argv.index("--cap-uu") + 1])
+        return now, platform, child_argv(now, cap, self.worktree, options_for(platform, None, None), self.write_scope("plan", platform, (), ()),
+                                         run_id=secrets.token_hex(8))
 
     def ask_owner(self, cause, title):
         """Ask me first, a closed door, or a config problem before the plan exists: one queue decision, exit 3, and no
@@ -6139,8 +6211,9 @@ class _PlanRun(_Run):
         self.guide_mark = logbook_mark(self.root)  # G-0095: the entries of the guide run start here
         started = time.monotonic()
         res = self.run_child("guide", argv, prompt, None, cap, before, agent, None)
+        agent, platform, argv = self.current_guide(agent, platform, argv)  # G-0532: a guide swapped at its usage limit plans on
         word = self.plan_word(res, nonce)
-        if word == "builder":  # G-0397 (Q-1138): how the helper's run ended, in fixed words and numbers, never its text
+        if word in ("builder", "usagelimit"):  # G-0397 (Q-1138): how the helper's run ended, in fixed words and numbers, never its text
             self.say(guide_outcome_line(self.goal, res, time.monotonic() - started, getattr(self, "refused_requests", None)))
             _fc_code, _fc_limit, _fc_cls = _guide_facts(res)  # G-0400 (Q-1154): the same facts, kept for the next plan and vote
             failurectx.note(self.root, "refused_plan", goal=self.goal, agent=agent, cls=_fc_cls if _fc_cls in failurectx.CLASSES else
@@ -6171,6 +6244,7 @@ class _PlanRun(_Run):
         the task or name fewer files. A second plan that is still too large is refused as today with its own counts;
         a second answer that is not usable leaves the first refusal as it was. The second run is not started when the
         plan budget left does not cover it. The limit is never raised. Reads only; nothing is recorded."""
+        agent, platform, argv = self.current_guide(agent, platform, argv)  # G-0532
         first_res, size = res, getattr(self, "refused_size", None)
         lines = self.plan_size_lines_for(size, res, nonce)
         if not lines:
@@ -6238,6 +6312,7 @@ class _PlanRun(_Run):
         does not end as a valid plan (unclear, no answer, a refusal, a helper error, a cut off, a budget that does
         not cover it), the first valid plan stands and goes on to the judges with the facts, as before the replan.
         The second run is not started when the plan budget left does not cover it. Reads only; nothing is recorded."""
+        agent, platform, argv = self.current_guide(agent, platform, argv)  # G-0532
         first, first_res = getattr(self, "packets", None), res
         if not first:
             return res, None
@@ -6357,6 +6432,8 @@ class _PlanRun(_Run):
             if kept is not None:
                 self.packets = kept
             return "budget"
+        if res.code != 0 and getattr(res.reader, "usage", None) is not None:
+            return "usagelimit"  # G-0532: the guide stopped at its usage limit and no other guide took the plan on: not a refused plan
         if res.code != 0:
             b = block_since(self.root, run_mark(self.guide_mark, getattr(self, "my_runs", ())), only="Ask me first")  # G-0095: a later No does not replace it
             if b is not None:

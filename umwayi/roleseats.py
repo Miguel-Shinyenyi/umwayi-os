@@ -193,6 +193,7 @@ GUIDE_TRIED_FILE = ".umwayi/guides-tried.json"  # {platform: end of the day}: an
 GUIDE_OUT_S = 4 * 3600  # the same time as the builder mark of G-0517 (goalrun.HARD_FAULT_S)
 GUIDE_NOT_FAULT = ("covered", "budget", "guard", "stopped")  # refusal words that say nothing about whether the guide can plan
 GUIDE_OUT_LINE = "Guide %s is marked out for 4 hours: its plan was refused (reason %s)."
+LIMIT_WORDS = ("usagelimit",)  # G-0532: the refusal word of a plan that ended at the guide's usage limit with no other guide to take it on
 _WORD = re.compile(r"[a-z0-9_]{1,40}")
 
 
@@ -201,9 +202,22 @@ def guide_proven(platform) -> bool:
 
 
 def round_free(platform, word) -> bool:
-    """True when a refused plan of a guide of this platform does not use up a goal creation round: the platform is not proven as a guide and
-    the refusal word is not one of GUIDE_NOT_FAULT. The next guide plans the row again."""
+    """True when a refused plan of a guide of this platform does not use up a goal creation round: the plan ended at the guide's usage limit
+    (LIMIT_WORDS, any platform: a limit is not a refused plan, G-0532), or the platform is not proven as a guide and the refusal word is
+    not one of GUIDE_NOT_FAULT. The next guide plans the row again."""
+    if isinstance(word, str) and word in LIMIT_WORDS:
+        return True
     return isinstance(word, str) and word != "" and not guide_proven(platform) and word not in GUIDE_NOT_FAULT
+
+
+def mark_guide_limited(root, name, until=None, now=None) -> bool:
+    """G-0532: the guide `name` reached its usage limit: it is out as a guide until `until` (the return time its message named, else one
+    hour), whatever its platform. The guide draw (`eligible`, `pool`) skips it; it is back in every other role by the record of
+    `mark_out`. Never raises."""
+    try:
+        return set_mark(root, GUIDE_OUT_FILE, "names", name, until=until, now=now)
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+        return False
 
 
 def guides_blocked(root, now=None) -> set:
@@ -238,7 +252,7 @@ def mark_guide_out(root, name, word, now=None):
             return None
         from umwayi import agents
         plat = {a.name: a.platform for a in agents.load(Path(root))}.get(name)
-        if plat is None or not round_free(plat, word):
+        if plat is None or word in LIMIT_WORDS or not round_free(plat, word):  # a limit is marked with its own return time (`mark_guide_limited`)
             return None
         if not set_mark(root, GUIDE_OUT_FILE, "names", name, until=int(t) + GUIDE_OUT_S, now=t):
             return None
