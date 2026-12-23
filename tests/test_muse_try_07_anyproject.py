@@ -41,7 +41,7 @@ VERDICTS = ((1, "pass"), (2, "pass"))
 
 STORY = ("Before this change the cart page showed nothing after adding, so a shopper could not tell the cart held "
          "anything and left without buying, which cost the shop sales every day it stayed broken in that state.\n\n"
-         "Think of a market stall where the shopkeeper puts an apple in a bag behind the counter and shows an empty "
+         "A market stall where the shopkeeper puts an apple in a bag behind the counter and shows an empty "
          "counter, so the buyer walks away hungry although the bag is full and paid for in that same moment.\n\n"
          "The picture stops being true in one place: a stall keeper sees the bag, and this change only shows the "
          "count it wrote down at the time, which may lag behind the real cart when two tabs add at once.\n\n"
@@ -155,7 +155,7 @@ class PlantedProjectTests(unittest.TestCase):
                     self.assertNotIn(w, body)
             self.assertIn("acme-shop", body)
             self.assertIn("Made with acme-shop", body)
-            self.assertIn("Think of a market stall", body)
+            self.assertIn("A market stall", body)
             self.assertIn(f"{GOAL} {TASK}", title)
         finally:
             tmp.cleanup()

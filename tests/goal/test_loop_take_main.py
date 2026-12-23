@@ -54,9 +54,9 @@ class TakeCase(loop_tests.LoopCase):
         calls = []
         real = gg._spawn
 
-        def spawn(argv, home=False):
+        def spawn(argv, home=False, **kw):
             calls.append((list(argv), home))
-            answer = real(argv, home=home)
+            answer = real(argv, home=home, **kw)
             if after:
                 after(argv)
             return answer
