@@ -189,6 +189,41 @@ class PlantedPathIsNotARuleInputTests(unittest.TestCase):
         self.assertIsNotNone(real)
 
 
+class PlantedTmpScanTests(unittest.TestCase):
+    """Q-1236: a test that plants a path matcher rule must build its root with
+    planted_tmp(), or a random temp name that ends in a rule word flakes."""
+
+    TESTS = Path(__file__).resolve().parent
+
+    def offenders(self):
+        found = []
+        for path in sorted(self.TESTS.rglob("*.py")):
+            if path.name == "planted.py" or path.resolve() == Path(__file__).resolve():
+                continue
+            text = path.read_text(encoding="utf-8")
+            imports = re.search(r"^from tests\.planted import (.*)$", text, re.M)
+            if imports is None:
+                continue
+            names = imports.group(1)
+            plants = "path__" in text or "add_rules_file" in names or "RULES" in names
+            if not plants:
+                continue
+            for line in text.splitlines():
+                if re.search(r"\b(TemporaryDirectory|mkdtemp)\(", line) and "suffix=" not in line:
+                    found.append(path.relative_to(self.TESTS.parent).as_posix())
+                    break
+        return found
+
+    def test_no_test_that_plants_a_path_rule_makes_its_own_temp_folder(self):
+        found = self.offenders()
+        self.assertEqual(
+            found, [],
+            "These test files plant a path matcher rule but build their root with "
+            "TemporaryDirectory or mkdtemp. Use planted_tmp() from tests/planted.py: "
+            + ", ".join(found),
+        )
+
+
 RUN_RULES = (
     "rules:\n"
     "  - id: db-needs-owner\n"
