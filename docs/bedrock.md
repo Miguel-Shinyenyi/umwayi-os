@@ -45,6 +45,10 @@ With no file under `.aws` the gate check `sign in` fails with `Bedrock: no AWS l
 - One small test call first, then wait for the billing check. If the card is charged, stop every Bedrock call and tell the owner.
 - No Anthropic model on this route: the first call to one creates an AWS Marketplace agreement that can bill outside the credits.
 
+## Applied on 2026-12-24 (owner yes), and the rest of the proposed text
+
+The owner said yes on 2026-12-24 to the four models that passed the first bench: gpt-oss-20b, Qwen3 32B, Nova Pro and Nova Micro. Applied: three agents (`u-bedrock-gptoss` with `openai.gpt-oss-20b-1:0`, `u-bedrock-qwen` with `qwen.qwen3-32b-v1:0`, `u-bedrock-nova` with `amazon.nova-pro-v1:0` and `amazon.nova-micro-v1:0`) in the live `agents.yaml` and its Modal copy; the Bedrock provider (cap 11400 UU), the `bedrock` platform and four rate blocks in the live `units.yaml`; two rules entries in the live `rules.yaml`; the `credits.yaml` entry (12000 UU read 2026-12-23, in the repo); the three agents as guide and tester candidates in `deploy/projects.json` (no panel seat, no builder). Not applied: the other models and agents below. Ergo failed the bench (it reasons until the output limit), GLM 5.4 is not available for the account, and the rest did not pass every case. The old Proposed text follows for the models that may be added later.
+
 ## Proposed owner text (not applied)
 
 Nothing below is applied. Every file named here is the owner's. Prices were read on 2026-12-23 from the AWS model cards and from https://aws.amazon.com/bedrock/pricing/. Only active ids are listed: `models:` of the route are checked against the owner's families and the Legacy set (`routeplatform.bedrock_refused`). There is no Gemma agent: no Gemma model is Active on bedrock-runtime (Gemma 4 is on bedrock-mantle only, with no Converse call, and the Gemma 3 ids are Legacy).
