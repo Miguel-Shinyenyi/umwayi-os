@@ -41,10 +41,22 @@ LINE_OUT = "Panel: judge %s primer ended in %s, the vote is not asked."  # G-047
 OUT_CLASSES = ("usage_limit", "refused", "no_login")  # G-0476: a primer that ends so makes the ask fail at once too: it is not sent
 
 
+PRIMER_SLOW_S = 45  # G-0507 (e2e twelve: droid spent 60.6 s on a primer that ended in a 402): a primer slower than this that ends in a refusal ends the judge for the slice
+HOLD_S = 6 * 3600  # G-0507: an agent that refused with `used up` words and no return time, asked again after its first mark, is held out this long
+REFUSED_FILE = ".umwayi/judges-refused.json"  # G-0507: per agent, the epoch until which a refusal with no return time counts (24 hours)
+REFUSED_WINDOW_S = 24 * 3600
+LINE_HOLD = "Panel judge %s: held out for 6 hours after a refusal without a return time"
+LINE_SKIP = "Panel judge %s: primer skipped, it is out until %s."
+
+
 class Out(str):
     """G-0476: the vote prompt of a judge whose primer turn ended in one of OUT_CLASSES. The caller does not send it: the primer's own run
     stands for the ask, so the judge is marked out at once and the 62 s of the primer are not spent twice. `klass` is the class word."""
     klass = None
+    skipped = False  # G-0507: True when no primer ran at all (the agent's mark said it is out)
+    back = None  # G-0507: the return epoch of a skipped agent
+
+
 WHY_FILE = ".umwayi/panel-judge-why.log"
 WHY_LINES = 200
 WHY_TAIL = 6
@@ -117,7 +129,44 @@ def session_state(root, helper):
 LINE_SESSION = "Session: %s %s (judge run)"
 
 
-def before_vote(root, name: str, helper: str, prompt: str, turn, resume_platforms, out=print, ended=None) -> str:
+def note_refusal(root, name, now=None) -> bool:
+    """G-0507: `name` refused with `used up` words and no return time could be read. Kept for 24 hours as the epoch at which the note ends.
+    Names and times only. False when it cannot be written; never raises."""
+    try:
+        from umwayi import roleseats
+        t = time.time() if now is None else now
+        return roleseats.set_mark(root, REFUSED_FILE, "names", name, until=int(t) + REFUSED_WINDOW_S, now=t)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def precheck(root, names, out=print, now=None):
+    """G-0507: before a primer runs. Returns the return epoch when one of `names` is out now (its mark in `.umwayi/judges-at-limit.json`
+    is in the future), so the primer and the ask are both skipped. Else, when one of them refused in the last 24 hours with no return time
+    and its first mark has ended, it is held out for HOLD_S: the mark is written, the note is used up, and the return epoch is returned.
+    None when the agent may go on. Never raises."""
+    try:
+        from umwayi import roleseats
+        t = time.time() if now is None else now
+        marks = roleseats.read_until(root, roleseats.LIMIT_FILE, "names")
+        for n in names:
+            if isinstance(n, str) and marks.get(n, 0) > t:
+                return marks[n]
+        notes = roleseats.read_until(root, REFUSED_FILE, "names")
+        for n in names:
+            if isinstance(n, str) and notes.get(n, 0) > t:
+                until = int(t) + HOLD_S
+                roleseats.set_mark(root, roleseats.LIMIT_FILE, "names", n, until=until, now=t)
+                notes[n] = int(t) - 1  # used up: the hold is given once per refusal
+                roleseats._write_until(root, REFUSED_FILE, notes, t)
+                out(LINE_HOLD % n)
+                return until
+        return None
+    except Exception:  # noqa: BLE001  closed: the primer runs as before
+        return None
+
+
+def before_vote(root, name: str, helper: str, prompt: str, turn, resume_platforms, out=print, ended=None, now=None) -> str:
     """The prompt to send for this vote. May run the primer turn first through `turn(text)` (exit code, or an exception). Never raises.
     G-0476: `ended()` (optional) names the class word of the primer run after a bad exit; one of OUT_CLASSES returns an `Out` prompt."""
     try:
@@ -127,6 +176,13 @@ def before_vote(root, name: str, helper: str, prompt: str, turn, resume_platform
         if found is None:
             return prompt
         platform, key = found
+        back = precheck(root, [n for n in dict.fromkeys((helper, name))], out, now)  # G-0507: an agent that is out is not primed: no 60 s spent
+        if back is not None:
+            from umwayi import limitwindows
+            out(LINE_SKIP % (helper, limitwindows.back_text(back)))
+            gone = Out(prompt)
+            gone.klass, gone.skipped, gone.back = "usage_limit", True, back
+            return gone
         if key is None or platform not in resume_platforms:
             return with_shape(prompt)
         record = helpersession.read_record(root, key)

@@ -66,6 +66,7 @@ def slow_refusal(root, agent, now=None):
     except Exception:  # noqa: BLE001  closed: what cannot be counted is not marked
         return KEPT_FEW
 LINE_SLICE_OVER = "Panel judge %s: no ask was run, the slice time is used up (this is not a timeout of the judge)."  # G-0481
+LINE_SLOW_PRIMER = "Panel judge %s: its primer took %s s and ended in a refusal, the judge is out for this slice."  # G-0507
 LINE_REFUSED = "Panel judge %s: its run was refused by agent run (%s)."  # G-0472: a fixed word of `verdictwhy.REFUSAL_WORDS`, never the sentence
 
 
@@ -322,6 +323,16 @@ class JudgeLog:
                     klass = "usage_limit"  # limit words and a bad exit: the usage limit, named as one (G-0455: also when the exit class said `other`, as for Droid's 402)
                 self.unavailable.add(agent)  # G-0446: out for this vote; the rotation seats another helper and the vote is asked again
                 self._again = None
+            sp0 = note.get("split") if isinstance(note.get("split"), dict) else {}
+            if klass in ("usage_limit", "refused") and not fault and float(sp0.get("primer") or 0) > judgeprime.PRIMER_SLOW_S:
+                # G-0507 (e2e twelve: 60.6 s of primer for a 402): a slow primer that ends in a refusal ends the judge for the slice at once
+                if klass == "refused" and self.root is not None:
+                    self._mark_limit(agent, reply, note.get("until"))
+                self.bad[agent] = True
+                self.hard.add(agent)
+                self.unavailable.add(agent)
+                self._again = None
+                self.out(LINE_SLOW_PRIMER % (agent, round(float(sp0.get("primer") or 0), 1)))
             if klass == "slow_start" and not fault:  # G-0486: unavailable at once; it never counted as a timeout above (no exit code, no fault)
                 self.unavailable.add(agent)
                 self._again = None
@@ -338,6 +349,8 @@ class JudgeLog:
                             roleseats.set_mark(self.root, SLOW_FILE, "names", agent, until)
                             self.out(LINE_SLOW_OUT % agent)
             elif klass == "usage_limit" and not fault and self.root is not None and self._mark_limit(agent, reply, note.get("until")):
+                if not note.get("until") and not limitwindows.parse_reset(reply, time.time()):
+                    judgeprime.note_refusal(self.root, agent)  # G-0507: no return time was read: a second refusal inside 24 hours holds the agent out for 6 hours
                 self.out(judgelimit.line(self.root, agent))  # G-0446, G-0456: out until its return time; after it the next ask is the probe
             elif agent in self.unavailable:
                 pass
