@@ -44,8 +44,9 @@ def measured_spend(task, role="task"):
     if role != "task":
         v = m.get(role)
         return v if isinstance(v, int) and not isinstance(v, bool) else None
-    vals = list(m.values())
-    if any(not isinstance(v, int) or isinstance(v, bool) for v in vals):
+    # G-0511: an unmeasured check (None) counts as 0, the check is the cheapest role; a builder or tester reading must be measured
+    vals = [0 if (k == "check" and v is None) else v for k, v in m.items()]
+    if any(not isinstance(v, int) or isinstance(v, bool) for v in vals) or not any(k != "check" for k in m):
         return None
     return sum(vals)
 

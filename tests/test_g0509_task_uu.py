@@ -30,6 +30,10 @@ class PureTests(unittest.TestCase):
         self.assertEqual(taskuu.measured_spend(ok), 130)
         self.assertEqual(taskuu.measured_spend(ok, "builder"), 90)
         self.assertIsNone(taskuu.measured_spend(dict(ok, measured_uu={"builder": 90, "tester": None})))
+        self.assertEqual(taskuu.measured_spend(dict(ok, measured_uu={"builder": 90, "tester": 40, "check": None})), 130,
+                         "an unmeasured check counts as 0")
+        self.assertIsNone(taskuu.measured_spend(dict(ok, measured_uu={"builder": None, "tester": 40, "check": 5})))
+        self.assertIsNone(taskuu.measured_spend(dict(ok, measured_uu={"check": None})))
         self.assertIsNone(taskuu.measured_spend(dict(ok, measured_uu=None)))
         self.assertIsNone(taskuu.measured_spend({"state": "merged", "dropped": False, "spent_uu": 99}), "declared spend")
         self.assertIsNone(taskuu.measured_spend(dict(ok, state="queued")))
