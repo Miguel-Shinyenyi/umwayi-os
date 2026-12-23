@@ -2851,6 +2851,8 @@ def waiting_for_owner(ctx):
                 if t["dropped"]:
                     continue
                 if t["state"] == "needs owner":
+                    if gl.handled_gap(ctx.root, goal, task, t["reason"]) is not None:
+                        continue  # G-0527: the gap row is with goal creation, `handled_lines` says it
                     lines.append(f"goal {goal} task {task} needs you ({t['reason']}): umwayi goal answer {goal} {task} yes|no")
                 elif t["state"] == "in review":
                     number = goalpr.own_number(ctx.root, goal, task)
@@ -2872,6 +2874,27 @@ def waiting_for_owner(ctx):
     return lines
 
 
+def handled_lines(ctx):
+    """G-0527 (Q-1239, owner: automation first): the tasks that need the owner by state but whose gap row is open, so the panel and goal
+    creation act and the owner does not. Fixed words and ids only. Reads only."""
+    lines = []
+    try:
+        for goal in gs.list_goals(ctx.root):
+            g = gs.read_goal(ctx.root, goal)
+            if g["stopped"] or not g["approved"]:
+                continue
+            for task in gs.list_tasks(ctx.root, goal):
+                t = gs.read_task(ctx.root, goal, task)
+                if t["dropped"] or t["state"] != "needs owner":
+                    continue
+                got = gl.handled_gap(ctx.root, goal, task, t["reason"])
+                if got is not None:
+                    lines.append(f"goal {goal} task {task} ({t['reason']}): " + gl.HANDLED % got)
+    except (UmwayiError, OSError, KeyError, TypeError):
+        pass
+    return lines
+
+
 def _say_waiting(ctx, st):
     """Before a wait: the list of what waits for the owner, said again only when it changed since the last time."""
     lines = tuple(waiting_for_owner(ctx))
@@ -2881,6 +2904,10 @@ def _say_waiting(ctx, st):
         ctx.say(f"Owner list ({len(lines)}):", *[f"  {n}. {line}" for n, line in enumerate(lines, 1)])
         st.waiting_at = ctx.now
     st.waiting = lines
+    done = tuple(handled_lines(ctx))
+    if done and (done != getattr(st, "handled", None) or again):
+        ctx.say(f"Handled, no action for you ({len(done)}):", *[f"  {n}. {line}" for n, line in enumerate(done, 1)])
+    st.handled = done
 
 
 def _restart_due(ctx, st):

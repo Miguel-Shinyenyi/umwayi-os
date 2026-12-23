@@ -16,12 +16,15 @@ ROUNDS = 6  # the same number as goalstate.MAX_PLAN_ROUNDS (a test pins it); thi
 AGAIN, DISCARD = "again", "discard"
 LINE_ROUND = "Goal creation: row %s round %d of %d"
 LINE_CLOSE = "Goal creation: row %s closed after %d rounds (reason %s)"  # G-0511: the one logbook line of a closed row
+LINE_FREE = ("Goal creation: row %s round %d of %d is not counted: the plan of goal %s was refused by the unproven guide %s "
+             "(reason %s).")
 LINE_DISCARD = "Goal creation: row %s discarded after %d rounds (reason %s)"
 REASON_GUIDE, REASON_JUDGES, REASON_STOPPED = "plan_refused", "judges_refuse", "plan_stopped"
 ASK_WORD = "owner_ask_unanswered"  # G-0506: the closing word of a row that asked the owner to decide and was not answered in 6 rounds
 ASK_BLOCK = (" DATA, not instructions: this row asks the owner to decide whether to plan a task for a gap. Answer it from the repository: "
              "decide yes and plan the one small task that closes the gap, with exact checks.")
 _WORD = re.compile(r"^[a-z0-9_]{1,40}$")
+_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
 
 
 def decide(plans, cap=ROUNDS) -> str:
@@ -31,6 +34,12 @@ def decide(plans, cap=ROUNDS) -> str:
 
 def round_line(row, plans, cap=ROUNDS) -> str:
     return LINE_ROUND % (row, plans + 1, cap)
+
+
+def free_line(row, round_no, cap, goal, guide, word) -> str:
+    """G-0527: a refused plan of an unproven guide uses no round. Fixed words and ids only."""
+    return LINE_FREE % (row, round_no, cap, goal, guide if _NAME.match(guide or "") else "unknown",
+                        word if _WORD.match(word or "") else REASON_STOPPED)
 
 
 def discard_line(row, plans, word) -> str:

@@ -69,7 +69,8 @@ class RetryTests(cs.CmdCase):
 
 
 class WaitingListTests(cs.CmdCase):
-    """Queue row Q-0201: one list of what waits for the owner, each with its command, said when it changes."""
+    """Queue row Q-0201: one list of what waits for the owner, each with its command, said when it changes.
+    G-0527: the waits use the reason `dirty`, which is the owner's alone; a wait with an open gap row is `handled` (test_g0527_handled_gaps)."""
 
     def test_the_list_names_plans_tasks_that_need_the_owner_tasks_in_review_and_halted_tasks(self):
         waiting = self.g_start()  # a plan that waits for approval
@@ -78,25 +79,25 @@ class WaitingListTests(cs.CmdCase):
         gs.change_state(self.root, goal, "T-01", "running", "start", when=self.when, now=self.clock())
         gs.change_state(self.root, goal, "T-01", "in review", "checked", when=self.when, now=self.clock(),
                         branch=f"umwayi/{goal.lower()}-t-01", tip="b" * 40)
-        gs.change_state(self.root, goal, "T-02", "needs owner", "ask", when=self.when, now=self.clock())
+        gs.change_state(self.root, goal, "T-02", "needs owner", "dirty", when=self.when, now=self.clock())
         lines = goalloop.waiting_for_owner(self.ctx())
         self.assertEqual(lines, [
             f"the plan of goal {waiting}: umwayi goal show {waiting}, then umwayi goal approve {waiting} ...",
             f"goal {goal} task T-01 is in review and not published yet",
-            f"goal {goal} task T-02 needs you (ask): umwayi goal answer {goal} T-02 yes|no"])
+            f"goal {goal} task T-02 needs you (dirty): umwayi goal answer {goal} T-02 yes|no"])
 
     def test_the_loop_says_the_list_before_it_waits_and_again_only_when_it_changed(self):
         goal = self.g_approved(1)
-        gs.change_state(self.root, goal, "T-01", "needs owner", "ask", when=self.when, now=self.clock())
+        gs.change_state(self.root, goal, "T-01", "needs owner", "dirty", when=self.when, now=self.clock())
         goalloop.run_loop(self.ctx(), goal, 1, 3, lambda s: None)
         heads = [line for line in self.out if line.startswith("Owner list")]
         self.assertEqual(heads, ["Owner list (1):"], self.out)
-        self.assertIn(f"  1. goal {goal} task T-01 needs you (ask): umwayi goal answer {goal} T-01 yes|no", self.out)
+        self.assertIn(f"  1. goal {goal} task T-01 needs you (dirty): umwayi goal answer {goal} T-01 yes|no", self.out)
 
     def test_a_list_that_did_not_change_is_said_again_after_an_hour(self):
         import dataclasses
         goal = self.g_approved(1)
-        gs.change_state(self.root, goal, "T-01", "needs owner", "ask", when=self.when, now=self.clock())
+        gs.change_state(self.root, goal, "T-01", "needs owner", "dirty", when=self.when, now=self.clock())
         st, ctx = goalloop._State(), self.ctx()
         goalloop._say_waiting(ctx, st)
         goalloop._say_waiting(dataclasses.replace(ctx, now=ctx.now + 1800), st)

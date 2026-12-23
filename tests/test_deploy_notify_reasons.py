@@ -189,17 +189,17 @@ class RealRootReasonTests(GoalCase):
         self.assertEqual(s.plans, (goal,))
         self.assertEqual(s.plan_reasons, {})
 
-    def test_a_task_parked_as_ask_is_read_with_reason_ask_and_noticed_with_it(self):
+    def test_a_task_parked_as_dirty_is_read_with_reason_dirty_and_noticed_with_it(self):
         goal = self.approved(n=1)
-        gs.change_state(self.root, goal, "T-01", "needs owner", "ask", when=self.when, now=self.clock())
+        gs.change_state(self.root, goal, "T-01", "needs owner", "dirty", when=self.when, now=self.clock())
         s = rs.read(self.root, self.when)
         self.assertEqual(s.tasks.get((goal, "T-01")), "needs owner")
-        self.assertEqual(s.task_reasons.get((goal, "T-01")), "ask")
+        self.assertEqual(s.task_reasons.get((goal, "T-01")), "dirty")
         msgs = [m for m in notify.events("toy", self.when, None, s, 100) if m.key.startswith("needs owner:")]
         self.assertEqual(len(msgs), 1)
         self.assertIn(goal, msgs[0].text)
         self.assertIn("T-01", msgs[0].text)
-        self.assertIn("reason ask", msgs[0].text)
+        self.assertIn("reason dirty", msgs[0].text)
         self.assertTrue(notify.safe(msgs[0].text))
 
 
