@@ -18,7 +18,7 @@ environment variables listed next to it:
     umwayi-ntfy        NTFY_TOPIC             a long random topic name for notifications
     umwayi-blocklist   UMWAYI_BLOCKLIST       names that must never be pushed, one per line
     umwayi-cli-signin  CLAUDE_CODE_OAUTH_TOKEN  the subscription token `claude setup-token` prints (not an API key)
-No API key is used anywhere (the owner 2026-12-17): every AI helper is a signed-in CLI on a subscription, and the
+No API key is passed as an environment variable (the owner 2026-12-17): every AI helper is a signed-in CLI, and the AWS login of Bedrock sits in login files like the others (G-0548). The
 Secret umwayi-helper is gone. Modal has no optional Secret, so a deploy needs umwayi-cli-signin to exist. A CLI that keeps
 its sign-in in login files has no variable to put there (docs/modal-deploy.md lists each as an owner decision).
 Volumes: besides each project's own Volume, one private Volume `umwayi-cli-logins` holds the sign ins of the helper CLIs, a
@@ -68,7 +68,8 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 PROJECTS = pj.load()
 
 _base = modal.Image.debian_slim(python_version="3.12").apt_install("git", "gh", "util-linux", "passwd", "curl",
-                                                                   "ca-certificates", "xz-utils", "libsecret-1-0")
+                                                                   "ca-certificates", "xz-utils", "libsecret-1-0",
+                                                                   "unzip", "less", "groff-base")
 for _command in imagecmds.NODE_COMMANDS:
     _base = _base.run_commands(_command)
 if HELPER_VERSION:
@@ -78,7 +79,7 @@ for _package, _version in EXTRA_HELPERS:
 for _package, _version in EXTRA_PIP:
     _base = _base.run_commands(f"pip install {_package}=={_version}")
 for _command in (imagecmds.OPENCODE_COMMANDS + imagecmds.DROID_COMMANDS + imagecmds.AGY_COMMANDS + imagecmds.MUSE_COMMANDS
-                 + imagecmds.CURSOR_COMMANDS + imagecmds.HERMES_COMMANDS):
+                 + imagecmds.CURSOR_COMMANDS + imagecmds.HERMES_COMMANDS + imagecmds.AWSCLI_COMMANDS):  # G-0548: the AWS CLI v2
     _base = _base.run_commands(_command)
 # G-0319: `project_*` is a serialized function. Its body names `_slice` of this module, which is pickled by reference
 # (`deploy.modal_projects._slice`), so the container must be able to import `deploy` while it loads the function, before

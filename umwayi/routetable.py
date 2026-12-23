@@ -79,6 +79,10 @@ _RATE = (r"(?i)rate.?limit", r"(?i)usage.?limit", r"(?i)quota", r"(?i)too many r
 # with exit 1 (grok 1.0.116, read on the Mac, 2026-12-23). That is a usage limit: the helper is out for its window and a guide is swapped, not a refused plan.
 _GROK_NO_CREDIT = _FREE_USED_UP + (r"(?i)spending.?limit", r"(?i)run out of credits")
 
+# G-0548 (Amazon Bedrock through the AWS CLI v2): an account quota or a throttle is a usage limit, like the others (AWS docs, read 2026-12-23:
+# `ThrottlingException` is HTTP 429 "too many requests", `ServiceQuotaExceededException` a quota). The CLI itself retries three times first.
+_BEDROCK_LIMIT = _RATE + (r"(?i)ThrottlingException", r"(?i)ServiceQuotaExceededException")
+
 ROUTES = {
     "gemini": _r("gemini", "Gemini CLI", "gemini", ("-p",), _ALL, _RATE + (r"(?i)resource.?exhausted",),
                  "unverified: daily window", model_flag="-m",
@@ -125,6 +129,11 @@ ROUTES = {
     # Qwen's sign in is browser only and its OAuth needs a paid plan: not usable on Modal.
     "qwen": _r("qwen", "Qwen Code", "qwen", ("-p",), _ALL, _RATE, "unverified", free=False, headless_signin=False,
                signin="unknown"),
+    # G-0548: Amazon Bedrock through `aws bedrock-runtime converse` (AWS CLI v2). Text only (no tools, so no builder), a paid route (`free=False`),
+    # the model id is always named by the agent row (`models:` of agents.yaml), never here. Its sign in is `aws configure` (files under ~/.aws, no key in the
+    # environment). The words are those of `aws bedrock-runtime converse help`; the prompt goes through a private file, `routeplatform.bedrock_argv`.
+    "bedrock": _r("bedrock", "Amazon Bedrock (AWS CLI)", "aws", ("bedrock-runtime", "converse"), ("reviewer", "guide", "tester"), _BEDROCK_LIMIT,
+                  "unverified: account quota window, probed after the default hour", model_flag="--model-id", free=False, signin="aws configure"),
     "ollama": _r("ollama", "Ollama (laptop)", "ollama", ("run", "qwen2.5-coder:7b"), ("reviewer", "tester"),
                  (r"(?i)out of memory", r"(?i)model.*not found"), "never: runs on this machine", data="local"),
     "ollama-modal": _r("ollama-modal", "Ollama on Modal", "ollama", ("run", "qwen2.5-coder:7b"), ("reviewer", "tester"),

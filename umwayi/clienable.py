@@ -14,8 +14,8 @@ from pathlib import Path
 
 from umwayi import routeplatform
 
-CLIS = ("claude", "muse", "opencode", "codex", "copilot", "kimi", "amp", "droid", "vibe", "agy", "cursor", "grok", "gemini", "hermes")
-DEFAULT_OFF = ("kimi", "amp")  # the free rule refuses both (routeplatform.FREE_RULE); the owner may still switch them on, the rule still refuses
+CLIS = ("claude", "muse", "opencode", "codex", "copilot", "kimi", "amp", "droid", "vibe", "agy", "cursor", "grok", "gemini", "hermes", "bedrock")
+DEFAULT_OFF = ("kimi", "amp", "bedrock")  # kimi and amp: the free rule refuses both (routeplatform.FREE_RULE); the owner may still switch them on, the rule still refuses. G-0548: bedrock is a paid route, off until the owner enables it (docs/bedrock.md)
 PLATFORM_CLI = {"claude-code": "claude", "antigravity": "agy"}  # the platform word of agents.yaml -> the CLI name
 ENV_PREFIX = "UMWAYI_CLI_"
 FLAG_PREFIX = "SWITCH_CLI_"

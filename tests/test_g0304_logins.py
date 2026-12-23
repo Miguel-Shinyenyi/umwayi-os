@@ -49,7 +49,7 @@ class Base(unittest.TestCase):
 
 class SnapshotTests(Base):
     def test_the_list_names_each_cli_and_holds_names_only(self):
-        self.assertEqual(sorted(snapshot.LOGIN_PATHS), ["agy", "amp", "claude", "codex", "copilot", "cursor", "droid", "grok", "hermes", "kimi", "muse", "opencode", "vibe"])
+        self.assertEqual(sorted(snapshot.LOGIN_PATHS), ["agy", "amp", "bedrock", "claude", "codex", "copilot", "cursor", "droid", "grok", "hermes", "kimi", "muse", "opencode", "vibe"])  # G-0548: bedrock
         for path in snapshot.LOGIN_EXCLUDES:
             self.assertTrue(logins.safe_rel(path), path)
 
@@ -110,7 +110,7 @@ class InstallTests(Base):
         owned = []
         report = logins.install(self.mount, self.home, (4242, 4343), lambda path, uid, gid: owned.append((path, uid, gid)))
         self.assertEqual(sorted(report["present"]), ["claude", "codex", "kimi"])
-        self.assertEqual(sorted(report["absent"]), ["agy", "amp", "copilot", "cursor", "droid", "grok", "hermes", "muse", "opencode", "vibe"])
+        self.assertEqual(sorted(report["absent"]), ["agy", "amp", "bedrock", "copilot", "cursor", "droid", "grok", "hermes", "muse", "opencode", "vibe"])  # G-0548: bedrock
         self.assertEqual(report["refused"], [])
         self.assertFalse((self.home / "not-a-login").exists())
         self.assertFalse((self.home / "root").exists())
@@ -755,7 +755,8 @@ class InstallLineTests(unittest.TestCase):
         lines += list(imagecmds.NODE_COMMANDS) + list(imagecmds.OPENCODE_COMMANDS) + list(imagecmds.DROID_COMMANDS)
         lines += list(imagecmds.AGY_COMMANDS) + list(imagecmds.MUSE_COMMANDS)
         lines += list(imagecmds.CURSOR_COMMANDS) + list(imagecmds.HERMES_COMMANDS)  # G-0403
-        self.assertEqual(len(lines), 14)
+        lines += list(imagecmds.AWSCLI_COMMANDS)  # G-0548
+        self.assertEqual(len(lines), 15)
         for line in lines:
             self.assertIsNone(bad_install(line), line)
         self.assertEqual(sorted(p for p, _v in constant("EXTRA_HELPERS")),

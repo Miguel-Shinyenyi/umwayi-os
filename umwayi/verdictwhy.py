@@ -73,9 +73,11 @@ _EXIT_WORDS = (
     ("usage_limit", ("class rate_limited", "usage limit", "limit reached", "rate limit", "quota reached", "individual quota", "resource_exhausted", "too many requests",
                      "increase your limits", "out of credits", "hit your limit", "hit your session limit", "hit your weekly limit", "hit your opus limit", "hit your sonnet limit", "free usage exceeded",  # G-0482: Claude Code `You've hit your limit` (claudeissues.com/issue/47878; code.claude.com/docs/en/errors); OpenCode `Free usage exceeded` (github.com/anomalyco/opencode/issues/32391)
                      "out of free usage", "free_droid_core_unavailable", "payment required",
-                     "premium request", "monthly limit", "quota exceeded", "exceeded your quota", "no quota")),  # G-0466: Copilot's monthly premium requests used up (its limit pattern already matched, its exit class said other, so no agent was marked out)  # G-0455: Droid's free pool used up (402) is a usage limit  # G-0430: agy printed `Individual quota reached` and `RESOURCE_EXHAUSTED` (e2e four); no bare `quota`
+                     "premium request", "monthly limit", "quota exceeded", "exceeded your quota", "no quota",
+                     "throttlingexception", "servicequotaexceeded")),  # G-0548: Amazon Bedrock, an account quota or a throttle (HTTP 429)  # G-0466: Copilot's monthly premium requests used up (its limit pattern already matched, its exit class said other, so no agent was marked out)  # G-0455: Droid's free pool used up (402) is a usage limit  # G-0430: agy printed `Individual quota reached` and `RESOURCE_EXHAUSTED` (e2e four); no bare `quota`
     ("no_login", ("not logged in", "not signed in", "sign in", "sign-in", "log in", "login", "unauthorized", "authentication", "credential",
-                  "401", "403", "class auth_required")),
+                  "401", "403", "class auth_required",
+                  "expiredtokenexception", "accessdeniedexception", "unable to locate credentials")),  # G-0548: Amazon Bedrock
     ("catalog_not_ready", ("class catalog_not_ready", "model catalog never became ready")),  # G-0438: before no_model, whose needle `no model` also fits `No models are available`
     ("no_model", ("model not found", "unknown model", "no such model", "model is not available", "no model", "does not exist or you lack access",
                   "providermodelnotfound", "class model_not_found")),

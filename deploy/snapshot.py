@@ -52,6 +52,8 @@ LOGIN_PATHS = {
     # G-0403: Hermes keeps its OAuth refresh token in `~/.hermes/auth.json` (the vendor's docs, read 2026-12-21; UNVERIFIED on
     # Modal). Whole folder rule, like Cursor and Grok.
     "hermes": (".hermes",),
+    # G-0548: the AWS CLI v2 keeps what `aws configure` wrote in `~/.aws/credentials` and `~/.aws/config` (AWS docs, read 2026-12-23). Names only.
+    "bedrock": (".aws",),
 }
 # The one credential file of a CLI, where it is known: only these files are copied into a slice and written back, never the
 # folder around them (sessions, logs and caches). Names only. Sources: codex from its docs (UNVERIFIED on the image), muse
@@ -68,6 +70,7 @@ LOGIN_FILES = {
     # droid: the two files that its own `droid doctor` read as the stored credential, from the owner's listing of
     # `.factory` on 2026-12-18 (no system keychain in a container, so the key sits beside the file). Both are needed.
     "droid": (".factory/auth.v2.file", ".factory/auth.v2.key"),
+    "bedrock": (".aws/credentials", ".aws/config"),  # G-0548
 }
 LOGIN_EXCLUDES = tuple(path for paths in LOGIN_PATHS.values() for path in paths)
 # G-0364 (the owner, 2026-12-18: one session per helper and project, kept for the whole build): the SESSION history of a CLI is

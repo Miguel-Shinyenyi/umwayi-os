@@ -80,6 +80,9 @@ def _keyish(text) -> bool:
 _BEARER = re.compile(r"(?i)\bbearer\b")
 _EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[A-Za-z]{2,}")
 _ABS = re.compile(r"(?<![\w.:-])(~/[^\s\"'`:;,)]*|/[^\s\"'`:;,)]*)")
+# G-0548: an AWS secret access key is 40 characters of base64 (`/` and `+` break the token run, so no run of 20 was found), and an access key id is AKIA or ASIA and 16 more.
+_AWS_SECRET = re.compile(r"(?<![A-Za-z0-9/+])(?=[A-Za-z0-9/+]*[A-Z])(?=[A-Za-z0-9/+]*[a-z])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])")
+_AWS_KEY_ID = re.compile(r"\b(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b")
 _WORDISH = re.compile(r"(?i)\b(password|passwd|secret|api[_-]?key|authorization)\b\s*[:=]")
 _PY_DEF = re.compile(r"^[ \t]*(?:async[ \t]+)?(?:def|class)[ \t]+([A-Za-z_][A-Za-z0-9_]*)", re.M)
 _JS_DEF = re.compile(r"^[ \t]*(?:export[ \t]+)?(?:default[ \t]+)?(?:async[ \t]+)?(?:function\*?|class)[ \t]+([A-Za-z_$][A-Za-z0-9_$]*)",
@@ -143,7 +146,7 @@ def clean_line(line, worktree=None):
     text = "".join(c for c in line if c.isprintable()).strip()
     if not text:
         return None
-    if _keyish(text) or _BEARER.search(text) or _EMAIL.search(text) or _WORDISH.search(text):
+    if _keyish(text) or _BEARER.search(text) or _EMAIL.search(text) or _WORDISH.search(text) or _AWS_SECRET.search(text):
         return None
     base = os.path.abspath(worktree) if worktree else None
     for m in _ABS.finditer(text):
@@ -177,6 +180,7 @@ def scrub_message(text, limit=LINE_MAX, worktree=None) -> str:
         return "<path>"
 
     out = _ABS.sub(_path, out)
+    out = _AWS_KEY_ID.sub("<redacted>", _AWS_SECRET.sub("<redacted>", out))
     out = re.sub(_KEYISH.pattern, "<redacted>", out)
     return out[:limit]
 

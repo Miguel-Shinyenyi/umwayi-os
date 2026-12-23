@@ -42,7 +42,7 @@ class Base(unittest.TestCase):
 
 class AllowlistTests(Base):
     def test_the_list_names_files_under_login_paths_and_the_folders_stay_excluded(self):
-        self.assertEqual(sorted(snapshot.LOGIN_FILES), ["codex", "droid", "muse", "opencode"])
+        self.assertEqual(sorted(snapshot.LOGIN_FILES), ["bedrock", "codex", "droid", "muse", "opencode"])  # G-0548
         self.assertEqual(snapshot.LOGIN_FILES["codex"], (".codex/auth.json",))
         self.assertEqual(snapshot.LOGIN_FILES["muse"], (".config/muse/auth.json",))
         self.assertEqual(snapshot.LOGIN_FILES["droid"], (".factory/auth.v2.file", ".factory/auth.v2.key"))  # from the owner's listing

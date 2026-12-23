@@ -26,7 +26,7 @@ COMMANDS = {
     "amp": ("usage",),
     "grok": ("models",),
 }
-NO_COMMAND = ("copilot", "kimi", "vibe")  # their help shows no read only status command: the session probe is their check
+NO_COMMAND = ("copilot", "kimi", "vibe", "bedrock")  # G-0548: `aws sts get-caller-identity` would be an AWS call whose output holds an account id: none is made, the route checks that the login files exist (`routeplatform.aws_login_found`)  # their help shows no read only status command: the session probe is their check
 MAX_TEXT = 16 * 1024
 _NEGATIVE = re.compile(r"(?i)not\s+(?:logged|signed)\s*in|not\s+authenticated|unauthenticated|authentication\s+required|"
                        r"please\s+(?:log|sign)\s*in|no\s+accounts?|logged\s+out|run\s+[`'\"]?\w*\s*login")

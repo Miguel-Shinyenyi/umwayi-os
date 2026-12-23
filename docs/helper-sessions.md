@@ -92,6 +92,7 @@ run on a real helper, and the flip is an edit of this table (a test lists every 
 | gemini | Gemini | `--resume ID` | unverified (trial, assumed until a real run) |
 | grok | Grok | `-r ID` | unverified (trial, assumed until a real run) |
 | hermes | Hermes | `--resume ID` (id `local-` and 64 hex, read from the `hermes --resume ID` line) | verified on the Mac, 2026-12-21 (create and resume) |
+| bedrock | Amazon Bedrock | none: one Converse call per turn, nothing resumes | unverified (trial, no real call was made) |
 
 ## Decisions log
 
@@ -276,7 +277,7 @@ The owner asked on 2026-12-21: "you cannot create agents from amp, grok, cursor?
 route platform table (`umwayi/routeplatform.py`) now has three states:
 
 - `built`: copilot, codex, droid, vibe, antigravity. One real smoke on the Mac gave a verdict line.
-- `trial`: cursor, grok, hermes. The CLI has a session shape and the words of its own `--help`, and has not been
+- `trial`: cursor, grok, hermes, bedrock. The CLI has a session shape and the words of its own `--help`, and has not been
   proven. `agent check` says `trial (not proven yet; a failure is logged and shuffled)` and a start is allowed.
 - `refused`: auggie, qwen have no session shape, so a start says `not built yet (no session shape)`. Amp, kimi and gemini are refused on the free rule (G-0398, Q-1163): `not usable on the free rule (needs paid credits)`, `(no read only turn)`, `(client retired for individuals)`. Their rows stay declared; a start says so and starts nothing.
 
@@ -290,6 +291,7 @@ Words of a trial run (each from the CLI's own help):
 | grok | `--output-format json --permission-mode plan -p PROMPT` | `--always-approve` in place of the permission mode | `-r ID` |
 | hermes | none: refused as a reader | `chat --oneshot --yolo -q PROMPT` | `--resume ID` |
 | kimi | `--plan -p PROMPT` | `--yolo` | `-S ID` |
+| bedrock (program `aws`) | `bedrock-runtime converse --model-id ID --messages file://PATH ...` | refused: text only | none |
 
 The first run of a trial CLI shows whether these words work. A run that fails is not hidden:
 
@@ -310,3 +312,7 @@ What is built. (1) OpenCode: each agent has its own database `<root>/.umwayi/ope
 ## G-0546: headroom draw (owner, 2026-12-23)
 
 Question: how do the helpers avoid reaching their usage limit together, so a helper is restored when its turn comes again. Answer: the role draw looks at headroom first. `umwayi/headroom.py` keeps `.umwayi/helper-runs.json` (mode 0600, written whole, at most 200 runs per helper): the start time of each real model run per helper (platform word), noted once per start in `agents.run_agent`. The draw orders eligible helpers by `runs in the window / window hours` (the window of `limitwindows.WINDOWS`, a month window counts 30 days), fewest first, so a 1 hour window and a 5 hour window compare fairly. A tie goes to the helper seated longest ago (the old least recently used rule). With three or more eligible helpers, the helper with the most runs goes last while another has less than 70 percent of its count (the reserve rule; a soft preference, it is drawn when it is the only one left). A usage limit still marks the helper out as before and clears its ledger as of the return time, so it sorts first when it is back. The same order serves builder, tester, guide, check, judge and the limit swap pick. The slice end says `Helper window use: ...` and, once per helper, `Draw: NAME kept in reserve (...)`. This is not a cap and not a swap trigger: a swap happens only on a model usage limit, and the estimate never refuses or ends a run. The ledger lives under the project root `.umwayi/`, so the slice snapshot saves and restores it with the other limit records (code read, not run); the seed script names no `.umwayi/` file. Not proven on Modal: a restored ledger read on the first slice, and the real spread of usage limits over several slices. Test: `tests/test_g0546_headroom.py`.
+
+## G-0548: Bedrock (owner, 2026-12-23)
+
+Amazon Bedrock is a TRIAL route with no session: one Converse call per turn, the prompt in a private file. See [bedrock.md](bedrock.md) for the argument list, the credentials, the credit rules and the owner text.

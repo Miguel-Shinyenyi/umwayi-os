@@ -293,6 +293,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0541_files_omitted_cap.py` | `umwayi.json` |
 | `tests/test_g0543_grok_guide.py` | `umwayi.json` |
 | `tests/test_g0545_stuck_yes.py` | `umwayi.json` |
+| `tests/test_g0548_bedrock.py` | `docs` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |

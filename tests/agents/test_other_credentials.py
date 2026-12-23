@@ -6,6 +6,7 @@ from umwayi import agents
 
 EXPECTED = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GITLAB_TOKEN",
             "NPM_TOKEN", "NODE_AUTH_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+            "AWS_BEARER_TOKEN_BEDROCK",  # G-0548
             "GOOGLE_APPLICATION_CREDENTIALS", "AZURE_CLIENT_SECRET", "OPENAI_API_KEY", "HF_TOKEN",
             "HUGGING_FACE_HUB_TOKEN", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET")
 
@@ -19,7 +20,7 @@ def parent_env() -> dict:
 
 class OtherCredentialList(unittest.TestCase):
     def test_exact_names(self):
-        self.assertEqual(len(EXPECTED), 17)
+        self.assertEqual(len(EXPECTED), 18)
         self.assertEqual(len(set(agents.OTHER_CREDENTIAL_ENV)), len(agents.OTHER_CREDENTIAL_ENV))
         self.assertEqual(set(agents.OTHER_CREDENTIAL_ENV), set(EXPECTED))
 

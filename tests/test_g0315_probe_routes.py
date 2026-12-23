@@ -42,7 +42,7 @@ class OwnerAndPathsTests(unittest.TestCase):
     def test_agy_signs_in_under_the_gemini_folder_and_nothing_else_changed(self):
         self.assertEqual(snapshot.LOGIN_PATHS["agy"], (".gemini",))
         self.assertIn(".gemini", snapshot.LOGIN_EXCLUDES)  # a snapshot leaves it out, like every login path
-        self.assertEqual(sorted(snapshot.LOGIN_PATHS), ["agy", "amp", "claude", "codex", "copilot", "cursor", "droid", "grok",
+        self.assertEqual(sorted(snapshot.LOGIN_PATHS), ["agy", "amp", "bedrock", "claude", "codex", "copilot", "cursor", "droid", "grok",
                                                        "hermes", "kimi", "muse", "opencode", "vibe"])
 
     def test_every_probed_cli_has_a_login_path_and_a_route(self):
