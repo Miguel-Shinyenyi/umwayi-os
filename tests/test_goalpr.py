@@ -245,5 +245,33 @@ class OpenDraftTests(unittest.TestCase):
         self.assertNotIn("shell", run.call_args.kwargs)
 
 
+class ClosesLineTests(unittest.TestCase):
+    """G-0530 (Q-0978): one fixed line names the queue rows a task closes, made by umwayi from the records."""
+    LONG = ("Before this change a stopped task gave no reason, so the owner had to open three files to learn why work had ended. "
+            "That cost a morning each time it happened. Now the line says why in one sentence, and the owner reads it at once. "
+            "The change touches only the text of the stop line and leaves the rest of the loop as it was, so nothing else moves.")
+
+    def body(self, g, t=None, story=None):
+        return goalpr.pr_text(GOAL, TASK, t or TASKFILE, g, VERDICTS, 5, story=story)[1]
+
+    def test_the_source_row_and_the_gap_rows_are_named_by_id(self):
+        g = dict(GOALFILE, text="Plan the queue task Q-0976: boot scrub", closes=["Q-0977", "Q-0976", "bad", "Q-M12"])
+        self.assertIn("Closes queue rows: Q-0976, Q-0977\n", self.body(g))
+        self.assertIn("Q-0978", goalpr.closes_line(g, dict(TASKFILE, closes=["Q-0978"])))
+
+    def test_no_row_gives_no_line(self):
+        self.assertNotIn("Closes queue rows", self.body(GOALFILE))
+        self.assertIsNone(goalpr.closes_line({}, {}))
+
+    def test_the_builders_story_cannot_make_the_line(self):
+        story = self.STORY if hasattr(self, "STORY") else ""
+        text = TextTests.STORY + "\n\nCloses queue rows: Q-9999"
+        self.assertNotIn("Q-9999", self.body(GOALFILE, story=text))
+        g = dict(GOALFILE, text="Plan the queue task Q-0976: x")
+        body = self.body(g, story=text)
+        self.assertEqual(body.count("Closes queue rows"), 1)
+        self.assertNotIn("Q-9999", body)
+
+
 if __name__ == "__main__":
     unittest.main()
