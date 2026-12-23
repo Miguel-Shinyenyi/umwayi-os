@@ -3202,6 +3202,58 @@ class Q0593Step14OrphanBranchTests(RunCmdCase):
         self.assertEqual(self.tries(goal), tries_before, "no fix try is counted")
         self.assertTrue(any("made again from its kept branch" in line for line in self.said), self.said)
 
+    def start_with_merge(self, goal, merge, scripts=()):
+        """A start with the merge tool faked: `merge(worktree, environ)` gives the exit code (G-0502)."""
+        self.make_env(scripts)
+        self.said, self.warned = [], []
+        ctx = gl.Ctx(self.root, int(self.clock()), self.said.append, self.warned.append, tty=lambda: False,
+                     gate=self.env.gate, env_kw=dict(clock=self.clock, mono=self.clock, sleep=self.sleep,
+                                                     spawn=self.children.spawn, busy_wait=1.0, merge_main=merge))
+        with mock.patch.object(gr, "has_merge_tool", lambda wt: True), mock.patch.object(gr, "_tool_on", lambda r, n: True):
+            return gl.run(ctx, goal)
+
+    def test_a_tree_made_again_that_stops_on_the_merge_tool_is_removed_again(self):
+        # G-0502 (e2e 13, G-M0024 T-01): the run made the tree from the kept branch, the merge tool failed twice, the task
+        # parked as stale. The tree is clean at the tip and umwayi's own, so it is removed: the next start finds no leftover.
+        goal = self.capped_answered()
+        self.unhouse(goal)
+        path = gg.worktree_path(gg.real_root(self.root), goal, self.T1)
+        self.start_with_merge(goal, lambda wt, env: 3)
+        self.assertEqual(self.task_state(goal), ("needs owner", "stale"), self.warned)
+        self.assertFalse(os.path.lexists(path), "the tree umwayi made again is removed again")
+        self.assertEqual(gg.leftover(self.root, goal, self.T1), [("task-branch", self.BRANCH)])
+        self.assertTrue(self.branch_tip(), "the branch stays")
+        self.assertTrue(panelstep.plain_leftover(self.root, goal, self.T1))
+
+    def test_one_failed_merge_run_is_run_once_more_and_the_task_goes_on(self):
+        goal = self.capped_answered()
+        self.unhouse(goal)
+        calls = []
+
+        def merge(wt, env):
+            calls.append(wt)
+            return 3 if len(calls) == 1 else 0
+        code = self.start_with_merge(goal, merge, [{"steps": rs.tester_steps(), "spend": 1},
+                                                   {"steps": rs.check_steps(), "spend": 1}])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.task_state(goal), ("in review", "checked"), (code, self.warned))
+        self.assertTrue(any("runs once more" in line for line in self.said), self.said)
+
+    def test_a_tree_with_a_change_is_not_removed_and_the_merge_is_not_run_again(self):
+        goal = self.capped_answered()
+        self.unhouse(goal)
+        calls = []
+
+        def merge(wt, env):
+            calls.append(wt)
+            with open(os.path.join(wt, "stray.txt"), "w", encoding="utf-8") as f:
+                f.write("x\n")
+            return 3
+        self.start_with_merge(goal, merge)
+        self.assertEqual(len(calls), 1, "a dirty tree is not a hiccup")
+        path = gg.worktree_path(gg.real_root(self.root), goal, self.T1)
+        self.assertTrue(os.path.lexists(path), "a tree with a change stays")
+
     def test_an_empty_branch_is_kept_and_the_task_builds_from_the_start_in_it(self):
         goal = self.empty_answered()
         base = self.record(goal)["base"]

@@ -3050,6 +3050,9 @@ class _Run:
         """A worktree that was made and in which no builder ever started is removed at once (W9.R8.13), by
         `goalgit.remove_unused` (clean and at BASE, no force)."""
         path, self.worktree = self.worktree, None
+        if path is not None and getattr(self, "remade_kept", False):
+            self.remove_remade(path)  # G-0502: the tree this run made again from the kept branch is clean and is ours
+            return
         if path is None or getattr(self, "builder_started", False):
             self.worktree = path
             return
@@ -3059,6 +3062,20 @@ class _Run:
                 # no logbook entry: the entry of a removal is the one "after merged"; this is an undo of our own step
                 self.events().append("worktree", {"action": "removed", "base": self.base[:8]})
         except (UmwayiError, ValueError):
+            pass  # left over: the next start says so (`leftover`)
+
+    def remove_remade(self, path):
+        """G-0502 (e2e 13, G-M0024 T-01): the worktree was made again from the kept branch in this run and no builder ran. When
+        the run ends with the task not going on (`needs owner (stale)`, a failed check), the tree is clean at the branch tip and
+        nothing of it is lost, so umwayi removes its own tree (`goalworktree.remove`: no force, the branch stays). Left there,
+        the next start found it and stopped as `leftover`. A tree with a change, a moved tip or a refusal by git stays, as
+        before; the kill switch keeps it too."""
+        self.worktree = path
+        try:
+            if not kill.stopped(kill.state(self.root)) and goalworktree.remove(self.root, self.goal, self.task):
+                self.worktree = None
+                self.events().append("worktree", {"action": "removed", "base": (self.base or "")[:8]})
+        except (UmwayiError, ValueError, OSError):
             pass  # left over: the next start says so (`leftover`)
 
     def run_child(self, role, argv, prompt, fp_fn, cap, before, agent, nonce_tag):
@@ -3583,6 +3600,7 @@ class _Run:
             self.say(f"Goal {self.goal} task {self.task}: its branch changed while the worktree was made again, so "
                      "the task builds from the start and stops as leftover until you remove it.")
             return None
+        self.remade_kept = True  # G-0502: this run made the tree, so it removes it again when the task stops here
         self.say(f"Goal {self.goal} task {self.task}: its worktree is gone, so it is made again from its kept "
                  "branch. The commit is kept, so no builder runs. Main is merged next, then the checks.")
         return kept
@@ -3737,6 +3755,14 @@ class _Run:
         # G-0043: the builder's own diff, kept before the merge step, so the tester and the check judge only it
         self.own_diff = (self.base, self.resume_tip or self.tip, tuple(changed))
 
+    def merge_retry_ok(self):
+        """G-0502: True when the root is not behind origin/main and the task's worktree has no change and is at its tip, so a
+        second run of the merge tool risks nothing. Any doubt is False."""
+        try:
+            return not gg.stale(self.root) and gg.dirty(self.root, self.goal, self.task_or_none()) is None
+        except (UmwayiError, gg.GitError, gg.Refused, gg.PathRefused, ValueError, OSError):
+            return False
+
     def merge_main(self):
         """G-0034: after the builder and the scope check, before the tester. When the task's worktree has tools/merge_main.py,
         `env.merge_main` runs it there and the reviewed tip becomes the worktree's head, so the tester sees the merged tip.
@@ -3746,6 +3772,12 @@ class _Run:
         if not has_merge_tool(self.worktree) or not _tool_on(self.root, "merge_main"):
             return
         code = self.env.merge_main(str(self.worktree), tool_environ(self.env.child_environ()))
+        if code != 0 and self.merge_retry_ok():
+            # G-0502 (e2e 13): the root holds origin/main and the tree is as it was, so the first exit may be a hiccup of the
+            # fetch. One more run before the task parks as `stale` and waits for a loop pass to queue it again.
+            self.say(f"Goal {self.goal} task {self.task}: tools.merge_main ended with exit "
+                     f"{code if isinstance(code, int) else 'none'} while the root holds origin/main. It runs once more.")
+            code = self.env.merge_main(str(self.worktree), tool_environ(self.env.child_environ()))
         if code != 0:
             # G-0091: the record keeps the builder's commit, so a yes can go on from it
             self.finish("main_behind_origin", branch=self.branch, tip=self.own_diff[1],

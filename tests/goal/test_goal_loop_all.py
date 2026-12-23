@@ -179,6 +179,17 @@ class FailedTaskTests(AllCase):
         self.assertEqual(self.states(second), ["merged"])
         self.assertIn(f"goal {first} is halted", self.text())
 
+    def test_a_failed_task_that_halts_its_goal_is_fed_to_goal_creation_once(self):
+        # G-0502: a failed task that stays failed is a gap, like a wait (G-0495): one queue row, once per goal, task and reason
+        from umwayi import taskqueue
+        first, _second = self.g_ready(2), self.g_ready(1)
+        self.endings[first] = "failed"
+        self.loop_all()
+        self.loop_all()
+        rows = [r for r in taskqueue.open_tasks(self.root) if " parked as " in r.title]
+        self.assertEqual(len(rows), 1, self.text())
+        self.assertIn(f"{first} T-01 parked as failed_", rows[0].title)
+
     def test_an_error_that_leaves_no_failed_record_still_ends_the_loop(self):
         self.g_ready(1)
         with mock.patch.object(self, "fake_supervise", lambda env, g: gr.Outcome(2, "", "", "record")):

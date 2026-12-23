@@ -1439,6 +1439,20 @@ def _halt_why(ctx, goal, kept):
     return "Nothing queued can start past it."
 
 
+def _feed_stuck(ctx, goal, t):
+    """G-0502 (owner, 2026-12-23): a task that stays `failed` with no fix try left to ask for (the pass got here, so none was
+    asked) is a gap, as a wait is (G-0495): one queue row for main goal creation, once per goal, task and reason. A stopped
+    task is the owner's. Never raises."""
+    if t["state"] != "failed":
+        return
+    try:
+        from umwayi import gapfeed, goalfix
+        capped = goalfix.failed_tries(gl._events(ctx, goal, t["id"])[0]) >= goalfix.MAX_TRIES
+        gapfeed.feed_failed(ctx.root, goal, t["id"], t["reason"], capped, ctx.when)
+    except Exception:  # noqa: BLE001  the loop never stops for a feed back
+        pass
+
+
 def _end(ctx, goal):
     """Step 5: None, or (exit code, line) when the loop has nothing more to do for this goal."""
     try:
@@ -1453,6 +1467,7 @@ def _end(ctx, goal):
         if t["state"] in ("failed", "stopped"):
             if any(u["state"] == "queued" and gr.start_past(ctx.root, goal, u["id"])[0] for u in kept):
                 return None  # Muse try 6, step 2 (Q-0553): a later queued task starts past it
+            _feed_stuck(ctx, goal, t)
             return NO, (f"No: goal {goal} task {t['id']} is {t['state']} ({t['reason']}). {_halt_why(ctx, goal, kept)} "
                         f"The goal loop ends and starts nothing more. Read it with: umwayi goal report {goal}")
     if kept and all(t["state"] == "merged" for t in kept):
@@ -1494,6 +1509,7 @@ def _end_all(ctx, st):
     except UmwayiError:
         return (NO, "No: the records of a goal cannot be read. The goal loop ends."), set()
     for goal, (t, kept) in halted.items():
+        _feed_stuck(ctx, goal, t)
         st.note(ctx, f"Loop: goal {goal} task {t['id']} is {t['state']} ({t['reason']}), so goal {goal} is halted. "
                      f"{_halt_why(ctx, goal, kept)} Nothing more of it starts. "
                      f"Read it with: umwayi goal report {goal}")

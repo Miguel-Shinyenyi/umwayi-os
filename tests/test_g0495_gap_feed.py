@@ -61,3 +61,30 @@ class GapFeedTests(Case):
         for i in range(7):
             gapfeed.feed(self.root, "G-%04d" % (7000 + i), "T-01", "leftover", None, self.when)
         self.assertEqual(len(self.gaps()), gapfeed.MAX_OPEN)
+
+
+class FailedFeedTests(GapFeedTests):
+    """G-0502: a task that stays failed becomes one queue row, as a wait does."""
+
+    def test_the_owner_named_reasons_have_a_fixed_text_and_one_row_each(self):
+        for reason in ("scope", "builder"):
+            row = gapfeed.feed_failed(self.root, "G-M0011", "T-0" + str(len(self.gaps()) + 1), reason, False, self.when)
+            self.assertIsNotNone(row, reason)
+        self.assertEqual([r.title for r in self.gaps()],
+                         ["G-M0011 T-01 parked as failed_scope: re-plan the task so its files cover the change",
+                          "G-M0011 T-02 parked as failed_builder: re-plan the task smaller, or run it with another builder"])
+        self.assertIsNone(gapfeed.feed_failed(self.root, "G-M0011", "T-01", "scope", False, self.when), "once")
+
+    def test_a_reached_cap_feeds_fix_cap_whatever_the_reason(self):
+        gapfeed.feed_failed(self.root, "G-M0011", "T-01", "tests", True, self.when)
+        self.assertEqual(self.gaps()[0].title, "G-M0011 T-01 parked as fix_cap: %s" % gapfeed.FIX["fix_cap"])
+
+    def test_money_and_the_rules_are_never_fed(self):
+        for reason in ("budget", "readonly", "nothing"):
+            self.assertIsNone(gapfeed.feed_failed(self.root, "G-M0011", "T-01", reason, False, self.when), reason)
+        self.assertEqual(self.gaps(), [])
+
+    def test_the_cap_of_five_holds_for_failed_rows_too(self):
+        for i in range(7):
+            gapfeed.feed_failed(self.root, "G-%04d" % (7000 + i), "T-01", "scope", False, self.when)
+        self.assertEqual(len(self.gaps()), gapfeed.MAX_OPEN)

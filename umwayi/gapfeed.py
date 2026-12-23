@@ -38,7 +38,20 @@ FIX = {
     "rules_said_ask": "let a read only call pass the rules, or plan the step without that call",
     "tool_blocked_by_rule": "let a read only call pass the rules, or plan the step without that call",
     "ask": "plan the step so the helper needs no question, or answer it from the context",
+    "failed_scope": "re-plan the task so its files cover the change",
+    "failed_builder": "re-plan the task smaller, or run it with another builder",
+    "failed_tests": "re-plan the task so its tests can pass, or split it",
+    "failed_rejected": "re-plan the task so the checks and the guide accept it",
+    "failed_tester": "make its checks exact so a tester can run them",
+    "failed_check": "make its checks exact so the guide can judge it",
+    "failed_empty": "re-plan the task so it names a change to make",
+    "failed_stalled": "re-plan the task smaller so a helper can finish it",
+    "failed_looping": "re-plan the task smaller so a helper does not repeat itself",
+    "failed_timeout": "re-plan the task smaller so it ends in time",
+    "failed_outcome": "re-plan the task so its result is clear",
 }
+# the failed reasons that become a gap; `budget` and `readonly` are the owner's (money, the rules) and are not fed back
+FAILED_REASONS = tuple(w[len("failed_"):] for w in FIX if w.startswith("failed_"))
 
 
 def feedable(cause) -> bool:
@@ -80,6 +93,34 @@ def feed(root, goal, task, reason, facts, when):
     try:
         word = cause_word(reason, facts)
         if word is None or not feedable(word):
+            return None
+        text = title(goal, task, word)
+        if sum(MARK in r.title for r in taskqueue.open_tasks(root)) >= MAX_OPEN and taskqueue.find_open(root, "task", text) is None:
+            return None
+        row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
+        if added:
+            say(LINE % (row.id, goal, task, word))
+            return row.id
+        return None
+    except Exception:  # noqa: BLE001  the loop never stops for a feed back
+        try:
+            say(LINE_FAILED % (goal, task, reason))
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+
+def feed_failed(root, goal, task, reason, capped, when):
+    """G-0502: a task that stays `failed` and that no fix try works on any more (the cap of failed tries is reached, or the
+    loop reached it with no try to ask for) becomes one queue row, the same way as a wait. `capped` gives the word `fix_cap`;
+    else the word is `failed_` and the reason. A reason that is not in `FAILED_REASONS` (money, the rules) adds nothing.
+    Returns the row id or None. Never raises."""
+    try:
+        if capped:
+            word = "fix_cap"
+        elif reason in FAILED_REASONS:
+            word = "failed_" + reason
+        else:
             return None
         text = title(goal, task, word)
         if sum(MARK in r.title for r in taskqueue.open_tasks(root)) >= MAX_OPEN and taskqueue.find_open(root, "task", text) is None:
