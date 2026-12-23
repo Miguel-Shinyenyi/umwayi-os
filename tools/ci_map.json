@@ -477,6 +477,7 @@
   "tests/test_g0495_gap_feed.py": ["umwayi.json"],
   "tests/test_g0496_loop_restart.py": [],
   "tests/test_g0498_review547.py": ["umwayi.json"],
+  "tests/test_g0499_slow_cap_restart.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
