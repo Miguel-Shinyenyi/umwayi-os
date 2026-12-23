@@ -168,7 +168,7 @@ class ArgvTests(unittest.TestCase):
                 routeplatform.exec_argv("bedrock", "/x/aws", "P", model=model, messages_file="/t/m.json")
             self.assertEqual(str(caught.exception), ANTHROPIC, model)
             self.assertEqual(routeplatform.bedrock_refused(model), ANTHROPIC)
-        self.assertIsNone(routeplatform.bedrock_refused("openai.gpt-oss-120b"))
+        self.assertIsNone(routeplatform.bedrock_refused("openai.gpt-oss-120b-1:0"))
 
     def test_a_writer_and_a_missing_model_are_refused_with_fixed_lines(self):
         with self.assertRaises(ValueError) as caught:
@@ -201,12 +201,12 @@ class ArgvTests(unittest.TestCase):
             text = f"agents:\n  - name: u-bedrock\n    platform: bedrock\n    command: aws\n    workdir: {work}\n{extra}"
             return agents.check_text(text, root)
 
-        found, problems = check("    models: [openai.gpt-oss-120b, moonshot.kimi-k2-thinking]\n")
+        found, problems = check("    models: [openai.gpt-oss-120b-1:0, moonshot.kimi-k2-thinking]\n")
         self.assertEqual(problems, [])
-        self.assertEqual(found[0].models, ("openai.gpt-oss-120b", "moonshot.kimi-k2-thinking"))
+        self.assertEqual(found[0].models, ("openai.gpt-oss-120b-1:0", "moonshot.kimi-k2-thinking"))
         _, problems = check("")
         self.assertTrue(any("models is required" in str(p) for p in problems), problems)
-        _, problems = check("    models: [openai.gpt-oss-120b, us.anthropic.claude-haiku]\n")
+        _, problems = check("    models: [openai.gpt-oss-120b-1:0, us.anthropic.claude-haiku]\n")
         self.assertTrue(any(ANTHROPIC in str(p) for p in problems), problems)
         _, problems = check("    models: [m-one]\n    writes: true\n")
         self.assertEqual(problems, [])  # the row is valid, a start of a writer is refused (above)
@@ -416,7 +416,7 @@ class SpendTests(unittest.TestCase):
 
     def report(self, usage):
         run = agents._Run.__new__(agents._Run)
-        run.agent = agent_of(model="openai.gpt-oss-120b", models=())
+        run.agent = agent_of(model="openai.gpt-oss-120b-1:0", models=())
         run.route_usage = usage
         return run._bedrock_report()
 
@@ -442,7 +442,7 @@ class SpendTests(unittest.TestCase):
         report = self.report({"input": 120, "output": 45})
         reading = units.reading(u, "bedrock", report, True, 10 ** 6)
         text = budget.settle_text("r1", "u-bedrock", "bedrock", 10 ** 6, reading, report)
-        self.assertIn("openai.gpt-oss-120b", text)
+        self.assertIn("openai.gpt-oss-120b-1:0", text)
         self.assertIn("input 120", text)
         self.assertIn("output 45", text)
         self.assertIn("reports accepted 1", budget.settle_checked(u, reading, report))
@@ -532,7 +532,7 @@ def owner_blocks():
 
 
 RATE_BLOCK = """models:
-  openai.gpt-oss-120b:
+  openai.gpt-oss-120b-1:0:
     input:
       value: 1000000
       date: 2026-12-23
@@ -563,7 +563,7 @@ class DocsTests(unittest.TestCase):
         uncommented = uncommented.replace("TODO owner: one block per model id of the agent row, micros of a dollar per million tokens, from the AWS price page.\n", "")
         uncommented = uncommented.replace("PRICE", "1000000").replace("YYYY-MM-DD", "2026-12-23")
         (root / "units.yaml").write_text("version: 1\npublic: true\n" + uncommented, encoding="utf-8")
-        self.assertIn("openai.gpt-oss-120b", units.load(root, TODAY).models)
+        self.assertIn("openai.gpt-oss-120b-1:0", units.load(root, TODAY).models)
 
     def test_the_page_has_the_four_parts_and_no_em_dash_and_is_linked(self):
         text = (REPO / "docs" / "bedrock.md").read_text(encoding="utf-8")

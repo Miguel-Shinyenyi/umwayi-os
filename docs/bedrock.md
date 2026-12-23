@@ -56,7 +56,7 @@ agents:
     command: aws
     workdir: /absolute/path/to/a/work/folder
     models:
-      - openai.gpt-oss-120b
+      - openai.gpt-oss-120b-1:0
       - moonshot.kimi-k2-thinking
 ```
 
@@ -74,7 +74,7 @@ providers:
       cap_uu: 1000
 # TODO owner: one block per model id of the agent row, micros of a dollar per million tokens, from the AWS price page.
 # models:
-#   openai.gpt-oss-120b:
+#   openai.gpt-oss-120b-1:0:
 #     input:
 #       value: PRICE
 #       date: YYYY-MM-DD
