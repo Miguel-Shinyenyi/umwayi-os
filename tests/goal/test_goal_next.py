@@ -11,7 +11,7 @@ from tests.goal import cmdsupport as cs
 from umwayi import cli
 from umwayi import goal as gl
 from umwayi import goalstate as gs
-from umwayi import guidance, kill, taskqueue
+from umwayi import guidance, kill, roundloop, taskqueue
 
 
 def row(qid, kind="task", title="Add a thing", status="open"):
@@ -187,28 +187,30 @@ class NoDuplicateWorkTests(NextCase):
         self.assertEqual(self.call_next(scripts=self.plan_scripts()), 2)  # both rows are in work: nothing is made
         self.assertEqual(len(gs.list_goals(self.root)), 2)
 
-    def test_a_row_refused_twice_is_passed_over_and_stays_open_for_the_owner(self):
-        """Seen 2026-12-12: G-0141 and G-0142 were both planned from Q-0067 and both refused."""
+    def test_a_row_with_no_plan_goes_round_five_times_then_is_discarded(self):
+        """Seen 2026-12-12: G-0141 and G-0142 were both planned from Q-0067 and both refused. G-0503: the row goes round again, then is closed."""
         self.queue(row("Q-0001", title="A row no plan fits"), row("Q-0002", title="The next work item"))
-        for _ in range(gl.MAX_ROW_PLANS):
+        for n in range(roundloop.ROUNDS):
             self.assertEqual(self.call_next(scripts=[{"steps": [{"print": "no plan"}]}]), 2)
+            self.assertIn(f"Goal creation: row Q-0001 round {n + 1} of 5", "\n".join(self.out))
+            self.assertEqual(self.rows()["Q-0001"].status, "open")
         self.assertEqual(self.call_next(scripts=self.plan_scripts()), 0, self.err)
         self.assertIn("Q-0002", gs.read_goal(self.root, gs.list_goals(self.root)[-1])["text"])
-        self.assertEqual(self.rows()["Q-0001"].status, "open")
-        self.assertIn("Queue row Q-0001 was planned 2 times with no plan that could be built", "\n".join(self.out))
+        self.assertEqual(self.rows()["Q-0001"].status, "closed")
+        self.assertIn("Goal creation: row Q-0001 discarded after 5 rounds (reason plan_refused)", "\n".join(self.out))
 
-    def test_a_row_whose_plan_was_stopped_before_approval_is_not_planned_again(self):
-        """Seen 2026-12-12: the judges refused the plan of G-0143, the goal was stopped, and the loop planned the same row
-        again as G-0144 with the same result."""
+    def test_a_row_whose_plan_was_stopped_before_approval_is_planned_again_with_the_reason(self):
+        """Seen 2026-12-12 and in e2e13 (G-M0017 to G-M0048): a stopped plan left the row waiting for ever. G-0503: it is planned again."""
         self.queue(row("Q-0001", title="A row whose plan the judges refuse"), row("Q-0002", title="The next work item"))
         self.assertEqual(self.call_next(scripts=self.plan_scripts()), 0, self.err)
         first = gs.list_goals(self.root)[-1]
         gs.stop_goal(self.root, first, "owner", when=self.when, now=self.clock())
         self.assertEqual(self.call_next(scripts=self.plan_scripts()), 0, self.err)
-        self.assertIn("Q-0002", gs.read_goal(self.root, gs.list_goals(self.root)[-1])["text"])
-        self.assertEqual(len(gs.list_goals(self.root)), 2)
-        self.assertIn(f"Queue row Q-0001 had a plan that was stopped before it was approved (goal {first})", "\n".join(self.out))
-        self.assertEqual({r.id: r.status for r in taskqueue.list_rows(self.root) if r.kind == "task"}["Q-0001"], "open")
+        second = gs.read_goal(self.root, gs.list_goals(self.root)[-1])["text"]
+        self.assertIn("Q-0001", second)
+        self.assertIn("plan 1 of this row was stopped before it was approved. Round 2 of 5", second)
+        self.assertIn("Goal creation: row Q-0001 round 2 of 5", "\n".join(self.out))
+        self.assertEqual(self.rows()["Q-0001"].status, "open")
 
     def test_a_gap_row_that_asks_the_owner_to_decide_is_passed_over_and_stays_open(self):
         """Seen 2026-12-12 in a real slice: 31 of 72 open rows were of this kind and the oldest, the loop planned a fix

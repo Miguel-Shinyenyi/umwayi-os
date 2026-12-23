@@ -56,7 +56,7 @@ from pathlib import Path
 
 from umwayi import agents, anyproject, budget, enforce, fsutil, goalbudget, goaldocs, goalgit as gg, goallog
 from umwayi import goalclaim, goalpacket as gp, goalrun as gr, goalstate as gs
-from umwayi import goalfix, goalpropose as gpr, needsyou
+from umwayi import goalfix, goalpropose as gpr, needsyou, roundloop
 from umwayi import goalwatch as gw, guidance, kill, logbook, rules, taskqueue, units
 from umwayi import goalwhy, goalworktree, routeplatform
 from umwayi.errors import ConfigError, UmwayiError, UsageError
@@ -303,7 +303,6 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
 
 
 _ROW_OF = re.compile(r"Plan the queue task (Q-[A-Z]?\d{4,}):")
-MAX_ROW_PLANS = 2  # how many goals may be planned from one queue row before the row is passed over
 
 
 def _row_goals(ctx) -> dict:
@@ -373,10 +372,9 @@ def _next_row(ctx):
     * a goal of it is merged, or its guide answered `covered` (the repository already does it): the row is closed
       through the queue writer, with the goal named as the reason, and the next row is looked at;
     * a goal of it still waits, is approved or runs: the row is in work and is passed over;
-    * a goal of it had a whole plan that was stopped before any approval (the panel's judges refused it, or the owner
-      stopped it): the row is passed over and one line says so. The same text would give the same plan again;
-    * MAX_ROW_PLANS goals of it were refused or stopped: the row is passed over and one line says so. It stays open
-      for the owner; it is never planned a third time by itself."""
+    * goals of it were refused or stopped before any approval (G-0503, `roundloop`): the row is planned again, the reason of the
+      earlier plan carried in the goal text, and `Goal creation: row Q round N of 5` is said; after the last round the row is
+      closed and `Goal creation: row Q discarded after N rounds (reason WORD)` is said."""
     planned = _row_goals(ctx)
     asks = 0
     module = _main_module(ctx.root)
@@ -399,24 +397,19 @@ def _next_row(ctx):
             except (UmwayiError, OSError):
                 ctx.say(f"Queue row {row.id} is done (goal {done}) but could not be closed. It is passed over.")
             continue
-        turned_down = next((name for name, g in goals if g["plan"] is not None and g["stopped"] and not g["approved"]), None)
-        # G-0437: a plan the judges refused with reasons (`plan_rounds` in its record) is planned again from the row until the
-        # last round (`gs.MAX_PLAN_ROUNDS`); after that, or for any other stop, the row waits for the owner
-        replan = turned_down is not None and all(isinstance(g.get(gs.ROUNDS_KEY), int) and g[gs.ROUNDS_KEY] < gs.MAX_PLAN_ROUNDS
-                                                 for name, g in goals if g["plan"] is not None and g["stopped"] and not g["approved"])
-        if turned_down is not None and not replan:
-            # a whole plan was made from this row and then stopped before any approval: the panel's judges refused it, or
-            # the owner stopped it. The same text gives the same plan again, so the row waits for the owner.
-            ctx.say(f"Queue row {row.id} had a plan that was stopped before it was approved (goal {turned_down}). "
-                    "It is passed over and waits for the owner.")
-            continue
         words = [("refused" if g["refused"] else _goal_word(ctx, name)) for name, g in goals]
         if any(w not in ("refused", "stopped") for w in words):
-            continue  # a goal of this row waits for approval, is approved or runs
-        if len(goals) >= (gs.MAX_PLAN_ROUNDS if replan else MAX_ROW_PLANS):
-            ctx.say(f"Queue row {row.id} was planned {len(goals)} times with no plan that could be built ({', '.join(n for n, _g in goals)}). "
-                    "It is passed over and waits for the owner.")
+            continue  # a goal of this row waits for approval, is approved or runs: the row is in work
+        # G-0437: a plan the judges refused with reasons (`plan_rounds` in its record) is planned again up to `gs.MAX_PLAN_ROUNDS`;
+        # G-0503: any other refused or stopped plan is planned again up to `roundloop.ROUNDS`; then the row is discarded
+        replan = bool(goals) and all(isinstance(g.get(gs.ROUNDS_KEY), int) and g[gs.ROUNDS_KEY] < gs.MAX_PLAN_ROUNDS
+                                     for name, g in goals if g["plan"] is not None and g["stopped"] and not g["approved"]) \
+            and any(g["plan"] is not None and g["stopped"] and not g["approved"] for name, g in goals)
+        cap = gs.MAX_PLAN_ROUNDS if replan else roundloop.ROUNDS
+        if roundloop.decide(len(goals), cap) == roundloop.DISCARD:
+            _discard_row(ctx, row, len(goals), roundloop.reason_word(goals[-1][1]))
             continue
+        ctx.say(roundloop.round_line(row.id, len(goals), cap))
         if asks:
             ctx.say(f"{asks} older queue row(s) ask you to decide about a gap and were passed over: nothing is planned from them.")
         if off_module:
@@ -429,6 +422,15 @@ def _next_row(ctx):
         ctx.say(f"{off_module} open queue row(s) are not of module {module}: nothing is planned from them. "
                 f"A row is marked for the module when its title starts with \"{_module_mark(module)}\".")
     return None
+
+
+def _discard_row(ctx, row, plans, word):
+    """G-0503: the row went round goal creation `plans` times and no plan was accepted: close it with a fixed reason and say so."""
+    try:
+        taskqueue.close(ctx.root, row.id, ctx.when, reason=f"goal creation made {plans} plans from it and none was accepted ({word})")
+        ctx.say(roundloop.discard_line(row.id, plans, word))
+    except (UmwayiError, OSError):
+        ctx.say(f"Queue row {row.id} went round goal creation {plans} times but could not be closed. It is passed over.")
 
 
 def _next_text(ctx):
@@ -447,6 +449,12 @@ def _next_text(ctx):
         if earlier:
             block = needsyou.replan_block(earlier[-1])
             text = (text[:gs.MAX_TEXT - max(700, len(block))] + block)[:gs.MAX_TEXT]
+
+            text = (text[:gs.MAX_TEXT - 700] + needsyou.replan_block(earlier[-1]))[:gs.MAX_TEXT]
+        else:  # G-0503: no recorded reasons: say how the newest earlier plan ended
+            before = _row_goals(ctx).get(row.id, [])
+            if before:
+                text = (text[:gs.MAX_TEXT - 300] + roundloop.carry_block(len(before), before[-1][1]))[:gs.MAX_TEXT]
     except UmwayiError:
         pass
     if not text.isprintable():

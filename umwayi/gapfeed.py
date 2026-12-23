@@ -15,6 +15,7 @@ import re
 import sys
 
 from umwayi import needsyou, taskqueue
+from umwayi.errors import UmwayiError
 
 MAX_OPEN = 5  # open rows of this kind at once: one slice of main goal creation reads up to 10 task rows, the gaps may not fill it
 MARK = " parked as "
@@ -87,6 +88,14 @@ def say(line) -> None:
     sys.stdout.flush()
 
 
+def closed_gap(root, text) -> bool:
+    """True when a closed task row has this title. No queue file means none."""
+    try:
+        return any(r.title == text for r in taskqueue.list_rows(root, "closed", "task"))
+    except (OSError, UmwayiError):
+        return False
+
+
 def feed(root, goal, task, reason, facts, when):
     """Queue one gap row for a task that has just parked as needs you. Returns the row id when a row was added, else None.
     Never raises: a failure is one line and the loop goes on."""
@@ -95,6 +104,8 @@ def feed(root, goal, task, reason, facts, when):
         if word is None or not feedable(word):
             return None
         text = title(goal, task, word)
+        if closed_gap(root, text):
+            return None  # G-0503: this gap went round goal creation and the row is closed (done or discarded): it is not fed again
         if sum(MARK in r.title for r in taskqueue.open_tasks(root)) >= MAX_OPEN and taskqueue.find_open(root, "task", text) is None:
             return None
         row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
