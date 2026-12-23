@@ -55,11 +55,14 @@ class NamesTests(TreeCase):
         self.assertEqual(names["may_answer"], {"umwayi/panel.py"})
         self.assertEqual(names["max_diff_chars"], {"deploy/shadow.py"})
 
-    def test_two_or_three_words_in_a_row_are_a_name(self):
-        got = pf.mentioned("Render the judge prompt, and keep may_answer as it is.")
+    def test_plain_words_are_no_name_but_written_identifiers_are(self):
+        got = pf.mentioned("Render the judge prompt, and keep may_answer and `judge_prompt` as it is.")
         self.assertIn("judge_prompt", got)
         self.assertIn("may_answer", got)
-        self.assertIn("render_the_judge", got)
+        self.assertNotIn("render_the_judge", got)
+        self.assertEqual(pf.mentioned("Render the judge prompt."), set())
+        self.assertNotIn("roles", pf.mentioned("Change Roles and GoalState."), "CamelCase needs two humps")
+        self.assertIn("goalstate", pf.mentioned("Change GoalState."))
         self.assertEqual(pf.mentioned(None), set())
 
 
@@ -70,25 +73,25 @@ class ElsewhereTests(TreeCase):
 
     def test_a_name_defined_only_in_a_file_the_task_does_not_list_is_found(self):
         # goal G-0204 task T-01 as it was planned
-        got = pf.elsewhere("List open goals in the judge prompt.", ["umwayi/panel.py"], self.names)
+        got = pf.elsewhere("List open goals in the judge_prompt.", ["umwayi/panel.py"], self.names)
         self.assertEqual(got, [("judge_prompt", ["deploy/shadow.py"])])
 
     def test_a_name_whose_file_is_listed_is_not_found(self):
-        self.assertEqual(pf.elsewhere("List open goals in the judge prompt.", ["deploy/shadow.py"], self.names), [])
+        self.assertEqual(pf.elsewhere("List open goals in the judge_prompt.", ["deploy/shadow.py"], self.names), [])
 
     def test_a_short_name_and_a_name_many_files_define_are_left_out(self):
-        self.assertEqual(pf.elsewhere("Keep seat of as it is.", [], self.names), [], "seat_of is shorter than MIN_NAME")
+        self.assertEqual(pf.elsewhere("Keep seat_of as it is.", [], self.names), [], "seat_of is shorter than MIN_NAME")
         common = {"judge_prompt": {"a.py", "b.py", "c.py"}}
-        self.assertEqual(pf.elsewhere("the judge prompt", [], common), [])
+        self.assertEqual(pf.elsewhere("the judge_prompt", [], common), [])
 
     def test_at_most_six_names_are_given(self):
         many = {f"name_number{i}": {"x.py"} for i in range(20)}
-        text = " ".join(f"name number{i}." for i in range(20))
+        text = " ".join(f"name_number{i}." for i in range(20))
         self.assertEqual(len(pf.elsewhere(text, [], many)), pf.MAX_FOUND)
 
 
 class FactsTests(TreeCase):
-    def facts(self, files, context=(), text="List open goals in the judge prompt."):
+    def facts(self, files, context=(), text="List open goals in the judge_prompt."):
         return pf.facts(self.root, [("T-01", text, files, context)]).get("T-01", [])
 
     def test_a_listed_file_says_what_it_defines_and_the_name_elsewhere_is_named(self):
@@ -131,7 +134,7 @@ class JudgeTextTests(TreeCase):
             return panelstep._plan_text(self.root, "G-0204")
 
     def packet(self, files, context=()):
-        return SimpleNamespace(id="T-01", size=60, goal="List open goals in the judge prompt.",
+        return SimpleNamespace(id="T-01", size=60, goal="List open goals in the judge_prompt.",
                                checks=("The judge prompt renders every open goal.",), files=tuple(files),
                                context=tuple(context))
 

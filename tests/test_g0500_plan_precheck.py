@@ -33,8 +33,7 @@ class UnitTests(unittest.TestCase):
     def test_a_defining_file_no_listed_file_covers_is_omitted(self):
         got = planfiles.omitted([("T-01", "Change behind_main and origin_main", ["umwayi/goalloop.py"], [])], root=self.dir.name)
         self.assertEqual(got, [("deploy/panelstep.py", "behind_main"), ("deploy/panelstep.py", "origin_main")][:1])
-        self.assertEqual(planfiles.omitted_line(got), "Files omitted: deploy/panelstep.py (behind_main). "
-                         "Add them to Files or say in the Goal why the task does not touch them.")
+        self.assertEqual(planfiles.omitted_line(got), "Add these files to Files, or remove the word behind_main from the checks: deploy/panelstep.py")
 
     def test_a_listed_or_context_file_covers_it_and_a_test_file_is_never_asked_for(self):
         for files, context in ((["deploy/panelstep.py"], []), (["umwayi/goalloop.py"], ["deploy/panelstep.py"])):
@@ -45,6 +44,33 @@ class UnitTests(unittest.TestCase):
     def test_nothing_to_read_gives_nothing(self):
         self.assertEqual(planfiles.omitted([("T-01", "Change behind_main", [], [])], root="/nonexistent-g0500"), [])
         self.assertEqual(planfiles.omitted_line([]), "")
+
+
+class PlainPhraseTests(unittest.TestCase):
+    """G-0540: the plan of Modal run e2e17 (G-M0059, G-M0060). `helper text` in a check sentence is not the name `helper_text`."""
+    TEXT = ("Add a gap row note for fix_cap. Check 6: A test shows that the body holds only fixed words and numbers and no helper text "
+            "from the event log. The reason word and the row title stay as they are.")
+    FILES = ["umwayi/gapfeed.py", "tests/test_gapfeed_fix_cap_detail.py", "tests/test_g0495_gap_feed.py", "docs-parts/status-log/x.md"]
+    CONTEXT = ["umwayi/gapfeed.py", "umwayi/goalfix.py", "tests/test_g0495_gap_feed.py", "tests/test_panel_approves.py"]
+    NAMES = {"helper_text": {"deploy/container.py"}, "reason_word": {"umwayi/roundloop.py"}, "row_title": {"umwayi/goalstate.py", "umwayi/scan.py"},
+             "gapfeedtool": {"umwayi/gaptool.py"}, "fix_cap": {"umwayi/gapfeed.py"}}
+
+    def test_a_plain_phrase_is_no_code_name(self):
+        self.assertEqual(planfiles.omitted([("T-01", self.TEXT, self.FILES, self.CONTEXT)], names=self.NAMES), [])
+        self.assertEqual(planfiles.faults(".", [("T-01", self.TEXT, self.FILES, self.CONTEXT)], names=self.NAMES), {})
+
+    def test_a_real_identifier_is_still_matched_in_every_written_form(self):
+        for text in ("Change helper_text now.", "Change `helper_text` now.", "Change deploy.helper_text now.", "Change HelperText now."):
+            names = {"helper_text": {"deploy/container.py"}, "helpertext": {"deploy/container.py"}}
+            got = planfiles.omitted([("T-01", text, ["umwayi/gapfeed.py"], [])], names=names)
+            self.assertEqual(len(got), 1, text)
+            self.assertEqual(got[0][0], "deploy/container.py")
+
+    def test_the_fixed_sentence_names_the_paths_and_the_name(self):
+        self.assertEqual(planfiles.omitted_line([("deploy/container.py", "helper_text"), ("umwayi/scan.py", "row_title")]),
+                         "Add these files to Files, or remove the word helper_text, row_title from the checks: deploy/container.py, umwayi/scan.py")
+        self.assertEqual(needsyou._omitted_text(["deploy/container.py (helper_text)"]),
+                         "Add these files to Files, or remove the word helper_text from the checks: deploy/container.py")
 
 
 class ReasonWordTests(unittest.TestCase):
@@ -94,7 +120,7 @@ class PrecheckTests(RoundCase):
         self.assertEqual(g[gs.REASONS_KEY]["files"], ["umwayi/other.py (behind_main)"])
         self.stop(goal)
         text = gl._next_text(gl.make_ctx(self.root, out=lambda s: None))
-        self.assertIn("Files omitted: umwayi/other.py (behind_main). Add them to Files or say in the Goal why the task does not touch them.", text)
+        self.assertIn("Add these files to Files, or remove the word behind_main from the checks: umwayi/other.py", text)
         self.assertEqual(needsyou.replan_round(text), 2)
 
     def test_a_plan_that_lists_the_file_goes_to_the_judges(self):

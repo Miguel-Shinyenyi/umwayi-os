@@ -963,14 +963,14 @@ class Step5PlacesTests(unittest.TestCase):
     def test_the_planner_is_told_the_file_that_defines_the_named_thing(self):
         from umwayi import planfiles as pf
 
-        self.assertEqual(pf.places(self.root, "Render the judge prompt in small safe steps."),
+        self.assertEqual(pf.places(self.root, "Render the judge_prompt in small safe steps."),
                          ["The name judge_prompt from the owner's text is defined in: deploy/shadow.py."])
 
     def test_a_common_name_and_an_unknown_name_give_no_line(self):
         from umwayi import planfiles as pf
 
         self.assertEqual(pf.places(self.root, "Do the numbered piece of work now."), [])
-        self.assertEqual(pf.places(self.root / "missing", "Render the judge prompt now."), [])
+        self.assertEqual(pf.places(self.root / "missing", "Render the judge_prompt now."), [])
         self.assertEqual(pf.places(self.root, None), [])
 
     def test_at_most_six_names_reach_the_planner(self):
@@ -999,7 +999,7 @@ class Step5FaultsTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
 
-    def task(self, files, text="Render the judge prompt in small safe steps.", context=()):
+    def task(self, files, text="Render the judge_prompt in small safe steps.", context=()):
         return ("T-01", text, files, context)
 
     def test_a_listed_python_file_that_is_not_there_is_marked_as_new(self):
@@ -1053,7 +1053,7 @@ class Step5PromptTests(unittest.TestCase):
 
     def test_places_come_after_sizes_and_before_the_owner_text(self):
         self.assertIn("The name judge_prompt from the owner's text is defined in: deploy/shadow.py.",
-                      gr.planning_prompt("Render the judge prompt.", "n" * 16, sizes=["- a.py: 1 KB"],
+                      gr.planning_prompt("Render the judge_prompt.", "n" * 16, sizes=["- a.py: 1 KB"],
                                          places=["The name judge_prompt from the owner's text is defined in: "
                                                  "deploy/shadow.py."]))
         text = gr.planning_prompt("Make the thing.", "n" * 16, sizes=["- a.py: 1 KB"],
@@ -1072,9 +1072,9 @@ class Step5PromptTests(unittest.TestCase):
         (root / "deploy").mkdir(parents=True)
         (root / "deploy" / "shadow.py").write_text("def judge_prompt(number, nonce):\n    return ''\n",
                                                   encoding="utf-8")
-        self.assertEqual(gr.plan_places(str(root), "Render the judge prompt now."),
+        self.assertEqual(gr.plan_places(str(root), "Render the judge_prompt now."),
                          ["The name judge_prompt from the owner's text is defined in: deploy/shadow.py."])
-        self.assertEqual(gr.plan_places(str(root / "missing"), "Render the judge prompt now."), [])
+        self.assertEqual(gr.plan_places(str(root / "missing"), "Render the judge_prompt now."), [])
 
     def test_plan_fault_lines_is_empty_without_faults_and_capped_with_many(self):
         from types import SimpleNamespace
@@ -1166,9 +1166,9 @@ class Step5ReplanTests(CmdCase):
         rs2.git(self.root, "add", "umwayi/holder.py")
         rs2.git(self.root, "commit", "-q", "-m", "holder")
         wrong = {"steps": [{"result": "UMWAYI-PLAN",
-                             "body": {"tasks": [{"goal": "Render the judge prompt well.",
+                             "body": {"tasks": [{"goal": "Render the judge_prompt well.",
                                                 "context": ["umwayi/notes.md"],
-                                                "checks": ["The judge prompt renders every open goal."],
+                                                "checks": ["The judge_prompt renders every open goal."],
                                                 "size": 40, "files": ["umwayi/notes.md"]}]}}], "spend": 5}
         seen = self.start([wrong])
         self.assertEqual(self.children.started(), 1)
@@ -1273,11 +1273,11 @@ class Step5SecondRepairTests(CmdCase):
     second guide run; a listed file that is not in the tree and that the task does not make still does. When the
     hard fact sends the plan back, the block may still carry the elsewhere lines of the same plan as data."""
 
-    def plan_script(self, files, goal="Render the judge prompt well.", context=("umwayi/notes.md",)):
+    def plan_script(self, files, goal="Render the judge_prompt well.", context=("umwayi/notes.md",)):
         return {"steps": [{"result": "UMWAYI-PLAN",
                             "body": {"tasks": [{"goal": goal,
                                                "context": list(context),
-                                               "checks": ["The judge prompt renders every open goal."],
+                                               "checks": ["The judge_prompt renders every open goal."],
                                                "size": 40, "files": list(files)}]}}], "spend": 5}
 
     def start(self, scripts, goal="Build the thing the owner asked for, in small safe steps."):
@@ -1342,7 +1342,7 @@ class Step5SecondRepairTests(CmdCase):
         (root / "deploy").mkdir(parents=True)
         (root / "deploy" / "shadow.py").write_text("def judge_prompt(number, nonce):\n    return ''\n",
                                                   encoding="utf-8")
-        tasks = [("T-01", "Render the judge prompt in small safe steps.", ["docs/missing.md"], ())]
+        tasks = [("T-01", "Render the judge_prompt in small safe steps.", ["docs/missing.md"], ())]
         self.assertEqual(list(pf.missing_faults(root, tasks)), ["T-01"])
         self.assertNotIn("judge_prompt", "\n".join(pf.missing_faults(root, tasks)["T-01"]))
         self.assertIn("judge_prompt", "\n".join(pf.faults(root, tasks)["T-01"]))
@@ -1360,8 +1360,8 @@ class Step5SecondRepairTests(CmdCase):
         (root / "umwayi" / "holder.py").write_text("def judge_prompt(number, nonce):\n    return ''\n",
                                                   encoding="utf-8")
         (root / "umwayi" / "notes.md").write_text("notes\n", encoding="utf-8")
-        elsewhere_only = SimpleNamespace(id="T-01", goal="Render the judge prompt well.",
-                                         checks=("The judge prompt renders every open goal.",),
+        elsewhere_only = SimpleNamespace(id="T-01", goal="Render the judge_prompt well.",
+                                         checks=("The judge_prompt renders every open goal.",),
                                          files=("umwayi/notes.md",), context=("umwayi/notes.md",))
         self.assertEqual(gr.plan_fault_lines(str(root), [elsewhere_only]), [])
 

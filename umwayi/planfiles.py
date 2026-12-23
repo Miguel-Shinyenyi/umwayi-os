@@ -25,8 +25,10 @@ MAX_PRE_ROUNDS = 2  # plans sent back before the vote for the same omitted files
 FAULT_MAX_FILES = 6  # missing files named for one task; past it the rest are left out
 SKIP_DIRS = ("tests", "test", "node_modules", "dist", "build")
 _DEF = re.compile(r"^[ \t]*(?:async[ \t]+def|def|class)[ \t]+([A-Za-z_][A-Za-z0-9_]*)|^([A-Z][A-Z0-9_]{3,})[ \t]*(?::[^=\n]*)?=", re.M)
-_WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*")
 _SNAKE = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+")
+_TICKED = re.compile(r"`([A-Za-z_][A-Za-z0-9_]*)`")
+_CAMEL = re.compile(r"\b[A-Z][a-z0-9]+(?:[A-Z][A-Za-z0-9]*)+\b")
+_DOTTED = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+\b")
 _PATH = re.compile(r"[A-Za-z0-9_./-]{1,200}")
 
 
@@ -67,13 +69,15 @@ def index(root) -> dict:
 
 
 def mentioned(text: str) -> set:
-    """The names a task's words could mean: each run of two or three words joined by `_` ("judge prompt" gives
-    `judge_prompt`), and each name already written with `_`. Lower case."""
+    """The names a task's words write as code (G-0540): a name with `_` (`judge_prompt`), a name in backticks, a CamelCase name
+    (`GoalState`) and each part of a dotted name (`planfiles.omitted`). Lower case. Plain words are never joined into a name:
+    `helper text` in a check sentence is not `helper_text` (Modal run e2e17: that made `files_omitted` for a phrase)."""
     text = text if isinstance(text, str) else ""
-    words = [w.lower() for w in _WORD.findall(text.replace("_", " "))]
     out = {m.group(0).lower() for m in _SNAKE.finditer(text)}
-    for n in (2, 3):
-        out.update("_".join(words[i:i + n]) for i in range(len(words) - n + 1))
+    out.update(m.group(1).lower() for m in _TICKED.finditer(text))
+    out.update(m.group(0).lower() for m in _CAMEL.finditer(text))
+    for m in _DOTTED.finditer(text):
+        out.update(part.lower() for part in m.group(0).split(".") if len(part) >= MIN_NAME)
     return out
 
 
@@ -231,8 +235,11 @@ def omitted(tasks, names=None, root=None) -> list:
 
 
 def omitted_line(pairs) -> str:
-    """The one fixed reason line of the pre-vote check, naming the exact files, or "" for none."""
-    shown = ", ".join(f"{f} ({n})" for f, n in pairs or ())
-    if not shown:
+    """The one fixed reason line of the pre-vote check (G-0540): the exact files and the names found, or "" for none. It names
+    both ways out: list the files, or take the word out of the checks (a plain phrase the check sentence shares with a name)."""
+    pairs = [(f, n) for f, n in pairs or () if isinstance(f, str) and isinstance(n, str)]
+    if not pairs:
         return ""
-    return (f"Files omitted: {shown}. Add them to Files or say in the Goal why the task does not touch them.")[:400]
+    names = ", ".join(dict.fromkeys(n for _f, n in pairs))
+    paths = ", ".join(dict.fromkeys(f for f, _n in pairs))
+    return f"Add these files to Files, or remove the word {names} from the checks: {paths}"[:400]

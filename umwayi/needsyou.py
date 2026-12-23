@@ -443,7 +443,13 @@ def note_refused(root, goal, rounds, words, titles, files=()) -> bool:
 
 
 def _omitted_text(files) -> str:
-    return ("Files omitted: " + ", ".join(files) + ". Add them to Files or say in the Goal why the task does not touch them.")[:300]
+    """G-0540: `files` holds `path (name)` entries; the fixed sentence of `planfiles.omitted_line` is made from them."""
+    from umwayi import planfiles
+    pairs = []
+    for e in files:
+        path, _sep, rest = str(e).partition(" (")
+        pairs.append((path, rest.rstrip(")")))
+    return planfiles.omitted_line(pairs)
 
 
 def replan_block(g) -> str:
