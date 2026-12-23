@@ -37,6 +37,7 @@ class Base(Case):
         super().setUp()
         for p in (mock.patch.object(needsyou, "_platforms", lambda root: PLATFORMS),
                   mock.patch.object(needsyou.clienable, "agent_is_on", on_unless_kimi),
+                  mock.patch("umwayi.datarule.reads_user_text", lambda root, name, today=None: True),  # G-0536: next_builder reads the data rule
                   mock.patch.object(gs, "builder_of", lambda root, goal, task: "old-build")):
             p.start()
             self.addCleanup(p.stop)
@@ -312,7 +313,7 @@ class RefusedPlanTests(RoundCase):
         gs.stop_goal(self.root, goal, "owner", when=self.when, now=int(self.clock()))
         self.assertIsNone(gl._next_row(gl.make_ctx(self.root, out=lambda s: None)), "after round 6 the row waits for the owner")
 
-    def test_a_refusal_prints_no_hard_stop_line_and_says_the_goal_was_stopped(self):  # G-0488
+    def test_a_refusal_prints_the_hard_stop_line_once_and_says_the_goal_was_stopped(self):  # G-0488, G-0537: the line is now said
         from deploy import autocount
         self.verdicts = {"muse-code": "reject", "opencode": "reject"}
         goal = self.row_goal()
@@ -322,7 +323,9 @@ class RefusedPlanTests(RoundCase):
         told = []
         with mock.patch.object(panelstep, "_tell", lambda kind, text, environ, post: told.append(text)):
             self.assertEqual(self.vote(goal, environ={}), "refuse", self.out)
-        self.assertFalse(self.said("hard stop of"), self.out)
+        held = [l for l in self.out if "hard stop of 12" in l]  # G-0537: the stop is said, once, with the goal id
+        self.assertEqual(len(held), 1, self.out)
+        self.assertIn(f"Stopped step: plans. Waiting: {goal}.", held[0])
         self.assertTrue(self.said("not made again today, because the day ceiling of automatic starts is reached"), self.out)
         self.assertTrue(self.said(f"the judges refused the plan of goal {goal} (judges_refuse), so the goal is stopped."), self.out)
         self.assertFalse(self.said("goes to the owner (judges_refuse)"), self.out)

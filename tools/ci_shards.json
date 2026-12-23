@@ -432,6 +432,22 @@
    "seconds": 7.5,
    "shard": 2
   },
+  "tests/goal/test_g0533_noise_reach.py": {
+   "seconds": 7.5,
+   "shard": 5
+  },
+  "tests/goal/test_g0535_tracked_noise.py": {
+   "seconds": 7.5,
+   "shard": 3
+  },
+  "tests/goal/test_g0537_fix_try_why.py": {
+   "seconds": 7.5,
+   "shard": 4
+  },
+  "tests/goal/test_g0539_fix_carry.py": {
+   "seconds": 7.5,
+   "shard": 3
+  },
   "tests/goal/test_gen.py": {
    "seconds": 0.6,
    "shard": 4
@@ -1895,6 +1911,26 @@
   "tests/test_g0532_claude_limit.py": {
    "seconds": 7.5,
    "shard": 2
+  },
+  "tests/test_g0533_owner_reasons.py": {
+   "seconds": 7.5,
+   "shard": 6
+  },
+  "tests/test_g0534_test_mode.py": {
+   "seconds": 7.5,
+   "shard": 2
+  },
+  "tests/test_g0536_answer_seat.py": {
+   "seconds": 7.5,
+   "shard": 5
+  },
+  "tests/test_g0537_hard_stop_line.py": {
+   "seconds": 7.5,
+   "shard": 6
+  },
+  "tests/test_g0538_plan_skip.py": {
+   "seconds": 7.5,
+   "shard": 3
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,

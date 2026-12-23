@@ -226,15 +226,28 @@ def _index(record):
     return out
 
 
-EARLIER_MAX = 12 * 1024  # bytes of the earlier helpers' part of the notes
+EARLIER_MAX = 12 * 1024  # bytes of the earlier helpers' and earlier tries' part of the notes
 EARLIER_HEAD = "## Earlier helper "
+EARLIER_TRY_HEAD = "## Earlier try "  # G-0539: `## Earlier try K by NAME`; K is 0 for the first build, 1 to 3 for a fix try
+TRY_LINE = "Try: "
 
 
-def earlier_part(prior, agent) -> list:
+def notes_try(prior) -> int:
+    """G-0539: the fix try number a notes file was written in (its `Try: N` line); 0 for the first build, which has none."""
+    for line in str(prior or "").splitlines()[:12]:
+        if line.startswith(TRY_LINE) and line[len(TRY_LINE):].strip().isdigit():
+            return int(line[len(TRY_LINE):].strip())
+    return 0
+
+
+def earlier_part(prior, agent, try_n=None) -> list:
     """G-0531: the lines of the notes that the NEXT scribe of the same task keeps, so a swap never loses what the first helper
     left. `prior` is the notes file as the earlier run wrote it, `agent` the helper that now builds. The earlier run's files and
     last printed lines become a part named after it (when it was another helper); parts the earlier file already held stay. Cut to
-    EARLIER_MAX bytes, oldest part first. Pure; a text of another shape gives no lines."""
+    EARLIER_MAX bytes, oldest part first. Pure; a text of another shape gives no lines.
+    G-0539: with `try_n` (a fix try), a prior file written in an EARLIER try (its `Try:` line is lower) becomes a part named
+    `## Earlier try K by NAME` whoever wrote it, so a failed try's files and printed lines reach the next try, also when the same
+    helper tries again. Parts stay in time order: the ones the file already held, then the new one."""
     if not isinstance(prior, str) or not prior.strip():
         return []
     lines = prior.splitlines()
@@ -243,24 +256,73 @@ def earlier_part(prior, agent) -> list:
         if line.startswith("Agent: "):
             who = line[7:].strip()
             break
-    parts, cur = [], None
+    was = notes_try(prior)
+    by_try = try_n is not None and was < try_n
+    parts, fresh, cur = [], [], None
     for line in lines:
-        if line.startswith(EARLIER_HEAD):
+        if line.startswith(EARLIER_HEAD) or line.startswith(EARLIER_TRY_HEAD):
             cur = [line]
             parts.append(cur)
         elif line.startswith("## "):
             cur = None
-            if who and who != agent and (line.startswith("## Files") or line.startswith("## The last lines")):
-                cur = next((p for p in parts if p[0] == EARLIER_HEAD + who), None)
+            if who and (who != agent or by_try) and (line.startswith("## Files") or line.startswith("## The last lines")):
+                head = (f"{EARLIER_TRY_HEAD}{was} by {who}" if by_try else EARLIER_HEAD + who)
+                cur = next((p for p in fresh if p[0] == head), None) or next((p for p in parts if p[0] == head), None)
                 if cur is None:
-                    cur = [EARLIER_HEAD + who]
-                    parts.append(cur)
+                    cur = [head]
+                    fresh.append(cur)
                 cur.append("### " + line[3:] + " (of " + who + ")")
         elif cur is not None:
             cur.append(line)
+    parts += fresh
     while parts and sum(len("\n".join(p).encode("utf-8")) + 1 for p in parts) > EARLIER_MAX:
         parts.pop(0)
+    for p in parts:
+        while len(p) > 1 and not p[-1].strip():
+            p.pop()
     return [line for p in parts for line in p + [""]]
+
+
+TRIES_NAME = "tries.json"  # G-0539: what each failed try did and why, written by the run, read for the next fix try's prompt
+TRIES_MAX = 32 * 1024
+TRIES_KEEP = 6
+
+
+def last_printed(notes) -> str:
+    """G-0539: the last line the builder printed (filtered) in a notes file, or ''."""
+    seen, out = False, ""
+    for line in str(notes or "").splitlines():
+        if line.startswith("## "):
+            seen = line.startswith("## The last lines")
+        elif seen and line.startswith("    ") and line.strip() and line.strip() != "none":
+            out = line.strip()
+    return out[:LINE_MAX]
+
+
+def note_failed_try(root, task_id, entry) -> bool:
+    """G-0539: keep one failed try of a task in `<task folder>/tries.json` (a list, the newest TRIES_KEEP tries, a try of the same
+    number replaced), written whole. `entry` is a dict with the key `try`. True when written. Never raises."""
+    try:
+        where = paths(root, task_id)
+        if where is None or not isinstance(entry, dict) or not isinstance(entry.get("try"), int):
+            return False
+        path = where["folder"] / TRIES_NAME
+        old = []
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+            old = [e for e in value if isinstance(e, dict)] if isinstance(value, list) else []
+        except (OSError, ValueError):
+            old = []
+        rows = [e for e in old if e.get("try") != entry["try"]] + [entry]
+        rows = rows[-TRIES_KEEP:]
+        body = json.dumps(rows, sort_keys=True, indent=1)
+        while len(body.encode("utf-8")) > TRIES_MAX and len(rows) > 1:
+            rows = rows[1:]
+            body = json.dumps(rows, sort_keys=True, indent=1)
+        _atomic(path, body, TRIES_MAX)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _atomic(path, text, cap):
@@ -286,11 +348,12 @@ class Scribe:
     out of `start`, `stop` or `snapshot`: a fault is added to `errors` (and the last fault class to `last_fault`)."""
 
     def __init__(self, root, task_id, agent, worktree, read_diff, build_map, now=time.time, interval_s=INTERVAL_S,
-                 tail=None, commit=None, title=""):
+                 tail=None, commit=None, title="", try_n=None):
         self.root, self.task_id, self.agent, self.worktree = root, task_id, agent, worktree
         self.read_diff, self.build_map, self.now = read_diff, build_map, now
         self.interval_s = interval_s
         self.tail, self.commit, self.title = tail, commit, title
+        self.try_n = try_n  # G-0539: the fix try number, or None for a first build
         self.errors = 0
         self.last_fault = None
         self.writes = 0
@@ -309,7 +372,7 @@ class Scribe:
             if self._thread is not None or paths(self.root, self.task_id) is None:
                 return
             try:  # G-0531: a second helper of the task starts from the first one's notes, not over them
-                self._earlier = earlier_part((read(self.root, self.task_id) or {}).get("notes", ""), self.agent)
+                self._earlier = earlier_part((read(self.root, self.task_id) or {}).get("notes", ""), self.agent, self.try_n)
             except Exception:  # noqa: BLE001
                 self._earlier = []
             self._thread = threading.Thread(target=self._run, name="scribe", daemon=True)
@@ -430,7 +493,7 @@ class Scribe:
             cleaned = clean_line(self.title, self.worktree)
             if cleaned:
                 lines += [f"Task: {cleaned}", ""]
-        lines += [f"Agent: {self.agent}", f"Updated: {self._iso()}",
+        lines += [f"Agent: {self.agent}", *([f"{TRY_LINE}{self.try_n}"] if self.try_n is not None else []), f"Updated: {self._iso()}",
                   f"Commit: {commit if isinstance(commit, str) and commit else 'none yet'}", "",
                   "These notes are written by code while the builder works. They hold names only, never file contents.", "",
                   "## Timeline (time, files changed)"]

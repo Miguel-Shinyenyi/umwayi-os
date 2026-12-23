@@ -396,11 +396,13 @@ def _counted_goals(ctx, goals):
 
 def handled_gap(root, goal, task, reason):
     """G-0527 (Q-1239, owner: automation first): (row id, round, cap) when the gap row of a task that needs the owner is open, so
-    the panel and goal creation deal with it; None when nobody but the owner can act (no feedable word, no open row). The round is
+    the panel and goal creation deal with it; None when nobody but the owner can act (no feedable word, an owner only cause, no open row). The round is
     the one the row is in: the plan in work, else the next one. Reads only; never raises."""
     try:
         if not (isinstance(reason, str) and gapfeed.feedable(reason)):
             return None
+        if needsyou.owner_cause(root, goal, task, reason) is not None:
+            return None  # G-0533: `ask`, `unclear` and `leftover` are shared reason words; the cause of the task decides, an owner only cause is never hidden
         row = taskqueue.find_open(root, "task", gapfeed.title(goal, task, reason))
         if row is None:
             return None
@@ -2128,6 +2130,22 @@ def _fix_results(ctx, goal, task):
     return goalfix.try_results(_events(ctx, goal, task)[0])
 
 
+FIX_WHY_REASONS = ("tests", "scope", "builder", "tester")
+
+
+def _fix_why(head, o):
+    """G-0537: the line after `Fix try N ... failed (WORD)`, as a tuple of 0 or 1 line, so the slice log says WHICH check failed (the
+    owner cannot read the Volume). With the failed check known (`o.note`, scrubbed in goalrun): `HEAD: check K failed: TEXT; its output
+    ended: LAST`. For the cause `check_failed` or the reason words tests, scope, builder and tester with no check known: the existing
+    cause and reason words. Fixed words only otherwise; helper text is never printed raw."""
+    if o.note:
+        return (f"{head}: {o.note}",)
+    if o.word == "check_failed" or o.reason in FIX_WHY_REASONS:
+        return (f"{head}: ended with the cause {o.word or 'unknown'} and the reason {o.reason or 'none'}; no single failed check is "
+                "known.",)
+    return ()
+
+
 def fix_run(ctx, goal, task):
     """`goal fix G T --run`: one fix try of a failed task (docs/goal-fix-loop-design.md, part 2), by the supervisor's
     `run_fix_try` under the goal lock. The W9 rule changes for fix tries only: nothing retries by itself, and each try
@@ -2162,6 +2180,7 @@ def fix_run(ctx, goal, task):
     counted = len(after) == len(before) + 1 and after[:len(before)] == before
     failed = after.count("failed")
     head = f"Fix try {len(after)} of task {task} of goal {goal}"
+    why = _fix_why(head, o)  # G-0537
     if counted and after[-1] == "passed":
         t = gs.read_task(ctx.root, goal, task)
         ctx.say(f"{head} passed: the task is in review again on branch {t['branch']}, tip {t['tip'][:12]}. Merge it "
@@ -2171,11 +2190,11 @@ def fix_run(ctx, goal, task):
     if counted and o.state == "needs owner" and o.reason == goalfix.CAP_CAUSE:
         own = goalfix.last_cause(_events(ctx, goal, task)[0])  # the try's own cause, not the cap that hides it
         ctx.warn(f"{head} failed ({own or o.word}). Fix tries: {len(after)} ({failed} failed). The cap of {goalfix.MAX_TRIES} "
-                 "failed tries is reached, so the task needs you (cause fix_cap) and umwayi tries no more.")
+                 "failed tries is reached, so the task needs you (cause fix_cap) and umwayi tries no more.", *why)
         return ASK
     if counted:
         ctx.say(f"{head} failed ({o.word}). Fix tries: {len(after)} ({failed} failed). The cap is {goalfix.MAX_TRIES} "
-                "failed tries.",
+                "failed tries.", *why,
                 f"Read it with: umwayi goal fix {goal} {task} --read. Run one more try with: umwayi goal fix {goal} {task} "
                 "--run")
         return OK

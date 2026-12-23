@@ -1097,7 +1097,7 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
         if recheck_ok is not None and not recheck_ok():  # G-0453
             return roles, first, second, round_n, DEFERRED
         from deploy import autocount
-        if not autocount.allowed(root, out):  # G-0459: the hard stop; the vote goes on to the owner
+        if not autocount.allowed(root, out, reason="rechecks", ids=[goal] + ([] if task is None else [task])):  # G-0459: the hard stop; the vote goes on to the owner
             break
         n = needsyou.plan_recheck_bump(root, goal) if task is None else needsyou.split_bump(root, goal, task)
         if n is None:
@@ -1123,7 +1123,7 @@ LINE_DAY_HELD = "Needs you: the day ceiling of {n} goal starts is reached ({t} t
 LINE_DAY_PAUSED = "Needs you: the day ceiling of {n} goal starts is counted, not enforced (limits paused); {t} of {n} today, so this step goes on."
 
 
-def _day_gate(root, environ, out, count_it=False, ref=None, say=None) -> bool:
+def _day_gate(root, environ, out, count_it=False, ref=None, say=None, reason="answers", ids=(), held_out=None) -> bool:
     """G-0439: True when a replan or an automatic answer may go on. It reuses the day ceiling of Boot (`boot.ceiling`, `boot.read_count`,
     `boot.BOOT_HARD_STOP_PER_DAY`) and its pause (`goalgrow.limits_pause`, the word `UMWAYI_LIMITS_PAUSED`), as every other loop step does:
     while the limits are paused the ceiling is counted and printed, not enforced; else a count at or over the ceiling, or a counter that
@@ -1131,11 +1131,11 @@ def _day_gate(root, environ, out, count_it=False, ref=None, say=None) -> bool:
     import datetime
     from deploy import autocount, boot
     from umwayi import goalgrow
-    if not autocount.allowed(root, out):  # G-0459: the hard stop of automatic starts, never lifted by the pause
+    if not autocount.allowed(root, out, environ=environ, reason=reason, ids=ids, held_out=held_out):  # G-0459, G-0537: the hard stop, never lifted by the pause; said once per slice
         return False
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     count, top = boot.read_count(root, today), boot.ceiling(environ)
-    if count is None or count >= boot.BOOT_HARD_STOP_PER_DAY:
+    if count is None or count >= boot.hard_stop(environ):
         out(LINE_DAY_HELD.format(n=top, t="?" if count is None else count))
         return False
     if count >= top:
@@ -1172,7 +1172,7 @@ def _replan_step(root, goal: str, first, second, auto, environ, out, *, words=No
         if m is None or not words or kill.stopped(kill.state(Path(root))):
             return None
         quiet = []  # G-0488: a refusal needs no start; only the replan does, so the hard stop line is not printed for the refusal
-        if not _day_gate(root, environ, quiet.append):  # G-0492: only looks; the replan is counted below, once it really goes
+        if not _day_gate(root, environ, quiet.append, reason="plans", ids=[goal], held_out=out):  # G-0492: only looks; G-0537: the hard stop line is not quiet; the replan is counted below, once it really goes
             if not precheck:
                 out(LINE_NO_REPLAN.format(goal=goal))
             return None
@@ -1229,17 +1229,32 @@ def _precheck_step(root, goal: str, auto, environ, out):
         return None
 
 
+def sit_out(root, names, builder, also=()) -> list:
+    """G-0538: the panel names without the agents of the helper of each name in `also` (other authors of the same work), the builder itself
+    kept. When what is left is no panel (`shadow.panel_problem`), all names stay: the draw then leaves out the builder's helper only."""
+    names = list(names)
+    if not also:
+        return names
+    drop = {p for p in shadow.platforms_of(root, [a for a in also if isinstance(a, str)]) if p is not None}
+    plats = shadow.platforms_of(root, names)
+    kept = [n for n, p in zip(names, plats) if n == builder or p not in drop]
+    return kept if shadow.panel_problem(root, kept) is None else names
+
+
 def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None, post=None,
          seed=None, shadow_file=None, auto=False, approve=_approve_as_before, needed=panel.SHADOW_NEEDED,
-         builders=(), testers=(), recheck_ok=None) -> str:
+         builders=(), testers=(), recheck_ok=None, also=()) -> str:
     """The judges' vote on a goal's plan: `approve`, `refuse`, or `owner`. With `shadow_file` the vote is one pending
     shadow row. It approves nothing itself unless `auto`: then two accepts approve the plan with no terminal when the
     plan names no file of the never list, shadow mode has 20 matching plan rows, and the owner's rules answer Yes to
     `panel_approve` (asked by `goal approve` itself). `builder` is the agent that is not to judge: the plan's guide.
     Every path that sends the plan to the owner names one fixed reason word and one plain sentence (Q-0590, see
-    `PLAN_OWNER_REASONS`), in the driver's log, the logbook entry and the message the owner sees."""
+    `PLAN_OWNER_REASONS`), in the driver's log, the logbook entry and the message the owner sees.
+    G-0538: `builder` is the agent that really made the plan; `also` names the guide of the goal record when a guide swapped at its usage limit
+    (G-0532) took the plan over. The helper of each of them sits out, so neither judges the plan (`sit_out`)."""
     when = shadow.log_today(root, when)
     used_seed = seed or secrets.token_hex(16)
+    names = sit_out(root, names, builder, also)
     roles = shadow.judges_for(builder, names, used_seed, f"plan {goal}", root=root)
     if shadow.seats_line(roles):
         out(shadow.seats_line(roles))
@@ -1430,7 +1445,7 @@ def plain_leftover(root, goal: str, task: str) -> bool:
         return False
 
 
-def _needs_you_step(root, goal: str, task: str, reason, builders, environ, plain) -> tuple:
+def _needs_you_step(root, goal: str, task: str, reason, builders, environ, plain, out=None) -> tuple:
     """G-0437: (cause, detail) of the one safe extra step for this wait, or (None, None). `worktree_leftover` with a clean worktree
     (detail None); `fix_cap` with a helper fault in the last exit classes and a next builder (detail: its name). Once per task and
     cause. Fixed words and names only; a switch word 0 or anything unreadable gives (None, None)."""
@@ -1444,6 +1459,8 @@ def _needs_you_step(root, goal: str, task: str, reason, builders, environ, plain
         name = needsyou.next_builder(root, goal, task, builders, environ)
         if name:
             return needsyou.FIX_CAP, name
+        if out is not None and (said := needsyou.no_builder_line(root, goal, task, builders, environ)):  # G-0536: why nobody was found
+            out(said)
     return None, None
 
 
@@ -1560,7 +1577,7 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
         word = "yes" if what == "approve" else "no"
         plain = reason == panel.PLAIN_REASON and plain_leftover(root, goal, task)
         tester_ok = reason == "unclear" and tester_all_passed(root, goal, task)
-        step = _needs_you_step(root, goal, task, reason, builders, environ, plain)  # G-0437
+        step = _needs_you_step(root, goal, task, reason, builders, environ, plain, out)  # G-0437
         plain = plain or step[0] == needsyou.LEFTOVER
         again = needsyou.enabled(environ) and needsyou.recheckable(reason) and needsyou.recheck_left(root, goal, task, reason)
         earlier = 0 if again else earlier  # G-0441: up to 5 rechecks per task and reason, each one a fresh vote
@@ -1574,7 +1591,7 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
             return word
         if (panel.may_answer(reason, blocked, earlier, plain, tester_ok, swap=step[0] == needsyou.FIX_CAP)
                 and panel.may_turn_on(rows, "answer", needed)[0]
-                and (not needsyou.enabled(environ) or _day_gate(root, environ, out))  # G-0439
+                and (not needsyou.enabled(environ) or _day_gate(root, environ, out, ids=[goal, task]))  # G-0439
                 and _give_after(root, goal, task, word, out, give, step, when, roles.judges)):
             _count_recheck(root, goal, task, reason, word, step, out)
             if needsyou.enabled(environ):
@@ -1609,7 +1626,7 @@ QUEUE_QUESTION = ("Accept means the recommendation is right and safe for this pr
 
 
 def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None, seed=None,
-                    auto=False, allowed=None, limit=None, time_ok=None, hard_ok=None) -> list:
+                    auto=False, allowed=None, limit=None, time_ok=None, hard_ok=None, skipped=None) -> list:
     """G-0441 (owner, 2026-12-22): the judges vote on up to `limit` open decision rows of the queue, ALL of them. Each prompt holds the
     row's words and recommendation, and the main goal, the project context and the code map as data (`_vote_text`); two judges, a silent
     judge never counts (a reserve judge sits in), a reply with text and no verdict line is a reject `unclear`. With `auto` and the owner's
@@ -1631,11 +1648,18 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
     timed = time_ok is not None
     rows = queuedecide.candidates(root, limit if limit is not None else (queuedecide.MAX_ROWS_PER_SLICE if timed else queuedecide.MAX_ROWS_PER_TICK))
     for n, row in enumerate(rows):
+        def left(word, n=n):  # G-0538: each row that waits for the next slice says why, once
+            for r in rows[n:]:
+                if skipped is not None:
+                    skipped(r.id, word)
         if timed and n >= queuedecide.MIN_ROWS_PER_SLICE and not time_ok():  # G-0453: the vote time of the slice is used up, the rest waits
+            left("vote_time")
             break
         if timed and hard_ok is not None and not hard_ok():  # G-0455: never past the slice's own end
+            left("slice_end")
             break
-        if not autocount.allowed(root, out):  # G-0469: the hard stop of 12 a UTC day holds for queue rows too; the rest waits for the owner
+        if not autocount.allowed(root, out, reason="queue", ids=[r.id for r in rows[n:]]):  # G-0469: the hard stop of 12 a UTC day holds for queue rows too; the rest waits for the owner
+            left("hard_stop")
             break
         try:
             roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"queue {row.id}", root=root)
@@ -1652,6 +1676,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                     roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "queue", out, ask,
                                                             time_ok=hard_ok if timed else None)
                 except Waits:  # G-0481: the slice time ran out between rounds: this row and the rest wait for the next slice
+                    left("vote_time")
                     break
             said = queuedecide.meaning(first, second) or "split"  # G-0463: the vote is in the logbook, naming the two judges, before any answer
             if not shadow.log_vote(root, f"queue decision {row.id}", roles, first, second, round_n, said, when):

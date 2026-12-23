@@ -330,10 +330,29 @@ class Outcome:
     state: str = ""
     reason: str = ""
     word: str = ""
+    note: str = field(default="", compare=False)  # G-0537: the failed check of a fix try, scrubbed, for the `Fix try` log line only
 
     @property
     def ok(self):
         return self.exit == 0
+
+
+NOTE_MAX = 120  # G-0537: characters of the check text and of the last output line in the fix try log line
+
+
+def fail_note(checks, failing) -> str:
+    """G-0537: `check K failed: TEXT; its output ended: LAST` for the first failing check of a fix try. `checks` are the plan's check
+    sentences, `failing` is `[(n, evidence)]` (the tester's evidence is one printable line of 5 to 300 characters). Both parts are scrubbed (`scribe.scrub_message`) and cut to NOTE_MAX; helper text is
+    never printed raw. Empty when no failing check is known."""
+    for n, evidence in failing or ():
+        if not (isinstance(n, int) and 1 <= n <= len(checks or ())):
+            continue
+        text = scribe.scrub_message(checks[n - 1], NOTE_MAX)
+        lines = [ln for ln in str(evidence or "").splitlines() if ln.strip()]
+        last = scribe.scrub_message(lines[-1], 4 * NOTE_MAX) if lines else ""  # the end of a long line says most: keep the tail
+        last = last if len(last) <= NOTE_MAX else "..." + last[-(NOTE_MAX - 3):]
+        return f"check {n} failed: {text}" + (f"; its output ended: {last}" if last else "")
+    return ""
 
 
 # `reason_for` is the only chooser of a reason word (W9.R6.2): this module names causes, never reasons.
@@ -2842,6 +2861,8 @@ class _Run:
                 self.queue_gap("known_limit")
             if new == "failed":  # no failed task without a row that says why
                 cause = next((d["word"] for name, d in kw.get("facts") or () if name == "cause"), reason)
+                if not getattr(self, "fix_started", False):  # G-0539: a failed first build is the first thing a fix try reads about
+                    self.note_failed_try(cause)
                 self.queue_gap("failed", cause)
             return obj
 
@@ -2876,6 +2897,33 @@ class _Run:
         if not isinstance(tip, str) or not re.fullmatch(r"[0-9a-f]{8,64}", tip) or tip == self.base:
             return None
         return self.branch, tip
+
+    def note_failed_try(self, cause, path=None):
+        """G-0539 (owner, 2026-12-23): when a build or a fix try fails, keep what it did and why for the next fix try's prompt: the helper,
+        the cause word, the failed check and the end of the tester's output (`fail_note`, G-0537), the files and names the scribe saw
+        (its slice), its last printed line and the commit. `scribe.note_failed_try` writes it beside the notes. Only the files of a
+        try whose builder ran count. A fault changes nothing: the try fails as it did."""
+        try:
+            if os.environ.get(SCRIBE_ENV) == "0" or not self.task:
+                return
+            tid = scribe.handover_id(self.goal, self.task)
+            got = scribe.read(self.root, tid) if getattr(self, "builder_started", False) else None
+            sliced = (got or {}).get("slice") or {}
+            files = [{"path": f["path"], "status": str(f.get("status", ""))[:12], "symbols": [str(x)[:60] for x in (f.get("symbols") or [])[:12]],
+                      "tests": [str(x)[:100] for x in (f.get("tests") or [])[:6]]}
+                     for f in sliced.get("files", []) if isinstance(f, dict) and isinstance(f.get("path"), str)][:30]
+            try:
+                helper = self.agent_of("builder")
+            except Exception:  # noqa: BLE001
+                helper = None
+            entry = {"try": self.try_n if getattr(self, "fix_started", False) and isinstance(getattr(self, "try_n", None), int) else 0,
+                     "cause": str(cause)[:40], "helper": helper if isinstance(helper, str) else None,
+                     "check": getattr(self, "fail_note", "") if cause == "check_failed" else "",
+                     "path": path if isinstance(path, str) else None, "files": files,
+                     "said": scribe.last_printed((got or {}).get("notes", "")), "commit": sliced.get("commit")}
+            scribe.note_failed_try(self.root, tid, entry)
+        except Exception:  # noqa: BLE001
+            return
 
     def keep_work(self, kw):
         found = self.work_found()
@@ -3557,7 +3605,8 @@ class _Run:
                 root, scribe.handover_id(self.goal, self.task), agent, tree,
                 read_diff=lambda wt: scribe_diff(root, wt, getattr(self, "base", None)), build_map=scribe_map,
                 tail=lambda: list(getattr(reader, "recent", ())), commit=lambda: GIT.head(root, tree),
-                title=str((self.t.get("title") if isinstance(self.t, dict) else "") or ""))
+                title=str((self.t.get("title") if isinstance(self.t, dict) else "") or ""),
+                try_n=self.try_n if getattr(self, "fix_started", False) and isinstance(getattr(self, "try_n", None), int) else None)  # G-0539
             writer.start()
             return writer
         except Exception:  # noqa: BLE001
@@ -4548,6 +4597,7 @@ class _Run:
         self.verdicts = parsed.value
         words = {v for _n, v, _e in parsed.value}
         if "fail" in words:
+            self.fail_note = fail_note(self.packet.checks, [(n, e) for n, v, e in parsed.value if v == "fail"])  # G-0537
             self.finish("check_failed")
         if "unclear" in words:
             self.finish("check_unclear")
@@ -4986,7 +5036,7 @@ def fix_data(fix):
 
 
 def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", rules=(), supervisor_commits=False,
-                       past=(), own=None, test_command=None, outside_patch=None, reverted=None):
+                       past=(), own=None, test_command=None, outside_patch=None, reverted=None, carry=""):
     """The builder prompt of a fix try: the task's builder prompt for the fix packet, then the fix lines, the short
     block about the earlier failed tries of this task (muse try 5, step 2) and the failing names as one line of JSON
     between two marks, said to be data and not instructions, then the nonce line. `past` is `goalfix.earlier_failures`
@@ -5028,6 +5078,7 @@ def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", ru
                 "of it that this task may not change."] if outside_patch else []),
              *([f"The earlier try changed files that this task may not change. One new commit on the branch took them out again: "
                 f"{reverted_line(reverted)}. Do not write them again."] if reverted else []),
+             *([carry] if carry else []),  # G-0539: one block, `umwayi/handover.py` fix_block
              ("You may add a new test file, or add lines to a test file. Do not take a line out of a test file, delete one, "
               "or add a line that skips a test. Do not edit or delete a workflow, a rules file, a budget file or a guard "
               "file. A diff that does any of these fails this try." if tests_open else
@@ -5303,16 +5354,22 @@ class _FixRun(_Run):
             self.cut()
         if not self.fix_started:
             self.refuse(cause)
+        note = getattr(self, "fail_note", "") if cause == "check_failed" else ""  # G-0537
         try:
             super().finish(cause, **kw)
-        except _Done:
+        except _Done as d:
             if self.capped:
-                raise _Done(_outcome(gf.CAP_CAUSE)) from None
-            if self.reverted:
-                raise _Done(Outcome(2, "in review", "checked", cause)) from None
-            if self.blocked_failed:
-                raise _Done(Outcome(2, "failed", "builder", cause)) from None
-            raise
+                done = _Done(_outcome(gf.CAP_CAUSE))
+            elif self.reverted:
+                done = _Done(Outcome(2, "in review", "checked", cause))
+            elif self.blocked_failed:
+                done = _Done(Outcome(2, "failed", "builder", cause))
+            else:
+                done = d
+            done.outcome = dataclasses.replace(done.outcome, note=note)
+            if done is d:
+                raise
+            raise done from None
 
     def move(self, new, reason, **kw):
         """A move to `failed` after the start is a failed try: one `fix_try` event first, and the third one becomes
@@ -5346,6 +5403,7 @@ class _FixRun(_Run):
             if own == BLOCKED_CAUSE and b is not None:
                 data["blocked"] = dict(b)
             self.record_event(gf.FIX_TRY_KIND, self.stamp_builder(data))
+            self.note_failed_try(own or "unknown", data.get("path"))  # G-0539
             if self.try_n >= gf.MAX_TRIES:
                 cap = True
                 new, reason = gp.reason_for(gf.CAP_CAUSE)
@@ -5370,6 +5428,7 @@ class _FixRun(_Run):
             if b is not None:
                 data["blocked"] = dict(b)
             self.record_event(gf.FIX_TRY_KIND, self.stamp_builder(data))
+            self.note_failed_try(BLOCKED_CAUSE)  # G-0539
             if self.try_n >= gf.MAX_TRIES:
                 cap = True
                 new, reason = gp.reason_for(gf.CAP_CAUSE)
@@ -5433,6 +5492,12 @@ class _FixRun(_Run):
                     noise = gg.noise_only(dirty)
                     if noise is not None and gg.clear_noise(path, noise):
                         dirty = GIT.status(self.root, path)
+                    elif dirty:
+                        # G-0535 (e2e 17): a tracked file of the loop's own (`root/.umwayi/...` that an old branch holds) or a generated
+                        # file (`docs/status-log.md`) that was only changed goes back to HEAD; the docs build writes the latter again.
+                        from umwayi import goalcommit  # late
+                        if goalcommit.tidy_noise(self.root, path, generated=True):
+                            dirty = GIT.status(self.root, path)
                 head = GIT.head(self.root, path)
             except (gg.Refused, UmwayiError, ValueError, OSError):
                 self.finish("worktree_not_clean")
@@ -5448,6 +5513,7 @@ class _FixRun(_Run):
                 else:
                     self.worktree, self.base = path, head
                     self.take_scope_out()
+                    self.drop_tracked_noise()
                     return
         self._prune_missing_folder()
         try:
@@ -5464,6 +5530,29 @@ class _FixRun(_Run):
         if self.ci_head and (made.base != self.ci_head or not self.holds_reviewed_tip()):
             self.finish("worktree_leftover")
         self.take_scope_out()
+        self.drop_tracked_noise()
+
+    def drop_tracked_noise(self):
+        """G-0535 (e2e 17, G-M0044 T-01): the branch tracks files of the loop's own (`goalgit.is_noise`, for example `root/.umwayi/...`). Once
+        per branch tip (the noise memo) one new commit on top takes them out (`goalcommit.drop_tracked_noise`), one fixed line names the first
+        five paths, and the base of the try is the new head. Not for a CI fix (the tree must stay at the head the CI ran on). Never raises."""
+        if self.ci_head:
+            return
+        try:
+            head = GIT.head(self.root, self.worktree)
+            if not head or _read_noise_memo(self.root, self.goal, self.task).get("tracked") == head:
+                return
+            from umwayi import goalcommit  # late
+            paths = goalcommit.drop_tracked_noise(self.root, self.worktree, self.branch)
+            if not _write_noise_memo(self.root, self.goal, self.task, tracked=GIT.head(self.root, self.worktree) if paths else head):
+                return
+            if paths:
+                self.base = GIT.head(self.root, self.worktree)
+                said = goalcommit.noise_line(self.goal, self.task, paths)
+                self.say(said)
+                self.keep_why([said])
+        except (gg.Refused, gg.GitError, UmwayiError, ValueError, OSError):
+            return
 
     def take_scope_out(self):
         """G-0526 (Q-1237): the tree is the task branch at its tip. When the failed try before this one was refused for paths outside its
@@ -5727,6 +5816,23 @@ class _FixRun(_Run):
             self.tip = GIT.head(self.root, self.worktree)
             self.say(f"Goal {self.goal} task {self.task}: regenerated the CI shard and map files for the new test file.")
 
+    def fix_carry(self):
+        """G-0539 (owner, 2026-12-23): the one block that tells this fix try what the earlier tries of the task did and why they failed
+        (`handover.fix_block`: files, cause, failed check and the end of the tester's output, code map slice, the `Do not repeat` line,
+        and where a set aside or reverted try's work is). Built once, before the scribe of this try starts, so a swap at a usage limit
+        gets the same text. "" when nothing is kept (a first build that never failed, or `UMWAYI_SCRIBE=0`). A fault gives "" and one
+        fixed line, once."""
+        text = ""
+        try:
+            if os.environ.get(SCRIBE_ENV) != "0":
+                text = handover.fix_block(self.root, scribe.handover_id(self.goal, self.task), self.try_n,
+                                          outside_patch=getattr(self, "outside_patch", None), reverted=getattr(self, "reverted_out", None))
+        except Exception:  # noqa: BLE001
+            text = ""
+            self.say(handover.LINE_FAILED)
+        self.__dict__["_fix_carry"] = text
+        return text
+
     def go_fix(self):
         e = self.env
         nonce = e.nonce()
@@ -5736,12 +5842,12 @@ class _FixRun(_Run):
                                     rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(),
                                     past=self.fix_past(), own=self.own, test_command=_project_command(self.root),
                                     outside_patch=getattr(self, "outside_patch", None),
-                                    reverted=getattr(self, "reverted_out", None))
+                                    reverted=getattr(self, "reverted_out", None), carry=self.fix_carry())
         self.__dict__.setdefault("_redo_prompt", {})["builder"] = lambda: fix_builder_prompt(  # G-0531
             self.packet, self.fix, self.goal, self.task, self.branch, e.when(), nonce, mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
             rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(), past=self.fix_past(), own=self.own,
             test_command=_project_command(self.root), outside_patch=getattr(self, "outside_patch", None),
-            reverted=getattr(self, "reverted_out", None))
+            reverted=getattr(self, "reverted_out", None), carry=self.__dict__.get("_fix_carry", ""))
         res = self.start_role("builder", prompt)
         self.after_stop("builder", res)
         self.after_block(res)

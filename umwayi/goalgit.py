@@ -1006,15 +1006,25 @@ def noise_only(entries) -> list | None:
     return paths or None
 
 
+def _in_nested_repo(root: str, full: str) -> bool:
+    """G-0533: True when a folder between the worktree and `full` holds a `.git` of its own (a nested repository or a submodule): its files are not ours."""
+    d = os.path.dirname(full)
+    while d.startswith(root + os.sep):
+        if os.path.lexists(os.path.join(d, ".git")):
+            return True
+        d = os.path.dirname(d)
+    return False
+
+
 def clear_noise(worktree: str, paths) -> bool:
     """Delete untracked files of the loop's own (`is_noise` paths) from a worktree, then the folders that are left with nothing in them. Only a
-    file or a link goes, never a folder with content, and never a path outside the worktree. True when all are gone."""
+    file or a link goes, never a folder with content, and never a path outside the worktree or inside a nested repository. True when all are gone."""
     root = os.path.realpath(worktree)
     ok = True
     for rel in paths:
         full = os.path.join(root, *rel.split("/")) if is_noise(rel) else None
         if full is None or os.path.realpath(os.path.dirname(full)) != os.path.dirname(full) \
-                or not full.startswith(root + os.sep):
+                or not full.startswith(root + os.sep) or _in_nested_repo(root, full):
             ok = False
             continue
         try:

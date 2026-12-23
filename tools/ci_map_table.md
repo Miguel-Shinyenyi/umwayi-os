@@ -97,6 +97,10 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_g0523_dirty_scope.py` | `umwayi.json` |
 | `tests/goal/test_g0526_merge_noise.py` | `umwayi.json` |
 | `tests/goal/test_g0526_scope_revert.py` | `umwayi.json` |
+| `tests/goal/test_g0533_noise_reach.py` | `umwayi.json` |
+| `tests/goal/test_g0535_tracked_noise.py` | `umwayi.json` |
+| `tests/goal/test_g0537_fix_try_why.py` | `docs`, `umwayi.json` |
+| `tests/goal/test_g0539_fix_carry.py` | `docs`, `umwayi.json` |
 | `tests/goal/test_gen.py` | `umwayi.json` |
 | `tests/goal/test_goal_ci.py` | `umwayi.json` |
 | `tests/goal/test_goal_fix_cmd.py` | `umwayi.json` |
@@ -282,6 +286,9 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0524_guide_proven.py` | `umwayi.json` |
 | `tests/test_g0525_stuck_tasks.py` | `umwayi.json` |
 | `tests/test_g0527_handled_gaps.py` | `umwayi.json` |
+| `tests/test_g0533_owner_reasons.py` | `umwayi.json` |
+| `tests/test_g0534_test_mode.py` | `docs`, `docs-parts` |
+| `tests/test_g0537_hard_stop_line.py` | `umwayi.json` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |

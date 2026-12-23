@@ -289,19 +289,30 @@ def _platforms(root) -> dict:
         return {}
 
 
-def next_builder(root, goal, task, builders, environ=None):
-    """The next builder after the task's own in the project's list that can go on: it is not the guide or the tester, its CLI
-    is switched on (`clienable`) and it runs on another platform than the one that just failed (the same platform would
-    fail the same way). Returns a name or None. Reads only."""
+LINE_NO_BUILDER = ("Needs you: goal %s task %s fix_cap has no next builder, candidates %d: out at limit %d, benched %d, wrong data rule %d, "
+                   "same as guide or tester %d, same helper as the failed one %d.")
+REASONS = ("out_limit", "benched", "data_rule", "same_role", "same_helper")
+
+
+def builder_walk(root, goal, task, builders, environ=None):
+    """G-0536: (fit names in turn order, counts) of the builders that can take over a task whose builder failed. `counts` holds the
+    candidates (`n`) and how many each rule left out (`REASONS`); a name is counted under the first rule that leaves it out. Reads only.
+    None when the goal or task cannot be read."""
     try:
         g = gs.read_goal(root, goal)
         roles = gs.task_roles(g, gs.read_task(root, goal, task))
         current, tester, guide = roles.get("builder"), roles.get("tester"), g.get("guide")
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
         return None
+    from umwayi import datarule
     listed = _platforms(root)
-    names = list(roleseats.pool(root, "builder", [b for b in builders if isinstance(b, str)], environ) or [b for b in builders if isinstance(b, str)])  # G-0447
+    given = [b for b in builders if isinstance(b, str)]
+    names = list(roleseats.pool(root, "builder", given, environ) or given)  # G-0447
     gone = roleseats.out_today(root)
+    count = {k: 0 for k in REASONS}
+    cut = sum(1 for b in given if b not in names)  # the pool already took the agents at their limit away
+    count["out_limit"] += cut
+    count["n"] = len(names) + cut + (0 if current in names else 1)
     if current not in names:
         names = names + [current]
     start = names.index(current)
@@ -309,18 +320,43 @@ def next_builder(root, goal, task, builders, environ=None):
     fit = []
     for name in names[start + 1:] + names[:start]:
         plat = listed.get(name)
-        if plat is None or plat == failed or name in gone or not gp.roles_ok(guide, name, tester):
-            continue
-        if not clienable.agent_is_on(plat, environ):
-            continue
-        cli = clienable.cli_of(plat)  # G-0439: not a helper whose recorded probes say it does not work (no record: not skipped)
-        route = next((w for w in (plat, cli) if routetable.get(w) is not None), None)
-        if probecount.not_working(root, cli, route):
-            continue
-        fit.append(name)
+        if name in gone:
+            count["out_limit"] += 1
+        elif plat is None or not clienable.agent_is_on(plat, environ):
+            count["benched"] += 1
+        elif not gp.roles_ok(guide, name, tester):
+            count["same_role"] += 1
+        elif plat == failed:
+            count["same_helper"] += 1
+        elif not datarule.reads_user_text(root, name):
+            count["data_rule"] += 1
+        else:
+            cli = clienable.cli_of(plat)  # G-0439: not a helper whose recorded probes say it does not work (no record: not skipped)
+            route = next((w for w in (plat, cli) if routetable.get(w) is not None), None)
+            if probecount.not_working(root, cli, route):
+                count["benched"] += 1
+            else:
+                fit.append(name)
     # G-0437: not the helper that held the builder seat last time, unless it is the only one left
     ordered, _again = rolerotation.order(roleseats.lru(root, "builder", fit, listed.get), rolerotation.last_helpers(root).get("builder"), listed.get)  # G-0447
-    return ordered[0] if ordered else None
+    return list(ordered), count
+
+
+def next_builder(root, goal, task, builders, environ=None):
+    """The next builder after the task's own in the project's list that can go on: it is not the guide or the tester, its CLI
+    is switched on (`clienable`), it may see the user's text (`datarule`) and it runs on another platform than the one that just
+    failed (the same platform would fail the same way). Returns a name or None. Reads only."""
+    got = builder_walk(root, goal, task, builders, environ)
+    return got[0][0] if got and got[0] else None
+
+
+def no_builder_line(root, goal, task, builders, environ=None):
+    """G-0536: the one fixed line that says why `next_builder` found nobody, or None when it finds one (or nothing can be read)."""
+    got = builder_walk(root, goal, task, builders, environ)
+    if not got or got[0]:
+        return None
+    c = got[1]
+    return LINE_NO_BUILDER % (goal, task, c["n"], c["out_limit"], c["benched"], c["data_rule"], c["same_role"], c["same_helper"])
 
 
 def swap_builder(root, goal, task, name) -> bool:
