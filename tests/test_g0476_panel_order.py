@@ -155,7 +155,7 @@ class QueueRechecksTests(unittest.TestCase):
                     mock.patch.object(panelstep.shadow, "judges_for", side_effect=lambda *a, **k: asked.append(1)):
                 panelstep.queue_decisions(root, "b", ["a"], auto=True, allowed=lambda r: True, time_ok=lambda: True, out=said.append)
         self.assertEqual(asked, [], "no judge was seated and no ask was made for a row that used its rechecks")
-        self.assertEqual(len([x for x in said if "5 rechecks used" in x]), 21, "each slice says the 7 rows go to the owner, nothing more")
+        self.assertEqual(len([x for x in said if "5 rechecks used" in x]), 7, "G-0544: the 7 rows are told to the owner once, not in each slice")
 
     def test_a_row_is_asked_once_in_one_phase_and_its_count_goes_up_by_one(self):
         root = tempfile.mkdtemp()

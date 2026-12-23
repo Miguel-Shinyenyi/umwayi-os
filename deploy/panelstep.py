@@ -1669,8 +1669,30 @@ QUEUE_QUESTION = ("Accept means the recommendation is right and safe for this pr
                   "your one short sentence.")
 
 
+def merged_pulls(root, limit=30) -> list:
+    """(number, body) of the newest merged pull requests, read only through gh. Unreadable: an empty list."""
+    try:
+        p = subprocess.run(["gh", "pr", "list", "--state", "merged", "--limit", str(limit), "--json", "number,body"], cwd=str(root),
+                           capture_output=True, text=True, timeout=120, check=False)
+        data = json.loads(p.stdout) if p.returncode == 0 else []
+        return [(d["number"], d.get("body") or "") for d in data if isinstance(d, dict) and isinstance(d.get("number"), int)]
+    except (OSError, ValueError, subprocess.SubprocessError, TypeError):
+        return []
+
+
+def close_by_merge(root, when, out, pulls=None) -> list:
+    """G-0544: a merged pull request that carries `Closes queue rows: Q-NNNN` closes those rows that are still open. Never raises."""
+    closed = []
+    try:
+        for number, body in (merged_pulls(root) if pulls is None else pulls):
+            closed += queuedecide.close_built(root, number, body, when, out)
+    except Exception:  # noqa: BLE001
+        pass
+    return closed
+
+
 def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None, seed=None,
-                    auto=False, allowed=None, limit=None, time_ok=None, hard_ok=None, skipped=None) -> list:
+                    auto=False, allowed=None, limit=None, time_ok=None, hard_ok=None, skipped=None, pulls=None) -> list:
     """G-0441 (owner, 2026-12-22): the judges vote on up to `limit` open decision rows of the queue, ALL of them. Each prompt holds the
     row's words and recommendation, and the main goal, the project context and the code map as data (`_vote_text`); two judges, a silent
     judge never counts (a reserve judge sits in), a reply with text and no verdict line is a reject `unclear`. With `auto` and the owner's
@@ -1687,6 +1709,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
     if allowed is None:
         allowed = _queue_allowed(root, when)
     queuedecide.close_allowed_starts(root, shadow.log_today(root, when), out)  # G-0516: a start row the rules now allow is closed before any vote
+    close_by_merge(root, shadow.log_today(root, when), out, pulls=pulls)  # G-0544: a row a merged pull request named is closed before any vote
     for line in queuedecide.owner_lines(root):
         out(line)
     timed = time_ok is not None
