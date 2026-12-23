@@ -2416,44 +2416,14 @@ def _requeue_stale(ctx, st):
         return
 
 
-def _prune_memo(ctx, goal, task):
-    """G-0520: the memo of the one prune of a task, `T-NN.prune-once.json` beside the task file (a name the task list does not match)."""
-    return gs.goal_dir(ctx.root, goal) / f"{gs._task_id(task)}.prune-once.json"
-
-
 def _prune_own(ctx, goal, task, st):
-    """G-0520 (owner yes, 2026-12-23): a registration whose folder is gone is unregistered with one `git worktree prune`, at most
-    once per task, never with the kill switch on, and only when it is the one missing record (`goalgit.prune_missing`). True
-    when the record is gone and the branch is kept. When other records are missing too, nothing runs and one line says so."""
-    from umwayi import goalgit
-    memo = _prune_memo(ctx, goal, task)
-    if kill.stopped(kill.state(ctx.root)) or memo.exists():
-        return False
-
-    def mark():
-        try:
-            fsutil.atomic_write(memo, b'{"pruned": true}\n', 0o600)
-            return True
-        except (UmwayiError, OSError):
-            return False
-
-    res = goalgit.prune_missing(ctx.root, goal, task, before=mark)
-    if res.why == "others" and st is not None:
-        st.note(ctx, f"Worktree: the folder of task {task} of goal {goal} is missing, but another registered folder is "
-                     "missing too, so nothing was pruned. The owner runs git worktree prune.")
-    if res.pruned:
-        line = (f"Worktree: the missing folder of task {task} of goal {goal} was unregistered (one prune), "
-                "the branch is kept.")
-        if st is not None:
-            st.note(ctx, line)
-        else:
-            ctx.say(line)
-        try:
-            logbook.append(ctx.root, logbook.Entry(ctx.when, "umwayi goal loop",
-                                                   "pruned %s %s missing_worktree" % (goal, task), "none", "nothing"))
-        except Exception:  # noqa: BLE001 the entry is visibility only
-            pass
-    return res.pruned
+    """G-0520: `goalworktree.prune_once` for a task whose leftover is a registration of a folder that is gone. True when the
+    record is gone and the branch is kept; the fixed line goes through `st`."""
+    from umwayi import goalworktree
+    pruned, line = goalworktree.prune_once(ctx.root, goal, task, when=ctx.when)
+    if line:
+        (st.note(ctx, line) if st is not None else ctx.say(line))
+    return pruned
 
 
 def _clear_leftover_task(ctx, goal, task, t, st=None):

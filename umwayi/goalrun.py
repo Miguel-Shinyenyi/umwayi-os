@@ -5026,6 +5026,7 @@ class _FixRun(_Run):
             else:
                 self.worktree, self.base = path, head
                 return
+        self._prune_missing_folder()
         try:
             made = _again_if_unlisted(lambda: gg.make_fix(self.root, self.branch))
         except gg.Refused as r:
@@ -5039,6 +5040,21 @@ class _FixRun(_Run):
         self.worktree, self.base, self.made_here = made.path, made.base, True
         if self.ci_head and (made.base != self.ci_head or not self.holds_reviewed_tip()):
             self.finish("worktree_leftover")
+
+    def _prune_missing_folder(self):
+        """G-0520 (owner yes, 2026-12-23, case d): the folder of this task's worktree is gone and git still lists it. One
+        `git worktree prune` (`goalworktree.prune_once`: once per task, only when it is the one missing record, kill switch off)
+        unregisters it, and the fix try goes on below. Any other state changes nothing here: the refusal comes as before."""
+        try:
+            path = GIT.worktree_path(self.root, self.goal, self.task)
+            if os.path.lexists(path) or {k for k, _w in gg.leftover(self.root, self.goal, self.task)} - {"registration", "task-branch"} \
+                    or not any(k == "registration" for k, _w in gg.leftover(self.root, self.goal, self.task)):
+                return
+            pruned, line = goalworktree.prune_once(self.root, self.goal, self.task, when=self.env.when())
+        except (gg.Refused, gg.GitError, UmwayiError, ValueError, OSError):
+            return
+        if line:
+            self.say(line)
 
     def _remake_leftover(self, path, head):
         """True when the leftover worktree was removed so the fix try makes it again below: it is still the registered

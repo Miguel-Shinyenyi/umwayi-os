@@ -59,10 +59,10 @@ class FixStartTests(FixCase):
         entries = gg.status_entries(gg.run_git("status", self.root, worktree=self.wt(goal)).out)
         self.assertIsNone(gg.noise_only(entries))
 
-    def test_a_gone_but_registered_folder_is_still_the_owners(self):
+    def test_a_gone_but_registered_folder_is_pruned_once_and_the_try_starts(self):  # G-0520
         goal = self.failed_task()
         shutil.rmtree(self.wt(goal))
-        self.assertEqual(self.one_try(goal), (3, "failed", "worktree_leftover"))
+        self.assertEqual(self.one_try(goal), (0, "in review", "in_review"))
 
     def test_remove_takes_a_tree_with_only_caches_and_keeps_a_tree_with_work(self):
         goal = self.failed_task()

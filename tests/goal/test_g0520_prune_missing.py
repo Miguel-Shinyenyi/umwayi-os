@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.goal import runsupport as rs
+from tests.goal.test_fix_try_runner import FixCase
 from umwayi import gapfeed, goal as gl, goalgit as gg, goalloop as lp, goalpacket as gp, goalstate as gs, logbook
 
 T1, T2 = "T-01", "T-02"
@@ -140,6 +141,45 @@ class PruneTests(PruneCase):
         self.assertEqual(self.task_state(goal), ("needs owner", "leftover"))
         self.assertIn(path, self.listed())
         self.assertFalse([a for a in argvs if "prune" in a])
+
+
+class FixPathTests(FixCase):
+    def wt(self, goal):
+        return gg.worktree_path(gg.real_root(self.root), goal, T1)
+
+    def listed(self):
+        return rs.git(self.root, "worktree", "list", "--porcelain")
+
+    def test_case_d_recovers_and_the_fix_try_starts(self):
+        goal = self.failed_task()
+        path = self.wt(goal)
+        shutil.rmtree(path)
+        self.assertIn(path, self.listed())
+        out = self.passing_try(goal, 1)
+        self.assertEqual((out.exit, out.state), (0, "in review"))
+        self.assertTrue(gs.goal_dir(self.root, goal).joinpath("T-01.prune-once.json").exists())
+        self.assertTrue(any("pruned %s %s" % (goal, T1) in e.added for e in logbook.read_checked(self.root)))
+        self.assertTrue(rs.git(self.root, "rev-parse", "--verify", gp.branch_name(goal, T1)))
+
+    def test_a_second_missing_record_blocks_it(self):
+        goal = self.failed_task()
+        path = self.wt(goal)
+        other = os.path.join(os.path.dirname(path), "g-9999-t-01")
+        rs.git(self.root, "worktree", "add", "-b", "other-branch", other, "main")
+        shutil.rmtree(other)
+        shutil.rmtree(path)
+        out = self.passing_try(goal, 1)
+        self.assertEqual((out.exit, out.state, out.word), (3, "failed", "worktree_leftover"))
+        self.assertIn(path, self.listed())
+        self.assertIn(other, self.listed())
+
+    def test_a_second_try_after_the_one_prune_gets_no_second_prune(self):
+        goal = self.failed_task()
+        self.memo = gs.goal_dir(self.root, goal) / "T-01.prune-once.json"
+        self.memo.write_text('{"pruned": true}\n')
+        shutil.rmtree(self.wt(goal))
+        out = self.passing_try(goal, 1)
+        self.assertEqual((out.exit, out.state, out.word), (3, "failed", "worktree_leftover"))
 
 
 class BanTests(unittest.TestCase):

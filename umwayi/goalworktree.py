@@ -26,7 +26,7 @@ from __future__ import annotations
 import os
 
 from umwayi import anyproject
-from umwayi import goalgit as gg, goalstate as gs, kill
+from umwayi import fsutil, goalgit as gg, goalstate as gs, kill, logbook
 from umwayi.errors import UmwayiError
 
 
@@ -114,3 +114,41 @@ def _remove_stopped(root, goal: str, task: str) -> bool:
         return tip.ok and gg.reclaim(root, goal, task, tip.text()).removed
     except (UmwayiError, ValueError, OSError):
         return False
+
+
+PRUNE_LINE = "Worktree: the missing folder of task %s of goal %s was unregistered (one prune), the branch is kept."
+PRUNE_OTHERS = ("Worktree: the folder of task %s of goal %s is missing, but another registered folder is missing too, so "
+                "nothing was pruned. The owner runs git worktree prune.")
+
+
+def prune_once(root, goal: str, task: str, when=None):
+    """G-0520 (owner yes, 2026-12-23): the one `git worktree prune` of a task's own missing folder, for the loop's leftover step
+    and the fix try's precheck alike. At most once per task (the memo `T-NN.prune-once.json` beside the task file, written just
+    before the prune), never with the kill switch on, and only when `goalgit.prune_missing` finds it the one missing record. Returns
+    (pruned, line): `line` is the fixed sentence to say (`PRUNE_LINE` after a prune, `PRUNE_OTHERS` when another record blocks
+    it), else ''. One logbook line follows a prune. Never raises."""
+    try:
+        memo = gs.goal_dir(root, goal) / f"{gs._task_id(task)}.prune-once.json"
+        if kill.stopped(kill.state(root)) or memo.exists():
+            return False, ""
+
+        def mark():
+            try:
+                fsutil.atomic_write(memo, b'{"pruned": true}\n', 0o600)
+                return True
+            except (UmwayiError, OSError):
+                return False
+
+        res = gg.prune_missing(root, goal, task, before=mark)
+    except (UmwayiError, gg.GitError, gg.Refused, gg.PathRefused, ValueError, OSError):
+        return False, ""
+    if res.why == "others":
+        return False, PRUNE_OTHERS % (task, goal)
+    if not res.pruned:
+        return False, ""
+    try:
+        logbook.append(root, logbook.Entry(when, "umwayi goal loop", "pruned %s %s missing_worktree" % (goal, task),
+                                           "none", "nothing"))
+    except Exception:  # noqa: BLE001 the entry is visibility only
+        pass
+    return True, PRUNE_LINE % (task, goal)
