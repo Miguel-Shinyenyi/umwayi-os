@@ -75,6 +75,10 @@ _ALL = ("builder", "reviewer", "guide", "tester")
 _FREE_USED_UP = (r"(?i)out of free usage", r"(?i)free_droid_core_unavailable", r"(?i)payment required", r"(?is)\b402\b.{0,200}(payment|usage)", r"(?is)(payment|usage).{0,200}\b402\b")
 _RATE = (r"(?i)rate.?limit", r"(?i)usage.?limit", r"(?i)quota", r"(?i)too many requests", r"\b429\b")  # G-0445: Droid says `"error_code":"usage_limit"`, with an underscore
 
+# G-0543: Grok with no credit answers `API error (status 402 Payment Required): personal-team-blocked:spending-limit: You have run out of credits or need a Grok subscription`
+# with exit 1 (grok 1.0.116, read on the Mac, 2026-12-23). That is a usage limit: the helper is out for its window and a guide is swapped, not a refused plan.
+_GROK_NO_CREDIT = _FREE_USED_UP + (r"(?i)spending.?limit", r"(?i)run out of credits")
+
 ROUTES = {
     "gemini": _r("gemini", "Gemini CLI", "gemini", ("-p",), _ALL, _RATE + (r"(?i)resource.?exhausted",),
                  "unverified: daily window", model_flag="-m",
@@ -111,7 +115,7 @@ ROUTES = {
     "cursor": _r("cursor", "Cursor CLI", "agent", ("-p",), _ALL, _RATE + (r"(?i)usage limit",), "unverified", lock_group="agent-host",
                  signin="agent login", model_flag="--model", base=("--trust", "--output-format", "text"),
                  readonly=("--mode", "ask"), write=("--force",)),
-    "grok": _r("grok", "Grok CLI", "grok", ("--output-format", "json", "-p"), _ALL, _RATE, "unverified",
+    "grok": _r("grok", "Grok CLI", "grok", ("--output-format", "json", "-p"), _ALL, _RATE + _GROK_NO_CREDIT, "unverified",
                lock_group="agent-host", signin="grok login --device-auth", model_flag="-m",
                effort_flag=("--reasoning-effort", "{effort}"), candidates=("grok-4.7", None),
                readonly=("--permission-mode", "plan"), write=("--always-approve",)),

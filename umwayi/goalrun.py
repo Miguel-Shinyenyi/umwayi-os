@@ -6338,7 +6338,8 @@ class _PlanRun(_Run):
                                size=getattr(self, "refused_size", None),
                                exit_code=getattr(self, "refused_exit", None),
                                requests=getattr(self, "refused_requests", None),
-                               max_turns=getattr(self, "refused_max_turns", None))
+                               max_turns=getattr(self, "refused_max_turns", None),
+                               last=getattr(self, "refused_last", None))
             if word != "readonly":  # W55a: a refused plan removes its worktree; a changed one stays as evidence
                 self.drop_plan_worktree()
             raise _Done(Outcome(2, "plan", "", word))
@@ -6379,7 +6380,7 @@ class _PlanRun(_Run):
             self.say("The guide's second plan is still too large, so the plan is refused.")
             return dataclasses.replace(res, spent_uu=spent), word
         for name in ("refused_context", "refused_protected", "refused_shape", "refused_ask", "refused_exit", "refused_requests",
-                     "refused_max_turns"):
+                     "refused_max_turns", "refused_last"):
             try:
                 delattr(self, name)
             except AttributeError:
@@ -6438,7 +6439,7 @@ class _PlanRun(_Run):
         res = self.run_child("guide", argv, prompt, None, cap, before, agent, None)
         kept = {name: getattr(self, name, None) for name in
                 ("refused_context", "refused_protected", "refused_shape", "refused_ask", "refused_size", "refused_exit",
-                 "refused_requests", "refused_max_turns")}
+                 "refused_requests", "refused_max_turns", "refused_last")}
         word = self.plan_word(res, nonce)
         if word is not None:
             self.packets = first
@@ -6550,6 +6551,7 @@ class _PlanRun(_Run):
                                                        agent)
             most = guide_max_turns(self.root, agent)
             self.refused_max_turns = True if (most is not None and self.refused_requests == most) else None
+            self.refused_last = gs.last_line_words(getattr(res.reader, "tail", None))  # G-0543: why a guide that exits at once did so
             return "builder"
         parsed = gp.parse_result_line(res.reader.tagged_text(), "UMWAYI-PLAN", nonce, gp.MAX_PLAN_BYTES)
         if not parsed.ok:
