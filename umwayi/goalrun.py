@@ -452,6 +452,24 @@ MERGE_ARGV = (sys.executable, os.path.join(str(_UMWAYI_ROOT), "tools", "merge_ma
 MERGE_TIMEOUT_S = 3600.0
 
 
+def merge_failed_path(root, goal, task):
+    """G-0522: the memo `T-NN.merge-failed.json` beside the task file (a name the task list does not match)."""
+    return gs.goal_dir(root, goal) / f"{gs._task_id(task)}.merge-failed.json"
+
+
+def merge_failed_cause(root, goal, task) -> str:
+    """G-0522: the cause word of a merge tool that failed for the branch as it is now, else ''. The loop does not queue a stale wait
+    again while this is set: the same tree would fail the same way. A moved branch, a missing or a bad memo is ''. Reads only."""
+    try:
+        data = json.loads(merge_failed_path(root, goal, task).read_text(encoding="utf-8"))
+        head = GIT.branch_tip(root, gp.branch_name(goal, task))
+        if isinstance(data, dict) and head and data.get("head") == head and data.get("cause") in MERGE_CAUSES:
+            return data["cause"]
+    except (OSError, ValueError, UmwayiError):
+        pass
+    return ""
+
+
 def has_merge_tool(worktree):
     """True when the task's worktree holds tools/merge_main.py as a regular file (not a link, not a folder)."""
     try:
@@ -483,7 +501,7 @@ def _run_tool(argv, worktree, environ):
     if time_left() == 0:
         return None
     try:
-        proc = _spawn(list(argv), worktree, environ)
+        proc = _spawn(list(argv), worktree, environ, stderr=subprocess.STDOUT)  # G-0522: one pipe, so the tool's own line can be named
     except (OSError, ValueError):
         return None
     return _finish_tool(proc)[0]
@@ -500,6 +518,26 @@ def last_tool_output() -> bytes:
 
 def clear_tool_output() -> None:
     _TOOL_OUT[0] = b""
+
+
+MERGE_CAUSES = ("merge_conflict", "root_dirty", "other")  # G-0522: the fixed cause words of a merge tool that could not run
+
+
+def merge_cause(text) -> tuple:
+    """G-0522: (cause word, one line of the tool's own words) of the output of a failed `tools.merge_main`. The tool writes fixed
+    sentences ("Ask me first: the tree has changes ...", "... these paths conflict ..."), so the cause is read from them: `root_dirty`,
+    `merge_conflict`, else `other`. The line is the tool's own "Ask me first" line, else its first line, redacted and cut; never the
+    lines after it (they name files). No output gives ("other", "")."""
+    try:
+        lines = [ln.strip() for ln in (text.decode("utf-8", "replace") if isinstance(text, bytes) else str(text or "")).splitlines()
+                 if ln.strip()]
+    except (AttributeError, ValueError):
+        return "other", ""
+    ask = next((ln for ln in lines if ln.startswith("Ask me first:")), "")
+    low = ask.lower()
+    cause = "root_dirty" if "tree has changes" in low else "merge_conflict" if "conflict" in low else "other"
+    pick = ask or (lines[0] if lines else "")
+    return cause, _gate_text(pick) if pick else ""
 
 
 def _finish_tool(proc):
@@ -2223,6 +2261,15 @@ def lost_point(root, goal, task):
         return None
 
 
+QUEUED_TO_GO = (("queued", "answered"), ("queued", "root_current"))  # G-0522: an owner's yes, or the loop's own requeue of a stale wait
+
+
+def goes_on_from_kept(root, goal, task, events):
+    """G-0522: True when a task queued to go may take its kept commit without a builder: its fix tries are used up (step 10), or it last
+    left `running` for `needs owner (stale)` in a plain run (G-0091). `events` are the task's events. Reads only."""
+    return gf.failed_tries(events) >= gf.MAX_TRIES or gs.stale_work_stop(root, goal, task)
+
+
 def resume_point(root, goal, task):
     """G-0091: (BASE, the builder's commit, the worktree) when the work of a stale task can go on with no builder run,
     else None. All of these must hold: the task is queued by a yes; it last left `running` for `needs owner (stale)`, not
@@ -2233,7 +2280,7 @@ def resume_point(root, goal, task):
         t = gs.read_task(root, goal, task)
         branch = gp.branch_name(goal, task)
         base, tip = t.get("base") or "", t.get("tip") or ""
-        if (t["state"], t["reason"]) != ("queued", "answered") or t.get("branch") != branch:
+        if (t["state"], t["reason"]) not in QUEUED_TO_GO or t.get("branch") != branch:
             return None
         if not base or not tip or base == tip or not gs.stale_work_stop(root, goal, task):
             return None
@@ -2263,13 +2310,13 @@ def answered_cap_point(root, goal, task):
         t = gs.read_task(root, goal, task)
         branch = gp.branch_name(goal, task)
         base, tip = t.get("base") or "", t.get("tip") or ""
-        if (t["state"], t["reason"]) != ("queued", "answered") or t.get("branch") != branch:
+        if (t["state"], t["reason"]) not in QUEUED_TO_GO or t.get("branch") != branch:
             return None
-        if not gf.holds_work(t) or not base or not tip or base == tip:
+        if not gf.holds_work(dict(t, state="queued", reason="answered")) or not base or not tip or base == tip:  # G-0522: root_current too
             return None
         events = goallog.read(fsutil.read_regular(gs.events_path(root, goal, task),
                                                   goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
-        if gf.failed_tries(events) < gf.MAX_TRIES:
+        if not goes_on_from_kept(root, goal, task, events):
             return None
         path = gg.verify_tree(root, GIT.worktree_path(root, goal, task))
         if not gg.on_branch(root, path, branch) or GIT.status(root, path):
@@ -2301,13 +2348,13 @@ def answered_orphan_point(root, goal, task):
         t = gs.read_task(root, goal, task)
         branch = gp.branch_name(goal, task)
         base, tip = t.get("base") or "", t.get("tip") or ""
-        if (t["state"], t["reason"]) != ("queued", "answered") or not base:
+        if (t["state"], t["reason"]) not in QUEUED_TO_GO or not base:
             return None
         if (t.get("branch") or "") not in ("", branch):
             return None
         events = goallog.read(fsutil.read_regular(gs.events_path(root, goal, task),
                                                   goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
-        if gf.failed_tries(events) < gf.MAX_TRIES:
+        if not goes_on_from_kept(root, goal, task, events):
             return None
         if os.path.lexists(gg.worktree_path(gg.real_root(root), goal, task)):
             return None
@@ -3882,6 +3929,26 @@ class _Run:
         except (UmwayiError, gg.GitError, ValueError, OSError):
             return False
 
+    def note_merge_failed(self, code):
+        """G-0522 (e2e 16, G-M0024 T-01): the merge tool could not run while the root holds the remote main, so the cause is the tool's, not
+        a hiccup of the fetch and not an old root. One fixed line names the cause word and the tool's own line, and a memo (the head and the
+        cause) tells the loop not to queue the task again while its branch is at that head (`merge_failed_cause`). The owner's answer
+        still starts it. Nothing is written for another exit code, when the root is behind origin (that stale wait clears itself), or when the memo cannot be written."""
+        try:
+            if code != 3 or gg.stale(self.root):  # exit 3 is the tool's "ask first"; another exit may be a hiccup the loop retries
+                return
+            cause, line = merge_cause(last_tool_output())
+            head = GIT.branch_tip(self.root, self.branch)
+            if not head:
+                return
+            fsutil.atomic_write(merge_failed_path(self.root, self.goal, self.task),
+                                (json.dumps({"head": head, "cause": cause}) + "\n").encode("utf-8"), 0o600)
+        except (UmwayiError, gg.GitError, gg.Refused, ValueError, OSError):
+            return
+        self.say(f"Goal {self.goal} task {self.task}: tools.merge_main ended with exit {code if isinstance(code, int) else 'none'}, "
+                 f"cause {cause}{': ' + line if line else ''}. The task waits for you (stale) and is not queued again until its "
+                 "branch changes.")
+
     def merge_main(self):
         """G-0034: after the builder and the scope check, before the tester. When the task's worktree has tools/merge_main.py,
         `env.merge_main` runs it there and the reviewed tip becomes the worktree's head, so the tester sees the merged tip.
@@ -3890,14 +3957,17 @@ class _Run:
         does not use the merge tool skips it the same way, even when the worktree holds it."""
         if not has_merge_tool(self.worktree) or not _tool_on(self.root, "merge_main"):
             return
+        clear_tool_output()
         code = self.env.merge_main(str(self.worktree), tool_environ(self.env.child_environ()))
         if code != 0 and self.merge_retry_ok() and self.merge_retry_once():
             # G-0502 (e2e 13): the root holds the remote main and the tree is as it was, so the first exit may be a hiccup of the
             # fetch. One more run before the task parks as `stale` and waits for a loop pass to queue it again.
             self.say(f"Goal {self.goal} task {self.task}: tools.merge_main ended with exit "
                      f"{code if isinstance(code, int) else 'none'} while the root holds the remote main. It runs once more.")
+            clear_tool_output()
             code = self.env.merge_main(str(self.worktree), tool_environ(self.env.child_environ()))
         if code != 0:
+            self.note_merge_failed(code)
             # G-0091: the record keeps the builder's commit, so a yes can go on from it
             self.finish("main_behind_origin", branch=self.branch, tip=self.own_diff[1],
                         recommendation=f"Goal {self.goal} task {self.task}: python -m tools.merge_main in the task's worktree "

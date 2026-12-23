@@ -2413,6 +2413,8 @@ def _requeue_stale(ctx, st):
                         continue  # git cannot say: the task waits for the owner as before
                     if behind:
                         continue
+                    if gr.merge_failed_cause(ctx.root, goal, task):
+                        continue  # G-0522: the merge tool failed for this very branch, the owner's answer starts it again
                     if _requeue_stale_task(ctx, goal, task, t):
                         st.note(ctx, f"Loop: goal {goal} task {task} waited for the owner (stale), but the root is "
                                     "current now. It is queued again.")
