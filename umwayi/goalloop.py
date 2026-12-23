@@ -2153,6 +2153,11 @@ def _plan_once(ctx, goal, g, st):
                 ctx.say(f"Loop: the guide of goal {new[-1]} found its queue task already done. Nothing is built for it.")
                 before = set(gs.list_goals(ctx.root))
                 continue
+            for line in said:  # G-0525: a refused plan still says which row it came from and which round it was (e2e 16 said nothing)
+                if line.startswith(("Goal creation:", "Planning from queue row")):
+                    ctx.say(line)
+            if row is not None and new:
+                ctx.say(f"Loop: goal {new[-1]} was planned from queue row {row.id} ({row.title}) and no plan came of it.")
             ctx.warn(f"Loop: no plan was made. {(warned or said or ['goal next refused.'])[-1]}")
             _note_plan_failure(ctx, st, used, before)
             return "failed"

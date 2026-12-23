@@ -143,6 +143,7 @@ MAX_KEEP_FAILS = 6     # rounds in a row that ended on a failed loop before `kee
 GIVES_UP = ("not_enabled", "deadline_passed")  # only a person changes these: `keep` ends
 ENDED = ("loop_ended", "loop_asked", "loop_failed", "cut", "panel_work", "watchdog")  # how a slice ends when a further one may follow
 MAX_OLD_PLANS = 40  # old plans that were never approved, stopped in one slice
+NO_PLAN_DAYS = 2  # G-0525: a goal that has had no plan for this many days is stopped by the panel (a planning run that was cut leaves one)
 ROOT_BEHIND_FILE = "root-behind.json"  # how many slices in a row the root care step left the root behind
 _GOAL_ID = re.compile(r"(?<![\w-])(G-[A-Z]?\d{4,})(?!\d)")
 
@@ -476,6 +477,25 @@ class Driver:
         old = [g for g in plans if key(g) is not None and key(g)[1] < newest.get(key(g)[0], -1)]
         return sorted(old, key=lambda g: (key(g)[0], key(g)[1]))
 
+    def unplanned_goals(self) -> list:
+        """G-0525: goals that are not stopped, not refused and not approved, hold no plan, and were made more than NO_PLAN_DAYS
+        days ago, in id order. A planning run that was cut (a slice end, a crash) leaves such a goal. It holds the queue row it was
+        planned from as `in work` for ever and keeps Boot from starting, so the panel stops it; its row is then planned again
+        (a stopped plan counts as one of the 6 rounds of goal creation). Reads only; an unreadable goal is left."""
+        from umwayi import goalstate as gs
+        today, out = datetime.date.fromisoformat(self.today()), []
+        for name in gs.list_goals(self.root):
+            try:
+                g = gs.read_goal(self.root, name)
+            except Exception:  # noqa: BLE001
+                continue
+            if g.get("stopped") or g.get("refused") or g.get("approved") is not False or g.get("plan") is not None:
+                continue  # `approved` is False in a goal umwayi made; a record without the word is not judged
+            day = rootstate.created_day(self.root, name)
+            if day is not None and (today - day).days > NO_PLAN_DAYS:
+                out.append(name)
+        return out
+
     def stop_old_plans(self) -> list:
         """Before the loop: stop at most MAX_OLD_PLANS old plans (`old_plans`) with umwayi's own `goal stop`, one logbook entry
         each. A stop only makes things safer. A stopped goal cannot be started again; its text stays, so the owner can
@@ -483,19 +503,23 @@ class Driver:
         printed line and never keeps the slice from starting. Returns the ids that were stopped."""
         stopped = []
         try:
-            for goal in self.old_plans()[:MAX_OLD_PLANS]:
+            unplanned = self.unplanned_goals()  # G-0525
+            for goal in (self.old_plans() + unplanned)[:MAX_OLD_PLANS]:
                 try:
                     if not self.goal_stop(str(self.root), goal):
                         continue
                 except Exception:  # noqa: BLE001
                     continue
                 stopped.append(goal)
+                if goal in unplanned:
+                    self.out(f"Project {self.p.id}: goal {goal} had no plan for more than {NO_PLAN_DAYS} days, so the panel stopped it.")
                 try:
                     logbook.append(self.root, logbook.Entry(
                         shadow.log_today(self.root, self.today()), "umwayi deploy",
                         f"Old plan stop of project {self.p.id}: goal {goal} was stopped",
-                        "its plan still waited for approval and a goal with a higher number was approved since; "
-                        "it was stopped with umwayi goal stop",
+                        (f"it had no plan for more than {NO_PLAN_DAYS} days; it was stopped with umwayi goal stop" if goal in unplanned else
+                         "its plan still waited for approval and a goal with a higher number was approved since; "
+                         "it was stopped with umwayi goal stop"),
                         "Nothing else was changed by this entry."))
                 except Exception:  # noqa: BLE001
                     pass
@@ -822,6 +846,7 @@ class Driver:
         self._slice_deadline, shadow.DEADLINE = None, None  # G-0453b: set again by `slice`
         self._reserve_start, self._reserve_s, self._step_until, self._later_pending, self._done_first = None, 0, None, [], 0
         self._passed_over = {}  # G-0501: pull request number -> head the panel passed over this slice while its checks ran
+        self._answer_skips = []
         self._phase_s, self._answer_turns = {}, (0, 0)  # G-0485: the seconds of each panel phase and the answers that got a turn
         if not self.p.enabled:
             self.out(f"Ask me first: project {self.p.id} is not enabled in the projects file. Nothing was started. "
@@ -893,6 +918,9 @@ class Driver:
         self.out(self.phases_line())  # G-0485
         self.out(rolerotation.use_line(self.root))  # G-0504: who held a builder, tester or guide seat today
         self.out(f"Panel turns: answers {self._answer_turns[0]} of {self._answer_turns[1]}")
+        skips = getattr(self, "_answer_skips", [])
+        if skips:  # G-0525: e2e 16 said `answers 0 of 2` and not why
+            self.out("Panel answers not taken: " + ", ".join(skips[:8]) + ".")
 
     def loop_has_work(self) -> bool:
         """G-0496: True when a goal task is queued or an open task row waits in the queue, what `goal next` would take. Read only."""
@@ -1629,13 +1657,19 @@ class Driver:
             answers_from = self.mono()  # G-0485
             if do_answers:
                 self._answer_turns = (0, sum(1 for st in (state.tasks or {}).values() if st == "needs owner"))  # G-0485
+                self._answer_skips = []  # G-0525
             for (goal, task), st in (sorted((state.tasks or {}).items(), key=lambda kv: (self.answer_rank(*kv[0]), kv[0])) if do_answers else ()):
                 builder = gs.builder_of(self.root, goal, task) if st == "needs owner" else None
-                if st != "needs owner" or asked_n >= MAX_ANSWERS or not self.seated(builder):
+                if st != "needs owner":
+                    continue
+                if asked_n >= MAX_ANSWERS or not self.seated(builder):  # G-0525: a task the panel did not take says why
+                    self._answer_skips.append(f"{goal} {task} " + ("turn_cap" if asked_n >= MAX_ANSWERS else "builder_not_seated"))
                     continue
                 if f"answer:{goal}:{task}" in voted:
                     if auto and self.recheck_due(goal, task, rows.get(f"answer:{goal}:{task}")):
                         later.append(("answer", goal, task, builder))  # G-0453: a vote asked again is a recheck: it goes last
+                    else:
+                        self._answer_skips.append(f"{goal} {task} already_voted")
                     continue
                 if not self.vote_time_ok():
                     break

@@ -264,6 +264,22 @@ Plan votes (`PLAN_TABLE`). When both seated judges refuse a plan with a reason w
 
 The panel reads fixed words only: the cause, the exit class lines the run writes to the owner's why file (`<role> helper exit class WORD`, our own line, never helper text), yes or no for a clean worktree, and names from the project's lists. It prints one line: `Needs you: goal G-X task T-N cause WORD answered by the panel: ACTION`.
 
+### Stuck tasks and who answers
+
+G-0525 (owner, 2026-12-23, from e2e 16: an owner list of 6, `Panel turns: answers 0 of 2`, no work in a 30 minute slice). Method copied from Kubernetes controllers (a level triggered reconcile: look at the state each pass, act on the difference, retry with a growing wait, give up after a cap and say so) and from merge queues (a change that fails is taken out of the queue, its cause is recorded, and the queue goes on with the next item). A stuck task never holds the whole loop: the task is recorded, a gap row (G-0495, G-0502) carries its real cause to goal creation, and the goal is settled.
+
+| Stuck case | Who answers | What happens |
+| --- | --- | --- |
+| `fix_cap`, last tries a helper fault | panel | next builder on another platform, then yes (G-0437), once |
+| `fix_cap`, failed check or tests | gap row, then goal creation | `gapfeed` queues `G T parked as fix_cap: ...` with the real count of failed tries; `goal next` plans it as a new goal for up to 6 rounds (`roundloop`), each round carrying how the last plan ended; the task stays `needs owner` until that goal merges or the row is discarded |
+| `failed` with reason `scope`, `builder`, `tests`, `rejected`, `tester`, `check`, `empty`, `stalled`, `looping`, `timeout`, `outcome` | gap row, then goal creation | the loop feeds `G T parked as failed_WORD: ...` once the fix tries are used; the goal is halted, so it holds no other goal and (G-0525) not Boot |
+| `failed` with `budget` or `readonly` | owner | money and the rules are the owner's; no gap row |
+| `leftover`, clean worktree | panel | remove the worktree, then yes (G-0437), at most 5 rechecks |
+| `stale` | panel | yes as a retry |
+| the owner's causes (keys, security, money, public posting, destructive acts, guard files, `rules.yaml`, closed pull request, dirty worktree) | owner | none, and no gap row |
+
+Two faults of e2e 16 are fixed. (1) A plan refused by the guide printed one line only, so `Goal creation: row Q round N of 6` never showed: the loop now says the round line and `Loop: goal G was planned from queue row Q (TITLE) and no plan came of it.`. (2) A goal made from a row whose planning run was cut (no plan, not refused, not stopped) held its row as `in work` for ever and held Boot. The driver now stops a goal with no plan for more than `NO_PLAN_DAYS` = 2 days (`stop_old_plans`: `Project P: goal G had no plan for more than 2 days, so the panel stopped it.`); its row is planned again as the next round. Boot (`deploy/boot.py` `settled_goal`) no longer counts an approved goal whose tasks are all merged, failed or stopped as in play. A task that needs the owner keeps its goal in play. The line `Panel answers not taken: G T WORD, ...` (`already_voted`, `builder_not_seated`, `turn_cap`) follows `Panel turns` so `answers 0 of 2` says why. Tests: `tests/test_g0525_stuck_tasks.py`.
+
 ## Recheck loops (G-0441)
 
 Owner, 2026-12-22: "avoid needs you with loops that recheck 5 times ... the agents should use context from docs and main goal and the code map to make decisions."

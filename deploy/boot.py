@@ -189,15 +189,37 @@ def pick_guide(root, listed) -> str | None:
     return None
 
 
-def no_goal_in_play(root) -> bool:
-    """True when no goal is approved and not stopped (the condition of `goalloop._recorded_planner`, used as it is), and
-    no goal that is not stopped and not refused waits for a plan or an approval, or runs."""
-    from umwayi import goalloop, goalstate as gs
-    if goalloop._recorded_planner(SimpleNamespace(root=Path(root)), goalloop.ALL) is not None:
+def settled_goal(root, name, g=None) -> bool:
+    """G-0525: True for an approved goal that is not stopped and has nothing left that can move: every kept task is merged,
+    failed or stopped (a halted goal, or a done one). A goal with a task that is queued, runs, is in review or needs the
+    owner is in play. A goal that is not approved, or that cannot be read, is not settled. Gap rows (`gapfeed`) carry what
+    a halted goal needs to goal creation, so it must not hold Boot. Reads only."""
+    from umwayi import goalstate as gs
+    try:
+        g = g or gs.read_goal(Path(root), name)
+        if not g.get("approved") or g.get("stopped"):
+            return False
+        states = [t["state"] for t in (gs.read_task(Path(root), name, i) for i in gs.list_tasks(Path(root), name))
+                  if not t["dropped"]]
+    except Exception:  # noqa: BLE001  closed: what cannot be read is in play
         return False
+    return bool(states) and all(s in ("merged", "failed", "stopped") for s in states)
+
+
+def no_goal_in_play(root) -> bool:
+    """True when no goal is in play: none is approved, not stopped and unsettled (`settled_goal`; G-0525: a goal whose tasks are
+    all merged, failed or stopped no longer holds Boot), and no goal that is not stopped and not refused waits for a plan or
+    an approval."""
+    from umwayi import goalstate as gs
     for name in gs.list_goals(Path(root)):
         g = gs.read_goal(Path(root), name)
-        if not g.get("stopped") and not g.get("refused"):
+        if g.get("stopped"):
+            continue
+        if g.get("approved"):
+            if settled_goal(root, name, g):
+                continue
+            return False
+        if not g.get("refused"):
             return False
     return True
 
@@ -260,7 +282,7 @@ def in_play_describe(root) -> str | None:
         parts, first = [], None
         for name in gs.list_goals(Path(root)):
             g = gs.read_goal(Path(root), name)
-            if g.get("stopped") or g.get("refused"):
+            if g.get("stopped") or g.get("refused") or settled_goal(root, name, g):
                 continue
             first = first or name
             state = "approved" if g.get("approved") else ("has a plan that waits for approval" if g.get("plan") is not None
