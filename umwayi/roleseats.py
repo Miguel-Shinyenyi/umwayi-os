@@ -311,8 +311,17 @@ def lru(root, kind, names, helper_of) -> list:
     helpers the one with the most runs goes last while another has less than 70 percent of its count. `helper_of`: agent name -> helper word."""
     ticks = rolerotation.used(root, kind)
     names = list(names)
-    helpers, _kept, _n = headroom.order(root, [helper_of(n) or "" for n in names], ticks)
-    rank = {h: i for i, h in enumerate(helpers)}
+    helpers, kept, _n = headroom.order(root, [helper_of(n) or "" for n in names], ticks)
+    runs = headroom.counts(root, helpers)
+    rank, place, prev = {}, -1, None
+    for h in helpers:  # helpers that tie on rate and last seat share a place, so the order of `names` decides between their agents
+        if h == kept:
+            rank[h] = len(helpers) + 1
+            continue
+        key = (headroom.rate(runs.get(h, 0), h), ticks.get(h, -1))
+        if key != prev:
+            place, prev = place + 1, key
+        rank[h] = place
     return sorted(names, key=lambda n: (rank.get(helper_of(n) or "", 0), names.index(n)))
 
 
