@@ -175,6 +175,22 @@ def _build_left():
     return int(_BEGUN[0] - (_mono() - _BEGUN[1]))
 
 
+def build_may_start(emit, what="build"):
+    """G-0514 (e2e fourteen: a fix try started in the second the drain came, with the slice used up, and was cut). One gate
+    for every builder the loop starts: the picked task build, a fix try (`_retry_failed`) and a CI repair builder
+    (`goalci`). False, after `emit` said why, when the loop was asked to end or fewer than MIN_BUILD_START_S seconds are
+    left. `what` is `build` or `fix try`. The caller records nothing and counts no try when this says False."""
+    if _DRAIN.is_set():
+        emit(NO_NEW_LINE if what == "build" else f"Loop: no {what} starts, the loop was asked to end after the work in hand")
+        return False
+    left = _build_left()
+    if left is not None and left < MIN_BUILD_START_S:
+        line = LINE_NO_BUILD.format(n=max(left, 0), m=MIN_BUILD_START_S)
+        emit(line if what == "build" else line.replace("no new build starts", f"no {what} starts"))
+        return False
+    return True
+
+
 def check_wait(wait_s):
     """The seconds of one wait: a whole number from 1 to 3600. A bad one is a usage error (64) and nothing starts."""
     if isinstance(wait_s, bool) or not isinstance(wait_s, int) or not 1 <= wait_s <= MAX_WAIT_S:
@@ -1287,6 +1303,8 @@ def _retry_failed(ctx, goal, st):
                     st.note(ctx, f"Loop: no fix try starts for goal {g} task {t['id']}: rule {rule} refuses the builder a "
                                  "file of the task, so a try would end the same way. It is for you.")
                     continue
+                if not build_may_start(lambda line: st.note(ctx, line), "fix try"):
+                    return False  # G-0514: no builder starts, the try is not marked held and not counted
                 st.held.add(key)
                 if holder:
                     ctx.say(f"Loop: goal {g} task {t['id']} was answered and its pull request is open. Fix try {failed + 1} of "
@@ -2675,10 +2693,8 @@ def _pass_steps(ctx, goal, st):
     if _DRAIN.is_set():  # G-0491: the drain came during this pass (publish, repair): a task that never builds is not prepared
         ctx.say(NO_NEW_LINE)
         return OK
-    left = _build_left()
-    if left is not None and left < MIN_BUILD_START_S:  # G-0501: the cheap steps above ran; a build would only be cut
+    if not build_may_start(lambda line: st.note(ctx, line)):  # G-0501: the cheap steps above ran; a build would only be cut
         st.idle = True
-        st.note(ctx, LINE_NO_BUILD.format(n=max(left, 0), m=MIN_BUILD_START_S))
         _keep_ready(ctx, goal, st)
         return None
     picked_goal, task = pick

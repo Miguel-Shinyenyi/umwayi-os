@@ -917,6 +917,9 @@ def _second_failure(ctx, say, held, said, gh, repo, goal, task, number, branch, 
     def why(cause, line):
         once(say, said, cause, number, head, line)
 
+    from umwayi import goalloop  # late: goalloop imports this module
+    if not goalloop.build_may_start(lambda line: once(say, said, "ci_nobuild", number, head, line), "fix try"):
+        return False  # G-0514: no builder starts near the end of the slice; nothing is recorded, so the try is not used
     names = []
     for job in jobs:
         log = _ask(log_argv(gh, repo, job))
