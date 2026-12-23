@@ -3756,7 +3756,7 @@ class _Run:
         self.own_diff = (self.base, self.resume_tip or self.tip, tuple(changed))
 
     def merge_retry_ok(self):
-        """G-0502: True when the root is not behind origin/main and the task's worktree has no change and is at its tip, so a
+        """G-0502: True when the root is not behind the remote main and the task's worktree has no change and is at its tip, so a
         second run of the merge tool risks nothing. Any doubt is False."""
         try:
             return not gg.stale(self.root) and gg.dirty(self.root, self.goal, self.task_or_none()) is None
@@ -3773,10 +3773,10 @@ class _Run:
             return
         code = self.env.merge_main(str(self.worktree), tool_environ(self.env.child_environ()))
         if code != 0 and self.merge_retry_ok():
-            # G-0502 (e2e 13): the root holds origin/main and the tree is as it was, so the first exit may be a hiccup of the
+            # G-0502 (e2e 13): the root holds the remote main and the tree is as it was, so the first exit may be a hiccup of the
             # fetch. One more run before the task parks as `stale` and waits for a loop pass to queue it again.
             self.say(f"Goal {self.goal} task {self.task}: tools.merge_main ended with exit "
-                     f"{code if isinstance(code, int) else 'none'} while the root holds origin/main. It runs once more.")
+                     f"{code if isinstance(code, int) else 'none'} while the root holds the remote main. It runs once more.")
             code = self.env.merge_main(str(self.worktree), tool_environ(self.env.child_environ()))
         if code != 0:
             # G-0091: the record keeps the builder's commit, so a yes can go on from it
