@@ -1293,14 +1293,11 @@ def _test_paragraphs(test_command):
             "no discover, no whole test folder.\n")
 
 
-<<<<<<< HEAD
 # G-0527: Codex wrote a plan line with one closing brace too many, so the plan was refused as unclear. The model text is never repaired;
 # every guide is told the rule instead.
 PLAN_JSON_RULE = ("The JSON on the UMWAYI-PLAN line must be one line with balanced braces and brackets; check that it parses "
                   "before you answer.\n")
-=======
 FILES_NOT_CONTEXT_LINE = ("A file that the change edits, or that defines a name the change edits, belongs in Files, not in Context.\n")  # Q-1234
->>>>>>> 4cfb5b16 (G-0529: environment names listed and tested, files-not-context planning sentence, one CI reason table)
 
 
 def _planning_text(goal_text, nonce, more="", own=None, test_command=None):
