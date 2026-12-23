@@ -51,12 +51,89 @@ def commit_worktree(root, worktree: str, branch: str) -> bool:
     `check_path` (a worktree umwayi made under its worktree root)."""
     directory = gg.check_path(root, worktree)
     stage, commit = argvs(directory, branch)
+    tidy_noise(root, directory)  # G-0535: no file of the loop's own is staged
     try:
         if _git(stage)[0] != 0:
             return False
         return _git(commit)[0] == 0
     except gg.GitError:
         return False
+
+
+# ----------------------------------------------------------------------------------------------- the loop's own files in a branch (G-0535)
+
+# G-0535 (e2e 17, G-M0044 T-01): the task branch tracked `root/.umwayi/panel-seat-count` and `root/.umwayi/role-rotation.json` (main tracked
+# them from a567667f to c5260785), and a later run changed them: "not clean ... (kind: modified)". The stage list above is `add --all -- .`,
+# so it takes whatever is in the tree. `tidy_noise` runs before it: an untracked file of the loop's own (`goalgit.is_noise`) is deleted and a
+# tracked one that was changed goes back to its state at HEAD (the `restore --worktree --source=SHA` list of G-0526). No new git list.
+def _status(root, directory: str) -> list:
+    st = gg.run_git("status", root, worktree=directory)
+    if not st.ok or st.cut:
+        raise gg.GitError("git did not answer")
+    return gg.status_entries(st.out)
+
+
+def _head(directory: str) -> str:
+    sha = _read(directory, "rev-parse", "HEAD").decode("ascii").strip()
+    if not _SHA.fullmatch(sha):
+        raise ValueError("bad head")
+    return sha
+
+
+def tidy_noise(root, directory: str, generated: bool = False) -> bool:
+    """Delete untracked files of the loop's own and restore tracked ones (changed in the work tree only) from HEAD. With `generated`, a
+    changed tracked file the worktree's generated list names is restored too (the docs build writes it again). True when something was
+    done. Never raises: any doubt does nothing."""
+    try:
+        entries = _status(root, directory)
+        untracked = [p for c, p in entries if c == "??" and gg.is_noise(p)]
+        regen = set(generated_regen(directory) or {}) if generated else set()
+        changed = [p for c, p in entries if c == " M" and safe_relative(p) and (gg.is_noise(p) or p in regen)]
+        done = False
+        if changed:
+            done = _git(restore_argv(directory, _head(directory), changed))[0] == 0
+        if untracked and gg.clear_noise(directory, untracked):
+            done = True
+        return done
+    except (gg.GitError, gg.PathRefused, gg.Refused, ValueError, OSError):
+        return False
+
+
+def tracked_noise(directory: str) -> list:
+    """The tracked paths of the branch that are the loop's own files (`goalgit.is_noise`), sorted. Reads the index with the list `_index` uses."""
+    merged, _unmerged = _index(directory)
+    return sorted(p for p in merged if gg.is_noise(p) and safe_relative(p))
+
+
+def _commit_all(directory: str, branch: str) -> bool:
+    stage, commit = argvs(directory, branch)
+    return _git(stage)[0] == 0 and _git(commit)[0] == 0
+
+
+def drop_tracked_noise(root, worktree: str, branch: str) -> list:
+    """The branch holds files of the loop's own (an earlier commit took them in). In a clean worktree at the branch tip they are deleted and
+    ONE new commit on top records that: no rewrite, no reset, no force. Returns the paths that were taken out ([] when there were none, the
+    tree was not clean or git refused; then the tree is put back to its head). Only `is_noise` paths are ever named."""
+    try:
+        directory = gg.check_path(root, worktree, must_exist=True)
+        if _in(directory, "status", "--porcelain", "--untracked-files=all")[1].strip():
+            return []
+        paths = tracked_noise(directory)
+        if not paths or len(paths) > MAX_REVERT_PATHS:
+            return []
+        if all(_drop_added(directory, p) for p in paths) and _commit_all(directory, branch):
+            return paths
+        _in(directory, "restore", "--source=HEAD", "--staged", "--worktree", "--", ".")
+        return []
+    except (gg.GitError, gg.PathRefused, ValueError):
+        return []
+
+
+def noise_line(goal: str, task: str, paths) -> str:
+    """The one fixed line of the clean up (the first five paths, never a content)."""
+    paths = list(paths)
+    return (f"Goal {goal} task {task}: the branch held {len(paths)} files of umwayi's own ({', '.join(paths[:5])}). One new commit "
+            "on the branch took them out again.")
 
 
 # ----------------------------------------------------------------------------------------------- the revert of a scope failure (G-0526)

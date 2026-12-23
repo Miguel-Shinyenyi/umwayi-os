@@ -5433,6 +5433,12 @@ class _FixRun(_Run):
                     noise = gg.noise_only(dirty)
                     if noise is not None and gg.clear_noise(path, noise):
                         dirty = GIT.status(self.root, path)
+                    elif dirty:
+                        # G-0535 (e2e 17): a tracked file of the loop's own (`root/.umwayi/...` that an old branch holds) or a generated
+                        # file (`docs/status-log.md`) that was only changed goes back to HEAD; the docs build writes the latter again.
+                        from umwayi import goalcommit  # late
+                        if goalcommit.tidy_noise(self.root, path, generated=True):
+                            dirty = GIT.status(self.root, path)
                 head = GIT.head(self.root, path)
             except (gg.Refused, UmwayiError, ValueError, OSError):
                 self.finish("worktree_not_clean")
@@ -5448,6 +5454,7 @@ class _FixRun(_Run):
                 else:
                     self.worktree, self.base = path, head
                     self.take_scope_out()
+                    self.drop_tracked_noise()
                     return
         self._prune_missing_folder()
         try:
@@ -5464,6 +5471,29 @@ class _FixRun(_Run):
         if self.ci_head and (made.base != self.ci_head or not self.holds_reviewed_tip()):
             self.finish("worktree_leftover")
         self.take_scope_out()
+        self.drop_tracked_noise()
+
+    def drop_tracked_noise(self):
+        """G-0535 (e2e 17, G-M0044 T-01): the branch tracks files of the loop's own (`goalgit.is_noise`, for example `root/.umwayi/...`). Once
+        per branch tip (the noise memo) one new commit on top takes them out (`goalcommit.drop_tracked_noise`), one fixed line names the first
+        five paths, and the base of the try is the new head. Not for a CI fix (the tree must stay at the head the CI ran on). Never raises."""
+        if self.ci_head:
+            return
+        try:
+            head = GIT.head(self.root, self.worktree)
+            if not head or _read_noise_memo(self.root, self.goal, self.task).get("tracked") == head:
+                return
+            from umwayi import goalcommit  # late
+            paths = goalcommit.drop_tracked_noise(self.root, self.worktree, self.branch)
+            if not _write_noise_memo(self.root, self.goal, self.task, tracked=GIT.head(self.root, self.worktree) if paths else head):
+                return
+            if paths:
+                self.base = GIT.head(self.root, self.worktree)
+                said = goalcommit.noise_line(self.goal, self.task, paths)
+                self.say(said)
+                self.keep_why([said])
+        except (gg.Refused, gg.GitError, UmwayiError, ValueError, OSError):
+            return
 
     def take_scope_out(self):
         """G-0526 (Q-1237): the tree is the task branch at its tip. When the failed try before this one was refused for paths outside its
