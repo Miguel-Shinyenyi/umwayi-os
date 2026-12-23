@@ -906,10 +906,11 @@ def _bring_up_goal(ctx, st, repo, open_now, mine, at, ran) -> bool:
             why("main_capped", capped, number, head)
             return True
         gh = shutil.which("gh")
+        goalci.RUNS_WHY = ""
         runs = goalci.read_runs(gh, repo, head)
         if runs is None:
-            why("main_runs", f"Main merge waits: the CI runs of pull request #{number} could not be read.", number,
-                head)
+            why("main_runs", f"Main merge waits: the CI runs of pull request #{number} could not be read "
+                             f"(reason {goalci.runs_word()}).", number, head)
             return True
         if any(r["status"] != "completed" for r in runs):
             why("main_going", f"Main merge waits: a CI run of pull request #{number} is not finished.", number, head)
@@ -1121,9 +1122,11 @@ def _bring_up(ctx, st, at, ran):
         why("main_capped", capped, number, head)
         return
     gh = shutil.which("gh")
+    goalci.RUNS_WHY = ""
     runs = goalci.read_runs(gh, repo, head)
     if runs is None:
-        why("main_runs", f"Main merge waits: the CI runs of pull request #{number} could not be read.", number, head)
+        why("main_runs", f"Main merge waits: the CI runs of pull request #{number} could not be read "
+                         f"(reason {goalci.runs_word()}).", number, head)
         return
     if any(r["status"] != "completed" for r in runs):
         why("main_going", f"Main merge waits: a CI run of pull request #{number} is not finished.", number, head)

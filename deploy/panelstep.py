@@ -1055,7 +1055,7 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
         n = needsyou.plan_recheck_bump(root, goal) if task is None else needsyou.split_bump(root, goal, task)
         if n is None:
             break
-        autocount.count_one(root, kind="recheck")  # G-0459: a recheck is an automatic start
+        autocount.count_one(root, kind="recheck", out=out, ref=f"goal {goal}" + ("" if task is None else f" task {task}"))  # G-0459: a recheck is an automatic start
         out((needsyou.LINE_SPLIT_PLAN % (goal, word, n, needsyou.MAX_RECHECKS)) if task is None
             else (needsyou.LINE_SPLIT_ANSWER % (goal, task, word, n, needsyou.MAX_RECHECKS)))
         first, second, round_n = ask(roles)
@@ -1075,7 +1075,7 @@ LINE_DAY_HELD = "Needs you: the day ceiling of {n} goal starts is reached ({t} t
 LINE_DAY_PAUSED = "Needs you: the day ceiling of {n} goal starts is counted, not enforced (limits paused); {t} of {n} today, so this step goes on."
 
 
-def _day_gate(root, environ, out, count_it=False) -> bool:
+def _day_gate(root, environ, out, count_it=False, ref=None, say=None) -> bool:
     """G-0439: True when a replan or an automatic answer may go on. It reuses the day ceiling of Boot (`boot.ceiling`, `boot.read_count`,
     `boot.BOOT_HARD_STOP_PER_DAY`) and its pause (`goalgrow.limits_pause`, the word `UMWAYI_LIMITS_PAUSED`), as every other loop step does:
     while the limits are paused the ceiling is counted and printed, not enforced; else a count at or over the ceiling, or a counter that
@@ -1097,7 +1097,7 @@ def _day_gate(root, environ, out, count_it=False) -> bool:
         out(LINE_DAY_PAUSED.format(n=top, t=count))
     if count_it:
         boot.raise_count(root, today)
-        autocount.count_one(root, kind="replan")  # G-0459: a replan is an automatic start
+        autocount.count_one(root, kind="replan", out=say, ref=ref)  # G-0459: a replan is an automatic start
     return True
 
 
@@ -1138,7 +1138,7 @@ def _replan_step(root, goal: str, first, second, auto, environ, out, *, words=No
             return None
         if not needsyou.note_refused(root, goal, n, words, titles, files):
             return None
-        _day_gate(root, environ, quiet.append, count_it=True)  # G-0492: the one count of this replan, after the last way out
+        _day_gate(root, environ, quiet.append, count_it=True, ref=f"goal {goal}", say=out)  # G-0492: the one count of this replan, after the last way out
         for line in quiet:  # G-0494: the line of a paused limit says the count is not enforced; the owner testing needs it in the log
             if "counted, not enforced" in line:
                 out(line)
@@ -1520,7 +1520,7 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
             _count_recheck(root, goal, task, reason, word, step, out)
             if needsyou.enabled(environ):
                 from deploy import autocount
-                autocount.count_one(root, kind="answer")  # G-0459: an automatic answer is an automatic start
+                autocount.count_one(root, kind="answer", out=out, ref=f"goal {goal} task {task}")  # G-0459: an automatic answer is an automatic start
             out(f"Panel: both judges say {word} for goal {goal} task {task} ({reason}), and it is answered.")
             return "answered_" + word
         out(f"Panel: both judges say {word} for goal {goal} task {task}. It waits for the owner ({reason or 'unknown'}: not a "
@@ -1600,7 +1600,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                 continue
             done.append(queuedecide.settle(root, row, first, second, roles.judges, shadow.log_today(root, when), out, allowed))
             if done[-1] in ("answered", "closed", "recheck"):
-                autocount.count_one(root, kind="queue")  # G-0469: every queue answer, close and recheck is an automatic start
+                autocount.count_one(root, kind="queue", out=out, ref=f"row {row.id}")  # G-0469: every queue answer, close and recheck is an automatic start
         except (panel.PanelError, UmwayiError, OSError):
             out(queuedecide.LINE_OWNER % (row.id, "no panel could be seated"))
             done.append("owner")
