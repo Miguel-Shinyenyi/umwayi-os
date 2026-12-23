@@ -296,7 +296,7 @@ class OwnerGateTests(LoopCase):
         self.assertEqual(self.started, [(goal, "T-01")])
         self.assertEqual(self.states(goal), ["needs owner", "queued"])
         self.assertEqual(self.naps, 1)  # pass 2 found the gate and waited; pass 3 was the last
-        self.assertIn(f"Waiting for you: goal {goal} task T-01", self.text())
+        self.assertIn(f"Handled, no action for you: goal {goal} task T-01 needs goal creation (reason ", self.text())  # G-0547: its gap row is open
 
 
 class NeverMergesTests(LoopCase):

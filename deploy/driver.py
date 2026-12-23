@@ -145,7 +145,7 @@ MAX_KEEP_FAILS = 6     # rounds in a row that ended on a failed loop before `kee
 GIVES_UP = ("not_enabled", "deadline_passed")  # only a person changes these: `keep` ends
 ENDED = ("loop_ended", "loop_asked", "loop_failed", "cut", "panel_work", "watchdog")  # how a slice ends when a further one may follow
 MAX_OLD_PLANS = 40  # old plans that were never approved, stopped in one slice
-NO_PLAN_DAYS = 2  # G-0525: a goal that has had no plan for this many days is stopped by the panel (a planning run that was cut leaves one)
+NO_PLAN_DAYS = 1  # G-0525: a goal that has had no plan for this many days is stopped by the panel (a planning run that was cut leaves one)
 ROOT_BEHIND_FILE = "root-behind.json"  # how many slices in a row the root care step left the root behind
 _GOAL_ID = re.compile(r"(?<![\w-])(G-[A-Z]?\d{4,})(?!\d)")
 
@@ -514,12 +514,12 @@ class Driver:
                     continue
                 stopped.append(goal)
                 if goal in unplanned:
-                    self.out(f"Project {self.p.id}: goal {goal} had no plan for more than {NO_PLAN_DAYS} days, so the panel stopped it.")
+                    self.out(f"Project {self.p.id}: goal {goal} had no plan for more than {NO_PLAN_DAYS} day, so the panel stopped it.")
                 try:
                     logbook.append(self.root, logbook.Entry(
                         shadow.log_today(self.root, self.today()), "umwayi deploy",
                         f"Old plan stop of project {self.p.id}: goal {goal} was stopped",
-                        (f"it had no plan for more than {NO_PLAN_DAYS} days; it was stopped with umwayi goal stop" if goal in unplanned else
+                        (f"it had no plan for more than {NO_PLAN_DAYS} day; it was stopped with umwayi goal stop" if goal in unplanned else
                          "its plan still waited for approval and a goal with a higher number was approved since; "
                          "it was stopped with umwayi goal stop"),
                         "Nothing else was changed by this entry."))
