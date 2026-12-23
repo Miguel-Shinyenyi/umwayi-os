@@ -270,6 +270,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0504_role_draw.py` | `umwayi.json` |
 | `tests/test_g0506_rounds_complete.py` | `umwayi.json` |
 | `tests/test_g0509_task_uu.py` | `umwayi.json` |
+| `tests/test_g0519_guide_unclear.py` | `umwayi.json` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |

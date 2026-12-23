@@ -1190,6 +1190,32 @@ def _planning_text(goal_text, nonce, more="", own=None, test_command=None):
         "Nonce: " + nonce + "\n")
 
 
+UNCLEAR_WORDS = ("plan", "goal", "task")
+
+
+def unclear_first_word(token) -> str:
+    """G-0519: the one word of a fixed set that names how a guide's answer began: `plan`, `goal`, `task`, `other` or `empty`.
+    `UMWAYI-PLAN` counts as `plan`. A punctuation mark around the word is ignored. Nothing else of the answer leaves."""
+    if not isinstance(token, str) or not token:
+        return "empty"
+    word = re.sub(r"[^a-z-]", "", token.lower())
+    if word == "umwayi-plan":
+        return "plan"
+    return word if word in UNCLEAR_WORDS else "other"
+
+
+def guide_unclear_line(name, reader) -> str:
+    """G-0519: `Guide NAME answer refused as unclear: S chars, N lines, first word WORD`, fixed shape. `S` is the size of the
+    reply the run printed, `N` its lines. The name is cut to a plain agent name; no text of the answer is in the line."""
+    safe = name if isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,60}", name) else "unknown"
+    size = getattr(reader, "byte_count", 0)
+    lines = getattr(reader, "line_count", 0)
+    size = size if isinstance(size, int) and not isinstance(size, bool) else 0
+    lines = lines if isinstance(lines, int) and not isinstance(lines, bool) else 0
+    first = unclear_first_word(getattr(reader, "first_token", None)) if size > 0 else "empty"
+    return f"Guide {safe} answer refused as unclear: {size} chars, {lines} lines, first word {first}"
+
+
 CARD_MAX_NO = 12  # the No rules named in a task card; the rest are counted
 CARD_MAX_COMMANDS = 16  # the Yes shell commands named in a task card (G-0012: a tester that was not told them guessed and was refused)
 
@@ -1854,9 +1880,12 @@ class OutputReader(threading.Thread):
         self.tail = []  # step 12: the last printable stdout lines, at most TAIL_KEPT, each cut to TAIL_LINE_CHARS
         self.recent = []  # G-0334: the last RECENT_KEPT printable lines, for the scribe's notes only
         self.usage = None  # G-0256: a usage limit line was printed: its reset time, or 0 when it named none
+        self.first_token = None  # G-0519: the first word of the first line with text, lower case, at most 40 characters; read only as a word of a fixed set
         self.done = threading.Event()
 
     def _line(self, text, flagged):
+        if self.first_token is None and text.strip():
+            self.first_token = text.split()[0][:40].lower()
         with self._lock:
             self.line_count += 1
             if flagged:
@@ -5899,6 +5928,7 @@ class _PlanRun(_Run):
             return "builder"
         parsed = gp.parse_result_line(res.reader.tagged_text(), "UMWAYI-PLAN", nonce, gp.MAX_PLAN_BYTES)
         if not parsed.ok:
+            self.say(guide_unclear_line(self.agent_of("guide"), res.reader))  # G-0519: the shape of the answer, never its text
             return "unclear"
         allow = ()
         while True:
