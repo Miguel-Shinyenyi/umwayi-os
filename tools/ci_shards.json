@@ -936,6 +936,10 @@
    "seconds": 3.9,
    "shard": 3
   },
+  "tests/test_ci_shards_remeasure.py": {
+   "seconds": 8.6,
+   "shard": 4
+  },
   "tests/test_ci_workflow.py": {
    "seconds": 0.5,
    "shard": 1

@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-23 | see the pull request | Add an end to end test of the shard remeasure path from reports to a balanced assignment | python3 -m unittest tests.test_ci_shards_remeasure, 4 tests passed |
 | 2026-12-22 | 545 | goal merged takes optional --by and --words (an owner chat yes) and keeps both in the logbook entry and the task event | python3 -m unittest tests.goal.test_merged_chat_yes (5 tests, OK) |
 | 2026-12-20 | 524 | The seed pushes the main goal and the open queue rows through goal creation, and the small guide points of G-0343 and G-0344 are built (Q-1017 to Q-1020, Q-1022 to Q-1025, Q-1027). | tests/test_g0367_seed_main_goal.py, tests/test_g0368_seed_queue.py and tests/test_g0369_guide_points_343_344.py |
 | 2026-12-20 | 523 | a plan refused for the shape of one task names the task and the rule in goal show and goal status (goal G-M0004, task T-01) | tests.goal.test_plan_refused_shape passes; tests.goal.test_goal_words, test_plan_refused_ask and test_plan_context_refusal pass |
