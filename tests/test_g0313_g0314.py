@@ -338,7 +338,7 @@ class ScheduleLimitTests(unittest.TestCase):
         project = pj.find(pj.load(), "self")
         self.assertEqual(project.daily_cap_uu, 300)
         self.assertEqual(project.schedule, "0 */6 * * *")
-        self.assertTrue(project.enabled)
+        self.assertFalse(project.enabled, "the owner stopped the scheduled runs on 2026-12-23; the owner turns them on again here")
 
     def test_every_project_in_the_real_file_has_a_positive_day_cap(self):
         for project in pj.load():

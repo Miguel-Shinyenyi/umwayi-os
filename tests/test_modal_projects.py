@@ -46,9 +46,9 @@ class ModalProjectsTests(unittest.TestCase):
 
     def test_only_an_enabled_project_gets_a_schedule_and_only_self_is_enabled(self):
         self.assertIn("modal.Cron(project.schedule) if project.enabled else None", TEXT)
-        self.assertEqual([p.id for p in pj.load() if p.enabled], ["self"],
-                         "a project other than self is enabled: this guard (tests/test_modal_projects.py) says only the "
-                         "owner enables a project, as a deliberate edit of this line and a yes in chat")  # self: 2026-12-18
+        self.assertEqual([p.id for p in pj.load() if p.enabled], [],
+                         "a project is enabled: this guard (tests/test_modal_projects.py) says only the owner enables a "
+                         "project, as a deliberate edit of this line and a yes in chat")  # self: 2026-12-18, off again 2026-12-23
 
     def test_the_helper_is_pinned_to_one_exact_version_or_not_installed(self):
         version = constant("HELPER_VERSION")
