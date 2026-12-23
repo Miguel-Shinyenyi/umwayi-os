@@ -396,11 +396,13 @@ def _counted_goals(ctx, goals):
 
 def handled_gap(root, goal, task, reason):
     """G-0527 (Q-1239, owner: automation first): (row id, round, cap) when the gap row of a task that needs the owner is open, so
-    the panel and goal creation deal with it; None when nobody but the owner can act (no feedable word, no open row). The round is
+    the panel and goal creation deal with it; None when nobody but the owner can act (no feedable word, an owner only cause, no open row). The round is
     the one the row is in: the plan in work, else the next one. Reads only; never raises."""
     try:
         if not (isinstance(reason, str) and gapfeed.feedable(reason)):
             return None
+        if needsyou.owner_cause(root, goal, task, reason) is not None:
+            return None  # G-0533: `ask`, `unclear` and `leftover` are shared reason words; the cause of the task decides, an owner only cause is never hidden
         row = taskqueue.find_open(root, "task", gapfeed.title(goal, task, reason))
         if row is None:
             return None
