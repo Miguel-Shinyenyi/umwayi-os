@@ -146,8 +146,33 @@ RETRY_BUSY_MAX = 6      # scan 7: how often a fix retry that met a busy lock is 
 PLAN_AGAIN_PASSES = 10  # scan 11: passes after a call of `goal next` before the need for a plan is looked at again
 PLAN_AGAIN_MAX = 120    # the longest such wait, in passes
 NO_NEW_LINE = "Loop: no new task starts in this pass; the loop starts again after the panel step"  # G-0491: a drain that came in the middle of a pass
+# G-0501 (e2e thirteen: a loop started with 732 s left began a task build at once; the driver ended it 60 s later and the build,
+# 11 minutes of builder time, was lost). As a scheduler does not dispatch a job whose time slice is nearly over, no task build starts
+# when fewer seconds than this are left before the loop's deadline. A build needs at least 15 minutes to finish, or to be cut at a clean
+# point by the drain. The driver names the seconds left at the start of the loop (LEFT_ENV); a loop started by hand names none.
+MIN_BUILD_START_S = 900
+LEFT_ENV = "UMWAYI_LOOP_LEFT_S"
+LINE_NO_BUILD = "Loop: no new build starts, {n} s left, a build needs at least {m} s"
+_BEGUN = [None, 0.0]  # (seconds left at the start of this loop or None, time.monotonic() then)
+_mono = time.monotonic
 RESTART = 75  # G-0135: main moved, so the loop must be run again to use the new code
 RESTART_LINE = "Loop: main was fast-forwarded to origin/main. Start the loop again to run the new code."
+
+
+def _left_from_env(environ=None):
+    """G-0501: the seconds the driver says were left before the loop's deadline when it started, or None (no word, or not a number)."""
+    try:
+        n = int((os.environ if environ is None else environ).get(LEFT_ENV) or "")
+    except ValueError:
+        return None
+    return n if n >= 0 else None
+
+
+def _build_left():
+    """G-0501: the seconds left before the loop's deadline now, or None when the driver named none."""
+    if _BEGUN[0] is None:
+        return None
+    return int(_BEGUN[0] - (_mono() - _BEGUN[1]))
 
 
 def check_wait(wait_s):
@@ -2631,6 +2656,12 @@ def _pass_steps(ctx, goal, st):
     if _DRAIN.is_set():  # G-0491: the drain came during this pass (publish, repair): a task that never builds is not prepared
         ctx.say(NO_NEW_LINE)
         return OK
+    left = _build_left()
+    if left is not None and left < MIN_BUILD_START_S:  # G-0501: the cheap steps above ran; a build would only be cut
+        st.idle = True
+        st.note(ctx, LINE_NO_BUILD.format(n=max(left, 0), m=MIN_BUILD_START_S))
+        _keep_ready(ctx, goal, st)
+        return None
     picked_goal, task = pick
     _note_past(ctx, st, picked_goal, task)
     goalpr.memo_end()  # a task may run from here on, and it takes long
@@ -2765,6 +2796,7 @@ def run_loop(ctx, goal, wait_s=DEFAULT_WAIT_S, max_passes=None, sleep=None):
     given a number of passes ends with 0 after the last one. Every error is an exit code; usage errors are left for the
     dispatcher (64). While it runs, SIGUSR1 asks it to end after the work in hand (G-0256)."""
     _DRAIN.clear()
+    _BEGUN[0], _BEGUN[1] = _left_from_env(), _mono()
     with _drain_signal():
         return _run_loop(ctx, goal, wait_s, max_passes, sleep)
 

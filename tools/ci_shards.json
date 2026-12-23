@@ -400,6 +400,10 @@
    "seconds": 9.3,
    "shard": 4
   },
+  "tests/goal/test_g0501_no_build_start.py": {
+   "seconds": 7.5,
+   "shard": 1
+  },
   "tests/goal/test_gen.py": {
    "seconds": 0.6,
    "shard": 4
@@ -1791,6 +1795,10 @@
   "tests/test_g0500_plan_precheck.py": {
    "seconds": 7.5,
    "shard": 6
+  },
+  "tests/test_g0501_loop_slice.py": {
+   "seconds": 7.5,
+   "shard": 2
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,

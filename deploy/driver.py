@@ -105,6 +105,7 @@ LOOP_MIN_SHARE = 0.5
 # processor back after an interrupt handler: when the panel step is done, time is left and the project has work, the loop starts again.
 MIN_LOOP_RESTART_S = 120  # less loop time than this left in the slice: no restart
 MAX_LOOP_RESTARTS = 3  # restarts of the loop in one slice, so a loop that exits at once cannot spin
+LEFT_ENV = "UMWAYI_LOOP_LEFT_S"  # G-0501: umwayi/goalloop.py reads it: the seconds left before the loop's deadline when the loop starts
 LINE_LOOP_NO_AGAIN = "Loop: not started again, the day's budget is spent (open mode is off)"  # G-0499
 LINE_LOOP_AGAIN = "Loop: started again for the rest of the slice ({n} s left)"
 QUEUE_AGE_SLICES = 2
@@ -640,6 +641,9 @@ class Driver:
                 self.sleep(1)
 
     def _start(self, env, argv=None):
+        stop = getattr(self, "_loop_deadline", None)
+        if stop is not None:  # G-0501: the loop does not start a build it has no time to finish (MIN_BUILD_START_S there)
+            env = dict(env, **{LEFT_ENV: str(max(0, int(stop - self.mono())))})
         proc = self.spawn(argv or loop_argv(str(self.root)), env)
         tail = collections.deque(maxlen=KEPT_LINES)
         reader = threading.Thread(target=self._read, args=(proc, tail), daemon=True)
@@ -680,6 +684,7 @@ class Driver:
         envs = [dict(env, **({LANE_ENV: "build"} if lanes else {})) for _ in range(getattr(self.p, "loops", 1))]
         if lanes:
             envs.append(dict(env, **{LANE_ENV: "plan"}))
+        self._loop_deadline = deadline
         kids = [self._start(e) for e in envs]
         begun = self.mono()  # G-0468: the loop's own time in this slice, for its guaranteed share
         codes, why, tick, plan_asked = [], None, 0, False
@@ -816,6 +821,7 @@ class Driver:
     def run(self) -> Result:
         self._slice_deadline, shadow.DEADLINE = None, None  # G-0453b: set again by `slice`
         self._reserve_start, self._reserve_s, self._step_until, self._later_pending, self._done_first = None, 0, None, [], 0
+        self._passed_over = {}  # G-0501: pull request number -> head the panel passed over this slice while its checks ran
         self._phase_s, self._answer_turns = {}, (0, 0)  # G-0485: the seconds of each panel phase and the answers that got a turn
         if not self.p.enabled:
             self.out(f"Ask me first: project {self.p.id} is not enabled in the projects file. Nothing was started.")
@@ -1963,6 +1969,9 @@ class Driver:
                 running = shadow.ci_running(str(self.root), number)
                 if running is True and shadow.kept_says(self.home / shadow.VOTES, number,
                                                         head_of(number)) is None:
+                    seen_head = getattr(self, "_passed_over", {}).get(number, False)
+                    if seen_head is not False and seen_head == head_of(number):
+                        continue  # G-0501: the panel read it once this slice (passed over); the interrupt waits for finished checks
                     self._work_kind, self._work_pr, self._work_done = "pull", number, False
                     return True  # to be read while its checks run
                 if running is not False:
@@ -2039,6 +2048,11 @@ class Driver:
             if (running or shadow.ci_running)(str(self.root), number) is True:
                 self.out(f"Project {self.p.id}: the checks of pull request #{number} still run. It is passed over for now "
                          "and looked at again after the next slice; other work goes on.")
+                try:  # G-0501: the loop is not interrupted again for this head in this slice
+                    from deploy import panelstep
+                    self.__dict__.setdefault("_passed_over", {})[number] = panelstep._gh_head(str(self.root), number)
+                except Exception:  # noqa: BLE001
+                    self.__dict__.setdefault("_passed_over", {})[number] = None
                 return True
         except Exception:  # noqa: BLE001
             pass
