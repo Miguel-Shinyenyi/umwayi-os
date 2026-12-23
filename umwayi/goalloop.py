@@ -2413,8 +2413,10 @@ def _requeue_stale(ctx, st):
                         continue  # git cannot say: the task waits for the owner as before
                     if behind:
                         continue
-                    if gr.merge_failed_cause(ctx.root, goal, task):
+                    cause = gr.merge_failed_cause(ctx.root, goal, task)
+                    if cause and not (cause == "root_dirty" and gr.merge_noise_once(ctx.root, goal, task, lambda line: st.note(ctx, line))):
                         continue  # G-0522: the merge tool failed for this very branch, the owner's answer starts it again
+                        # G-0526: except a tree that held only the loop's own files: cleaned, and one extra attempt per tip
                     if _requeue_stale_task(ctx, goal, task, t):
                         st.note(ctx, f"Loop: goal {goal} task {task} waited for the owner (stale), but the root is "
                                     "current now. It is queued again.")

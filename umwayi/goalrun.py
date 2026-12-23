@@ -470,6 +470,109 @@ def merge_failed_cause(root, goal, task) -> str:
     return ""
 
 
+def merge_noise_path(root, goal, task):
+    """G-0526 (Q-1238): the memo `T-NN.merge-noise.json` beside the task file: the branch tip for which the loop already cleaned its own
+    files out of the tree and made the one extra merge attempt (`head`), and the tip for which it said the dirty line (`said`)."""
+    return gs.goal_dir(root, goal) / f"{gs._task_id(task)}.merge-noise.json"
+
+
+def _read_noise_memo(root, goal, task) -> dict:
+    try:
+        data = json.loads(merge_noise_path(root, goal, task).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError, UmwayiError):
+        return {}
+
+
+def _write_noise_memo(root, goal, task, **change) -> bool:
+    data = dict(_read_noise_memo(root, goal, task), **change)
+    try:
+        fsutil.atomic_write(merge_noise_path(root, goal, task), (json.dumps(data) + "\n").encode("utf-8"), 0o600)
+        return True
+    except (UmwayiError, OSError):
+        return False
+
+
+def clear_own_noise(root, goal, task):
+    """G-0526 (Q-1238): the tree the merge tool ran in holds files of the loop's own (`goalgit.OWN_NOISE_DIRS`, `OWN_NOISE_SUFFIXES`: the
+    `.umwayi` folder, caches, `.pyc`) and the tool refused with "the tree has changes". Delete those files, and only those: an untracked file
+    of the loop's own, never a tracked change, never any other file. Returns the entries (status code and path) that are left in the tree
+    after that; [] means it is clean, or the folder is gone. Never raises."""
+    try:
+        path = gg.worktree_path(gg.real_root(root), goal, task)
+        if not os.path.lexists(path):
+            return []
+        entries = GIT.status(root, path)
+        noise = [p for code, p in entries if code == "??" and gg.is_noise(p)]
+        if noise:
+            gg.clear_noise(path, noise)
+            entries = GIT.status(root, path)
+        return entries
+    except (gg.Refused, gg.GitError, gg.PathRefused, UmwayiError, ValueError, OSError):
+        return [("??", "(the tree could not be read)")]
+
+
+def merge_noise_once(root, goal, task, say=None) -> bool:
+    """G-0526 (Q-1238): for a task parked by `tools.merge_main` with the cause `root_dirty`. True once per branch tip when its tree holds
+    no change that is not the loop's own noise after the noise is deleted: the loop may then queue the task for the one extra merge
+    attempt (the memo is written first). When anything else is in the tree, the task stays parked and one fixed line names the tree's
+    first five paths (`goalgit.dirty_line`), once per tip. Never raises; False for any doubt."""
+    try:
+        head = GIT.branch_tip(root, gp.branch_name(goal, task))
+        if not head:
+            return False
+        memo = _read_noise_memo(root, goal, task)
+        if memo.get("head") == head:
+            return False
+        left = clear_own_noise(root, goal, task)
+        if left:
+            if say is not None and memo.get("said") != head and _write_noise_memo(root, goal, task, said=head):
+                say(gg.dirty_line(goal, task, left) + ". It stays parked until the owner looks.")
+            return False
+        return _write_noise_memo(root, goal, task, head=head)
+    except (gg.Refused, gg.GitError, UmwayiError, ValueError, OSError):
+        return False
+
+
+def scope_out_path(root, goal, task):
+    """G-0526 (Q-1237): the memo `T-NN.scope-out.json` beside the task file (a name the task list does not match): the paths a failed try
+    changed outside its packet, the commit before the try and the branch tip the failure left."""
+    return gs.goal_dir(root, goal) / f"{gs._task_id(task)}.scope-out.json"
+
+
+def read_scope_out(root, goal, task):
+    """The memo as a dict with `before`, `tip` and `paths` (pairs of name-status code and path), or None when there is none or it is bad."""
+    try:
+        data = json.loads(scope_out_path(root, goal, task).read_text(encoding="utf-8"))
+    except (OSError, ValueError, UmwayiError):
+        return None
+    ok = isinstance(data, dict) and all(isinstance(data.get(k), str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", data[k])
+                                        for k in ("before", "tip"))
+    paths = data.get("paths") if ok else None
+    if not (isinstance(paths, list) and 0 < len(paths) <= MAX_SCOPE_OUT
+            and all(isinstance(e, list) and len(e) == 2 and all(isinstance(x, str) for x in e) for e in paths)):
+        return None
+    return {"before": data["before"], "tip": data["tip"], "paths": [(c, p) for c, p in paths]}
+
+
+MAX_SCOPE_OUT = 200
+
+
+def drop_scope_out(root, goal, task):
+    try:
+        scope_out_path(root, goal, task).unlink()
+    except OSError:
+        pass
+
+
+def reverted_line(paths) -> str:
+    """G-0526: the fixed part of the fix brief that names the paths umwayi took out of the branch again: at most 5, each cut at 80
+    characters, only printable characters, with the number of the rest. The paths are data from git, not words of a helper."""
+    shown = ["".join(c if c.isprintable() else "?" for c in p)[:gg.SHOWN_PATH_CHARS] for p in list(paths)[:gg.SHOWN_PATHS]]
+    more = len(paths) - len(shown)
+    return ", ".join(shown) + (f" and {more} more" if more > 0 else "")
+
+
 def has_merge_tool(worktree):
     """True when the task's worktree holds tools/merge_main.py as a regular file (not a link, not a folder)."""
     try:
@@ -3847,6 +3950,23 @@ class _Run:
         except Exception:  # noqa: BLE001  a note never changes a run
             pass
 
+    def note_scope_out(self, bad, diff, head):
+        """G-0526 (Q-1237): the scope check refused a commit that holds paths outside the packet. The kept commit stays on the branch, so
+        the next fix try takes exactly those paths out again (`_FixRun.take_scope_out`). The memo holds only the commit before this try,
+        the tip it left and the (code, path) pairs; a bad path or more than MAX_SCOPE_OUT leaves no memo and the try is refused as before."""
+        try:
+            codes = {p: c for c, p in diff}
+            paths = [[codes.get(b, "M"), b] for b in bad if isinstance(b, str)]
+            if len(paths) != len(bad) or not paths or len(paths) > MAX_SCOPE_OUT or not self.base or not head:
+                return
+            from umwayi import goalcommit  # late: only a scope failure needs it
+            if not all(goalcommit.safe_relative(p) for _c, p in paths):
+                return
+            fsutil.atomic_write(scope_out_path(self.root, self.goal, self.task),
+                                (json.dumps({"before": self.base, "tip": head, "paths": paths}) + "\n").encode("utf-8"), 0o600)
+        except (UmwayiError, gg.GitError, ValueError, OSError, TypeError):
+            return
+
     def scope_check(self):
         """After the builder exits 0, by umwayi alone (W9.R8.3): a commit, a clean tree, only allowed paths, a status file
         that parses, a limits file that parses if there is one. A failure ends the task and the tester is not started."""
@@ -3866,6 +3986,7 @@ class _Run:
         extra = guardask.approved_paths(self.root, f"{self.goal}-{self.task}", self.env.when()) if guardask.enabled() else ()
         bad = gp.scope_violations(changed, self.packet.files, own=tuple(self.own or ()) + extra if extra else self.own)
         if bad:
+            self.note_scope_out(bad, diff, git.head(root, path))
             # Q-0189: which files, for the owner only (the why file is 0600, redacted and capped; no entry or row names them)
             self.keep_why([f"scope: a changed file is outside the packet or protected: {b}" for b in bad[:20] if isinstance(b, str)])
             self.finish("protected_file_changed" if any(isinstance(b, str) and gp.is_protected(b) for b in bad)
@@ -3929,6 +4050,24 @@ class _Run:
         except (UmwayiError, gg.GitError, ValueError, OSError):
             return False
 
+    def clear_noise_for_retry(self):
+        """G-0526 (Q-1238): the tool refused because the tree has changes. The loop's own files (`goalgit.OWN_NOISE_DIRS`, caches, `.pyc`)
+        are deleted; when nothing else is left the merge runs once more (once per head: the noise memo is written first). True when it
+        should. Anything else in the tree, a tracked change included, is not touched and the refusal stands (`note_merge_failed`)."""
+        try:
+            head = GIT.head(self.root, self.worktree)
+            if not head or _read_noise_memo(self.root, self.goal, self.task).get("head") == head:
+                return False
+            if not any(code == "??" and gg.is_noise(p) for code, p in GIT.status(self.root, self.worktree)):
+                return False  # nothing of umwayi's own is in the tree: the refusal has another cause
+            if clear_own_noise(self.root, self.goal, self.task) or not _write_noise_memo(self.root, self.goal, self.task, head=head):
+                return False
+        except (gg.Refused, gg.GitError, UmwayiError, ValueError, OSError):
+            return False
+        self.say(f"Goal {self.goal} task {self.task}: tools.merge_main refused because the tree held files of umwayi's own. They are "
+                 "deleted and the merge runs once more.")
+        return True
+
     def note_merge_failed(self, code):
         """G-0522 (e2e 16, G-M0024 T-01): the merge tool could not run while the root holds the remote main, so the cause is the tool's, not
         a hiccup of the fetch and not an old root. One fixed line names the cause word and the tool's own line, and a memo (the head and the
@@ -3948,6 +4087,15 @@ class _Run:
         self.say(f"Goal {self.goal} task {self.task}: tools.merge_main ended with exit {code if isinstance(code, int) else 'none'}, "
                  f"cause {cause}{': ' + line if line else ''}. The task waits for you (stale) and is not queued again until its "
                  "branch changes.")
+        if cause in ("root_dirty", "other"):  # a tool that gave no words may still have found a tree with changes
+            try:
+                left = clear_own_noise(self.root, self.goal, self.task)
+                if left:  # G-0526: what the tool found, in the one fixed line of the tree (first five paths, never a content)
+                    said = gg.dirty_line(self.goal, self.task, left)
+                    self.say(said + ".")
+                    self.keep_why([said])
+            except (gg.GitError, UmwayiError, ValueError, OSError):
+                pass
 
     def merge_main(self):
         """G-0034: after the builder and the scope check, before the tester. When the task's worktree has tools/merge_main.py,
@@ -3959,6 +4107,9 @@ class _Run:
             return
         clear_tool_output()
         code = self.env.merge_main(str(self.worktree), tool_environ(self.env.child_environ()))
+        if code != 0 and self.clear_noise_for_retry():
+            clear_tool_output()
+            code = self.env.merge_main(str(self.worktree), tool_environ(self.env.child_environ()))
         if code != 0 and self.merge_retry_ok() and self.merge_retry_once():
             # G-0502 (e2e 13): the root holds the remote main and the tree is as it was, so the first exit may be a hiccup of the
             # fetch. One more run before the task parks as `stale` and waits for a loop pass to queue it again.
@@ -4654,7 +4805,7 @@ def fix_data(fix):
 
 
 def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", rules=(), supervisor_commits=False,
-                       past=(), own=None, test_command=None, outside_patch=None):
+                       past=(), own=None, test_command=None, outside_patch=None, reverted=None):
     """The builder prompt of a fix try: the task's builder prompt for the fix packet, then the fix lines, the short
     block about the earlier failed tries of this task (muse try 5, step 2) and the failing names as one line of JSON
     between two marks, said to be data and not instructions, then the nonce line. `past` is `goalfix.earlier_failures`
@@ -4694,6 +4845,8 @@ def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", ru
              *([f"The earlier try left changes that are not on the branch. They are saved as {outside_patch} (a patch) beside the "
                 "task file, and the untracked files are in the folder of the same name. Read it if it helps. Do not copy a file "
                 "of it that this task may not change."] if outside_patch else []),
+             *([f"The earlier try changed files that this task may not change. One new commit on the branch took them out again: "
+                f"{reverted_line(reverted)}. Do not write them again."] if reverted else []),
              ("You may add a new test file, or add lines to a test file. Do not take a line out of a test file, delete one, "
               "or add a line that skips a test. Do not edit or delete a workflow, a rules file, a budget file or a guard "
               "file. A diff that does any of these fails this try." if tests_open else
@@ -5110,6 +5263,7 @@ class _FixRun(_Run):
                         self.finish("worktree_leftover")
                 else:
                     self.worktree, self.base = path, head
+                    self.take_scope_out()
                     return
         self._prune_missing_folder()
         try:
@@ -5125,6 +5279,38 @@ class _FixRun(_Run):
         self.worktree, self.base, self.made_here = made.path, made.base, True
         if self.ci_head and (made.base != self.ci_head or not self.holds_reviewed_tip()):
             self.finish("worktree_leftover")
+        self.take_scope_out()
+
+    def take_scope_out(self):
+        """G-0526 (Q-1237): the tree is the task branch at its tip. When the failed try before this one was refused for paths outside its
+        packet (memo `scope-out`, `note_scope_out`) and the branch is still at the tip that failure left, one new commit on top takes exactly
+        those paths back to their state before that try (`goalcommit.revert_paths`: no rewrite of history, no reset, no force), and the
+        brief names them. A memo of another tip is dropped. A revert that cannot be done refuses the try as `worktree_not_clean` with the
+        memo kept, so the file is never merged by a try that did not know of it."""
+        if self.ci_head or self.fix.get("reason") != "scope":
+            return
+        memo = read_scope_out(self.root, self.goal, self.task)
+        if memo is None:
+            return
+        try:
+            head = GIT.head(self.root, self.worktree)
+        except (gg.Refused, UmwayiError, ValueError, OSError):
+            self.finish("worktree_not_clean")
+        if head != memo["tip"]:
+            drop_scope_out(self.root, self.goal, self.task)
+            return
+        from umwayi import goalcommit  # late: only a scope failure needs it
+        if not goalcommit.revert_paths(self.root, self.worktree, self.branch, memo["before"], memo["paths"]):
+            self.say(f"Goal {self.goal} task {self.task}: the files outside the packet could not be taken out of the branch, so the "
+                     "try is not started.")
+            self.finish("worktree_not_clean")
+        drop_scope_out(self.root, self.goal, self.task)
+        self.base = GIT.head(self.root, self.worktree)
+        self.reverted_out = [p for _c, p in memo["paths"]]
+        said = (f"Goal {self.goal} task {self.task}: the earlier try changed files outside the packet. One new commit on the branch took "
+                f"them out again: {reverted_line(self.reverted_out)}.")
+        self.say(said)
+        self.keep_why([said])
 
     SET_ASIDE_REASONS = ("scope", "outcome")  # a try that failed and may have left its own changes in the tree
 
@@ -5365,7 +5551,8 @@ class _FixRun(_Run):
                                     mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
                                     rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(),
                                     past=self.fix_past(), own=self.own, test_command=_project_command(self.root),
-                                    outside_patch=getattr(self, "outside_patch", None))
+                                    outside_patch=getattr(self, "outside_patch", None),
+                                    reverted=getattr(self, "reverted_out", None))
         res = self.start_role("builder", prompt)
         self.after_stop("builder", res)
         self.after_block(res)
