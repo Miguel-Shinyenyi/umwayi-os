@@ -100,6 +100,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_g0533_noise_reach.py` | `umwayi.json` |
 | `tests/goal/test_g0535_tracked_noise.py` | `umwayi.json` |
 | `tests/goal/test_g0537_fix_try_why.py` | `docs`, `umwayi.json` |
+| `tests/goal/test_g0539_fix_carry.py` | `docs`, `umwayi.json` |
 | `tests/goal/test_gen.py` | `umwayi.json` |
 | `tests/goal/test_goal_ci.py` | `umwayi.json` |
 | `tests/goal/test_goal_fix_cmd.py` | `umwayi.json` |
