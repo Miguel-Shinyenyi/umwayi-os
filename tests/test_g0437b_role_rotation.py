@@ -26,6 +26,9 @@ class Planted(unittest.TestCase):
             p = mock.patch.object(shadow, target, value)
             p.start()
             self.addCleanup(p.stop)
+        p = mock.patch("umwayi.datarule.reads_user_text", lambda root, name, today=None: True)  # G-0536: next_builder reads the data rule
+        p.start()
+        self.addCleanup(p.stop)
 
     def vote(self, builder="author-claude", names=NAMES, key="k"):
         return shadow.judges_for(builder, names, SEED, key, root=self.root)

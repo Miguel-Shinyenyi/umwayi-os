@@ -95,6 +95,7 @@ QUEUE_MAX_SHARE = 0.5  # G-0476: the queue decisions take at most this share of 
 QUEUE_AGED_SHARE = 0.3  # G-0468: the share of an aged queue turn
 ANSWER_ORDER = ("leftover", "unclear", "ask")  # G-0476: the reasons of a wait that blocks a builder, the first to answer
 MAX_ANSWERS = 8  # G-0476: needs you answers asked in one slice; they are not counted with MAX_JUDGED, the time share limits them
+MAX_SILENT_RETRIES = 3  # G-0536: a silent answer vote is asked again at most this many times per task
 # G-0468 (e2e ten: the panel took the whole slice and no builder ran). Time slicing as a scheduler does it (weighted fair queueing, and the
 # aging that keeps a low class from starving): the loop is the class with the weight. A plan or an answer that waits ends the loop only
 # after it ran LOOP_MIN_SHARE of slice_seconds when a task waits to be built; a pull request whose checks ended always ends it. A queue
@@ -1664,15 +1665,16 @@ class Driver:
                 builder = gs.builder_of(self.root, goal, task) if st == "needs owner" else None
                 if st != "needs owner":
                     continue
-                if asked_n >= MAX_ANSWERS or not self.seated(builder):  # G-0525: a task the panel did not take says why
-                    self._answer_skips.append(f"{goal} {task} " + ("turn_cap" if asked_n >= MAX_ANSWERS else "builder_not_seated"))
+                if asked_n >= MAX_ANSWERS or not self.answer_builder_ok(builder):  # G-0525: a task the panel did not take says why
+                    self._answer_skips.append(f"{goal} {task} " + ("turn_cap" if asked_n >= MAX_ANSWERS else "builder_unknown"))
                     continue
                 if f"answer:{goal}:{task}" in voted:
                     if auto and self.recheck_due(goal, task, rows.get(f"answer:{goal}:{task}")):
                         later.append(("answer", goal, task, builder))  # G-0453: a vote asked again is a recheck: it goes last
-                    else:
+                        continue
+                    if not (auto and self.silent_retry_due(file, goal, task)):  # G-0536: a silent vote is no vote
                         self._answer_skips.append(f"{goal} {task} already_voted")
-                    continue
+                        continue
                 if not self.vote_time_ok():
                     break
                 done += 1
@@ -1744,6 +1746,23 @@ class Driver:
         self.out(f"Panel: {done} votes this slice")  # G-0344 point 4: each vote spends helper allowance, so the count is said
         self._rows_line()
         return done
+
+    def answer_builder_ok(self, builder) -> bool:
+        """G-0536: True when the panel may vote on an answer for a task of this builder. The builder must be a name of agents.yaml. A builder
+        whose helper has no seat on the panel (codex, vibe, cursor, a helper that is no panel platform) needs none: nobody is left out of
+        the judges (`shadow.judges_for` reads its helper from agents.yaml). Before this such a task was skipped as `builder_not_seated`."""
+        if not (isinstance(builder, str) and builder):
+            return False
+        return self.seated(builder) or shadow.platforms_of(self.root, [builder])[0] is not None
+
+    def silent_retry_due(self, file, goal, task) -> bool:
+        """G-0536: True when the newest vote row of this answer is unsettled and silent (a judge gave no verdict: out at its limit, or no
+        well formed line) and fewer than MAX_SILENT_RETRIES such rows exist. A vote nobody gave is not a vote, so it is asked again."""
+        key = f"answer:{goal}:{task}"
+        mine = [r for r in shadow.read_rows(file) if r.get("id") == key]
+        if not mine or mine[-1].get("match") is not None or not shadow.panel.is_silent(mine[-1]):
+            return False
+        return sum(1 for r in mine if shadow.panel.is_silent(r)) < MAX_SILENT_RETRIES
 
     def recheck_due(self, goal, task, row) -> bool:
         """G-0441: True when the vote kept for this task was settled (the task left `needs owner` after it, so this is a new wait),

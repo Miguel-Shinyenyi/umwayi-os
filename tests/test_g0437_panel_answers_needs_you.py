@@ -37,6 +37,7 @@ class Base(Case):
         super().setUp()
         for p in (mock.patch.object(needsyou, "_platforms", lambda root: PLATFORMS),
                   mock.patch.object(needsyou.clienable, "agent_is_on", on_unless_kimi),
+                  mock.patch("umwayi.datarule.reads_user_text", lambda root, name, today=None: True),  # G-0536: next_builder reads the data rule
                   mock.patch.object(gs, "builder_of", lambda root, goal, task: "old-build")):
             p.start()
             self.addCleanup(p.stop)

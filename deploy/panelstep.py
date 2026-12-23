@@ -1430,7 +1430,7 @@ def plain_leftover(root, goal: str, task: str) -> bool:
         return False
 
 
-def _needs_you_step(root, goal: str, task: str, reason, builders, environ, plain) -> tuple:
+def _needs_you_step(root, goal: str, task: str, reason, builders, environ, plain, out=None) -> tuple:
     """G-0437: (cause, detail) of the one safe extra step for this wait, or (None, None). `worktree_leftover` with a clean worktree
     (detail None); `fix_cap` with a helper fault in the last exit classes and a next builder (detail: its name). Once per task and
     cause. Fixed words and names only; a switch word 0 or anything unreadable gives (None, None)."""
@@ -1444,6 +1444,8 @@ def _needs_you_step(root, goal: str, task: str, reason, builders, environ, plain
         name = needsyou.next_builder(root, goal, task, builders, environ)
         if name:
             return needsyou.FIX_CAP, name
+        if out is not None and (said := needsyou.no_builder_line(root, goal, task, builders, environ)):  # G-0536: why nobody was found
+            out(said)
     return None, None
 
 
@@ -1560,7 +1562,7 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
         word = "yes" if what == "approve" else "no"
         plain = reason == panel.PLAIN_REASON and plain_leftover(root, goal, task)
         tester_ok = reason == "unclear" and tester_all_passed(root, goal, task)
-        step = _needs_you_step(root, goal, task, reason, builders, environ, plain)  # G-0437
+        step = _needs_you_step(root, goal, task, reason, builders, environ, plain, out)  # G-0437
         plain = plain or step[0] == needsyou.LEFTOVER
         again = needsyou.enabled(environ) and needsyou.recheckable(reason) and needsyou.recheck_left(root, goal, task, reason)
         earlier = 0 if again else earlier  # G-0441: up to 5 rechecks per task and reason, each one a fresh vote
