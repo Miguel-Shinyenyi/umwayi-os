@@ -91,6 +91,30 @@ class Case(unittest.TestCase):
 
 
 class GateTests(Case):
+    def budget_line(self, mode):
+        d = self.driver()
+        d.root.mkdir(parents=True, exist_ok=True)
+        (d.root / "units.yaml").write_text(f"version: 1\nlimits:\n  per_run: 600\n  mode: {mode}\n", encoding="utf-8")
+        d.print_budget_mode()
+        return [l for l in self.out if l.startswith("Budget mode:")]
+
+    def test_the_budget_mode_is_printed_once_open_and_capped(self):
+        """G-0510 (guide G-0371 point 1)."""
+        got = self.budget_line("open")
+        self.assertEqual(len(got), 1, self.out)
+        self.assertEqual(got[0], "Budget mode: open (limits.mode in units.yaml); a task may end over its limit by up to one run, "
+                                 "the per run ceiling is 600 UU")
+        self.out.clear()
+        got = self.budget_line("capped")
+        self.assertEqual(len(got), 1, self.out)
+        self.assertTrue(got[0].startswith("Budget mode: capped (limits.mode in units.yaml)"), got)
+
+    def test_the_refusal_of_a_disabled_project_names_the_one_setting(self):
+        self.driver(dataclasses.replace(PROJECT, enabled=False)).run()
+        self.assertTrue(any("is not enabled in the projects file. Nothing was started." in l
+                            and "The owner enables the project in deploy/projects.json (one setting) before a slice runs." in l
+                            for l in self.out), self.out)
+
     def test_a_project_that_is_not_enabled_starts_nothing(self):
         r = self.driver(dataclasses.replace(PROJECT, enabled=False)).run()
         self.assertEqual((r.exit, r.reason, self.spawned, self.cloned), (3, "not_enabled", [], []))
@@ -1845,7 +1869,8 @@ class TimedOutputTests(Case):
     def test_a_driver_line_through_the_default_output_starts_with_the_time(self):
         self.default_driver().run()
         self.assertEqual(self.lines(), ["2026-12-16T09:05:07Z Ask me first: project toy is not enabled in the projects "
-                                        "file. Nothing was started."])
+                                        "file. Nothing was started. The owner enables the project in deploy/projects.json "
+                                        "(one setting) before a slice runs."])
 
     def test_main_uses_the_timed_output_by_default(self):
         self.assertEqual(driver.main(["run", "self", "--slices", "0"]), 64)

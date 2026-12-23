@@ -89,6 +89,19 @@ Since G-0484 the goal report ends the part of each over-budget task, in open mod
 
 The slice summary has one more line since G-0484: `Goal PR cost: G-M0011 T-01 624 of 772 UU, G-M0033 T-01 137 of 120 UU; day total N UU`. It lists the tasks that reached review or merged that day, from the task files (`spent_uu`, the packet's `budget_uu`). The day total is the sum of those tasks, not the ledger's day spend.
 
+### What open mode allows in numbers
+
+Guide review G-0371 point 1, built in G-0510.
+
+Every slice prints `Budget mode: open ...` or `Budget mode: capped ...` as a fixed line. With `limits.mode: open` in the owner's `units.yaml`:
+
+- A task run starts with the per-run cap `limits.per_run` (600 UU in the reviewed run), whatever is left of the task budget. A task may end over its limit by up to one run. The per-task limits that umwayi proposes never go above `CEILING_UU = 600` (`umwayi/taskuu.py`).
+- The day limits `per_day`, `per_agent_per_day` and `per_platform_per_day` are lifted. The only day bound left is the project's `daily_cap_uu`, and in open mode a slice starts even when that is passed (the line `Project self spent N UU, at or over its cap ... but the budget mode is open`).
+- Automatic answers stop at 12 a day (`HARD_PER_DAY` in `deploy/autocount.py`), also in open mode.
+- The schedule `0 */6 * * *` of `deploy/projects.json` starts at most 4 slices a day.
+
+The owner decides whether to return to `mode: capped` before the next Modal run.
+
 ## Decisions log
 
 Newest first. Each row names where it was decided.

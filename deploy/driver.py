@@ -824,7 +824,8 @@ class Driver:
         self._passed_over = {}  # G-0501: pull request number -> head the panel passed over this slice while its checks ran
         self._phase_s, self._answer_turns = {}, (0, 0)  # G-0485: the seconds of each panel phase and the answers that got a turn
         if not self.p.enabled:
-            self.out(f"Ask me first: project {self.p.id} is not enabled in the projects file. Nothing was started.")
+            self.out(f"Ask me first: project {self.p.id} is not enabled in the projects file. Nothing was started. "
+                     "The owner enables the project in deploy/projects.json (one setting) before a slice runs.")
             return Result(3, "not_enabled")
         if self.stop_asked():
             self.out(f"Project {self.p.id}: the stop flag is set. Nothing was started.")
@@ -837,6 +838,7 @@ class Driver:
             self.out(f"No: project {self.p.id} could not be prepared ({problem}). Nothing was started.")
             return Result(2, problem)
         self.print_boot_today()
+        self.print_budget_mode()
         self.warm_opencode()
         self.start_judge_slice()
         self.care_root()
@@ -1080,6 +1082,21 @@ class Driver:
             from deploy import autocount, boot
             self.out(f"[{self.p.id}] " + autocount.today_line(self.root, self.today()))  # G-0459: the first line of a slice
             self.out(f"[{self.p.id}] " + boot.today_line(self.root, self.today(), self.environ))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def print_budget_mode(self) -> None:
+        """G-0510 (guide G-0371 point 1): one fixed line per slice that says the budget mode, so an open mode is not forgotten. The
+        per run ceiling is the owner's `limits.per_run`. A report line never stops the slice."""
+        try:
+            from umwayi import units
+            ceiling = units.load(self.root, self.today()).limits["per_run"]
+            if budget.open_mode(self.root, self.today()):
+                self.out(f"Budget mode: open (limits.mode in units.yaml); a task may end over its limit by up to one run, "
+                         f"the per run ceiling is {ceiling} UU")
+            else:
+                self.out(f"Budget mode: capped (limits.mode in units.yaml); every counted limit stops a run, "
+                         f"the per run ceiling is {ceiling} UU")
         except Exception:  # noqa: BLE001
             pass
 

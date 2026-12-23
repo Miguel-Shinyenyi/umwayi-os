@@ -956,6 +956,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     result = {"project": project.id, "label": LABEL, "exit": None, "restored": None, "saved": None, "why": None}
     mode_prev = []  # G-0390: the process environment word of the session design before this slice set it (restored at the end)
     if not project.enabled:
+        out(f"Ask me first: project {project.id} is not enabled in the projects file. Nothing was started. "
+            "The owner enables the project in deploy/projects.json (one setting) before a slice runs.")
         return dict(result, exit=3, why="not_enabled")
     from umwayi import switches
     try:
