@@ -434,7 +434,7 @@ class StartCase(rs.RunCase):
         from umwayi import taskqueue
         from umwayi.errors import UmwayiError
         try:
-            return [r for r in taskqueue.list_rows(self.root) if r.status == "open"]
+            return [r for r in taskqueue.list_rows(self.root) if r.status == "open" and " parked as " not in r.title]  # G-0495: the gap row for goal creation is not the owner row
         except UmwayiError:
             return []  # no queue.md yet: nothing was ever queued
 
