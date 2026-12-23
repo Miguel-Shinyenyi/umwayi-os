@@ -942,7 +942,7 @@ def mirror_flag(project, store) -> None:
 def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, environ=None, commit=lambda: None,
               reload=None, now=time.time, out=print, which=None, pin="", version_of=_version_of, logins=None,
               save_logins=None, logins_commit=lambda: None, owner_of=None, chown=os.chown, capture=None,
-              probe=None, session_runner=None) -> dict:
+              probe=None, session_runner=None, test_mode=False) -> dict:
     """One slice. `logins` is the folder where the private Volume of sign ins is mounted (None: no sign in files, only
     the token variable). Only the folder of the project's owner is read (`project.owner`, a user id); with no owner, or
     no folder for it, no sign in file is copied and a CLI that needs one is not signed in. There is no fallback. `save_logins(payload)` keeps refreshed sign in files (default: write them into `logins`)."""
@@ -1036,6 +1036,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         hermes_handoff(project, run, out)  # G-0404: before anything starts as the project user
         mirror_flag(project, store)
         env = child_environ(project, environ)
+        if test_mode is True:  # G-0534: only the manual run (`once --test-mode`); the schedule never passes it
+            from deploy import testmode
+            env[testmode.ENV] = "1"
         env[VERSIONS_ENV], env[PIN_ENV] = result["helpers"], pin or "none"  # the driver writes them into the logbook
         for key, value in GIT_IDENTITY:
             run(as_user(project, ["git", "config", "--global", key, value]), env=env)

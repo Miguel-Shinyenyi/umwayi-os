@@ -22,6 +22,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from deploy import first_goal, maingoal
+from deploy import testmode
 from umwayi import failurectx
 
 ENV = "UMWAYI_BOOT"
@@ -107,6 +108,8 @@ def _why(exc) -> str:
 def ceiling(environ=None) -> int:
     """The starts a day Boot may make: the constant, lowered by UMWAYI_BOOT_PER_DAY when that is a whole number from 0 to the
     constant. A larger number, a word or an empty value is ignored: the word can only make Boot stricter."""
+    if testmode.on(environ):  # G-0534: a manual test run only; the word UMWAYI_TEST_MODE=1
+        return testmode.LIFTED
     try:
         raw = str((environ or {}).get(ENV_PER_DAY, "")).strip()
         if raw.isdigit() and int(raw) <= BOOT_STARTS_PER_DAY:
@@ -114,6 +117,11 @@ def ceiling(environ=None) -> int:
     except (TypeError, ValueError):
         pass
     return BOOT_STARTS_PER_DAY
+
+
+def hard_stop(environ=None) -> int:
+    """BOOT_HARD_STOP_PER_DAY, or the lifted ceiling in test mode (G-0534)."""
+    return testmode.ceiling(BOOT_HARD_STOP_PER_DAY, environ)
 
 
 def read_count(root, today):
@@ -327,9 +335,10 @@ def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, to
             return False
         count, top = read_count(root, today), ceiling(environ)
         paused = str(environ.get(ENV_PAUSED, "")).strip() == "1"  # G-0396: counted and printed, not enforced, while the owner tests
-        if count is not None and count >= BOOT_HARD_STOP_PER_DAY:  # G-0399: the pause cannot lift this one
-            out(LINE_HARD_STOP.format(n=BOOT_HARD_STOP_PER_DAY))
-            (tell or _tell_owner)(root, today, TEXT_HARD_STOP.format(n=BOOT_HARD_STOP_PER_DAY), environ)
+        hard = hard_stop(environ)
+        if count is not None and count >= hard:  # G-0399: the pause cannot lift this one
+            out(LINE_HARD_STOP.format(n=hard))
+            (tell or _tell_owner)(root, today, TEXT_HARD_STOP.format(n=hard), environ)
             return False
         if count is not None and count >= top and paused:
             out(LINE_CEILING_PAUSED.format(n=top, t=count))

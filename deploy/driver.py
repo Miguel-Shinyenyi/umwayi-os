@@ -42,7 +42,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from deploy import judgelog, notify, projects as pj, rootstate, safety, seed, shadow
+from deploy import judgelog, notify, projects as pj, rootstate, safety, seed, shadow, testmode
 from umwayi import budget, fsutil, logbook, rolerotation, trouble
 from umwayi.errors import UmwayiError
 
@@ -1108,7 +1108,9 @@ class Driver:
         directly. A report line never stops the slice."""
         try:
             from deploy import autocount, boot
-            self.out(f"[{self.p.id}] " + autocount.today_line(self.root, self.today()))  # G-0459: the first line of a slice
+            if testmode.on(self.environ):  # G-0534: one fixed line, the first of the slice log
+                self.out(f"[{self.p.id}] " + testmode.LINE)
+            self.out(f"[{self.p.id}] " + autocount.today_line(self.root, self.today(), self.environ))  # G-0459: the first line of a slice
             self.out(f"[{self.p.id}] " + boot.today_line(self.root, self.today(), self.environ))
         except Exception:  # noqa: BLE001
             pass
@@ -1198,7 +1200,7 @@ class Driver:
             except (OSError, ValueError):
                 state = {}
             asks = state.get("asks", 0) if state.get("day") == today and isinstance(state.get("asks"), int) else 0
-            if state.get("key") == key or asks >= maingoal.MAX_ASKS_A_DAY:
+            if state.get("key") == key or asks >= testmode.ceiling(maingoal.MAX_ASKS_A_DAY, self.environ):
                 return False
             guides = [g for g in (gs.read_goal(self.root, n).get("guide") for n in reversed(gs.list_goals(self.root))) if g]
             if not guides:
@@ -1906,7 +1908,7 @@ class Driver:
 
     def _ask_capped(self, number) -> bool:
         """Q-0506: True when the merge lane already asked about this pull request MAX_MERGE_ASKS_PER_DAY times today."""
-        return self._ask_counts().get(str(number), {}).get("count", 0) >= MAX_MERGE_ASKS_PER_DAY
+        return self._ask_counts().get(str(number), {}).get("count", 0) >= testmode.ceiling(MAX_MERGE_ASKS_PER_DAY, self.environ)
 
     def _note_ask(self, number) -> None:
         """Q-0506: count one judging ask of this pull request today. A write that fails is said by `_write_json`."""
@@ -2057,7 +2059,7 @@ class Driver:
                             return True  # the veto window has passed: the merge is to be finished
                         continue         # inside the window: nothing to do yet, the slice goes on
                     if not self.refused_here(number, head, asked) \
-                            and capped.get(str(number), {}).get("count", 0) < MAX_MERGE_ASKS_PER_DAY:
+                            and capped.get(str(number), {}).get("count", 0) < testmode.ceiling(MAX_MERGE_ASKS_PER_DAY, self.environ):
                         self._work_kind, self._work_pr, self._work_done = "pull", number, True
                         return True
             for goal in state.plans or ():

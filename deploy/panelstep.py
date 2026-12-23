@@ -1131,11 +1131,11 @@ def _day_gate(root, environ, out, count_it=False, ref=None, say=None) -> bool:
     import datetime
     from deploy import autocount, boot
     from umwayi import goalgrow
-    if not autocount.allowed(root, out):  # G-0459: the hard stop of automatic starts, never lifted by the pause
+    if not autocount.allowed(root, out, environ=environ):  # G-0459: the hard stop of automatic starts, never lifted by the pause
         return False
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     count, top = boot.read_count(root, today), boot.ceiling(environ)
-    if count is None or count >= boot.BOOT_HARD_STOP_PER_DAY:
+    if count is None or count >= boot.hard_stop(environ):
         out(LINE_DAY_HELD.format(n=top, t="?" if count is None else count))
         return False
     if count >= top:

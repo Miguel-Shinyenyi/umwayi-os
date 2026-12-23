@@ -31,7 +31,7 @@ import sys
 import time
 from pathlib import Path
 
-from deploy import judgeprime, notify
+from deploy import judgeprime, notify, testmode
 from deploy.shadow_report import append_run_record, run_record  # noqa: F401  one JSONL run record per task run
 from umwayi import diligence, panel
 
@@ -1057,14 +1057,14 @@ def row_silent(r) -> list:
     return [j for j, v in zip(judges, votes) if _kept_verdict(v) is None and isinstance(j, str)]
 
 
-def retry_due(file, number, head, day_left, today=None) -> bool:
+def retry_due(file, number, head, day_left, today=None, environ=None) -> bool:
     """True when a silent vote is kept at this head today and one more ask is still allowed: the day's budget is left
     (`day_left`) and fewer than two more asks went out for this head today. A missing answer is not a vote, so with
     budget left the judges vote again instead of the silence standing till tomorrow."""
     if day_left is not True or file is None or not (isinstance(head, str) and _HEAD.fullmatch(head)):
         return False
     rows = _head_rows_today(file, number, head, today)
-    return bool(rows) and len(rows) < SILENT_ASKS_PER_DAY and bool(row_silent(rows[-1]))
+    return bool(rows) and len(rows) < testmode.ceiling(SILENT_ASKS_PER_DAY, environ) and bool(row_silent(rows[-1]))
 
 
 # The owner, 2026-12-21 (Q-1145): a judge is called in only from the platforms proven to resume their session.

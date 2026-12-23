@@ -110,7 +110,7 @@ def _make(project):
     @app.function(name=f"project_{project.id.replace('-', '_')}", volumes={f"{VOLUMES}/{project.id}": volumes[project.id],
                            LOGINS: logins_volume.with_mount_options(read_only=True)},
                   secrets=secrets, timeout=TIMEOUT_S, cpu=2.0, memory=4096, schedule=schedule, serialized=True)
-    def run(slice_s: int = SLICE_S) -> dict:
+    def run(slice_s: int = SLICE_S, test_mode: bool = False) -> dict:  # G-0534: the schedule gives no argument, so test_mode is False there
         import sys
 
         sys.path.insert(0, TOOL)
@@ -127,7 +127,8 @@ def _make(project):
             return result["written"], result["refused"], result.get("reasons", [])  # G-0412: fixed words per CLI
 
         return container.run_slice(project, slice_s, f"{VOLUMES}/{project.id}", commit=volume.commit,
-                                   reload=volume.reload, pin=HELPER_VERSION, logins=LOGINS, save_logins=keep_logins)
+                                   reload=volume.reload, pin=HELPER_VERSION, logins=LOGINS, save_logins=keep_logins,
+                                   test_mode=test_mode is True)
 
     return run
 
@@ -240,8 +241,10 @@ def probe():
 
 
 @app.local_entrypoint()
-def once(project: str, slice_seconds: int = 1800):
-    print(FUNCTIONS[pj.find(PROJECTS, project).id].remote(slice_seconds))
+def once(project: str, slice_seconds: int = 1800, test_mode: bool = False):
+    """One manual slice. G-0534: `--test-mode` lifts the daily rate counters for this slice only (deploy/testmode.py); the argument
+    goes to the project function like slice_seconds, and the container turns test mode on in the driver's environment."""
+    print(FUNCTIONS[pj.find(PROJECTS, project).id].remote(slice_seconds, test_mode))
 
 
 @app.local_entrypoint()

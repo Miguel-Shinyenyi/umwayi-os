@@ -1,6 +1,7 @@
 """G-0459 (guide point 4): a HARD stop of automatic starts. The panel answers the needs you list, replans a refused plan and rechecks a
 split vote with no person there. At most HARD_PER_DAY of these steps run in one UTC day, counted from a small file of the root's
-`.umwayi/` folder (`auto-count-YYYY-MM-DD`, one whole number). The pause of `limits_paused` does not lift it and no word raises it.
+`.umwayi/` folder (`auto-count-YYYY-MM-DD`, one whole number). The pause of `limits_paused` does not lift it and no word raises it,
+except the test mode of a manual run (G-0534: `UMWAYI_TEST_MODE=1`, deploy/testmode.py), which reports a ceiling of a million and still counts.
 At the stop the item waits for the owner; the count starts again at 00:00 UTC. A file that cannot be read counts as the stop.
 G-0492: the file keeps the kind of each count on a second line (`answer=2 replan=1`), so the first line of a slice can say what the
 day's count was made of. The first line stays the whole number and is the only one the stop reads. A count with no kind (an old
@@ -9,6 +10,8 @@ from __future__ import annotations
 
 import datetime
 from pathlib import Path
+
+from deploy import testmode
 
 HARD_PER_DAY = 12
 MARKER_DIR = ".umwayi"
@@ -81,11 +84,16 @@ def raise_count(root, day, kind="other") -> bool:
         return False
 
 
-def allowed(root, out, day=None) -> bool:
-    """True while fewer than HARD_PER_DAY starts were made today. Prints the held line otherwise. Reads only."""
-    count = read_count(root, day or today())
-    if count is None or count >= HARD_PER_DAY:
-        out(LINE_HELD.format(n=HARD_PER_DAY, t="?" if count is None else count))
+def ceiling(environ=None) -> int:
+    """HARD_PER_DAY, or the lifted ceiling in test mode (G-0534)."""
+    return testmode.ceiling(HARD_PER_DAY, environ)
+
+
+def allowed(root, out, day=None, environ=None) -> bool:
+    """True while fewer than the ceiling of starts were made today. Prints the held line otherwise. Reads only."""
+    count, top = read_count(root, day or today()), ceiling(environ)
+    if count is None or count >= top:
+        out(LINE_HELD.format(n=top, t="?" if count is None else count))
         return False
     return True
 
@@ -100,10 +108,10 @@ def count_one(root, day=None, kind="other", ref=None, out=None) -> bool:
     return done
 
 
-def today_line(root, day=None) -> str:
-    count = read_count(root, day or today())
+def today_line(root, day=None, environ=None) -> str:
+    count, top = read_count(root, day or today()), ceiling(environ)
     if count is None:
-        return LINE_UNREADABLE.format(n=HARD_PER_DAY)
+        return LINE_UNREADABLE.format(n=top)
     if not count:
-        return LINE_TODAY.format(t=count, n=HARD_PER_DAY)
-    return LINE_KINDS.format(t=count, n=HARD_PER_DAY, **read_kinds(root, day or today()))
+        return LINE_TODAY.format(t=count, n=top)
+    return LINE_KINDS.format(t=count, n=top, **read_kinds(root, day or today()))

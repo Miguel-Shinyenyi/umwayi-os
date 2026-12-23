@@ -12,6 +12,7 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 
 - `UMWAYI_BOOT`: `0` stops the container from starting a first goal by itself. The owner sets it. Default on.
 - `UMWAYI_BOOT_PER_DAY`: lowers the starts a day that Boot may make, to a whole number from 0 up to the built in ceiling. The owner sets it. Anything else is ignored.
+- `UMWAYI_TEST_MODE`: exactly `1` lifts the daily rate counters only (automatic starts a day, Boot starts a day and its hard stop, main goal asks a day, merge asks per pull request and day, silent vote asks per head and day) to a ceiling of a million, still counts them, and prints one `TEST MODE:` line first in the slice log. Only the manual run sets it (`modal run deploy/modal_projects.py::once --test-mode`); the schedule and the deploy never do. Fix try cap, goal creation rounds, plan cap, scope and guard rules, never-panel table, kill switch, secrets rules and usage-limit marks are unchanged.
 - `UMWAYI_LIMITS_PAUSED`: `1` counts and prints the Boot daily ceiling and does not enforce it. The container sets it from the owner's `limits_paused` switch. Default on while the owner tests.
 - `UMWAYI_LIMITS_PAUSED_UNTIL`: the last day of that pause as a date, never more than 14 days after it was set. The container sets it from the switch file. Default none.
 - `UMWAYI_SESSION_PROBE`: `1` lets the slice ask each helper for a session probe; `0` or no word is off. The container sets it from the owner's switch.
