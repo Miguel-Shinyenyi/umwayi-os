@@ -241,7 +241,9 @@ def answer_text(cli, text):
 
 def converse_usage(text):
     """G-0548: the token counts of a Bedrock Converse reply (`usage` of the one JSON object), as {"input": n, "output": n} plus
-    `cache_read` and `cache_creation` when the reply names them; None when there is no usable `usage`. Only whole numbers from 0 to
+    `cache_read` and `cache_creation` when the reply names them (AWS TokenUsage: `cacheReadInputTokens`, `cacheWriteInputTokens`, both optional,
+    and `inputTokens` may leave them out); when the reply names neither and `totalTokens` is more than input plus output, the difference is
+    `unsplit` (input tokens the reply did not split out). None when there is no usable `usage`. Only whole numbers from 0 to
     10**9 count. Never raises, returns no text."""
     if not isinstance(text, str):
         return None
@@ -255,7 +257,11 @@ def converse_usage(text):
             n = usage.get(key)
             if isinstance(n, int) and not isinstance(n, bool) and 0 <= n <= 10 ** 9:
                 out[word] = n
+        total = usage.get("totalTokens")
         if "input" in out and "output" in out:
+            if "cache_read" not in out and "cache_creation" not in out and isinstance(total, int) and not isinstance(total, bool) \
+                    and out["input"] + out["output"] < total <= 10 ** 9:
+                out["unsplit"] = total - out["input"] - out["output"]
             return out
     return None
 

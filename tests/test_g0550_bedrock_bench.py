@@ -20,7 +20,11 @@ printf '%s\\n' "$@" >> "$FAKE_AWS_ARGV"
 echo "---" >> "$FAKE_AWS_ARGV"
 for a in "$@"; do case "$a" in file://*) cp "${a#file://}" "$FAKE_AWS_MESSAGES";; esac; done
 case "$FAKE_AWS_MODE" in
-  denied) echo "An error occurred (AccessDeniedException) when calling the Converse operation: not authorized" >&2; exit 254 ;;
+  denied) echo "An error occurred (AccessDeniedException) when calling the Converse operation: User is not authorized, no identity-based policy allows the bedrock:InvokeModel action" >&2; exit 254 ;;
+  denied_market) echo "An error occurred (AccessDeniedException) when calling the Converse operation: Marketplace subscription needed" >&2; exit 254 ;;
+  denied_first) case "$*" in *glm-5.4*) echo "An error occurred (AccessDeniedException) when calling the Converse operation: nope" >&2; exit 254;; esac ;;
+  flaky) n=$(cat "$FAKE_AWS_ARGV.n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$FAKE_AWS_ARGV.n"
+    if [ $((n % 2)) = 0 ]; then echo '{"output":{"message":{"role":"assistant","content":[{"text":"no verdict here"}]},"x":1},"stopReason":"end_turn","usage":{"inputTokens":5,"outputTokens":5,"totalTokens":10}}'; exit 0; fi ;;
   mpa) echo "An error occurred (MPAgreementBeingCreated) when calling the Converse operation: wait" >&2; exit 254 ;;
   throttle) echo "An error occurred (ThrottlingException) when calling the Converse operation: slow down" >&2; exit 254 ;;
 esac
@@ -95,6 +99,7 @@ class PlanTests(BenchBase):
         self.assertFalse(self.argv.exists())
         self.assertFalse(self.out.exists())
         self.assertIn("6 calls", text)
+        self.assertIn("repeat 1", text)
         self.assertIn("no call made", text)
 
     def test_the_default_list_is_the_owners_twelve_and_plans_more_than_the_default_cap(self):
@@ -207,18 +212,82 @@ class RunTests(BenchBase):
         self.assertNotIn("greet_person", blob)
         self.assertNotIn("BEGIN DATA", blob)
 
-    def test_access_denied_and_agreement_stop_the_run(self):
-        for mode, word in (("denied", "AccessDeniedException"), ("mpa", "MPAgreementBeingCreated")):
-            if self.argv.exists():
-                self.argv.unlink()
-            code, text = self.run_bench("--go", mode=mode, models="global.zai.glm-5.4,global.amazon.ergo-1.0")
-            self.assertEqual(code, 1)
-            self.assertIn(f"stopped at the first {word}", text)
-            self.assertEqual(self.argv.read_text(encoding="utf-8").count("---"), 1)
-            rows = json.loads(self.out.read_text(encoding="utf-8"))["rows"]
-            self.assertEqual(rows[0]["result"], "error")
-            self.assertEqual(rows[0]["word"], word)
-            self.assertTrue(all(r["result"] in ("not_run", "skipped") for r in rows[1:]))
+    def test_agreement_stops_the_run(self):
+        code, text = self.run_bench("--go", mode="mpa", models="global.zai.glm-5.4,global.amazon.ergo-1.0")
+        self.assertEqual(code, 1)
+        self.assertIn("stopped at the first MPAgreementBeingCreated", text)
+        self.assertEqual(self.argv.read_text(encoding="utf-8").count("---"), 1)
+        rows = json.loads(self.out.read_text(encoding="utf-8"))["rows"]
+        self.assertEqual((rows[0]["result"], rows[0]["word"]), ("error", "MPAgreementBeingCreated"))
+        self.assertTrue(all(r["result"] in ("not_run", "skipped") for r in rows[1:]))
+
+    def test_access_denied_ends_only_that_model_with_a_reason_word(self):
+        code, text = self.run_bench("--go", mode="denied_first", models="global.zai.glm-5.4,global.amazon.ergo-1.0")
+        self.assertEqual(code, 0, text)
+        data = json.loads(self.out.read_text(encoding="utf-8"))
+        glm = [r for r in data["rows"] if r["model"] == "global.zai.glm-5.4"]
+        self.assertEqual((glm[0]["result"], glm[0]["word"], glm[0]["denied_reason"]), ("error", "AccessDeniedException", "other"))
+        self.assertTrue(all(r["word"] == "model_denied" for r in glm[1:] if r["result"] == "not_run"))
+        self.assertEqual(self.argv.read_text(encoding="utf-8").count("global.zai.glm-5.4"), 1)
+        ergo = [r for r in data["rows"] if r["model"] == "global.amazon.ergo-1.0" and r["result"] != "skipped"]
+        self.assertTrue(all(r["result"] == "ok" for r in ergo))
+        self.assertIn("denied (other)", text)
+        self.assertEqual(data["denied"], {"global.zai.glm-5.4": "other"})
+        self.assertNotIn("nope", text + self.out.read_text(encoding="utf-8"))
+
+    def test_denied_reason_words_come_from_fixed_rules(self):
+        want = {"no identity-based policy allows the action": "identity_policy", "with an explicit deny in a service control policy": "explicit_deny",
+                "Marketplace subscription is required": "marketplace", "agreement not accepted": "marketplace",
+                "You don't have access to the model with the specified model ID": "model_access",
+                "model is not enabled for this account": "model_access", "the inference profile and cross-region access": "profile_region",
+                "something else": "other", "": "other", None: "other"}
+        for text, word in want.items():
+            self.assertEqual(bench.denied_reason(text), word, text)
+        code, text = self.run_bench("--go", "--cases", "judge_good", mode="denied")
+        self.assertIn("identity_policy", text)
+        self.assertEqual(self.rows()["judge_good"]["denied_reason"], "identity_policy")
+        self.assertNotIn("InvokeModel", text + self.out.read_text(encoding="utf-8"))
+        self.run_bench("--go", "--cases", "judge_good", mode="denied_market")
+        self.assertEqual(self.rows()["judge_good"]["denied_reason"], "marketplace")
+
+    def test_repeat_runs_each_cell_n_times_and_scales_the_plan(self):
+        code, text = self.run_bench("--cases", "judge_good,plan_good", "--repeat", "3")
+        self.assertIn("repeat 3, 6 calls", text)
+        code, text = self.run_bench("--repeat", "6")
+        self.assertEqual(code, 2)
+        code, text = self.run_bench("--repeat", "0")
+        self.assertEqual(code, 2)
+        code, text = self.run_bench("--go", "--cases", "judge_good,judge_bad", "--repeat", "2")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.argv.read_text(encoding="utf-8").count("---"), 4)
+        self.assertIn("ok 2 of 2", text)
+        data = json.loads(self.out.read_text(encoding="utf-8"))
+        self.assertEqual(len(data["rows"]), 4)
+        cell = [c for c in data["cells"] if c["case"] == "judge_good"][0]
+        self.assertEqual((cell["ok"], cell["n"], cell["input_tokens"], cell["output_tokens"]), (2, 2, 2000, 400))
+
+    def test_repeat_lists_the_result_words_with_counts_and_max_calls_counts_every_call(self):
+        code, text = self.run_bench("--go", "--cases", "judge_good", "--repeat", "4", mode="flaky")
+        data = json.loads(self.out.read_text(encoding="utf-8"))
+        cell = data["cells"][0]
+        self.assertEqual((cell["ok"], cell["words"]), (2, {"ok": 2, "bad_format": 2}))
+        self.assertIn("ok 2 of 4; bad_format 2", text)
+        self.run_bench("--go", "--cases", "judge_good,judge_bad", "--repeat", "3", "--max-calls", "4")
+        rows = json.loads(self.out.read_text(encoding="utf-8"))["rows"]
+        self.assertEqual((sum(r["result"] == "ok" for r in rows), sum(r["result"] == "not_run" for r in rows)), (4, 2))
+
+    def test_the_summary_counts_ok_per_group_and_applies_the_rule(self):
+        code, text = self.run_bench("--go")
+        self.assertIn("SUMMARY", text)
+        line = [x for x in text.split("\n") if x.strip().startswith("global.zai.glm-5.4:")][0]
+        self.assertIn("judge 2 of 2; plan 2 of 2; goal_plan 1 of 1; format_stress 1 of 1; judge_or_guide yes", line)
+        self.reply({"judge_bad": verdict("accept", ["ok"])})
+        code, text = self.run_bench("--go")
+        line = [x for x in text.split("\n") if x.strip().startswith("global.zai.glm-5.4:")][0]
+        self.assertIn("judge 1 of 2", line)
+        self.assertIn("judge_or_guide no", line)
+        code, text = self.run_bench("--go", "--cases", "judge_good")
+        self.assertIn("rule not checked", text)
 
     def test_throttling_is_one_error_and_the_run_goes_on(self):
         self.run_bench("--go", mode="throttle")
@@ -232,6 +301,16 @@ class RunTests(BenchBase):
         self.assertEqual(sum(1 for r in rows if r["result"] == "ok"), 2)
         self.assertEqual(sum(1 for r in rows if r["result"] == "not_run"), 4)
         self.assertEqual(self.argv.read_text(encoding="utf-8").count("---"), 2)
+
+    def test_the_table_shows_the_input_split_and_cost_counts_cache_tokens(self):
+        body = json.dumps({"output": {"message": {"role": "assistant", "content": [{"text": RIGHT["judge_good"]}]}}, "stopReason": "end_turn",
+                           "usage": {"inputTokens": 7, "outputTokens": 200, "totalTokens": 1207, "cacheReadInputTokens": 600, "cacheWriteInputTokens": 400}})
+        (self.replies / "judge_good.json").write_text(body, encoding="utf-8")
+        code, text = self.run_bench("--go", "--cases", "judge_good")
+        row = self.rows()["judge_good"]
+        self.assertEqual((row["input_tokens"], row["cache_read_tokens"], row["cache_write_tokens"], row["output_tokens"]), (7, 600, 400, 200))
+        self.assertAlmostEqual(row["cost_usd"], 1007 * 1.40 / 1e6 + 200 * 4.40 / 1e6, places=6)
+        self.assertIn("c_read", text)
 
     def test_the_route_constants_are_used(self):
         from umwayi import routeplatform

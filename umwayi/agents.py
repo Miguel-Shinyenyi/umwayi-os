@@ -2953,8 +2953,12 @@ class _Run:
         model = self.agent.model
         if not usage or not isinstance(model, str):
             return None
-        counts = {(model, t): n for t, n in usage.items() if t in units.TOKEN_TYPES}
-        return {"tokens": counts or {(model, "input"): 0}, "by_type": dict(usage), "models": [model], "requests": 1,
+        # G-0552: spend counts every input token (input, cache read, cache write, the unsplit rest of totalTokens) at the input rate; the
+        # settle line keeps the split (input, cache_read, cache_creation) and shows the unsplit rest under input
+        counts = {(model, "input"): routeplatform.bedrock_input_total(usage), (model, "output"): usage.get("output", 0)}
+        by_type = {t: n for t, n in usage.items() if t in units.TOKEN_TYPES}
+        by_type["input"] = by_type.get("input", 0) + usage.get("unsplit", 0)
+        return {"tokens": counts, "by_type": by_type, "models": [model], "requests": 1,
                 "accepted": 1, "refused": {}, "invalid": None}
 
     def _prepare_muse_hook(self, stack: ExitStack) -> str | None:

@@ -136,6 +136,14 @@ def bedrock_usage(text):
     """The token counts of a Bedrock reply as {"input": n, "output": n, ...}, or None (`clisession.converse_usage`)."""
     return clisession.converse_usage(text)
 
+
+def bedrock_input_total(usage) -> int:
+    """G-0552: the input tokens that count for spend: inputTokens plus cache read plus cache write plus the unsplit rest of totalTokens,
+    all at the input rate (conservative: a cache read is often cheaper, a cache write dearer on some models). 0 for no usage."""
+    if not isinstance(usage, dict):
+        return 0
+    return sum(usage.get(k, 0) for k in ("input", "cache_read", "cache_creation", "unsplit"))
+
 # Words of a copilot run, each one read from `copilot --help` (1.0.128) on 2026-12-21: `--no-ask-user` removes the question form
 # (a headless run cannot answer it), `--deny-tool=KIND` is refused whatever allows it, `--allow-tool=KIND` allows a kind without a
 # prompt. A reader may not write or run a command; a builder may write and run commands but not push.

@@ -52,7 +52,11 @@ CASES = ("judge_good", "judge_bad", "plan_good", "plan_bad", "goal_plan", "teste
 CASE_NUMBER = {name: i for i, name in enumerate(CASES, 1)}
 JUDGE_CASES = ("judge_good", "judge_bad", "judge_big")
 PLAN_CASES = ("plan_good", "plan_bad")
-STOP_CLASSES = ("AccessDeniedException", "MPAgreementBeingCreated")  # the run stops at the first of these
+STOP_CLASSES = ("MPAgreementBeingCreated",)  # the whole run stops at the first of these (money); G-0552: AccessDeniedException ends only that MODEL
+DENIED = "AccessDeniedException"
+MAX_REPEAT = 5
+GROUPS = (("judge", ("judge_good", "judge_bad")), ("plan", ("plan_good", "plan_bad")), ("goal_plan", ("goal_plan",)), ("format_stress", ("judge_big",)))
+RULE_CASES = ("judge_good", "judge_bad", "plan_good", "plan_bad", "goal_plan")  # docs/bedrock.md decision rule; judge_big is reported apart
 REFUSAL_STOPS = ("content_filtered", "guardrail_intervened")
 NEEDS_TOOLS_LINE = "needs tools: not possible on this route"
 MAX_CALLS = 60
@@ -305,11 +309,28 @@ def error_class(err: str) -> str:
     return "NoCredentialsError" if "credentials" in text.lower() else "UnknownError"
 
 
+def denied_reason(err) -> str:
+    """G-0552: one fixed WORD for an AccessDeniedException, from the error text by fixed rules; never the text."""
+    t = (err if isinstance(err, str) else "").lower()
+    if "explicit deny" in t or "explicitly deny" in t or "with an explicit deny" in t:
+        return "explicit_deny"
+    if "marketplace" in t or "agreement" in t:
+        return "marketplace"
+    if "identity-based policy" in t or "identity based policy" in t or "no identity" in t:
+        return "identity_policy"
+    if "cross-region" in t or "cross region" in t or "inference profile" in t:
+        return "profile_region"
+    if "not enabled" in t or "no access to the model" in t or "don't have access" in t or "do not have access" in t or "model access" in t:
+        return "model_access"
+    return "other"
+
+
 def cost_of(model, usage):
+    """Dollars at the input and output price; every input token (input, cache read, cache write, the unsplit rest) at the input price."""
     price = PRICES.get(model)
     if not price or not usage:
         return None
-    return round(usage["input"] * price[0] / 1e6 + usage["output"] * price[1] / 1e6, 6)
+    return round(routeplatform.bedrock_input_total(usage) * price[0] / 1e6 + usage["output"] * price[1] / 1e6, 6)
 
 
 def call_once(aws, model, prompt, region=None, env=None, timeout=CALL_TIMEOUT_S):
@@ -339,7 +360,7 @@ def stop_reason(stdout) -> str:
 
 def run_one(aws, model, case, region=None, env=None, timeout=CALL_TIMEOUT_S) -> dict:
     row = {"model": model, "case": case.name, "result": "", "word": "", "got": "", "input_tokens": None, "output_tokens": None,
-           "seconds": 0.0, "cost_usd": None}
+           "cache_read_tokens": None, "cache_write_tokens": None, "unsplit_tokens": None, "seconds": 0.0, "cost_usd": None}
     start = time.monotonic()
     try:
         code, out, err = call_once(aws, model, case.prompt, region, env, timeout)
@@ -352,10 +373,14 @@ def run_one(aws, model, case, region=None, env=None, timeout=CALL_TIMEOUT_S) -> 
     row["seconds"] = round(time.monotonic() - start, 2)
     if code != 0:
         row.update(result="error", word=error_class(err))
+        if row["word"] == DENIED:
+            row["denied_reason"] = denied_reason(err)
         return row
     usage = routeplatform.bedrock_usage(out)
     if usage:
         row["input_tokens"], row["output_tokens"] = usage["input"], usage["output"]
+        row["cache_read_tokens"], row["cache_write_tokens"] = usage.get("cache_read", 0), usage.get("cache_creation", 0)
+        row["unsplit_tokens"] = usage.get("unsplit", 0)
         row["cost_usd"] = cost_of(model, usage)
     if stop_reason(out) in REFUSAL_STOPS:
         row.update(result="refused_by_model", word=stop_reason(out))
@@ -370,33 +395,99 @@ def run_one(aws, model, case, region=None, env=None, timeout=CALL_TIMEOUT_S) -> 
 
 
 # ---- the run ----------------------------------------------------------------------------------------------------------------------------
-def plan_numbers(models, cases, built, max_calls):
+def plan_numbers(models, cases, built, max_calls, repeat=1):
     runnable = [c for c in cases if built[c].skip is None]
-    calls = len(models) * len(runnable)
-    tokens_in = sum(len(built[c].prompt) // 3 + 1 for c in runnable) * len(models)
+    calls = len(models) * len(runnable) * repeat
+    tokens_in = sum(len(built[c].prompt) // 3 + 1 for c in runnable) * len(models) * repeat
     tokens_out = routeplatform.BEDROCK_MAX_TOKENS * calls
     known, unknown = 0.0, 0
     for m in models:
         price = PRICES.get(m)
         if not price:
-            unknown += len(runnable)
+            unknown += len(runnable) * repeat
             continue
-        known += sum((len(built[c].prompt) // 3 + 1) * price[0] / 1e6 + routeplatform.BEDROCK_MAX_TOKENS * price[1] / 1e6 for c in runnable)
-    return {"calls": calls, "max_calls": max_calls, "tokens_in_upper": tokens_in, "tokens_out_upper": tokens_out,
+        known += repeat * sum((len(built[c].prompt) // 3 + 1) * price[0] / 1e6 + routeplatform.BEDROCK_MAX_TOKENS * price[1] / 1e6 for c in runnable)
+    return {"calls": calls, "max_calls": max_calls, "repeat": repeat, "tokens_in_upper": tokens_in, "tokens_out_upper": tokens_out,
             "dollars_upper_known": round(known, 4), "calls_with_unknown_price": unknown, "will_stop_at_max": calls > max_calls}
 
 
-def table(rows) -> str:
-    head = f"{'model':34} {'case':11} {'result':16} {'word':22} {'in':>6} {'out':>6} {'sec':>6} {'usd':>9}"
+def label_of(row) -> str:
+    """The result word of one call: the result, and for an error the class word too."""
+    return f"error {row['word']}" if row["result"] == "error" else row["result"]
+
+
+def make_cells(rows, models, cases, repeat) -> list:
+    """One cell per model and case: how many calls were ok of N, the result words with counts, tokens and dollars summed over its calls."""
+    cells = []
+    for m in models:
+        for c in cases:
+            mine = [r for r in rows if r["model"] == m and r["case"] == c]
+            ran = [r for r in mine if r["result"] not in ("skipped", "not_run")]
+            words = {}
+            for r in mine:
+                words[label_of(r)] = words.get(label_of(r), 0) + 1
+            costs = [r["cost_usd"] for r in ran if r["cost_usd"] is not None]
+
+            def total(key, ran=ran):
+                vals = [r[key] for r in ran if r.get(key) is not None]
+                return sum(vals) if vals else None
+            reasons = [r["denied_reason"] for r in mine if r.get("denied_reason")]
+            cells.append({"model": m, "case": c, "n": repeat, "calls": len(ran), "ok": sum(1 for r in mine if r["result"] == "ok"),
+                          "words": words, "denied_reason": reasons[0] if reasons else "", "input_tokens": total("input_tokens"),
+                          "cache_read_tokens": total("cache_read_tokens"), "cache_write_tokens": total("cache_write_tokens"),
+                          "unsplit_tokens": total("unsplit_tokens"), "output_tokens": total("output_tokens"),
+                          "seconds": round(sum(r["seconds"] for r in ran), 2), "cost_usd": round(sum(costs), 6) if costs else None})
+    return cells
+
+
+def cell_text(cell) -> str:
+    if set(cell["words"]) == {"skipped"}:
+        return "skipped"
+    base = f"ok {cell['ok']} of {cell['n']}"
+    rest = ", ".join(f"{w} {n}" for w, n in sorted(cell["words"].items()) if w != "ok")
+    return f"{base}; {rest}" if rest else base
+
+
+def table(cells) -> str:
+    """The per cell table. Tokens are summed over the cell's calls: in, cache_read, cache_write , out."""
+    head = f"{'model':32} {'case':11} {'result':44} {'why':16} {'in':>6} {'c_read':>6} {'c_wr':>6} {'out':>6} {'sec':>6} {'usd':>8}"
     lines = [head, "-" * len(head)]
-    for r in rows:
-        if r["cost_usd"] is not None:
-            usd = f"{r['cost_usd']:.4f}"
+
+    def n(v):
+        return "-" if v is None else str(v)
+    for c in cells:
+        if c["cost_usd"] is not None:
+            usd = f"{c['cost_usd']:.4f}"
         else:
-            usd = "unknown" if r["model"] not in PRICES and r["input_tokens"] is not None else "-"
-        lines.append(f"{r['model']:34} {r['case']:11} {r['result']:16} {r['word']:22} {r['input_tokens'] if r['input_tokens'] is not None else '-':>6} "
-                     f"{r['output_tokens'] if r['output_tokens'] is not None else '-':>6} {r['seconds']:>6} {usd:>9}")
+            usd = "unknown" if c["model"] not in PRICES and c["input_tokens"] is not None else "-"
+        lines.append(f"{c['model']:32} {c['case']:11} {cell_text(c):44} {c['denied_reason']:16} {n(None if c['input_tokens'] is None else c['input_tokens'] + (c['unsplit_tokens'] or 0)):>6} {n(c['cache_read_tokens']):>6} "
+                     f"{n(c['cache_write_tokens']):>6} {n(c['output_tokens']):>6} {c['seconds']:>6} {usd:>8}")
     return "\n".join(lines)
+
+
+def summary(cells, models, cases, repeat) -> list:
+    """G-0552: per model, the ok counts per group (judge cases, plan cases, goal plan, format stress) and whether the decision rule of
+    docs/bedrock.md holds (every one of the five rule cases ok on all its calls). Words and numbers only."""
+    out = ["SUMMARY (ok of calls, per group; the rule needs judge_good, judge_bad, plan_good, plan_bad and goal_plan ok on every call; format_stress is apart)"]
+    for m in models:
+        mine = {c["case"]: c for c in cells if c["model"] == m}
+        parts = []
+        for name, members in GROUPS:
+            use = [mine[x] for x in members if x in mine]
+            if not use:
+                parts.append(f"{name} -")
+            else:
+                parts.append(f"{name} {sum(x['ok'] for x in use)} of {sum(x['n'] for x in use)}")
+        denied = [c["denied_reason"] for c in cells if c["model"] == m and c["denied_reason"]]
+        need = [mine.get(x) for x in RULE_CASES]
+        if denied:
+            verdict = f"denied ({denied[0]})"
+        elif any(x is None for x in need):
+            verdict = "rule not checked (a rule case was not selected)"
+        else:
+            verdict = "judge_or_guide yes" if all(x["ok"] == x["n"] for x in need) else "judge_or_guide no"
+        out.append(f"  {m}: {'; '.join(parts)}; {verdict}")
+    return out
 
 
 def write_json(path, payload):
@@ -412,6 +503,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--models", default="", help="comma separated model ids (default: the owner's ACTIVE list)")
     p.add_argument("--cases", default="", help="comma separated case names (default: all)")
     p.add_argument("--max-calls", type=int, default=MAX_CALLS)
+    p.add_argument("--repeat", type=int, default=1, help=f"run each model and case N times (1 to {MAX_REPEAT})")
     p.add_argument("--region", default=None)
     p.add_argument("--pause", type=float, default=1.0, help="seconds between two calls")
     p.add_argument("--cli-read-timeout", type=int, default=CLI_READ_TIMEOUT)
@@ -435,13 +527,17 @@ def main(argv=None, out=print, nonce_fn=None, env=None) -> int:
         if c not in CASES:
             out(f"unknown case {c}; the cases are {', '.join(CASES)}")
             return 2
+    if not 1 <= args.repeat <= MAX_REPEAT:
+        out(f"--repeat must be from 1 to {MAX_REPEAT}")
+        return 2
+    repeat = args.repeat
     aws = args.dry_run_aws or shutil.which("aws") or "aws"
     tree_dir = tempfile.mkdtemp(prefix="bench-tree-")
     try:
         tree = make_tree(tree_dir)
         built = {c: build_case(c, tree) for c in cases}
-        numbers = plan_numbers(models, cases, built, args.max_calls)
-        out(f"bench plan: {len(models)} models, {len(cases)} cases, {numbers['calls']} calls, max-calls {args.max_calls}, "
+        numbers = plan_numbers(models, cases, built, args.max_calls, repeat)
+        out(f"bench plan: {len(models)} models, {len(cases)} cases, repeat {repeat}, {numbers['calls']} calls, max-calls {args.max_calls}, "
             f"input tokens at most {numbers['tokens_in_upper']}, output tokens at most {numbers['tokens_out_upper']}, "
             f"dollars at most {numbers['dollars_upper_known']} for the priced models and {numbers['calls_with_unknown_price']} calls with no known price")
         for c in cases:
@@ -452,31 +548,40 @@ def main(argv=None, out=print, nonce_fn=None, env=None) -> int:
         if not args.go:
             out("no call made: add --go to run")
             return 0
-        rows, made, stopped = [], 0, None
+        rows, made, stopped, denied = [], 0, None, {}
         for model in models:
             for c in cases:
                 case = built[c]
-                if case.skip:
-                    rows.append({"model": model, "case": c, "result": "skipped", "word": case.skip, "got": "", "input_tokens": None,
-                                 "output_tokens": None, "seconds": 0.0, "cost_usd": None})
-                    continue
-                if stopped or made >= args.max_calls:
-                    rows.append({"model": model, "case": c, "result": "not_run", "word": stopped or "max_calls", "got": "", "input_tokens": None,
-                                 "output_tokens": None, "seconds": 0.0, "cost_usd": None})
-                    continue
-                if made and args.pause > 0:
-                    time.sleep(args.pause)
-                fresh = build_case(c, tree, nonce=nonce_fn() if nonce_fn else None)
-                made += 1
-                row = run_one(aws, model, fresh, args.region, env)
-                rows.append(row)
-                if row["result"] == "error" and row["word"] in STOP_CLASSES:
-                    stopped = row["word"]
-                    out(f"stopped at the first {stopped} (model {model}, case {c}); the rest are not_run")
-        out(table(rows))
+                for rep in range(repeat):
+                    blank = {"model": model, "case": c, "rep": rep + 1, "got": "", "input_tokens": None, "output_tokens": None,
+                             "cache_read_tokens": None, "cache_write_tokens": None, "unsplit_tokens": None, "seconds": 0.0, "cost_usd": None}
+                    if case.skip:
+                        rows.append(dict(blank, result="skipped", word=case.skip))
+                        break
+                    if stopped or made >= args.max_calls or model in denied:
+                        rows.append(dict(blank, result="not_run", word=stopped or ("model_denied" if model in denied else "max_calls")))
+                        continue
+                    if made and args.pause > 0:
+                        time.sleep(args.pause)
+                    fresh = build_case(c, tree, nonce=nonce_fn() if nonce_fn else None)
+                    made += 1
+                    row = run_one(aws, model, fresh, args.region, env)
+                    row["rep"] = rep + 1
+                    rows.append(row)
+                    if row["result"] == "error" and row["word"] == DENIED:
+                        denied[model] = row.get("denied_reason", "other")
+                        out(f"model {model} denied (AccessDeniedException, reason {denied[model]}); its other calls are not_run, the run goes on")
+                    elif row["result"] == "error" and row["word"] in STOP_CLASSES:
+                        stopped = row["word"]
+                        out(f"stopped at the first {stopped} (model {model}, case {c}); the rest are not_run")
+        cells = make_cells(rows, models, cases, repeat)
+        out(table(cells))
+        for line in summary(cells, models, cases, repeat):
+            out(line)
         total = round(sum(r["cost_usd"] for r in rows if r["cost_usd"] is not None), 4)
         out(f"calls made {made}; dollars {total} for the priced models; models with no known price show unknown")
-        write_json(args.out, {"date": time.strftime("%Y-%m-%d"), "calls": made, "stopped": stopped, "plan": numbers, "rows": rows})
+        write_json(args.out, {"date": time.strftime("%Y-%m-%d"), "calls": made, "repeat": repeat, "stopped": stopped, "denied": denied,
+                              "plan": numbers, "rows": rows, "cells": cells})
         out(f"json written to {args.out}")
         return 1 if stopped else 0
     finally:

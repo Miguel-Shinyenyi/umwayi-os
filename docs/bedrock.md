@@ -18,7 +18,7 @@ aws bedrock-runtime converse --model-id MODEL --messages file://PATH/messages.js
   The prompt sits in `messages.json` (`[{"role":"user","content":[{"text":PROMPT}]}]`) inside a private folder (mode 0700, the file mode 0600) that goes away when the run ends. The list holds no prompt and no secret. The child environment is the route environment: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` and `AWS_BEARER_TOKEN_BEDROCK` are removed from it, and no new name is added.
 - Model ids come from `models:` of the agent row, first id first. A usage limit moves a run to the next id (`umwayi/modelturn.py`, as for the other route CLIs). No id is written in code.
 - Region: `providers.bedrock.region` of units.yaml, else `us-east-1`. It is an argument, never an environment word.
-- Reply: the `text` blocks of `output.message.content[]` are joined; `toolUse` and `reasoningContent` blocks are skipped. Tokens: `usage.inputTokens` and `usage.outputTokens` are priced at `models.NAME.input` and `models.NAME.output` of units.yaml with `platforms.bedrock.reading: tokens`. A call that printed nothing failed and counts zero tokens.
+- Reply: the `text` blocks of `output.message.content[]` are joined; `toolUse` and `reasoningContent` blocks are skipped. Tokens (G-0552): AWS `TokenUsage` may also hold `cacheReadInputTokens` and `cacheWriteInputTokens`, and `inputTokens` may leave them out (Kimi K3.1 showed 7 input tokens on prompts of about 1000). Input tokens for spend are `inputTokens` + `cacheReadInputTokens` + `cacheWriteInputTokens`, all at the input rate (conservative: a cache read is often cheaper, a write may cost more). When the reply names neither cache field and `totalTokens` is more than input plus output, the difference counts as input too (`unsplit`). The settle line keeps the split (`input`, `cache_read`, `cache_creation`). `usage.inputTokens` (so counted) and `usage.outputTokens` are priced at `models.NAME.input` and `models.NAME.output` of units.yaml with `platforms.bedrock.reading: tokens`. A call that printed nothing failed and counts zero tokens.
 - Limits: `ThrottlingException`, `ServiceQuotaExceededException` and `Too many requests` are a usage limit. The helper is out for one hour (`limitwindows.WINDOWS`) and the seat swaps by the same `UMWAYI_SEATS` rule as every other route. `ExpiredTokenException`, `AccessDeniedException` and `Unable to locate credentials` read as `no_login`.
 - Refusals, each one fixed line: an Anthropic model id (`anthropic` or `claude` in it) gives `Bedrock: Anthropic models are not used on this route (Marketplace agreement)`; an id outside gpt-oss, Qwen, Kimi, GLM, Gemma, MiniMax, Nova and Ergo gives `Bedrock: model ID is not in the owner's list (gpt-oss, Qwen, Kimi, GLM, Gemma, MiniMax, Nova, Ergo)`; a Legacy id or a model that is no text model gives `Bedrock: model ID is marked Legacy or is not a text model on its AWS card` (lists in `routeplatform.py`, AWS model cards read 2026-12-23; recheck Legacy status before a change); an agent with `writes: true` is refused (text only); no AWS login file gives `Bedrock: no AWS login found, route off`; a root that is not marked `public: true` or has no `bedrock` provider in units.yaml is refused before any call.
 - Redaction: `scribe.scrub_message` and `deploy.container.scrub_head` remove an access key id, a 40 character secret key and a Bearer or `AWS_BEARER_TOKEN_BEDROCK=` pair.
@@ -304,11 +304,31 @@ cd /opt/umwayi-os
 python3 -m deploy.bedrock_bench                              # prints the plan, makes no call
 python3 -m deploy.bedrock_bench --go --max-calls 80          # runs all 12 models, 6 calls each (72 calls)
 python3 -m deploy.bedrock_bench --go --models openai.gpt-oss-120b-1:0 --max-calls 6   # one model
+python3 -m deploy.bedrock_bench --go --models global.zai.glm-5.4 --cases judge_bad,plan_bad --repeat 3 --max-calls 6   # a noise check
 ```
 
-Without `--go` nothing is called. `--max-calls` defaults to 60: the run stops there and the rest are `not_run`. It makes one call at a time with a pause of 1 second (`--pause`), uses `--cli-read-timeout 60`, refuses an Anthropic id, and stops at the first AccessDeniedException or MPAgreementBeingCreated. The table goes to stdout and the same numbers to `/tmp/bedrock-bench.json` (mode 0600).
+Without `--go` nothing is called. `--max-calls` defaults to 60 and counts every call: the run stops there and the rest are `not_run`. It makes one call at a time with a pause of 1 second (`--pause`), uses `--cli-read-timeout 60`, refuses an Anthropic id, and stops everything at the first MPAgreementBeingCreated (money). The table goes to stdout and the same numbers to `/tmp/bedrock-bench.json` (mode 0600): `rows` (one per call), `cells` (one per model and case) and `denied`.
 
-Decision rule: a model is proposed as a judge or a guide only when it is `ok` on its judge cases (`judge_good`, `judge_bad`, `judge_big`) and its plan cases (`plan_good`, `plan_bad`, and `goal_plan` for a guide). A model is proposed as a tester only when it is `ok` on the tester case; today that case is skipped, so no Bedrock model is proposed as a tester. The cost column is shown beside each result. One run is a sample: a model with one `wrong_answer` is run again before it is dropped. The owner decides the seats.
+Flags (G-0552):
+
+- `--repeat N` (1 to 5, default 1): each model and case runs N times, because one `wrong_answer` may be noise. The plan, `--max-calls` and the dollar bound scale with N. The table shows each cell as `ok k of N` and, when not all are ok, the result words with counts, for example `ok 2 of 3; bad_format 1`.
+- `--cases a,b` runs only those cases (the names of the table above). `--models a,b` runs only those ids.
+- The table shows `in` (input tokens, with any unsplit rest), `c_read` and `c_wr` (cache read and cache write tokens) and `out`; cost counts every input token at the input price.
+
+An AccessDeniedException on a model ends only that model: its cells show `error AccessDeniedException`, its other calls are `not_run` with the word `model_denied`, and the run goes on with the next model. The `why` column holds `denied_reason`, one word chosen from the error text by fixed rules (the text is never printed or stored):
+
+| denied_reason | The error text says |
+| --- | --- |
+| `explicit_deny` | an explicit deny |
+| `marketplace` | a Marketplace subscription or an agreement |
+| `identity_policy` | no identity based policy allows the action |
+| `profile_region` | cross region or inference profile |
+| `model_access` | the model is not enabled or the account has no access to it |
+| `other` | anything else |
+
+The rules are tried in that order. At the end a SUMMARY block per model gives the ok count per group (`judge` = judge_good and judge_bad, `plan` = plan_good and plan_bad, `goal_plan`, `format_stress` = judge_big) and `judge_or_guide yes` or `no`, or `denied (reason)`, or `rule not checked` when a rule case was not selected.
+
+Decision rule: a model is proposed as a judge or a guide only when it is `ok` on `judge_good`, `judge_bad`, `plan_good`, `plan_bad` and `goal_plan`, on every one of its N calls. `judge_big` is the format stress and is read apart: it is reported but does not decide. A model is proposed as a tester only when it is `ok` on the tester case; today that case is skipped, so no Bedrock model is proposed as a tester. The cost column is shown beside each result. With `--repeat 1` a model with one `wrong_answer` is run again (`--repeat 3`) before it is dropped. The owner decides the seats.
 
 ## Decisions log
 
