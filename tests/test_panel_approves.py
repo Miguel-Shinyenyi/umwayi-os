@@ -487,6 +487,28 @@ class AnswerStepTests(Case):
         self.assertEqual(self.vote(goal), "answered_yes", self.out + self.err)
         self.assertEqual(self.task_state(goal), ("queued", "answered"))
 
+    def test_the_not_taken_line_names_the_one_cause_that_applies(self):  # G-0542
+        def waits():
+            return [x for x in self.out if "It waits for the owner (" in x and "answer it: umwayi goal answer" in x]
+        goal = self.needs_owner("busy")
+        self.terminal = False
+        self.assertEqual(self.vote(goal), "yes")
+        self.assertIn("(0 of 20 matching answer rows); answer it: umwayi goal answer " + goal + " T-01 yes|no.", waits()[-1])
+        self.assertNotIn("not a reason", waits()[-1])
+        self.assertNotIn("no Yes rule", waits()[-1])
+        self.rows("answer")
+        self.assertEqual(self.vote(goal), "yes")
+        self.assertIn("(there is no Yes rule for panel_answer in rules.yaml); answer it:", waits()[-1])
+        self.assertNotIn("matching answer rows", waits()[-1])
+        self.allow("panel_answer")
+        self.terminal = True
+        other = self.needs_owner("config")
+        self.terminal = False
+        self.assertEqual(self.vote(other), "yes")
+        self.assertIn("(the reason config is not a reason the panel answers); answer it:", waits()[-1])
+        self.assertNotIn("matching answer rows", waits()[-1])
+        self.assertNotIn("no Yes rule", waits()[-1])
+
     def test_any_other_reason_always_goes_to_the_owner(self):
         self.rows("answer")
         self.allow("panel_answer")
