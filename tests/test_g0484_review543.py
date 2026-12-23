@@ -97,6 +97,56 @@ class TaskBudgetModeTests(_Case):
                          "Budget: task T-01 of G-M0033 spent 137 UU of 120 UU (over by 17)")
 
 
+class TaskBudgetReportTests(_Case):
+    """G-0497 (guide review G-0368, point 1): every finished task shows its budget, spend and percent; two or more tasks
+    over budget give one advice line with the measured median. Fake goal files only; no limit is written anywhere."""
+
+    def finish(self, goal, task, state, reason, spent):
+        self.edit_task(goal, task, state=state, reason=reason, spent_uu=spent)
+
+    def test_the_fixed_texts(self):
+        self.assertEqual(goalcmd.task_budget_line("T-01", 143, 120), "Task T-01: budget 120 UU, spent 143 UU (119 percent)")
+        self.assertEqual(goalcmd.budget_advice([143, 149]),
+                         ["Budget advice: 2 tasks ran over; the owner decides the limit; the measured median spend of "
+                          "the over tasks is 146 UU"])
+        self.assertEqual(goalcmd.budget_advice([143]), [])
+        self.assertEqual(goalcmd.budget_advice([]), [])
+        self.assertIn("median spend of the over tasks is 149 UU", goalcmd.budget_advice([200, 143, 149])[0])
+
+    def test_every_finished_task_shows_its_line_in_both_modes(self):
+        for mode in ("capped", "open"):
+            with self.subTest(mode=mode):
+                goal = self.approved(n=3)
+                self.units(mode)
+                self.finish(goal, "T-01", "merged", "observed", 47)
+                self.finish(goal, "T-02", "merged", "observed", 10)
+                lines = self.report(goal)  # T-03 is still queued: no line
+                self.assertEqual([x for x in lines if x.startswith("- Task T-")],
+                                 ["- Task T-01: budget 30 UU, spent 47 UU (156 percent)",
+                                  "- Task T-02: budget 30 UU, spent 10 UU (33 percent)"])
+
+    def test_two_tasks_over_give_one_advice_line_at_the_end_and_it_writes_nothing(self):
+        goal = self.approved(n=3)
+        self.units("open")
+        before = (self.root / "units.yaml").read_bytes()
+        self.finish(goal, "T-01", "merged", "observed", 47)
+        self.finish(goal, "T-02", "failed", "tests", 40)
+        self.finish(goal, "T-03", "merged", "observed", 20)
+        lines = self.report(goal)
+        want = ("Budget advice: 2 tasks ran over; the owner decides the limit; the measured median spend of the over "
+                "tasks is 43 UU")
+        self.assertEqual(lines.count(want), 1)
+        self.assertEqual([i for i, x in enumerate(lines) if x.startswith("Budget advice")], [len(lines) - 3])
+        self.assertEqual((self.root / "units.yaml").read_bytes(), before)
+
+    def test_one_task_over_gives_no_advice_line(self):
+        goal = self.approved(n=2)
+        self.units("capped")
+        self.finish(goal, "T-01", "merged", "observed", 47)
+        self.finish(goal, "T-02", "merged", "observed", 10)
+        self.assertFalse(any(x.startswith("Budget advice") for x in self.report(goal)))
+
+
 class CostLineTests(_Case):
     """Point 2: one line at the end of a slice for the tasks that reached review or merged today."""
 

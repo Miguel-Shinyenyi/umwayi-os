@@ -1777,6 +1777,26 @@ def _overrun_line(is_open: bool, goal: str, task: str, spent_uu: int, budget_uu)
     return []
 
 
+FINISHED_STATES = ("in review", "merged", "failed", "stopped", "needs owner")
+
+
+def task_budget_line(task: str, spent_uu: int, budget_uu: int) -> str:
+    """G-0497 (guide review G-0368, point 1): `Task T-01: budget 120 UU, spent 143 UU (119 percent)`, whole percent rounded down."""
+    return f"Task {task}: budget {budget_uu} UU, spent {spent_uu} UU ({spent_uu * 100 // budget_uu} percent)"
+
+
+def budget_advice(over) -> list:
+    """G-0497: ONE advisory line when two or more tasks ended over their budget, with the median of their spend. It states
+    a measured number only; it never writes a limit anywhere and never touches units.yaml. `over` is the list of spends."""
+    if len(over) < 2:
+        return []
+    s = sorted(over)
+    n = len(s)
+    median = s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) // 2
+    return [f"Budget advice: {n} tasks ran over; the owner decides the limit; the measured median spend of the over tasks "
+            f"is {median} UU"]
+
+
 def _open_plan_line(used_uu: int, budget_uu, refused, refused_words: str) -> str:
     """Muse try 6, step 19: the planning-run line in open mode, with the refusal words when the plan was refused."""
     if budget_uu and used_uu > budget_uu:
@@ -1799,6 +1819,7 @@ def report_lines(ctx, goal):
     needs, review, causes = [], [], _causes(ctx)
     bases = _start_bases(ctx, goal)
     is_open = _open_mode(ctx)  # G-0484: read once; the overrun line below is for open mode only
+    over = []  # G-0497: the spend of each finished task that ended over its budget
     for task in gs.list_tasks(ctx.root, goal):
         t = gs.read_task(ctx.root, goal, task)
         p = gp.packet_from_dict(t["packet"])
@@ -1828,8 +1849,15 @@ def report_lines(ctx, goal):
         if t["state"] == "needs owner" and t.get(gs.BLOCKED_KEY):
             lines.append(f"- Blocked: {gs.block_sentence(t[gs.BLOCKED_KEY])}")
         lines += [f"- Check {i}: {c}" for i, c in enumerate(p.checks, 1)]
+        spent_now = int(t.get("spent_uu") or 0)
+        task_budget = []
+        if t["state"] in FINISHED_STATES and isinstance(p.budget_uu, int) and p.budget_uu > 0:
+            task_budget = ["- " + task_budget_line(task, spent_now, p.budget_uu)]
+            if spent_now > p.budget_uu:
+                over.append(spent_now)
         lines += [f"- Runs: " + (", ".join(f"{r['role']} {r['agent']} (cap {r['cap_uu']} UU)" for r in runs) or "none"),
                   f"- Minutes: {minutes}", f"- Spent: {int(t.get('spent_uu') or 0)} of {p.budget_uu} UU",
+                  *task_budget,
                   *_measured_line(t),
                   _branch_line(t, runs),
                   *_worktree_line(ctx, goal, t, runs),
@@ -1854,6 +1882,7 @@ def report_lines(ctx, goal):
               "- Waiting for your merge: " + (", ".join(review) or "nothing")]
     d = _docs_line(ctx)
     lines.append("- " + (d or "Docs: current"))
+    lines += [*budget_advice(over)]
     lines += ["", "This is a draft for you. It holds no diff, no file content and no output of a helper."]
     return lines
 

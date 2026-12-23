@@ -64,6 +64,20 @@ def created_day(root, goal: str) -> datetime.date | None:
         return None
 
 
+def _inside_root(root, path: str) -> bool:
+    """G-0497 (guide review G-0368, point 3): True only when `path` is a plain relative path whose real path (every link
+    followed) lies inside the real root. A path outside the root, a `..` path and a link that points out of the root are
+    all False, so the plan keeps the old message and nothing outside the root is judged or read. Nothing is opened."""
+    try:
+        if not path or path.startswith("/") or "\\" in path or "\x00" in path or ".." in Path(path).parts:
+            return False
+        real_root = Path(root).resolve()
+        real = (real_root / path).resolve()
+        return real == real_root or real_root in real.parents
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
 def _plan_guard_file(root, goal: str) -> bool:
     """True when the waiting plan of `goal` lists a file that is guarded. A plan file that is missing, unreadable or
     has the wrong shape is simply not known to name a guard file."""
@@ -80,6 +94,8 @@ def _plan_guard_file(root, goal: str) -> bool:
                 if not isinstance(path, str):
                     continue
                 try:
+                    if not _inside_root(root, path):  # G-0497: a path that leaves the root is not read as a guard file
+                        continue
                     if guardask.is_guarded(root, path) is not None:
                         return True
                 except Exception:  # noqa: BLE001  one unclear file never makes the plan unreadable
