@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from deploy import judgelog, notify, projects as pj, rootstate, safety, seed, shadow
-from umwayi import budget, fsutil, logbook, trouble
+from umwayi import budget, fsutil, logbook, rolerotation, trouble
 from umwayi.errors import UmwayiError
 
 TOOL = str(Path(__file__).resolve().parent.parent)
@@ -888,6 +888,7 @@ class Driver:
         self.out(f"Slice: loop {loop_s} s, panel {int(self.mono() - panel_from)} s, loop restarts {restarts}")  # G-0483, G-0499
         self.out(judgelog.counts_line())  # G-0499: judge runs of the slice so far, with the slow_start and timeout lines
         self.out(self.phases_line())  # G-0485
+        self.out(rolerotation.use_line(self.root))  # G-0504: who held a builder, tester or guide seat today
         self.out(f"Panel turns: answers {self._answer_turns[0]} of {self._answer_turns[1]}")
 
     def loop_has_work(self) -> bool:

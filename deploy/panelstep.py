@@ -827,6 +827,9 @@ def _tester_words(root, name, approved):
     return same_helper if same_helper is not None else ("", "")
 
 
+TESTER_TRIES = 3  # G-0504: testers asked for one builder before the last goal's tester is the fall back (each ask runs the gate)
+
+
 def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
     """Approve the plan with the builder, tester, models and task budget of the newest approved goal of the root: what the
     owner chose last. The command asks the rules itself (`panel_approve`) and refuses without their Yes. True when the
@@ -875,6 +878,8 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
         helper_of = needsyou._platforms(root).get
         builders = roleseats.pool(root, "builder", builders)  # G-0447: every helper that is on and can write takes part
         testers = roleseats.pool(root, "tester", testers)  # G-0447: every helper that is on and can read takes part
+        builders = builders or roleseats.all_eligible(root, "builder")  # G-0504: a project with no list draws from every free helper, not the last builder
+        testers = testers or roleseats.all_eligible(root, "tester")
         if builders:
             tries = [(b, _builder_words(root, b, approved)) for b in roleseats.lru(root, "builder", next_builders(builders, last_roles["builder"], (mine.get("guide"),)), helper_of)]  # G-0447: longest ago first; the last goal's tester may build this one (the tester of THIS goal is drawn after, never the builder)
             tries = [(b, w) for b, w in tries if w is not None]
@@ -891,7 +896,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
             turn = [(t, _tester_words(root, t, approved)) for t in roleseats.lru(root, "tester", next_builders(testers, last_roles["tester"], (builder, mine.get("guide"))), helper_of)]
             turn = [(t, w) for t, w in turn if w is not None]
             t_order, tester_repeat = rolerotation.order([t for t, _w in turn], held.get("tester"), helper_of)  # G-0439: the repeat line only when no other candidate was left
-            turn = [next(t for t in turn if t[0] == n) for n in t_order][:1]  # the next tester not of the last holder's helper, then the last one as the fall back
+            turn = [next(t for t in turn if t[0] == n) for n in t_order][:TESTER_TRIES]  # G-0504: the next testers in the draw's order (a refused one passes to the next), then the last one as the fall back
             why = ""
             for tester, (tester_model, tester_effort) in turn + ([last] if last[0] is not None and last[0] != builder and last not in turn else []):
                 quiet = bool(builders) or bool(testers)
@@ -917,6 +922,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                             out(rolerotation.repeat_line(who, role))
                         rolerotation.save(root, role, who, helper_of(who) or "")
                         roleseats.mark(root, role, helper_of(who) or "")  # G-0447
+                    out(rolerotation.draw_line(goal, builder, len(tries) if builders else 1, tester))  # G-0504
                     if builders:
                         out(f"Panel: the builder of goal {goal} is {builder}: the builders of this project take turns.")
                     if testers:

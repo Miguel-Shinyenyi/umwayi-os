@@ -219,6 +219,13 @@ def pool(root, kind, listed, environ=None) -> tuple:
     return tuple(n for n in names + extra if n not in gone)
 
 
+def all_eligible(root, kind, environ=None) -> tuple:
+    """G-0504: with `UMWAYI_ALL_HELPERS=1` every eligible agent of `kind`, in file order, for a project that gave the panel no list; else none
+    (a run by hand or a test keeps the last approved goal's names)."""
+    env = os.environ if environ is None else environ
+    return tuple(eligible(root, kind, environ)) if str(env.get(ALL_ENV, "")).strip() == "1" else ()
+
+
 def lru(root, kind, names, helper_of) -> list:
     """`names` with the agents of the helper that held a seat of `kind` longest ago first, a helper never seated before any that was;
     the order of `names` breaks a tie. `helper_of`: agent name -> helper word."""

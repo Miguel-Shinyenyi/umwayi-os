@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 from umwayi import fsutil
@@ -17,7 +18,7 @@ from umwayi.errors import UmwayiError
 
 FILE = ".umwayi/role-rotation.json"
 ROLES = ("judge1", "judge2", "reserve", "builder", "tester", "guide")
-MAX_BYTES = 4096
+MAX_BYTES = 8192
 LINE_REPEAT = "Role rotation: %s held %s last time and is the only candidate left."
 
 
@@ -97,10 +98,45 @@ def mark_used(root, kind, helpers) -> bool:
                 tick += 1
                 seen[h[:64]] = tick
         seen = dict(sorted(seen.items(), key=lambda kv: kv[1])[-MAX_SEEN:])
-        table[kind] = {"tick": tick, "seen": seen}
+        table[kind] = {"tick": tick, "seen": seen, "days": _bump(entry.get("days"), helpers)}
         return _write(root, load(root), table)
     except (OSError, UmwayiError, ValueError, TypeError):
         return False
+
+
+def _day() -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime())
+
+
+def _bump(days, helpers) -> dict:
+    """G-0504: the seat counts of the current UTC day: {"day": D, "n": {helper: count}}. A new day starts the count again."""
+    n = dict(days.get("n") or {}) if isinstance(days, dict) and days.get("day") == _day() else {}
+    for h in helpers:
+        if isinstance(h, str) and h:
+            n[h[:64]] = int(n.get(h[:64], 0)) + 1
+    return {"day": _day(), "n": dict(sorted(n.items())[:MAX_SEEN])}
+
+
+def used_today(root, kind, day=None) -> dict:
+    """G-0504: helper word -> how many seats of `kind` it took on the UTC day `day` (today). Empty when none or unreadable."""
+    days = ((_all(root).get("used") or {}).get(kind) or {}).get("days") if kind in KINDS else None
+    if not isinstance(days, dict) or days.get("day") != (day or _day()) or not isinstance(days.get("n"), dict):
+        return {}
+    return {k[:64]: v for k, v in days["n"].items() if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v > 0}
+
+
+def use_line(root, kind_names=("builder", "tester", "guide")) -> str:
+    """G-0504: `Role use today: builder opencode 3, copilot 1; tester ...`, most seats first, or `Role use today: none.`"""
+    parts = []
+    for kind in kind_names:
+        got = sorted(used_today(root, kind).items(), key=lambda kv: (-kv[1], kv[0]))
+        if got:
+            parts.append(kind + " " + ", ".join(f"{h} {n}" for h, n in got))
+    return "Role use today: " + ("; ".join(parts) if parts else "no seat drawn yet")
+
+
+def draw_line(goal, builder, free, tester) -> str:
+    return f"Role draw: goal {goal} builder {builder} (least recently used of {free} free), tester {tester}"
 
 
 def take(candidates, last_helper, helper_of):
