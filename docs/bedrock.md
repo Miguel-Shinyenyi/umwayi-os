@@ -20,7 +20,7 @@ aws bedrock-runtime converse --model-id MODEL --messages file://PATH/messages.js
 - Region: `providers.bedrock.region` of units.yaml, else `us-east-1`. It is an argument, never an environment word.
 - Reply: the `text` blocks of `output.message.content[]` are joined; `toolUse` and `reasoningContent` blocks are skipped. Tokens: `usage.inputTokens` and `usage.outputTokens` are priced at `models.NAME.input` and `models.NAME.output` of units.yaml with `platforms.bedrock.reading: tokens`. A call that printed nothing failed and counts zero tokens.
 - Limits: `ThrottlingException`, `ServiceQuotaExceededException` and `Too many requests` are a usage limit. The helper is out for one hour (`limitwindows.WINDOWS`) and the seat swaps by the same `UMWAYI_SEATS` rule as every other route. `ExpiredTokenException`, `AccessDeniedException` and `Unable to locate credentials` read as `no_login`.
-- Refusals, each one fixed line: an Anthropic model id (`anthropic` or `claude` in it) gives `Bedrock: Anthropic models are not used on this route (Marketplace agreement)`; an agent with `writes: true` is refused (text only); no AWS login file gives `Bedrock: no AWS login found, route off`; a root that is not marked `public: true` or has no `bedrock` provider in units.yaml is refused before any call.
+- Refusals, each one fixed line: an Anthropic model id (`anthropic` or `claude` in it) gives `Bedrock: Anthropic models are not used on this route (Marketplace agreement)`; an id outside gpt-oss, Qwen, Kimi, GLM, Gemma, MiniMax, Nova and Ergo gives `Bedrock: model ID is not in the owner's list (gpt-oss, Qwen, Kimi, GLM, Gemma, MiniMax, Nova, Ergo)`; a Legacy id or a model that is no text model gives `Bedrock: model ID is marked Legacy or is not a text model on its AWS card` (lists in `routeplatform.py`, AWS model cards read 2026-12-23; recheck Legacy status before a change); an agent with `writes: true` is refused (text only); no AWS login file gives `Bedrock: no AWS login found, route off`; a root that is not marked `public: true` or has no `bedrock` provider in units.yaml is refused before any call.
 - Redaction: `scribe.scrub_message` and `deploy.container.scrub_head` remove an access key id, a 40 character secret key and a Bearer or `AWS_BEARER_TOKEN_BEDROCK=` pair.
 - Image: `deploy/imagecmds.py` `AWSCLI_COMMANDS` is a checked download. The version (2.44.7) and the sha256 were read on 2026-12-23 after the owner allowed the download; the PGP signature was not verified (no gpg on the machine). `tests/test_g0548_bedrock.py` fails while either is a placeholder, so the image cannot ship with them.
 - Not wired on purpose: the slice probe, the session probe, the judge probe and the sign in status command. Each would send a model call or an AWS call by itself, and the owner's rule is no automatic call.
@@ -31,7 +31,7 @@ The owner does this by hand. umwayi never creates, reads, prints or logs a key.
 
 1. Open the login shell of the Modal app and run `export HOME=/logins`.
 2. Run `aws configure`. Enter the access key id, the secret key, the region (`us-east-1`) and `json`. Enter a region, so both files are written. The files `~/.aws/credentials` and `~/.aws/config` land on the logins Volume like the files of other CLIs.
-3. Put the text under Owner text below into agents.yaml and units.yaml (the owner's files). Fill the model prices from the AWS price page.
+3. Put the text under Proposed owner text below into agents.yaml and units.yaml (the owner's files). Fill the model prices from the AWS price page (the unpriced ids are listed there).
 4. Enable the CLI: `python3 -m deploy.container cli PROJECT enable bedrock`.
 5. Say yes in writing for the first real call (the credit rules below). Only then type `accept bedrock` in `.umwayi/routes-accepted.txt` if the route may take a seat in the shuffle. Without that line an agent row still runs when named.
 
@@ -45,22 +45,79 @@ With no file under `.aws` the gate check `sign in` fails with `Bedrock: no AWS l
 - One small test call first, then wait for the billing check. If the card is charged, stop every Bedrock call and tell the owner.
 - No Anthropic model on this route: the first call to one creates an AWS Marketplace agreement that can bill outside the credits.
 
-## Owner text
+## Proposed owner text (not applied)
 
-For agents.yaml (illustrative ids; the owner chooses the roles and ids). `workdir` is a real folder outside the root:
+Nothing below is applied. Every file named here is the owner's. Prices were read on 2026-12-23 from the AWS model cards and from https://aws.amazon.com/bedrock/pricing/. Only active ids are listed: `models:` of the route are checked against the owner's families and the Legacy set (`routeplatform.bedrock_refused`). There is no Gemma agent: no Gemma model is Active on bedrock-runtime (Gemma 4 is on bedrock-mantle only, with no Converse call, and the Gemma 3 ids are Legacy).
+
+(a) agents.yaml rows, same `workdir` as the other `u-*` agents of the live file, no `writes`:
 
 ```yaml
 agents:
-  - name: u-bedrock
+  - name: u-bedrock-gptoss
     platform: bedrock
     command: aws
-    workdir: /absolute/path/to/a/work/folder
+    workdir: /Users/miguelshinyenyi/workspace/umwayi-self-agentwork
     models:
       - openai.gpt-oss-120b-1:0
-      - moonshot.kimi-k2-thinking
+      - openai.gpt-oss-20b-1:0
+    timeout_minutes: 10
+  - name: u-bedrock-qwen
+    platform: bedrock
+    command: aws
+    workdir: /Users/miguelshinyenyi/workspace/umwayi-self-agentwork
+    models:
+      - qwen.qwen3-coder-next
+      - qwen.qwen3-next-80b-a3b
+      - qwen.qwen3-32b-v1:0
+    timeout_minutes: 10
+  - name: u-bedrock-kimi
+    platform: bedrock
+    command: aws
+    workdir: /Users/miguelshinyenyi/workspace/umwayi-self-agentwork
+    models:
+      - global.moonshotai.kimi-k3.1
+    timeout_minutes: 10
+  - name: u-bedrock-glm
+    platform: bedrock
+    command: aws
+    workdir: /Users/miguelshinyenyi/workspace/umwayi-self-agentwork
+    models:
+      - global.zai.glm-5.4
+    timeout_minutes: 10
+  - name: u-bedrock-minimax
+    platform: bedrock
+    command: aws
+    workdir: /Users/miguelshinyenyi/workspace/umwayi-self-agentwork
+    models:
+      - minimax.minimax-m2.5
+    timeout_minutes: 10
+  - name: u-bedrock-ergo
+    platform: bedrock
+    command: aws
+    workdir: /Users/miguelshinyenyi/workspace/umwayi-self-agentwork
+    models:
+      - global.amazon.ergo-1.0
+    timeout_minutes: 10
+  - name: u-bedrock-nova
+    platform: bedrock
+    command: aws
+    workdir: /Users/miguelshinyenyi/workspace/umwayi-self-agentwork
+    models:
+      - amazon.nova-pro-v1:0
+      - global.amazon.nova-2-lite-v1:0
+      - amazon.nova-micro-v1:0
+    timeout_minutes: 10
 ```
 
-For units.yaml. The prices are the owner's; the rate block is a template with no number in it:
+(b) deploy/projects.json, project `self`. Three lines change (the lists are shown whole). The panel holds two to six names, so the two added names bring it to six. A helper word is the platform, so all seven agents are ONE helper (`bedrock`): the draw (`headroom.order`, `roleseats.lru`, `panel.pick`) counts one login and one usage window, gives it at most one judge seat, and picks one of its agents by the seed. With `UMWAYI_ALL_HELPERS=1` (set by the container) every eligible reader is also added to the guide and tester pools without being listed. No builder: the route is text only.
+
+```json
+"panel": ["u-guide", "u-opencode", "u-copilot", "u-droid", "u-bedrock-gptoss", "u-bedrock-qwen"],
+"guides": ["u-guide2", "u-copilot", "u-opencode", "u-droid", "u-codex", "u-vibe", "u-agy", "u-cursor", "u-grok", "u-bedrock-gptoss", "u-bedrock-qwen", "u-bedrock-kimi", "u-bedrock-minimax", "u-bedrock-ergo"],
+"testers": ["u-tester", "u-copilot", "u-opencode", "u-droid", "u-codex", "u-vibe", "u-agy", "u-cursor", "u-grok", "u-bedrock-gptoss", "u-bedrock-qwen", "u-bedrock-kimi", "u-bedrock-glm", "u-bedrock-minimax", "u-bedrock-ergo", "u-bedrock-nova"]
+```
+
+(c) units.yaml. One UU is one US cent (`MICROS_PER_UU = 10000`). The credits are US$120 and the stop is at 5 percent left, so US$114 is usable: 11400 UU. Lower `cap_uu` by hand as credits are used. Rates are micros of a dollar per million tokens. Six ids have a priced block (Ergo, Kimi K3.1 and GLM 5.4 from the AWS cards, the GLM price is the global one, $1.40 and $4.40; the Qwen3 Coder Next, Qwen3 Next and MiniMax M2.5 prices from the pricing page, US East). No source was found for gpt-oss-120b, gpt-oss-20b, Qwen3 32B (the page shows only Sydney), Nova Pro, Nova Lite, Nova Micro, Nova 2 Lite: they get no rate block and run at `limits.unknown_worst_case` until the owner adds one.
 
 ```yaml
 platforms:
@@ -71,21 +128,98 @@ providers:
     cost_kind: paid
     region: us-east-1
     limit:
-      cap_uu: 1000
-# TODO owner: one block per model id of the agent row, micros of a dollar per million tokens, from the AWS price page.
-# models:
-#   openai.gpt-oss-120b-1:0:
-#     input:
-#       value: PRICE
-#       date: YYYY-MM-DD
-#       source: https://aws.amazon.com/bedrock/pricing/
-#     output:
-#       value: PRICE
-#       date: YYYY-MM-DD
-#       source: https://aws.amazon.com/bedrock/pricing/
+      cap_uu: 11400
+models:
+  global.amazon.ergo-1.0:
+    input:
+      value: 1000000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
+    output:
+      value: 3000000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
+  global.moonshotai.kimi-k3.1:
+    input:
+      value: 4000000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
+    output:
+      value: 20000000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
+  global.zai.glm-5.4:
+    input:
+      value: 1400000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
+    output:
+      value: 4400000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
+  qwen.qwen3-coder-next:
+    input:
+      value: 500000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
+    output:
+      value: 1200000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
+  qwen.qwen3-next-80b-a3b:
+    input:
+      value: 150000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
+    output:
+      value: 1200000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
+  minimax.minimax-m2.5:
+    input:
+      value: 300000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
+    output:
+      value: 1200000
+      date: 2026-12-23
+      source: https://aws.amazon.com/bedrock/pricing/
 ```
 
-A model id with no rate makes the run settle at the unknown worst case (`limits.unknown_worst_case`), so fill the block before the first run.
+(d) credits.yaml holds a dollar credit as UU, like Muse's (`left_uu` and `read`), and `umwayi budget status` shows it. Only the Muse gates read it for a stop (`muse.gates`). For Bedrock the 5 percent stop is NOT automatic: nothing reads this figure to refuse a Bedrock run, so the owner lowers `cap_uu` and the figure by hand.
+
+```yaml
+credits:
+  bedrock:
+    left_uu: 12000
+    read: 2026-12-23
+```
+
+(e) rules.yaml. The paid gate `units.provider_gate` answers `paid_asks_every_goal` for a paid provider, but only the Muse path (`muse.gates`) calls it. Bedrock has no such call: the check in `agents.py` needs `public: true` and a `bedrock` provider. So the owner's yes is a rules entry for the action types `agent_run` and `goal_start`. THE OWNER'S YES TO GIVE (no helper writes it):
+
+```yaml
+  - id: bedrock-agents-run
+    title: The Bedrock agents may start
+    text: The Bedrock agents (u-bedrock-gptoss, u-bedrock-qwen, u-bedrock-kimi, u-bedrock-glm, u-bedrock-minimax, u-bedrock-ergo, u-bedrock-nova) may start, public work only, within the US$120 credits.
+    cause: Owner order 2026-12-23, credit rules of docs/bedrock.md.
+    verdict: yes
+    matchers:
+      type: [agent_run]
+      agent: [u-bedrock-gptoss, u-bedrock-qwen, u-bedrock-kimi, u-bedrock-glm, u-bedrock-minimax, u-bedrock-ergo, u-bedrock-nova]
+  - id: bedrock-agents-start
+    title: The Bedrock agents may work on goals
+    text: The Bedrock agents may take the roles guide, tester and check.
+    cause: Owner order 2026-12-23, credit rules of docs/bedrock.md.
+    verdict: yes
+    matchers:
+      type: goal_start
+      agent: [u-bedrock-gptoss, u-bedrock-qwen, u-bedrock-kimi, u-bedrock-glm, u-bedrock-minimax, u-bedrock-ergo, u-bedrock-nova]
+      role: [guide, tester, check]
+```
+
+(f) Turning it on. The route is in `DEFAULT_OFF`. File way: the line `accept bedrock` in `.umwayi/routes-accepted.txt` of the project root. Modal way: in the project shell, `python3 -m deploy.container cli PROJECT enable bedrock`. Both are the owner's, after the first real call is agreed.
+
+(g) Getting the rows to Modal. `~/Documents/umwayi-modal-seed-2026-12-21.sh` (read, not run) uploads the file named by `MODALAGENTS` (`~/Documents/umwayi-agents-modal-2026-12-21.yaml`, a copy of the live agents.yaml with the Modal login words) to `/seed/agents.yaml`, and rules.yaml, units.yaml, autonomy.yaml and main-goal.md from `~/workspace/umwayi-self`, then writes `/seed/.again`. It does not upload credits.yaml or deploy/projects.json. In `~/workspace/umwayi-self`, agents.yaml is NOT tracked (it is in `.git/info/exclude`); units.yaml, rules.yaml, credits.yaml and deploy/projects.json are tracked. Steps: the owner adds (a) to the live agents.yaml and to the Modal copy file, (c) and (e) to units.yaml and rules.yaml, (b) and (d) to projects.json and credits.yaml in a pull request of the self repo; then `bash umwayi-modal-seed-2026-12-21.sh` (dry run), then `--go`; then (f).
 
 ## Decisions log
 
@@ -95,6 +229,7 @@ A model id with no rate makes the run settle at the unknown worst case (`limits.
 | 2026-12-23 | The prompt goes through a private file, `file://`, never the command line | A command line is visible to every process; the owner's rule is no secret and no prompt in argv. |
 | 2026-12-23 | The route is off by default and has no probe, no session probe and no status command | Each is an automatic call; the owner's rule is no automatic call and a recorded yes first. |
 | 2026-12-23 | No `AWS_*` name is added to the child environment; the login is the files under `~/.aws` | Like every other CLI sign in: files on the logins Volume. |
+| 2026-12-23 | Only the owner's families are accepted, Legacy and non text ids refused (G-0549, owner order) | Legacy ids are retired by AWS (Kimi K3 went Legacy on 2026-12-16). |
 | 2026-12-23 | An Anthropic id is refused in code and in the agents.yaml check | A Marketplace agreement can bill outside the credits (guide G-0376). |
 
 ## Open questions

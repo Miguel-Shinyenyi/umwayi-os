@@ -828,8 +828,8 @@ def check_text(text: str, root: Path) -> tuple:
                         and all(routeplatform.model_word_ok(m) for m in models) and len(set(models)) == len(models)):
                     problem(f"{label}: models must be a list of 1 to {MAX_MODELS} further model words of this CLI "
                             f"({routeplatform.MODEL_WORD_RULE}), each named once", "agents", i, "models")
-                elif pname == "bedrock" and any(routeplatform.bedrock_refused(m) for m in models):  # G-0548: no Anthropic model on the Bedrock route
-                    problem(f"{label}: {routeplatform.BEDROCK_ANTHROPIC_LINE}", "agents", i, "models")
+                elif pname == "bedrock" and any(routeplatform.bedrock_refused(m) for m in models):  # G-0548/G-0549: only the owner's families, no Legacy, no Anthropic on the Bedrock route
+                    problem(f"{label}: {next(x for x in map(routeplatform.bedrock_refused, models) if x)}", "agents", i, "models")
             elif pname == "muse":  # G-0449: further Muse models, used only on a usage limit, after muse-spark-1.3
                 if not (isinstance(models, list) and 0 < len(models) <= MAX_MODELS and len(set(map(str, models))) == len(models)
                         and all(isinstance(m, str) and _muse_word_ok(m) for m in models) and model not in models and MUSE_FIRST_MODEL not in models):

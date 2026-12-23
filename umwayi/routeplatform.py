@@ -75,22 +75,52 @@ def aws_login_found(home) -> bool:
     return False
 
 
+# G-0549: the owner's list of Bedrock model families (owner order 2026-12-23: only gpt-oss, Qwen, Kimi, GLM, Gemma, MiniMax, Nova and Ergo, and
+# nothing marked Legacy). Source: AWS model cards, read 2026-12-23. Legacy status changes (Kimi K3 went Legacy on 2026-12-16), so recheck before
+# a change, per provider: aws bedrock list-foundation-models --by-provider PROVIDER --region us-east-1
+#   --query "modelSummaries[].[modelId,modelLifecycle.status]" --output text   (a profile only id, such as global.amazon.ergo-1.0, needs the card).
+# An id is compared after one optional `us.`, `global.` or `eu.` profile prefix is cut off, in lower case.
+BEDROCK_PROFILE_PREFIXES = ("us.", "global.", "eu.")
+BEDROCK_FAMILIES = ("openai.gpt-oss", "qwen.", "moonshot.", "moonshotai.", "zai.", "google.gemma", "minimax.", "amazon.nova", "amazon.ergo")
+BEDROCK_LEGACY = frozenset((
+    "qwen.qwen3-coder-480b-a35b-v1:0", "qwen.qwen3-coder-30b-a3b-v1:0", "moonshotai.kimi-k2.5", "moonshot.kimi-k2-thinking", "moonshotai.kimi-k3",
+    "zai.glm-4.7", "zai.glm-4.7-flash", "zai.glm-5", "zai.glm-5.3", "google.gemma-3-4b-it", "google.gemma-3-12b-it", "google.gemma-3-27b-it",
+    "minimax.minimax-m2", "minimax.minimax-m2.1"))
+BEDROCK_NOT_CONVERSE = frozenset(("amazon.nova-canvas", "amazon.nova-reel", "amazon.nova-2-sonic", "amazon.nova-2-5-sonic",
+                                  "amazon.nova-2-multimodal-embeddings"))
+BEDROCK_NOT_TEXT_WORDS = ("embed", "canvas", "reel", "sonic")  # any id with one of these words is no Converse text model
+BEDROCK_NOT_LISTED_LINE = "Bedrock: model ID is not in the owner's list (gpt-oss, Qwen, Kimi, GLM, Gemma, MiniMax, Nova, Ergo)"
+BEDROCK_LEGACY_LINE = "Bedrock: model ID is marked Legacy or is not a text model on its AWS card"
+
+
 def bedrock_refused(model):
-    """The fixed refusal line for a model id that names an Anthropic model (`anthropic` or `claude` in it, any case): the first call to such
-    a model creates an AWS Marketplace agreement that can bill outside the credits (guide G-0376). None for any other id."""
+    """The fixed refusal line for a model id the route does not take, or None. In order: an Anthropic model (`anthropic` or `claude` in it,
+    any case; its first call creates an AWS Marketplace agreement that can bill outside the credits, guide G-0376); an id outside the
+    owner's families (BEDROCK_FAMILIES); an id on the Legacy set or a model that is no Converse text model."""
     low = model.lower() if isinstance(model, str) else ""
-    return BEDROCK_ANTHROPIC_LINE if "anthropic" in low or "claude" in low else None
+    if "anthropic" in low or "claude" in low:
+        return BEDROCK_ANTHROPIC_LINE
+    bare = low
+    for prefix in BEDROCK_PROFILE_PREFIXES:
+        if low.startswith(prefix):
+            bare = low[len(prefix):]
+            break
+    if not bare.startswith(BEDROCK_FAMILIES):
+        return BEDROCK_NOT_LISTED_LINE
+    if bare in BEDROCK_LEGACY or bare in BEDROCK_NOT_CONVERSE or any(w in bare for w in BEDROCK_NOT_TEXT_WORDS):
+        return BEDROCK_LEGACY_LINE
+    return None
 
 
 def bedrock_argv(command_path, model, messages_file, region=None) -> list:
     """G-0548: the argument list of one Bedrock Converse call: `aws bedrock-runtime converse --model-id ID --messages file://PATH
     --inference-config maxTokens=N --region R --output json --no-cli-pager`. No prompt and no key is in it. `messages_file` is the path of
     the private file that holds `[{"role":"user","content":[{"text":PROMPT}]}]` (`bedrock_messages`). Raises ValueError with a fixed line."""
-    refused = bedrock_refused(model)
-    if refused:
-        raise ValueError(refused)
     if not isinstance(model, str) or not model_word_ok(model):
         raise ValueError(BEDROCK_NO_MODEL_LINE)
+    refused = bedrock_refused(model)  # G-0549: the Anthropic line, the owner's families, the Legacy set
+    if refused:
+        raise ValueError(refused)
     where = region if isinstance(region, str) and _REGION.fullmatch(region) else BEDROCK_REGION
     return [command_path, "bedrock-runtime", "converse", "--model-id", model, "--messages", "file://" + str(messages_file),
             "--inference-config", f"maxTokens={BEDROCK_MAX_TOKENS}", "--region", where, "--output", "json", "--no-cli-pager"]
