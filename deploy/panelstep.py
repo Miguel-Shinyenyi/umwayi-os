@@ -1099,12 +1099,14 @@ LINE_NO_REPLAN = ("Panel: the plan of goal {goal} is refused and is not made aga
                   "is reached. The refusal stands; the count starts again at 00:00 UTC.")
 
 
-def _replan_step(root, goal: str, first, second, auto, environ, out):
+def _replan_step(root, goal: str, first, second, auto, environ, out, *, words=None, files=(), precheck=False):
     """G-0437 (owner, 2026-12-22): both seated judges refused the plan with a reason word. For a goal planned from a queue row, with
     rounds left (`needsyou.MAX_PLAN_ROUNDS`, the first plan is round 1), the reasons and the refused task sentences are written
     into the goal record and the fixed round line is printed: returns `replan` (the driver stops the goal, `goal next` plans the
     row again with the reasons as data). After the last round it says so, writes the round and returns None (the owner decides,
-    as before). None also for anything else, the switch word 0 and the kill switch."""
+    as before). None also for anything else, the switch word 0 and the kill switch.
+    G-0500: with `precheck` the reasons are `words` (`files_omitted`) and `files` names the omitted files: no judge was asked. It is a
+    plan round like any other, but after the last round nothing is given up here: None, and the vote goes ahead."""
     if not (auto and needsyou.enabled(environ)):
         return None
     try:
@@ -1112,28 +1114,63 @@ def _replan_step(root, goal: str, first, second, auto, environ, out):
         ctx = gl.make_ctx(root)
         text = gl.gs.read_goal(Path(root), goal).get("text") or ""
         m = gl._ROW_OF.match(text)
-        words = needsyou.reason_counts(first, second)
+        words = dict(words) if precheck else needsyou.reason_counts(first, second)
         if m is None or not words or kill.stopped(kill.state(Path(root))):
             return None
         quiet = []  # G-0488: a refusal needs no start; only the replan does, so the hard stop line is not printed for the refusal
         if not _day_gate(root, environ, quiet.append):  # G-0492: only looks; the replan is counted below, once it really goes
-            out(LINE_NO_REPLAN.format(goal=goal))
+            if not precheck:
+                out(LINE_NO_REPLAN.format(goal=goal))
             return None
         n = len(gl._row_goals(ctx).get(m.group(1), [])) or 1
         titles = needsyou.plan_titles(root, goal)
         if n >= needsyou.MAX_PLAN_ROUNDS:
+            if precheck:
+                return None
             needsyou.note_refused(root, goal, needsyou.MAX_PLAN_ROUNDS, words, titles)
             out(needsyou.LINE_GIVEN_UP % (needsyou.MAX_PLAN_ROUNDS, goal))
             return None
-        if not needsyou.note_refused(root, goal, n, words, titles):
+        if not needsyou.note_refused(root, goal, n, words, titles, files):
             return None
         _day_gate(root, environ, quiet.append, count_it=True)  # G-0492: the one count of this replan, after the last way out
         for line in quiet:  # G-0494: the line of a paused limit says the count is not enforced; the owner testing needs it in the log
             if "counted, not enforced" in line:
                 out(line)
                 break
+        if precheck:
+            out(needsyou.LINE_PRECHECK % goal)
         out(needsyou.round_line(n, goal, words))
         return "replan"
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def _precheck_step(root, goal: str, auto, environ, out):
+    """G-0500: the pre-vote check. umwayi reads the tree before the judges are asked (`planfiles.facts`): when it names a file that
+    holds a name of a task (`The task's words match the name X, which is defined in F`) and no file of the task covers it, the plan
+    goes back to the guide at once with the exact files (`planfiles.omitted`), as a plan round that costs no judge ask. A guide that
+    says in its Goal why the task only reads the file is not blocked for good: after `planfiles.MAX_PRE_ROUNDS` such rounds for the
+    same files the vote goes ahead. Returns `replan` or None (vote as before; also for a tree that cannot be read)."""
+    if not (auto and needsyou.enabled(environ)):
+        return None
+    try:
+        from umwayi import goal as gl
+        from umwayi import planfiles
+        packets = [p for p, _t in gl._packets(gl.make_ctx(root), goal)]
+        found = planfiles.omitted([(p.id, " ".join([p.goal, *p.checks]), p.files, p.context) for p in packets], root=root)
+        if not found:
+            return None
+        files = [f"{f} ({name})" for f, name in found]
+        ctx = gl.make_ctx(root)
+        m = gl._ROW_OF.match(gl.gs.read_goal(Path(root), goal).get("text") or "")
+        before = 0
+        if m is not None:
+            for _n, g in gl._row_goals(ctx).get(m.group(1), []):
+                earlier = (g.get(gl.gs.REASONS_KEY) or {}).get("files") or []
+                before += 1 if {e.split(" (")[0] for e in earlier} == {f for f, _n in found} else 0
+        if before >= planfiles.MAX_PRE_ROUNDS:
+            return None
+        return _replan_step(root, goal, None, None, auto, environ, out, words={"files_omitted": 1}, files=files, precheck=True)
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
         return None
 
@@ -1162,6 +1199,10 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
         planned = _plan_files(root, goal)
     except (UmwayiError, OSError, KeyError, TypeError):
         planned = None
+    again = _precheck_step(root, goal, auto, environ, out)  # G-0500: a file umwayi names as missing costs no judge ask
+    if again:
+        return again
+
     def ask(r):
         return _vote_text(root, f"the plan of goal {goal}",
                           "Accept only when each task is small, has a check that can fail, names its files, and "

@@ -445,7 +445,8 @@ def _next_text(ctx):
     try:  # G-0437: the judges' reasons of the newest refused plan of this row, as data after the row's own words
         earlier = [g for _n, g in _row_goals(ctx).get(row.id, []) if g.get(gs.REASONS_KEY)]
         if earlier:
-            text = (text[:gs.MAX_TEXT - 700] + needsyou.replan_block(earlier[-1]))[:gs.MAX_TEXT]
+            block = needsyou.replan_block(earlier[-1])
+            text = (text[:gs.MAX_TEXT - max(700, len(block))] + block)[:gs.MAX_TEXT]
     except UmwayiError:
         pass
     if not text.isprintable():

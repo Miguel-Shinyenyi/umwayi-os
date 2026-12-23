@@ -166,7 +166,7 @@ def rescope(verdicts, judges, diff_paths, plan_files, ask) -> list:
             if (isinstance(again, panel.Verdict) and again.verdict == panel.REJECT and "scope" in again.codes
                     and not scope_names_file(again.line, diff_paths, plan_files)):
                 again = panel.Verdict(panel.REJECT,
-                                      tuple("unclear" if c == "scope" else c for c in again.codes), again.line)
+                                      tuple("unclear" if c == "scope" else c for c in again.codes), again.line, again.reason, True)
             out[pos] = again
     return out
 

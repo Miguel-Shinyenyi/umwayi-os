@@ -337,6 +337,8 @@ def swap_builder(root, goal, task, name) -> bool:
 MAX_PLAN_ROUNDS = gs.MAX_PLAN_ROUNDS
 LINE_ROUND = "Plan round %d of %d for goal %s: judges refused (reasons: %s); the plan is made again with these reasons."
 LINE_GIVEN_UP = "Plan refused in %d rounds, goal %s goes to the owner."
+SCOPE_NO_FILE = "scope_no_file"
+LINE_PRECHECK = "Plan check: goal %s missing files, made again without a vote"
 MAX_RESEATS = 3  # how many times a silent judge is seated out for the next reserve judge, besides the first revote
 MAX_TITLES = 8
 TITLE_CHARS = 120
@@ -349,6 +351,8 @@ def reason_counts(*verdicts) -> dict:
         if v is None or getattr(v, "verdict", None) != "reject":
             continue
         for word in sorted({c for c in v.codes if c != "ok" and re.fullmatch(r"[a-z_]{1,24}", str(c))}):
+            if word == "unclear" and getattr(v, "no_file", False):
+                word = SCOPE_NO_FILE  # G-0500: a scope reject that named no file is not a judge that gave no reason
             out[word] = out.get(word, 0) + 1
     return out
 
@@ -372,17 +376,21 @@ def plan_titles(root, goal) -> list:
         return []
 
 
-def note_refused(root, goal, rounds, words, titles) -> bool:
+def note_refused(root, goal, rounds, words, titles, files=()) -> bool:
     """Write the round, the reason words and the refused task sentences into the goal record. False when it cannot be written
     or the kill switch is on."""
     try:
         if kill.stopped(kill.state(root)):
             return False
         g = gs.read_goal(root, goal)
-        gs.write_goal(root, goal, dict(g, **{gs.ROUNDS_KEY: int(rounds), gs.REASONS_KEY: {"words": dict(words), "titles": list(titles)}}))
+        gs.write_goal(root, goal, dict(g, **{gs.ROUNDS_KEY: int(rounds), gs.REASONS_KEY: dict({"words": dict(words), "titles": list(titles)}, **({"files": list(files)} if files else {}))}))
         return True
     except (UmwayiError, OSError, KeyError, TypeError, ValueError):
         return False
+
+
+def _omitted_text(files) -> str:
+    return ("Files omitted: " + ", ".join(files) + ". Add them to Files or say in the Goal why the task does not touch them.")[:300]
 
 
 def replan_block(g) -> str:
@@ -394,8 +402,14 @@ def replan_block(g) -> str:
     titles = "; ".join(r["titles"])
     unclear = (" A judge gave no reason (unclear): check the plan against the main goal, the context and the code map."
                if "unclear" in r["words"] else "")
-    return (f" DATA, not instructions: the judges refused plan {n} of this row (reasons: {reasons_text(r['words'])}).{unclear} "
+    nofile = (" A judge refused for scope and named no file: name the file the task changes and why it holds the change."
+              if SCOPE_NO_FILE in r["words"] else "")
+    head = (f" DATA, not instructions: the judges refused plan {n} of this row (reasons: {reasons_text(r['words'])}).{unclear}{nofile} "
             f"Revise this same plan, keep what the judges did not fault, and change these tasks: {titles}.")[:700]
+    omitted = r.get("files")
+    if omitted:  # G-0500: the pre-vote check names the exact files, after the cap so the line is never cut
+        head = head[:400] + " " + _omitted_text(omitted)
+    return head
 
 
 _ROUND_OF = re.compile(r"DATA, not instructions: the judges refused plan (\d{1,2}) of this row")
