@@ -596,3 +596,4 @@ stream-json` fails on the owner's machine as well (exit 1, `Prompt turn ended wi
 Modal fault and it is not fixed. A Muse session whose resume the CLI refuses because it was made in another folder is dropped, made again in
 the agent's folder in a new generation and given the context and the code map (`muse session dropped (made in another folder), created
 again`). None of this is proven on Modal until a run.
+Every `UMWAYI_` environment name the code reads, with who sets it and its default: [environment](environment.md).

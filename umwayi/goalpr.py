@@ -42,7 +42,7 @@ import subprocess
 import tempfile
 from functools import partial
 
-from umwayi import anyproject, fsutil, goalfix as gf, goallog, goalpacket as gp, goalpublish, goalpush
+from umwayi import anyproject, fsutil, ghwhy, goalfix as gf, goallog, goalpacket as gp, goalpublish, goalpush
 from umwayi import goalstate as gs, kill, logbook
 from umwayi.errors import UmwayiError
 
@@ -353,16 +353,7 @@ def _gh(argv: list) -> tuple:
 LAST_WHY = ""  # G-0508: the fixed word for why the last `_gh` call failed ("" when it did not)
 
 
-def why_word(stderr) -> str:
-    """G-0508: one fixed word for the stderr of a failed gh call, so a log line says why without any text of GitHub in it."""
-    t = (stderr or b"").decode("utf-8", "replace").lower()
-    for word, marks in (("permission", ("resource not accessible", "http 403", "must have admin", "saml")),
-                        ("auth", ("http 401", "gh auth login", "bad credentials", "not logged in", "authentication")),
-                        ("rate_limit", ("rate limit",)), ("not_found", ("http 404", "could not resolve", "not found")),
-                        ("field", ("unknown json field",)), ("network", ("error connecting", "timeout", "dial tcp", "tls"))):
-        if any(m in t for m in marks):
-            return word
-    return "gh_error"
+why_word = ghwhy.why_word  # G-0529: the table of words is `umwayi/ghwhy.py`, shared with `umwayi/goalci.py`
 
 
 def list_argv(gh: str, repo: str) -> list:

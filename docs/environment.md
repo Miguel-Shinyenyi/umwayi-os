@@ -1,0 +1,89 @@
+# Environment names read by umwayi and deploy
+
+## Purpose
+
+List every `UMWAYI_` environment name that the code under `umwayi/` and `deploy/` reads or sets, with one plain sentence for each: what it does, who sets it and its default. A test (`tests/test_environment_doc.py`) fails when a name found in the code is missing here, so the list cannot drift. Secrets are named in [the Modal page](modal-deploy.md); this page holds only names, never values.
+
+## Current state
+
+Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy/container.py`, for the slice and the driver child), the **owner** (a shell, a Modal Secret or the `switch` command), the **loop** (`umwayi/goalloop.py` and `umwayi/goalrun.py` for their children), or **tests only**. A word `0` or `1` is the only value read unless the sentence says otherwise. A name that ends in an underscore is a prefix: the rest of the name is a key.
+
+### Switches the owner turns
+
+- `UMWAYI_BOOT`: `0` stops the container from starting a first goal by itself. The owner sets it. Default on.
+- `UMWAYI_BOOT_PER_DAY`: lowers the starts a day that Boot may make, to a whole number from 0 up to the built in ceiling. The owner sets it. Anything else is ignored.
+- `UMWAYI_LIMITS_PAUSED`: `1` counts and prints the Boot daily ceiling and does not enforce it. The container sets it from the owner's `limits_paused` switch. Default on while the owner tests.
+- `UMWAYI_LIMITS_PAUSED_UNTIL`: the last day of that pause as a date, never more than 14 days after it was set. The container sets it from the switch file. Default none.
+- `UMWAYI_SESSION_PROBE`: `1` lets the slice ask each helper for a session probe; `0` or no word is off. The container sets it from the owner's switch.
+- `UMWAYI_MODEL_ROWS`: `1` lets the slice spend requests on the model rows check; no word is off. The container sets it from the owner's switch.
+- `UMWAYI_SEED_GOAL`: `1` lets the driver place a seeded main goal; no word is off. The container sets it from the owner's switch.
+- `UMWAYI_SEED_QUEUE`: `1` lets the driver place a seeded queue; no word is off. The container sets it from the owner's switch.
+- `UMWAYI_SHARED_SESSIONS`: `1` gives one session per CLI shared by every agent name of it; no word keeps one session for each agent name. The owner sets the switch, the container passes it on.
+- `UMWAYI_JUDGE_PROBE`: `1` runs the judge probe in a normal slice; an only-this run runs it without the word. The container sets it from the owner's switch flag.
+- `UMWAYI_ACP_PROBE`: `0` stops the ACP probe (session load of OpenCode) in an only-this run. Default on there.
+- `UMWAYI_NEEDS_YOU_PANEL`: `0` sends every wait on the needs you list to the owner; `1` always lets the panel answer first. The container sets it for the driver child. Default on.
+- `UMWAYI_GUARD_ASK`: `0` stops the loop asking the panel before the owner about a protected file. The owner or a test sets it. Default on.
+- `UMWAYI_ADMIN_OWNER`: names the admin owner; only a project whose owner is that admin is treated as the admin's. The owner sets it in the accounts Secret. Fails closed when it is missing.
+- `UMWAYI_CLI_`: the key is a CLI name, for example `UMWAYI_CLI_<NAME>`; the word `0` or `1` switches that CLI off or on. The owner sets it, and a slice passes the word to its driver. Default per CLI, in `umwayi/clienable.py`.
+- `UMWAYI_PROBE`: `0` or `1` turns the slice's probe of signed in route CLIs off or on. Default on inside a Modal container and off elsewhere.
+- `UMWAYI_JUDGE_PRIMER`: `0` turns the judge primer off. The owner or a test sets it. Default on.
+
+### Set by the container for the driver child
+
+- `UMWAYI_ALL_HELPERS`: `1` lets the role pools take every eligible helper; `0` keeps the owner's list. The container sets `1` unless the word is `0`.
+- `UMWAYI_PIN_MODELS`: `1` makes Claude Code and Muse runs use the agent's own model pin. The container sets `1` unless the word is `0`.
+- `UMWAYI_CLAIM`: `1` makes a goal claim itself on the remote before it starts. The container and the driver set it. Default off elsewhere.
+- `UMWAYI_CLAIM_ENCRYPT`: `1` adds a private note, encrypted with git-crypt, to the claim. Default off.
+- `UMWAYI_QUEUE_SIDE`: the side letter for new queue rows and goals; `M` on Modal. The container and the driver set it. Unset on the Mac.
+- `UMWAYI_SEATS`: `1` seats the builders and lets a busy role redirect to another helper. The driver and the container set it. Unset: a builder starts as it always did.
+- `UMWAYI_COOPERATIVE_CONTAINER`: `1` marks a slice of the admin's project that runs cooperatively on Linux. The container sets it for that project only.
+- `UMWAYI_WARM_OPENCODE`: `1` makes the driver warm each OpenCode agent's database after the seed step. The container sets it unless `UMWAYI_OPENCODE_OWN_DB` is `0`.
+- `UMWAYI_OPENCODE_OWN_DB`: `0` turns off each OpenCode agent's own database and its warm up. The owner sets it. Default on.
+- `UMWAYI_HELPER_VERSIONS`: the installed helper versions as one plain line. The container sets it and the driver writes it to the logbook.
+- `UMWAYI_HELPER_PIN`: the helper version pin the container read, or `none`. The container sets it; the driver writes it to the logbook.
+- `UMWAYI_SPENT_SESSION`: a number, the session turns this slice measured. The container sets it; the driver prints the line.
+- `UMWAYI_SPENT_ROWS`: a number, the model rows requests this slice measured. The container sets it; the driver prints the line.
+- `UMWAYI_PROJECT`: the project's name, the key of its helper sessions. The deploy may set it. Default a hash of the real path of the root.
+- `UMWAYI_PROJECT_KIND`: the project kind, for example `hackathon`. The driver sets it. A hackathon project with no blocklist pushes nothing.
+- `UMWAYI_GUIDES`: guide agent names with commas between them, from the project's `guides`. The driver sets it; a name from outside is removed.
+- `UMWAYI_PANEL`: panel agent names with commas between them, read with `UMWAYI_GUIDES` by main goal creation. The owner or the driver sets it. Default none.
+- `UMWAYI_LANE`: `plan` or `build`. The driver names the lane of a loop for a project with `lanes`. Any other word means one loop does both.
+- `UMWAYI_LOOP_LEFT_S`: the seconds left before the loop's deadline when it starts. The driver sets it. A loop started by hand has none.
+- `UMWAYI_PROJECTS`: a path to the projects file, used when no `--projects` flag is given. The owner sets it. Default the repo's own file.
+
+### Set by the loop for its children
+
+- `UMWAYI_ROW`: the platforms a busy role may go to, comma separated. The loop sets it at each helper start and removes it when there is none.
+- `UMWAYI_WORK_READER`: `1` starts a helper as a reader of the worktree lock. The loop sets it for helpers that only read.
+- `UMWAYI_FINAL_LOOK`: `1` marks the final look run in a log and for a test double. Nothing in umwayi reads it.
+- `UMWAYI_RUN`: the run id of an `agent run` or chat. umwayi makes the id and replaces any value from outside.
+- `UMWAYI_SUPERVISED_RUN`: `ID:ROOT`, the run id the goal supervisor gives the `agent run` it starts, for its budget reservation. An id for another root is not used.
+- `UMWAYI_MAX_READY_PLANS`: a whole number of 1 or more changes how many plans the plan lane keeps ready. The owner or a test sets it. Default 3.
+- `UMWAYI_SCRIBE`: `0` turns off the note a builder's task writes of the files it changed. Default on.
+- `UMWAYI_SESSIONS`: `0` turns every helper session off. Tests use it. Default on.
+- `UMWAYI_REVIEW_BESIDE`: `0` runs the guide's check after the tester, not beside it. The owner sets it. Default beside.
+- `UMWAYI_ORIENT`: `0` adds nothing to any helper prompt. Tests use it. Default on.
+- `UMWAYI_PRIOR_ART`: `0` turns off the plan check of prior art. Tests use it. Default on.
+
+### Secrets, paths and the web part
+
+- `UMWAYI_BLOCKLIST`: names that must never be pushed, one per line. The owner sets it from the `umwayi-blocklist` Secret. It is never written to the repo.
+- `UMWAYI_TOOL_`: the prefix of a secret a tool account needs; the rest is the upper case secret name. The accounts code builds the name; the owner supplies the value.
+- `UMWAYI_GOOGLE_CLIENT_ID`: the Google OAuth client id the sign in page verifies against. The owner sets it in the `umwayi-accounts` Secret.
+- `UMWAYI_SESSION_KEY`: the random key that signs sessions on the sign in routes. The owner sets it in the `umwayi-accounts` Secret.
+- `UMWAYI_PANEL_AGENT`: one helper name, or a comma separated list in order of choice, that answers the user's chat on the web page. Unset: a fixed stub line.
+- `UMWAYI_PANEL_ROOT`: the folder the panel helper runs from. Default the current folder.
+- `UMWAYI_SELF_STATE`: the path of the self build state file the page reads. Default `selfstate.json` in the mounted self state folder.
+- `UMWAYI_SELF_STATE_DIR`: a folder; when set, a thread publishes the self build's live state there. The owner sets it on the self project's slice only.
+- `UMWAYI_SELF_ROOT`: a work folder the page reads live. Local runs only; unset on Modal.
+- `UMWAYI_TELEMETRY_CAPTURE`: a path for the owner's one capture of a real telemetry export, names and shapes only. Default none.
+
+## Decisions log
+
+| Date | Decision | Why |
+|------|----------|-----|
+| 2026-12-23 | The list lives in this page, not in `docs/modal-deploy.md` | That page is at the line limit. A test keeps this list whole (Q-1233, G-0529). |
+
+## Open questions
+
+- None. A name added to the code needs a line here in the same pull request, or the test fails.
