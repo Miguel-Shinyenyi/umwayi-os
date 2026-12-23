@@ -587,13 +587,13 @@ def _task_floor(root, goal: str):
 
 
 def _task_budget(root, p, floor: int) -> tuple:
-    """G-0509: (uu, sample size, size class) the panel sets for the task packet `p`."""
+    """G-0509: (uu, sample size, size class, sample) the panel sets for the task packet `p`."""
     from umwayi import taskuu
     return taskuu.suggest(Path(root), len(p.files), "task", floor)
 
 
 def _budget_text(root, p, floor: int) -> str:
-    uu, n, cls = _task_budget(root, p, floor)
+    uu, n, cls, _vals = _task_budget(root, p, floor)
     return f"  proposed budget: {uu} UU (floor {floor} UU; {n} measured past tasks of size class {cls})"
 
 
@@ -902,9 +902,9 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
         packets_now = [p for p, _t in gl._packets(gl.make_ctx(root), goal)]
         count = len(packets_now)
         sets = [(p.id, _task_budget(root, p, task_uu)) for p in packets_now]
-        per_task = tuple(f"{i}={uu}" for i, (uu, _n, _c) in sets)
-        goal_uu = sum(uu for _i, (uu, _n, _c) in sets)
-        budget_lines = [taskuu.log_line(goal, i, uu, n, c, task_uu) for i, (uu, n, c) in sets]
+        per_task = tuple(f"{i}={uu}" for i, (uu, _n, _c, _v) in sets)
+        goal_uu = sum(uu for _i, (uu, _n, _c, _v) in sets)
+        budget_lines = [taskuu.log_line(goal, i, uu, n, c, task_uu, v) for i, (uu, n, c, v) in sets]
         mine = gs.read_goal(Path(root), goal)
         # the turn goes on from the helpers of the last task of the newest goal (its own, when its tasks took turns)
         if template is None:

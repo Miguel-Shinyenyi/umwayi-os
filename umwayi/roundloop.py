@@ -15,6 +15,7 @@ import re
 ROUNDS = 6  # the same number as goalstate.MAX_PLAN_ROUNDS (a test pins it); this module imports nothing; owner 2026-12-23: 6 for every row
 AGAIN, DISCARD = "again", "discard"
 LINE_ROUND = "Goal creation: row %s round %d of %d"
+LINE_CLOSE = "Goal creation: row %s closed after %d rounds (reason %s)"  # G-0511: the one logbook line of a closed row
 LINE_DISCARD = "Goal creation: row %s discarded after %d rounds (reason %s)"
 REASON_GUIDE, REASON_JUDGES, REASON_STOPPED = "plan_refused", "judges_refuse", "plan_stopped"
 ASK_WORD = "owner_ask_unanswered"  # G-0506: the closing word of a row that asked the owner to decide and was not answered in 6 rounds
@@ -34,6 +35,10 @@ def round_line(row, plans, cap=ROUNDS) -> str:
 
 def discard_line(row, plans, word) -> str:
     return LINE_DISCARD % (row, plans, word if _WORD.match(word or "") else REASON_STOPPED)
+
+
+def close_line(row, plans, word) -> str:
+    return LINE_CLOSE % (row, plans, word if _WORD.match(word or "") else REASON_STOPPED)
 
 
 def reason_word(goal) -> str:

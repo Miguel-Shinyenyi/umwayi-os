@@ -188,6 +188,13 @@ class DayCount(RoundCase):
         self.day = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
         self.verdicts = {"muse-code": "reject", "opencode": "reject"}
 
+    def test_a_round_counts_only_when_it_asks_the_panel(self):
+        goal = self.row_goal()  # planning a round by `goal next` is no automatic answer
+        self.assertEqual(autocount.read_count(self.root, self.day), 0)
+        self.verdicts = {"muse-code": "approve", "opencode": "approve"}
+        self.assertNotEqual(self.vote(goal), "replan", self.out)  # an accepted plan asks no second round
+        self.assertEqual(autocount.read_kinds(self.root, self.day).get("replan", 0), 0)
+
     def test_round_n_counts_once_and_the_thirteenth_does_not_run(self):
         for n in range(1, 5):
             goal = self.row_goal()

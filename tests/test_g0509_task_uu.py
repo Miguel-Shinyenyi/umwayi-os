@@ -18,11 +18,12 @@ class PureTests(unittest.TestCase):
         self.assertEqual(taskuu.percentile([5]), 5)
 
     def test_choose_floor_ceiling_and_minimum_sample(self):
-        self.assertEqual(taskuu.choose([200, 300], 120), 120, "two tasks are too few: the floor")
-        self.assertEqual(taskuu.choose([133, 143, 149], 120), 149)
-        self.assertEqual(taskuu.choose([10, 20, 30], 120), 120, "never under the floor")
-        self.assertEqual(taskuu.choose([900, 900, 900], 120), 600, "never over the per-run cap")
-        self.assertEqual(taskuu.choose([900, 900, 900], 700), 700, "the floor wins over a lower ceiling")
+        self.assertEqual(taskuu.MIN_SAMPLE, 5)
+        self.assertEqual(taskuu.choose([200, 300, 300, 300], 120), 120, "four tasks are too few: the floor")
+        self.assertEqual(taskuu.choose([133, 143, 149, 140, 130], 120), 143)
+        self.assertEqual(taskuu.choose([10, 20, 30, 40, 50], 120), 120, "never under the floor")
+        self.assertEqual(taskuu.choose([900] * 5, 120), 600, "never over the per-run cap")
+        self.assertEqual(taskuu.choose([900] * 5, 700), 700, "the floor wins over a lower ceiling")
 
     def test_only_measured_finished_tasks_count(self):
         ok = {"state": "merged", "dropped": False, "measured_uu": {"builder": 90, "tester": 40}}
@@ -35,8 +36,9 @@ class PureTests(unittest.TestCase):
         self.assertIsNone(taskuu.measured_spend(dict(ok, dropped=True)))
 
     def test_the_e2e_thirteen_numbers(self):
-        """Goal PR cost lines: 149, 143 and 133 UU for tasks of 8 files, against 120."""
-        self.assertEqual(taskuu.choose([149, 143, 133], 120), 149)
+        """Goal PR cost lines: 149, 143 and 133 UU for tasks of 8 files, against 120. Three samples: the template stays."""
+        self.assertEqual(taskuu.choose([149, 143, 133], 120), 120)
+        self.assertEqual(taskuu.choose([149, 143, 133, 140, 130], 120), 143)
 
 
 class PanelTests(Case):
@@ -67,34 +69,38 @@ class PanelTests(Case):
         return [gs.read_task(self.root, goal, t)["packet"]["budget_uu"] for t in gs.list_tasks(self.root, goal)]
 
     def test_each_task_takes_the_percentile_of_past_measured_tasks_and_the_logbook_line_says_so(self):
-        self.past([133, 143, 149])
+        self.past([133, 143, 149, 140, 130])
         goal, ok = self.approve(2)
         self.assertTrue(ok, self.said)
-        self.assertEqual(self.budgets(goal), [149, 149])
-        self.assertIn(f"Panel: task budget {goal} T-01 149 UU (percentile 75 of 3 past tasks of size class 1-3)", self.said)
-        self.assertEqual(gs.read_goal(self.root, goal)["goal_budget_uu"], 149 * 2 + gs.read_goal(self.root, goal)["plan_budget_uu"])
+        self.assertEqual(self.budgets(goal), [143, 143])
+        self.assertIn(f"Panel: task budget {goal} T-01 143 UU (percentile 75 of 5 past tasks of size class 1-3: 133, 143, 149, 140, 130)", self.said)
+        self.assertEqual(gs.read_goal(self.root, goal)["goal_budget_uu"], 143 * 2 + gs.read_goal(self.root, goal)["plan_budget_uu"])
 
     def test_a_short_sample_keeps_the_template_value(self):
-        self.past([300, 300])
+        self.past([300, 300, 300, 300])
         goal, ok = self.approve()
         self.assertTrue(ok, self.said)
         self.assertEqual(self.budgets(goal), [30])
-        self.assertIn(f"Panel: task budget {goal} T-01 30 UU (the approval template's value: 2 past tasks of size class 1-3, 3 are needed)",
+        self.assertIn(f"Panel: task budget {goal} T-01 30 UU (the approval template's value: 4 past tasks of size class 1-3, 5 are needed)",
                       self.said)
 
+    def test_the_log_line_lists_at_most_five_numbers(self):
+        self.assertEqual(taskuu.log_line("G", "T-01", 9, 7, "4-8", 1, [1, 2, 3, 4, 5, 6, 7]),
+                         "Panel: task budget G T-01 9 UU (percentile 75 of 7 past tasks of size class 4-8: 1, 2, 3, 4, 5, ...)")
+
     def test_declared_spend_is_not_a_sample(self):
-        self.past([300, 300, 300], measured=False)
+        self.past([300] * 5, measured=False)
         goal, ok = self.approve()
         self.assertEqual(self.budgets(goal), [30])
 
     def test_the_plan_vote_text_shows_the_proposed_budgets(self):
-        self.past([133, 143, 149])
+        self.past([133, 143, 149, 140, 130])
         goal = self.g_start(2)
         text = panelstep._plan_text(str(self.root), goal)
-        self.assertEqual(text.count("  proposed budget: 149 UU (floor 30 UU; 3 measured past tasks of size class 1-3)"), 2, text)
+        self.assertEqual(text.count("  proposed budget: 143 UU (floor 30 UU; 5 measured past tasks of size class 1-3)"), 2, text)
 
     def test_the_owners_given_task_budget_wins_in_goal_approve(self):
-        self.past([133, 143, 149])
+        self.past([133, 143, 149, 140, 130])
         goal = self.g_start()
         self.assertEqual(self.g_approve(goal, task_budget_uu=50, goal_budget_uu=200), 0, self.err)
         self.assertEqual(self.budgets(goal), [50])

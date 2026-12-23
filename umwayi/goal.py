@@ -440,7 +440,7 @@ def _ask_answerable(row) -> bool:
 def _discard_row(ctx, row, plans, word):
     """G-0503: the row went round goal creation `plans` times and no plan was accepted: close it with a fixed reason and say so."""
     try:
-        taskqueue.close(ctx.root, row.id, ctx.when, reason=f"goal creation made {plans} plans from it and none was accepted ({word})")
+        taskqueue.close(ctx.root, row.id, ctx.when, reason=roundloop.close_line(row.id, plans, word))  # G-0511: this is the one logbook line
         ctx.say(roundloop.discard_line(row.id, plans, word))
     except (UmwayiError, OSError):
         ctx.say(f"Queue row {row.id} went round goal creation {plans} times but could not be closed. It is passed over.")
