@@ -125,6 +125,8 @@ class TableTests(unittest.TestCase):
         words = ("mistral.mistral", "mistral.devstral", "deepseek.v3", "nvidia.nemotron")  # G-0549: the owner's families and the Legacy ids sit in routeplatform.py on purpose
         for folder in ("umwayi", "deploy"):
             for path in (REPO / folder).glob("*.py"):
+                if path.name == "bedrock_bench.py":  # G-0550: the bench holds the owner's list of ids by design (it is not a route)
+                    continue
                 text = path.read_text(encoding="utf-8", errors="replace")
                 for word in words:
                     self.assertNotIn(word, text, f"{path.name}: {word}")

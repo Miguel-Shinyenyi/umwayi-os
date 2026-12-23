@@ -1246,6 +1246,17 @@ def sit_out(root, names, builder, also=()) -> list:
     return kept if shadow.panel_problem(root, kept) is None else names
 
 
+# G-0550: the question of a plan vote, one text for the vote and for the Bedrock bench (deploy/bedrock_bench.py)
+PLAN_QUESTION = (
+    "Accept only when each task is small, has a check that can fail, names its files, and "
+    "no task touches a file only the owner decides. Lines that start with read by umwayi "
+    "in the tree are facts about the files, read by code: reject with the code scope when "
+    "the files a task lists cannot hold the change it names, and name that file in your "
+    "line. Lines that start with proposed budget are the UU limit the panel will set for the "
+    "task, from measured spend: reject with the code scope when one is absurd for the "
+    "task.")
+
+
 def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None, post=None,
          seed=None, shadow_file=None, auto=False, approve=_approve_as_before, needed=panel.SHADOW_NEEDED,
          builders=(), testers=(), recheck_ok=None, also=()) -> str:
@@ -1278,14 +1289,7 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
         return again
 
     def ask(r, note=""):
-        return _vote_text(root, f"the plan of goal {goal}",
-                          "Accept only when each task is small, has a check that can fail, names its files, and "
-                          "no task touches a file only the owner decides. Lines that start with read by umwayi "
-                          "in the tree are facts about the files, read by code: reject with the code scope when "
-                          "the files a task lists cannot hold the change it names, and name that file in your "
-                          "line. Lines that start with proposed budget are the UU limit the panel will set for the "
-                          "task, from measured spend: reject with the code scope when one is absurd for the "
-                          "task.", r, run, data=data, changed=planned, planned=[], out=out, note=note)
+        return _vote_text(root, f"the plan of goal {goal}", PLAN_QUESTION, r, run, data=data, changed=planned, planned=[], out=out, note=note)
     first, second, round_n = ask(roles)
     try:
         roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "plan", out, ask,

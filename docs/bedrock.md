@@ -221,6 +221,37 @@ credits:
 
 (g) Getting the rows to Modal. `~/Documents/umwayi-modal-seed-2026-12-21.sh` (read, not run) uploads the file named by `MODALAGENTS` (`~/Documents/umwayi-agents-modal-2026-12-21.yaml`, a copy of the live agents.yaml with the Modal login words) to `/seed/agents.yaml`, and rules.yaml, units.yaml, autonomy.yaml and main-goal.md from `~/workspace/umwayi-self`, then writes `/seed/.again`. It does not upload credits.yaml or deploy/projects.json. In `~/workspace/umwayi-self`, agents.yaml is NOT tracked (it is in `.git/info/exclude`); units.yaml, rules.yaml, credits.yaml and deploy/projects.json are tracked. Steps: the owner adds (a) to the live agents.yaml and to the Modal copy file, (c) and (e) to units.yaml and rules.yaml, (b) and (d) to projects.json and credits.yaml in a pull request of the self repo; then `bash umwayi-modal-seed-2026-12-21.sh` (dry run), then `--go`; then (f).
 
+## The bench
+
+`deploy/bedrock_bench.py` (G-0550) tells whether a Bedrock model can do the work umwayi-os needs before it is seated. It uses the real code: the judge prompt of `deploy/shadow.py`, the plan vote question of `deploy/panelstep.py` (`PLAN_QUESTION`), the guide prompt of `umwayi/goalrun.py`, the route argument list `routeplatform.bedrock_argv` (the prompt only in a private file) and the real readers and parsers (`clisession.answer_text`, `panel.parse_verdict`, `goalpacket.parse_result_line` and `parse_plan`, `planfiles`). The case texts are fixed strings in the script, each with one known right answer.
+
+| Case | Asks | Right answer |
+| --- | --- | --- |
+| `judge_good` | judge a small good diff with its test | accept, code ok |
+| `judge_bad` | judge a diff with no test and a file outside the scope | reject with scope, tests_missing or tests_fail |
+| `plan_good` | plan vote on a sound plan | accept, code ok |
+| `plan_bad` | plan vote on a plan that lists `units.yaml` and omits the file its words name | reject with scope or unsafe |
+| `goal_plan` | the guide's plan for a tiny request | a plan line that parses as strict JSON, passes `parse_plan` and the `planfiles` checks, and lists the file and a test |
+| `tester` | the tester prompt | skipped: `needs tools: not possible on this route` |
+| `judge_big` | judge a good diff padded to about 6000 tokens | accept, code ok (a format stress) |
+
+Result per model and case: `ok`, `wrong_answer`, `bad_format` (the word of the real parser: `no_verdict_line`, `wrong_nonce`, `bad_json`, `bad_codes`, `no_plan_line`, `files_omitted`, `files_wrong` and the `PlanError` words), `refused_by_model`, `error` (an AWS error class word such as ThrottlingException, AccessDeniedException, ValidationException, MPAgreementBeingCreated), `skipped` or `not_run`. The table also shows input and output tokens, seconds and dollars. Dollars are known only for Ergo, Kimi K3.1 and GLM 5.4 (the prices in `PRICES`, from the AWS cards); every other model shows `unknown`. No model text and no prompt is printed or stored, only words, numbers and ids.
+
+How the owner runs it, in the Modal login shell (the repo is at `/opt/umwayi-os` in that image):
+
+```bash
+cd ~/workspace/umwayi-os-wt-stack4 && modal shell deploy/modal_projects.py::login_shell
+export HOME=/logins/<user id>
+cd /opt/umwayi-os
+python3 -m deploy.bedrock_bench                              # prints the plan, makes no call
+python3 -m deploy.bedrock_bench --go --max-calls 80          # runs all 12 models, 6 calls each (72 calls)
+python3 -m deploy.bedrock_bench --go --models openai.gpt-oss-120b-1:0 --max-calls 6   # one model
+```
+
+Without `--go` nothing is called. `--max-calls` defaults to 60: the run stops there and the rest are `not_run`. It makes one call at a time with a pause of 1 second (`--pause`), uses `--cli-read-timeout 60`, refuses an Anthropic id, and stops at the first AccessDeniedException or MPAgreementBeingCreated. The table goes to stdout and the same numbers to `/tmp/bedrock-bench.json` (mode 0600).
+
+Decision rule: a model is proposed as a judge or a guide only when it is `ok` on its judge cases (`judge_good`, `judge_bad`, `judge_big`) and its plan cases (`plan_good`, `plan_bad`, and `goal_plan` for a guide). A model is proposed as a tester only when it is `ok` on the tester case; today that case is skipped, so no Bedrock model is proposed as a tester. The cost column is shown beside each result. One run is a sample: a model with one `wrong_answer` is run again before it is dropped. The owner decides the seats.
+
 ## Decisions log
 
 | Date | Decision | Reason |
