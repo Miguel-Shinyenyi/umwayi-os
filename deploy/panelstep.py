@@ -1229,17 +1229,32 @@ def _precheck_step(root, goal: str, auto, environ, out):
         return None
 
 
+def sit_out(root, names, builder, also=()) -> list:
+    """G-0538: the panel names without the agents of the helper of each name in `also` (other authors of the same work), the builder itself
+    kept. When what is left is no panel (`shadow.panel_problem`), all names stay: the draw then leaves out the builder's helper only."""
+    names = list(names)
+    if not also:
+        return names
+    drop = {p for p in shadow.platforms_of(root, [a for a in also if isinstance(a, str)]) if p is not None}
+    plats = shadow.platforms_of(root, names)
+    kept = [n for n, p in zip(names, plats) if n == builder or p not in drop]
+    return kept if shadow.panel_problem(root, kept) is None else names
+
+
 def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None, post=None,
          seed=None, shadow_file=None, auto=False, approve=_approve_as_before, needed=panel.SHADOW_NEEDED,
-         builders=(), testers=(), recheck_ok=None) -> str:
+         builders=(), testers=(), recheck_ok=None, also=()) -> str:
     """The judges' vote on a goal's plan: `approve`, `refuse`, or `owner`. With `shadow_file` the vote is one pending
     shadow row. It approves nothing itself unless `auto`: then two accepts approve the plan with no terminal when the
     plan names no file of the never list, shadow mode has 20 matching plan rows, and the owner's rules answer Yes to
     `panel_approve` (asked by `goal approve` itself). `builder` is the agent that is not to judge: the plan's guide.
     Every path that sends the plan to the owner names one fixed reason word and one plain sentence (Q-0590, see
-    `PLAN_OWNER_REASONS`), in the driver's log, the logbook entry and the message the owner sees."""
+    `PLAN_OWNER_REASONS`), in the driver's log, the logbook entry and the message the owner sees.
+    G-0538: `builder` is the agent that really made the plan; `also` names the guide of the goal record when a guide swapped at its usage limit
+    (G-0532) took the plan over. The helper of each of them sits out, so neither judges the plan (`sit_out`)."""
     when = shadow.log_today(root, when)
     used_seed = seed or secrets.token_hex(16)
+    names = sit_out(root, names, builder, also)
     roles = shadow.judges_for(builder, names, used_seed, f"plan {goal}", root=root)
     if shadow.seats_line(roles):
         out(shadow.seats_line(roles))
@@ -1611,7 +1626,7 @@ QUEUE_QUESTION = ("Accept means the recommendation is right and safe for this pr
 
 
 def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None, seed=None,
-                    auto=False, allowed=None, limit=None, time_ok=None, hard_ok=None) -> list:
+                    auto=False, allowed=None, limit=None, time_ok=None, hard_ok=None, skipped=None) -> list:
     """G-0441 (owner, 2026-12-22): the judges vote on up to `limit` open decision rows of the queue, ALL of them. Each prompt holds the
     row's words and recommendation, and the main goal, the project context and the code map as data (`_vote_text`); two judges, a silent
     judge never counts (a reserve judge sits in), a reply with text and no verdict line is a reject `unclear`. With `auto` and the owner's
@@ -1633,11 +1648,18 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
     timed = time_ok is not None
     rows = queuedecide.candidates(root, limit if limit is not None else (queuedecide.MAX_ROWS_PER_SLICE if timed else queuedecide.MAX_ROWS_PER_TICK))
     for n, row in enumerate(rows):
+        def left(word, n=n):  # G-0538: each row that waits for the next slice says why, once
+            for r in rows[n:]:
+                if skipped is not None:
+                    skipped(r.id, word)
         if timed and n >= queuedecide.MIN_ROWS_PER_SLICE and not time_ok():  # G-0453: the vote time of the slice is used up, the rest waits
+            left("vote_time")
             break
         if timed and hard_ok is not None and not hard_ok():  # G-0455: never past the slice's own end
+            left("slice_end")
             break
         if not autocount.allowed(root, out, reason="queue", ids=[r.id for r in rows[n:]]):  # G-0469: the hard stop of 12 a UTC day holds for queue rows too; the rest waits for the owner
+            left("hard_stop")
             break
         try:
             roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"queue {row.id}", root=root)
@@ -1654,6 +1676,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                     roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "queue", out, ask,
                                                             time_ok=hard_ok if timed else None)
                 except Waits:  # G-0481: the slice time ran out between rounds: this row and the rest wait for the next slice
+                    left("vote_time")
                     break
             said = queuedecide.meaning(first, second) or "split"  # G-0463: the vote is in the logbook, naming the two judges, before any answer
             if not shadow.log_vote(root, f"queue decision {row.id}", roles, first, second, round_n, said, when):

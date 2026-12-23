@@ -512,6 +512,7 @@
   "tests/test_g0534_test_mode.py": ["docs", "docs-parts"],
   "tests/test_g0536_answer_seat.py": [],
   "tests/test_g0537_hard_stop_line.py": ["umwayi.json"],
+  "tests/test_g0538_plan_skip.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

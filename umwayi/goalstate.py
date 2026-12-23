@@ -1218,6 +1218,23 @@ def view(root):
     return parse_entries(logbook.read_checked(root))
 
 
+def planner_of(root, goal):
+    """G-0538: the agent that really made the plan of a goal, from its `planned by agent` logbook entry (the newest one), or None
+    when it cannot be read. `goal.json` keeps the guide the goal started with; a guide swapped at its usage limit (G-0532) plans on
+    as another agent, and only this entry names it. Read only; never raises."""
+    try:
+        found = None
+        for e in logbook.read_checked(root):
+            if getattr(e, "source", None) != SOURCE:
+                continue
+            r = parse_entry(e)
+            if r.kind == "planned" and r.goal == goal and r.agent:
+                found = r.agent
+        return found
+    except Exception:  # noqa: BLE001  a record that cannot be read names nobody
+        return None
+
+
 def stale_work_stop(root, goal, task):
     """G-0091: True when the last time this task left `running` it was for `needs owner (stale)`, and that run was not a
     fix try. A stop of a queued task after it changes no work, so it does not count. Read from the logbook."""

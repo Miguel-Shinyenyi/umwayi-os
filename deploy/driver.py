@@ -113,6 +113,7 @@ QUEUE_AGE_SLICES = 2
 LINE_QUEUE_LATER = "Panel: the queue decisions wait for the reserved end of a slice (the loop was ended early; {n} of {m})."
 VOTE_SHARE = 0.6  # G-0453: the panel's vote steps after a slice (and the one before it) use at most this share of slice_seconds
 LINE_VOTE_TIME = "Panel: vote time used up for this slice ({n} s), the rest waits for the next slice."
+LINE_SKIP = "Panel skipped {kind} {ident}: {word}."  # G-0538: one line per waiting item and slice; ids and a fixed word only
 MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper runs
 REVET_MAX_DAYS = 3  # G-0401 (Q-1155): a plan that waited longer than this is stopped by the panel at the start of a slice
 REVET_HEAD = "Re-vet: {n} waiting plans, {m} voted, {k} stopped."
@@ -1485,13 +1486,17 @@ class Driver:
             if self.post is not None:
                 kw["post"] = self.post
             lines, voted, stopped = [], 0, 0
-            for goal in waiting:
+            for pos, goal in enumerate(waiting):
                 if goal in done_today or voted >= MAX_JUDGED:
+                    self.skip_say("plan", goal, "revet_done" if goal in done_today else "plan_cap")
                     continue
                 if not self.vote_time_ok():  # G-0453
+                    for rest in waiting[pos:]:
+                        self.skip_say("plan", rest, "vote_time")
                     break
-                guide = gs.read_goal(self.root, goal).get("guide")
-                if not self.seated(guide):
+                guide, also = self.plan_author(goal)
+                if not self.author_ok(guide):
+                    self.skip_say("plan", goal, "author_unknown")
                     continue
                 try:  # marked before the vote: a vote that fails still counts for the day, and a marker that cannot be written votes nothing
                     marker.parent.mkdir(parents=True, exist_ok=True)
@@ -1508,6 +1513,8 @@ class Driver:
                 more = {"builders": tuple(self.p.builders)} if getattr(self.p, "builders", ()) else {}
                 if getattr(self.p, "testers", ()):
                     more["testers"] = tuple(self.p.testers)
+                if also:
+                    more["also"] = also  # G-0538: the guide of the goal record sits out as well
                 jl = judgelog.JudgeLog(self.out)
                 what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw, **more,
                                                 **({"run": jl.run, "recheck_ok": self.vote_time_ok} if plan is None else {}))
@@ -1565,6 +1572,38 @@ class Driver:
     def reset_vote_clock(self) -> None:
         """G-0453: a new slice starts the vote time again; it is counted from the first vote step that asks for it."""
         self._vote_t0, self._vote_said = None, False
+        self._skip_said = set()
+
+    def skip_say(self, kind, ident, word) -> None:
+        """G-0538: one fixed line for a waiting plan, pull request or queue row the panel did not take, once per item and slice. It names the
+        kind, the id and one word (`plan_cap`, `already_voted`, `author_unknown`, `vote_time`, `step_time`, `slice_end`, `queue_later`, ...),
+        so the log always says why a waiting item was passed over. Never raises."""
+        try:
+            said = self.__dict__.setdefault("_skip_said", set())
+            if (kind, ident) not in said:
+                said.add((kind, ident))
+                self.out(LINE_SKIP.format(kind=kind, ident=ident, word=word))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def plan_author(self, goal) -> tuple:
+        """G-0538: (author, also) of the plan of a goal for the vote. The author is the agent that really made the plan (`goalstate.planner_of`,
+        the `planned by agent` entry: a guide swapped at its usage limit plans on as another agent), else the guide of the goal record. `also`
+        holds the guide of the goal record when it differs: it sat out of the vote as well, so neither can judge the plan."""
+        from umwayi import goalstate as gs
+        guide = gs.read_goal(self.root, goal).get("guide")
+        real = gs.planner_of(self.root, goal)
+        if real and real != guide:
+            return real, (guide,)
+        return guide, ()
+
+    def author_ok(self, author) -> bool:
+        """G-0538: True when the judges can be drawn for the work of this author: its helper is one of the panel's seats (`seated`), or at least a
+        helper that may sit on a panel (`panel.PANEL_PLATFORMS`). `shadow.judges_for` leaves out only the author's own helper, so an author
+        of a helper with no name on the panel (u-agy, u-cursor, a second guide) needs no seat. An unknown name stays out."""
+        if not (isinstance(author, str) and author):
+            return False
+        return self.seated(author) or shadow.platforms_of(self.root, [author])[0] in shadow.panel.PANEL_PLATFORMS
 
     def vote_time_ok(self) -> bool:
         """G-0453: True while the vote steps of this slice have time: VOTE_SHARE of slice_seconds, counted from the first call.
@@ -1627,16 +1666,19 @@ class Driver:
             do_rest = first_pass and phase != "answers"
             self.step_until(STEP_ANSWERS if first_pass else None)  # G-0476: the needs you answers come first
 
-            def more_of(guide):
+            def more_of(guide, also=()):
                 more = {"builders": tuple(self.p.builders)} if getattr(self.p, "builders", ()) else {}
                 if getattr(self.p, "testers", ()):
                     more["testers"] = tuple(self.p.testers)
+                if also:
+                    more["also"] = tuple(also)  # G-0538: the guide of the goal record sat out of the plan too
                 return more
 
-            def vote_plan(goal, guide, rc):
+            def vote_plan(goal, guide, rc, also=()):
                 jl = judgelog.JudgeLog(self.out)  # G-0385 (Q-1129): what each judge did is said, for the default judge run only
-                what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw, **more_of(guide),
+                what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw, **more_of(guide, also),
                                                 **({"run": jl.run, "recheck_ok": rc} if plan is None else {}))
+                self.out(f"Panel plan {goal}: {what}.")  # G-0538: what the vote of a plan ended in, one fixed word
                 jl.summary(f"goal {goal}")
                 if auto and what == "replan":
                     self.stop_refused_plan(goal, why="its plan was refused and is made again from its row")  # G-0437
@@ -1693,39 +1735,58 @@ class Driver:
                 return done
             plans_n = 0
             plans_from = self.mono()  # G-0485
-            for goal in (sorted(state.plans or (), reverse=True) if do_rest else ()):  # the newest plan first: an old plan that waits is rarely the one to build
-                guide = gs.read_goal(self.root, goal).get("guide")
+            waiting_plans = sorted(state.plans or (), reverse=True) if do_rest else []
+            for pos, goal in enumerate(waiting_plans):  # the newest plan first: an old plan that waits is rarely the one to build
+                guide, also = self.plan_author(goal)
                 # Both judges accepted this plan before and it still waits (2026-12-13: the approval of G-0173 could not
                 # be written): the approval is tried again with no new vote, a few times in the life of this driver.
                 row = rows.get(f"plan:{goal}") or {}
                 tried = self._plan_tries = getattr(self, "_plan_tries", {})
                 if (auto and row.get("panel") == shadow.panel.MERGE and row.get("match") is None
-                        and tried.get(goal, 0) < MAX_PLAN_TRIES and self.seated(guide)):
+                        and tried.get(goal, 0) < MAX_PLAN_TRIES and self.author_ok(guide)):
                     tried[goal] = tried.get(goal, 0) + 1
                     panelstep.approve_voted(str(self.root), goal, shadow_file=file, out=self.out, needed=self.p.panel_after,
                                               environ=self.environ,
                                               **({} if self.post is None else {"post": self.post}), **more_of(guide))
                     continue
-                if plans_n >= MAX_JUDGED or f"plan:{goal}" in voted or not self.seated(guide):
+                if plans_n >= MAX_JUDGED:
+                    self.skip_say("plan", goal, "plan_cap")
+                    continue
+                if f"plan:{goal}" in voted:
+                    self.skip_say("plan", goal, "approve_tries_used" if auto and row.get("panel") == shadow.panel.MERGE
+                                  and row.get("match") is None else "already_voted")
+                    continue
+                if not self.author_ok(guide):
+                    self.skip_say("plan", goal, "author_unknown")
                     continue
                 if not self.vote_time_ok():  # G-0453
+                    for rest in waiting_plans[pos:]:
+                        if f"plan:{rest}" not in voted:
+                            self.skip_say("plan", rest, "vote_time")
                     break
                 done += 1
                 plans_n += 1
-                if vote_plan(goal, guide, hold) == panelstep.DEFERRED:
-                    later.append(("plan", goal, None, guide))
+                if vote_plan(goal, guide, hold, also) == panelstep.DEFERRED:
+                    later.append(("plan", goal, None, (guide, also)))
             if do_rest:
                 ph = self.__dict__.setdefault("_phase_s", {})
                 ph["plans"] = ph.get("plans", 0) + (self.mono() - plans_from)
             queue_from = self.mono()  # G-0485
             author = (tuple(getattr(self.p, "builders", ())) or tuple(self.p.panel))[0]
             self.step_queue() if do_rest else self.step_until(None)  # G-0476: the queue gets what is left, at most half
-            if do_rest and auto and self.seated(author) and self.vote_before_deadline() and self.queue_turn():  # G-0441: the open decision rows of the queue, at most 3 per tick
+            queue_why = None if not do_rest else ("not_auto" if not auto else "author_unknown" if not self.author_ok(author)
+                                                   else "slice_end" if not self.vote_before_deadline() else None)
+            if do_rest and queue_why is None and not self.queue_turn():
+                queue_why = "queue_later"
+            if do_rest and queue_why is None:  # G-0441: the open decision rows of the queue, at most 3 per tick
                 jl = judgelog.JudgeLog(self.out)
-                kwq = {"time_ok": self.vote_time_ok, "hard_ok": self.vote_before_deadline}
+                kwq = {"time_ok": self.vote_time_ok, "hard_ok": self.vote_before_deadline,
+                       "skipped": lambda row_id, word: self.skip_say("queue", row_id, word)}
                 panelstep.queue_decisions(str(self.root), author, list(self.p.panel), when=None, out=self.out, environ=self.environ,
                                           auto=auto, run=jl.run, **kwq)
                 jl.summary("the queue decisions")
+            elif do_rest and queue_why != "not_auto":  # G-0538: a decision row that waits says why the panel did not take it
+                self.queue_skips(queue_why)
             if do_rest:
                 ph = self.__dict__.setdefault("_phase_s", {})
                 ph["queue"] = ph.get("queue", 0) + (self.mono() - queue_from)
@@ -1738,7 +1799,7 @@ class Driver:
                     break
                 done += 1
                 if kind == "plan":
-                    vote_plan(goal, who, self.vote_time_ok)
+                    vote_plan(goal, who[0], self.vote_time_ok, who[1])
                 else:
                     vote_answer(goal, task, who, self.vote_time_ok)
         except Exception:  # noqa: BLE001
@@ -1747,6 +1808,16 @@ class Driver:
         self.out(f"Panel: {done} votes this slice")  # G-0344 point 4: each vote spends helper allowance, so the count is said
         self._rows_line()
         return done
+
+    def queue_skips(self, word) -> None:
+        """G-0538: one skip line for each open decision row of the queue when the panel takes none of them in this slice. Reads only."""
+        try:
+            from umwayi import queuedecide
+            if queuedecide.enabled(self.environ):
+                for row in queuedecide.candidates(self.root, queuedecide.MAX_ROWS_PER_SLICE):
+                    self.skip_say("queue", row.id, word)
+        except Exception:  # noqa: BLE001  a line about a skip never breaks a slice
+            pass
 
     def answer_builder_ok(self, builder) -> bool:
         """G-0536: True when the panel may vote on an answer for a task of this builder. The builder must be a name of agents.yaml. A builder
@@ -2051,11 +2122,11 @@ class Driver:
                     goal_tasks = _gc.goal_pull_tasks(str(self.root), goal, number)
                     if not goal_tasks or all((state.tasks or {}).get((goal, t), "in review")
                                              not in ("in review", "needs owner", "failed") for t in goal_tasks) \
-                            or not self.seated(_gc.panel_goal_builder(str(self.root), goal, goal_tasks)):
+                            or not self.author_ok(_gc.panel_goal_builder(str(self.root), goal, goal_tasks)):
                         continue
                 elif (state.tasks or {}).get((goal, task), "in review") not in ("in review", "needs owner",
                                                                                 "failed") \
-                        or not self.seated(gs.builder_of(self.root, goal, task)):
+                        or not self.author_ok(gs.builder_of(self.root, goal, task)):
                     continue
                 running = shadow.ci_running(str(self.root), number)
                 if running is True and shadow.kept_says(self.home / shadow.VOTES, number,
@@ -2083,12 +2154,12 @@ class Driver:
                         self._work_kind, self._work_pr, self._work_done = "pull", number, True
                         return True
             for goal in state.plans or ():
-                if f"plan:{goal}" not in voted and self.seated(gs.read_goal(self.root, goal).get("guide")):
+                if f"plan:{goal}" not in voted and self.author_ok(self.plan_author(goal)[0]):
                     self._work_kind = "plan"
                     return True
             for (goal, task), st in (state.tasks or {}).items():
                 if st == "needs owner" and f"answer:{goal}:{task}" not in voted \
-                        and self.seated(gs.builder_of(self.root, goal, task)):
+                        and self.answer_builder_ok(gs.builder_of(self.root, goal, task)):
                     self._work_kind = "plan"
                     return True
         except Exception:  # noqa: BLE001
@@ -2227,7 +2298,8 @@ class Driver:
                         if (state.tasks or {}).get((goal, task), "in review") not in ("in review", "needs owner",
                                                                                       "failed"):
                             continue  # merged or stopped already: nothing to ask
-                    if not self.seated(builder):
+                    if not self.author_ok(builder):
+                        self.skip_say("pull", number, "author_unknown")
                         continue
                     sent_back = self.kept_not_accepted(number, head_of=head_of)  # read while the checks ran
                     if not sent_back and (number not in seen or self.checks_still_run(number, running)):
@@ -2515,7 +2587,10 @@ class Driver:
                 else:
                     goal_tasks, builder = None, gs.builder_of(self.root, goal, task)
                     scope = None
-                if not self.seated(builder) or (running or shadow.ci_running)(str(self.root), number) is not True:
+                if not self.author_ok(builder):
+                    self.skip_say("pull", number, "author_unknown")
+                    continue
+                if (running or shadow.ci_running)(str(self.root), number) is not True:
                     continue  # the checks have ended (or cannot be read): the usual steps take it
                 if early is None:
                     read = shadow.judge_early(str(self.root), number, builder, list(self.p.panel),
@@ -2611,9 +2686,10 @@ class Driver:
                 if not self.vote_time_ok():  # G-0453
                     break
                 builder = gs.builder_of(self.root, goal, task)
-                if not self.seated(builder):
+                if not self.author_ok(builder):
                     self.out(f"Project {self.p.id}: pull request #{number} was built by an agent whose helper has no seat "
                              "in the panel. Not judged.")
+                    self.skip_say("pull", number, "author_unknown")
                     continue
                 kw = {} if self.post is None else {"post": self.post}
                 if judge is None:
