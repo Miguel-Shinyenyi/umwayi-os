@@ -51,6 +51,9 @@ LINE_RECOMMENDS = ("Queue decision %s: panel recommends %s after %d rechecks (ju
                    "(never-panel: %s).")
 LINE_CLOSED = "Queue decision %s: the panel closed it as stale (judges %s and %s, recheck %d)."
 STALE = "stale"
+LINE_RULE_CLOSED = "Queue decision %s: closed, a rule now allows agent_run of %s"
+CLOSE_REASON = "a rule in rules.yaml now says Yes to agent_run of this agent"
+_START_TITLE = re.compile(r"Start agent ([A-Za-z0-9][A-Za-z0-9_.-]{0,63}) \((run|chat)\)\?")
 LINE_RECHECK = "Queue decision %s: the judges did not agree or did not answer, recheck %d of %d."
 ENV = "UMWAYI_NEEDS_YOU_PANEL"
 
@@ -177,3 +180,48 @@ def settle(root, row, first, second, judges, when, out, allowed=lambda row_id: F
     bump(root, row.id)
     out(LINE_ANSWERED % (row.id, ANSWER_ACCEPT if what == "accept" else ANSWER_REJECT, judges[0], judges[1], n))
     return "answered"
+
+
+def close_allowed_starts(root, when, out) -> list:
+    """G-0516 (Q-1230): close the open decision rows `Start agent NAME (MODE)?` that the owner's rules now allow. `umwayi agent run` makes such a
+    row when the rules said Ask; the row says that answering it does not start the agent and that a Yes rule for `agent_run` does. A Yes rule
+    added later never closed it, so it sat open in every slice and the judges voted on it (its text names `rules.yaml`, a `NEVER` word, so it was
+    never answered). Each such row is asked of the rules again, with the same action `agent run` builds (type, agent, platform, mode, transport).
+    Only an exact Yes closes it: an Ask, a No, an owner stop, a kill switch that is not off, an unreadable rules file or a logbook that did not
+    take the check leave the row as it was. The close is the rules' decision, not a panel vote, so the `NEVER` words do not apply. Rows of any other
+    title (guard rows, `Log in agent`, gaps) are never read as this kind. Returns the closed row ids. Never raises."""
+    import json
+
+    from umwayi import agents, rules
+
+    root = Path(root)
+    closed = []
+    try:
+        rows = taskqueue.list_rows(root, status="open", kind="decision")
+        if kill.state(root) != kill.OFF:
+            return closed
+        known = {}
+        try:
+            known = {a.name: a for a in agents.load(root)}
+        except (UmwayiError, OSError):
+            pass
+        for row in rows:
+            m = _START_TITLE.fullmatch(row.title)
+            if not m:
+                continue
+            name, mode = m.groups()
+            action = {"type": "agent_run", "agent": name, "mode": mode}
+            a = known.get(name)
+            if a is not None:
+                action.update(platform=a.platform, transport=a.transport)
+            if rules.check(json.dumps(action), root / "rules.yaml").answer != rules.YES:  # a read first: an Ask or No adds no logbook entry
+                continue
+            decision, logged = rules.check_and_log(json.dumps(action), root / "rules.yaml", root, when, kill_state=kill.state(root))
+            if decision.answer != rules.YES or decision.autonomy is not None or logged is not True:
+                continue
+            taskqueue.close(root, row.id, when, reason=CLOSE_REASON)
+            out(LINE_RULE_CLOSED % (row.id, name))
+            closed.append(row.id)
+    except (UmwayiError, OSError):
+        pass
+    return closed

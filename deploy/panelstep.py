@@ -1625,6 +1625,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
     done = []
     if allowed is None:
         allowed = _queue_allowed(root, when)
+    queuedecide.close_allowed_starts(root, shadow.log_today(root, when), out)  # G-0516: a start row the rules now allow is closed before any vote
     for line in queuedecide.owner_lines(root):
         out(line)
     timed = time_ok is not None
