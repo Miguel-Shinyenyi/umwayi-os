@@ -49,6 +49,7 @@ class DrainTests(loop_tests.LoopCase):
         self.assertEqual(self.started, [])
         self.assertEqual(prepared, [])  # no merge of main, no worktree, no claim for a task that never builds
         self.assertEqual(self.states(goal), ["queued"] * 3)
+        self.assertEqual(goalloop.NO_NEW_LINE, "Loop: no new task starts in this pass; the loop starts again after the panel step")
         self.assertEqual(self.out.count(goalloop.NO_NEW_LINE), 1)
         self.assertNotIn(goalloop.DRAIN_LINE, self.out)
 

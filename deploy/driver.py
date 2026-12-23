@@ -101,6 +101,11 @@ MAX_ANSWERS = 8  # G-0476: needs you answers asked in one slice; they are not co
 # decision runs in its reserved share at the end of the slice, and after QUEUE_AGE_SLICES slices that ended early it runs anyway, with
 # only the length of that share, so it is never starved either.
 LOOP_MIN_SHARE = 0.5
+# G-0496 (e2e twelve: the panel took a turn at 574 s and the rest of the slice was not used while tasks waited). As a scheduler gives the
+# processor back after an interrupt handler: when the panel step is done, time is left and the project has work, the loop starts again.
+MIN_LOOP_RESTART_S = 120  # less loop time than this left in the slice: no restart
+MAX_LOOP_RESTARTS = 3  # restarts of the loop in one slice, so a loop that exits at once cannot spin
+LINE_LOOP_AGAIN = "Loop: started again for the rest of the slice ({n} s left)"
 QUEUE_AGE_SLICES = 2
 LINE_QUEUE_LATER = "Panel: the queue decisions wait for the reserved end of a slice (the loop was ended early; {n} of {m})."
 VOTE_SHARE = 0.6  # G-0453: the panel's vote steps after a slice (and the one before it) use at most this share of slice_seconds
@@ -851,6 +856,24 @@ class Driver:
         self.review_wait()  # the review lane of this slice ends before the steps after it: never two at once
         self.tell(before)
         self.make_clip()
+        self.panel_steps(loop_s, panel_from)
+        again = 0
+        while again < MAX_LOOP_RESTARTS and self.loop_restart_wanted(result):  # G-0496: the slice is not left idle while work waits
+            again += 1
+            left = int(self._reserve_start - self.mono())
+            self.out(LINE_LOOP_AGAIN.format(n=left))
+            loop_from = self.mono()
+            result = self.slice(until=self._reserve_start)
+            loop_s = int(self.mono() - loop_from)
+            panel_from = self.mono()
+            self._slice_why = result.reason
+            self.review_wait()
+            self.panel_steps(loop_s, panel_from)
+        self.maybe_scan()  # muse try 6, step 15: at most one scan a day, in an idle pass only, code only
+        return result
+
+    def panel_steps(self, loop_s, panel_from) -> None:
+        """The panel's steps after the loop of a slice (G-0496: also after a loop that was started again)."""
         self.vote_waiting(phase="answers")  # G-0476: the needs you answers first: a builder waits on each
         self._timed("pull requests", lambda: (self.judge_new(), self.merge_judged()))
         self.vote_waiting(phase="first")  # G-0476: then the plans and the queue decisions (G-0485: it times both itself)
@@ -858,8 +881,22 @@ class Driver:
         self.out(f"Slice: loop {loop_s} s, panel {int(self.mono() - panel_from)} s")  # G-0483
         self.out(self.phases_line())  # G-0485
         self.out(f"Panel turns: answers {self._answer_turns[0]} of {self._answer_turns[1]}")
-        self.maybe_scan()  # muse try 6, step 15: at most one scan a day, in an idle pass only, code only
-        return result
+
+    def loop_has_work(self) -> bool:
+        """G-0496: True when a goal task is queued or an open task row waits in the queue, what `goal next` would take. Read only."""
+        if self.build_waits():
+            return True
+        try:
+            from umwayi import taskqueue
+            return bool(taskqueue.list_rows(self.root, status="open", kind="task"))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def loop_restart_wanted(self, result) -> bool:
+        """G-0496: the loop ended because the panel had work, at least MIN_LOOP_RESTART_S of loop time are left and the project has work."""
+        if result.reason != "panel_work" or self.stop_asked() or getattr(self, "_reserve_start", None) is None:
+            return False
+        return self._reserve_start - self.mono() >= MIN_LOOP_RESTART_S and self.loop_has_work()
 
     # ---- the review lane
 
@@ -2479,12 +2516,16 @@ class Driver:
             self.out(f"Project {self.p.id}: shadow mode could not judge a pull request.")
         return done
 
-    def slice(self) -> Result:
+    def slice(self, until=None) -> Result:
+        """`until` (G-0496): the loop's deadline of a loop started again in the same slice; the slice's own end and reserve stay."""
         start = self.mono()
         loop_s = self.slice_s if self.slice_s < RESERVE_MIN_SLICE_S else int(self.slice_s * (1 - VOTE_RESERVE))  # G-0453c
-        deadline = start + loop_s
+        deadline = start + loop_s if until is None else until
+        if until is not None:
+            loop_s = int(until - start)
         drain_at = deadline - drain_window(loop_s)
-        self._reserve_start, self._reserve_s = deadline, self.slice_s - loop_s
+        if until is None:
+            self._reserve_start, self._reserve_s = deadline, self.slice_s - loop_s
         spent = rootstate.spent_today_uu(self.root, self.today())
         if (spent is not None and spent >= self.p.daily_cap_uu
                 and budget.open_mode(self.root, self.today())):  # step 19: the cap is lifted, said once per slice
@@ -2510,7 +2551,8 @@ class Driver:
                      "Nothing more starts.")
             return Result(3, "daily_cap", None, 0)
         self.tail.clear()
-        self._slice_deadline = start + self.slice_s  # G-0453b: the vote steps after the loops stop at the end of the slice
+        if until is None:
+            self._slice_deadline = start + self.slice_s  # G-0453b: the vote steps after the loops stop at the end of the slice
         shadow.DEADLINE = self._slice_deadline if self.mono is time.monotonic else None  # a judge turn in flight is capped by it
         self.reset_vote_clock()  # G-0453: the vote time of the steps after this slice starts when they start
         code, why, restarts = self.once(deadline, drain_at)
