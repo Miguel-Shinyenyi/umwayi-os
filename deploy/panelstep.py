@@ -559,12 +559,42 @@ def _plan_text(root, goal: str) -> str:
     lines = [f"Goal {goal}: {str(gs.read_goal(Path(root), goal).get('text') or '')[:2000]}"]
     packets = [p for p, _t in gl._packets(gl.make_ctx(root), goal)]
     seen = _plan_facts(root, packets)
+    floor = _task_floor(root, goal)
     for p in packets:
         lines.append(f"Task {p.id} ({p.size} min): {p.goal}")
         lines += [f"  check: {c}" for c in p.checks]
         lines.append("  files: " + ", ".join(p.files))
+        if floor is not None:
+            lines.append(_budget_text(root, p, floor))
         lines += [f"  read by umwayi in the tree: {line}" for line in seen.get(p.id, ())]
     return "\n".join(lines)[:shadow.MAX_DIFF_CHARS]
+
+
+def _task_floor(root, goal: str):
+    """G-0509: the value a task budget never falls under, the last approved goal's largest task budget or the approval
+    template's. None when the root has neither."""
+    from umwayi import approvaltemplate as at
+    from umwayi import goalstate as gs
+    try:
+        for name in reversed(gs.list_goals(Path(root))):
+            g = gs.read_goal(Path(root), name)
+            if g.get("approved") and not g.get("stopped") and name != goal:
+                return max(int(gs.read_task(Path(root), name, t)["packet"]["budget_uu"]) for t in gs.list_tasks(Path(root), name))
+        template = at.read(root)
+        return template["task_uu"] if template else None
+    except Exception:  # noqa: BLE001  a plan is judged without budgets when none can be read
+        return None
+
+
+def _task_budget(root, p, floor: int) -> tuple:
+    """G-0509: (uu, sample size, size class) the panel sets for the task packet `p`."""
+    from umwayi import taskuu
+    return taskuu.suggest(Path(root), len(p.files), "task", floor)
+
+
+def _budget_text(root, p, floor: int) -> str:
+    uu, n, cls = _task_budget(root, p, floor)
+    return f"  proposed budget: {uu} UU (floor {floor} UU; {n} measured past tasks of size class {cls})"
 
 
 def _plan_facts(root, packets) -> dict:
@@ -846,6 +876,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
     from umwayi import approvaltemplate as at
     from umwayi import goal as gl
     from umwayi import goalstate as gs
+    from umwayi import taskuu
     try:
         approved = []
         for name in gs.list_goals(Path(root)):
@@ -866,7 +897,14 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
             task_uu = max(int(t["packet"]["budget_uu"]) for t in tasks)
         else:
             tasks, task_uu = [], template["task_uu"]
-        count = len(gl._packets(gl.make_ctx(root), goal))
+        # G-0509: each task gets its own budget, the 75th percentile of what past tasks of its size class measurably cost
+        # (never under task_uu, the last goal's or the template's value, and never over the per-run cap)
+        packets_now = [p for p, _t in gl._packets(gl.make_ctx(root), goal)]
+        count = len(packets_now)
+        sets = [(p.id, _task_budget(root, p, task_uu)) for p in packets_now]
+        per_task = tuple(f"{i}={uu}" for i, (uu, _n, _c) in sets)
+        goal_uu = sum(uu for _i, (uu, _n, _c) in sets)
+        budget_lines = [taskuu.log_line(goal, i, uu, n, c, task_uu) for i, (uu, n, c) in sets]
         mine = gs.read_goal(Path(root), goal)
         # the turn goes on from the helpers of the last task of the newest goal (its own, when its tasks took turns)
         if template is None:
@@ -909,8 +947,8 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                     ctx = _panel_ctx(root, (lambda *a: said.extend(str(x) for x in a)) if quiet else out, "panel_approve")
                     code = gl.dispatch(ctx, _Args(goal_command="approve", goal=goal, builder=builder, tester=tester,
                                                   model=builder_model, effort=builder_effort, task_budget_uu=task_uu,
-                                                  goal_budget_uu=task_uu * count + int(mine["plan_budget_uu"]),
-                                                  budget=(), keep=None, tester_model=tester_model,
+                                                  goal_budget_uu=goal_uu + int(mine["plan_budget_uu"]),
+                                                  budget=per_task, keep=None, tester_model=tester_model,
                                                   tester_effort=tester_effort, plan_hours=None, wait_hours=None,
                                                   accept_proposed=None, turns=turns))
                     if code == 0:
@@ -923,6 +961,9 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                         rolerotation.save(root, role, who, helper_of(who) or "")
                         roleseats.mark(root, role, helper_of(who) or "")  # G-0447
                     out(rolerotation.draw_line(goal, builder, len(tries) if builders else 1, tester))  # G-0504
+
+                    for line in budget_lines:
+                        out(line)
                     if builders:
                         out(f"Panel: the builder of goal {goal} is {builder}: the builders of this project take turns.")
                     if testers:
@@ -1215,7 +1256,9 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
                           "no task touches a file only the owner decides. Lines that start with read by umwayi "
                           "in the tree are facts about the files, read by code: reject with the code scope when "
                           "the files a task lists cannot hold the change it names, and name that file in your "
-                          "line.", r, run, data=data, changed=planned, planned=[], out=out)
+                          "line. Lines that start with proposed budget are the UU limit the panel will set for the "
+                          "task, from measured spend: reject with the code scope when one is absurd for the "
+                          "task.", r, run, data=data, changed=planned, planned=[], out=out)
     first, second, round_n = ask(roles)
     try:
         roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "plan", out, ask,

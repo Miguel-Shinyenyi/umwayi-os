@@ -107,7 +107,7 @@ class TaskBudgetReportTests(_Case):
     def test_the_fixed_texts(self):
         self.assertEqual(goalcmd.task_budget_line("T-01", 143, 120), "Task T-01: budget 120 UU, spent 143 UU (119 percent)")
         self.assertEqual(goalcmd.budget_advice([143, 149]),
-                         ["Budget advice: 2 tasks ran over; the owner decides the limit; the measured median spend of "
+                         ["Budget advice: 2 tasks ran over; the panel sets the limit from the measured spend; the owner may override; the measured median spend of "
                           "the over tasks is 146 UU"])
         self.assertEqual(goalcmd.budget_advice([143]), [])
         self.assertEqual(goalcmd.budget_advice([]), [])
@@ -133,7 +133,7 @@ class TaskBudgetReportTests(_Case):
         self.finish(goal, "T-02", "failed", "tests", 40)
         self.finish(goal, "T-03", "merged", "observed", 20)
         lines = self.report(goal)
-        want = ("Budget advice: 2 tasks ran over; the owner decides the limit; the measured median spend of the over "
+        want = ("Budget advice: 2 tasks ran over; the panel sets the limit from the measured spend; the owner may override; the measured median spend of the over "
                 "tasks is 43 UU")
         self.assertEqual(lines.count(want), 1)
         self.assertEqual([i for i, x in enumerate(lines) if x.startswith("Budget advice")], [len(lines) - 3])

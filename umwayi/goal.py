@@ -1815,7 +1815,7 @@ def budget_advice(over) -> list:
     s = sorted(over)
     n = len(s)
     median = s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) // 2
-    return [f"Budget advice: {n} tasks ran over; the owner decides the limit; the measured median spend of the over tasks "
+    return [f"Budget advice: {n} tasks ran over; the panel sets the limit from the measured spend; the owner may override; the measured median spend of the over tasks "
             f"is {median} UU"]
 
 
