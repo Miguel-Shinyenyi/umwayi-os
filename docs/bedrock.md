@@ -22,7 +22,7 @@ aws bedrock-runtime converse --model-id MODEL --messages file://PATH/messages.js
 - Limits: `ThrottlingException`, `ServiceQuotaExceededException` and `Too many requests` are a usage limit. The helper is out for one hour (`limitwindows.WINDOWS`) and the seat swaps by the same `UMWAYI_SEATS` rule as every other route. `ExpiredTokenException`, `AccessDeniedException` and `Unable to locate credentials` read as `no_login`.
 - Refusals, each one fixed line: an Anthropic model id (`anthropic` or `claude` in it) gives `Bedrock: Anthropic models are not used on this route (Marketplace agreement)`; an agent with `writes: true` is refused (text only); no AWS login file gives `Bedrock: no AWS login found, route off`; a root that is not marked `public: true` or has no `bedrock` provider in units.yaml is refused before any call.
 - Redaction: `scribe.scrub_message` and `deploy.container.scrub_head` remove an access key id, a 40 character secret key and a Bearer or `AWS_BEARER_TOKEN_BEDROCK=` pair.
-- Image: `deploy/imagecmds.py` `AWSCLI_COMMANDS` is a checked download. The version and the sha256 are PLACEHOLDERS until the owner allows the download. `tests/test_g0548_bedrock.py` fails while either is a placeholder, so the image cannot ship with them.
+- Image: `deploy/imagecmds.py` `AWSCLI_COMMANDS` is a checked download. The version (2.44.7) and the sha256 were read on 2026-12-23 after the owner allowed the download; the PGP signature was not verified (no gpg on the machine). `tests/test_g0548_bedrock.py` fails while either is a placeholder, so the image cannot ship with them.
 - Not wired on purpose: the slice probe, the session probe, the judge probe and the sign in status command. Each would send a model call or an AWS call by itself, and the owner's rule is no automatic call.
 
 ## Set the credentials and turn the route on
@@ -99,7 +99,7 @@ A model id with no rate makes the run settle at the unknown worst case (`limits.
 
 ## Open questions
 
-- The AWS CLI version and its sha256 (placeholders in `deploy/imagecmds.py`).
+- The PGP signature of the AWS CLI zip (only the sha256 is pinned in `deploy/imagecmds.py`).
 - Whether a builder role on Bedrock is wanted: it needs a tool loop that this route does not have.
 - Whether the stop at 5 percent of the credits should read a `credits.yaml` reading like Muse does, in place of a hand lowered `cap_uu`.
 - `maxTokens` is fixed at 4096 in code (`routeplatform.BEDROCK_MAX_TOKENS`); the owner may want it in units.yaml.
