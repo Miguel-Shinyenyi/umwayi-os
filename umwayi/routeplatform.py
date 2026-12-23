@@ -244,6 +244,10 @@ def reply_text(cli, stdout):
     if not isinstance(stdout, str):
         return None
     text = clisession.answer_text(SHAPE_OF.get(cli, cli), stdout[:clisession.ANSWER_MAX])
+    if text is not None and not any(ln.startswith("UMWAYI-") for ln in text.split("\n")):
+        more = clisession.earlier_tagged_lines(SHAPE_OF.get(cli, cli), stdout[:clisession.ANSWER_MAX])  # G-0519: a plan line before a closing message
+        if more:
+            text = text.rstrip("\n") + "\n" + "\n".join(more)
     return None if text is None else text[:MAX_REPLY]
 
 

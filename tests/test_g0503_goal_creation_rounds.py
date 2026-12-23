@@ -70,6 +70,19 @@ class RowRounds(Case):
         gs.change_state(self.root, parked, "T-01", "needs owner", "leftover", when=self.when, now=self.clock())
         self.assertEqual([r for r in taskqueue.open_tasks(self.root) if gapfeed.MARK in r.title], [])
 
+    def test_a_closed_row_leaves_one_logbook_line_with_the_cause_even_when_the_pass_runs_twice(self):
+        from umwayi import logbook
+        row = taskqueue.add(self.root, "task", "Make the thing small", "Read it.", self.when).id
+        for _ in range(6):
+            goal, _t = self.plan_again()
+            self.stop(goal)
+        self.assertIsNone(gl._next_row(self.qctx()))
+        self.assertIsNone(gl._next_row(self.qctx()))  # the second pass
+        line = f"Goal creation: row {row} closed after 6 rounds (reason plan_stopped)"
+        hits = [e for e in logbook.read_checked(self.root) if line in e.added]
+        self.assertEqual(len(hits), 1, [e.added for e in logbook.read_checked(self.root)][-3:])
+        self.assertEqual(sum(1 for x in self.said if "discarded after 6 rounds" in x), 1)
+
     def test_a_row_whose_fifth_plan_is_not_stopped_is_in_work_and_is_not_discarded(self):
         row = taskqueue.add(self.root, "task", "Make the thing small", "Read it.", self.when).id
         for _ in range(5):

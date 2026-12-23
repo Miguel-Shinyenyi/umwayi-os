@@ -175,6 +175,22 @@ def _build_left():
     return int(_BEGUN[0] - (_mono() - _BEGUN[1]))
 
 
+def build_may_start(emit, what="build"):
+    """G-0514 (e2e fourteen: a fix try started in the second the drain came, with the slice used up, and was cut). One gate
+    for every builder the loop starts: the picked task build, a fix try (`_retry_failed`) and a CI repair builder
+    (`goalci`). False, after `emit` said why, when the loop was asked to end or fewer than MIN_BUILD_START_S seconds are
+    left. `what` is `build` or `fix try`. The caller records nothing and counts no try when this says False."""
+    if _DRAIN.is_set():
+        emit(NO_NEW_LINE if what == "build" else f"Loop: no {what} starts, the loop was asked to end after the work in hand")
+        return False
+    left = _build_left()
+    if left is not None and left < MIN_BUILD_START_S:
+        line = LINE_NO_BUILD.format(n=max(left, 0), m=MIN_BUILD_START_S)
+        emit(line if what == "build" else line.replace("no new build starts", f"no {what} starts"))
+        return False
+    return True
+
+
 def check_wait(wait_s):
     """The seconds of one wait: a whole number from 1 to 3600. A bad one is a usage error (64) and nothing starts."""
     if isinstance(wait_s, bool) or not isinstance(wait_s, int) or not 1 <= wait_s <= MAX_WAIT_S:
@@ -1287,6 +1303,8 @@ def _retry_failed(ctx, goal, st):
                     st.note(ctx, f"Loop: no fix try starts for goal {g} task {t['id']}: rule {rule} refuses the builder a "
                                  "file of the task, so a try would end the same way. It is for you.")
                     continue
+                if not build_may_start(lambda line: st.note(ctx, line), "fix try"):
+                    return False  # G-0514: no builder starts, the try is not marked held and not counted
                 st.held.add(key)
                 if holder:
                     ctx.say(f"Loop: goal {g} task {t['id']} was answered and its pull request is open. Fix try {failed + 1} of "
@@ -2398,6 +2416,85 @@ def _requeue_stale(ctx, st):
         return
 
 
+def _prune_own(ctx, goal, task, st):
+    """G-0520: `goalworktree.prune_once` for a task whose leftover is a registration of a folder that is gone. True when the
+    record is gone and the branch is kept; the fixed line goes through `st`."""
+    from umwayi import goalworktree
+    pruned, line = goalworktree.prune_once(ctx.root, goal, task, when=ctx.when)
+    if line:
+        (st.note(ctx, line) if st is not None else ctx.say(line))
+    return pruned
+
+
+def _clear_leftover_task(ctx, goal, task, t, st=None):
+    """G-0518 (e2e 15, G-M0024 T-01): the loop's own answer to a wait whose reason is `leftover` when nothing in the way holds
+    work: its clean worktree (or only files of the loop's own) is removed, the branch stays, and the task is queued as the
+    owner's yes would queue it. No `Approval answered` entry, because the owner did not answer. Counted as one automatic
+    answer (`needsyou.bump`), so a task that parks again goes to the owner after MAX_RECHECKS. True when it was queued."""
+    from umwayi import goalgit, needsyou
+    if kill.stopped(kill.state(ctx.root)) or not needsyou.enabled() \
+            or not needsyou.recheck_left(ctx.root, goal, task, "leftover"):
+        return False
+    kinds = {kind for kind, _what in goalgit.leftover(ctx.root, goal, task)}
+    if not kinds or not kinds <= {"folder", "registration", "task-branch"}:
+        return False
+    if "folder" in kinds:
+        if not needsyou.clean_leftover(ctx.root, goal, task) or not needsyou.remove_clean(ctx.root, goal, task):
+            return False
+    elif "registration" in kinds:
+        if not _prune_own(ctx, goal, task, st):  # G-0520: the one prune of the task's own missing folder
+            return False
+        if {kind for kind, _what in goalgit.leftover(ctx.root, goal, task)} - {"task-branch"}:
+            return False
+    elif kinds != {"task-branch"}:
+        return False
+    a = t.get("approval") or {}
+    row = a.get("row")
+    next_state, reason = gp.reason_for("owner_answered_yes")
+    try:
+        gs.change_state(ctx.root, goal, task, next_state, reason, when=ctx.when, now=ctx.now,
+                        close_row=(row, "Leftover cleared") if row else None)
+    except (UmwayiError, OSError):
+        return False
+    needsyou.bump(ctx.root, goal, task, "leftover")
+    try:
+        logbook.append(ctx.root, logbook.Entry(ctx.when, "umwayi goal loop",
+                                               "requeued %s %s leftover_cleared" % (goal, task), "none", "nothing"))
+    except Exception:  # noqa: BLE001 the entry is visibility only
+        pass
+    return True
+
+
+def _clear_leftover(ctx, st):
+    """G-0518: `_clear_leftover_task` for every task that needs the owner with the reason `leftover`. The loop answers a plain
+    leftover itself, so it does not wait for the panel or the owner. Never raises."""
+    try:
+        goals = gs.list_goals(ctx.root)
+    except UmwayiError:
+        return
+    try:
+        with gr.waited_goal_lock(ctx.root, ctx.env().sleep):
+            for goal in sorted(goals):
+                try:
+                    tasks = gs.list_tasks(ctx.root, goal)
+                except UmwayiError:
+                    continue
+                for task in sorted(tasks):
+                    try:
+                        t = gs.read_task(ctx.root, goal, task)
+                        if t["state"] != "needs owner" or t.get("reason") != "leftover":
+                            continue
+                        if _clear_leftover_task(ctx, goal, task, t, st):
+                            st.note(ctx, f"Loop: goal {goal} task {task} waited for the owner (leftover). Its worktree held "
+                                         "no work, so it was removed (the branch stays) and the task is queued again.")
+                    except (UmwayiError, OSError, ValueError, gr.gg.Refused):
+                        continue
+    except gs.GoalLockBusy:
+        return  # another goal command holds the goal lock: the next pass looks again
+    except (UmwayiError, OSError):
+        return
+
+
 def _may_start(ctx, goal, st):
     """Steps 5 and 6: (True, None, halted goals), or (False, what the pass returns, None) when nothing may start."""
     end, halted = _end_all(ctx, st) if goal == ALL else (_end(ctx, goal), set())
@@ -2608,6 +2705,7 @@ def _pass_steps(ctx, goal, st):
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
         return None
     _requeue_stale(ctx, st)  # Auto-7: a stale wait whose root is current goes back to queued
+    _clear_leftover(ctx, st)  # G-0518: a leftover that holds no work is cleared by the loop itself
     every = goal == ALL
     _adopt(ctx, st)
     _publish(ctx, st, every)
@@ -2675,10 +2773,8 @@ def _pass_steps(ctx, goal, st):
     if _DRAIN.is_set():  # G-0491: the drain came during this pass (publish, repair): a task that never builds is not prepared
         ctx.say(NO_NEW_LINE)
         return OK
-    left = _build_left()
-    if left is not None and left < MIN_BUILD_START_S:  # G-0501: the cheap steps above ran; a build would only be cut
+    if not build_may_start(lambda line: st.note(ctx, line)):  # G-0501: the cheap steps above ran; a build would only be cut
         st.idle = True
-        st.note(ctx, LINE_NO_BUILD.format(n=max(left, 0), m=MIN_BUILD_START_S))
         _keep_ready(ctx, goal, st)
         return None
     picked_goal, task = pick

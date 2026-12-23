@@ -365,8 +365,9 @@ class RefusedPlanTests(RoundCase):
         self.reserve = "reserve-j"
         goal = self.row_goal()
         got = self.vote(goal)
-        self.assertNotIn(got, ("replan", "refuse"), self.out)
-        self.assertNotIn(gs.ROUNDS_KEY, gs.read_goal(self.root, goal))
+        # G-0515: a split with a real reason word is rechecked twice, then the plan goes back for a new round
+        self.assertEqual(got, "replan", self.out)
+        self.assertTrue(self.said("recheck 2 of 2"), self.out)
 
     def test_one_silent_judge_with_no_reserve_waits_and_counts_no_round(self):
         self.verdicts = {"muse-code": "silent", "opencode": "reject"}

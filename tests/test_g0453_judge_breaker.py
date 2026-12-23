@@ -157,7 +157,7 @@ class StepTests(Case):
         roles = panel.Roles("b", ("j1", "j2"))
         asked = []
 
-        def ask(r):
+        def ask(r, note=""):
             asked.append(r)
             return first, second, 1
         with mock.patch.object(needsyou, "enabled", return_value=True), \
@@ -175,7 +175,7 @@ class StepTests(Case):
                                                 lambda: next(go))
             self.assertEqual(got[4], panelstep.DEFERRED)
             bump.assert_called_once()
-            self.assertIn("recheck 3 of 5", seen[0])
+            self.assertIn("recheck 3 of 2", seen[0])
 
     def test_queue_decisions_stop_when_the_vote_time_is_used_up(self):
         rows = [mock.Mock(id=f"Q-{i}", title="t", recommendation="r") for i in range(20)]

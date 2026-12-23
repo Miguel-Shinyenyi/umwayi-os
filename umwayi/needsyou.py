@@ -194,6 +194,23 @@ def split_word(first, second):
     return codes[0] if codes and re.fullmatch(r"[a-z_]{1,24}", str(codes[0])) else "unclear"
 
 
+MAX_PLAN_SPLIT_RECHECKS = 2  # G-0515: a split plan vote is asked again twice (e2e fourteen spent 16 asks on one plan with 5); then a new plan round
+
+
+def split_note(first, second, files) -> str:
+    """G-0515 (Delphi method: each expert sees the others' reasons, then answers once more): the line a recheck of a split vote adds to
+    the prompt. Fixed words only, never a judge's sentence: the vote of the last round (one accept, one reject with its reason word) and
+    the files the plan lists, so the judge who accepted weighs the reject word against the files. The judge is not named. Empty for a
+    vote that did not split."""
+    word = split_word(first, second)
+    if word is None:
+        return ""
+    listed = ", ".join(str(f) for f in list(files or ())[:12]) or "none"
+    return (f"The last vote of this plan split: one judge accepted (ok), one rejected with the reason word {word}. "
+            f"The plan lists these files: {listed}. Weigh that reason word against the listed files once more, "
+            "then keep or change your verdict. A reject with the code scope must name a file the plan does not list.")
+
+
 def plan_recheck_count(root, goal):
     try:
         return int(gs.read_goal(root, goal).get(gs.PLAN_RECHECKS_KEY, 0))
@@ -208,7 +225,7 @@ def plan_recheck_bump(root, goal):
             return None
         g = gs.read_goal(root, goal)
         n = int(g.get(gs.PLAN_RECHECKS_KEY, 0))
-        if n >= MAX_RECHECKS:
+        if n >= MAX_PLAN_SPLIT_RECHECKS:
             return None
         gs.write_goal(root, goal, dict(g, **{gs.PLAN_RECHECKS_KEY: n + 1}))
         return n + 1

@@ -64,11 +64,11 @@ if __name__ == "__main__":
 
 
 class WhoCommitsTests(unittest.TestCase):
-    def decide(self, confine, enforced, found=True):
+    def decide(self, confine, enforced, found=True, platform="claude-code", writes=False):
         run = gr._Run.__new__(gr._Run)
         run.root, run.g = "/r", {"builder": "b"}
         run.env = mock.Mock(when=lambda: "2026-12-08")
-        agent = mock.Mock(confine=confine)
+        agent = mock.Mock(confine=confine, platform=platform, writes=writes)
         agent.name = "b"
         find = (lambda agents_, name: agent) if found else mock.Mock(side_effect=gr.UsageError("no such agent"))
         with mock.patch.object(gr.agents, "load", lambda root: []), mock.patch.object(gr.agents, "find", find), \
@@ -81,6 +81,39 @@ class WhoCommitsTests(unittest.TestCase):
         self.assertFalse(self.decide(False, True))
         self.assertFalse(self.decide("yes", True))  # only the value True
         self.assertFalse(self.decide(True, True, found=False))
+
+
+    def test_a_codex_builder_is_always_committed_for(self):
+        """G-0517: Codex in `workspace-write` cannot write the git folder of a task worktree (Mac run, 2026-12-23)."""
+        self.assertTrue(self.decide(False, False, platform="codex", writes=True))
+        self.assertFalse(self.decide(False, False, platform="codex", writes=False))
+        self.assertFalse(self.decide(False, False, platform="opencode", writes=True))
+
+
+class FastNoCommitTests(StartCase):
+    """G-0517: a builder that ends with no commit in under a minute gets one fixed line, and one that changed nothing is drawn no more."""
+
+    def test_a_builder_that_does_nothing_gets_the_line_and_is_marked_out(self):
+        goal = self.approved(1)
+        with mock.patch.object(gr._Run, "supervisor_commits", lambda self: False):
+            seen = []
+            with mock.patch.object(gr._Run, "say", lambda self, text: seen.append(text)):
+                out = self.run_task(goal, "T-01", [{"steps": [{"exit": 0}], "spend": 5}])
+        self.assertEqual((out.exit, out.state), (2, "failed"), out)
+        lines = [t for t in seen if "and no commit (exit class " in t]
+        self.assertEqual(len(lines), 1, seen)
+        self.assertRegex(lines[0], r"Builder \S+ ended after \d+ s with exit code 0 and no commit \(exit class \w+, usage limit words no\)\.")
+        from umwayi import roleseats
+        self.assertTrue(roleseats.out_today_names(self.root))
+
+    def test_a_builder_that_left_changes_is_not_marked_out(self):
+        goal = self.approved(1)
+        steps = [s for s in rs.builder_steps() if "git" not in s]
+        with mock.patch.object(gr._Run, "supervisor_commits", lambda self: False):
+            out = self.run_task(goal, "T-01", [{"steps": steps, "spend": 5}])
+        self.assertEqual((out.exit, out.state), (2, "failed"), out)
+        from umwayi import roleseats
+        self.assertFalse(roleseats.out_today_names(self.root))
 
 
 class BuilderCardTests(unittest.TestCase):

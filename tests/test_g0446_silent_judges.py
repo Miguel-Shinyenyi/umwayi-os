@@ -166,18 +166,46 @@ class SplitRecheckTests(RoundCase):
         self.assertIsNone(needsyou.split_word(real, unclear))
         self.assertIsNone(needsyou.split_word(None, acc))
 
-    def test_a_plan_split_is_rechecked_and_the_owner_gets_it_after_five(self):
+    def test_a_plan_split_with_a_real_reason_is_rechecked_twice_then_goes_back_for_a_new_plan_round(self):  # G-0515: 2 rechecks, not 5
+        self.verdicts = {"muse-code": "reject", "opencode": "accept"}
+        goal = self.row_goal()
+        self.assertEqual(self.vote(goal), "replan", self.out)
+        for n in range(1, 3):
+            self.assertTrue(self.said(f"Panel: the plan of goal {goal} split (reason tests_missing), recheck {n} of 2."), (n, self.out))
+        self.assertFalse(self.said("recheck 3 of"))
+        self.assertEqual(gs.read_goal(self.root, goal)[gs.PLAN_RECHECKS_KEY], 2)
+        self.assertTrue(self.said("Plan round 1 of 6 for goal"), self.out)
+        self.assertEqual(self.owner_reasons(), [], "the split went back for a new plan, not to the owner")
+
+    def test_a_plan_split_with_no_reason_is_rechecked_twice_and_the_owner_gets_it(self):  # G-0515
         self.verdicts = {"muse-code": "prose", "opencode": "accept"}
         goal = self.row_goal()
         self.assertEqual(self.vote(goal), "owner", self.out)
-        for n in range(1, 6):
-            self.assertTrue(self.said(f"Panel: the plan of goal {goal} split (reason unclear), recheck {n} of 5."), (n, self.out))
-        self.assertFalse(self.said("recheck 6 of 5"))
-        self.assertEqual(gs.read_goal(self.root, goal)[gs.PLAN_RECHECKS_KEY], 5)
+        for n in range(1, 3):
+            self.assertTrue(self.said(f"Panel: the plan of goal {goal} split (reason unclear), recheck {n} of 2."), (n, self.out))
+        self.assertFalse(self.said("recheck 3 of"))
+        self.assertEqual(gs.read_goal(self.root, goal)[gs.PLAN_RECHECKS_KEY], 2)
         self.assertEqual(self.owner_reasons(), ["judges_split"])
         self.out.clear()
         self.assertEqual(self.vote(goal), "owner")
-        self.assertFalse(self.said("recheck"), "the five are used: no more votes for a split")
+        self.assertFalse(self.said("recheck"), "the two are used: no more votes for a split")
+
+    def test_a_recheck_prompt_carries_the_reject_word_and_the_files_and_the_first_vote_does_not(self):  # G-0515
+        prompts = []
+
+        def judge(root, agent, prompt):
+            prompts.append(prompt)
+            return RoundCase.judge(self, root, agent, prompt)
+        self.verdicts = {"muse-code": "reject", "opencode": "accept"}
+        goal = self.row_goal()
+        with mock.patch.object(self, "judge", judge):
+            self.vote(goal)
+        key = "The last vote of this plan split: one judge accepted (ok), one rejected with the reason word tests_missing."
+        self.assertNotIn(key, prompts[0])
+        self.assertNotIn(key, prompts[1])
+        later = [p for p in prompts[2:] if key in p]
+        self.assertTrue(later, "a recheck names the other judge's fixed word")
+        self.assertTrue(all("The plan lists these files: umwayi/piece1.py" in p for p in later))
 
     def test_a_split_that_turns_into_two_accepts_goes_on_and_a_vote_that_only_reads_is_not_rechecked(self):
         calls = []
@@ -194,7 +222,7 @@ class SplitRecheckTests(RoundCase):
         calls.clear()
         goal2 = self.row_goal()
         self.vote(goal2)
-        self.assertTrue(self.said(f"Panel: the plan of goal {goal2} split (reason tests_missing), recheck 1 of 5."), self.out)
+        self.assertTrue(self.said(f"Panel: the plan of goal {goal2} split (reason tests_missing), recheck 1 of 2."), self.out)
         self.assertNotIn(gs.PLAN_RECHECKS_KEY, gs.read_goal(self.root, goal), "a vote that only reads writes no count")
 
     def test_the_record_of_a_goal_checks_the_count(self):

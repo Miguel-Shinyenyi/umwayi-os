@@ -66,7 +66,7 @@ The generated list, in the order the commands run (a file that feeds another com
 | `tools/ci_map.json` | `python -m tools.ci_map update` | `python -m tools.ci_map check` |
 | `tools/ci_shards.json` | `python -m tools.ci_shards assign-missing`, then `python -m tools.ci_shards rebalance` | `python -m tools.ci_shards check`, then `python -m tools.ci_shards check-balance` |
 
-The shard assignment of 2026-12-23 (PR 547) was rebalanced from the measured seconds of the six Python 3.13 shard reports of the main run 51145897623 (slowest shard 921 s to 795 s). Check the slowest shard of the next three main runs: if it grows past about 900 s again, run `python -m tools.ci_shards times` on a fresh run and `balance --shards 6`. Measured again on 2026-12-23 from the six Python 3.13 shard reports of each of two main runs (51225831708 and 51250925161, the second already on the rebalanced assignment): under the current assignment the slowest shard is 883 s and the mean is 805 s, so it is under the 900 s line and no file moved. A full rebalance on the same numbers would give about 783 s per shard at the cost of moving 568 files, which is not worth it. The third main run (51266082596) is added when it ends.
+The shard assignment of 2026-12-23 (PR 547) was rebalanced from the measured seconds of the six Python 3.13 shard reports of the main run 51145897623 (slowest shard 921 s to 795 s). Check the slowest shard of the next three main runs: if it grows past about 900 s again, run `python -m tools.ci_shards times` on a fresh run and `balance --shards 6`. Measured again on 2026-12-23 from the six Python 3.13 shard reports of each of two main runs (51225831708 and 51250925161, the second already on the rebalanced assignment): under the current assignment the slowest shard is 883 s and the mean is 805 s, so it is under the 900 s line and no file moved. A full rebalance on the same numbers would give about 783 s per shard at the cost of moving 568 files, which is not worth it. The third main run (51266082596) gives a slowest shard of 879 s and a mean of 807 s on the same assignment, so the three runs agree: it stays under 900 s and no file moves.
 | the table block of `docs/testing.md` | `python -m tools.ci_map table --write` | `python -m tools.ci_map table --check` |
 | `ui/dist/build.json` | `npm ci --ignore-scripts` then `node build.mjs`, both in `ui/` | `python -m unittest tests.test_ui_package` |
 
@@ -109,6 +109,15 @@ Pull request 366 rebuilt lost task handling, the run lock, the conflict fix try,
 - `tests/test_concurrency.py`, `ReservationTests.test_the_second_of_two_runs_cannot_take_room_the_first_took` and `test_both_are_written_when_both_fit`: `reserve` now returns the run id as a third item.
 - `tests/test_generated_files.py`, `RealListTests.test_the_real_list_loads_and_names_the_seven_files_in_this_order`: the list now holds `ui/src/data/cli-map.json` before `ui/dist/build.json`.
 - `tests/test_goal_loop_adopt_pr.py`, `RecordTests.test_it_is_said_in_one_line_and_not_again_by_later_passes_or_a_restarted_loop`: lines starting with two spaces for the owner list are also ignored when counting the one line.
+
+### Tests that fail on this Mac and pass in CI
+
+Cause word `proc`: umwayi finds the descendants of an agent through `/proc`, which macOS does not have, so a background command in its own session is never seen and never stopped. CI runs Linux and passes.
+
+`tests.agents.test_agents_opencode_faults.LastTrackTests.test_a_background_command_started_in_the_last_turn_is_stopped_after_a_clean_exit`: `proc`.
+`tests.agents.test_agents_opencode_faults.LastTrackTests.test_the_kill_switch_stops_a_background_command_that_left_the_group`: `proc`.
+
+Cause word `clock`: a run with `TZ` other than UTC (for example `Pacific/Pago_Pago`) can write a logbook date earlier than the last entry, so the run exits 2. Run the modules `tests.agents.test_broker_wiring` and `tests.agents.test_unchecked_tool_calls` under `TZ=UTC`, as CI does. Both pass alone under `TZ=UTC` on this Mac.
 
 ## Decisions log
 

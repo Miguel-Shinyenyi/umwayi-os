@@ -1190,6 +1190,32 @@ def _planning_text(goal_text, nonce, more="", own=None, test_command=None):
         "Nonce: " + nonce + "\n")
 
 
+UNCLEAR_WORDS = ("plan", "goal", "task")
+
+
+def unclear_first_word(token) -> str:
+    """G-0519: the one word of a fixed set that names how a guide's answer began: `plan`, `goal`, `task`, `other` or `empty`.
+    `UMWAYI-PLAN` counts as `plan`. A punctuation mark around the word is ignored. Nothing else of the answer leaves."""
+    if not isinstance(token, str) or not token:
+        return "empty"
+    word = re.sub(r"[^a-z-]", "", token.lower())
+    if word == "umwayi-plan":
+        return "plan"
+    return word if word in UNCLEAR_WORDS else "other"
+
+
+def guide_unclear_line(name, reader) -> str:
+    """G-0519: `Guide NAME answer refused as unclear: S chars, N lines, first word WORD`, fixed shape. `S` is the size of the
+    reply the run printed, `N` its lines. The name is cut to a plain agent name; no text of the answer is in the line."""
+    safe = name if isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,60}", name) else "unknown"
+    size = getattr(reader, "byte_count", 0)
+    lines = getattr(reader, "line_count", 0)
+    size = size if isinstance(size, int) and not isinstance(size, bool) else 0
+    lines = lines if isinstance(lines, int) and not isinstance(lines, bool) else 0
+    first = unclear_first_word(getattr(reader, "first_token", None)) if size > 0 else "empty"
+    return f"Guide {safe} answer refused as unclear: {size} chars, {lines} lines, first word {first}"
+
+
 CARD_MAX_NO = 12  # the No rules named in a task card; the rest are counted
 CARD_MAX_COMMANDS = 16  # the Yes shell commands named in a task card (G-0012: a tester that was not told them guessed and was refused)
 
@@ -1321,6 +1347,17 @@ def task_card(role, own, mode, rules_lines):
 
 SUPERVISOR_COMMITS_LINE = ("You run confined: you may read git (status, diff, log, show) but not write it. Do not run git add or git "
                            "commit: umwayi commits your work after you stop. Leave your files in place and stop.")
+
+
+FAST_S = 60  # G-0517: a builder that ends with no commit in under this many seconds gets the fast no_commit line
+HARD_FAULT_S = 4 * 3600  # G-0517: how long a builder that changed nothing in that time stays out of the role draw
+
+
+def cannot_commit_itself(agent) -> bool:
+    """G-0517: a Codex builder runs with the `workspace-write` sandbox. A task worktree keeps its git folder outside its own folder,
+    so `git add` and `git commit` are denied there (Mac run of 2026-12-23: the files were written, `index.lock` was refused, exit 0).
+    Umwayi commits the work of such a builder, as it does for a confined one."""
+    return getattr(agent, "platform", None) == "codex" and getattr(agent, "writes", False) is True
 
 
 def builder_prompt(packet, goal, task, branch, date, nonce, mode="", rules=(), supervisor_commits=False, own=None,
@@ -1843,9 +1880,12 @@ class OutputReader(threading.Thread):
         self.tail = []  # step 12: the last printable stdout lines, at most TAIL_KEPT, each cut to TAIL_LINE_CHARS
         self.recent = []  # G-0334: the last RECENT_KEPT printable lines, for the scribe's notes only
         self.usage = None  # G-0256: a usage limit line was printed: its reset time, or 0 when it named none
+        self.first_token = None  # G-0519: the first word of the first line with text, lower case, at most 40 characters; read only as a word of a fixed set
         self.done = threading.Event()
 
     def _line(self, text, flagged):
+        if self.first_token is None and text.strip():
+            self.first_token = text.split()[0][:40].lower()
         with self._lock:
             self.line_count += 1
             if flagged:
@@ -2946,8 +2986,11 @@ class _Run:
 
     def start_role(self, role, prompt):
         """Steps 1 to 8, then the child and its watch. Returns a RoleResult. Raises _Done when the run ends here."""
+        began = time.monotonic()
         try:
-            return self.run_child(role, *self.prepare_role(role, prompt))
+            res = self.run_child(role, *self.prepare_role(role, prompt))
+            self.__dict__.setdefault("_last_run", {})[role] = (time.monotonic() - began, res)  # G-0517: seconds and result, for the fast no_commit line
+            return res
         finally:
             self.release_run_lock(role)
 
@@ -3703,16 +3746,57 @@ class _Run:
             agent = agents.find(agents.load(self.root), self.g["builder"])
         except (UsageError, ConfigError, KeyError):
             return False
+        if cannot_commit_itself(agent):
+            return True
         return agent.confine is True and agents.scrub_applies(self.root, agent.name, self.env.when())
+
+    def commit_now(self, git, path, root):
+        """G-0517: the work is committed by umwayi when the builder cannot commit itself (`cannot_commit_itself`) and left changes,
+        or, as before, when it ran confined and made no commit at all."""
+        if not (self.supervisor_commits() and git.status(root, path)):
+            return False
+        if git.count_ahead(root, path, self.base) >= 1:
+            try:
+                return cannot_commit_itself(agents.find(agents.load(root), self.g["builder"])) and git.commit_for_builder(root, path, self.branch)
+            except (UsageError, ConfigError, KeyError):
+                return False
+        return git.commit_for_builder(root, path, self.branch)
+
+    def note_fast_no_commit(self, git, path, root):
+        """G-0517: a builder that ended in under FAST_S seconds with no commit gets one fixed line (name, seconds, exit code, exit class,
+        usage limit words; never the model's text) in the log and the owner's why file. When it also left no change at all, the helper
+        cannot work as a builder here: it is marked out for HARD_FAULT_S so the role draw does not draw it again."""
+        try:
+            began = self.__dict__.get("_last_run", {}).get("builder")
+            if began is None:
+                return
+            seconds, res = began
+            if seconds >= FAST_S:
+                return
+            name = self.g["builder"]
+            code = res.code if isinstance(res.code, int) else None
+            klass = _exit_class_of(res)
+            limit = klass == "usage_limit"
+            line = (f"Builder {name} ended after {int(seconds)} s with exit code {code if code is not None else 'none'} and no commit "
+                    f"(exit class {klass}, usage limit words {'yes' if limit else 'no'}).")
+            self.say(f"Goal {self.goal} task {self.task}: {line}")
+            self.keep_why([line])
+            if not limit and not git.status(root, path):
+                from umwayi import roleseats
+                roleseats.mark_out(root, name, until=int(time.time()) + HARD_FAULT_S)
+                self.say(f"Goal {self.goal} task {self.task}: builder {name} made no change at all, so it is out as a builder for the "
+                         f"next {HARD_FAULT_S // 3600} hours.")
+        except Exception:  # noqa: BLE001  a note never changes a run
+            pass
 
     def scope_check(self):
         """After the builder exits 0, by umwayi alone (W9.R8.3): a commit, a clean tree, only allowed paths, a status file
         that parses, a limits file that parses if there is one. A failure ends the task and the tester is not started."""
         git, path, root = GIT, self.worktree, self.root
-        if git.count_ahead(root, path, self.base) < 1 and self.supervisor_commits() and git.status(root, path):
-            if git.commit_for_builder(root, path, self.branch):  # Q-r4: a confined builder cannot commit; the supervisor does
-                self.say(f"Goal {self.goal} task {self.task}: the builder ran confined, so umwayi committed its work.")
+        if self.commit_now(git, path, root):  # Q-r4: a confined builder cannot commit; the supervisor does
+            self.say(f"Goal {self.goal} task {self.task}: the builder could not commit itself, so umwayi committed its work.")
         if git.count_ahead(root, path, self.base) < 1:
+            self.note_fast_no_commit(git, path, root)
             self.finish("no_commit")
         if git.status(root, path):
             self.finish("tree_not_clean")
@@ -3763,6 +3847,30 @@ class _Run:
         except (UmwayiError, gg.GitError, gg.Refused, gg.PathRefused, ValueError, OSError):
             return False
 
+    def merge_retry_path(self):
+        """G-0512: the memo of the one retry, `T-NN.merge-retry.json` beside the task file (a name the task list does not match)."""
+        return gs.goal_dir(self.root, self.goal) / f"{gs._task_id(self.task)}.merge-retry.json"
+
+    def merge_retry_head(self):
+        """The head the one retry was already used for, else ''. Unreadable is ''."""
+        try:
+            data = json.loads(self.merge_retry_path().read_text(encoding="utf-8"))
+            return data.get("merge_retry_head", "") if isinstance(data, dict) else ""
+        except (OSError, ValueError, UmwayiError):
+            return ""
+
+    def merge_retry_once(self):
+        """G-0512: True once per head. The head is written to the memo before the retry runs, so a later pass in the same slice or
+        a later slice (a tree made again at the same head) finds it and runs no second retry. A memo that cannot be written is False."""
+        try:
+            head = GIT.head(self.root, self.worktree)
+            if not head or self.merge_retry_head() == head:
+                return False
+            fsutil.atomic_write(self.merge_retry_path(), (json.dumps({"merge_retry_head": head}) + "\n").encode("utf-8"), 0o600)
+            return True
+        except (UmwayiError, gg.GitError, ValueError, OSError):
+            return False
+
     def merge_main(self):
         """G-0034: after the builder and the scope check, before the tester. When the task's worktree has tools/merge_main.py,
         `env.merge_main` runs it there and the reviewed tip becomes the worktree's head, so the tester sees the merged tip.
@@ -3772,7 +3880,7 @@ class _Run:
         if not has_merge_tool(self.worktree) or not _tool_on(self.root, "merge_main"):
             return
         code = self.env.merge_main(str(self.worktree), tool_environ(self.env.child_environ()))
-        if code != 0 and self.merge_retry_ok():
+        if code != 0 and self.merge_retry_ok() and self.merge_retry_once():
             # G-0502 (e2e 13): the root holds the remote main and the tree is as it was, so the first exit may be a hiccup of the
             # fetch. One more run before the task parks as `stale` and waits for a loop pass to queue it again.
             self.say(f"Goal {self.goal} task {self.task}: tools.merge_main ended with exit "
@@ -4898,6 +5006,12 @@ class _FixRun(_Run):
         if os.path.lexists(path):
             try:
                 dirty = GIT.status(self.root, path)
+                if dirty and not kill.stopped(kill.state(self.root)):
+                    # G-0518 (e2e 15, G-M0044 T-01): files of the loop's own (`gg.OWN_NOISE_DIRS`, a cache of a test run) are no
+                    # change; they are deleted and the tree is clean. Any other file, tracked or not, stays and refuses.
+                    noise = gg.noise_only(dirty)
+                    if noise is not None and gg.clear_noise(path, noise):
+                        dirty = GIT.status(self.root, path)
                 head = GIT.head(self.root, path)
             except (gg.Refused, UmwayiError, ValueError, OSError):
                 self.finish("worktree_not_clean")
@@ -4912,6 +5026,7 @@ class _FixRun(_Run):
             else:
                 self.worktree, self.base = path, head
                 return
+        self._prune_missing_folder()
         try:
             made = _again_if_unlisted(lambda: gg.make_fix(self.root, self.branch))
         except gg.Refused as r:
@@ -4925,6 +5040,21 @@ class _FixRun(_Run):
         self.worktree, self.base, self.made_here = made.path, made.base, True
         if self.ci_head and (made.base != self.ci_head or not self.holds_reviewed_tip()):
             self.finish("worktree_leftover")
+
+    def _prune_missing_folder(self):
+        """G-0520 (owner yes, 2026-12-23, case d): the folder of this task's worktree is gone and git still lists it. One
+        `git worktree prune` (`goalworktree.prune_once`: once per task, only when it is the one missing record, kill switch off)
+        unregisters it, and the fix try goes on below. Any other state changes nothing here: the refusal comes as before."""
+        try:
+            path = GIT.worktree_path(self.root, self.goal, self.task)
+            if os.path.lexists(path) or {k for k, _w in gg.leftover(self.root, self.goal, self.task)} - {"registration", "task-branch"} \
+                    or not any(k == "registration" for k, _w in gg.leftover(self.root, self.goal, self.task)):
+                return
+            pruned, line = goalworktree.prune_once(self.root, self.goal, self.task, when=self.env.when())
+        except (gg.Refused, gg.GitError, UmwayiError, ValueError, OSError):
+            return
+        if line:
+            self.say(line)
 
     def _remake_leftover(self, path, head):
         """True when the leftover worktree was removed so the fix try makes it again below: it is still the registered
@@ -5015,9 +5145,8 @@ class _FixRun(_Run):
         """The fix scope first (a test, workflow, rules, budget or guard file in the diff fails with `fix_scope`), then the
         task's own scope check."""
         git, path, root = GIT, self.worktree, self.root
-        if git.count_ahead(root, path, self.base) < 1 and self.supervisor_commits() and git.status(root, path):
-            if git.commit_for_builder(root, path, self.branch):
-                self.say(f"Goal {self.goal} task {self.task}: the builder ran confined, so umwayi committed its work.")
+        if self.commit_now(git, path, root):
+            self.say(f"Goal {self.goal} task {self.task}: the builder could not commit itself, so umwayi committed its work.")
         if self.fresh():
             # the build before this try made nothing, so this try is the first build: the task's scope, not a fix's
             return super().scope_check()
@@ -5815,6 +5944,7 @@ class _PlanRun(_Run):
             return "builder"
         parsed = gp.parse_result_line(res.reader.tagged_text(), "UMWAYI-PLAN", nonce, gp.MAX_PLAN_BYTES)
         if not parsed.ok:
+            self.say(guide_unclear_line(self.agent_of("guide"), res.reader))  # G-0519: the shape of the answer, never its text
             return "unclear"
         allow = ()
         while True:

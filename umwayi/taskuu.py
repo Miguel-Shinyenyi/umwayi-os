@@ -13,7 +13,8 @@ from umwayi import goalstate as gs
 from umwayi.errors import UmwayiError
 
 PERCENTILE = 75
-MIN_SAMPLE = 3
+MIN_SAMPLE = 5  # G-0511 (guide review G-0371): fewer than five measured tasks keep the template value
+SHOWN = 5
 CEILING_UU = 600
 STATES = ("in review", "merged")
 CLASSES = ("1-3", "4-8", "9+")
@@ -43,8 +44,9 @@ def measured_spend(task, role="task"):
     if role != "task":
         v = m.get(role)
         return v if isinstance(v, int) and not isinstance(v, bool) else None
-    vals = list(m.values())
-    if any(not isinstance(v, int) or isinstance(v, bool) for v in vals):
+    # G-0511: an unmeasured check (None) counts as 0, the check is the cheapest role; a builder or tester reading must be measured
+    vals = [0 if (k == "check" and v is None) else v for k, v in m.items()]
+    if any(not isinstance(v, int) or isinstance(v, bool) for v in vals) or not any(k != "check" for k in m):
         return None
     return sum(vals)
 
@@ -83,14 +85,17 @@ def choose(values, floor, ceiling=CEILING_UU, min_sample=MIN_SAMPLE) -> int:
 
 
 def suggest(root, files_count, role="task", floor=1, ceiling=CEILING_UU) -> tuple:
-    """(uu, sample size, size class) for one task."""
+    """(uu, sample size, size class, the sample) for one task."""
     vals = samples(root, files_count, role)
-    return choose(vals, floor, ceiling), len(vals), size_class(files_count)
+    return choose(vals, floor, ceiling), len(vals), size_class(files_count), vals
 
 
-def log_line(goal, task, uu, n, cls, floor) -> str:
+def log_line(goal, task, uu, n, cls, floor, vals=()) -> str:
     """The logbook line of one task budget the panel set."""
     if n < MIN_SAMPLE:
         return (f"Panel: task budget {goal} {task} {uu} UU (the approval template's value: {n} past tasks of size class "
                 f"{cls}, {MIN_SAMPLE} are needed)")
-    return f"Panel: task budget {goal} {task} {uu} UU (percentile {PERCENTILE} of {n} past tasks of size class {cls})"
+    shown = ", ".join(str(v) for v in list(vals)[:SHOWN])
+    more = ", ..." if len(vals) > SHOWN else ""
+    tail = f": {shown}{more}" if shown else ""
+    return f"Panel: task budget {goal} {task} {uu} UU (percentile {PERCENTILE} of {n} past tasks of size class {cls}{tail})"

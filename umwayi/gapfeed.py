@@ -14,12 +14,13 @@ from __future__ import annotations
 import re
 import sys
 
-from umwayi import needsyou, taskqueue
+from umwayi import fsutil, needsyou, taskqueue
 from umwayi.errors import UmwayiError
 
 MAX_OPEN = 5  # open rows of this kind at once: one slice of main goal creation reads up to 10 task rows, the gaps may not fill it
 MARK = " parked as "
 LINE = "Gap queued: %s for goal %s task %s (reason %s)"
+LINE_TRIES = "Gap queued: %s for goal %s task %s (reason %s). Fix tries: %d of %d failed."
 LINE_FAILED = "Gap not queued for goal %s task %s (reason %s): the queue row could not be written."
 _WORD = re.compile(r"^[a-z0-9_]{1,40}$")
 _ID = re.compile(r"^G-[A-Z]?\d{4,}$"), re.compile(r"^T-\d{2}$")
@@ -83,6 +84,27 @@ def cause_word(reason, facts) -> str | None:
     return None if reason == "unclear" else reason
 
 
+def failed_tries(root, goal, task) -> int | None:
+    """The failed fix tries the events of a task count, or None when they cannot be read. Reads only."""
+    try:
+        from umwayi import goalfix, goallog, goalstate as gs
+        events = goallog.read(fsutil.read_regular(gs.events_path(root, goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
+        return goalfix.failed_tries(events)
+    except Exception:  # noqa: BLE001  no count is no line about tries
+        return None
+
+
+def say_row(root, row_id, goal, task, word) -> None:
+    """The line of a queued gap. A word about the cap or a failed task carries the real count of failed fix tries
+    (G-0518: a row named `fix_cap` read as three used tries for a task that had used none)."""
+    tries = failed_tries(root, goal, task) if word == "fix_cap" or word.startswith("failed_") else None
+    if tries is None:
+        say(LINE % (row_id, goal, task, word))
+    else:
+        from umwayi import goalfix
+        say(LINE_TRIES % (row_id, goal, task, word, tries, goalfix.MAX_TRIES))
+
+
 def say(line) -> None:
     sys.stdout.write(line + "\n")
     sys.stdout.flush()
@@ -110,7 +132,7 @@ def feed(root, goal, task, reason, facts, when):
             return None
         row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
         if added:
-            say(LINE % (row.id, goal, task, word))
+            say_row(root, row.id, goal, task, word)
             return row.id
         return None
     except Exception:  # noqa: BLE001  the loop never stops for a feed back
@@ -140,7 +162,7 @@ def feed_failed(root, goal, task, reason, capped, when):
             return None
         row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
         if added:
-            say(LINE % (row.id, goal, task, word))
+            say_row(root, row.id, goal, task, word)
             return row.id
         return None
     except Exception:  # noqa: BLE001  the loop never stops for a feed back

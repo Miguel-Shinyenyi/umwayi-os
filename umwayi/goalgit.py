@@ -15,7 +15,8 @@ Rules this module keeps (requirements W9.R8.1 and W9.R8.9 to W9.R8.16):
   `origin/main` and the fork point of a task branch from `main`, are the two entries of `MAIN_COMMANDS`. The rename
   of a refused task branch to a kept name (`rename_kept`: `kept_create`, then `kept_drop_old`) and the read that finds
   the first free kept name are the entries of `KEPT_COMMANDS`. No list holds push, merge, rebase, pull, fetch, reset,
-  clean, checkout, switch, branch, tag, stash, commit, prune, lock, move, repair, --force or -f. There is no force
+  clean, checkout, switch, branch, tag, stash, commit, prune, lock, move, repair, --force or -f, except the one list of
+  `PRUNE_COMMANDS` (G-0520: `worktree prune`, run by `prune_missing` only). There is no force
   flag anywhere. The rename drops the old name only while it still points at the recorded tip, and only after the
   kept name was made at that tip (the old value of zeros refuses a kept name that is already there); a drop that
   fails removes the kept name again only while it still points at the same tip (`kept_undo`). Every commit stays
@@ -232,6 +233,13 @@ KEPT_COMMANDS = {
     "kept_drop_old": ("root", ("update-ref", "-d", "refs/heads/{BRANCH}", "{TIP}"), True),
     "kept_undo": ("root", ("update-ref", "-d", "refs/heads/{KEPT}", "{TIP}"), True),
 }
+# G-0520 (owner yes, 2026-12-23): the one prune. `git worktree prune` has no path option, so it drops every record whose folder is
+# gone. `prune_missing` runs it only when the task's own record is the ONLY one whose folder is gone, the folder is absent, the
+# record is not locked and the kill switch is off; the caller allows it once per task. It deletes no branch and no folder. This is
+# the only list that holds the word `prune`, and no other module starts it. Kept apart from COMMANDS for the same reason as FIX_COMMANDS.
+PRUNE_COMMANDS = {
+    "worktree_prune": ("root", ("worktree", "prune"), True),
+}
 _PREFIX = ("git", "-c","core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C")
 _GOALBRANCH = re.compile(r"umwayi/g-[a-z]?[0-9]{4,6}")
 _KEPT = re.compile(r"umwayi/kept/g-[a-z]?[0-9]{4,}-t-[0-9]{2}-[1-9][0-9]*")
@@ -358,6 +366,8 @@ def _command(name: str, root=None) -> tuple:
             entry = COMBINE_COMMANDS[name]
         elif name in KEPT_COMMANDS:
             entry = KEPT_COMMANDS[name]
+        elif name in PRUNE_COMMANDS:
+            entry = PRUNE_COMMANDS[name]
     if entry is None:
         raise ValueError("unknown git command")
     if root is None:
@@ -969,6 +979,94 @@ def leftover(root, goal: str, task: str | None = None) -> list:
     return found
 
 
+# G-0518: the files the loop's own runs leave in a worktree: a mark folder of umwayi and the caches of the test runs of the
+# builder, the tester and the check. They are untracked, hold no work and are not a change that makes a tree "not clean". One list.
+OWN_NOISE_DIRS = (".umwayi", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache")
+OWN_NOISE_SUFFIXES = (".pyc",)
+
+
+def is_noise(path: str) -> bool:
+    """True for a relative path of the loop's own files (`OWN_NOISE_DIRS` as a folder of the path, `OWN_NOISE_SUFFIXES` as its end)."""
+    if not isinstance(path, str) or not path or path.startswith("/") or ".." in path.split("/"):
+        return False
+    return any(p in OWN_NOISE_DIRS for p in path.split("/")) or path.endswith(OWN_NOISE_SUFFIXES)
+
+
+def noise_only(entries) -> list | None:
+    """The paths of `entries` ((code, path) pairs) when there is at least one and every one is an untracked file of the
+    loop's own (`is_noise`, code `??`). Anything else, a changed tracked file included, gives None."""
+    paths = []
+    for code, path in entries:
+        if code != "??" or not is_noise(path):
+            return None
+        paths.append(path)
+    return paths or None
+
+
+def clear_noise(worktree: str, paths) -> bool:
+    """Delete untracked files of the loop's own (`is_noise` paths) from a worktree, then the folders that are left with nothing in them. Only a
+    file or a link goes, never a folder with content, and never a path outside the worktree. True when all are gone."""
+    root = os.path.realpath(worktree)
+    ok = True
+    for rel in paths:
+        full = os.path.join(root, *rel.split("/")) if is_noise(rel) else None
+        if full is None or os.path.realpath(os.path.dirname(full)) != os.path.dirname(full) \
+                or not full.startswith(root + os.sep):
+            ok = False
+            continue
+        try:
+            if os.path.lexists(full):
+                os.unlink(full)
+        except OSError:
+            ok = False
+            continue
+        d = os.path.dirname(full)
+        while d.startswith(root + os.sep):
+            try:
+                os.rmdir(d)  # only an empty folder goes
+            except OSError:
+                break
+            d = os.path.dirname(d)
+    return ok
+
+
+def status_entries(out: bytes) -> list:
+    """(code, path) of the output of `status --porcelain=v1 -z`. A rename or copy has a code that is not `??`, and its second path is skipped."""
+    res, fields, i = [], out.split(b"\0"), 0
+    while i < len(fields):
+        e = fields[i]
+        i += 1
+        if len(e) < 4:
+            continue
+        code = e[:2].decode("ascii", "replace")
+        res.append((code, e[3:].decode("utf-8", "replace")))
+        if "R" in code or "C" in code:
+            i += 1
+    return res
+
+
+def clean_status(root, path: str, clear: bool = False) -> bool:
+    """True when the worktree at `path` is clean or holds only untracked files of the loop's own (`noise_only`). With
+    `clear` those files are deleted first (`clear_noise`), so `worktree remove` accepts the tree. Raises Refused('config')
+    when git cannot say. False when anything else is there."""
+    st = run_git("status", root, worktree=path)
+    if not st.ok:
+        raise Refused("config")
+    if not st.out:
+        return True
+    paths = noise_only(status_entries(st.out))
+    if paths is None:
+        return False
+    if not clear:
+        return True
+    if not clear_noise(path, paths):
+        return False
+    st = run_git("status", root, worktree=path)
+    if not st.ok:
+        raise Refused("config")
+    return not st.out
+
+
 def dirty(root, goal: str, task: str | None = None, tip: str | None = None) -> str | None:
     """None if the worktree is clean (and its tip is `tip`, when given); else `uncommitted`, `moved` or `missing`."""
     base = real_root(root)
@@ -977,10 +1075,7 @@ def dirty(root, goal: str, task: str | None = None, tip: str | None = None) -> s
         check_path(root, path, must_exist=True)
     except PathRefused:
         return "missing"
-    st = run_git("status", root, worktree=path)
-    if not st.ok:
-        raise Refused("config")
-    if st.out:
+    if not clean_status(root, path):
         return "uncommitted"
     if tip is not None:
         if _SHA.fullmatch(tip) is None:
@@ -1184,8 +1279,7 @@ def _remove_clean(root, goal, task, at: str | None) -> Removal:
     except PathRefused:
         return Removal(False, "gone" if _lstat(path) is None else "git refused")
     try:
-        st = run_git("status", root, worktree=path)
-        if not st.ok or st.out:
+        if not clean_status(root, path, clear=True):
             return Removal(False, "not clean")
         if at is not None:
             head = run_git("head", root, worktree=path)
@@ -1193,7 +1287,7 @@ def _remove_clean(root, goal, task, at: str | None) -> Removal:
                 return Removal(False, "not at base")
         if not run_git("worktree_remove", root, PATH=path).ok:
             return Removal(False, "git refused")
-    except GitError:
+    except (GitError, Refused):
         return Removal(False, "git refused")
     return Removal(True, "removed")
 
@@ -1258,3 +1352,42 @@ def remove_plan(root, goal: str, base: str | None = None) -> Removal:
     if base is not None and not (isinstance(base, str) and _SHA.fullmatch(base)):
         raise ValueError("bad BASE")
     return _remove_clean(root, goal, None, base)
+
+
+@dataclass(frozen=True)
+class Pruned:
+    pruned: bool
+    why: str  # pruned, present, not listed, locked, others, memo, git refused
+
+
+def prune_missing(root, goal: str, task: str, before=None) -> Pruned:
+    """G-0520: unregister the task's own worktree whose folder is gone, with one `git worktree prune`. It runs only when the
+    path is the task's own under the worktree root, the folder is absent, git lists it and it is not locked, and NO other record
+    git lists has a missing folder (plain prune would drop those too: `others`, and nothing runs). The branch is never touched.
+    The caller checks the kill switch. `before()` runs just before the prune (the caller writes its once-per-task memo there);
+    a False answer stops with `memo` and nothing runs. Afterwards the record must be gone and the branch must stay."""
+    _ids(goal, task)
+    base = real_root(root)
+    path = worktree_path(base, goal, task)
+    if _lstat(path) is not None:
+        return Pruned(False, "present")
+    recs = listed(root)
+    own = [r for r in recs if r["worktree"] == path or os.path.realpath(r["worktree"]) == path]
+    if not own:
+        return Pruned(False, "not listed")
+    if "locked" in own[0]:
+        return Pruned(False, "locked")
+    for rec in recs:
+        if rec is not own[0] and (_lstat(rec["worktree"]) is None or "prunable" in rec):
+            return Pruned(False, "others")
+    branch = task_branch(goal, task, _prefix(root))
+    had_branch = run_git("branch_exists", root, BRANCH=branch).ok
+    if before is not None and not before():
+        return Pruned(False, "memo")
+    if not run_git("worktree_prune", root).ok:
+        return Pruned(False, "git refused")
+    if any(r["worktree"] == path for r in listed(root)):
+        return Pruned(False, "git refused")
+    if had_branch and not run_git("branch_exists", root, BRANCH=branch).ok:
+        return Pruned(False, "git refused")  # cannot happen: prune never touches a branch
+    return Pruned(True, "pruned")

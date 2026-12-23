@@ -587,13 +587,13 @@ def _task_floor(root, goal: str):
 
 
 def _task_budget(root, p, floor: int) -> tuple:
-    """G-0509: (uu, sample size, size class) the panel sets for the task packet `p`."""
+    """G-0509: (uu, sample size, size class, sample) the panel sets for the task packet `p`."""
     from umwayi import taskuu
     return taskuu.suggest(Path(root), len(p.files), "task", floor)
 
 
 def _budget_text(root, p, floor: int) -> str:
-    uu, n, cls = _task_budget(root, p, floor)
+    uu, n, cls, _vals = _task_budget(root, p, floor)
     return f"  proposed budget: {uu} UU (floor {floor} UU; {n} measured past tasks of size class {cls})"
 
 
@@ -651,11 +651,12 @@ def _judge_data(root, agent, cache, say=None) -> list:
 
 
 def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secrets.token_hex(8), data=None,
-               changed=None, planned=None, out=None, single=False) -> tuple:
+               changed=None, planned=None, out=None, single=False, note="") -> tuple:
     """The two judges' vote on a plan or an answer. The prompt lists the root's open goals with the files of their
     tasks, as fixed lines and data, capped (Q-0511). With `changed` and `planned` a reject with the code `scope` that
     names no file it judges is asked once more and, still nameless, recorded as `unclear`. G-0468: with `single` only the first judge is asked, once, and its
-    verdict stands for both (a row that only gets a recommendation needs one ask, not two)."""
+    verdict stands for both (a row that only gets a recommendation needs one ask, not two). G-0515: `note` (a recheck of a split vote,
+    `needsyou.split_note`) is one fixed line, added to every ask of the vote."""
     try:
         goals = shadow.open_goals_block(root)
     except Exception:  # noqa: BLE001  closed: a root that cannot be read judges as before
@@ -683,6 +684,8 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
             lines += _judge_data(root, agent, dcache, out)
         if earlier:  # G-0400 (Q-1154): why earlier runs failed, fixed words and numbers, data and not instructions
             lines.append(earlier)
+        if note:
+            lines.append(note)
         if others:
             lines.append(f"Another judge gave these codes: {', '.join(others)}. You may keep or change your verdict.")
         if scope_note:
@@ -902,9 +905,9 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
         packets_now = [p for p, _t in gl._packets(gl.make_ctx(root), goal)]
         count = len(packets_now)
         sets = [(p.id, _task_budget(root, p, task_uu)) for p in packets_now]
-        per_task = tuple(f"{i}={uu}" for i, (uu, _n, _c) in sets)
-        goal_uu = sum(uu for _i, (uu, _n, _c) in sets)
-        budget_lines = [taskuu.log_line(goal, i, uu, n, c, task_uu) for i, (uu, n, c) in sets]
+        per_task = tuple(f"{i}={uu}" for i, (uu, _n, _c, _v) in sets)
+        goal_uu = sum(uu for _i, (uu, _n, _c, _v) in sets)
+        budget_lines = [taskuu.log_line(goal, i, uu, n, c, task_uu, v) for i, (uu, n, c, v) in sets]
         mine = gs.read_goal(Path(root), goal)
         # the turn goes on from the helpers of the last task of the newest goal (its own, when its tasks took turns)
         if template is None:
@@ -1073,14 +1076,17 @@ def _revote(root, builder, names, roles, first, second, round_n, what, out, ask,
     return new, first, second, round_n
 
 
-def _split_rechecks(root, goal, task, builder, names, roles, first, second, round_n, what, out, ask, environ, auto, recheck_ok=None):
+def _split_rechecks(root, goal, task, builder, names, roles, first, second, round_n, what, out, ask, environ, auto, recheck_ok=None,
+                    files=()):
     """G-0446 (the owner, 2026-12-22: a split must not go to the owner at once): a vote whose judges split (one accept against a real
     reject, or an `unclear` reject) is taken again, each time a fresh vote with the context blocks, up to MAX_RECHECKS times for this plan
     (the goal record) or this answer (the task record). A silent judge is seated out as for any vote. After the last one the owner
     gets it, as before. Not for a vote that only reads (`auto` false) and not with the switch word 0. Returns roles, votes, round, what.
     G-0453: `recheck_ok` (a function, default none) says whether a recheck may run now. When it says no, nothing is counted, the vote
     is not kept and the word is `deferred`: the driver takes the rechecks after the other panel steps and within the slice's vote time,
-    and the counts of the goal and task records carry on in the next slice."""
+    and the counts of the goal and task records carry on in the next slice.
+    G-0515: a plan is rechecked at most `needsyou.MAX_PLAN_SPLIT_RECHECKS` (2) times, an answer 5; each recheck carries the fixed reason word of
+    the last vote and the plan's `files` (`needsyou.split_note`), as the Delphi method does, and not the same prompt again."""
     if what != "owner" or not auto or not needsyou.enabled(environ):
         return roles, first, second, round_n, what
     kind = "plan" if task is None else "answer"
@@ -1097,12 +1103,13 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
         if n is None:
             break
         autocount.count_one(root, kind="recheck", out=out, ref=f"goal {goal}" + ("" if task is None else f" task {task}"))  # G-0459: a recheck is an automatic start
-        out((needsyou.LINE_SPLIT_PLAN % (goal, word, n, needsyou.MAX_RECHECKS)) if task is None
+        out((needsyou.LINE_SPLIT_PLAN % (goal, word, n, needsyou.MAX_PLAN_SPLIT_RECHECKS)) if task is None
             else (needsyou.LINE_SPLIT_ANSWER % (goal, task, word, n, needsyou.MAX_RECHECKS)))
-        first, second, round_n = ask(roles)
+        note = needsyou.split_note(first, second, files)
+        first, second, round_n = ask(roles, note)
         try:
-            roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, kind, out, ask,
-                                                    more=needsyou.MAX_RESEATS, time_ok=recheck_ok)
+            roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, kind, out,
+                                                    lambda r: ask(r, note), more=needsyou.MAX_RESEATS, time_ok=recheck_ok)
         except Waits:  # G-0481
             return roles, first, second, round_n, DEFERRED
         what = panel.decide_plan(first, second, round_n)
@@ -1250,7 +1257,7 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
     if again:
         return again
 
-    def ask(r):
+    def ask(r, note=""):
         return _vote_text(root, f"the plan of goal {goal}",
                           "Accept only when each task is small, has a check that can fail, names its files, and "
                           "no task touches a file only the owner decides. Lines that start with read by umwayi "
@@ -1258,7 +1265,7 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
                           "the files a task lists cannot hold the change it names, and name that file in your "
                           "line. Lines that start with proposed budget are the UU limit the panel will set for the "
                           "task, from measured spend: reject with the code scope when one is absurd for the "
-                          "task.", r, run, data=data, changed=planned, planned=[], out=out)
+                          "task.", r, run, data=data, changed=planned, planned=[], out=out, note=note)
     first, second, round_n = ask(roles)
     try:
         roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "plan", out, ask,
@@ -1267,9 +1274,18 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
         return DEFERRED
     what = panel.decide_plan(first, second, round_n)
     roles, first, second, round_n, what = _split_rechecks(root, goal, None, builder, names, roles, first, second, round_n, what,
-                                                          out, ask, environ, auto, recheck_ok)  # G-0446
+                                                          out, ask, environ, auto, recheck_ok, files=planned or ())  # G-0446
     if what == DEFERRED:  # G-0453: no row, no word to the owner: the recheck comes later
         return DEFERRED
+    if what == "owner" and auto and needsyou.split_word(first, second) not in (None, "unclear"):
+        # G-0515: a split that stays after its 2 rechecks goes back for a new plan round with the reject word, as a refusal does.
+        # A reject with no reason of its own (`unclear`) gives the guide nothing to fix: it goes to the owner as before (G-0440)
+        again = _replan_step(root, goal, first, second, auto, environ, out)
+        if again:
+            if shadow_file is not None:
+                shadow.append_row(shadow_file, dict(panel.vote_row("plan", goal, None, panel.OWNER, None, roles=roles, first=first,
+                                                                  second=second, round_n=round_n), word="judges_split", seed=used_seed))
+            return again
     panel_result = {"approve": panel.MERGE, "refuse": panel.FIX}.get(what, panel.OWNER)
 
     def keep(word):
@@ -1511,11 +1527,11 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     except (UmwayiError, OSError, KeyError, TypeError, AttributeError):
         data = None
     files = _task_plan_files(root, goal, task)
-    def ask(r):
+    def ask(r, note=""):
         return _vote_text(root, f"goal {goal} task {task}, which waits for an answer",
                           "Accept means the answer yes is safe and inside the task; reject means no. Reject "
                           "anything about rules, budgets, secrets, workflows or publishing outside the repo.",
-                          r, run, data=data, changed=files, planned=[], out=out)
+                          r, run, data=data, changed=files, planned=[], out=out, note=note)
     first, second, round_n = ask(roles)
     try:
         roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "answer", out, ask, time_ok=recheck_ok)
@@ -1609,6 +1625,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
     done = []
     if allowed is None:
         allowed = _queue_allowed(root, when)
+    queuedecide.close_allowed_starts(root, shadow.log_today(root, when), out)  # G-0516: a start row the rules now allow is closed before any vote
     for line in queuedecide.owner_lines(root):
         out(line)
     timed = time_ok is not None

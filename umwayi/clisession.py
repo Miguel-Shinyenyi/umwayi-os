@@ -237,6 +237,23 @@ def answer_text(cli, text):
     return found
 
 
+def earlier_tagged_lines(cli, text):
+    """G-0519: the lines that start with `UMWAYI-` in the agent messages of a `codex exec --json` stream, in order, each once. A guide may
+    print its plan line in one message and a closing word in the last one; `answer_text` reads only the last message. [] for every
+    other CLI and for anything that is not a stream."""
+    if cli != "codex" or not isinstance(text, str):
+        return []
+    found = []
+    for value in _json_values(text[:ANSWER_MAX]):
+        item = value.get("item") if isinstance(value, dict) else None
+        if isinstance(value, dict) and value.get("type") == "item.completed" and isinstance(item, dict) \
+                and item.get("type") == "agent_message" and isinstance(item.get("text"), str):
+            for line in item["text"].split("\n"):
+                if line.startswith("UMWAYI-") and line not in found:
+                    found.append(line)
+    return found
+
+
 def answer_ok(cli, code, timed_out, text) -> bool:
     """G-0381: exit code 0, no time out and the reply of `answer_text` is `ready` (case aside, a trailing `.` or `!` allowed)."""
     if code != 0 or timed_out:

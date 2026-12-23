@@ -109,5 +109,77 @@ class DayTests(Case):
         self.assertTrue(sd.maybe_run(self.root, self.home, "2026-12-24", out=self.said.append))
 
 
+class Guard0512Tests(Case):
+    NEVER = ("rules.yaml", "agents.yaml", "units.yaml", "autonomy.yaml", "guidance.yaml", "credits.yaml", "jobs.yaml",
+             "queue.md", "main-goal.md", ".github/workflows/x.yml", "deploy/panelstep.py", "umwayi/panel.py", "deploy/shadow.py",
+             "deploy/judgelog.py", "deploy/driver.py", "deploy/judgeprime.py", "deploy/autocount.py", "umwayi/goalloop.py")
+
+    def test_no_never_path_makes_a_row_as_module_or_doc_finding(self):
+        findings = []
+        for rel in self.NEVER:
+            findings.append({"key": "module:" + rel, "kind": "module", "file": rel, "why": "no import, test, doc or command names it"})
+            findings.append({"key": "doc:a.md:" + rel, "kind": "doc", "file": "docs/a.md", "why": "names %s, which is not there" % rel})
+        self.assertEqual(sd.queue(self.root, findings, WHEN), 0)
+        self.assertEqual(self.rows(), [])
+        self.assertTrue(all(sd.guarded(f) for f in findings))
+        ok = {"key": "module:umwayi/dead0.py", "kind": "module", "file": "umwayi/dead0.py", "why": "w"}
+        self.assertFalse(sd.guarded(ok))
+
+    def test_never_files_in_the_tree_are_not_found(self):
+        for rel in self.NEVER:
+            if not rel.startswith(".github") and rel != "queue.md":
+                put(self.root, rel)
+        put(self.root, "docs/b.md", "".join("See `%s`.\n" % r for r in self.NEVER if r.startswith(("deploy/", "umwayi/"))))
+        self.assertEqual([f["file"] for f in sd.find(self.root)], ["docs/a.md"])  # the one doc finding of the fixture, not a guard file
+        sd.run(self.root, WHEN, out=self.said.append)
+        for r in self.rows():
+            self.assertFalse(sd.guarded({"file": "", "why": r.title}), r.title)
+
+    def test_title_words_plan_and_never_delete_or_remove(self):
+        self.add_dead(1)
+        sd.run(self.root, WHEN, out=self.said.append)
+        t = self.rows()[0].title
+        self.assertTrue(t.startswith("Shadow: scan: dead code candidate: "), t)
+        self.assertTrue(t.endswith("plan whether it is still needed"), t)
+        self.assertFalse(any(w in (t + sd.RECOMMENDATION).lower() for w in ("delete", "remove")), t)
+        long_title = sd.title({"kind": "doc", "file": "docs/a.md", "why": "x" * 400})
+        self.assertLessEqual(len(long_title), 200)
+        self.assertTrue(long_title.endswith("plan whether it is still needed"))
+
+    def test_the_guard_list_is_read_live(self):
+        from umwayi import goalpacket
+        for name in goalpacket.PROTECTED:
+            self.assertTrue(sd._never(name.rstrip("/") + ("/x" if name.endswith("/") else "")), name)
+
+    def test_stamp_lands_in_the_home_and_nothing_in_the_repo(self):
+        self.add_dead(2)
+
+        def listing(base):
+            return sorted(str(p.relative_to(base)) for p in Path(base).rglob("*") if p.is_file())
+        before = listing(self.root)
+        sd.maybe_run(self.root, self.home, WHEN, out=self.said.append)
+        added = [f for f in listing(self.root) if f not in before]
+        self.assertEqual(listing(self.home), [sd.STAMP])
+        self.assertEqual(sorted(Path(self.home / sd.STAMP).parent.iterdir()), [self.home / sd.STAMP])
+        for f in added:  # the only files that may appear in the tree are the queue rows' own file
+            self.assertNotIn(sd.STAMP, f)
+        self.assertEqual(listing(self.root).count(sd.STAMP), 0)
+
+    def test_the_driver_gives_the_project_home_not_the_root(self):
+        import types
+        from deploy import driver
+        said = []
+        d = driver.Driver.__new__(driver.Driver)
+        d.home, d.root, d.out = self.home, self.home / "root", said.append
+        d.p = types.SimpleNamespace(id="x", home=str(self.home))
+        d.today = lambda: WHEN
+        self.root = d.root
+        d.root.mkdir(parents=True, exist_ok=True)
+        put(d.root, "umwayi/dead0.py")
+        self.assertTrue(d.maybe_scan_dead())
+        self.assertTrue((self.home / sd.STAMP).exists())
+        self.assertEqual([p for p in d.root.rglob(sd.STAMP)], [])
+
+
 if __name__ == "__main__":
     unittest.main()
