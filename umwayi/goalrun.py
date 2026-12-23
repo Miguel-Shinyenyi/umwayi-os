@@ -1323,6 +1323,17 @@ SUPERVISOR_COMMITS_LINE = ("You run confined: you may read git (status, diff, lo
                            "commit: umwayi commits your work after you stop. Leave your files in place and stop.")
 
 
+FAST_S = 60  # G-0517: a builder that ends with no commit in under this many seconds gets the fast no_commit line
+HARD_FAULT_S = 4 * 3600  # G-0517: how long a builder that changed nothing in that time stays out of the role draw
+
+
+def cannot_commit_itself(agent) -> bool:
+    """G-0517: a Codex builder runs with the `workspace-write` sandbox. A task worktree keeps its git folder outside its own folder,
+    so `git add` and `git commit` are denied there (Mac run of 2026-12-23: the files were written, `index.lock` was refused, exit 0).
+    Umwayi commits the work of such a builder, as it does for a confined one."""
+    return getattr(agent, "platform", None) == "codex" and getattr(agent, "writes", False) is True
+
+
 def builder_prompt(packet, goal, task, branch, date, nonce, mode="", rules=(), supervisor_commits=False, own=None,
                  test_command=None):
     default = gp.own_files(goal, task)
@@ -2946,8 +2957,11 @@ class _Run:
 
     def start_role(self, role, prompt):
         """Steps 1 to 8, then the child and its watch. Returns a RoleResult. Raises _Done when the run ends here."""
+        began = time.monotonic()
         try:
-            return self.run_child(role, *self.prepare_role(role, prompt))
+            res = self.run_child(role, *self.prepare_role(role, prompt))
+            self.__dict__.setdefault("_last_run", {})[role] = (time.monotonic() - began, res)  # G-0517: seconds and result, for the fast no_commit line
+            return res
         finally:
             self.release_run_lock(role)
 
@@ -3703,16 +3717,57 @@ class _Run:
             agent = agents.find(agents.load(self.root), self.g["builder"])
         except (UsageError, ConfigError, KeyError):
             return False
+        if cannot_commit_itself(agent):
+            return True
         return agent.confine is True and agents.scrub_applies(self.root, agent.name, self.env.when())
+
+    def commit_now(self, git, path, root):
+        """G-0517: the work is committed by umwayi when the builder cannot commit itself (`cannot_commit_itself`) and left changes,
+        or, as before, when it ran confined and made no commit at all."""
+        if not (self.supervisor_commits() and git.status(root, path)):
+            return False
+        if git.count_ahead(root, path, self.base) >= 1:
+            try:
+                return cannot_commit_itself(agents.find(agents.load(root), self.g["builder"])) and git.commit_for_builder(root, path, self.branch)
+            except (UsageError, ConfigError, KeyError):
+                return False
+        return git.commit_for_builder(root, path, self.branch)
+
+    def note_fast_no_commit(self, git, path, root):
+        """G-0517: a builder that ended in under FAST_S seconds with no commit gets one fixed line (name, seconds, exit code, exit class,
+        usage limit words; never the model's text) in the log and the owner's why file. When it also left no change at all, the helper
+        cannot work as a builder here: it is marked out for HARD_FAULT_S so the role draw does not draw it again."""
+        try:
+            began = self.__dict__.get("_last_run", {}).get("builder")
+            if began is None:
+                return
+            seconds, res = began
+            if seconds >= FAST_S:
+                return
+            name = self.g["builder"]
+            code = res.code if isinstance(res.code, int) else None
+            klass = _exit_class_of(res)
+            limit = klass == "usage_limit"
+            line = (f"Builder {name} ended after {int(seconds)} s with exit code {code if code is not None else 'none'} and no commit "
+                    f"(exit class {klass}, usage limit words {'yes' if limit else 'no'}).")
+            self.say(f"Goal {self.goal} task {self.task}: {line}")
+            self.keep_why([line])
+            if not limit and not git.status(root, path):
+                from umwayi import roleseats
+                roleseats.mark_out(root, name, until=int(time.time()) + HARD_FAULT_S)
+                self.say(f"Goal {self.goal} task {self.task}: builder {name} made no change at all, so it is out as a builder for the "
+                         f"next {HARD_FAULT_S // 3600} hours.")
+        except Exception:  # noqa: BLE001  a note never changes a run
+            pass
 
     def scope_check(self):
         """After the builder exits 0, by umwayi alone (W9.R8.3): a commit, a clean tree, only allowed paths, a status file
         that parses, a limits file that parses if there is one. A failure ends the task and the tester is not started."""
         git, path, root = GIT, self.worktree, self.root
-        if git.count_ahead(root, path, self.base) < 1 and self.supervisor_commits() and git.status(root, path):
-            if git.commit_for_builder(root, path, self.branch):  # Q-r4: a confined builder cannot commit; the supervisor does
-                self.say(f"Goal {self.goal} task {self.task}: the builder ran confined, so umwayi committed its work.")
+        if self.commit_now(git, path, root):  # Q-r4: a confined builder cannot commit; the supervisor does
+            self.say(f"Goal {self.goal} task {self.task}: the builder could not commit itself, so umwayi committed its work.")
         if git.count_ahead(root, path, self.base) < 1:
+            self.note_fast_no_commit(git, path, root)
             self.finish("no_commit")
         if git.status(root, path):
             self.finish("tree_not_clean")
@@ -5039,9 +5094,8 @@ class _FixRun(_Run):
         """The fix scope first (a test, workflow, rules, budget or guard file in the diff fails with `fix_scope`), then the
         task's own scope check."""
         git, path, root = GIT, self.worktree, self.root
-        if git.count_ahead(root, path, self.base) < 1 and self.supervisor_commits() and git.status(root, path):
-            if git.commit_for_builder(root, path, self.branch):
-                self.say(f"Goal {self.goal} task {self.task}: the builder ran confined, so umwayi committed its work.")
+        if self.commit_now(git, path, root):
+            self.say(f"Goal {self.goal} task {self.task}: the builder could not commit itself, so umwayi committed its work.")
         if self.fresh():
             # the build before this try made nothing, so this try is the first build: the task's scope, not a fix's
             return super().scope_check()
