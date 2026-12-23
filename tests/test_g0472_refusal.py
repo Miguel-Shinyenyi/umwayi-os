@@ -69,11 +69,13 @@ class Real(unittest.TestCase):
 
     def test_used_up_until_marks_the_return_time(self):
         stream, text, _k, _w = SENTENCES["used_up"]
-        root, lines, log, _r = self.run_judge(text, stream)
         want = calendar.timegm((2026, 12, 23, 4, 30, 0))
-        self.assertEqual(verdictwhy.refusal(text)["until"], want)
-        from umwayi import roleseats
-        self.assertEqual(roleseats.back_at(root, "u-droid"), want)
+        # The clock is fixed an hour before the return time: a real clock would pass it and the test would fail.
+        with mock.patch("time.time", return_value=want - 3600):
+            root, lines, log, _r = self.run_judge(text, stream)
+            self.assertEqual(verdictwhy.refusal(text)["until"], want)
+            from umwayi import roleseats
+            self.assertEqual(roleseats.back_at(root, "u-droid"), want)
         self.assertTrue(any("2026-12-23 04:30 UTC" in x for x in lines), lines)
 
     def test_a_model_reply_that_says_nothing_is_still_empty_reply_with_exit_zero(self):
