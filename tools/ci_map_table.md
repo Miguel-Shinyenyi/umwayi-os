@@ -201,6 +201,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_close_stale_start_rows.py` | `umwayi.json` |
 | `tests/test_concerns.py` | `.github`, `jobs.yaml`, `schedule.example.yaml`, `workflows` |
 | `tests/test_concurrency.py` | `adapters` |
+| `tests/test_deploy_notify_reasons.py` | `umwayi.json` |
 | `tests/test_deploy_review.py` | `umwayi.json` |
 | `tests/test_docs.py` | `.gitignore`, `PROJECT.md`, `README.md`, `docs` |
 | `tests/test_enforce.py` | `README.md`, `docs` |

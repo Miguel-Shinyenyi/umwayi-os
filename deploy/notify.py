@@ -102,20 +102,58 @@ def events(project: str, day: str, old, new, cap_uu: int, open_mode: bool = Fals
         out.append(Message("rows:" + ",".join(sorted(rows)), "owner",
                            f"{p}: {len(rows)} queue decision(s) wait for you ({', '.join(sorted(rows)[:5])})."))
     tasks, was = new.tasks or {}, (old.tasks or {}) if old is not None else {}
+    task_reasons = getattr(new, "task_reasons", None)
+    if not isinstance(task_reasons, dict):
+        task_reasons = {}
     for state, kind, words in (("needs owner", "owner", "needs you"), ("failed", "owner", "failed"),
                                ("stopped", "owner", "was stopped")):
         found = {k for k, s in tasks.items() if s == state and was.get(k) != state}
-        if found:
-            text = f"{p}: {len(found)} task(s) {words} ({_ids(found)})."
+        if not found:
+            continue
+        by_reason, plain = {}, set()
+        for key in found:
+            reason = task_reasons.get(key) if state == "needs owner" else None
+            if isinstance(reason, str) and reason and safe(reason):
+                by_reason.setdefault(reason, set()).add(key)
+            else:
+                plain.add(key)
+        groups = [(by_reason[word], word) for word in sorted(by_reason)]
+        if plain:
+            groups.append((plain, None))
+        for group, reason in groups:
+            head = f"{p}: {len(group)} task(s) {words} ({_ids(group)})"
+            if reason is not None:
+                head += f", reason {reason}"
+            text = head + "."
             if state == "needs owner":  # only this one is answered with a command; a failed or stopped task is not
-                lined = with_lines(text, [answer_line(g, t) for g, t in sorted(found)])
+                lined = with_lines(text, [answer_line(g, t) for g, t in sorted(group)])
                 text = lined + REFUSE_HINT if lined != text and len(lined) + len(REFUSE_HINT) <= MAX_TEXT else lined
-            out.append(Message(f"{state}:" + ",".join(f"{g}/{t}" for g, t in sorted(found)), kind, text))
+            key = f"{state}:" + ",".join(f"{g}/{t}" for g, t in sorted(group))
+            if reason is not None:
+                key += f":{reason}"
+            out.append(Message(key, kind, text))
     plans = set(new.plans or ()) - set((old.plans or ()) if old is not None else ())
+    plan_reasons = getattr(new, "plan_reasons", None)
+    if not isinstance(plan_reasons, dict):
+        plan_reasons = {}
     if plans:
-        out.append(Message("plans:" + ",".join(sorted(plans)), "owner",
-                           with_lines(f"{p}: {len(plans)} plan(s) wait for your approval ({', '.join(sorted(plans)[:5])}).",
-                                      [line for goal in sorted(plans) for line in plan_lines(goal)])))
+        by_reason, plain = {}, set()
+        for goal in plans:
+            reason = plan_reasons.get(goal)
+            if isinstance(reason, str) and reason and safe(reason):
+                by_reason.setdefault(reason, set()).add(goal)
+            else:
+                plain.add(goal)
+        groups = [(by_reason[word], word) for word in sorted(by_reason)]
+        if plain:
+            groups.append((plain, None))
+        for group, reason in groups:
+            head = f"{p}: {len(group)} plan(s) wait for your approval ({', '.join(sorted(group)[:5])})"
+            if reason is not None:
+                head += f", reason {reason}"
+            key = "plans:" + ",".join(sorted(group)) + (f":{reason}" if reason is not None else "")
+            out.append(Message(key, "owner",
+                               with_lines(head + ".", [line for goal in sorted(group) for line in plan_lines(goal)])))
     for (goal, task), number in sorted(new.pulls.items()):
         out.append(Message(f"pull:{number}", "done", f"{p}: pull request #{number} is open for {goal} {task}."))
     if tasks and all(s == "merged" for s in tasks.values()) and not all(s == "merged" for s in was.values() or ("",)):

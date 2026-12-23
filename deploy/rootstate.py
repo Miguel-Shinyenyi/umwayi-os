@@ -9,7 +9,7 @@ import datetime
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from umwayi import budget, goalpr, goalstate as gs, kill, taskqueue, units
+from umwayi import budget, goalpr, goalstate as gs, guardask, kill, taskqueue, units
 from umwayi.errors import UmwayiError
 
 
@@ -21,6 +21,8 @@ class RootState:
     tasks: dict | None = None  # (goal, task) -> state
     plans: tuple | None = None  # goals whose plan waits for approval
     pulls: dict = field(default_factory=dict)  # (goal, task) -> pull request number, for tasks in review
+    task_reasons: dict = field(default_factory=dict)  # (goal, task) -> reason word
+    plan_reasons: dict = field(default_factory=dict)  # goal -> fixed reason word of a waiting plan
 
 
 def spent_today_uu(root, day: str) -> int | None:
@@ -62,6 +64,31 @@ def created_day(root, goal: str) -> datetime.date | None:
         return None
 
 
+def _plan_guard_file(root, goal: str) -> bool:
+    """True when the waiting plan of `goal` lists a file that is guarded. A plan file that is missing, unreadable or
+    has the wrong shape is simply not known to name a guard file."""
+    try:
+        plan = gs._read_json(gs.goal_dir(root, goal) / "plan.json", gs.MAX_TASK_FILE, "plan")
+        tasks = plan.get("tasks")
+        if not isinstance(tasks, list):
+            return False
+        for task in tasks:
+            files = task.get("files") if isinstance(task, dict) else None
+            if not isinstance(files, list):
+                continue
+            for path in files:
+                if not isinstance(path, str):
+                    continue
+                try:
+                    if guardask.is_guarded(root, path) is not None:
+                        return True
+                except Exception:  # noqa: BLE001  one unclear file never makes the plan unreadable
+                    continue
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+        return False
+    return False
+
+
 def read(root, day: str) -> RootState:
     root = Path(root)
     try:
@@ -72,7 +99,7 @@ def read(root, day: str) -> RootState:
         rows = tuple(r.id for r in taskqueue.list_rows(root, status="open", kind="decision"))
     except (UmwayiError, OSError):
         rows = None if (root / "queue.md").exists() else ()
-    tasks, plans, pulls = {}, [], {}
+    tasks, plans, pulls, task_reasons, plan_reasons = {}, [], {}, {}, {}
     try:
         for goal in gs.list_goals(root):
             g = gs.read_goal(root, goal)
@@ -80,9 +107,15 @@ def read(root, day: str) -> RootState:
                 continue
             if g.get("plan") is not None and not g.get("approved") and not g.get("refused"):
                 plans.append(goal)
+                if _plan_guard_file(root, goal):
+                    plan_reasons[goal] = "guard file"
             for task in gs.list_tasks(root, goal):
-                state = gs.read_task(root, goal, task)["state"]
+                got = gs.read_task(root, goal, task)
+                state = got["state"]
                 tasks[(goal, task)] = state
+                reason = got.get("reason")
+                if isinstance(reason, str) and reason:
+                    task_reasons[(goal, task)] = reason
                 if state == "in review":
                     try:
                         number = goalpr.own_number(root, goal, task)
@@ -91,5 +124,6 @@ def read(root, day: str) -> RootState:
                     if isinstance(number, int) and number > 0:
                         pulls[(goal, task)] = number
     except (UmwayiError, OSError, KeyError, TypeError):
-        tasks, plans = None, None
-    return RootState(killed, spent_today_uu(root, day), rows, tasks, None if plans is None else tuple(plans), pulls)
+        tasks, plans, task_reasons, plan_reasons = None, None, {}, {}
+    return RootState(killed, spent_today_uu(root, day), rows, tasks, None if plans is None else tuple(plans), pulls,
+                     task_reasons, plan_reasons)
