@@ -4780,6 +4780,8 @@ The `self` row of `deploy/projects.json` now names a panel (`u-guide`, `u-muse`,
 
 Tasks of one goal now build side by side when their plans share no file (G-0563). A plan that does not name every file the task changes is caught only after the build: the task is re-queued in series and its first build is kept under a kept branch name and built again. Two tasks that change different files can still break each other in meaning (a shared contract); the check after the merge into the goal branch is what catches that. The goal loop itself still calls `goal._run_one(ctx, goal)` with no task, so a second loop takes the first free startable task of the goal, not the one its budget check chose.
 
+G-0564: the file guard compares the plan files, not what a task really writes; a task that writes a file it did not list is not caught before the merge (the post build check of the design is not built). Two goals that change different files can still break each other in meaning. Not proven on Modal: only fakes ran.
+
 ### 570. A seeded main goal goes through a grow pass, and the queue rows through goal next (G-0367, G-0368) and the guide points of G-0343 and G-0344 (G-0369)
 
 - A changed `main-goal.md` written by the seed is marked and pushed by the next slice: the helpers are warmed (context and code map, one session each), then one grow pass makes the vetted tree. This is the grow step of main goal creation. The talk with the panel stays the owner's step on their machine, and its result is what the seed carries.

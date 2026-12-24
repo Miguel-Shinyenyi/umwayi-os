@@ -102,6 +102,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_g0537_fix_try_why.py` | `docs`, `umwayi.json` |
 | `tests/goal/test_g0539_fix_carry.py` | `docs`, `umwayi.json` |
 | `tests/goal/test_g0542_blocked_line.py` | `docs`, `umwayi.json` |
+| `tests/goal/test_g0567_exit_cause.py` | `umwayi.json` |
 | `tests/goal/test_gen.py` | `umwayi.json` |
 | `tests/goal/test_goal_ci.py` | `umwayi.json` |
 | `tests/goal/test_goal_fix_cmd.py` | `umwayi.json` |
@@ -298,7 +299,11 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0553_bedrock_followup.py` | `docs`, `docs-parts` |
 | `tests/test_g0554_bedrock_opencode.py` | `docs` |
 | `tests/test_g0556_gap_waits.py` | `umwayi.json` |
+| `tests/test_g0563_gap_replan.py` | `umwayi.json` |
+| `tests/test_g0563_parallel_tasks.py` | `tools`, `umwayi.json` |
+| `tests/test_g0564_cross_goal.py` | `tools`, `umwayi.json` |
 | `tests/test_g0565_review.py` | `docs` |
+| `tests/test_g0567_gap_of_gap.py` | `umwayi.json` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |
