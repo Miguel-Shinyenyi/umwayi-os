@@ -36,7 +36,7 @@ class WantedTests(unittest.TestCase):
 
     def test_the_process_that_waits_is_not_held_back_by_its_own_wish(self):
         gr.want_run(self.root)
-        self.assertEqual(self.want.read_text(encoding="ascii"), str(os.getpid()))
+        self.assertEqual(self.want.read_text(encoding="ascii").split()[0], str(os.getpid()))
         self.assertFalse(gr.run_wanted(self.root))
         with gr.run_lock(self.root, shared=True):
             pass

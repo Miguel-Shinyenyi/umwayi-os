@@ -185,11 +185,39 @@ def goal_branch_lock(root, goal):
 # back for holds nothing.
 RUN_WANT_REL = ".umwayi/goal.run.want"
 RUN_WANT_S = 90
+# G-0571 (guide review G-0382 point 2): the loop writes the wish again at every pass while `take_main` stays busy, and busy can
+# also mean a planning run or a helper run that no task run can end. The file then never went stale and no new task run or fix
+# try could start for as long as that run lasted. A wish counts for at most RUN_WANT_MAX_S from its first write. After that
+# the loop leaves it to go stale (RUN_WANT_S), so readers get a window, and the next wish starts a new period.
+RUN_WANT_MAX_S = 600
 
 
-def want_run(root):
+def _read_want(path):
+    """(process id text, first write time or None) of the wish file, or None when it cannot be read."""
     try:
-        fsutil.atomic_write(Path(root) / RUN_WANT_REL, str(os.getpid()).encode("ascii"), mode=0o600)
+        parts = path.read_text(encoding="ascii").split()
+        if not parts:
+            return None
+        return parts[0], (float(parts[1]) if len(parts) > 1 else None)
+    except (OSError, ValueError):
+        return None
+
+
+def want_run(root, now=None):
+    now = time.time() if now is None else now
+    path = Path(root) / RUN_WANT_REL
+    since = now
+    try:
+        st = os.lstat(path)
+        read = _read_want(path) if stat.S_ISREG(st.st_mode) and now - st.st_mtime <= RUN_WANT_S else None
+        if read and read[0] == str(os.getpid()):
+            since = read[1] if read[1] is not None else st.st_mtime
+            if now - since > RUN_WANT_MAX_S:
+                return  # the wish has held long enough: it goes stale and readers get their window
+    except OSError:
+        pass
+    try:
+        fsutil.atomic_write(path, f"{os.getpid()} {int(since)}".encode("ascii"), mode=0o600)
     except OSError:
         pass
 
@@ -202,14 +230,20 @@ def _unwant_run(root):
 
 
 def run_wanted(root, now=None) -> bool:
-    """True while another process waits for the run lock alone (`RUN_WANT_REL` is fresh and names another process)."""
+    """True while another process waits for the run lock alone (`RUN_WANT_REL` is fresh, young enough and names another process)."""
     path = Path(root) / RUN_WANT_REL
+    now = time.time() if now is None else now
     try:
         st = os.lstat(path)
-        if not stat.S_ISREG(st.st_mode) or (time.time() if now is None else now) - st.st_mtime > RUN_WANT_S:
+        if not stat.S_ISREG(st.st_mode) or now - st.st_mtime > RUN_WANT_S:
             return False
-        return path.read_text(encoding="ascii").strip() != str(os.getpid())
-    except (OSError, ValueError):
+        read = _read_want(path)
+        if read is None:
+            return False
+        if read[1] is not None and now - read[1] > RUN_WANT_MAX_S:
+            return False
+        return read[0] != str(os.getpid())
+    except OSError:
         return False
 
 

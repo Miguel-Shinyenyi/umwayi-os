@@ -14,13 +14,38 @@ A goal with `pr: goal` is combined when every task is in review. Owner order 202
 - **Restack.** A task whose tip moved names its dependants in `restack_wanted`. Each dependant in review gets the new tip merged into its branch in plan order, through the git names of `goalgit.py`. The first conflict sends that task back to `queued` with `restack_conflict`.
 - **Not run** for a goal that is not combined.
 
-Test: `tests/test_g0569_gate.py`.
+### Lock order (G-0571, guide review G-0382 point 2)
+
+Every flock is taken with `LOCK_NB`: a held lock raises `GoalLockBusy` at once and the step tries again at its next pass. The one wait is the shared take of the publish lock, and `waited_goal_lock` (100 tries of 0.1 s). So no cycle of waiting exists. A step can only lose, never deadlock. Order, outer to inner:
+
+| Lock | Mode | Taken by | Longest hold |
+|---|---|---|---|
+| publish lock (`goal.publish.lock`) | shared by `publishing`; alone by `take_main_idle` | publish of each task; the idle update | one publish; one idle update (git's time limit) |
+| repair lock (`goal.repair.lock`) | alone | repair of a branch, main merge, passed fix try publish; `take_main_idle` | one repair (builder 900 s, merge 3600 s) |
+| run lock (`goal.run.lock`) | shared by task runs, fix tries and repairs; alone by `take_main` | `supervise`, `task_try_locks`, `take_main`, probes | one task run or one try (their time limits) |
+| plan lock | alone | planning run; `take_main` inside the run lock | one planning run |
+| task lock (`task-G-T.lock`) | alone | `supervise`, `task_try_locks` | as the run it covers |
+| goal branch lock (`goal-G.branch.lock`) | alone | combine step of `publish` (restack and combine only); a fix try on the goal branch | one combine; one fix try |
+| goal lock (`goal.lock`) | alone | one record write | a moment; waited 10 s at most |
+
+Paths that take them: `supervise` is run shared, then task. `task_try_locks` is run shared, then task (`goalloop._repair_locks` adds the repair lock first; `goalci` adds the goal branch lock last). `take_main` is run alone, then plan. `publish` takes the goal branch lock only around restack and combine, and lets it go before `recheck_loop`, because a fix try of the recheck takes the same lock itself (a flock of the same process on a second descriptor would be refused).
+
+Three ways to lose, and the longest wait:
+
+1. **Writer preference starves readers.** A loop whose `take_main` is busy writes `goal.run.want`, and no new shared holder (task run, fix try) starts while it is fresh. The loop wrote it again at every pass, so a planning run or a helper run that no task run can end kept it fresh without end. Found and fixed in G-0571: the wish counts for at most `RUN_WANT_MAX_S` (600 s) from its first write. Then the loop stops renewing it, it goes stale after `RUN_WANT_S` (90 s), readers start, and a later wish begins a new period. Longest block: 600 s, then a window of at least 90 s.
+2. **Fix try against `take_main`.** A fix try holds the run lock shared for its whole try, so `take_main` (alone) says busy and main is not updated meanwhile. A fix try does not call `want_run`. The try ends at its time limit and the next pass updates main. Newer shared holders are held back only by the wish of case 1. The timeout outcome of the try is `repair_timeout`; the loop goes on.
+3. **Goal branch lock against the publish recheck.** A fix try on the goal branch holds the lock for its try. Meanwhile `publish` returns `busy` before anything runs, the goal stays as it is, and the next pass asks again. A stream of such tries could delay a publish, each one bounded by its fix cap. `publish` holds the lock only for restack and combine, so the recheck's own fix try never meets its own lock.
+
+At every timeout the step records nothing, writes nothing, and the next pass tries again.
+
+Tests: `tests/test_g0569_gate.py`, `tests/test_g0571_locks.py`.
 
 ## Decisions log
 
 - 2026-12-24: the gate stops at the first conflict or failed check and keeps what is before it. Only tasks that share plan files with the stopped task restart. The check after each merge stays even for disjoint files, since a silent break between files shows only there.
 - 2026-12-24: the state table gains `in review` to `queued` with the reasons `gate_conflict`, `gate_failed` and `restack_conflict`.
 - 2026-12-24: the check cost is bounded: the merged task's checks only (`gate: full` for all), and a tree that already passed is not checked again.
+- 2026-12-24 (G-0571): the wish for the root counts for at most 600 s from its first write, so a busy `take_main` that no run can clear does not block task runs and fix tries for ever.
 
 ## Open questions
 
