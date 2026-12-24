@@ -2915,7 +2915,7 @@ def _pass_steps(ctx, goal, st):
         gl._guard(ctx)  # the update may have changed a file the guard pins
     ctx.say(f"Loop: goal {picked_goal} task {task} starts next." + _loop_name())
     try:
-        o = gl._run_one(ctx, picked_goal)
+        o = gl._run_one(ctx, picked_goal, task if task != gr.next_queued(ctx.root, picked_goal) else None)  # G-0563: the task the pick named, when it is not the one the supervisor takes first
     except gl.AskFirst:
         st.idle = st.soon = True
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
