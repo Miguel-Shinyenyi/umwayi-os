@@ -175,7 +175,7 @@ def fix_after_reject(root, goal: str, task: str, head: str, out=print, run_fix=N
                         data["lines"] = lines
                     goallog.Writer(gs.events_path(ctx.root, goal, task), lambda: ctx.now).open().append(
                         goallog.PANEL_KIND, data)
-        with gr.run_lock(ctx.root):
+        with gr.task_try_locks(ctx.root, goal, task):  # G-0568: shared run lock and the task's lock, not the root alone
             with gr.repair_lock(ctx.root):
                 pass
             with gs.lock(ctx.root):

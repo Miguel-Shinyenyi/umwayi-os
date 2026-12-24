@@ -490,6 +490,9 @@ MAX_PLAN_ROUNDS = 6  # G-0440: the first plan and 5 replans
 _AUTO_WORD = re.compile(r"^[a-z_]{1,32}$")
 ALLOWANCE_UU_KEY = "allowance_uu"
 ALLOWANCE_AT_KEY = "allowance_at"
+# G-0568: a fix try moved the tip of an earlier task that this task was stacked on. `restack_wanted` is the list of those earlier
+# task ids, written on the LATER task with `write_task` under the goal lock. The integration gate (G-0569) reads it. Optional.
+RESTACK_KEY = "restack_wanted"
 _ALLOWANCE_DAY_RX = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -531,7 +534,7 @@ def builder_of(root, goal, task):
 
 
 def _check_task(obj, task):
-    keys = set(obj) - {BLOCKED_KEY, MEASURED_KEY, ROLES_KEY, ALLOWANCE_UU_KEY, ALLOWANCE_AT_KEY, AUTO_KEY, RECHECK_KEY}
+    keys = set(obj) - {BLOCKED_KEY, MEASURED_KEY, ROLES_KEY, ALLOWANCE_UU_KEY, ALLOWANCE_AT_KEY, AUTO_KEY, RECHECK_KEY, RESTACK_KEY}
     if keys != set(TASK_KEYS) or obj["id"] != task or obj["version"] != 1 or obj["state"] not in TASK_STATES:
         raise GoalError("the task file has the wrong shape")
     if BLOCKED_KEY in obj:
@@ -545,6 +548,11 @@ def _check_task(obj, task):
     if AUTO_KEY in obj:
         auto = obj[AUTO_KEY]
         if not (isinstance(auto, list) and len(auto) <= 8 and all(isinstance(w, str) and _AUTO_WORD.fullmatch(w) for w in auto)):
+            raise GoalError("the task file has the wrong shape")
+    if RESTACK_KEY in obj:
+        ids = obj[RESTACK_KEY]
+        if not (isinstance(ids, list) and len(ids) <= 99 and all(isinstance(i, str) and _TASK_ID.fullmatch(i) for i in ids)
+                and len(set(ids)) == len(ids)):
             raise GoalError("the task file has the wrong shape")
     if RECHECK_KEY in obj:
         counts = obj[RECHECK_KEY]
@@ -594,6 +602,29 @@ def write_goal(root, goal, obj):
 def write_task(root, goal, task, obj):
     _task_id(task)
     _write_file(goal_dir(root, goal) / f"{task}.json", _dump(_check_task(obj, task), MAX_TASK_FILE))
+
+
+def mark_restack(root, goal, task):
+    """G-0568: a fix try changed the tip of `task`. Every LATER task of the goal that was built on it (it is not dropped, and it has a
+    branch tip: in review, running, failed, needs owner or stopped) gets `task` in its `restack_wanted`. A queued task builds on the new
+    tip by itself. The caller holds the goal lock. One atomic `write_task` per marked task; a task that cannot be read is skipped. Returns
+    the ids marked."""
+    marked = []
+    for later in list_tasks(root, goal):
+        if later <= task:
+            continue
+        try:
+            t = read_task(root, goal, later)
+        except (GoalError, OSError):
+            continue
+        if t["dropped"] or t["state"] in ("queued", "merged") or not t.get("tip"):
+            continue
+        have = list(t.get(RESTACK_KEY) or [])
+        if task in have:
+            continue
+        write_task(root, goal, later, dict(t, **{RESTACK_KEY: sorted(have + [task])}))
+        marked.append(later)
+    return marked
 
 
 def list_goals(root):

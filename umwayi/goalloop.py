@@ -16,10 +16,10 @@ The loop repeats passes until it is stopped. Each pass does these steps, in this
      about is skipped with one line;
      Then (G-0081), when GitHub says the one open published pull request is CONFLICTING, `goalpush.merge_open` merges
      main into its branch, runs the task's checks and publishes it, or one queue row asks the owner. It runs under
-     `goal.repair.lock`, never two at once. (G-0102) It also takes the run lock when that is free; when a run holds it,
-     the repair goes on only while a task other than the repaired one is running (`_repair_locks`);
+     `goal.repair.lock`, never two at once. (G-0102, G-0568) It also takes the shared run lock and the lock of
+     the repaired task (`_repair_locks`), so it works beside builds of other tasks;
      (G-0127) when `merge_open` ends with `conflict`, one fix try (`goalrun.run_merge_try`) has a builder merge main by
-     hand. The owner is asked only when that try fails. It needs the run lock, so it waits while a run holds it;
+     hand. The owner is asked only when that try fails. It needs the lock of its task, so it waits while a run of that task holds it;
      (G-0114) that merge, and the CI fix try of step 7, is one repair try of at most `REPAIR_S` seconds for a head of
      the pull request, or `REPAIR_BUILDER_S` seconds when the try starts a builder (muse try 5, step 8). Whether a new
      task then starts is asked in step 8;
@@ -867,20 +867,12 @@ def _merge_open(ctx, goal, task, head, main=None):
 
 @contextlib.contextmanager
 def _repair_locks(ctx, goal, task):
-    """G-0102: the locks of one repair. Always the repair lock. Also the run lock when it is free, so no run starts
-    meanwhile. When a run holds it, the repair goes on beside it only while some task is running and none of them is the
-    repaired one; otherwise this raises `GoalLockBusy`. Gives True when the run lock is held here too."""
-    with gr.repair_lock(ctx.root), contextlib.ExitStack() as locks:
-        alone = True
-        try:
-            locks.enter_context(gr.run_lock(ctx.root))
-        except gs.GoalLockBusy:
-            alone = False
-            running = {(g, t) for g, view in gs.view(ctx.root).items()
-                       for t, tv in view.tasks.items() if tv.state == "running"}
-            if not running or (goal, task) in running:
-                raise
-        yield alone
+    """G-0102: the locks of one repair. Always the repair lock. G-0568 (owner order 2026-12-24): then the shared run lock and the
+    task's own lock (`gr.task_try_locks`), no longer the run lock alone, so the repair works in the task's worktree beside
+    the builds of other tasks and goals. A task that has a supervisor or another try holds its task lock: this raises
+    `GoalLockBusy`. Gives True (the root's runs need not end first), as before for a repair that had the root."""
+    with gr.repair_lock(ctx.root), gr.task_try_locks(ctx.root, goal, task):
+        yield True
 
 
 def _conflict(ctx, st):
@@ -1411,7 +1403,6 @@ def _retry_failed(ctx, goal, st):
                     # again after a wait that doubles (2, 4, 8 ... passes), at most RETRY_BUSY_MAX times.
                     n = (busy[1] if busy else 0) + 1
                     if n <= RETRY_BUSY_MAX:
-                        gr.want_run(ctx.root)  # scan 5: the running tasks end and no new one starts before this try
                         st.held.discard(key)
                         st.busy[key] = (st.passes + 2 ** n, n)
                         st.idle = True

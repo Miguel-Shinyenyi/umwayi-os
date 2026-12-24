@@ -28,7 +28,7 @@ class OneLanePerRootTests(rl.RepairCase):
         self.start_other()  # a third goal: its builder holds the run lock, so only the repair lock is between the two
         with gr.run_lock(self.root, shared=True):
             with goalloop._repair_locks(self.ctx(), other, T1) as alone:
-                self.assertFalse(alone)
+                self.assertTrue(alone)  # G-0568: no longer the root alone
                 self.step()
                 self.assert_nothing_done()
             self.step()  # the lane is free again: the same repair goes through

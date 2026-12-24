@@ -134,8 +134,8 @@ def run_lock(root, shared=False):
     work during a run. Held means `GoalLockBusy` (exit 3). Always taken before the goal lock, never the other way round.
 
     G-0256 (L-03), readers and writers: `supervise` takes it `shared`, and the lock of its one task alone (`goalstate.task_lock`),
-    so two task runs of different tasks go at once. Whoever needs the root to itself takes it alone, as before: a fix try, a
-    repair, the update of `main`, and every probe that asks whether any run is going (`run_free`)."""
+    so two task runs of different tasks go at once. Whoever needs the root to itself takes it alone: the update of `main`, and every
+    probe that asks whether any run is going (`run_free`). G-0568: a fix try and a repair of one task no longer do (`task_try_locks`)."""
     if shared and run_wanted(root):
         raise gs.GoalLockBusy("a step that needs the root to itself (the update of main, a fix try or a repair) waits for "
                               f"the running tasks to end, so no new task run starts ({RUN_WANT_REL}). Nothing was done.")
@@ -149,11 +149,37 @@ def run_lock(root, shared=False):
         cm.__exit__(None, None, None)
 
 
+@contextmanager
+def task_try_locks(root, goal, task):
+    """G-0568 (owner order 2026-12-24): the locks of a fix try or a repair of ONE task. The run lock SHARED, as a task run takes it,
+    and the lock of that task alone (`goalstate.task_lock`). The try works in the task's own worktree on the task's own branch, so it
+    runs beside builds of other tasks and goals and beside fix tries of other tasks. It no longer takes the run lock alone and no
+    longer calls `want_run`. Same task twice is refused by the task lock; a step that wants the root (`take_main`) is waited for
+    (`run_lock` refuses a new shared holder while `run_wanted`). Order: the run lock, then the task lock, as `supervise`."""
+    with run_lock(root, shared=True):
+        with gs.task_lock(root, goal, task):
+            yield
+
+
+def goal_branch_rel(goal) -> str:
+    return f".umwayi/goal-{goal}.branch.lock"
+
+
+@contextmanager
+def goal_branch_lock(root, goal):
+    """G-0568: the one writer of the goal branch `umwayi/g-NNNN` of one goal. A fix try on the goal branch moves it, and so does the
+    combine step, so two of them never go at once. Not waited for. It covers one goal only: other goals and tasks go on."""
+    if not (isinstance(goal, str) and re.fullmatch(r"G-[A-Z]?\d{4,}", goal)):
+        raise gs.GoalError("a goal branch lock needs a goal id")
+    with _file_lock(root, goal_branch_rel(goal), "goal branch lock", f"another umwayi step writes the goal branch of {goal}"):
+        yield
+
+
 # Scan 5 (Q-0371): the task runs take the run lock shared, and the steps that need the root to itself (the update of
 # `main`, a fix try, a repair) try once and lose while any task runs. With two or more loops a task was always running,
 # so those steps could wait for ever: main was not updated and a failed task got no fix try. As a readers and writers
 # lock that prefers the writer: a step that lost and has real work says so in a small file (`want_run`: the loop, when
-# main is behind origin, and when a fix retry met the busy lock), and while that file is fresh no NEW task run
+# main is behind origin; G-0568: no longer a fix try, which runs beside the tasks), and while that file is fresh no NEW task run
 # takes the lock. The running ones end, and the step gets its turn at its next try. The file names the process that
 # wants, which is not held back by its own wish, and it is too old to count after RUN_WANT_S, so a wish nobody comes
 # back for holds nothing.
@@ -5398,6 +5424,20 @@ class _FixRun(_Run):
                  | {canon(n) for n in _goal_judge_names(self.root, self.goal)})
         return next_fix_builder(all_agents, last, avoid, known)
 
+    def restack_later(self, new_tip):
+        """G-0568: a passed try moved the tip of this task. The later tasks built on it get `restack_wanted` (`goalstate.mark_restack`),
+        under the goal lock. A fault is said in one line and changes no outcome: the try has passed."""
+        if not new_tip or new_tip == self.reviewed or getattr(self, "goal_branch", None):  # a try on the goal branch moves no task tip
+            return
+        with self.locked():
+            try:
+                marked = gs.mark_restack(self.root, self.goal, self.task)
+            except (gs.GoalError, OSError):
+                self.say(f"Restack: the later tasks of goal {self.goal} could not be marked after the fix try of task {self.task}.")
+                return
+        if marked:
+            self.say(f"Restack: the tip of task {self.task} moved, so task(s) {', '.join(marked)} of goal {self.goal} want a restack.")
+
     def stamp_builder(self, data):
         """Name the builder that ran this try in its `fix_try` event when it is not the goal's own, so a reader sees
         the change of helper (muse try 5, step 4). A try with the goal's builder holds no such key, as before."""
@@ -5975,6 +6015,7 @@ class _FixRun(_Run):
         self.try_done = True
         self.record_event(gf.FIX_TRY_KIND, self.stamp_builder({"try_n": self.try_n, "result": "passed"}))
         self.move("in review", "checked", branch=self.branch, tip=self.tip, facts=facts, not_done="nodiff")
+        self.restack_later(self.tip)
         self.release_worktree()
         return Outcome(0, "in review", "checked", "in_review")
 
@@ -6120,6 +6161,7 @@ class _MergeRun(_FixRun):
             self.record_event(gf.FIX_TRY_KIND, self.stamp_builder({"try_n": self.try_n, "result": "passed"}))
             self.move("in review", "checked", branch=self.branch, tip=self.reviewed, not_done="nodiff",
                       facts=[("spent", {"a": str(self.spent_total()), "b": str(self.fix_budget)})])
+            self.restack_later(new)
             return Outcome(0, "in review", "checked", word)
         finally:
             if self.tree is not None:

@@ -1,9 +1,12 @@
 """G-0102: the goal loop repairs a conflicting pull request under goal.repair.lock, also beside a running builder.
+G-0568: the repair holds the SHARED run lock and the task lock of the repaired task, so it goes on beside builds of other tasks;
+only a holder of the root alone (the update of main) or a run of the repaired task itself stops it.
 
 The set up is that of test_goal_loop_conflict.py (real git, a fake GitHub) and of test_goal_ci.py. The run of another
 process is played by holding the run lock and recording a task as running.
 """
 
+import contextlib
 import unittest
 from unittest import mock
 
@@ -51,7 +54,7 @@ class BesideABuilderTests(RepairCase):
                 seen.append((list(argv), self.repair_lock_held()))
             return real(argv, **kw)
 
-        with gr.run_lock(self.root), mock.patch.object(goalpush, "_git", git):
+        with gr.run_lock(self.root, shared=True), mock.patch.object(goalpush, "_git", git):
             self.assertEqual(self.loop(), 0, self.err)
         self.assert_merged_and_pushed()
         self.assertEqual(self.order, ["tool", "check passed", "push"])
@@ -64,7 +67,7 @@ class BesideABuilderTests(RepairCase):
 
 
 class NothingBesideTests(RepairCase):
-    def test_a_run_with_no_running_task_means_nothing_is_done(self):
+    def test_a_holder_of_the_root_alone_means_nothing_is_done(self):  # G-0568: the update of main, not a run
         with gr.run_lock(self.root):
             self.loop(passes=2)
         self.assert_nothing_done()
@@ -72,18 +75,21 @@ class NothingBesideTests(RepairCase):
 
     def test_the_repaired_task_running_means_nothing_is_done(self):
         self.start(self.goal, fix_try=True)
-        with gr.run_lock(self.root):
+        with gr.run_lock(self.root, shared=True), gs.task_lock(self.root, self.goal, T1):  # its own supervisor holds the task lock
             self.step()
         self.assert_nothing_done()
 
     def test_the_repaired_task_that_starts_after_it_was_picked_is_left_alone(self):
         self.start_other()
 
+        stack = contextlib.ExitStack()
+
         def runs(*a):
             self.start(self.goal, fix_try=True)
+            stack.enter_context(gs.task_lock(self.root, self.goal, T1))
             return []
 
-        with gr.run_lock(self.root), mock.patch.object(goalci, "read_runs", runs):
+        with stack, gr.run_lock(self.root, shared=True), mock.patch.object(goalci, "read_runs", runs):
             self.step()
         self.assert_nothing_done()
 
@@ -98,7 +104,7 @@ class OneRepairAtATimeTests(RepairCase):
 
     def test_a_held_repair_lock_stops_a_repair_beside_a_builder(self):
         self.start_other()
-        with gr.run_lock(self.root), gr.repair_lock(self.root):
+        with gr.run_lock(self.root, shared=True), gr.repair_lock(self.root):
             self.step()
         self.assert_nothing_done()
 
@@ -119,14 +125,14 @@ class GatesBesideABuilderTests(RepairCase):
 
     def test_the_kill_switch_means_no_merge_no_push_and_no_row(self):
         kill.turn_on(self.root, self.when)
-        with gr.run_lock(self.root):
+        with gr.run_lock(self.root, shared=True):
             self.step()
         self.assert_nothing_done()
 
     def test_no_yes_rule_for_goal_publish_means_no_merge_no_push_and_no_row(self):
         path = self.root / "rules.yaml"
         path.write_text(path.read_text(encoding="utf-8").replace(lc.PUBLISH_YES, ""), encoding="utf-8")
-        with gr.run_lock(self.root):
+        with gr.run_lock(self.root, shared=True):
             self.step()
         self.assert_nothing_done()
 
@@ -150,7 +156,7 @@ class BusyGoalLockCase(RepairCase):
             while held:
                 held.pop().__exit__(None, None, None)
 
-        with gr.run_lock(self.root), mock.patch.object(goalpush, name, take):
+        with gr.run_lock(self.root, shared=True), mock.patch.object(goalpush, name, take):
             self.step(sleep=sleep)
         self.assertEqual(waits, [gr.LOCK_WAIT_S])
 

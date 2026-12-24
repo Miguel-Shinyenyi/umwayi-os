@@ -741,10 +741,8 @@ class Driver:
                         why = "watchdog"
                         self.out(f"Project {self.p.id}: nothing moved for {WATCHDOG_S // 60} minutes and no task is being "
                                  "built. The loop ends after the work in hand and is started again.")
-                    elif lanes and tick % PANEL_LOOK_S == 0 and self.fix_wanted():
-                        why = "panel_work"  # a fix try needs the root to itself: the loops end after the work in hand
-                        self.out(f"Project {self.p.id}: a fix try after two rejects waits for a free root. The loops end "
-                                 "after the work in hand and it starts.")
+                    # G-0568: no branch for `fix_wanted` here. A fix try runs on its task's own worktree beside the loops (the shared
+                    # run lock and its task lock), so it no longer ends them; `start_wanted_fix` starts it in the review lane and after the slice.
                     elif lanes and tick % PANEL_LOOK_S == 0:
                         if not self.review_going() and self.panel_work():
                             if self.review_beside(env):

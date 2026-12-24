@@ -2260,7 +2260,7 @@ def fix_run(ctx, goal, task):
     _guard(ctx)
     env = ctx.env()
     try:
-        lock = gr.run_lock(ctx.root)  # G-0063: the run lock for the whole try; the goal lock only for the checks and each record write
+        lock = gr.task_try_locks(ctx.root, goal, task)  # G-0568: the shared run lock and the task's own lock for the whole try; the goal lock only for the checks and each record write
         lock.__enter__()
     except gs.GoalLockBusy as e:
         raise AskFirst(f"{str(e).rstrip('.')}. No fix try was started.") from None

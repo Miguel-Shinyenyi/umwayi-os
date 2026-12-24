@@ -480,14 +480,14 @@ class LaneTests(Case):
         self.assertTrue(any("the review lane met an error" in line for line in self.out))
 
     @needs_usr1
-    def test_a_fix_try_that_waits_ends_the_loops_after_the_work_in_hand(self):
+    def test_a_wanted_fix_try_does_not_end_the_loops(self):  # G-0568: it runs beside them, on its task's own worktree
         d = self.lanes(slice_s=400)
         self.modes("drain", "drain")
         with mock.patch.object(d, "fix_wanted", lambda: {"7": {"goal": "G-0001", "task": "T-01", "head": "h"}}), \
                 mock.patch.object(d, "merge_judged", lambda: 0), mock.patch.object(d, "judge_new", lambda: 0), \
                 mock.patch.object(d, "vote_waiting", lambda **kw: 0):
             r = d.run()
-        self.assertEqual(r.reason, "panel_work", self.out)
+        self.assertNotEqual(r.reason, "panel_work", self.out)
 
     def test_a_judge_of_a_project_with_lanes_is_started_with_a_run_id_so_it_runs_beside_a_build(self):
         from deploy import shadow as sh
