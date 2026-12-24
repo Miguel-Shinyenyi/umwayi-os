@@ -559,6 +559,8 @@
   "tests/test_g0583_bedrock_draw.py": ["umwayi.json"],
   "tests/test_g0586_nochange.py": [],
   "tests/test_g0590_bedrock_report.py": [],
+  "tests/test_g0591_proxy_fields.py": [],
+  "tests/test_g0593_daily_cap.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
