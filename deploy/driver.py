@@ -888,6 +888,7 @@ class Driver:
         loop_s = int(self.mono() - loop_from)
         panel_from = self.mono()
         self._slice_why = result.reason  # G-0468: `queue_turn` reads how the loop ended
+        self._queued_before = self.queued_tasks()  # G-0556: what the panel step makes startable is told from this
         self.seat_summary()
         self.cost_summary()
         self.review_wait()  # the review lane of this slice ends before the steps after it: never two at once
@@ -942,7 +943,12 @@ class Driver:
         """G-0496: the loop ended because the panel had work, at least MIN_LOOP_RESTART_S of loop time are left and the project has work.
         G-0499: a restart follows the day budget as the first start does: in capped mode it does not start when the day's UU is spent
         (`over_cap`; open mode lifts the cap by design). The hard stop of 12 (`deploy/autocount.py`) does not apply: see docs/panel.md."""
-        if result.reason != "panel_work" or self.stop_asked() or getattr(self, "_reserve_start", None) is None:
+        panel_ended = result.reason == "panel_work"
+        if not panel_ended and result.reason == "loop_ended":
+            # G-0556 (e2e19: every goal waited, the loop found no task to start and ended at 1433 of 3600 s; the panel then answered or handed the
+            # waits): a loop that ended by itself starts again when the panel step made a task startable, so the slice is not left idle.
+            panel_ended = bool(self.queued_tasks() - getattr(self, "_queued_before", frozenset()))
+        if not panel_ended or self.stop_asked() or getattr(self, "_reserve_start", None) is None:
             return False
         if self.over_cap():
             self.out(LINE_LOOP_NO_AGAIN)
@@ -2173,6 +2179,13 @@ class Driver:
         except Exception:  # noqa: BLE001
             return False
         return False
+
+    def queued_tasks(self) -> frozenset:
+        """G-0556: the (goal, task) pairs in the state `queued`. Read only; unreadable gives no pair."""
+        try:
+            return frozenset(k for k, v in (rootstate.read(self.root, self.today()).tasks or {}).items() if v == "queued")
+        except Exception:  # noqa: BLE001
+            return frozenset()
 
     def build_waits(self) -> bool:
         """G-0468: True when a goal task is queued, that is, a builder has something to start. Read only; unreadable is False."""

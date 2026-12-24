@@ -418,6 +418,52 @@ def handled_gap(root, goal, task, reason):
 
 
 HANDLED = "handled: gap row %s (round %d of %d)"
+EXPIRED_WORD = "gap_rounds_used"
+LINE_EXPIRED = "Gap row %s closed by the panel (%s): all %d rounds of goal creation are used. A waiting task may take its place."
+HANDLED_WAIT = {
+    gapfeed.FULL: "waits for a free gap row (%d of %d open)",
+    gapfeed.CLOSED: "waits for the panel to retry it on a new main tip (%d of %d rechecks used)",
+    gapfeed.NO_ROW: "waits for the panel to write its gap row again (%d of %d rechecks used)",
+}
+
+
+def waiting_gap(root, goal, task, reason, environ=None):
+    """G-0556: the sentence of a wait the panel took but that has no open gap row yet (`gapfeed.panel_wait`), else None. Fixed words and
+    numbers only: `waits for a free gap row (5 of 5 open)`. Reads only; never raises."""
+    try:
+        got = gapfeed.panel_wait(root, goal, task, reason, environ)
+        if got is None:
+            return None
+        if got[0] == gapfeed.FULL:
+            return HANDLED_WAIT[got[0]] % (gapfeed.open_count(root), gapfeed.MAX_OPEN)
+        return HANDLED_WAIT[got[0]] % (needsyou.recheck_count(root, goal, task, reason) or 0, needsyou.MAX_RECHECKS)
+    except Exception:  # noqa: BLE001  a notice never fails for this
+        return None
+
+
+def expire_gap_row(root, when, say=None):
+    """G-0556 (dead letter): close the OLDEST open gap row whose rounds of goal creation are all used (6 plans counted) and that no goal of
+    it still works on, with the fixed word `gap_rounds_used`, so a full cap cannot hold the waiting tasks for ever. `goal next` closes such a
+    row itself when it reaches it; this is for the slice where it does not. Returns the row id, or None. Never raises."""
+    try:
+        ctx = types.SimpleNamespace(root=root)
+        planned = _row_goals(ctx)
+        for row in taskqueue.open_tasks(root):
+            if gapfeed.MARK not in row.title:
+                continue
+            goals = planned.get(row.id, [])
+            if any(w not in ("refused", "stopped") for w in [("refused" if g["refused"] else _goal_word(ctx, n)) for n, g in goals]):
+                continue
+            counted = len(_counted_goals(ctx, goals))
+            if roundloop.decide(counted, roundloop.ROUNDS) != roundloop.DISCARD:
+                continue
+            taskqueue.close(root, row.id, when, reason=EXPIRED_WORD)
+            if say is not None:
+                say(LINE_EXPIRED % (row.id, EXPIRED_WORD, roundloop.ROUNDS))
+            return row.id
+    except Exception:  # noqa: BLE001
+        pass
+    return None
 
 
 def _next_row(ctx):

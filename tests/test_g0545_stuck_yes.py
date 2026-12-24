@@ -65,13 +65,14 @@ class FixCap(Stuck):
         goal = self.cap_goal("no_model", "no_model")
         self.assertEqual(self.run_vote(goal)[0], "answered_yes")
 
-    def test_a_closed_gap_row_leaves_the_task_to_the_owner_with_one_fixed_line(self):
+    def test_a_closed_gap_row_is_a_retry_the_panel_answers_itself(self):  # G-0556: it was a wait for the owner for ever (e2e19)
         goal = self.parked(self.cap_goal, "exit_code", "exit_code")
         taskqueue.add_row(self.root, "task", gapfeed.title(goal, "T-01", "fix_cap"), "x", self.when, True)
         self.drop_rows()  # now a closed row with that title exists: it is never fed again (G-0503)
         got, given = self.run_vote(goal)
-        self.assertEqual((got, given, self.gaps()), ("yes", [], []))
-        self.assertEqual(self.left(), ["Panel: %s T-01 reason fix_cap is left to the owner: gap_row_closed" % goal])
+        self.assertEqual((got, given, self.gaps()), ("answered_yes", ["yes"], []))
+        self.assertEqual(self.left(), [])
+        self.assertTrue(any("yes as a retry, its gap row was closed" in o for o in self.out), self.out)
         self.assertFalse(any("not a reason the panel answers" in o for o in self.out))
 
 

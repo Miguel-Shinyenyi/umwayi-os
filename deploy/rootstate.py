@@ -110,7 +110,7 @@ def _handled(root, goal, task, reason) -> bool:
     """G-0527: True when the gap row of this wait is open (`goal.handled_gap`), so the panel and goal creation act."""
     try:
         from umwayi import goal as gl
-        return gl.handled_gap(root, goal, task, reason) is not None
+        return gl.handled_gap(root, goal, task, reason) is not None or gl.waiting_gap(root, goal, task, reason) is not None  # G-0556
     except Exception:  # noqa: BLE001  an unread row is a wait the owner is told
         return False
 

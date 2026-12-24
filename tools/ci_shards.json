@@ -1984,6 +1984,10 @@
    "seconds": 7.5,
    "shard": 1
   },
+  "tests/test_g0556_gap_waits.py": {
+   "seconds": 7.5,
+   "shard": 5
+  },
   "tests/test_g0557_harness_gaps.py": {
    "seconds": 7.5,
    "shard": 2
