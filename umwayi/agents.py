@@ -3393,8 +3393,9 @@ class _Run:
         if oc_bedrock and report is None and self.proc is not None:
             reading = units.Reading(reading.tag, reading.micros, "no token report of the answer: settled at the unknown worst case, never at 0 or at a run rate")
         shared = reading
-        if self.fast_end is not None and not oc_bedrock:
-            reading = units.fast_failure(u, reading, report, *self.fast_end)
+        fast = getattr(self, "fast_end", None)  # Q-1278: a test builds a _Run without go(), so the word may be missing
+        if fast is not None and not oc_bedrock:
+            reading = units.fast_failure(u, reading, report, *fast)
         why = self._budget_log(budget.settle_text(b["run"], a.name, lp, b["micros"], reading, report),
                                budget.settle_checked(u, reading, report), budget.SETTLE_NOT_DONE)
         if result is None:
