@@ -53,7 +53,7 @@ LOGIN = {
     "cursor": ("login",),
     "grok": ("login", "--device-auth"),
     "vibe": ("--setup",),  # the wizard offers "Sign in with a device code" for a machine with no browser (docs.mistral.ai/vibe/code/cli/install-setup)
-    "droid": (),  # its help shows no login word: it asks when it starts
+    "droid": (),  # no login word in its help: open it and use /login inside (Factory CLI reference); it shows a device link and a code
     "bedrock": ("configure",),
 }
 PROMPT = "Reply with the single word ok"
@@ -222,7 +222,7 @@ def main(argv=None, environ=None, out=print, ask=input, tty=None, runner=subproc
         out("Sign in assist: no login folder. Run it in `modal shell deploy/modal_projects.py::login_shell`, or set the owner of project "
             "`self` in deploy/projects.json.")
         return 3
-    env = dict(env0, HOME=home, NO_OPEN_BROWSER="1", VIBE_TOKEN_STORE="file")  # `agent login --help`: Cursor opens no browser with it
+    env = dict(env0, HOME=home, NO_OPEN_BROWSER="1", VIBE_TOKEN_STORE="file", FACTORY_DISABLE_KEYRING="1")  # `agent login --help`: Cursor opens no browser with it
     interactive = (sys.stdin.isatty() if tty is None else tty) and not check_only
     names = [c for c in ORDER if only is None or c in only]
     rows = [(c, state_of(c, home, env, runner, which)) for c in names]

@@ -162,6 +162,7 @@ class Hint(unittest.TestCase):
     def test_the_slice_environment_keeps_vibe_in_a_file_store(self):
         env = container.child_environ(SimpleNamespace(id="toy", user="umwayi-toy", home="/nonexistent-home", owner=None), {})
         self.assertEqual(env["VIBE_TOKEN_STORE"], "file")
+        self.assertEqual(env["FACTORY_DISABLE_KEYRING"], "1")
 
     def test_the_slice_says_how_to_sign_in(self):
         self.assertIn("python3 -m deploy.signin_assist", container.SIGNIN_FIX_LINE)
