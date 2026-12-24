@@ -61,11 +61,11 @@ class TaskBudgetModeTests(_Case):
     def test_open_mode_runs_past_the_task_budget_with_the_per_run_cap(self):
         goal = self.approved(n=1)
         self.units("open")
-        self.move(goal, "T-01", "running", "start", role="builder", agent="claude-build", spent_uu=30)
+        self.move(goal, "T-01", "running", "start", role="builder", agent="claude-build", spent_uu=10)
         run, lines = self.run_of(goal)
         cap, _ = run.step_budget("builder", "claude-build", "claude-code")
-        self.assertEqual(cap, 100)  # the per-run cap, not the 0 UU left
-        self.assertTrue(any("task budget is spent (0 UU left of 30 UU)" in x and "mode is open" in x for x in lines), lines)
+        self.assertEqual(cap, 100)  # G-0597: the per-run cap, not the 20 UU left; at 0 left the task ends (tests.test_muse_try_06)
+        self.assertTrue(any("mode is open" in x for x in lines), lines)
 
     def test_open_mode_logs_the_overrun_as_the_last_line_of_the_task_report(self):
         goal = self.approved(n=2)

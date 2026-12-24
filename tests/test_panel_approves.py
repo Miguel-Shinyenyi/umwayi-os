@@ -250,6 +250,9 @@ class BuilderTurnTests(Case):
         patch = mock.patch.object(roleseats, "pool", lambda root, kind, listed, environ=None: tuple(listed))
         patch.start()
         self.addCleanup(patch.stop)
+        fit = mock.patch.object(panelstep, "_fit_timeout", lambda root, names, need, out: names)  # G-0599: these tests pin the approval's own refusal and fall back, so a short builder must reach it
+        fit.start()
+        self.addCleanup(fit.stop)
         path = self.root / "agents.yaml"
         path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + MORE_AGENTS.replace("{work}", str(self.work)),
                         encoding="utf-8")
@@ -379,6 +382,9 @@ class TaskTurnTests(Case):
         _p = _mock.patch.object(_rs, "pool", lambda root, kind, listed, environ=None: tuple(listed))  # G-0447: the turn over the given list
         _p.start()
         self.addCleanup(_p.stop)
+        _f = _mock.patch.object(panelstep, "_fit_timeout", lambda root, names, need, out: names)  # G-0599: the test pins the approval's own refusal
+        _f.start()
+        self.addCleanup(_f.stop)
         path = self.root / "agents.yaml"
         path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + MORE_AGENTS.replace("{work}", str(self.work)),
                         encoding="utf-8")
