@@ -704,6 +704,7 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
 
 
 SIGNIN_MARK_LINE = "Sign in check: %s is not signed in: its agents are not drawn until you sign in again"
+SIGNIN_UNREAD_LINE = "project %s: Sign-in check: the agents file could not be read (%s), the probes run after the seed step"
 SIGNIN_FIX_LINE = ("Sign in needed for: %s. Fix: open `modal shell deploy/modal_projects.py::login_shell` and run `python3 -m deploy.signin_assist`; "
                   "the next slice reads the sign ins and goes on by itself (docs/modal-deploy.md)")
 
@@ -718,18 +719,19 @@ def signin_lines(project, states, by_cli, out) -> None:
         out(f"project {project.id}: " + (signincheck.UNKNOWN_LINE % cli if word == signincheck.UNKNOWN else f"Sign-in check: {cli} {word}"))
 
 
-def signin_probe(project, environ, which, runner=None):
+def signin_probe(project, environ, which, runner=None, direct=False):
     """G-0601 (Q-1295): a function `cli -> True | False | None` that checks one CLI by the real probe of `deploy/signin_assist.py` (one tiny headless
     call, or `muse usage`), run as the project user with the status environment and a hard timeout of `signin_assist.PROBE_TIMEOUT_S` a CLI.
     Only on where the route probes are on (`probing_on`: a Modal container, or `UMWAYI_PROBE=1`), so a test or a Mac run starts nothing.
-    None is not known. A Bedrock route is never probed (it would be a paid call). Names and fixed words only."""
+    None is not known. A Bedrock route is never probed (it would be a paid call). Names and fixed words only.
+    G-0605: `direct` is the driver's call (it already runs as the project user): no `runuser`."""
     if not probing_on(environ):
         return None
     from deploy import signin_assist
     run_one = runner or subprocess.run
 
     def runner_as_user(argv, **kw):
-        return run_one(_found(as_user(project, list(argv))), **kw)
+        return run_one(list(argv) if direct else _found(as_user(project, list(argv))), **kw)
 
     def probe(cli):
         if cli.startswith("bedrock") or cli not in signin_assist.ORDER:
@@ -741,12 +743,15 @@ def signin_probe(project, environ, which, runner=None):
     return probe
 
 
-def signin_marks(project, states, out, load=None, chown=os.chown, now=None, probe=None, environ=None) -> list:
+def signin_marks(project, states, out, load=None, chown=os.chown, now=None, probe=None, environ=None, direct=False) -> list:
     """G-0578 (owner: the rotator checks for a missing sign in and does not assign it). `states` is the answer `signin_report` already
     got from each CLI's own status command (exit code only, no model call, no output read): False marks every agent of that CLI
     `sign_in` in the readiness record (`roleseats.mark_not_ready`), True removes a `sign_in` mark of those agents, a CLI that is
     missing from `states` (no status command, a late or refused answer) changes nothing. One line per marked CLI, names only.
-    The record is written as root: the project user takes the folder and the file. Never raises; returns the marked CLI words."""
+    The record is written as root: the project user takes the folder and the file. Never raises; returns the marked CLI words.
+    G-0605 (e2e28): the slice start here runs before the driver's seed step has placed agents.yaml, so `load` can fail: one fixed line says so
+    (the exception class name only) and the driver calls this again with `direct=True` after the seed step (`Driver.signin_marks`): the
+    driver already runs as the project user, so no chown."""
     marked = []
     shown = False
     try:
@@ -784,17 +789,33 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None, prob
                 for n in by_cli.get(cli, ()):
                     if live.get(n) == "sign_in" and roleseats.mark_ready(root, n):
                         wrote = True
-        owner = _user_ids(project)
+        owner = None if direct else _user_ids(project)
         if wrote and owner:  # the record was written as root (0600): the project user and umwayi read and write it
             for path in (os.path.join(root, ".umwayi"), os.path.join(root, roleseats.READY_FILE)):
                 try:
                     chown(path, *owner)
                 except OSError:
                     pass
-    except Exception:  # noqa: BLE001  no readable agents file or record: no mark, the slice goes on
+    except Exception as err:  # noqa: BLE001  no readable agents file or record: no mark, the slice goes on
         if not shown:
             signin_lines(project, states, {}, out)
+            out(SIGNIN_UNREAD_LINE % (project.id, type(err).__name__))
     return marked
+
+
+def signin_states_word(states) -> str:
+    """G-0605: the early `states` as one environment word for the driver: `claude=1,codex=0` (names and booleans, never a secret), or `-` for none."""
+    return ",".join(f"{cli}={'1' if state else '0'}" for cli, state in sorted((states or {}).items()) if isinstance(state, bool)) or "-"
+
+
+def signin_states_of(word) -> dict:
+    """The other way: the word of `signin_states_word` back to `{cli: bool}`. A bad piece is skipped."""
+    found = {}
+    for piece in (word or "").split(","):
+        cli, _, flag = piece.partition("=")
+        if cli and flag in ("0", "1"):
+            found[cli] = flag == "1"
+    return found
 
 
 def sign_in_problem(report, files_on_volume=None) -> str | None:
@@ -1208,6 +1229,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         out(gate_env_line(env))  # G-0399 (Q-1159): the names the Claude gate check would receive, never a value
         from umwayi import helpersession as _hs
         out(_hs.mode_line(os.path.join(project.home, "root"), environ))  # G-0390: one line, the mode and its record count
+        if probing_on(environ):  # G-0605: the driver runs the marks and the probes again once agents.yaml is readable
+            env[driver.SIGNIN_ENV] = signin_states_word(final_report.get("states"))
         env[driver.WARM_ENV] = "0" if os.environ.get("UMWAYI_OPENCODE_OWN_DB") == "0" else "1"  # G-0468: the driver warms each OpenCode agent's database after its seed step
         env["UMWAYI_SEED_GOAL"] = "1" if states["seed_goal"] else "0"  # the driver child reads these two (the seed steps)
         env["UMWAYI_SEED_QUEUE"] = "1" if states["seed_queue"] else "0"

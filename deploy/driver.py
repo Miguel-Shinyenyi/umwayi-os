@@ -34,6 +34,7 @@ import datetime
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -77,6 +78,7 @@ MERGE_WAITS = "merge-wait.json"  # pull request -> the head the panel accepted a
 MERGE_ASK_COUNTS = "merge-ask-counts.json"  # Q-0506: pull request -> the day and how often the merge lane asked about it
 MAX_MERGE_ASKS_PER_DAY = 3  # Q-0506: at most this many judging asks per pull request and day, however its head moves
 OUTSIDE_ASKED = "outside-asked.json"  # Q-0463: outside pull request -> the head told to the owner (`Owner stop: yes`)
+SIGNIN_ENV = "UMWAYI_SIGNIN_STATES"  # G-0605: set by the container: the early sign-in states (`claude=1,codex=0` or `-`); the driver marks and probes after the seed step
 WARM_ENV = "UMWAYI_WARM_OPENCODE"  # G-0468: "1" from the container: warm each OpenCode agent's database once the seed has placed agents.yaml
 LOOP_ENV = "UMWAYI_LOOP"  # G-0564: the name of one loop of a project (build-1, plan-1); umwayi/goalloop.py names it in its task start line
 LANE_ENV = "UMWAYI_LANE"  # umwayi/goalloop.py: "plan" or "build"; the driver of a project with `lanes` names it
@@ -351,6 +353,22 @@ class Driver:
             return done
         except Exception:  # noqa: BLE001
             return 0
+
+    def signin_marks(self, marks=None, probe_of=None) -> list:
+        """G-0605 (e2e28): the container's sign-in marks ran before the seed step, with no readable agents.yaml, so no CLI was probed. They run
+        here, right after `warm_opencode`, with the early states of the container (`SIGNIN_ENV`, names and booleans) and the real probe,
+        direct (this driver is the project user). Only when the container asked; a failure never stops a slice. Returns the marked CLIs."""
+        word = self.environ.get(SIGNIN_ENV)
+        if word is None:
+            return []
+        try:
+            from deploy import container
+            env = dict(self.environ)
+            env[container.PROBE_ENV] = "1"
+            probe = (probe_of or container.signin_probe)(self.p, env, shutil.which, direct=True)
+            return (marks or container.signin_marks)(self.p, container.signin_states_of(word), self.out, probe=probe, environ=env, direct=True)
+        except Exception:  # noqa: BLE001
+            return []
 
     def _behind_count(self) -> int:
         """How many slices in a row the root care step left the root behind, from a small file of the home."""
@@ -916,6 +934,7 @@ class Driver:
         self.print_boot_today()
         self.print_budget_mode()
         self.warm_opencode()
+        self.signin_marks()
         self.start_judge_slice()
         self.care_root()
         self.record_merged()
