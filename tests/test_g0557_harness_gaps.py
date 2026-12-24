@@ -156,7 +156,7 @@ class AiderRowTests(Base):
         self.assertTrue(any(aiderbedrock.BUILDER_ONLY_LINE in str(p) for p in self.check(writes=False)[1]))
         self.assertTrue(any("models is required" in str(p) for p in self.check(model_line="")[1]))
         self.assertTrue(any(routeplatform.BEDROCK_ANTHROPIC_LINE in str(p) for p in self.check(model_line="    models: [us.anthropic.claude-haiku]\n")[1]))
-        self.assertTrue(any(aiderbedrock.NO_MODEL_LINE in str(p) for p in self.check(model_line="    models: [openai.gpt-oss-20b-1:0]\n")[1]))
+        self.assertTrue(any(aiderbedrock.NO_MODEL_LINE in str(p) for p in self.check(model_line="    models: [amazon.nova-pro-v1:0]\n")[1]))
 
     def test_the_route_is_a_trial_builder_only_route(self):
         self.assertEqual(routeplatform.status("bedrock-aider"), "trial")
@@ -461,6 +461,17 @@ class RenameTests(unittest.TestCase):
         self.assertEqual(clienable.cli_of("bedrock-aider"), "bedrock-aider")
         self.assertEqual(clienable.ROUTE_CLI[("opencode", "amazon-bedrock")], "bedrock-opencode")
         self.assertEqual(bedrockgate.PLATFORMS, ("bedrock", "bedrock-aider"))
+
+
+class AiderModelsTests(unittest.TestCase):
+    def test_aider_takes_the_same_eight_models_as_opencode_and_none_above_the_price_line(self):
+        from umwayi import aiderbedrock, agents
+        self.assertEqual(set(aiderbedrock.MODELS), set(agents.BEDROCK_OPENCODE_MODELS))
+        self.assertEqual(len(aiderbedrock.MODELS), 8)
+        for model in ("global.moonshotai.kimi-k3.1", "global.amazon.ergo-1.0", "amazon.nova-pro-v1:0", "qwen.qwen3-32b-v1:0"):
+            self.assertEqual(aiderbedrock.model_refused(model), aiderbedrock.NO_MODEL_LINE)
+        for model in aiderbedrock.MODELS:
+            self.assertIsNone(aiderbedrock.model_refused(model))
 
 
 if __name__ == "__main__":

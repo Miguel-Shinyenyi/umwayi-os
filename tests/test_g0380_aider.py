@@ -419,8 +419,10 @@ class SwitchTests(GateBase):
         self.assertIn("Bedrock: stop, 5 percent of the credits is left", self.verdict() or "")
         self.assertEqual(bedrockgate.PLATFORMS, ("bedrock", "bedrock-aider"))
 
-    def test_the_route_name_and_the_two_models_are_fixed(self):
-        self.assertEqual(ab.MODELS, (QWEN, GPT))
+    def test_the_route_name_and_the_eight_models_are_fixed(self):
+        self.assertEqual(len(ab.MODELS), 8)  # the same eight as OpenCode (tests/test_g0557_harness_gaps.py keeps them equal)
+        self.assertIn(QWEN, ab.MODELS)
+        self.assertIn(GPT, ab.MODELS)
         self.assertEqual(ab.ROUTE, "bedrock-aider")
 
 

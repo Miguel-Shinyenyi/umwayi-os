@@ -172,7 +172,7 @@ The test uses a fake program (a shell script) for steps 4 to 7: `tests/test_g055
   --chat-history-file $PRIVATE/chat.history.md --input-history-file $PRIVATE/input.history --llm-history-file $PRIVATE/llm.history
 ```
 
-MODEL is `qwen.qwen3-coder-next` or `openai.gpt-oss-120b-1:0`. Every flag was found in `aider/args.py` of the wheel of aider-chat 0.86.2 (read, not run); a test freezes that list. `aider --help` was not run.
+MODEL is one of the 8 ids of `aiderbedrock.MODELS` (the same eight as OpenCode; all 8 passed the Aider file task on Modal on 2026-12-24 with the `whole` edit format, exit 0, 625 to 694 tokens in, no credential hit, no outside edit; Kimi k3.1, Ergo and Nova Pro are kept out by the price rule, `qwen.qwen3-32b-v1:0` by its missing tool use). Every flag was found in `aider/args.py` of the wheel of aider-chat 0.86.2 (read, not run); a test freezes that list. `aider --help` was not run.
 
 ### The environment of the child
 
