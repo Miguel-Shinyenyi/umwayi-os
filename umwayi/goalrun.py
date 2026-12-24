@@ -3367,6 +3367,10 @@ class _Run:
         per_run = u.limits["per_run"]
         day_left = goalbudget.day_left_uu(ledger, u, agent, platform, today)
         acct = self.account()
+        if task_cap_crossed(u, acct, self.task):  # G-0597 (guide review G-0387 point 4, Q-1291): open mode ends a task after the run that crossed its cap
+            self.say(f"Budget: goal {self.goal} task {self.task} spent {acct.task_spent(self.task)} UU of its {acct.task_budgets.get(self.task)} UU, so no "
+                     "further run starts. Open mode lets the run that crosses the cap finish, not another one.")
+            self.finish("task_budget_spent")
         cap, why = acct.next_cap(self.task, per_run, day_left)
         cap, why = open_pass_cap(self, u, cap, why, f"Goal {self.goal} task {self.task}", "task",
                                  acct.task_left(self.task), acct.task_budgets.get(self.task), acct.goal_left(),
@@ -7256,6 +7260,18 @@ def _say_open_pass(run, subject, limit, have, of, per_run):
             raise _Done(Outcome(2, "", "", "record")) from None
     run.say(line)
     return per_run
+
+
+def task_cap_crossed(u, acct, task) -> bool:
+    """G-0597: True when the mode is open, the task has a whole-number budget and nothing of it is left. Capped mode ends such a task through
+    `next_cap` already; open mode let it pass for every later run (PR 558: 500 UU of a 120 UU budget). Pure; False when any figure is unknown."""
+    if budget.limited(u):
+        return False
+    try:
+        total = acct.task_budgets.get(task)
+        return isinstance(total, int) and not isinstance(total, bool) and acct.task_left(task) <= 0
+    except (KeyError, TypeError):
+        return False
 
 
 def open_pass_cap(run, u, cap, why, subject, own, own_left, own_budget, goal_left, goal_budget, day_left,

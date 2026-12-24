@@ -74,6 +74,21 @@ class Probe(Home):
         self.assertFalse(sa.has_login_files("vibe", self.home))
 
 
+class Isolation(Home):
+    def test_a_yes_for_one_cli_never_removes_another_clis_login_paths(self):
+        for rel in (".vibe/.env", ".factory/auth.v2.file", ".factory/auth.v2.key", ".codex/auth.json", ".config/opencode/export.json", ".aws/credentials"):
+            self.write(rel, "x")
+        self.assertEqual(sa.remove_login("vibe", self.home), 1)
+        for rel in (".factory/auth.v2.file", ".factory/auth.v2.key", ".codex/auth.json", ".config/opencode/export.json", ".aws/credentials"):
+            self.assertTrue(os.path.exists(os.path.join(self.home, rel)), rel)
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".vibe")))
+
+    def test_the_opencode_probe_names_the_free_model_and_no_probe_names_bedrock(self):
+        self.assertIn("opencode/big-pickle", sa.PROBE["opencode"])
+        self.assertNotIn("bedrock", " ".join(" ".join(v) for v in sa.PROBE.values()).lower())
+        self.assertNotIn("bedrock", sa.PROBE)
+
+
 class Main(Home):
     def run_main(self, argv, answers, which=lambda p: "/bin/" + p, runner=None, tty=True):
         out, started, it = [], [], iter(answers)

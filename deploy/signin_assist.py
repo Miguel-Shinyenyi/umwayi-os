@@ -69,7 +69,7 @@ PROBE = {
     "cursor": ("--trust", "--output-format", "text", "--mode", "ask", "-p", PROMPT),
     "grok": ("--output-format", "json", "--permission-mode", "plan", "-p", PROMPT),
     "agy": ("--mode", "plan", "--output-format", "json", "-p", PROMPT),
-    "opencode": ("run", PROMPT),
+    "opencode": ("run", "-m", "opencode/big-pickle", PROMPT),  # pinned to the free model: a probe can never pick a Bedrock model
 }
 # A status command that asks the vendor itself (exit 0 only when the account answers): used instead of a call where the CLI has one.
 EXIT_STATUS = {"muse": ("usage",)}

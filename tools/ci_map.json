@@ -564,6 +564,7 @@
   "tests/test_g0595_test_mode_proof.py": [],
   "tests/test_g0595_vibe_builder_redraw.py": [],
   "tests/test_g0596_signin_assist.py": [],
+  "tests/test_g0597_task_cap_open_mode.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
