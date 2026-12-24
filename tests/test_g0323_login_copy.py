@@ -144,7 +144,7 @@ class AllowlistTests(Base):
 
     def test_the_line_without_reasons_is_the_old_line(self):
         self.assertEqual(logins.line("toy", {"present": ["a"], "absent": [], "refused": ["b"]}),
-                         "project toy: sign ins on the private Volume: a present, b refused.")
+                         "project toy: login files on the private Volume (a file is not proof that a sign in works; the probe is): a present, b refused.")
 
     def test_a_slice_that_never_got_a_mount_reports_absent_and_no_reasons(self):
         report = logins.install(None, self.home)

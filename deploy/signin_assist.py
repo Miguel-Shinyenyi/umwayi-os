@@ -10,11 +10,13 @@ What it does, in order:
   1. Finds the login folder: `--home DIR`, else `HOME` when it is `/logins/<16 hex>`, else the folder of the owner of the project `self`
      in `deploy/projects.json` (made when missing), and sets `HOME` to it for every program it starts, so each CLI writes where the
      slice installs from (docs/modal-deploy.md, "The first sign-in, by hand").
-  2. Checks each CLI. A CLI with a read only status command (`umwayi/signincheck.py`, plus `codex login status` and `muse usage`) is
-     judged by that command: only the word it earns is printed, never its text. A CLI with no status command is judged by its login file
-     (names only). Vibe needs a key file: `~/.vibe/.env` with a `MISTRAL_API_KEY=` line (a container has no keyring and no browser; found on
-     Modal 2026-12-24). Only the fact that the line exists is read; the value is never read into any output.
-  3. For each CLI that is not signed in, in a terminal, asks y, n or q, then starts that CLI's own login with your keyboard and screen
+  2. Checks each CLI by a REAL probe, never by a file (owner, 2026-12-24: a login file is not proof that the sign in works). The probe is one
+     tiny headless call of the CLI itself (`Reply with the single word ok`, the argument words of `umwayi/routetable.py`) or, for Muse, its
+     `usage` command that asks the vendor. A CLI is signed in only when the probe exits 0 and its answer holds the word ok; a non-zero exit
+     is not signed in; anything else is not known. Only the word is printed, never the text. A CLI with no probe here (Claude Code, which
+     takes a token from the Secret, and Bedrock) is not known: this program never says signed in for it.
+  3. For each CLI that is not signed in, in a terminal, asks y, n or q (and, when login files of that CLI exist, deletes them first on a
+     yes: they did not work, so they are stale), then starts that CLI's own login with your keyboard and screen
      (no output is captured: this program never sees what you type, a code, a key or a token), then checks again.
   4. Closes the login folder to the group and others (mode 0700 and 0600), runs `sync`, and says what is left.
 
@@ -30,12 +32,13 @@ import subprocess
 import sys
 
 from deploy import snapshot
-from umwayi import signincheck
 
 LOGINS = "/logins"
 USER_ID = re.compile(r"[0-9a-f]{16}")
 TIMEOUT_S = 60
-SIGNED, NOT_SIGNED, UNKNOWN = signincheck.SIGNED, signincheck.NOT_SIGNED, signincheck.UNKNOWN
+PROBE_TIMEOUT_S = 150
+SIGNED, NOT_SIGNED, UNKNOWN = "signed in", "not signed in", "not known"
+MAX_TEXT = 16 * 1024
 PROGRAM = {"cursor": "agent", "bedrock": "aws"}  # the program of a CLI when its name is not the program's
 
 # CLI -> argv words after the program for the interactive login (each from the CLI's own help or the docs of docs/modal-deploy.md).
@@ -49,16 +52,31 @@ LOGIN = {
     "agy": ("login", "--no-browser"),  # `agy login --help` (2026-12-24): prints the URL, you paste the code back
     "cursor": ("login",),
     "grok": ("login", "--device-auth"),
-    "vibe": ("--setup",),  # a container has no browser: press `m` and give the key by hand; it is saved as ~/.vibe/.env
+    "vibe": ("--setup",),  # the wizard offers "Sign in with a device code" for a machine with no browser (docs.mistral.ai/vibe/code/cli/install-setup)
     "droid": (),  # its help shows no login word: it asks when it starts
     "bedrock": ("configure",),
 }
-# CLI -> argv words of a read only status command whose exit code is 0 when signed in (docs/modal-deploy.md step 4).
-EXIT_STATUS = {"codex": ("login", "status"), "muse": ("usage",), "agy": ("login", "--status")}  # codex and agy read on the Mac 2026-12-24 (exit 0 signed in)
+PROMPT = "Reply with the single word ok"
+# CLI -> argv words (after the program) of ONE tiny headless call. Each is the CLI's own words in `umwayi/routetable.py` and
+# `umwayi/routeplatform.py` (read only where the CLI has a read only word); exit 0 and the word ok in the answer is the proof.
+PROBE = {
+    "codex": ("exec", "--skip-git-repo-check", "--color", "never", PROMPT),
+    "copilot": ("--no-auto-update", "--no-color", "--silent", "-p", PROMPT),
+    "vibe": ("--trust", "-p", PROMPT),
+    "kimi": ("-p", PROMPT),
+    "amp": ("-x", PROMPT),
+    "droid": ("exec", PROMPT),
+    "cursor": ("--trust", "--output-format", "text", "--mode", "ask", "-p", PROMPT),
+    "grok": ("--output-format", "json", "--permission-mode", "plan", "-p", PROMPT),
+    "agy": ("--mode", "plan", "--output-format", "json", "-p", PROMPT),
+    "opencode": ("run", PROMPT),
+}
+# A status command that asks the vendor itself (exit 0 only when the account answers): used instead of a call where the CLI has one.
+EXIT_STATUS = {"muse": ("usage",)}
 NO_LOGIN = {"claude": "no login file here: run `claude setup-token` on your own machine and put the token in the Secret "
                       "`umwayi-cli-signin` as CLAUDE_CODE_OAUTH_TOKEN"}
 ORDER = ("claude", "codex", "opencode", "copilot", "droid", "vibe", "agy", "cursor", "grok", "kimi", "amp", "muse", "bedrock")
-VIBE_KEY = re.compile(rb"(?m)^\s*(?:export\s+)?MISTRAL_API_KEY\s*=\s*\S")
+OK_WORD = re.compile(r"(?i)\bok\b")
 
 
 def login_home(environ=None, load=None, makedirs=os.makedirs) -> str | None:
@@ -96,46 +114,57 @@ def _exists(home, rel) -> bool:
     return not stat.S_ISLNK(st.st_mode) and (stat.S_ISREG(st.st_mode) and st.st_size > 0 or stat.S_ISDIR(st.st_mode))
 
 
-def vibe_state(home) -> str:
-    """SIGNED only when `.vibe/.env` has a `MISTRAL_API_KEY=` line with a value. Reads the file for that fact; returns a word only."""
-    path = os.path.join(home, ".vibe", ".env")
-    try:
-        if os.path.islink(path):
-            return NOT_SIGNED
-        with open(path, "rb") as f:
-            return SIGNED if VIBE_KEY.search(f.read(65536)) else NOT_SIGNED
-    except OSError:
-        return NOT_SIGNED
+def login_paths(cli) -> tuple:
+    """The names (relative to the login folder) that hold the sign in of `cli`: its credential files, else its folder rule."""
+    files = snapshot.LOGIN_FILES.get(cli)
+    return tuple(files) if files else tuple(snapshot.LOGIN_PATHS.get(cli, ()))
 
 
-def files_state(cli, home) -> str:
-    """For a CLI with no status command: SIGNED when its login file (or, for a folder rule, the folder) exists, else NOT_SIGNED. A file is
-    evidence of a login, not a proof that it still works, so a CLI that has a status command never comes here."""
-    if cli == "vibe":
-        return vibe_state(home)
-    files = snapshot.LOGIN_FILES.get(cli) if hasattr(snapshot, "LOGIN_FILES") else None
-    paths = tuple(files) if files else tuple(snapshot.LOGIN_PATHS.get(cli, ()))
-    if not paths:
-        return UNKNOWN
-    need_all = bool(files)  # a credential file set (droid has two) is needed whole; a folder rule needs the folder
-    return SIGNED if (all if need_all else any)(_exists(home, p) for p in paths) else NOT_SIGNED
+def has_login_files(cli, home) -> bool:
+    """True when any login path of `cli` exists (only to decide whether stale files are to be offered for deletion, never as a sign in proof)."""
+    return any(_exists(home, p) for p in login_paths(cli))
 
 
-def run_status(argv, env, runner=subprocess.run):
+def remove_login(cli, home) -> int:
+    """Delete the login paths of `cli` under `home`: a symlink is unlinked and never followed. Returns how many paths were removed."""
+    import shutil
+    n = 0
+    for rel in login_paths(cli):
+        path = os.path.join(home, rel)
+        try:
+            if os.path.islink(path) or os.path.isfile(path):
+                os.unlink(path)
+                n += 1
+            elif os.path.isdir(path):
+                shutil.rmtree(path)
+                n += 1
+        except OSError:
+            pass
+    return n
+
+
+def run_status(argv, env, runner=subprocess.run, timeout=TIMEOUT_S):
     """(exit code or None, text, timed_out) of one read only command, the text capped, never shown."""
     try:
-        p = runner(argv, stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=TIMEOUT_S, check=False)
+        p = runner(argv, stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
         return None, "", True
     except OSError:
         return None, "", False
-    return p.returncode, (p.stdout + b"\n" + p.stderr)[:signincheck.MAX_TEXT].decode("utf-8", "replace"), False
+    return p.returncode, (p.stdout + b"\n" + p.stderr)[:MAX_TEXT].decode("utf-8", "replace"), False
+
+
+def judge(code, text, timed_out=False) -> str:
+    """SIGNED only for exit 0 with the word ok in the answer; NOT_SIGNED for a non-zero exit; else UNKNOWN. Pure."""
+    if timed_out or code is None:
+        return UNKNOWN
+    if code != 0:
+        return NOT_SIGNED
+    return SIGNED if OK_WORD.search(text or "") else UNKNOWN
 
 
 def state_of(cli, home, env, runner=subprocess.run, which=None) -> str:
-    """SIGNED, NOT_SIGNED or UNKNOWN for one CLI. Prints nothing."""
-    if cli in NO_LOGIN:
-        return UNKNOWN
+    """SIGNED, NOT_SIGNED or UNKNOWN for one CLI, by a real probe. A file is never read as proof. Prints nothing."""
     program = PROGRAM.get(cli, cli)
     path = (which or _which)(program)
     if path is None:
@@ -143,10 +172,10 @@ def state_of(cli, home, env, runner=subprocess.run, which=None) -> str:
     if cli in EXIT_STATUS:
         code, _text, timed = run_status([path, *EXIT_STATUS[cli]], env, runner)
         return UNKNOWN if timed or code is None else (SIGNED if code == 0 else NOT_SIGNED)
-    if cli in signincheck.COMMANDS:
-        code, text, timed = run_status([path, *signincheck.COMMANDS[cli]], env, runner)
-        return signincheck.judge(cli, code, text, timed)
-    return files_state(cli, home)
+    if cli in PROBE:
+        code, text, timed = run_status([path, *PROBE[cli]], env, runner, timeout=PROBE_TIMEOUT_S)
+        return judge(code, text, timed)
+    return UNKNOWN  # no probe for this CLI here: never signed in by a file
 
 
 def _which(program):
@@ -193,7 +222,7 @@ def main(argv=None, environ=None, out=print, ask=input, tty=None, runner=subproc
         out("Sign in assist: no login folder. Run it in `modal shell deploy/modal_projects.py::login_shell`, or set the owner of project "
             "`self` in deploy/projects.json.")
         return 3
-    env = dict(env0, HOME=home, NO_OPEN_BROWSER="1")  # `agent login --help`: Cursor opens no browser with it
+    env = dict(env0, HOME=home, NO_OPEN_BROWSER="1", VIBE_TOKEN_STORE="file")  # `agent login --help`: Cursor opens no browser with it
     interactive = (sys.stdin.isatty() if tty is None else tty) and not check_only
     names = [c for c in ORDER if only is None or c in only]
     rows = [(c, state_of(c, home, env, runner, which)) for c in names]
@@ -202,6 +231,7 @@ def main(argv=None, environ=None, out=print, ask=input, tty=None, runner=subproc
     for cli, why in NO_LOGIN.items():
         if cli in names:
             out(f"{cli}: {why}.")
+    states = dict(rows)
     for cli in todo(rows):
         if not interactive:
             continue
@@ -209,33 +239,41 @@ def main(argv=None, environ=None, out=print, ask=input, tty=None, runner=subproc
         words = LOGIN[cli]
         out(f"{cli} is not signed in. Its own login is: {' '.join((program,) + words)}")
         if cli == "vibe":
-            out("Vibe: a container has no browser. Press m, then give your Mistral key by hand (a free key from the Mistral console works). "
-                "It is saved in ~/.vibe/.env on the login Volume. Never paste the key to anyone.")
+            out("Vibe: in the wizard choose \"Sign in with a device code\", open the link on any device and enter the code. The sign in is kept in "
+                "~/.vibe (VIBE_TOKEN_STORE=file), because a container has no keyring.")
         if cli == "copilot":
             out("Copilot: a container has no credential store. When it asks to keep the token in a plain text file under ~/.copilot/, answer yes: "
                 "it exits with status 1 and saves nothing if it cannot ask.")
-        answer = ask(f"Sign in {cli} now? [y = yes, n = skip, q = stop] ").strip().lower()
+        stale = has_login_files(cli, home)
+        if stale:
+            out(f"{cli}: its login files exist but the probe failed, so they are stale. They are deleted first (only {cli}'s own login paths).")
+        answer = ask(f"{'Delete the stale files and sign' if stale else 'Sign'} in {cli} now? [y = yes, n = skip, q = stop] ").strip().lower()
         if answer == "q":
             break
         if answer != "y":
             continue
+        if stale:
+            out(f"{cli}: {remove_login(cli, home)} login path(s) deleted.")
         path = (which or _which)(program)
         if path is None:
             out(f"{cli}: the program {program} is not installed in this image. Nothing was started.")
             continue
         call([path, *words], env=env)  # your keyboard and screen: nothing is captured here
-        after = state_of(cli, home, env, runner, which)
+        after = state_of(cli, home, env, runner, which)  # the same real probe, again
+        states[cli] = after
         out(f"Sign-in check: {cli} {after}")
     lock_down(home)
     try:
         os.sync()
     except OSError:
         pass
-    left = todo([(c, state_of(c, home, env, runner, which)) for c in names]) if interactive else todo(rows)
+    left = todo(list(states.items()))
     if left:
         out("Still not signed in: " + ", ".join(left) + ". Run `python3 -m deploy.signin_assist` again, or leave them: their agents are not drawn.")
     else:
-        out("Every CLI that can be checked is signed in. Type exit now: the next slice reads these sign ins and umwayi goes on.")
+        unproven = [c for c, st in states.items() if st == UNKNOWN]
+        out("Every CLI with a probe passed it." + (f" Not proven here: {', '.join(unproven)}." if unproven else "")
+            + " Type exit now: the next slice reads these sign ins and umwayi goes on.")
     return 0 if not left else 1
 
 

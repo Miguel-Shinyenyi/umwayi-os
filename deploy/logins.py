@@ -521,7 +521,7 @@ def line(project_id, report) -> str:
     reasons = report.get("reasons") or {}
     parts = [f"{cli} {state}" + (f" ({reasons[cli]})" if state == "refused" and reasons.get(cli) in REASONS else "")
              for state in ("present", "absent", "refused", "off") for cli in report.get(state, ())]
-    return f"project {project_id}: sign ins on the private Volume: {', '.join(parts) or 'none'}."
+    return f"project {project_id}: login files on the private Volume (a file is not proof that a sign in works; the probe is): {', '.join(parts) or 'none'}."
 
 
 def owner_for_project(projects, project_id) -> str | None:
