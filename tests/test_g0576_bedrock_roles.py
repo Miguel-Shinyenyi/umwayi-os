@@ -67,6 +67,7 @@ class ConfigTests(Base):
         self.assertEqual(len(reader["permissions"]), len(builder["permissions"]) + len(agents.BEDROCK_OPENCODE_READ_DENY))
         self.assertEqual(reader["permissions"][0], {"action": "*", "resource": "*", "effect": "ask"})  # the credential denies stay for the reader too
         self.assertIn(("read", "~/.aws/**"), denies(reader))
+        self.assertIn(("edit", "*"), denies(reader))  # G-0581: the one name the real OpenCode 2.3.0 needs; edit and write left its tool list with it
 
 
 class SeatTests(Base):

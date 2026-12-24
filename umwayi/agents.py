@@ -392,7 +392,7 @@ BEDROCK_OPENCODE_DENY = (
 )
 # G-0576 (owner, 2026-12-24: the Bedrock builders may take the other roles too): a row with `read_only: true` is a reader (tester, guide, judge). Its config
 # denies every edit and write of the harness, so a reader cannot change the tree (the tree check of a read only role stays as the second line). The shell stays
-# as the rules of the project allow it: a tester must run its targeted tests. The action words are the ones of OpenCode's permission names (not proven on the real CLI).
+# as the rules of the project allow it: a tester must run its targeted tests. On the real CLI (opencode 2.3.0, G-0581) one `edit` deny alone takes `edit` and `write` out of the tool list; `write` and `patch` stay as the second name of the same kind (docs/bedrock-harnesses.md).
 BEDROCK_OPENCODE_READ_DENY = (("edit", "*"), ("write", "*"), ("patch", "*"))
 READ_ONLY_ONLY_LINE = "read_only is only for an OpenCode agent on the provider amazon-bedrock"
 READ_ONLY_BUILDER_LINE = "is a read only agent (read_only: true), so it holds no builder seat"
