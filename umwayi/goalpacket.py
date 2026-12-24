@@ -51,14 +51,14 @@ STATES = ("queued", "running", "in review", "needs owner", "merged", "failed", "
 TRANSITIONS = {
     "queued": ("running", "needs owner", "stopped"),
     "running": ("in review", "failed", "needs owner", "stopped", "queued"),  # queued: G-0256, a lost task goes on
-    "in review": ("merged",),
+    "in review": ("merged", "queued"),  # queued: G-0569, the gate stopped at this task or a restack met a conflict
     "needs owner": ("queued", "stopped", "merged"),  # merged: its own pull request was merged while it waited (Q-0446)
     "merged": (),
     "failed": ("merged",),  # merged: its own pull request was merged after the task failed (Q-0592)
     "stopped": (),
 }
 REASONS = {
-    "queued": ("approved", "answered", "resumed", "root_current"),
+    "queued": ("approved", "answered", "resumed", "root_current", "gate_conflict", "gate_failed", "restack_conflict"),
     "running": ("start",),
     "in review": ("checked",),
     "merged": ("observed", "declared"),

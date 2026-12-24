@@ -5282,7 +5282,7 @@ class Q0604RecheckTests(goalsupport.GoalCase):
             word, number, tasks = goalcombine.publish(
                 self.root, goal, "o/n", when=self.when, main_tip="a" * 40, run=self.git_fake(tips, calls),
                 gh_run=self.gh_fake(gh_out), run_tester=tester, run_guide=guide,
-                start_fix=start_fix, say=(said.append if said is not None else None))
+                start_fix=start_fix, say=(said.append if said is not None else None), gate=False)
         return word, number, tasks, calls, pushed
 
     def test_all_pass_runs_each_tasks_checks_on_the_goal_branch_and_opens_the_pull_request(self):

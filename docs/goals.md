@@ -112,6 +112,7 @@ Off by default. With `"goal_pr": "goal"` in `umwayi.json`, a goal is published a
 - **Not in this mode:** the conflict step, the repair try, the CI fix try and the ready step of a task's own pull request. Their code reads one branch as both the pull request's head and the task's branch, and a goal's pull request has another head. In this mode the loop says one line (`Goal pull request #N: in goal mode a conflict with main or a red check is not repaired by the loop. It waits for you.`) and does none of them.
 
 Test: `tests/goal/test_goal_pr_mode.py`.
+A combined goal (`pr: goal`) merges through a checked gate, one check run per merge (G-0569, owner order 2026-12-24): [goal-gate.md](goal-gate.md).
 
 ### A failed task is worked again by itself (G-0256)
 

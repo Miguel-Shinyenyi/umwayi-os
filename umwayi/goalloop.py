@@ -715,6 +715,8 @@ def _combine(ctx, st):
             goalci.once(ctx.say, st.said, "combine_conflict", goal, second,
                         goalcombine.describe_conflict(goal, tasks, second, third))
             st.idle = False
+        elif word == "gate":
+            st.idle = False  # G-0569: the gate said its one line and requeued the tasks from the stop on
         elif word == "ask":
             # point 4: the fix cap asked the owner with the one line already; the goal waits for the owner now
             goalci.once(ctx.say, st.said, "combine_ask", goal, "",
