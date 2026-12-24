@@ -60,6 +60,25 @@ class States(Home):
         self.assertEqual(sa.state_of("muse", self.home, {}, bad, which=lambda p: "/bin/" + p), sa.NOT_SIGNED)
 
 
+class VerifiedWords(unittest.TestCase):
+    """Read from each CLI's own `--help` on the Mac, 2026-12-24."""
+    def test_agy_signs_in_without_a_browser_and_is_checked_by_its_status_flag(self):
+        self.assertEqual(sa.LOGIN["agy"], ("login", "--no-browser"))
+        self.assertEqual(sa.EXIT_STATUS["agy"], ("login", "--status"))
+        calls = []
+
+        def runner(argv, **kw):
+            calls.append(argv)
+            return SimpleNamespace(returncode=1, stdout=b"", stderr=b"")
+        self.assertEqual(sa.state_of("agy", "/nowhere", {}, runner, which=lambda p: "/bin/" + p), sa.NOT_SIGNED)
+        self.assertEqual(calls[0][1:], ["login", "--status"])
+
+    def test_the_other_login_words(self):
+        self.assertEqual(sa.LOGIN["codex"], ("login", "--device-auth"))
+        self.assertEqual(sa.LOGIN["grok"], ("login", "--device-auth"))
+        self.assertEqual(sa.LOGIN["copilot"], ("login", "--device-code"))
+
+
 class Main(Home):
     def run_main(self, argv, answers, which=lambda p: "/bin/" + p, runner=None, tty=True):
         out, started, it = [], [], iter(answers)

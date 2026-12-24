@@ -46,7 +46,7 @@ LOGIN = {
     "copilot": ("login", "--device-code"),
     "kimi": ("login",),
     "amp": ("login",),
-    "agy": ("login",),
+    "agy": ("login", "--no-browser"),  # `agy login --help` (2026-12-24): prints the URL, you paste the code back
     "cursor": ("login",),
     "grok": ("login", "--device-auth"),
     "vibe": ("--setup",),  # a container has no browser: press `m` and give the key by hand; it is saved as ~/.vibe/.env
@@ -54,7 +54,7 @@ LOGIN = {
     "bedrock": ("configure",),
 }
 # CLI -> argv words of a read only status command whose exit code is 0 when signed in (docs/modal-deploy.md step 4).
-EXIT_STATUS = {"codex": ("login", "status"), "muse": ("usage",)}
+EXIT_STATUS = {"codex": ("login", "status"), "muse": ("usage",), "agy": ("login", "--status")}  # codex and agy read on the Mac 2026-12-24 (exit 0 signed in)
 NO_LOGIN = {"claude": "no login file here: run `claude setup-token` on your own machine and put the token in the Secret "
                       "`umwayi-cli-signin` as CLAUDE_CODE_OAUTH_TOKEN"}
 ORDER = ("claude", "codex", "opencode", "copilot", "droid", "vibe", "agy", "cursor", "grok", "kimi", "amp", "muse", "bedrock")
@@ -140,12 +140,12 @@ def state_of(cli, home, env, runner=subprocess.run, which=None) -> str:
     path = (which or _which)(program)
     if path is None:
         return UNKNOWN  # not installed in this image: nothing to sign in
-    if cli in signincheck.COMMANDS:
-        code, text, timed = run_status([path, *signincheck.COMMANDS[cli]], env, runner)
-        return signincheck.judge(cli, code, text, timed)
     if cli in EXIT_STATUS:
         code, _text, timed = run_status([path, *EXIT_STATUS[cli]], env, runner)
         return UNKNOWN if timed or code is None else (SIGNED if code == 0 else NOT_SIGNED)
+    if cli in signincheck.COMMANDS:
+        code, text, timed = run_status([path, *signincheck.COMMANDS[cli]], env, runner)
+        return signincheck.judge(cli, code, text, timed)
     return files_state(cli, home)
 
 
@@ -193,7 +193,7 @@ def main(argv=None, environ=None, out=print, ask=input, tty=None, runner=subproc
         out("Sign in assist: no login folder. Run it in `modal shell deploy/modal_projects.py::login_shell`, or set the owner of project "
             "`self` in deploy/projects.json.")
         return 3
-    env = dict(env0, HOME=home)
+    env = dict(env0, HOME=home, NO_OPEN_BROWSER="1")  # `agent login --help`: Cursor opens no browser with it
     interactive = (sys.stdin.isatty() if tty is None else tty) and not check_only
     names = [c for c in ORDER if only is None or c in only]
     rows = [(c, state_of(c, home, env, runner, which)) for c in names]
@@ -211,6 +211,9 @@ def main(argv=None, environ=None, out=print, ask=input, tty=None, runner=subproc
         if cli == "vibe":
             out("Vibe: a container has no browser. Press m, then give your Mistral key by hand (a free key from the Mistral console works). "
                 "It is saved in ~/.vibe/.env on the login Volume. Never paste the key to anyone.")
+        if cli == "copilot":
+            out("Copilot: a container has no credential store. When it asks to keep the token in a plain text file under ~/.copilot/, answer yes: "
+                "it exits with status 1 and saves nothing if it cannot ask.")
         answer = ask(f"Sign in {cli} now? [y = yes, n = skip, q = stop] ").strip().lower()
         if answer == "q":
             break
