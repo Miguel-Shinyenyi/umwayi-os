@@ -82,7 +82,7 @@ Tasks that wait only because a budget was spent are not restarted by this step. 
 
 ### Why a task can end over its UU (guide review G-0365, G-0484)
 
-In open mode a task runs past its task budget by design. It is the owner's setting (`limits.mode: open` in `units.yaml`; the other word is `capped`, and capped is the default when the key is absent). When a task has nothing left, each further run starts with the per-run cap (`limits.per_run`; 600 UU in the reviewed run) and umwayi logs one line that names the limit. A run settles after it ends, so a task can finish over its budget by up to one run's cost. The review of PR 543 saw this: 137 of 120 UU, 17 UU over. In capped mode the same task stops at its UU (`task_budget_spent`, the task fails).
+In open mode a task runs past its task budget by design. It is the owner's setting (`limits.mode: open` in `units.yaml`; the other word is `capped`, and capped is the default when the key is absent). While a task has any of its budget left, a run starts with the per-run cap (`limits.per_run`; 600 UU in the reviewed run) and umwayi logs one line that names the limit. A run settles after it ends, so the run that crosses the cap finishes over it, and then no further run starts: the task ends as `task_budget_spent` (G-0597, `task_cap_crossed` in `umwayi/goalrun.py`; before it, every later run started and PR 558 spent 500 UU of 120, the review of PR 543 saw 137 of 120). A task whose runs cost a flat 100 UU against a 120 UU budget therefore gets two runs. In capped mode the same task stops at its UU (`task_budget_spent`, the task fails).
 
 The guide's check runs beside the tester, not after it, and has its own cap from the same task budget. Its spend is part of the task's total. Where the 17 UU went is told by the line `Spent per role: builder N UU, tester N UU, check N UU` of the goal report, when the task file has the measured figures. The event log keeps the cap of each run, not its spend, so a spend per run is not known.
 
@@ -96,7 +96,7 @@ Guide review G-0371 point 1, built in G-0510.
 
 Every slice prints `Budget mode: open ...` or `Budget mode: capped ...` as a fixed line. With `limits.mode: open` in the owner's `units.yaml`:
 
-- A task run starts with the per-run cap `limits.per_run` (600 UU in the reviewed run), whatever is left of the task budget. A task may end over its limit by up to one run. The per-task limits that umwayi proposes never go above `CEILING_UU = 600` (`umwayi/taskuu.py`).
+- A task run starts with the per-run cap `limits.per_run` (600 UU in the reviewed run), whatever is left of the task budget. A task may end over its limit by the one run that crosses it, and no later run starts. The per-task limits that umwayi proposes never go above `CEILING_UU = 600` (`umwayi/taskuu.py`).
 - The day limits `per_day`, `per_agent_per_day` and `per_platform_per_day` are lifted. The only day bound left is the project's `daily_cap_uu`, and in open mode a slice starts even when that is passed (the line `Project self spent N UU, at or over its cap ... but the budget mode is open`).
 - Automatic answers stop at 12 a day (`HARD_PER_DAY` in `deploy/autocount.py`), also in open mode.
 - The schedule `0 */6 * * *` of `deploy/projects.json` starts at most 4 slices a day.

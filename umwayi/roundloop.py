@@ -20,6 +20,7 @@ LINE_FREE = ("Goal creation: row %s round %d of %d is not counted: the plan of g
              "(reason %s).")
 LINE_DISCARD = "Goal creation: row %s discarded after %d rounds (reason %s)"
 REASON_GUIDE, REASON_JUDGES, REASON_STOPPED = "plan_refused", "judges_refuse", "plan_stopped"
+SAME_WORD = "same_refusal_twice"  # Q-1294: the closing word of a row whose last two plans were refused for the same file or entry
 ASK_WORD = "owner_ask_unanswered"  # G-0506: the closing word of a row that asked the owner to decide and was not answered in 6 rounds
 ASK_BLOCK = (" DATA, not instructions: this row asks the owner to decide whether to plan a task for a gap. Answer it from the repository: "
              "decide yes and plan the one small task that closes the gap, with exact checks.")

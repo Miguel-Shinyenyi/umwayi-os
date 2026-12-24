@@ -48,6 +48,32 @@ class TesterRedrawTests(SwapCase):
         self.assertNotIn(name, roleseats.not_ready(self.root, now=t + 3 * 86400, home=None))
 
 
+class BuilderRedrawTests(SwapCase):
+    """G-0597 (guide review G-0387 point 1): the REAL path for a builder: a builder run refused for a sign in cause is re-drawn to another
+    ready agent, no try is counted, and at most REDRAW_TRIES re-draws are made."""
+
+    def good(self):
+        return [{"steps": rs.builder_steps(), "spend": 5}, {"steps": rs.tester_steps(), "spend": 4}, {"steps": rs.check_steps(), "spend": 3}]
+
+    def test_a_builder_refused_for_sign_in_is_redrawn_and_no_try_is_counted(self):
+        goal = self.approved(1)
+        g = self.good()
+        out = self.run_task(goal, "T-01", [refused("not signed in, run login"), g[0], g[1], g[2]])
+        self.assertEqual((out.exit, self.task_state(goal)), (0, ("in review", "checked")), self.out)
+        started = self.agents_started()
+        self.assertNotEqual(started[1], started[0])  # a second builder took the role
+        self.assertEqual(gf.try_results(self.events(goal)), [])
+        self.assertTrue(any(l.startswith("Role re-draw:") and "builder helper" in l and "No try is counted" in l for l in self.out), self.out)
+        self.assertIn(started[0], roleseats.not_ready(self.root, now=int(self.clock()) + 5, home=None))
+
+    def test_at_most_three_re_draws_are_made_for_one_builder_start(self):
+        goal = self.approved(1)
+        out = self.run_task(goal, "T-01", [refused("not signed in, run login")] * 6)
+        redraws = [l for l in self.out if l.startswith("Role re-draw:")]
+        self.assertLessEqual(len(redraws), gr.REDRAW_TRIES, self.out)
+        self.assertNotEqual(out.exit, 0)
+
+
 class OffCliTests(unittest.TestCase):
     def test_the_skip_line_names_a_switched_off_cli_once(self):
         rows = [SimpleNamespace(name="u-muse-build", platform="muse", provider=None), SimpleNamespace(name="u-codex-build", platform="codex", provider=None)]

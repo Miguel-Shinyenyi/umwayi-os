@@ -1,736 +1,736 @@
 {
  "files": {
   "tests/adapters/test_claude_code.py": {
-   "seconds": 20.3,
+   "seconds": 20.9,
    "shard": 2
   },
   "tests/adapters/test_core_for_adapters.py": {
-   "seconds": 4.9,
+   "seconds": 4.8,
    "shard": 2
   },
   "tests/adapters/test_kiro.py": {
-   "seconds": 15.7,
+   "seconds": 14.3,
    "shard": 6
   },
   "tests/adapters/test_opencode_plugin.py": {
-   "seconds": 45.9,
-   "shard": 4
+   "seconds": 45.1,
+   "shard": 3
   },
   "tests/adapters/test_opencode_rules.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/adapters/test_refusal_shape.py": {
-   "seconds": 0.8,
-   "shard": 1
+   "seconds": 0.9,
+   "shard": 5
   },
   "tests/adapters/test_stdio.py": {
-   "seconds": 13.8,
-   "shard": 5
+   "seconds": 11.0,
+   "shard": 4
   },
   "tests/adapters/test_stop_hook.py": {
-   "seconds": 8.6,
-   "shard": 3
+   "seconds": 8.5,
+   "shard": 1
   },
   "tests/agents/test_agent_socket_env.py": {
-   "seconds": 0.7,
-   "shard": 6
+   "seconds": 0.8,
+   "shard": 2
   },
   "tests/agents/test_agents_acp.py": {
-   "seconds": 55.9,
-   "shard": 5
+   "seconds": 53.5,
+   "shard": 6
   },
   "tests/agents/test_agents_chain.py": {
-   "seconds": 4.9,
-   "shard": 4
+   "seconds": 4.3,
+   "shard": 5
   },
   "tests/agents/test_agents_chat.py": {
-   "seconds": 130.1,
-   "shard": 5
+   "seconds": 128.3,
+   "shard": 7
   },
   "tests/agents/test_agents_claude_acp_chat.py": {
-   "seconds": 190.7,
-   "shard": 3
+   "seconds": 190.0,
+   "shard": 5
   },
   "tests/agents/test_agents_claude_acp_gate.py": {
-   "seconds": 32.7,
-   "shard": 4
+   "seconds": 32.3,
+   "shard": 3
   },
   "tests/agents/test_agents_claude_acp_turns.py": {
-   "seconds": 10.5,
-   "shard": 5
+   "seconds": 7.9,
+   "shard": 6
   },
   "tests/agents/test_agents_claude_login.py": {
-   "seconds": 22.4,
-   "shard": 5
+   "seconds": 20.7,
+   "shard": 7
   },
   "tests/agents/test_agents_file.py": {
-   "seconds": 25.4,
+   "seconds": 26.9,
    "shard": 4
   },
   "tests/agents/test_agents_gate.py": {
-   "seconds": 33.1,
-   "shard": 5
+   "seconds": 29.0,
+   "shard": 3
   },
   "tests/agents/test_agents_guard.py": {
    "seconds": 4.7,
-   "shard": 6
+   "shard": 3
   },
   "tests/agents/test_agents_kiro_run.py": {
-   "seconds": 33.4,
+   "seconds": 33.7,
    "shard": 3
   },
   "tests/agents/test_agents_login.py": {
-   "seconds": 46.7,
-   "shard": 5
+   "seconds": 45.3,
+   "shard": 6
   },
   "tests/agents/test_agents_opencode_chat.py": {
-   "seconds": 80.9,
+   "seconds": 74.1,
    "shard": 5
   },
   "tests/agents/test_agents_opencode_config.py": {
-   "seconds": 0.8,
-   "shard": 1
-  },
-  "tests/agents/test_agents_opencode_faults.py": {
-   "seconds": 11.6,
+   "seconds": 1.2,
    "shard": 6
   },
+  "tests/agents/test_agents_opencode_faults.py": {
+   "seconds": 10.7,
+   "shard": 7
+  },
   "tests/agents/test_agents_opencode_file.py": {
-   "seconds": 21.1,
-   "shard": 5
+   "seconds": 16.5,
+   "shard": 6
   },
   "tests/agents/test_agents_opencode_gate.py": {
-   "seconds": 61.4,
-   "shard": 5
+   "seconds": 47.6,
+   "shard": 7
   },
   "tests/agents/test_agents_opencode_run.py": {
-   "seconds": 22.1,
-   "shard": 3
+   "seconds": 23.9,
+   "shard": 2
   },
   "tests/agents/test_agents_opencode_turns.py": {
-   "seconds": 23.0,
+   "seconds": 22.8,
    "shard": 4
   },
   "tests/agents/test_agents_run.py": {
-   "seconds": 54.8,
-   "shard": 4
+   "seconds": 51.9,
+   "shard": 5
   },
   "tests/agents/test_broker_wiring.py": {
-   "seconds": 5.0,
-   "shard": 3
+   "seconds": 4.9,
+   "shard": 4
   },
   "tests/agents/test_claude_acp_package.py": {
-   "seconds": 0.4,
-   "shard": 3
+   "seconds": 0.3,
+   "shard": 6
   },
   "tests/agents/test_confined_run.py": {
-   "seconds": 4.4,
-   "shard": 4
+   "seconds": 2.4,
+   "shard": 5
   },
   "tests/agents/test_fake_opencode.py": {
-   "seconds": 10.0,
-   "shard": 4
+   "seconds": 10.7,
+   "shard": 3
   },
   "tests/agents/test_g0574_exit_cause.py": {
-   "seconds": 7.5,
-   "shard": 4
+   "seconds": 0.4,
+   "shard": 6
   },
   "tests/agents/test_kiro_hook_root.py": {
-   "seconds": 0.5,
-   "shard": 6
+   "seconds": 0.6,
+   "shard": 5
   },
   "tests/agents/test_kiro_whoami_timeout.py": {
    "seconds": 42.7,
-   "shard": 3
-  },
-  "tests/agents/test_launch_env.py": {
-   "seconds": 5.7,
-   "shard": 5
-  },
-  "tests/agents/test_login_wizard.py": {
-   "seconds": 9.2,
    "shard": 2
   },
+  "tests/agents/test_launch_env.py": {
+   "seconds": 4.6,
+   "shard": 4
+  },
+  "tests/agents/test_login_wizard.py": {
+   "seconds": 9.7,
+   "shard": 5
+  },
   "tests/agents/test_muse_platform.py": {
-   "seconds": 9.0,
+   "seconds": 8.2,
    "shard": 2
   },
   "tests/agents/test_opencode_models.py": {
-   "seconds": 4.8,
+   "seconds": 5.1,
    "shard": 3
   },
   "tests/agents/test_opencode_mutants.py": {
-   "seconds": 13.4,
-   "shard": 4
+   "seconds": 13.3,
+   "shard": 3
   },
   "tests/agents/test_opencode_private.py": {
-   "seconds": 2.9,
-   "shard": 1
+   "seconds": 3.7,
+   "shard": 5
   },
   "tests/agents/test_other_credentials.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/agents/test_proc_fallback.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/agents/test_sandbox_settings.py": {
-   "seconds": 3.0,
-   "shard": 3
+   "seconds": 2.5,
+   "shard": 4
   },
   "tests/agents/test_seatbelt_claude_tmpdir.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/agents/test_seatbelt_no_nested_sandbox.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/agents/test_seatbelt_wiring.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/agents/test_token_env.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/agents/test_token_login.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/agents/test_token_pass.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/agents/test_unchecked_tool_calls.py": {
-   "seconds": 5.8,
+   "seconds": 5.3,
    "shard": 6
   },
   "tests/autonomy/test_gates.py": {
-   "seconds": 76.6,
-   "shard": 4
+   "seconds": 54.7,
+   "shard": 7
   },
   "tests/autonomy/test_guards.py": {
-   "seconds": 7.3,
-   "shard": 5
+   "seconds": 5.7,
+   "shard": 4
   },
   "tests/autonomy/test_inputs.py": {
-   "seconds": 23.6,
+   "seconds": 19.7,
    "shard": 5
   },
   "tests/autonomy/test_off.py": {
-   "seconds": 17.4,
-   "shard": 5
-  },
-  "tests/autonomy/test_score.py": {
-   "seconds": 0.0,
-   "shard": 5
-  },
-  "tests/autonomy/test_status.py": {
-   "seconds": 9.2,
-   "shard": 5
-  },
-  "tests/autonomy/test_text_blind.py": {
-   "seconds": 3.8,
-   "shard": 4
-  },
-  "tests/budget/test_calibrate.py": {
-   "seconds": 6.5,
-   "shard": 2
-  },
-  "tests/budget/test_capture.py": {
-   "seconds": 2.2,
-   "shard": 3
-  },
-  "tests/budget/test_change_values.py": {
-   "seconds": 0.0,
-   "shard": 5
-  },
-  "tests/budget/test_credits.py": {
-   "seconds": 0.0,
-   "shard": 5
-  },
-  "tests/budget/test_end_to_end.py": {
    "seconds": 14.2,
    "shard": 3
   },
-  "tests/budget/test_g0589_fast_failure.py": {
-   "seconds": 7.5,
+  "tests/autonomy/test_score.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/autonomy/test_status.py": {
+   "seconds": 6.0,
+   "shard": 2
+  },
+  "tests/autonomy/test_text_blind.py": {
+   "seconds": 3.7,
+   "shard": 3
+  },
+  "tests/budget/test_calibrate.py": {
+   "seconds": 5.8,
+   "shard": 1
+  },
+  "tests/budget/test_capture.py": {
+   "seconds": 2.0,
    "shard": 4
+  },
+  "tests/budget/test_change_values.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/budget/test_credits.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/budget/test_end_to_end.py": {
+   "seconds": 13.9,
+   "shard": 2
+  },
+  "tests/budget/test_g0589_fast_failure.py": {
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/budget/test_goal_shares.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/budget/test_goal_shares_yaml.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/budget/test_ledger.py": {
-   "seconds": 7.9,
-   "shard": 3
+   "seconds": 9.1,
+   "shard": 4
   },
   "tests/budget/test_limits.py": {
-   "seconds": 18.6,
-   "shard": 4
+   "seconds": 18.9,
+   "shard": 5
   },
   "tests/budget/test_pacing.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/budget/test_providers.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/budget/test_public_mark.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/budget/test_readings.py": {
-   "seconds": 9.5,
-   "shard": 6
+   "seconds": 7.5,
+   "shard": 2
   },
   "tests/budget/test_run_golden.py": {
-   "seconds": 7.6,
-   "shard": 5
+   "seconds": 6.1,
+   "shard": 6
   },
   "tests/budget/test_run_options.py": {
-   "seconds": 21.2,
-   "shard": 3
+   "seconds": 22.0,
+   "shard": 5
   },
   "tests/budget/test_status.py": {
-   "seconds": 3.3,
-   "shard": 2
+   "seconds": 4.0,
+   "shard": 7
   },
   "tests/budget/test_stop_and_heads_up.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/budget/test_telemetry.py": {
-   "seconds": 67.2,
-   "shard": 6
+   "seconds": 60.8,
+   "shard": 4
   },
   "tests/budget/test_units.py": {
-   "seconds": 6.1,
-   "shard": 3
+   "seconds": 5.7,
+   "shard": 7
   },
   "tests/budget/test_video_gate.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/goal/test_answer_allowance.py": {
-   "seconds": 3.3,
+   "seconds": 1.4,
    "shard": 3
   },
   "tests/goal/test_answer_rerun.py": {
-   "seconds": 0.3,
-   "shard": 4
+   "seconds": 0.4,
+   "shard": 2
   },
   "tests/goal/test_answered_kept_branch.py": {
-   "seconds": 1.9,
-   "shard": 2
+   "seconds": 1.8,
+   "shard": 6
   },
   "tests/goal/test_approvals.py": {
    "seconds": 0.5,
    "shard": 3
   },
   "tests/goal/test_blocked.py": {
-   "seconds": 3.9,
-   "shard": 5
+   "seconds": 3.7,
+   "shard": 4
   },
   "tests/goal/test_broker_lost.py": {
-   "seconds": 1.1,
-   "shard": 1
+   "seconds": 2.0,
+   "shard": 4
   },
   "tests/goal/test_budget.py": {
    "seconds": 0.3,
-   "shard": 6
+   "shard": 2
   },
   "tests/goal/test_card_commands.py": {
    "seconds": 0.1,
-   "shard": 1
+   "shard": 5
   },
   "tests/goal/test_check_answer_limits.py": {
-   "seconds": 0.3,
+   "seconds": 0.4,
    "shard": 4
   },
   "tests/goal/test_cli.py": {
-   "seconds": 9.3,
-   "shard": 6
+   "seconds": 9.8,
+   "shard": 2
   },
   "tests/goal/test_closed_pr_once.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/goal/test_docs_parts.py": {
-   "seconds": 1.2,
-   "shard": 6
+   "seconds": 3.6,
+   "shard": 4
   },
   "tests/goal/test_entries.py": {
-   "seconds": 1.5,
-   "shard": 3
+   "seconds": 0.5,
+   "shard": 6
   },
   "tests/goal/test_exit_role.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/goal/test_failed_report.py": {
    "seconds": 4.1,
-   "shard": 3
+   "shard": 1
   },
   "tests/goal/test_failwrite.py": {
-   "seconds": 12.1,
+   "seconds": 18.0,
    "shard": 3
   },
   "tests/goal/test_fake_date.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/goal/test_files.py": {
-   "seconds": 0.6,
-   "shard": 2
+   "seconds": 0.4,
+   "shard": 7
   },
   "tests/goal/test_fix_published_after_main_merge.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/goal/test_fix_transitions.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/goal/test_fix_try_mark.py": {
-   "seconds": 0.7,
-   "shard": 3
+   "seconds": 0.8,
+   "shard": 4
   },
   "tests/goal/test_fix_try_runner.py": {
-   "seconds": 9.3,
-   "shard": 4
+   "seconds": 7.1,
+   "shard": 1
   },
   "tests/goal/test_g0501_no_build_start.py": {
-   "seconds": 7.5,
-   "shard": 1
+   "seconds": 0.8,
+   "shard": 2
   },
   "tests/goal/test_g0514_no_fix_start.py": {
-   "seconds": 7.5,
-   "shard": 6
+   "seconds": 0.7,
+   "shard": 7
   },
   "tests/goal/test_g0518_clean_fix_start.py": {
-   "seconds": 7.5,
-   "shard": 3
+   "seconds": 3.7,
+   "shard": 2
   },
   "tests/goal/test_g0520_prune_missing.py": {
-   "seconds": 7.5,
-   "shard": 2
+   "seconds": 3.5,
+   "shard": 4
   },
   "tests/goal/test_g0522_kept_commit_cycle.py": {
-   "seconds": 7.5,
-   "shard": 4
+   "seconds": 1.6,
+   "shard": 1
   },
   "tests/goal/test_g0523_dirty_scope.py": {
-   "seconds": 7.5,
-   "shard": 5
+   "seconds": 2.0,
+   "shard": 1
   },
   "tests/goal/test_g0526_merge_noise.py": {
-   "seconds": 7.5,
-   "shard": 1
+   "seconds": 2.9,
+   "shard": 7
   },
   "tests/goal/test_g0526_scope_revert.py": {
-   "seconds": 7.5,
-   "shard": 2
+   "seconds": 1.7,
+   "shard": 5
   },
   "tests/goal/test_g0533_noise_reach.py": {
-   "seconds": 7.5,
-   "shard": 5
+   "seconds": 0.9,
+   "shard": 3
   },
   "tests/goal/test_g0535_tracked_noise.py": {
-   "seconds": 7.5,
-   "shard": 3
-  },
-  "tests/goal/test_g0537_fix_try_why.py": {
-   "seconds": 7.5,
-   "shard": 4
-  },
-  "tests/goal/test_g0539_fix_carry.py": {
-   "seconds": 7.5,
-   "shard": 3
-  },
-  "tests/goal/test_g0542_blocked_line.py": {
-   "seconds": 7.5,
-   "shard": 4
-  },
-  "tests/goal/test_g0567_exit_cause.py": {
-   "seconds": 7.5,
-   "shard": 2
-  },
-  "tests/goal/test_g0585_redraw.py": {
-   "seconds": 7.5,
-   "shard": 6
-  },
-  "tests/goal/test_g0587_status_part_fallback.py": {
-   "seconds": 7.5,
-   "shard": 3
-  },
-  "tests/goal/test_g0592_status_part_guard.py": {
-   "seconds": 7.5,
-   "shard": 1
-  },
-  "tests/goal/test_gen.py": {
-   "seconds": 0.6,
-   "shard": 4
-  },
-  "tests/goal/test_goal_ci.py": {
-   "seconds": 15.7,
-   "shard": 5
-  },
-  "tests/goal/test_goal_fix_cmd.py": {
    "seconds": 1.4,
    "shard": 6
   },
-  "tests/goal/test_goal_fix_run_cmd.py": {
-   "seconds": 8.8,
-   "shard": 6
+  "tests/goal/test_g0537_fix_try_why.py": {
+   "seconds": 1.2,
+   "shard": 1
   },
-  "tests/goal/test_goal_loop.py": {
-   "seconds": 8.1,
-   "shard": 2
+  "tests/goal/test_g0539_fix_carry.py": {
+   "seconds": 2.1,
+   "shard": 1
   },
-  "tests/goal/test_goal_loop_all.py": {
-   "seconds": 6.7,
+  "tests/goal/test_g0542_blocked_line.py": {
+   "seconds": 1.7,
    "shard": 3
   },
+  "tests/goal/test_g0567_exit_cause.py": {
+   "seconds": 1.3,
+   "shard": 7
+  },
+  "tests/goal/test_g0585_redraw.py": {
+   "seconds": 1.9,
+   "shard": 3
+  },
+  "tests/goal/test_g0587_status_part_fallback.py": {
+   "seconds": 1.1,
+   "shard": 6
+  },
+  "tests/goal/test_g0592_status_part_guard.py": {
+   "seconds": 3.1,
+   "shard": 3
+  },
+  "tests/goal/test_gen.py": {
+   "seconds": 0.5,
+   "shard": 2
+  },
+  "tests/goal/test_goal_ci.py": {
+   "seconds": 8.8,
+   "shard": 7
+  },
+  "tests/goal/test_goal_fix_cmd.py": {
+   "seconds": 1.4,
+   "shard": 1
+  },
+  "tests/goal/test_goal_fix_run_cmd.py": {
+   "seconds": 7.1,
+   "shard": 2
+  },
+  "tests/goal/test_goal_loop.py": {
+   "seconds": 6.9,
+   "shard": 7
+  },
+  "tests/goal/test_goal_loop_all.py": {
+   "seconds": 9.7,
+   "shard": 6
+  },
   "tests/goal/test_goal_loop_conflict.py": {
-   "seconds": 11.2,
-   "shard": 4
+   "seconds": 11.6,
+   "shard": 2
   },
   "tests/goal/test_goal_loop_repair.py": {
-   "seconds": 6.4,
-   "shard": 4
+   "seconds": 6.7,
+   "shard": 2
   },
   "tests/goal/test_goal_map.py": {
-   "seconds": 1.1,
+   "seconds": 1.7,
    "shard": 1
   },
   "tests/goal/test_goal_merge_commit.py": {
-   "seconds": 0.7,
-   "shard": 5
-  },
-  "tests/goal/test_goal_next.py": {
-   "seconds": 2.8,
-   "shard": 2
-  },
-  "tests/goal/test_goal_pr_mode.py": {
-   "seconds": 5.7,
+   "seconds": 0.3,
    "shard": 4
   },
+  "tests/goal/test_goal_next.py": {
+   "seconds": 3.6,
+   "shard": 6
+  },
+  "tests/goal/test_goal_pr_mode.py": {
+   "seconds": 5.8,
+   "shard": 5
+  },
   "tests/goal/test_goal_repair_lock.py": {
-   "seconds": 15.0,
+   "seconds": 8.7,
    "shard": 4
   },
   "tests/goal/test_goal_spent_per_role.py": {
-   "seconds": 1.0,
-   "shard": 5
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/goal/test_goal_why.py": {
-   "seconds": 1.6,
+   "seconds": 1.5,
    "shard": 5
   },
   "tests/goal/test_goal_words.py": {
-   "seconds": 2.3,
-   "shard": 6
+   "seconds": 1.9,
+   "shard": 2
   },
   "tests/goal/test_goalfix.py": {
    "seconds": 0.1,
-   "shard": 2
+   "shard": 3
   },
   "tests/goal/test_goalfix_finish.py": {
    "seconds": 0.1,
-   "shard": 1
+   "shard": 6
   },
   "tests/goal/test_goalfix_tries.py": {
    "seconds": 0.1,
    "shard": 2
   },
   "tests/goal/test_goalpush_fix.py": {
-   "seconds": 1.9,
-   "shard": 6
+   "seconds": 1.1,
+   "shard": 7
   },
   "tests/goal/test_goalrun.py": {
-   "seconds": 94.8,
+   "seconds": 99.7,
    "shard": 6
   },
   "tests/goal/test_guard_count.py": {
-   "seconds": 1.6,
-   "shard": 1
+   "seconds": 2.9,
+   "shard": 6
   },
   "tests/goal/test_guard_files.py": {
-   "seconds": 6.0,
-   "shard": 4
+   "seconds": 5.1,
+   "shard": 2
   },
   "tests/goal/test_guidance.py": {
-   "seconds": 0.8,
-   "shard": 6
+   "seconds": 1.0,
+   "shard": 1
   },
   "tests/goal/test_guidance_coverage.py": {
    "seconds": 0.2,
-   "shard": 4
+   "shard": 1
   },
   "tests/goal/test_guidance_lessons.py": {
    "seconds": 0.1,
    "shard": 4
   },
   "tests/goal/test_guide_why.py": {
-   "seconds": 6.3,
-   "shard": 5
+   "seconds": 2.6,
+   "shard": 1
   },
   "tests/goal/test_idle.py": {
-   "seconds": 0.8,
-   "shard": 3
+   "seconds": 0.9,
+   "shard": 6
   },
   "tests/goal/test_limit_swap.py": {
-   "seconds": 7.5,
-   "shard": 6
+   "seconds": 4.9,
+   "shard": 7
   },
   "tests/goal/test_limit_swap_guide.py": {
-   "seconds": 7.5,
-   "shard": 4
+   "seconds": 1.8,
+   "shard": 7
   },
   "tests/goal/test_log.py": {
-   "seconds": 1.4,
-   "shard": 6
-  },
-  "tests/goal/test_loop_drain.py": {
-   "seconds": 1.0,
+   "seconds": 1.6,
    "shard": 2
   },
+  "tests/goal/test_loop_drain.py": {
+   "seconds": 1.5,
+   "shard": 3
+  },
   "tests/goal/test_loop_keeps_ready.py": {
-   "seconds": 4.2,
-   "shard": 4
+   "seconds": 4.7,
+   "shard": 1
   },
   "tests/goal/test_loop_lanes.py": {
-   "seconds": 2.7,
-   "shard": 4
+   "seconds": 1.7,
+   "shard": 2
   },
   "tests/goal/test_loop_lanes_q0630.py": {
-   "seconds": 9.4,
-   "shard": 3
+   "seconds": 9.3,
+   "shard": 7
   },
   "tests/goal/test_loop_one_waiting.py": {
-   "seconds": 8.5,
-   "shard": 3
+   "seconds": 14.3,
+   "shard": 1
   },
   "tests/goal/test_loop_publish_fix.py": {
-   "seconds": 13.9,
-   "shard": 4
+   "seconds": 9.1,
+   "shard": 2
   },
   "tests/goal/test_loop_restart.py": {
-   "seconds": 3.5,
-   "shard": 6
+   "seconds": 3.1,
+   "shard": 2
   },
   "tests/goal/test_loop_retries_failed.py": {
    "seconds": 3.3,
-   "shard": 4
+   "shard": 2
   },
   "tests/goal/test_loop_retries_refused_plan.py": {
-   "seconds": 5.7,
+   "seconds": 4.5,
    "shard": 3
   },
   "tests/goal/test_loop_says_why.py": {
-   "seconds": 22.5,
-   "shard": 6
+   "seconds": 14.5,
+   "shard": 7
   },
   "tests/goal/test_loop_take_main.py": {
-   "seconds": 4.6,
-   "shard": 2
+   "seconds": 5.1,
+   "shard": 6
   },
   "tests/goal/test_merge_all_goals.py": {
    "seconds": 0.3,
-   "shard": 6
+   "shard": 7
   },
   "tests/goal/test_merged_chat_yes.py": {
-   "seconds": 8.6,
+   "seconds": 9.2,
    "shard": 3
   },
   "tests/goal/test_merged_while_waiting.py": {
-   "seconds": 2.3,
-   "shard": 4
+   "seconds": 2.0,
+   "shard": 6
   },
   "tests/goal/test_muse_roles.py": {
-   "seconds": 0.3,
-   "shard": 3
+   "seconds": 0.4,
+   "shard": 1
   },
   "tests/goal/test_nothing_built.py": {
-   "seconds": 1.2,
-   "shard": 3
+   "seconds": 1.3,
+   "shard": 4
   },
   "tests/goal/test_open_limit.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/goal/test_opencode_roles.py": {
    "seconds": 1.1,
-   "shard": 6
+   "shard": 1
   },
   "tests/goal/test_own_diff_only.py": {
-   "seconds": 3.3,
+   "seconds": 1.8,
    "shard": 5
   },
   "tests/goal/test_owner_commands.py": {
-   "seconds": 2.2,
-   "shard": 6
+   "seconds": 2.3,
+   "shard": 2
   },
   "tests/goal/test_packet.py": {
-   "seconds": 1.1,
-   "shard": 3
+   "seconds": 1.3,
+   "shard": 5
   },
   "tests/goal/test_plan_accept_kept.py": {
-   "seconds": 1.0,
+   "seconds": 0.8,
    "shard": 4
   },
   "tests/goal/test_plan_context_correct.py": {
-   "seconds": 1.0,
-   "shard": 5
+   "seconds": 0.7,
+   "shard": 1
   },
   "tests/goal/test_plan_context_limit.py": {
    "seconds": 0.1,
-   "shard": 6
+   "shard": 7
   },
   "tests/goal/test_plan_context_refusal.py": {
    "seconds": 0.6,
-   "shard": 2
+   "shard": 3
   },
   "tests/goal/test_plan_expiry.py": {
-   "seconds": 0.4,
-   "shard": 5
+   "seconds": 0.3,
+   "shard": 1
   },
   "tests/goal/test_plan_lane_guard_drain.py": {
    "seconds": 1.4,
-   "shard": 3
+   "shard": 2
   },
   "tests/goal/test_plan_lane_held.py": {
-   "seconds": 1.2,
-   "shard": 5
+   "seconds": 1.1,
+   "shard": 2
   },
   "tests/goal/test_plan_layout.py": {
-   "seconds": 0.6,
-   "shard": 4
+   "seconds": 0.7,
+   "shard": 2
   },
   "tests/goal/test_plan_lock.py": {
    "seconds": 12.0,
-   "shard": 4
+   "shard": 3
   },
   "tests/goal/test_plan_over_budget.py": {
    "seconds": 0.5,
-   "shard": 5
+   "shard": 4
   },
   "tests/goal/test_plan_prompt_files.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/goal/test_plan_refused_ask.py": {
-   "seconds": 3.0,
-   "shard": 6
+   "seconds": 3.1,
+   "shard": 5
   },
   "tests/goal/test_plan_refused_shape.py": {
    "seconds": 0.3,
@@ -738,266 +738,266 @@
   },
   "tests/goal/test_plan_unrunnable_check.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/goal/test_planning_prompt_limits.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/goal/test_planted_words.py": {
-   "seconds": 6.1,
-   "shard": 6
+   "seconds": 3.9,
+   "shard": 2
   },
   "tests/goal/test_pr_slot.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/goal/test_propose.py": {
-   "seconds": 4.7,
-   "shard": 4
+   "seconds": 4.0,
+   "shard": 6
   },
   "tests/goal/test_q0767_shadow_guard.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/goal/test_q0767_shadow_hook.py": {
-   "seconds": 0.8,
-   "shard": 5
-  },
-  "tests/goal/test_queue_gap.py": {
-   "seconds": 3.8,
-   "shard": 2
-  },
-  "tests/goal/test_rejects_reach_builder.py": {
-   "seconds": 11.1,
-   "shard": 6
-  },
-  "tests/goal/test_report.py": {
-   "seconds": 2.1,
-   "shard": 5
-  },
-  "tests/goal/test_resume_dirty_statement.py": {
-   "seconds": 0.0,
-   "shard": 5
-  },
-  "tests/goal/test_resume_lost.py": {
-   "seconds": 1.5,
-   "shard": 3
-  },
-  "tests/goal/test_review_beside.py": {
-   "seconds": 6.1,
-   "shard": 5
-  },
-  "tests/goal/test_review_points.py": {
-   "seconds": 0.2,
-   "shard": 6
-  },
-  "tests/goal/test_roles.py": {
-   "seconds": 0.0,
-   "shard": 5
-  },
-  "tests/goal/test_rules_refuse.py": {
-   "seconds": 0.9,
-   "shard": 6
-  },
-  "tests/goal/test_run_lock_scope.py": {
-   "seconds": 7.7,
-   "shard": 4
-  },
-  "tests/goal/test_run_lock_wanted.py": {
-   "seconds": 0.0,
-   "shard": 5
-  },
-  "tests/goal/test_run_refill.py": {
-   "seconds": 3.1,
-   "shard": 3
-  },
-  "tests/goal/test_scope_overlay.py": {
-   "seconds": 1.2,
-   "shard": 1
-  },
-  "tests/goal/test_signal_fix.py": {
-   "seconds": 0.5,
-   "shard": 1
-  },
-  "tests/goal/test_stacked_tasks.py": {
-   "seconds": 3.0,
-   "shard": 2
-  },
-  "tests/goal/test_stale_resume.py": {
-   "seconds": 2.9,
-   "shard": 3
-  },
-  "tests/goal/test_status.py": {
-   "seconds": 2.7,
-   "shard": 1
-  },
-  "tests/goal/test_status_buffer.py": {
-   "seconds": 0.7,
-   "shard": 2
-  },
-  "tests/goal/test_supervisor_commit.py": {
-   "seconds": 0.5,
-   "shard": 6
-  },
-  "tests/goal/test_supervisor_merge_main.py": {
-   "seconds": 2.3,
-   "shard": 2
-  },
-  "tests/goal/test_task_card.py": {
    "seconds": 0.6,
    "shard": 6
   },
+  "tests/goal/test_queue_gap.py": {
+   "seconds": 4.8,
+   "shard": 4
+  },
+  "tests/goal/test_rejects_reach_builder.py": {
+   "seconds": 13.5,
+   "shard": 1
+  },
+  "tests/goal/test_report.py": {
+   "seconds": 1.6,
+   "shard": 7
+  },
+  "tests/goal/test_resume_dirty_statement.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/goal/test_resume_lost.py": {
+   "seconds": 2.2,
+   "shard": 7
+  },
+  "tests/goal/test_review_beside.py": {
+   "seconds": 5.7,
+   "shard": 2
+  },
+  "tests/goal/test_review_points.py": {
+   "seconds": 0.2,
+   "shard": 5
+  },
+  "tests/goal/test_roles.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/goal/test_rules_refuse.py": {
+   "seconds": 1.0,
+   "shard": 2
+  },
+  "tests/goal/test_run_lock_scope.py": {
+   "seconds": 7.9,
+   "shard": 1
+  },
+  "tests/goal/test_run_lock_wanted.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/goal/test_run_refill.py": {
+   "seconds": 4.1,
+   "shard": 5
+  },
+  "tests/goal/test_scope_overlay.py": {
+   "seconds": 1.5,
+   "shard": 6
+  },
+  "tests/goal/test_signal_fix.py": {
+   "seconds": 0.7,
+   "shard": 4
+  },
+  "tests/goal/test_stacked_tasks.py": {
+   "seconds": 3.4,
+   "shard": 6
+  },
+  "tests/goal/test_stale_resume.py": {
+   "seconds": 4.4,
+   "shard": 1
+  },
+  "tests/goal/test_status.py": {
+   "seconds": 4.7,
+   "shard": 5
+  },
+  "tests/goal/test_status_buffer.py": {
+   "seconds": 0.7,
+   "shard": 7
+  },
+  "tests/goal/test_supervisor_commit.py": {
+   "seconds": 1.4,
+   "shard": 7
+  },
+  "tests/goal/test_supervisor_merge_main.py": {
+   "seconds": 2.7,
+   "shard": 6
+  },
+  "tests/goal/test_task_card.py": {
+   "seconds": 0.5,
+   "shard": 7
+  },
   "tests/goal/test_task_counts.py": {
-   "seconds": 2.1,
+   "seconds": 2.8,
    "shard": 1
   },
   "tests/goal/test_test_scope_prompts.py": {
    "seconds": 0.0,
-   "shard": 5
-  },
-  "tests/goal/test_two_builds.py": {
-   "seconds": 4.7,
-   "shard": 5
-  },
-  "tests/goal/test_unchecked_calls.py": {
-   "seconds": 1.3,
    "shard": 2
   },
+  "tests/goal/test_two_builds.py": {
+   "seconds": 4.6,
+   "shard": 7
+  },
+  "tests/goal/test_unchecked_calls.py": {
+   "seconds": 1.4,
+   "shard": 4
+  },
   "tests/goal/test_unclear_reason.py": {
-   "seconds": 3.4,
-   "shard": 5
+   "seconds": 3.2,
+   "shard": 3
   },
   "tests/goal/test_usage_pause.py": {
-   "seconds": 3.0,
-   "shard": 5
+   "seconds": 3.4,
+   "shard": 1
   },
   "tests/goal/test_verdict.py": {
    "seconds": 0.2,
    "shard": 3
   },
   "tests/goal/test_watch.py": {
-   "seconds": 0.3,
-   "shard": 1
+   "seconds": 0.4,
+   "shard": 5
   },
   "tests/goal/test_why_scope_exit.py": {
-   "seconds": 0.7,
-   "shard": 4
+   "seconds": 0.8,
+   "shard": 5
   },
   "tests/goal/test_worktree.py": {
-   "seconds": 21.5,
-   "shard": 4
+   "seconds": 19.4,
+   "shard": 1
   },
   "tests/goal/test_worktree_cleanup.py": {
-   "seconds": 6.4,
+   "seconds": 7.5,
    "shard": 6
   },
   "tests/goal/test_worktree_fix_branch.py": {
-   "seconds": 0.6,
-   "shard": 3
+   "seconds": 0.9,
+   "shard": 7
   },
   "tests/goal/test_worktree_golden.py": {
-   "seconds": 3.9,
-   "shard": 4
-  },
-  "tests/serve/test_entries.py": {
-   "seconds": 11.0,
+   "seconds": 3.8,
    "shard": 2
   },
+  "tests/serve/test_entries.py": {
+   "seconds": 17.8,
+   "shard": 1
+  },
   "tests/serve/test_failclosed.py": {
-   "seconds": 0.6,
-   "shard": 5
+   "seconds": 0.4,
+   "shard": 6
   },
   "tests/serve/test_gaps.py": {
-   "seconds": 0.4,
+   "seconds": 0.7,
    "shard": 1
   },
   "tests/serve/test_gate_properties.py": {
-   "seconds": 17.0,
+   "seconds": 30.4,
    "shard": 4
   },
   "tests/serve/test_gen.py": {
-   "seconds": 0.2,
+   "seconds": 0.1,
    "shard": 5
   },
   "tests/serve/test_goal_map_page.py": {
    "seconds": 0.7,
-   "shard": 6
+   "shard": 5
   },
   "tests/serve/test_goal_map_route.py": {
    "seconds": 0.7,
    "shard": 3
   },
   "tests/serve/test_mutation.py": {
-   "seconds": 5.9,
-   "shard": 6
+   "seconds": 6.9,
+   "shard": 5
   },
   "tests/serve/test_samecode.py": {
-   "seconds": 5.8,
-   "shard": 2
+   "seconds": 5.1,
+   "shard": 3
   },
   "tests/serve/test_scenarios.py": {
-   "seconds": 50.2,
-   "shard": 3
+   "seconds": 50.8,
+   "shard": 4
   },
   "tests/serve/test_token.py": {
-   "seconds": 0.9,
-   "shard": 3
+   "seconds": 1.1,
+   "shard": 4
   },
   "tests/serve/test_wire.py": {
-   "seconds": 44.4,
-   "shard": 6
+   "seconds": 44.1,
+   "shard": 5
   },
   "tests/test_affected_tests.py": {
-   "seconds": 1.1,
-   "shard": 5
+   "seconds": 1.0,
+   "shard": 4
   },
   "tests/test_allowed_next.py": {
-   "seconds": 2.4,
-   "shard": 5
+   "seconds": 1.6,
+   "shard": 4
   },
   "tests/test_any_host_map.py": {
    "seconds": 0.0,
-   "shard": 5
-  },
-  "tests/test_archive.py": {
-   "seconds": 3.6,
    "shard": 2
   },
+  "tests/test_archive.py": {
+   "seconds": 6.4,
+   "shard": 5
+  },
   "tests/test_automation.py": {
-   "seconds": 3.2,
+   "seconds": 4.7,
    "shard": 2
   },
   "tests/test_backfill_history.py": {
-   "seconds": 1.0,
-   "shard": 2
+   "seconds": 0.8,
+   "shard": 3
   },
   "tests/test_board_status.py": {
    "seconds": 0.0,
-   "shard": 5
-  },
-  "tests/test_broker.py": {
-   "seconds": 21.6,
    "shard": 2
   },
+  "tests/test_broker.py": {
+   "seconds": 20.6,
+   "shard": 4
+  },
   "tests/test_builder_rules.py": {
-   "seconds": 10.6,
-   "shard": 3
+   "seconds": 9.5,
+   "shard": 1
   },
   "tests/test_builder_workflow.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_bypass_paths.py": {
-   "seconds": 0.9,
+   "seconds": 0.8,
    "shard": 6
   },
   "tests/test_channel.py": {
    "seconds": 1.7,
-   "shard": 4
+   "shard": 5
   },
   "tests/test_check_log.py": {
-   "seconds": 2.8,
+   "seconds": 2.2,
    "shard": 5
   },
   "tests/test_checks.py": {
@@ -1006,199 +1006,199 @@
   },
   "tests/test_ci_draft.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_ci_map.py": {
-   "seconds": 9.6,
-   "shard": 3
+   "seconds": 12.3,
+   "shard": 7
   },
   "tests/test_ci_plan.py": {
    "seconds": 0.4,
    "shard": 2
   },
   "tests/test_ci_shards.py": {
-   "seconds": 3.8,
-   "shard": 3
+   "seconds": 3.1,
+   "shard": 7
   },
   "tests/test_ci_shards_remeasure.py": {
-   "seconds": 8.6,
-   "shard": 4
+   "seconds": 0.5,
+   "shard": 1
   },
   "tests/test_ci_workflow.py": {
-   "seconds": 0.7,
-   "shard": 5
-  },
-  "tests/test_cli_map.py": {
    "seconds": 0.2,
    "shard": 1
   },
+  "tests/test_cli_map.py": {
+   "seconds": 0.3,
+   "shard": 3
+  },
   "tests/test_close_stale_start_rows.py": {
-   "seconds": 1.7,
-   "shard": 5
+   "seconds": 1.9,
+   "shard": 4
   },
   "tests/test_concerns.py": {
-   "seconds": 0.2,
-   "shard": 2
+   "seconds": 0.3,
+   "shard": 6
   },
   "tests/test_concurrency.py": {
-   "seconds": 1.5,
-   "shard": 5
+   "seconds": 1.4,
+   "shard": 3
   },
   "tests/test_config_audit.py": {
-   "seconds": 9.8,
-   "shard": 5
+   "seconds": 8.3,
+   "shard": 6
   },
   "tests/test_confine.py": {
-   "seconds": 2.1,
-   "shard": 4
+   "seconds": 1.9,
+   "shard": 3
   },
   "tests/test_deploy_cap_refusal.py": {
    "seconds": 0.1,
-   "shard": 5
+   "shard": 6
   },
   "tests/test_deploy_container.py": {
    "seconds": 0.2,
-   "shard": 4
+   "shard": 5
   },
   "tests/test_deploy_driver.py": {
-   "seconds": 36.8,
-   "shard": 4
+   "seconds": 40.7,
+   "shard": 7
   },
   "tests/test_deploy_maingoal.py": {
    "seconds": 0.1,
-   "shard": 1
+   "shard": 2
   },
   "tests/test_deploy_notify.py": {
    "seconds": 0.1,
-   "shard": 2
+   "shard": 4
   },
   "tests/test_deploy_notify_delivery.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_deploy_notify_reasons.py": {
-   "seconds": 8.6,
-   "shard": 4
+   "seconds": 0.2,
+   "shard": 3
   },
   "tests/test_deploy_projects.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_deploy_proof.py": {
    "seconds": 0.1,
-   "shard": 4
+   "shard": 7
   },
   "tests/test_deploy_review.py": {
-   "seconds": 0.6,
-   "shard": 1
+   "seconds": 0.4,
+   "shard": 4
   },
   "tests/test_deploy_safety.py": {
    "seconds": 0.5,
    "shard": 3
   },
   "tests/test_deploy_snapshot.py": {
-   "seconds": 0.1,
-   "shard": 6
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/test_deploy_storyclip.py": {
    "seconds": 0.1,
-   "shard": 3
+   "shard": 1
   },
   "tests/test_docs.py": {
-   "seconds": 5.5,
+   "seconds": 5.2,
    "shard": 4
   },
   "tests/test_election_clock_utc.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_elections.py": {
-   "seconds": 17.1,
-   "shard": 3
+   "seconds": 15.4,
+   "shard": 4
   },
   "tests/test_enforce.py": {
-   "seconds": 2.7,
+   "seconds": 2.8,
    "shard": 4
   },
   "tests/test_enforce_seatbelt.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_environment_doc.py": {
-   "seconds": 7.5,
-   "shard": 1
+   "seconds": 0.1,
+   "shard": 5
   },
   "tests/test_exit_codes.py": {
-   "seconds": 3.9,
-   "shard": 2
+   "seconds": 4.9,
+   "shard": 1
   },
   "tests/test_feedback.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_feedback_export.py": {
-   "seconds": 4.0,
+   "seconds": 4.1,
    "shard": 3
   },
   "tests/test_feedback_send.py": {
-   "seconds": 1.7,
-   "shard": 1
+   "seconds": 3.1,
+   "shard": 6
   },
   "tests/test_fewer_asks.py": {
-   "seconds": 4.3,
+   "seconds": 3.7,
    "shard": 5
   },
   "tests/test_fixed_date_tests.py": {
-   "seconds": 8.5,
+   "seconds": 12.2,
    "shard": 4
   },
   "tests/test_frontier_practices.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0304_deploy.py": {
    "seconds": 0.1,
-   "shard": 5
+   "shard": 3
   },
   "tests/test_g0304_logins.py": {
    "seconds": 0.4,
-   "shard": 4
+   "shard": 7
   },
   "tests/test_g0304_routes.py": {
-   "seconds": 1.1,
+   "seconds": 1.2,
    "shard": 2
   },
   "tests/test_g0304_switch.py": {
-   "seconds": 0.7,
-   "shard": 1
+   "seconds": 1.2,
+   "shard": 6
   },
   "tests/test_g0305_fixes.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0306_fixes.py": {
-   "seconds": 4.2,
-   "shard": 2
+   "seconds": 2.4,
+   "shard": 3
   },
   "tests/test_g0306_wire.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0307_fixes.py": {
-   "seconds": 1.9,
-   "shard": 3
+   "seconds": 2.5,
+   "shard": 5
   },
   "tests/test_g0309_switch.py": {
-   "seconds": 0.9,
-   "shard": 3
+   "seconds": 1.0,
+   "shard": 5
   },
   "tests/test_g0310_deploy_fixes.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0311_node_hang.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0313_g0314.py": {
    "seconds": 0.2,
@@ -1206,347 +1206,347 @@
   },
   "tests/test_g0315_probe_routes.py": {
    "seconds": 0.1,
-   "shard": 1
+   "shard": 6
   },
   "tests/test_g0316_seats.py": {
-   "seconds": 0.7,
-   "shard": 2
+   "seconds": 0.6,
+   "shard": 5
   },
   "tests/test_g0318_seat_wiring.py": {
    "seconds": 0.4,
-   "shard": 3
+   "shard": 1
   },
   "tests/test_g0319_pythonpath.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0321_aliases.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0322_pickle.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0323_login_copy.py": {
    "seconds": 0.1,
    "shard": 2
   },
   "tests/test_g0324_probe_setup.py": {
-   "seconds": 0.0,
-   "shard": 5
+   "seconds": 0.1,
+   "shard": 4
   },
   "tests/test_g0325_followups.py": {
-   "seconds": 1.2,
-   "shard": 6
+   "seconds": 0.8,
+   "shard": 7
   },
   "tests/test_g0326_seed.py": {
-   "seconds": 0.7,
-   "shard": 4
+   "seconds": 0.6,
+   "shard": 3
   },
   "tests/test_g0327_probe_points.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0328_probe_platforms.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0329_ci_modal.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0330_slice_reasons.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0331_import_path_probe_rule.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0332_builder_seats.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0333_helper_sessions.py": {
    "seconds": 0.1,
-   "shard": 4
+   "shard": 7
   },
   "tests/test_g0334_scribe.py": {
    "seconds": 0.1,
-   "shard": 6
+   "shard": 1
   },
   "tests/test_g0335_builder_handover.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0336_guide_points_508.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0338_orient.py": {
    "seconds": 0.1,
-   "shard": 3
+   "shard": 5
   },
   "tests/test_g0339_guard_ask.py": {
-   "seconds": 0.1,
-   "shard": 5
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/test_g0341_guide_points_509.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0342_ui_workflow.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0343_first_goal_bootstrap.py": {
-   "seconds": 0.2,
+   "seconds": 0.1,
    "shard": 3
   },
   "tests/test_g0344_guide_points_510.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0344b_guide_points_511_512.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0345_helper_capabilities.py": {
-   "seconds": 0.1,
-   "shard": 1
+   "seconds": 0.2,
+   "shard": 2
   },
   "tests/test_g0346_cursor_grok_logins.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0347_ten_tasks_boot.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0347b_seed_replace.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0347c_seed_workdir.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0350a_personal_files.py": {
-   "seconds": 0.1,
+   "seconds": 0.0,
    "shard": 2
   },
   "tests/test_g0350b_modal_logs.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0350c_goal_path.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0351a_queue_side.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0351b_seed_everything.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0352_goal_claim.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0353_goal_side.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0354_boot_opencode.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0355_probe_count.py": {
    "seconds": 0.1,
-   "shard": 4
+   "shard": 6
   },
   "tests/test_g0361_gate_reason.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0362_security_a.py": {
    "seconds": 0.1,
-   "shard": 6
+   "shard": 2
   },
   "tests/test_g0363_security_b.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0364_sessions_modal.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0366_plan_context_size.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0367_seed_main_goal.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0368_seed_queue.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0369_guide_points_343_344.py": {
-   "seconds": 0.1,
-   "shard": 3
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/test_g0370_session_probe.py": {
    "seconds": 0.2,
-   "shard": 5
+   "shard": 4
   },
   "tests/test_g0372_cli_session_flags.py": {
-   "seconds": 0.7,
+   "seconds": 0.6,
    "shard": 6
   },
   "tests/test_g0373_cli_audit_fixes.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0374_probe_fixes.py": {
-   "seconds": 0.6,
+   "seconds": 0.3,
    "shard": 2
   },
   "tests/test_g0375_spend_switches.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0376_guide_0347.py": {
    "seconds": 0.1,
-   "shard": 5
+   "shard": 4
   },
   "tests/test_g0377_modal_test_2.py": {
-   "seconds": 0.6,
-   "shard": 4
+   "seconds": 0.2,
+   "shard": 7
   },
   "tests/test_g0378_modal_test_3.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0379_guide_points.py": {
    "seconds": 0.1,
-   "shard": 1
+   "shard": 7
   },
   "tests/test_g0380_aider.py": {
-   "seconds": 7.5,
-   "shard": 4
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/test_g0380_modal_test_4.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0381_modal_test_5.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0382_codex_state.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0382_modal_test_6.py": {
-   "seconds": 0.6,
-   "shard": 6
+   "seconds": 0.2,
+   "shard": 1
   },
   "tests/test_g0383_modal_test_7.py": {
    "seconds": 0.1,
-   "shard": 2
+   "shard": 1
   },
   "tests/test_g0383b_panel_lines.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0384_boot_no_day_limit.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0385_judge_outcome_log.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0386_boot_ceiling.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0387_route_platforms.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0388_route_platforms_more.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0389_route_check.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0390_session_mode.py": {
    "seconds": 0.1,
-   "shard": 4
+   "shard": 5
   },
   "tests/test_g0391_trial_and_shuffle.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0392_panel_revote.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0394_panel_seats.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0395_prior_art.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0396_limits_paused.py": {
-   "seconds": 0.1,
-   "shard": 6
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/test_g0397_plan_failure_lines.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0398_cli_session_ids.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0399_judge_not_builder.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0399_run8_reasons.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0400_failure_context.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0401_revet.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0402_modal_claude_token.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0403_cursor_grok_hermes_image.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0404_hermes_handoff.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0405_probe_cap_codex_sessions.py": {
    "seconds": 0.1,
@@ -1554,67 +1554,67 @@
   },
   "tests/test_g0406_cursor_path_grok_model.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0407_reason_lines.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0408_hermes_state.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0409_vibe_sessions_reasons.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0410_lost_session_hermes_state.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0411_hermes_resume.py": {
-   "seconds": 1.1,
-   "shard": 4
+   "seconds": 1.3,
+   "shard": 7
   },
   "tests/test_g0412_writeback_reasons.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0413_warm_exit3.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0414_grow_pass_counts.py": {
    "seconds": 0.1,
-   "shard": 5
+   "shard": 6
   },
   "tests/test_g0415_judge_why.py": {
    "seconds": 0.0,
-   "shard": 5
-  },
-  "tests/test_g0416_grow_resume.py": {
-   "seconds": 0.3,
    "shard": 2
   },
+  "tests/test_g0416_grow_resume.py": {
+   "seconds": 0.4,
+   "shard": 5
+  },
   "tests/test_g0417_judge_probe.py": {
-   "seconds": 0.1,
-   "shard": 1
+   "seconds": 0.2,
+   "shard": 5
   },
   "tests/test_g0418_shadow_window.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0419_seed_shadow_rows.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0420_approval_template_panel.py": {
-   "seconds": 0.9,
-   "shard": 5
+   "seconds": 0.8,
+   "shard": 1
   },
   "tests/test_g0420_old_plans_fault.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0421_grow_limits_paused.py": {
    "seconds": 0.1,
@@ -1622,7 +1622,7 @@
   },
   "tests/test_g0422_approval_template.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0423_opencode_acp_session.py": {
    "seconds": 0.1,
@@ -1630,951 +1630,979 @@
   },
   "tests/test_g0424_paused_clis.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0425_muse_noise_opencode_judge.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0426_spent_and_orient_order.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0427_cli_switch.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0428_acp_and_judge_exit.py": {
    "seconds": 2.0,
-   "shard": 4
+   "shard": 7
   },
   "tests/test_g0429_orient_failure_reason.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0430_e2e4_fixes.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0431_acp_error_code.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0433_helpers_in_use.py": {
    "seconds": 0.0,
-   "shard": 5
-  },
-  "tests/test_g0434_publish_missing_worktree.py": {
-   "seconds": 0.4,
-   "shard": 5
-  },
-  "tests/test_g0435_session_new_workdir.py": {
-   "seconds": 0.0,
-   "shard": 5
-  },
-  "tests/test_g0436_session_new_visibility.py": {
-   "seconds": 0.1,
-   "shard": 6
-  },
-  "tests/test_g0437_panel_answers_needs_you.py": {
-   "seconds": 4.7,
-   "shard": 3
-  },
-  "tests/test_g0437b_role_rotation.py": {
-   "seconds": 3.9,
-   "shard": 5
-  },
-  "tests/test_g0438_catalog_not_ready.py": {
-   "seconds": 0.1,
-   "shard": 3
-  },
-  "tests/test_g0439_needs_you_switch.py": {
-   "seconds": 8.0,
    "shard": 2
   },
-  "tests/test_g0440_replans_no_silent_judge.py": {
-   "seconds": 0.4,
-   "shard": 1
-  },
-  "tests/test_g0441_recheck_loops.py": {
-   "seconds": 3.1,
-   "shard": 6
-  },
-  "tests/test_g0442_merge_identity.py": {
-   "seconds": 0.0,
-   "shard": 5
-  },
-  "tests/test_g0442_session_stores.py": {
-   "seconds": 0.0,
-   "shard": 5
-  },
-  "tests/test_g0443_pending_rows.py": {
-   "seconds": 0.0,
-   "shard": 5
-  },
-  "tests/test_g0444_model_switch.py": {
-   "seconds": 0.0,
-   "shard": 5
-  },
-  "tests/test_g0445_droid_usage_limit.py": {
-   "seconds": 0.0,
-   "shard": 5
-  },
-  "tests/test_g0446_silent_judges.py": {
-   "seconds": 3.8,
-   "shard": 6
-  },
-  "tests/test_g0447_all_role_rotation.py": {
+  "tests/test_g0434_publish_missing_worktree.py": {
    "seconds": 0.3,
    "shard": 4
   },
-  "tests/test_g0448_model_rotation_all.py": {
+  "tests/test_g0435_session_new_workdir.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/test_g0436_session_new_visibility.py": {
    "seconds": 0.1,
-   "shard": 5
+   "shard": 7
+  },
+  "tests/test_g0437_panel_answers_needs_you.py": {
+   "seconds": 5.2,
+   "shard": 7
+  },
+  "tests/test_g0437b_role_rotation.py": {
+   "seconds": 7.2,
+   "shard": 4
+  },
+  "tests/test_g0438_catalog_not_ready.py": {
+   "seconds": 0.1,
+   "shard": 1
+  },
+  "tests/test_g0439_needs_you_switch.py": {
+   "seconds": 6.7,
+   "shard": 7
+  },
+  "tests/test_g0440_replans_no_silent_judge.py": {
+   "seconds": 0.6,
+   "shard": 2
+  },
+  "tests/test_g0441_recheck_loops.py": {
+   "seconds": 3.1,
+   "shard": 1
+  },
+  "tests/test_g0442_merge_identity.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/test_g0442_session_stores.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/test_g0443_pending_rows.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/test_g0444_model_switch.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/test_g0445_droid_usage_limit.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/test_g0446_silent_judges.py": {
+   "seconds": 2.6,
+   "shard": 6
+  },
+  "tests/test_g0447_all_role_rotation.py": {
+   "seconds": 0.5,
+   "shard": 6
+  },
+  "tests/test_g0448_model_rotation_all.py": {
+   "seconds": 0.2,
+   "shard": 3
   },
   "tests/test_g0449_limits_session_muse.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0450_session_holding.py": {
-   "seconds": 0.2,
-   "shard": 1
+   "seconds": 0.1,
+   "shard": 5
   },
   "tests/test_g0451_pins_warm.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0453_judge_breaker.py": {
    "seconds": 0.1,
-   "shard": 1
+   "shard": 3
   },
   "tests/test_g0454_droid_gate_muse_folder.py": {
    "seconds": 0.5,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0456_return_times.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0457_panel_guarantees.py": {
-   "seconds": 4.8,
-   "shard": 2
+   "seconds": 6.6,
+   "shard": 3
   },
   "tests/test_g0458_judge_not_builder.py": {
-   "seconds": 6.2,
-   "shard": 2
+   "seconds": 3.1,
+   "shard": 4
   },
   "tests/test_g0459_auto_hard_stop.py": {
-   "seconds": 0.9,
-   "shard": 2
+   "seconds": 1.6,
+   "shard": 1
   },
   "tests/test_g0460_session_text.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0461_replan_data_e2e.py": {
-   "seconds": 1.3,
-   "shard": 4
+   "seconds": 1.2,
+   "shard": 7
   },
   "tests/test_g0464_diligence.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0465_helper_at_limit.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0466_limit_marks_agent.py": {
-   "seconds": 0.1,
-   "shard": 2
+   "seconds": 0.3,
+   "shard": 7
   },
   "tests/test_g0466_load_model_again.py": {
    "seconds": 0.1,
-   "shard": 4
+   "shard": 6
   },
   "tests/test_g0467_hermes_not_read_only.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0470_limit_texts.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0471_judge_reason.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_g0472_refusal.py": {
-   "seconds": 0.1,
+   "seconds": 0.2,
    "shard": 6
   },
   "tests/test_g0473_guide_review_g0364.py": {
-   "seconds": 1.0,
-   "shard": 4
-  },
-  "tests/test_g0476_panel_order.py": {
-   "seconds": 1.0,
-   "shard": 1
-  },
-  "tests/test_g0477_copilot_repair.py": {
-   "seconds": 1.0,
-   "shard": 6
-  },
-  "tests/test_g0480_reply_shape.py": {
-   "seconds": 1.0,
+   "seconds": 0.4,
    "shard": 3
   },
+  "tests/test_g0476_panel_order.py": {
+   "seconds": 0.4,
+   "shard": 6
+  },
+  "tests/test_g0477_copilot_repair.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/test_g0480_reply_shape.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
   "tests/test_g0481_judge_timeout.py": {
-   "seconds": 1.0,
-   "shard": 5
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/test_g0482_clock_resets.py": {
-   "seconds": 1.0,
+   "seconds": 0.0,
    "shard": 2
   },
   "tests/test_g0483_loop_interrupt.py": {
-   "seconds": 1.0,
+   "seconds": 1.3,
    "shard": 4
   },
   "tests/test_g0483_model_check.py": {
-   "seconds": 1.0,
-   "shard": 1
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/test_g0483_route_roles.py": {
-   "seconds": 1.0,
-   "shard": 6
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/test_g0484_review543.py": {
-   "seconds": 7.5,
-   "shard": 1
+   "seconds": 0.9,
+   "shard": 5
   },
   "tests/test_g0485_guide_g0366.py": {
-   "seconds": 7.5,
+   "seconds": 2.6,
    "shard": 2
   },
   "tests/test_g0486_slow_start.py": {
-   "seconds": 7.5,
-   "shard": 3
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/test_g0488_git_cap.py": {
-   "seconds": 7.5,
-   "shard": 4
+   "seconds": 1.0,
+   "shard": 3
   },
   "tests/test_g0494_plan_judge_block.py": {
-   "seconds": 7.5,
-   "shard": 5
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/test_g0495_gap_feed.py": {
-   "seconds": 7.5,
-   "shard": 1
-  },
-  "tests/test_g0496_loop_restart.py": {
-   "seconds": 7.5,
+   "seconds": 6.0,
    "shard": 6
   },
+  "tests/test_g0496_loop_restart.py": {
+   "seconds": 40.4,
+   "shard": 4
+  },
   "tests/test_g0498_review547.py": {
-   "seconds": 7.5,
+   "seconds": 0.8,
    "shard": 2
   },
   "tests/test_g0499_slow_cap_restart.py": {
-   "seconds": 7.5,
-   "shard": 5
+   "seconds": 56.4,
+   "shard": 4
   },
   "tests/test_g0500_plan_precheck.py": {
-   "seconds": 7.5,
+   "seconds": 0.7,
    "shard": 6
   },
   "tests/test_g0501_loop_slice.py": {
-   "seconds": 7.5,
-   "shard": 2
-  },
-  "tests/test_g0503_goal_creation_rounds.py": {
-   "seconds": 7.5,
+   "seconds": 7.4,
    "shard": 5
   },
+  "tests/test_g0503_goal_creation_rounds.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
   "tests/test_g0504_role_draw.py": {
-   "seconds": 7.5,
-   "shard": 6
+   "seconds": 28.1,
+   "shard": 7
   },
   "tests/test_g0505_scan_dead.py": {
-   "seconds": 7.5,
-   "shard": 4
+   "seconds": 0.1,
+   "shard": 2
   },
   "tests/test_g0506_rounds_complete.py": {
-   "seconds": 7.5,
-   "shard": 3
+   "seconds": 3.7,
+   "shard": 7
   },
   "tests/test_g0507_droid_primer.py": {
-   "seconds": 7.5,
-   "shard": 1
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/test_g0508_ci_reason_count_log.py": {
-   "seconds": 7.5,
+   "seconds": 0.0,
    "shard": 2
   },
   "tests/test_g0509_task_uu.py": {
-   "seconds": 7.5,
+   "seconds": 1.1,
    "shard": 5
   },
   "tests/test_g0516_stale_start_rows.py": {
-   "seconds": 7.5,
-   "shard": 6
+   "seconds": 0.1,
+   "shard": 4
   },
   "tests/test_g0519_guide_unclear.py": {
-   "seconds": 7.5,
-   "shard": 1
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/test_g0524_guide_proven.py": {
-   "seconds": 7.5,
-   "shard": 5
+   "seconds": 0.4,
+   "shard": 2
   },
   "tests/test_g0525_stuck_tasks.py": {
-   "seconds": 7.5,
-   "shard": 3
+   "seconds": 2.1,
+   "shard": 6
   },
   "tests/test_g0527_handled_gaps.py": {
-   "seconds": 7.5,
+   "seconds": 2.4,
    "shard": 1
   },
   "tests/test_g0531_limit_parts.py": {
-   "seconds": 7.5,
-   "shard": 3
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/test_g0532_claude_limit.py": {
-   "seconds": 7.5,
+   "seconds": 0.0,
    "shard": 2
   },
   "tests/test_g0533_owner_reasons.py": {
-   "seconds": 7.5,
-   "shard": 6
+   "seconds": 1.1,
+   "shard": 3
   },
   "tests/test_g0534_test_mode.py": {
-   "seconds": 7.5,
+   "seconds": 0.0,
    "shard": 2
   },
   "tests/test_g0536_answer_seat.py": {
-   "seconds": 7.5,
-   "shard": 5
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/test_g0537_hard_stop_line.py": {
-   "seconds": 7.5,
-   "shard": 6
+   "seconds": 0.1,
+   "shard": 7
   },
   "tests/test_g0538_plan_skip.py": {
-   "seconds": 7.5,
-   "shard": 3
+   "seconds": 0.1,
+   "shard": 1
   },
   "tests/test_g0541_files_omitted_cap.py": {
-   "seconds": 7.5,
-   "shard": 4
+   "seconds": 2.7,
+   "shard": 2
   },
   "tests/test_g0543_grok_guide.py": {
-   "seconds": 7.5,
+   "seconds": 0.3,
    "shard": 1
   },
   "tests/test_g0544_close_by_merge.py": {
-   "seconds": 7.5,
-   "shard": 2
+   "seconds": 0.1,
+   "shard": 5
   },
   "tests/test_g0545_stuck_yes.py": {
-   "seconds": 7.5,
-   "shard": 5
+   "seconds": 1.4,
+   "shard": 6
   },
   "tests/test_g0546_headroom.py": {
-   "seconds": 7.5,
-   "shard": 6
+   "seconds": 0.3,
+   "shard": 5
   },
   "tests/test_g0548_bedrock.py": {
-   "seconds": 7.5,
-   "shard": 1
-  },
-  "tests/test_g0550_bedrock_bench.py": {
-   "seconds": 7.5,
-   "shard": 2
-  },
-  "tests/test_g0551_bedrock_stop.py": {
-   "seconds": 7.5,
-   "shard": 5
-  },
-  "tests/test_g0552_bedrock_usage.py": {
-   "seconds": 7.5,
-   "shard": 6
-  },
-  "tests/test_g0553_bedrock_followup.py": {
-   "seconds": 7.5,
+   "seconds": 0.1,
    "shard": 3
   },
+  "tests/test_g0550_bedrock_bench.py": {
+   "seconds": 0.6,
+   "shard": 4
+  },
+  "tests/test_g0551_bedrock_stop.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/test_g0552_bedrock_usage.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/test_g0553_bedrock_followup.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
   "tests/test_g0554_bedrock_opencode.py": {
-   "seconds": 7.5,
-   "shard": 1
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/test_g0556_gap_waits.py": {
-   "seconds": 7.5,
-   "shard": 5
+   "seconds": 24.1,
+   "shard": 1
   },
   "tests/test_g0557_harness_gaps.py": {
-   "seconds": 7.5,
+   "seconds": 0.2,
    "shard": 2
   },
   "tests/test_g0558_logs.py": {
-   "seconds": 7.5,
-   "shard": 6
+   "seconds": 0.5,
+   "shard": 4
   },
   "tests/test_g0560_bedrock_proxy.py": {
-   "seconds": 7.5,
+   "seconds": 13.8,
    "shard": 4
   },
   "tests/test_g0561_gaps.py": {
-   "seconds": 7.5,
-   "shard": 3
+   "seconds": 33.2,
+   "shard": 2
   },
   "tests/test_g0563_gap_replan.py": {
-   "seconds": 7.5,
+   "seconds": 13.0,
    "shard": 5
   },
   "tests/test_g0563_parallel_tasks.py": {
-   "seconds": 7.5,
-   "shard": 6
-  },
-  "tests/test_g0564_cross_goal.py": {
-   "seconds": 7.5,
+   "seconds": 2.5,
    "shard": 3
   },
-  "tests/test_g0565_review.py": {
-   "seconds": 7.5,
-   "shard": 1
-  },
-  "tests/test_g0566_proxy_caps.py": {
-   "seconds": 7.5,
+  "tests/test_g0564_cross_goal.py": {
+   "seconds": 2.5,
    "shard": 4
   },
+  "tests/test_g0565_review.py": {
+   "seconds": 0.1,
+   "shard": 6
+  },
+  "tests/test_g0566_proxy_caps.py": {
+   "seconds": 5.8,
+   "shard": 3
+  },
   "tests/test_g0567_gap_of_gap.py": {
-   "seconds": 7.5,
-   "shard": 1
+   "seconds": 2.3,
+   "shard": 7
   },
   "tests/test_g0567_merge_log.py": {
-   "seconds": 7.5,
+   "seconds": 0.1,
    "shard": 2
   },
   "tests/test_g0568_fix_lock.py": {
-   "seconds": 7.5,
+   "seconds": 2.4,
    "shard": 6
   },
   "tests/test_g0569_gate.py": {
-   "seconds": 7.5,
-   "shard": 5
+   "seconds": 1.0,
+   "shard": 1
   },
   "tests/test_g0570_aider_proxy.py": {
-   "seconds": 7.5,
-   "shard": 3
+   "seconds": 4.8,
+   "shard": 7
   },
   "tests/test_g0571_locks.py": {
-   "seconds": 7.5,
-   "shard": 1
-  },
-  "tests/test_g0572_budget_reserve.py": {
-   "seconds": 7.5,
-   "shard": 2
-  },
-  "tests/test_g0575_cooling.py": {
-   "seconds": 7.5,
-   "shard": 5
-  },
-  "tests/test_g0576_bedrock_roles.py": {
-   "seconds": 7.5,
+   "seconds": 0.4,
    "shard": 4
   },
-  "tests/test_g0577_parallel_proof.py": {
-   "seconds": 7.5,
-   "shard": 3
+  "tests/test_g0572_budget_reserve.py": {
+   "seconds": 0.2,
+   "shard": 4
   },
-  "tests/test_g0578_signin_marks.py": {
-   "seconds": 7.5,
-   "shard": 6
+  "tests/test_g0575_cooling.py": {
+   "seconds": 0.2,
+   "shard": 7
   },
-  "tests/test_g0580_readiness.py": {
-   "seconds": 7.5,
-   "shard": 1
-  },
-  "tests/test_g0582_proxycap.py": {
-   "seconds": 7.5,
+  "tests/test_g0576_bedrock_roles.py": {
+   "seconds": 0.0,
    "shard": 2
   },
-  "tests/test_g0583_bedrock_draw.py": {
-   "seconds": 7.5,
-   "shard": 5
-  },
-  "tests/test_g0586_nochange.py": {
-   "seconds": 7.5,
-   "shard": 6
-  },
-  "tests/test_g0590_bedrock_report.py": {
-   "seconds": 7.5,
+  "tests/test_g0577_parallel_proof.py": {
+   "seconds": 5.7,
    "shard": 1
   },
+  "tests/test_g0578_signin_marks.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/test_g0580_readiness.py": {
+   "seconds": 0.3,
+   "shard": 3
+  },
+  "tests/test_g0582_proxycap.py": {
+   "seconds": 4.8,
+   "shard": 6
+  },
+  "tests/test_g0583_bedrock_draw.py": {
+   "seconds": 0.1,
+   "shard": 4
+  },
+  "tests/test_g0586_nochange.py": {
+   "seconds": 3.3,
+   "shard": 5
+  },
+  "tests/test_g0590_bedrock_report.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
   "tests/test_g0591_proxy_fields.py": {
-   "seconds": 7.5,
+   "seconds": 0.0,
    "shard": 2
   },
   "tests/test_g0593_daily_cap.py": {
-   "seconds": 7.5,
-   "shard": 5
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/test_g0595_test_mode_proof.py": {
-   "seconds": 7.5,
-   "shard": 3
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/test_g0595_vibe_builder_redraw.py": {
-   "seconds": 7.5,
-   "shard": 4
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/test_g0596_signin_assist.py": {
-   "seconds": 7.5,
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/test_g0597_task_cap_open_mode.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/test_g0598_helper_tail.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/test_g0599_timeout_fit.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/test_g0600_plan_refusal_file.py": {
+   "seconds": 0.2,
+   "shard": 1
+  },
+  "tests/test_g0601_signin_check_all.py": {
+   "seconds": 0.0,
    "shard": 2
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_goal_auto_publish.py": {
    "seconds": 0.8,
-   "shard": 2
-  },
-  "tests/test_goal_command_lines.py": {
-   "seconds": 0.0,
-   "shard": 5
-  },
-  "tests/test_goal_fix_failure_line.py": {
-   "seconds": 2.6,
-   "shard": 6
-  },
-  "tests/test_goal_loop_adopt_pr.py": {
-   "seconds": 8.5,
-   "shard": 5
-  },
-  "tests/test_goal_own_rows.py": {
-   "seconds": 0.8,
    "shard": 4
   },
+  "tests/test_goal_command_lines.py": {
+   "seconds": 0.1,
+   "shard": 7
+  },
+  "tests/test_goal_fix_failure_line.py": {
+   "seconds": 2.8,
+   "shard": 1
+  },
+  "tests/test_goal_loop_adopt_pr.py": {
+   "seconds": 7.5,
+   "shard": 3
+  },
+  "tests/test_goal_own_rows.py": {
+   "seconds": 0.9,
+   "shard": 3
+  },
   "tests/test_goal_report_files.py": {
-   "seconds": 3.4,
-   "shard": 5
+   "seconds": 3.0,
+   "shard": 2
   },
   "tests/test_goal_rules.py": {
    "seconds": 0.1,
-   "shard": 3
+   "shard": 1
   },
   "tests/test_goal_sync.py": {
-   "seconds": 9.5,
-   "shard": 2
+   "seconds": 10.2,
+   "shard": 6
   },
   "tests/test_goalconflict_wording.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_goalloop_conflict_try.py": {
-   "seconds": 13.6,
-   "shard": 2
+   "seconds": 16.4,
+   "shard": 7
   },
   "tests/test_goalmerge.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_goalpr.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_goalpublish.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_goalpublish_after_number.py": {
-   "seconds": 3.1,
-   "shard": 4
+   "seconds": 2.6,
+   "shard": 7
   },
   "tests/test_goalpublish_behind.py": {
    "seconds": 1.2,
-   "shard": 3
+   "shard": 1
   },
   "tests/test_goalpublish_cmd.py": {
-   "seconds": 0.9,
-   "shard": 4
+   "seconds": 1.1,
+   "shard": 6
   },
   "tests/test_goalpublish_number.py": {
    "seconds": 1.2,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_goalpublish_number_worktree.py": {
-   "seconds": 4.1,
-   "shard": 6
-  },
-  "tests/test_goalpublish_says_pr.py": {
-   "seconds": 0.6,
-   "shard": 3
-  },
-  "tests/test_goalpublish_tests.py": {
-   "seconds": 4.9,
+   "seconds": 2.0,
    "shard": 5
   },
+  "tests/test_goalpublish_says_pr.py": {
+   "seconds": 0.7,
+   "shard": 2
+  },
+  "tests/test_goalpublish_tests.py": {
+   "seconds": 4.1,
+   "shard": 4
+  },
   "tests/test_goalpush.py": {
-   "seconds": 1.4,
+   "seconds": 1.5,
    "shard": 5
   },
   "tests/test_goalpush_conflict.py": {
-   "seconds": 1.7,
-   "shard": 4
+   "seconds": 1.8,
+   "shard": 6
   },
   "tests/test_goalpush_limit_number.py": {
-   "seconds": 29.0,
-   "shard": 2
+   "seconds": 27.9,
+   "shard": 5
   },
   "tests/test_goalpush_stopped.py": {
-   "seconds": 5.0,
-   "shard": 3
+   "seconds": 6.2,
+   "shard": 1
   },
   "tests/test_goalpush_worktree.py": {
+   "seconds": 1.2,
+   "shard": 4
+  },
+  "tests/test_helpers.py": {
    "seconds": 2.2,
    "shard": 3
   },
-  "tests/test_helpers.py": {
-   "seconds": 3.8,
-   "shard": 4
-  },
   "tests/test_honest.py": {
-   "seconds": 15.0,
-   "shard": 2
+   "seconds": 19.9,
+   "shard": 3
   },
   "tests/test_kept_no.py": {
-   "seconds": 0.1,
+   "seconds": 0.2,
    "shard": 5
   },
   "tests/test_kept_no_asks.py": {
    "seconds": 0.1,
-   "shard": 1
+   "shard": 5
   },
   "tests/test_landlock_probe.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_lessons_as_checks.py": {
-   "seconds": 0.1,
-   "shard": 2
+   "seconds": 0.2,
+   "shard": 3
   },
   "tests/test_lessons_map.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_limit_number_clash.py": {
-   "seconds": 23.3,
-   "shard": 3
+   "seconds": 22.5,
+   "shard": 1
   },
   "tests/test_limits_numbers.py": {
-   "seconds": 0.0,
-   "shard": 5
+   "seconds": 0.1,
+   "shard": 3
   },
   "tests/test_logbook.py": {
-   "seconds": 2.1,
+   "seconds": 2.3,
    "shard": 2
   },
   "tests/test_logbook_busy.py": {
    "seconds": 0.1,
-   "shard": 4
+   "shard": 6
   },
   "tests/test_logbook_chain.py": {
-   "seconds": 17.6,
+   "seconds": 23.9,
    "shard": 6
   },
   "tests/test_logbook_crash.py": {
-   "seconds": 11.3,
+   "seconds": 9.9,
    "shard": 5
   },
   "tests/test_logbook_integration.py": {
-   "seconds": 1.2,
-   "shard": 2
+   "seconds": 1.3,
+   "shard": 5
   },
   "tests/test_logo.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_loop_guide_turn.py": {
-   "seconds": 1.1,
-   "shard": 1
-  },
-  "tests/test_loop_ready_draft.py": {
-   "seconds": 5.0,
+   "seconds": 0.9,
    "shard": 6
   },
+  "tests/test_loop_ready_draft.py": {
+   "seconds": 4.9,
+   "shard": 5
+  },
   "tests/test_loop_repair_first.py": {
-   "seconds": 6.5,
-   "shard": 2
+   "seconds": 8.9,
+   "shard": 5
   },
   "tests/test_memory.py": {
    "seconds": 0.1,
-   "shard": 6
+   "shard": 2
   },
   "tests/test_merge_main.py": {
-   "seconds": 761.0,
-   "shard": 1
+   "seconds": 247.1,
+   "shard": 4
+  },
+  "tests/test_merge_main_b.py": {
+   "seconds": 321.2,
+   "shard": 3
+  },
+  "tests/test_merge_main_c.py": {
+   "seconds": 345.9,
+   "shard": 2
   },
   "tests/test_merge_main_files.py": {
-   "seconds": 413.5,
-   "shard": 2
+   "seconds": 460.0,
+   "shard": 1
   },
   "tests/test_miniyaml.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_modal_app.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_modal_deploy_video_vp.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_modal_projects.py": {
-   "seconds": 3.0,
-   "shard": 4
+   "seconds": 3.7,
+   "shard": 3
   },
   "tests/test_muse_route.py": {
-   "seconds": 0.1,
-   "shard": 3
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/test_muse_try_01.py": {
    "seconds": 0.6,
-   "shard": 5
+   "shard": 7
   },
   "tests/test_muse_try_02.py": {
-   "seconds": 1.9,
-   "shard": 2
+   "seconds": 1.8,
+   "shard": 7
   },
   "tests/test_muse_try_03.py": {
-   "seconds": 1.1,
-   "shard": 6
+   "seconds": 0.9,
+   "shard": 7
   },
   "tests/test_muse_try_04.py": {
-   "seconds": 4.6,
-   "shard": 6
+   "seconds": 3.6,
+   "shard": 1
   },
   "tests/test_muse_try_05.py": {
-   "seconds": 39.9,
+   "seconds": 30.8,
    "shard": 5
   },
   "tests/test_muse_try_06.py": {
-   "seconds": 51.3,
-   "shard": 6
+   "seconds": 53.3,
+   "shard": 3
   },
   "tests/test_muse_try_07.py": {
-   "seconds": 24.5,
-   "shard": 2
+   "seconds": 30.2,
+   "shard": 6
   },
   "tests/test_muse_try_07_agentmodel.py": {
-   "seconds": 13.0,
+   "seconds": 11.8,
    "shard": 5
   },
   "tests/test_muse_try_07_agentopts.py": {
-   "seconds": 1.4,
-   "shard": 1
+   "seconds": 2.7,
+   "shard": 5
   },
   "tests/test_muse_try_07_agentopts2.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_muse_try_07_agree.py": {
-   "seconds": 5.2,
-   "shard": 6
+   "seconds": 7.2,
+   "shard": 7
   },
   "tests/test_muse_try_07_allow.py": {
-   "seconds": 0.3,
-   "shard": 6
+   "seconds": 0.4,
+   "shard": 7
   },
   "tests/test_muse_try_07_anyhost.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_muse_try_07_anyhost_git.py": {
    "seconds": 0.1,
-   "shard": 5
+   "shard": 4
   },
   "tests/test_muse_try_07_anyhost_nohost.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_muse_try_07_anyhost_planted.py": {
-   "seconds": 0.4,
-   "shard": 2
+   "seconds": 0.3,
+   "shard": 6
   },
   "tests/test_muse_try_07_anyhost_pr.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_muse_try_07_anyhost_push.py": {
    "seconds": 0.1,
-   "shard": 1
+   "shard": 7
   },
   "tests/test_muse_try_07_anyhost_worktree.py": {
    "seconds": 0.1,
-   "shard": 2
+   "shard": 1
   },
   "tests/test_muse_try_07_anyproject.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_muse_try_07_back.py": {
-   "seconds": 6.9,
-   "shard": 4
+   "seconds": 7.6,
+   "shard": 3
   },
   "tests/test_muse_try_07_brief.py": {
    "seconds": 0.2,
-   "shard": 2
+   "shard": 6
   },
   "tests/test_muse_try_07_capacity.py": {
    "seconds": 0.1,
-   "shard": 4
+   "shard": 5
   },
   "tests/test_muse_try_07_commands.py": {
    "seconds": 0.1,
-   "shard": 6
+   "shard": 3
   },
   "tests/test_muse_try_07_connect.py": {
-   "seconds": 1.2,
-   "shard": 4
+   "seconds": 0.9,
+   "shard": 1
   },
   "tests/test_muse_try_07_decouple.py": {
-   "seconds": 2.7,
-   "shard": 2
+   "seconds": 1.4,
+   "shard": 1
   },
   "tests/test_muse_try_07_draw.py": {
-   "seconds": 6.1,
-   "shard": 2
+   "seconds": 6.9,
+   "shard": 6
   },
   "tests/test_muse_try_07_edit.py": {
-   "seconds": 12.1,
-   "shard": 2
+   "seconds": 13.7,
+   "shard": 6
   },
   "tests/test_muse_try_07_evidence.py": {
-   "seconds": 7.1,
-   "shard": 6
+   "seconds": 7.0,
+   "shard": 4
   },
   "tests/test_muse_try_07_excerpt.py": {
-   "seconds": 0.7,
-   "shard": 3
+   "seconds": 1.0,
+   "shard": 2
   },
   "tests/test_muse_try_07_g299.py": {
-   "seconds": 1.0,
-   "shard": 3
-  },
-  "tests/test_muse_try_07_g301.py": {
-   "seconds": 1.9,
-   "shard": 6
-  },
-  "tests/test_muse_try_07_g302.py": {
-   "seconds": 0.2,
-   "shard": 4
-  },
-  "tests/test_muse_try_07_gaps.py": {
-   "seconds": 12.0,
-   "shard": 3
-  },
-  "tests/test_muse_try_07_grow.py": {
-   "seconds": 1.0,
-   "shard": 5
-  },
-  "tests/test_muse_try_07_growfix.py": {
-   "seconds": 99.6,
-   "shard": 6
-  },
-  "tests/test_muse_try_07_growrunner.py": {
-   "seconds": 31.7,
-   "shard": 3
-  },
-  "tests/test_muse_try_07_growtools.py": {
-   "seconds": 0.7,
-   "shard": 5
-  },
-  "tests/test_muse_try_07_integrity.py": {
-   "seconds": 13.9,
-   "shard": 6
-  },
-  "tests/test_muse_try_07_judgeprompt.py": {
-   "seconds": 0.1,
-   "shard": 3
-  },
-  "tests/test_muse_try_07_lessons.py": {
-   "seconds": 0.2,
-   "shard": 6
-  },
-  "tests/test_muse_try_07_module.py": {
-   "seconds": 0.1,
-   "shard": 5
-  },
-  "tests/test_muse_try_07_order.py": {
-   "seconds": 7.6,
-   "shard": 6
-  },
-  "tests/test_muse_try_07_proven.py": {
-   "seconds": 18.2,
-   "shard": 2
-  },
-  "tests/test_muse_try_07_root.py": {
-   "seconds": 14.1,
-   "shard": 6
-  },
-  "tests/test_muse_try_07_slice.py": {
-   "seconds": 8.7,
-   "shard": 4
-  },
-  "tests/test_muse_try_07_split.py": {
-   "seconds": 5.9,
-   "shard": 5
-  },
-  "tests/test_muse_try_07_start.py": {
-   "seconds": 0.2,
-   "shard": 3
-  },
-  "tests/test_muse_try_07_talk.py": {
-   "seconds": 5.2,
-   "shard": 2
-  },
-  "tests/test_muse_try_07_there.py": {
-   "seconds": 6.2,
-   "shard": 4
-  },
-  "tests/test_muse_try_07_tree.py": {
-   "seconds": 1.0,
-   "shard": 2
-  },
-  "tests/test_muse_try_07_treeflag.py": {
-   "seconds": 0.0,
-   "shard": 5
-  },
-  "tests/test_muse_try_07_vet.py": {
-   "seconds": 30.7,
-   "shard": 5
-  },
-  "tests/test_muse_try_07_vetstrict.py": {
-   "seconds": 15.3,
-   "shard": 2
-  },
-  "tests/test_muse_try_07_view.py": {
-   "seconds": 6.5,
-   "shard": 3
-  },
-  "tests/test_muse_try_07_vote.py": {
-   "seconds": 6.1,
-   "shard": 3
-  },
-  "tests/test_muse_try_07_wire.py": {
    "seconds": 1.6,
    "shard": 2
   },
-  "tests/test_muse_try_08_accounts.py": {
-   "seconds": 0.1,
+  "tests/test_muse_try_07_g301.py": {
+   "seconds": 1.9,
    "shard": 1
+  },
+  "tests/test_muse_try_07_g302.py": {
+   "seconds": 0.2,
+   "shard": 2
+  },
+  "tests/test_muse_try_07_gaps.py": {
+   "seconds": 13.0,
+   "shard": 2
+  },
+  "tests/test_muse_try_07_grow.py": {
+   "seconds": 0.4,
+   "shard": 1
+  },
+  "tests/test_muse_try_07_growfix.py": {
+   "seconds": 113.4,
+   "shard": 7
+  },
+  "tests/test_muse_try_07_growrunner.py": {
+   "seconds": 32.2,
+   "shard": 7
+  },
+  "tests/test_muse_try_07_growtools.py": {
+   "seconds": 0.6,
+   "shard": 1
+  },
+  "tests/test_muse_try_07_integrity.py": {
+   "seconds": 15.3,
+   "shard": 2
+  },
+  "tests/test_muse_try_07_judgeprompt.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/test_muse_try_07_lessons.py": {
+   "seconds": 0.2,
+   "shard": 4
+  },
+  "tests/test_muse_try_07_module.py": {
+   "seconds": 0.1,
+   "shard": 6
+  },
+  "tests/test_muse_try_07_order.py": {
+   "seconds": 7.6,
+   "shard": 5
+  },
+  "tests/test_muse_try_07_proven.py": {
+   "seconds": 20.9,
+   "shard": 6
+  },
+  "tests/test_muse_try_07_root.py": {
+   "seconds": 14.1,
+   "shard": 5
+  },
+  "tests/test_muse_try_07_slice.py": {
+   "seconds": 10.5,
+   "shard": 1
+  },
+  "tests/test_muse_try_07_split.py": {
+   "seconds": 5.7,
+   "shard": 5
+  },
+  "tests/test_muse_try_07_start.py": {
+   "seconds": 0.5,
+   "shard": 7
+  },
+  "tests/test_muse_try_07_talk.py": {
+   "seconds": 7.1,
+   "shard": 1
+  },
+  "tests/test_muse_try_07_there.py": {
+   "seconds": 7.7,
+   "shard": 4
+  },
+  "tests/test_muse_try_07_tree.py": {
+   "seconds": 1.1,
+   "shard": 7
+  },
+  "tests/test_muse_try_07_treeflag.py": {
+   "seconds": 0.0,
+   "shard": 2
+  },
+  "tests/test_muse_try_07_vet.py": {
+   "seconds": 29.6,
+   "shard": 1
+  },
+  "tests/test_muse_try_07_vetstrict.py": {
+   "seconds": 21.0,
+   "shard": 3
+  },
+  "tests/test_muse_try_07_view.py": {
+   "seconds": 6.8,
+   "shard": 3
+  },
+  "tests/test_muse_try_07_vote.py": {
+   "seconds": 6.6,
+   "shard": 4
+  },
+  "tests/test_muse_try_07_wire.py": {
+   "seconds": 1.9,
+   "shard": 2
+  },
+  "tests/test_muse_try_08_accounts.py": {
+   "seconds": 0.2,
+   "shard": 7
   },
   "tests/test_muse_try_08_admin.py": {
    "seconds": 0.2,
-   "shard": 5
+   "shard": 1
   },
   "tests/test_muse_try_08_auth.py": {
    "seconds": 0.1,
@@ -2585,345 +2613,345 @@
    "shard": 4
   },
   "tests/test_muse_try_08_chat.py": {
-   "seconds": 0.3,
-   "shard": 3
+   "seconds": 0.4,
+   "shard": 5
   },
   "tests/test_muse_try_08_pages.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_muse_try_08_panel.py": {
    "seconds": 0.1,
-   "shard": 6
+   "shard": 7
   },
   "tests/test_muse_try_08_projects.py": {
-   "seconds": 0.2,
-   "shard": 1
+   "seconds": 0.8,
+   "shard": 5
   },
   "tests/test_muse_try_08_reports.py": {
-   "seconds": 0.6,
-   "shard": 1
+   "seconds": 0.7,
+   "shard": 4
   },
   "tests/test_muse_try_08_routes.py": {
-   "seconds": 0.1,
-   "shard": 3
+   "seconds": 0.2,
+   "shard": 5
   },
   "tests/test_muse_try_08_story.py": {
-   "seconds": 0.5,
-   "shard": 1
+   "seconds": 0.3,
+   "shard": 2
   },
   "tests/test_muse_try_08_tools.py": {
    "seconds": 0.1,
-   "shard": 5
+   "shard": 1
   },
   "tests/test_no_root_reports.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_one_pull_request_at_a_time.py": {
-   "seconds": 0.2,
-   "shard": 2
+   "seconds": 0.3,
+   "shard": 4
   },
   "tests/test_open_mode_full_cap.py": {
-   "seconds": 0.6,
-   "shard": 2
+   "seconds": 0.2,
+   "shard": 3
   },
   "tests/test_owner_stop.py": {
-   "seconds": 4.1,
-   "shard": 5
+   "seconds": 3.3,
+   "shard": 7
   },
   "tests/test_panel.py": {
-   "seconds": 1.3,
-   "shard": 2
+   "seconds": 0.5,
+   "shard": 1
   },
   "tests/test_panel_approves.py": {
-   "seconds": 15.8,
-   "shard": 3
+   "seconds": 19.4,
+   "shard": 2
   },
   "tests/test_panel_votes.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_panel_votes_kept.py": {
    "seconds": 0.5,
-   "shard": 2
+   "shard": 5
   },
   "tests/test_panelstep.py": {
-   "seconds": 1.5,
-   "shard": 1
+   "seconds": 1.6,
+   "shard": 7
   },
   "tests/test_petition.py": {
-   "seconds": 74.0,
-   "shard": 3
+   "seconds": 68.8,
+   "shard": 7
   },
   "tests/test_plan_files.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_pr_base.py": {
    "seconds": 0.2,
-   "shard": 4
+   "shard": 6
   },
   "tests/test_pr_numbers.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_pr_open_watch.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_pr_story.py": {
-   "seconds": 0.3,
-   "shard": 5
+   "seconds": 0.2,
+   "shard": 2
   },
   "tests/test_progress_page.py": {
-   "seconds": 13.9,
-   "shard": 3
+   "seconds": 11.9,
+   "shard": 1
   },
   "tests/test_progress_workflow.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_provenance.py": {
-   "seconds": 1.6,
-   "shard": 6
+   "seconds": 1.7,
+   "shard": 3
   },
   "tests/test_provenance_rehearsal.py": {
    "seconds": 0.2,
-   "shard": 6
+   "shard": 4
   },
   "tests/test_provsign.py": {
-   "seconds": 2.1,
-   "shard": 5
+   "seconds": 1.7,
+   "shard": 6
   },
   "tests/test_prqueue.py": {
-   "seconds": 1.5,
-   "shard": 2
+   "seconds": 1.8,
+   "shard": 4
   },
   "tests/test_ptysupport.py": {
    "seconds": 0.1,
-   "shard": 1
-  },
-  "tests/test_publish_repair_lock.py": {
-   "seconds": 8.7,
    "shard": 5
   },
+  "tests/test_publish_repair_lock.py": {
+   "seconds": 7.7,
+   "shard": 7
+  },
   "tests/test_q0232_slice_cleanup.py": {
-   "seconds": 1.9,
-   "shard": 3
+   "seconds": 1.4,
+   "shard": 2
   },
   "tests/test_q0232_stop_cleanup.py": {
-   "seconds": 3.6,
-   "shard": 3
+   "seconds": 2.8,
+   "shard": 7
   },
   "tests/test_q0272_veto_head.py": {
    "seconds": 0.1,
-   "shard": 2
+   "shard": 3
   },
   "tests/test_q0277_missing_required.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_q0277_status_state.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_q0806_self_view.py": {
    "seconds": 0.3,
-   "shard": 1
+   "shard": 7
   },
   "tests/test_queue.py": {
-   "seconds": 2.9,
+   "seconds": 4.5,
    "shard": 6
   },
   "tests/test_queue_first.py": {
-   "seconds": 0.1,
-   "shard": 4
+   "seconds": 0.2,
+   "shard": 7
   },
   "tests/test_queue_intent.py": {
-   "seconds": 0.1,
-   "shard": 6
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/test_quick_before_publish.py": {
-   "seconds": 5.7,
-   "shard": 5
+   "seconds": 3.8,
+   "shard": 7
   },
   "tests/test_quickstart.py": {
-   "seconds": 0.5,
-   "shard": 4
+   "seconds": 0.7,
+   "shard": 7
   },
   "tests/test_rate_limited_preview.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_reopen.py": {
-   "seconds": 24.7,
+   "seconds": 25.2,
    "shard": 6
   },
   "tests/test_repair_lock_scope.py": {
-   "seconds": 2.4,
-   "shard": 1
+   "seconds": 3.8,
+   "shard": 6
   },
   "tests/test_repair_lock_stale.py": {
-   "seconds": 1.1,
-   "shard": 3
-  },
-  "tests/test_repair_lock_two_roots.py": {
    "seconds": 1.0,
    "shard": 4
   },
+  "tests/test_repair_lock_two_roots.py": {
+   "seconds": 0.8,
+   "shard": 3
+  },
   "tests/test_routing.py": {
-   "seconds": 0.3,
-   "shard": 2
+   "seconds": 0.5,
+   "shard": 3
   },
   "tests/test_rulelog.py": {
-   "seconds": 36.1,
-   "shard": 2
+   "seconds": 39.3,
+   "shard": 6
   },
   "tests/test_rules.py": {
-   "seconds": 0.8,
-   "shard": 1
+   "seconds": 1.2,
+   "shard": 5
   },
   "tests/test_rules_validate.py": {
-   "seconds": 0.7,
-   "shard": 1
+   "seconds": 0.8,
+   "shard": 6
   },
   "tests/test_run_id.py": {
-   "seconds": 4.0,
-   "shard": 6
+   "seconds": 3.8,
+   "shard": 1
   },
   "tests/test_run_lock_shared.py": {
    "seconds": 2.7,
    "shard": 3
   },
   "tests/test_runlock.py": {
-   "seconds": 14.1,
-   "shard": 5
+   "seconds": 13.6,
+   "shard": 7
   },
   "tests/test_scan_files.py": {
-   "seconds": 57.8,
-   "shard": 4
+   "seconds": 51.6,
+   "shard": 2
   },
   "tests/test_scan_receiver.py": {
-   "seconds": 56.6,
-   "shard": 3
+   "seconds": 59.4,
+   "shard": 5
   },
   "tests/test_scan_secrets.py": {
-   "seconds": 8.5,
-   "shard": 6
+   "seconds": 8.8,
+   "shard": 3
   },
   "tests/test_scan_uncalled.py": {
-   "seconds": 0.2,
+   "seconds": 0.4,
    "shard": 3
   },
   "tests/test_schedule.py": {
-   "seconds": 27.1,
-   "shard": 6
+   "seconds": 29.4,
+   "shard": 2
   },
   "tests/test_scope.py": {
-   "seconds": 3.4,
-   "shard": 6
+   "seconds": 3.0,
+   "shard": 5
   },
   "tests/test_seatbelt.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_seatbelt_git.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_shadow_flawless.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_shadow_report.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_shadow_run_report.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_site_assets.py": {
    "seconds": 0.6,
-   "shard": 4
+   "shard": 5
   },
   "tests/test_site_package.py": {
-   "seconds": 1.5,
-   "shard": 4
+   "seconds": 1.3,
+   "shard": 3
   },
   "tests/test_skipped_required_check.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_stale_rows_of_earlier_goals.py": {
-   "seconds": 2.1,
-   "shard": 1
+   "seconds": 2.8,
+   "shard": 4
   },
   "tests/test_stale_statements.py": {
-   "seconds": 0.0,
-   "shard": 5
+   "seconds": 0.1,
+   "shard": 6
   },
   "tests/test_stalls.py": {
-   "seconds": 0.5,
-   "shard": 6
+   "seconds": 0.7,
+   "shard": 1
   },
   "tests/test_starter_rules.py": {
-   "seconds": 21.5,
-   "shard": 6
+   "seconds": 21.6,
+   "shard": 7
   },
   "tests/test_stories.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_stories_command.py": {
-   "seconds": 1.0,
-   "shard": 1
+   "seconds": 1.2,
+   "shard": 3
   },
   "tests/test_story_video.py": {
    "seconds": 0.2,
-   "shard": 5
+   "shard": 1
   },
   "tests/test_system.py": {
-   "seconds": 56.8,
+   "seconds": 59.9,
    "shard": 6
   },
   "tests/test_taskqueue_gap.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_ui_package.py": {
-   "seconds": 12.2,
+   "seconds": 12.6,
    "shard": 6
   },
   "tests/test_up.py": {
-   "seconds": 1.3,
+   "seconds": 1.6,
    "shard": 4
   },
   "tests/test_view.py": {
-   "seconds": 35.6,
-   "shard": 6
+   "seconds": 35.5,
+   "shard": 5
   },
   "tests/test_w21_goldens.py": {
-   "seconds": 11.6,
-   "shard": 2
+   "seconds": 15.3,
+   "shard": 4
   },
   "tests/test_watched.py": {
-   "seconds": 0.1,
-   "shard": 3
+   "seconds": 0.0,
+   "shard": 2
   },
   "tests/test_what_it_is.py": {
    "seconds": 0.0,
-   "shard": 5
+   "shard": 2
   },
   "tests/test_whole_system.py": {
-   "seconds": 165.7,
-   "shard": 4
+   "seconds": 158.2,
+   "shard": 6
   },
   "tests/test_workflows.py": {
-   "seconds": 2.5,
-   "shard": 5
+   "seconds": 3.1,
+   "shard": 3
   }
  },
- "shards": 6
+ "shards": 7
 }

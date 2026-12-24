@@ -317,6 +317,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0580_readiness.py` | `umwayi.json` |
 | `tests/test_g0582_proxycap.py` | `docs` |
 | `tests/test_g0583_bedrock_draw.py` | `umwayi.json` |
+| `tests/test_g0600_plan_refusal_file.py` | `umwayi.json` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |
@@ -341,6 +342,8 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_loop_ready_draft.py` | `umwayi.json` |
 | `tests/test_loop_repair_first.py` | `umwayi.json` |
 | `tests/test_merge_main.py` | `.kiro`, `docs`, `docs-parts`, `tools`, `ui` |
+| `tests/test_merge_main_b.py` | `tools` |
+| `tests/test_merge_main_c.py` | `tools` |
 | `tests/test_merge_main_files.py` | `tools` |
 | `tests/test_modal_deploy_video_vp.py` | `docs` |
 | `tests/test_muse_route.py` | `*` |
