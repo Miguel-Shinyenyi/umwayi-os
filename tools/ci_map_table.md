@@ -342,6 +342,8 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_loop_ready_draft.py` | `umwayi.json` |
 | `tests/test_loop_repair_first.py` | `umwayi.json` |
 | `tests/test_merge_main.py` | `.kiro`, `docs`, `docs-parts`, `tools`, `ui` |
+| `tests/test_merge_main_b.py` | `tools` |
+| `tests/test_merge_main_c.py` | `tools` |
 | `tests/test_merge_main_files.py` | `tools` |
 | `tests/test_modal_deploy_video_vp.py` | `docs` |
 | `tests/test_muse_route.py` | `*` |
