@@ -334,7 +334,8 @@ class OpenCodeSpendTests(Base):
         self.assertIn(f"{500000 + 600000} micros", result.lines[-1])  # 1M input at 0.50 and 0.5M output at 1.20, not the 7.00 of a declared run
         self.assertIn("input 1000000", text)
         self.assertIn(QWEN, text)
-        self.assertIn("(opencode)", text)  # the ledger row keeps the platform `opencode`, so the stop counts it by agent name
+        self.assertIn("(bedrock)", text)  # G-0579: the ledger row books under the platform `bedrock`
+        self.assertNotIn("(opencode)", text)
 
     def test_no_platform_row_for_opencode_changes_nothing_and_no_usage_is_the_unknown_worst_case(self):
         result, _ = self.settle({"input": 10, "output": 10}, platforms="")
@@ -342,6 +343,44 @@ class OpenCodeSpendTests(Base):
         result, _ = self.settle(None)
         self.assertIn("unknown", result.lines[-1])
         self.assertNotIn("700 UU", result.lines[-1])
+
+    def test_ledger_platform_of_each_row_kind(self):  # G-0579
+        names = {n: agents.ledger_platform(agents.find(agents.load(self.root), n)) for n in ("u-bedrock-opencode-qwen", "u-free-opencode")}
+        self.assertEqual(names, {"u-bedrock-opencode-qwen": "bedrock", "u-free-opencode": "opencode"})
+        self.assertEqual(agents.ledger_platform(mock.Mock(platform="bedrock-aider", provider="amazon-bedrock")), "bedrock-aider")
+
+    def test_a_free_opencode_run_still_books_under_opencode_at_the_declared_run(self):  # G-0579
+        (self.root / "units.yaml").write_text(UNITS.replace("  opencode:\n    reading: tokens\n", "  opencode:\n    reading: runs\n    run_micros:\n      value: 1000000\n      date: 2026-12-23\n      source: owner\n"), encoding="utf-8")
+        run = self.run_of("u-free-opencode")
+        run.proc = object()
+        seen = []
+        run._budget_log = lambda *a, **k: seen.append(a[0]) or None
+        run._broker_end = lambda: False
+        run._c2 = lambda: False
+        run.signalled = False
+        run.budget = {"units": units.load(self.root, TODAY), "run": "1" * 16, "micros": 300 * units.MICROS_PER_UU, "receiver": None}
+        result = run._settle(agents.Result(0, []))
+        self.assertIn("(opencode)", seen[0])
+        self.assertIn("declared", seen[0])
+        self.assertIn("100 UU", result.lines[-1])
+
+    def test_no_usage_report_of_a_bedrock_opencode_run_settles_at_the_worst_case_and_says_so(self):  # G-0579
+        seen = []
+        result = None
+        base = self.settle(None)
+        result, text = base
+        self.assertIn("(bedrock)", text)
+        self.assertIn("unknown", result.lines[-1])
+        micros = int(result.lines[-1].split("(")[1].split(" micros")[0])
+        self.assertGreater(micros, 0)
+
+    def test_the_stop_counts_both_harness_kinds_and_an_older_opencode_row(self):  # G-0579
+        self.credits()
+        self.spend("u-bedrock-opencode-qwen", "bedrock", 100)
+        self.spend("u-aider-x", "bedrock-aider", 200)
+        self.spend("u-bedrock-opencode-qwen", "opencode", 300)  # a row booked before G-0579
+        self.spend("u-free-opencode", "opencode", 400)
+        self.assertEqual(self.status(), (12000 - 600, 12000))
 
     def test_the_acp_answer_usage_is_read_as_plain_integers_only(self):
         from umwayi import acp

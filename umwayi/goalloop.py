@@ -1932,7 +1932,7 @@ def _newest_started_goal(ctx):
     return None
 
 
-def _guide_turn(ctx, g, environ=None) -> tuple:
+def _guide_turn(ctx, g, environ=None):
     """(guide, model, effort) for the next goal the loop plans. The owner, 2026-12-12: every helper holds every role, so
     with a list of guides the name after the last guide that started a planning run plans next (muse try 6, fix 3,
     Q-0654: a refused plan is never approved, so the last approved goal's guide never moves on; the turn passes from
@@ -1953,6 +1953,12 @@ def _guide_turn(ctx, g, environ=None) -> tuple:
             last, last_words = g["guide"], (g["guide_model"], g["guide_effort"])
         else:
             last, last_words = sg["guide"], (sg.get("guide_model") or "", sg.get("guide_effort") or "")
+        for line in roleseats.skip_lines(ctx.root, names):  # G-0575: the readiness record, said once per draw
+            ctx.say(line)
+        none = roleseats.none_line(ctx.root, "guide", names)
+        if none:
+            ctx.say(none)
+            return None  # every guide is marked: the caller starts nothing and nothing is charged
         names = roleseats.pool(ctx.root, "guide", names, environ) or names  # G-0447: every helper that is on and can read takes part
         names = tuple(roleseats.lru(ctx.root, "guide", names, lambda n: getattr(listed.get(n), "platform", None)))  # longest ago first
         names = tuple(n for n in names if n != last) + ((last,) if last in names else ())  # the last guide sits only when no other is left
@@ -2230,7 +2236,11 @@ def _plan_once(ctx, goal, g, st):
                 code = gl.start(held, again["text"], again["guide"], again["plan_budget_uu"], again.get("guide_model") or "",
                                 again.get("guide_effort") or "")
             else:
-                guide, guide_model, guide_effort = _guide_turn(ctx, g)
+                turn = _guide_turn(ctx, g)
+                if turn is None:  # G-0575: every guide is marked not ready, the line is said: nothing starts, nothing is charged
+                    st.plan_held.append("no guide ready")
+                    return "nothing"
+                guide, guide_model, guide_effort = turn
                 used = guide
                 _note_guide(ctx, guide)  # G-0439
                 if guide != g["guide"]:

@@ -516,7 +516,7 @@ def read_split_fixed(root, goal, task):
 
 # Q-1270 (Modal run e2e20): a builder run that ended with an exit code named no cause in the log. The same fixed form as a refused plan
 # (`refusalnote.describe`): the agent, its platform, the cause word, the fixed words of the exit code and the last printed line, scrubbed.
-def exit_cause_lines(root, goal, task, role, agent, cause, code, tail):
+def exit_cause_lines(root, goal, task, role, agent, cause, code, tail, usage=False, err=()):
     """The lines after `the ROLE run ended with exit code N`: `Goal G task T: ROLE run cause: agent X, platform P, cause: ...`, and once, on the
     second consecutive fix try that failed with the same cause word, `Fix tries of task T repeat cause C: the same refusal each time`.
     Fixed words and scrubbed text only. Never raises."""
@@ -527,11 +527,12 @@ def exit_cause_lines(root, goal, task, role, agent, cause, code, tail):
         except Exception:  # noqa: BLE001  a gate fault is reported by its own line
             platform = None
         last = None
-        for line in reversed([x for x in (tail or ()) if isinstance(x, str) and x.strip()]):
-            last = line.strip()
+        for line in reversed([x for x in (tail or ()) if isinstance(x, str) and x.strip() and not x.startswith("Budget: run ")]):
+            last = line.strip()  # G-0574: the settle line comes last on every run and says nothing of why
             break
+        why = refusalnote.exit_word(code, list(tail or ()) + list(err or ()), usage) if code == 2 else None  # G-0574: a fixed word for exit 2, never helper text
         lines = [f"Goal {goal} task {task}: the {role} run refused: "
-                 + refusalnote.describe(agent, platform, cause, code if isinstance(code, int) else None, last)]
+                 + refusalnote.describe(agent, platform, cause, code if isinstance(code, int) else None, last, why=why)]
         causes = [c for _n, c, _i in earlier_failures(_events_of(root, goal, task), 1000)]
         if role == "builder" and cause != UNKNOWN_CAUSE and causes and causes[-1] == cause and (len(causes) == 1 or causes[-2] != cause):
             lines.append(f"Fix tries of task {task} repeat cause {cause}: the same refusal each time")

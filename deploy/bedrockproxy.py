@@ -50,6 +50,7 @@ LISTEN_RE = re.compile(r"bedrockproxy listening 127\.0\.0\.1:([0-9]{1,5})\n?")
 RUN_CALLS = 150  # G-0566: the call cap of one harness run (a run word after the token); the arithmetic is in docs/bedrock-harnesses.md
 SLICE_CALLS = 600  # G-0566: the call cap of one slice, which is one proxy process (four runs at the full run cap, the 600 UU of the harness test)
 MAX_CALLS = SLICE_CALLS  # the old name
+NO_RUN = "-"  # G-0570: the run word of a call with none ("-" is also a legal word; it then shares the one bucket)
 MAX_RUNS = 256  # distinct run words one proxy counts; a harness that rotates words meets the slice cap and then this one
 RUN_SEP = "~"  # the path word is `TOKEN` or `TOKEN~RUN`
 _RUN = re.compile(r"[A-Za-z0-9_-]{1,40}")
@@ -177,6 +178,26 @@ class Proxy:
         self.fd = None
         if usage_file:
             self.fd = os.open(os.fspath(usage_file), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            self._seed(usage_file)
+
+    def _seed(self, usage_file):
+        """G-0570: a proxy started again on a usage file of the same slice counts the calls already in it, so the caps do not start from zero. A row with a
+        `run` word counts for that word; a row without one counts for the slice and for the no word bucket. A bad line adds nothing."""
+        try:
+            with open(os.fspath(usage_file), "r", encoding="utf-8") as f:
+                for text in f:
+                    try:
+                        row = json.loads(text)
+                        run = row.get("run", NO_RUN) if isinstance(row, dict) else None
+                    except ValueError:
+                        continue
+                    if not isinstance(run, str) or not isinstance(row.get("model"), str):
+                        continue
+                    self.calls += 1
+                    if run in self.runs or len(self.runs) < MAX_RUNS:
+                        self.runs[run] = self.runs.get(run, 0) + 1
+        except OSError:
+            pass
 
     def log(self, text):
         self._log(scrub(text, (self.local_token, self.access, self.secret, self.session_token or "")))
@@ -193,12 +214,12 @@ class Proxy:
             return "Bedrock proxy: the stop file cannot be read, so the proxy stops"
         return text or "Bedrock proxy: stop"
 
-    def record(self, model, op, status, n_in, n_out):
+    def record(self, model, op, status, n_in, n_out, run=None):
         with self.lock:
             self.bytes_in += n_in
             self.bytes_out += n_out
             if self.fd is not None:
-                line = json.dumps({"t": int(self.clock()), "model": model, "op": op, "status": status, "bytes_in": n_in, "bytes_out": n_out}, sort_keys=True)
+                line = json.dumps({"t": int(self.clock()), "model": model, "op": op, "status": status, "bytes_in": n_in, "bytes_out": n_out, "run": run or NO_RUN}, sort_keys=True)
                 os.write(self.fd, (line + "\n").encode("ascii"))
 
     def route(self, method, rawpath):
@@ -227,8 +248,8 @@ class Proxy:
         return model, m.group(2)
 
     def run_of(self, rawpath):
-        """The run word of an accepted path, or None."""
-        return rawpath[len(PREFIX):].partition("/")[0].partition(RUN_SEP)[2] or None
+        """The run word of an accepted path; a path with none is the word `NO_RUN` (G-0570: a harness that leaves the word out is a run with the run cap too)."""
+        return rawpath[len(PREFIX):].partition("/")[0].partition(RUN_SEP)[2] or NO_RUN
 
     def reserve_call(self, run=None):
         """None when a call may go on (and counts it), else `(status, line)`. The slice cap counts every call; the run cap (G-0566) counts the calls
@@ -303,7 +324,8 @@ def make_handler(proxy: Proxy):
             if length < 0 or length > MAX_BODY:
                 return self._fail(413, LINES["body"])
             body = self.rfile.read(length)
-            refused = proxy.reserve_call(proxy.run_of(self.path))
+            run = proxy.run_of(self.path)
+            refused = proxy.reserve_call(run)
             if refused:
                 return self._fail(*refused)
             wire = "/" + self.path[len(PREFIX):].partition("/")[2]
@@ -337,7 +359,7 @@ def make_handler(proxy: Proxy):
                 proxy.log(f"call {proxy.calls} upstream error")
             finally:
                 self.close_connection = True
-                proxy.record(model, op, status, len(body), n_out)
+                proxy.record(model, op, status, len(body), n_out, run)
             proxy.log(f"call {proxy.calls} {model} {op} {status}")
 
     return Handler

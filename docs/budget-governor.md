@@ -108,6 +108,7 @@ Newest first. Each row names where it was decided.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-24 | G-0572: a task start reserves under a goal budget lock (`.umwayi/budget-GOAL.lock`, taken briefly, never across a run). `goalrun.reserve_start` runs `budget_block` and writes `.umwayi/reserve-GOAL-TASK.uu`; the file ends with the task. A reservation counts only while its task lock is held, so a dead supervisor leaves none | Two starts in one instant were not reserved against each other (guide review G-0382, point 3). |
 | 2026-11-15 | A token count may come as a whole-number `asDouble` (W45); `asInt` is unchanged; a point with both keys or neither is refused | A real run with Claude Code 2.1.322 sent its token counts that way and was marked invalid; the owner approved the rule on Nov 15. |
 | 2026-11-10 | The receiver: a 10 s whole-request deadline, at most 16 requests at once (503 for more), and the run header and Content-Length each exactly once, no Transfer-Encoding | The security scan (S.2, PR 37; S-Q6, S-Q7): a trickling client held a thread without end, 200 connections made 202 threads, and a second header was ignored. |
 | 2026-11-10 | A negative cost is invalid on every path (400, the run stopped with exit 2, the full reservation settled) | The owner's review of PR 33: no report may subtract from a run. |

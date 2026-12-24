@@ -24,6 +24,7 @@ FAKE_GOAL_SCRIPT, one after the other. A script says what it does:
                                        one tool call, as Kiro does before it runs the tool (W56); when the hook blocks
                                        (exit 2) and "exit_if_blocked" is given, exit with that code
   {"prompt_to": PATH}                  write the prompt this run was given to PATH (an absolute path)
+  {"wait_for": PATH, "timeout": S}     wait until PATH exists (a rendezvous with another fake helper); exit 98 at the timeout
   {"exit": CODE}                       exit with CODE
 
 With no script it prints one line and exits 0. The session id is new for every run.
@@ -51,6 +52,12 @@ def main():
             print(step.get("print", step.get("error")), flush=True)
         elif "sleep" in step or "silent" in step:
             time.sleep(float(step.get("sleep", step.get("silent"))))
+        elif "wait_for" in step:
+            limit = time.monotonic() + float(step.get("timeout", 30))
+            while not os.path.exists(step["wait_for"]):
+                if time.monotonic() > limit:
+                    return 98
+                time.sleep(0.01)
         elif "prompt_to" in step:
             with open(step["prompt_to"], "w", encoding="utf-8") as f:
                 f.write(prompt)

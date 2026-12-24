@@ -656,6 +656,7 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
     import shutil
     which = which or shutil.which
     lines, signed, installed, unchecked, deferred = [], 0, False, 0, False
+    states = {}  # G-0578: helper -> True or False, only for a clear answer (a late, refused or deferred check is left out)
     panel_helpers = panel_helpers or PANEL_HELPERS
     for name in HELPER_COMMANDS:
         if not which(name):
@@ -668,6 +669,8 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
             lines.append(f"project {project.id}: helper {name}: sign in check deferred, the project user does not exist yet "
                          "(it runs again after the login files are installed).")
             continue
+        if state is not None and not notes.get(f"{name}_fault"):
+            states[name] = bool(state)
         if name in STATUS_COMMANDS and project is not None and run is not None:  # names only, never a value
             lines.append(f"project {project.id}: helper {name}: status command was given the variables: "
                          + ", ".join(sorted(status_env(name, environ, project))) + ".")
@@ -695,7 +698,50 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
             lines.append(f"project {project.id}: helper {name}: not signed in" + (f" ({seen})" if seen else "")
                          + f" (repair: {SIGNIN_REPAIR[name]}).")
     return {"lines": lines, "signed": signed, "installed": installed, "unchecked": unchecked, "deferred": deferred,
-            "panel": tuple(panel_helpers)}
+            "panel": tuple(panel_helpers), "states": states}
+
+
+SIGNIN_MARK_LINE = "Sign in check: %s is not signed in: its agents are not drawn until you sign in again"
+
+
+def signin_marks(project, states, out, load=None, chown=os.chown, now=None) -> list:
+    """G-0578 (owner: the rotator checks for a missing sign in and does not assign it). `states` is the answer `signin_report` already
+    got from each CLI's own status command (exit code only, no model call, no output read): False marks every agent of that CLI
+    `sign_in` in the readiness record (`roleseats.mark_not_ready`), True removes a `sign_in` mark of those agents, a CLI that is
+    missing from `states` (no status command, a late or refused answer) changes nothing. One line per marked CLI, names only.
+    The record is written as root: the project user takes the folder and the file. Never raises; returns the marked CLI words."""
+    marked = []
+    try:
+        from pathlib import Path
+        from umwayi import agents as agent_file, clienable, roleseats
+        root = os.path.join(project.home, "root")
+        loaded = load() if load is not None else agent_file.load(Path(root))
+        by_cli = {}
+        for agent in loaded:
+            by_cli.setdefault(clienable.cli_of(agent.platform, getattr(agent, "provider", None)), []).append(agent.name)
+        live = roleseats.not_ready(root, now=now, home=project.home)
+        wrote = False
+        for cli, state in states.items():
+            if state is False:
+                done = [roleseats.mark_not_ready(root, n, "sign_in", now=now, cli=cli, home=project.home) for n in by_cli.get(cli, ())]
+                if any(done):
+                    wrote = True
+                    marked.append(cli)
+                    out(SIGNIN_MARK_LINE % cli)
+            elif state is True:
+                for n in by_cli.get(cli, ()):
+                    if live.get(n) == "sign_in" and roleseats.mark_ready(root, n):
+                        wrote = True
+        owner = _user_ids(project)
+        if wrote and owner:  # the record was written as root (0600): the project user and umwayi read and write it
+            for path in (os.path.join(root, ".umwayi"), os.path.join(root, roleseats.READY_FILE)):
+                try:
+                    chown(path, *owner)
+                except OSError:
+                    pass
+    except Exception:  # noqa: BLE001  no readable agents file or record: no mark, the slice goes on
+        pass
+    return marked
 
 
 def sign_in_problem(report, files_on_volume=None) -> str | None:
@@ -1016,6 +1062,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     # the owner's own folder, or none: a project never reads another user's folder, and has no fallback to the admin's
     login_base = login_store.owner_base(logins, getattr(project, "owner", None)) if logins else None
     on_volume = login_store.present(login_base) if logins else {}
+    final_report = report  # G-0578: the report after the login files are installed is the one the marks come from
     if logins:
         out(login_store.line(project.id, {"present": [c for c, v in on_volume.items() if v],
                                           "absent": [c for c, v in on_volume.items() if not v]}))
@@ -1060,6 +1107,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
                 warm_opencode_catalog(project, out, which)  # G-0438
             again = signin_report(project, environ, which, run, capture, fallback=fallback,
                                   opencode_ok=imported == 0 and bool(on_volume.get("opencode")), panel_helpers=panel_cmds)
+            final_report = again
             for text in again["lines"]:
                 out(text)
             if held and again["signed"] < len(panel_cmds):  # the line that was held back, now with real counts
@@ -1067,6 +1115,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             if sign_in_problem(again) is not None:
                 out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[NO_SIGN_IN]}. Nothing was started.")
                 return dict(result, exit=3, why=NO_SIGN_IN)
+        signin_marks(project, final_report.get("states") or {}, out, chown=chown)  # G-0578: before the loops start, no model call
         hermes_handoff(project, run, out)  # G-0404: before anything starts as the project user
         mirror_flag(project, store)
         env = child_environ(project, environ)
@@ -1239,7 +1288,7 @@ def harness_proxy(login_base, environ, out, project_id, starter=None, root=None,
     (deploy/proxylaunch.py) around the driver. Yields the two environment words for the driver, or `{}` (switch off, no folder, or the proxy did not
     start: then every harness run is refused by umwayi with `Bedrock harness: no credential proxy, run refused`; the files are never handed over instead).
     The folder is the `.aws` folder of the project owner's login folder on the Volume, read by the proxy as root.
-    G-0566: the proxy gets the slice and run call caps, and a thread (`watch_stop`) computes the 5 percent stop every 30 seconds and writes it into the
+    G-0566: the proxy gets the slice and run call caps, and a thread (`watch_stop`) computes the 5 percent stop every 5 seconds and writes it into the
     stop file. `verdict` is a function with no argument that gives the stop line or None; with none, `stop_verdict` reads the ledger of `root`."""
     from umwayi import clienable
     if login_base is None or not any(clienable.is_on(cli, environ) for cli in ("bedrock-opencode", "bedrock-aider")):
@@ -1269,11 +1318,11 @@ def harness_proxy(login_base, environ, out, project_id, starter=None, root=None,
         manager.__exit__(None, None, None)
 
 
-STOP_EVERY_S = 30  # G-0566: how often the container computes the 5 percent stop while a slice runs
+STOP_EVERY_S = 5  # G-0566: how often the container computes the 5 percent stop while a slice runs
 
 
 def watch_stop(stop_file, verdict, finished, every=None, out=None):
-    """G-0566: until `finished` is set, wait `every` seconds (30), ask `verdict()` for the stop line and, when there is one, write it into the proxy stop
+    """G-0566: until `finished` is set, wait `every` seconds (5), ask `verdict()` for the stop line and, when there is one, write it into the proxy stop
     file (mode 0600) and return it: the proxy then refuses every call. The line is never removed (the slice ends the proxy). A verdict that raises
     is skipped, because the `_reserve` check of agents.py still stops every new run. `finished.wait(seconds)` is the only clock, so a test passes a fake."""
     while not finished.wait(STOP_EVERY_S if every is None else every):

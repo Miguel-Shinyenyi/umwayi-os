@@ -36,15 +36,62 @@ def exit_words(platform, code) -> str | None:
     return EXIT_WORDS.get((p, code)) or EXIT_WORDS.get(("", code))
 
 
-def describe(agent, platform, word, exit_code=None, last=None, detail=None) -> str:
-    """`agent u-x, platform opencode, cause: exit code 2 (words), last line: ...`. Fixed words, ids and the already redacted words of the
-    refusal only; one line, at most LINE_MAX characters."""
+# G-0574: why a helper run ended with umwayi exit 2, in one fixed word. `agents.py` gives exit 2 for ANY helper exit that is not 0 (its own
+# code 1, 2, 127, a signal), for a usage limit, a budget or guard stop, a lost broker, a log fault and a refusal before the start. The lines
+# of umwayi itself that say which are the fixed forms below; a helper line that copies one can only pick a label, never add text.
+_EXIT_OWN = re.compile(r"Agent \S{1,60} exited (?:with code (\d{1,3})|by signal (\d{1,3}))")
+_EXIT_PICKS = (  # first match wins; fixed umwayi sentences of agents.py
+    ("broker_lost", re.compile(r"broker_lost|broker ended before the run did")),
+    ("guard_stop", re.compile(r"guard file changed during the run")),
+    ("check_gap", re.compile(r"tool call\(s\) ran without a check entry")),
+    ("timeout", re.compile(r"was stopped after its timeout of \d+ min")),
+    ("budget_stop", re.compile(r"passed its budget of|settled at the full reservation|credit stop")),
+    ("payment_required", re.compile(r"requires a payment method|payment required|add a payment method", re.I)),  # Muse Code, Modal run e2e21
+    ("usage_limit", re.compile(r"every model is used up|is used up|no further model is left|usage limit|limit reached|quota|resets in|"
+                               r"allowance unavailable|out of credits", re.I)),  # Cursor `Weekly usage limit reached. It resets in 2 days.`; Droid; Muse `subscription allowance unavailable`
+    ("sign_in", re.compile(r"\blogin for agent\b|not signed in|no sign in|sign in|log ?in\b|unauthori[sz]ed", re.I)),  # Grok `Error: Not signed in ... grok login`
+    ("hook_not_confirmed", re.compile(r"hook_not_confirmed")),  # umwayi's own refusal: the layer 9 hook was not confirmed
+    ("log_fault", re.compile(r"could not be logged|logbook can no longer be written|credential_in_log|outside_edit")),
+    ("not_started", re.compile(r"Nothing was started|was not started|could not be started")),
+)
+
+
+def exit_word(code, tail, usage=False) -> str:
+    """The fixed word for why a run ended with exit 2: `usage` (a usage limit line was seen) first, then the fixed sentences of umwayi in
+    the last printed lines, then the helper's own exit code (`helper_exit_N`, `helper_signal_N`), else `unknown_exit_2`. Never any text."""
+    if usage:
+        return "usage_limit"
+    lines = [x for x in (tail or ()) if isinstance(x, str)]
+    for word, rx in _EXIT_PICKS:
+        if any(rx.search(x) for x in lines):
+            return word
+    for x in reversed(lines):
+        m = _EXIT_OWN.search(x)
+        if m:
+            return f"helper_exit_{m.group(1)}" if m.group(1) is not None else f"helper_signal_{m.group(2)}"
+    return "unknown_exit_2"
+
+
+EXIT_CAUSE_LINE = "%s helper exit cause %s"  # the private why file line; `goal report` reads it back by this form
+_CAUSE_RX = re.compile(r"^\S+ (?:builder|tester|check) helper exit cause ([a-z0-9_]{1,40})$")
+
+
+def exit_causes(why_text) -> list:
+    """The exit cause words of our own lines in a why file text, oldest first. A line of the helper has another prefix."""
+    return [m.group(1) for m in (_CAUSE_RX.match(x) for x in str(why_text or "").splitlines()) if m]
+
+
+def describe(agent, platform, word, exit_code=None, last=None, detail=None, why=None) -> str:
+    """`agent u-x, platform opencode, cause: exit code 2 (words), exit cause: W, last line: ...`. Fixed words, ids and the already redacted
+    words of the refusal only; one line, at most LINE_MAX characters."""
     who = agent if isinstance(agent, str) and _NAME.fullmatch(agent) else "unknown"
     plat = platform if isinstance(platform, str) and _NAME.fullmatch(platform) else "unknown"
     cause = [f"{word}: {detail}" if detail else str(word)]
     if isinstance(exit_code, int) and not isinstance(exit_code, bool):
         said = exit_words(plat, exit_code)
         cause.append(f"exit code {exit_code}" + (f" ({said})" if said else ""))
+    if isinstance(why, str) and re.fullmatch(r"[a-z0-9_]{1,40}", why):
+        cause.append(f"exit cause: {why}")
     if isinstance(last, str) and last:
         cause.append(f"last line: {last}")
     return scribe.scrub_message(f"agent {who}, platform {plat}, cause: " + ", ".join(cause), LINE_MAX)

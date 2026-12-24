@@ -109,6 +109,7 @@ class ChildDouble:
         self.last = {}  # agent -> its last script
         self.calls = []  # (argv, cwd)
         self.procs = []
+        self.use_run_id = False  # G-0577: name the run in the ledger by the `--run-id` of the argument list, as `agent run` does
 
     def spawn(self, argv, cwd, environ):
         self.calls.append((list(argv), str(cwd)))
@@ -126,7 +127,7 @@ class ChildDouble:
             spec = {"steps": spec}
         if not final:
             self.last[agent] = spec
-        run = secrets.token_hex(8)
+        run = argv[argv.index("--run-id") + 1] if self.use_run_id and "--run-id" in argv else secrets.token_hex(8)
         if spec.get("ledger", True):
             platform = agents.find(agents.load(self.case.root), agent).platform
             when = self.case.env.when()

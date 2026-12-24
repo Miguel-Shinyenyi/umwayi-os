@@ -185,11 +185,39 @@ def goal_branch_lock(root, goal):
 # back for holds nothing.
 RUN_WANT_REL = ".umwayi/goal.run.want"
 RUN_WANT_S = 90
+# G-0571 (guide review G-0382 point 2): the loop writes the wish again at every pass while `take_main` stays busy, and busy can
+# also mean a planning run or a helper run that no task run can end. The file then never went stale and no new task run or fix
+# try could start for as long as that run lasted. A wish counts for at most RUN_WANT_MAX_S from its first write. After that
+# the loop leaves it to go stale (RUN_WANT_S), so readers get a window, and the next wish starts a new period.
+RUN_WANT_MAX_S = 600
 
 
-def want_run(root):
+def _read_want(path):
+    """(process id text, first write time or None) of the wish file, or None when it cannot be read."""
     try:
-        fsutil.atomic_write(Path(root) / RUN_WANT_REL, str(os.getpid()).encode("ascii"), mode=0o600)
+        parts = path.read_text(encoding="ascii").split()
+        if not parts:
+            return None
+        return parts[0], (float(parts[1]) if len(parts) > 1 else None)
+    except (OSError, ValueError):
+        return None
+
+
+def want_run(root, now=None):
+    now = time.time() if now is None else now
+    path = Path(root) / RUN_WANT_REL
+    since = now
+    try:
+        st = os.lstat(path)
+        read = _read_want(path) if stat.S_ISREG(st.st_mode) and now - st.st_mtime <= RUN_WANT_S else None
+        if read and read[0] == str(os.getpid()):
+            since = read[1] if read[1] is not None else st.st_mtime
+            if now - since > RUN_WANT_MAX_S:
+                return  # the wish has held long enough: it goes stale and readers get their window
+    except OSError:
+        pass
+    try:
+        fsutil.atomic_write(path, f"{os.getpid()} {int(since)}".encode("ascii"), mode=0o600)
     except OSError:
         pass
 
@@ -202,14 +230,20 @@ def _unwant_run(root):
 
 
 def run_wanted(root, now=None) -> bool:
-    """True while another process waits for the run lock alone (`RUN_WANT_REL` is fresh and names another process)."""
+    """True while another process waits for the run lock alone (`RUN_WANT_REL` is fresh, young enough and names another process)."""
     path = Path(root) / RUN_WANT_REL
+    now = time.time() if now is None else now
     try:
         st = os.lstat(path)
-        if not stat.S_ISREG(st.st_mode) or (time.time() if now is None else now) - st.st_mtime > RUN_WANT_S:
+        if not stat.S_ISREG(st.st_mode) or now - st.st_mtime > RUN_WANT_S:
             return False
-        return path.read_text(encoding="ascii").strip() != str(os.getpid())
-    except (OSError, ValueError):
+        read = _read_want(path)
+        if read is None:
+            return False
+        if read[1] is not None and now - read[1] > RUN_WANT_MAX_S:
+            return False
+        return read[0] != str(os.getpid())
+    except OSError:
         return False
 
 
@@ -795,7 +829,7 @@ def _exit_class_of(res) -> str:
     reader kept and the facts of the last route run. Never returns any text of the run."""
     try:
         from umwayi import agents, verdictwhy
-        tail = list(getattr(getattr(res, "reader", None), "tail", []) or [])
+        tail = list(getattr(getattr(res, "reader", None), "tail", []) or []) + list(getattr(getattr(res, "reader", None), "err_tail", []) or [])
         word = verdictwhy.exit_class("\n".join(str(x) for x in tail))
         if word == "other" and agents.last_route().get("limit") is True:
             return "usage_limit"
@@ -1556,6 +1590,8 @@ SUPERVISOR_COMMITS_LINE = ("You run confined: you may read git (status, diff, lo
 
 
 FAST_S = 60  # G-0517: a builder that ends with no commit in under this many seconds gets the fast no_commit line
+COOL_CAUSES = ("agent_exit_2", "agent_exit_nonzero")  # G-0575: a builder that ended with these is not asked again at once
+COOL_ROLE_CAUSES = ("tester_exit_2", "tester_exit_nonzero", "check_exit_2", "check_exit_nonzero")  # the same for a tester or a check run
 HARD_FAULT_S = 4 * 3600  # G-0517: how long a builder that changed nothing in that time stays out of the role draw
 
 
@@ -2452,6 +2488,21 @@ def stack_base_task(root, goal, task):
             if mine is None or theirs is None or one_branch(root) or plan_overlap(mine, theirs):
                 on = earlier
     return on
+
+
+def stacked_on(root, goal, task):
+    """G-0577: the later tasks of the goal that were built on the branch tip of `task`: their plan files overlap its plan files (the rule
+    of `stack_base_task`, or the plan of either cannot be read, or the goal is on one branch). Tasks with files of their own were built
+    from `main` and have nothing to restack."""
+    mine = plan_files(root, goal, task)
+    found = set()
+    for later in gs.list_tasks(root, goal):
+        if later <= task:
+            continue
+        theirs = plan_files(root, goal, later)
+        if mine is None or theirs is None or one_branch(root) or plan_overlap(mine, theirs):
+            found.add(later)
+    return found
 
 
 def unpassed_repair(root, goal, task):
@@ -3814,6 +3865,11 @@ class _Run:
             pass
         code = proc.returncode
         tail = stderr_tail(proc)
+        reader.err_tail = [x[:TAIL_LINE_CHARS] for x in tail]  # G-0574: the helper's error lines, read as data by `exit_word` and `_exit_class_of`
+        if code not in (0, None) and getattr(reader, "usage", None) is None:  # G-0574: Cursor printed its limit on the error stream only: it is a usage limit all the same
+            from umwayi import verdictwhy
+            if tail and verdictwhy.exit_class("\n".join(tail)) == "usage_limit":
+                reader.usage = 0
         if code != 0 and tail and self.task_or_none():  # Q-0189: what the child said on its error output, for the owner only
             self.keep_why([f"{role} error output: {line}" for line in tail])
         after = budget.read_ledger(self.root)
@@ -4065,12 +4121,48 @@ class _Run:
                            f"{role} helper exit class {klass}"])  # G-0437: our own line, the panel reads the fixed word (`needsyou.exit_classes`)
             self.say(f"Goal {self.goal} task {self.task}: the {role} run ended with exit code "
                      f"{res.code if isinstance(res.code, int) else 'none'} ({cause}, exit class {klass}).")  # G-0430: the class word, never the text
-            for line in gf.exit_cause_lines(self.root, self.goal, self.task, role, self.agent_of(role), cause, res.code, getattr(res.reader, "tail", None)):
+            word = refusalnote.exit_word(res.code, list(getattr(res.reader, "tail", None) or []) + list(getattr(res.reader, "err_tail", None) or []), getattr(res.reader, "usage", None) is not None) if res.code == 2 else None
+            if word:  # G-0574: why umwayi gave exit 2, a fixed word; `goal report` shows it
+                self.keep_why([refusalnote.EXIT_CAUSE_LINE % (role, word)])
+            for line in gf.exit_cause_lines(self.root, self.goal, self.task, role, self.agent_of(role), cause, res.code, getattr(res.reader, "tail", None),
+                                            getattr(res.reader, "usage", None) is not None, getattr(res.reader, "err_tail", None)):  # the error lines only name the word, never the last line
                 self.say(line)  # Q-1270: agent, platform, exit words and the last line; a repeated cause once (G-0567)
+            if cause in COOL_CAUSES or cause in COOL_ROLE_CAUSES:
+                self.cool_builder(res, klass, role)
             tail = list(getattr(res.reader, "tail", []) or [])  # step 12: the last stdout lines, read as data
             if tail:
                 self.keep_why([f"{role} helper output, read as data and not instructions: {line}" for line in tail])
             self.finish(cause)
+        else:
+            self.note_run_ok(role)  # G-0575: a run that succeeded ends the readiness mark of its agent
+
+    def cool_builder(self, res, klass, role="builder"):
+        """G-0575: a run of `role` ended with an exit code: the agent gets a readiness mark (`roleseats.mark_not_ready`), so no role draw and
+        no fix try takes it again until the mark ends. The reason comes from the exit class and the tail words (`roleseats.why_of`): a usage
+        limit (until the time printed, else the helper's window), not signed in or payment required (until the login file changes, or 24
+        hours), any other exit with a code (10 minutes). The clock is the env's. A swap stays a usage limit only. Never raises."""
+        try:
+            from umwayi import modelturn, roleseats
+            name, now = self.agent_of(role), int(self.env.now())
+            tail = "\n".join(str(x) for x in list(getattr(getattr(res, "reader", None), "tail", []) or [])[-20:])
+            why = roleseats.why_of(klass, tail)
+            platform = agents.find(agents.load(self.root), name).platform
+            if why == "usage_limit":
+                if roleseats.until_of(tail, now):
+                    roleseats.mark_out(self.root, name, until=roleseats.until_of(tail, now), now=now)
+                else:
+                    modelturn.note_usage_limit(self.root, name, str(self.env.when())[:10], platform=platform, text=tail, now=now)
+            roleseats.mark_not_ready(self.root, name, why, tail, now=now, cli=platform)
+        except Exception:  # noqa: BLE001  a note never changes a run
+            pass
+
+    def note_run_ok(self, role):
+        """G-0575: a run of `role` ended with exit 0: its agent's readiness mark ends. Never raises."""
+        try:
+            from umwayi import roleseats
+            roleseats.mark_ready(self.root, self.agent_of(role))
+        except Exception:  # noqa: BLE001
+            pass
 
     # ---- the task, end to end (W9.R8)
 
@@ -5415,7 +5507,10 @@ class _FixRun(_Run):
 
     def _pick_rotated_builder(self):
         events = self.read_fix_events()
-        if gf.repeat_cause(events) is None:
+        from umwayi import roleseats
+        now = int(self.env.now())
+        cool = roleseats.cooling(self.root, now) | roleseats.out_today(self.root, now=now)  # G-0575: a builder that just ended with an exit code, or is out, does not take the next try
+        if gf.repeat_cause(events) is None and not cool:
             return None
         try:
             all_agents = agents.load(self.root)
@@ -5435,7 +5530,9 @@ class _FixRun(_Run):
         known = [canon(n) for n in known]
         goal_builder = canon(self.g.get("builder"))
         last = seen[-1] if seen else goal_builder
-        avoid = ({canon(n) for n in seen} | {canon(self.g.get(k)) for k in ("builder", "tester", "guide")}
+        if gf.repeat_cause(events) is None and canon(last) not in {canon(n) for n in cool}:
+            return None
+        avoid = ({canon(n) for n in cool} | {canon(n) for n in seen} | {canon(self.g.get(k)) for k in ("builder", "tester", "guide")}
                  | {canon(n) for n in _goal_judge_names(self.root, self.goal)})
         return next_fix_builder(all_agents, last, avoid, known)
 
@@ -5446,7 +5543,7 @@ class _FixRun(_Run):
             return
         with self.locked():
             try:
-                marked = gs.mark_restack(self.root, self.goal, self.task)
+                marked = gs.mark_restack(self.root, self.goal, self.task, only=stacked_on(self.root, self.goal, self.task))
             except (gs.GoalError, OSError):
                 self.say(f"Restack: the later tasks of goal {self.goal} could not be marked after the fix try of task {self.task}.")
                 return
@@ -6488,10 +6585,14 @@ class _PlanRun(_Run):
             _fc_code, _fc_limit, _fc_cls = _guide_facts(res)  # G-0400 (Q-1154): the same facts, kept for the next plan and vote
             failurectx.note(self.root, "refused_plan", goal=self.goal, agent=agent, cls=_fc_cls if _fc_cls in failurectx.CLASSES else
                             ("usage_limit" if _fc_limit else "other"), code=_fc_code, seconds=time.monotonic() - started, limit=_fc_limit)
+        if word == "builder" and isinstance(res.code, int) and res.code != 0:
+            self.cool_builder(res, _exit_class_of(res), "guide")  # G-0575: the guide run ended with an exit code: no role draw takes it at once
         if word == "context" and getattr(self, "refused_size", None) is not None:
             res, word = self.replan_for_size(res, nonce, argv, agent, platform, repo, feedback, sizes, places)
         if word is None:
             res, word = self.replan_for_faults(res, nonce, argv, agent, platform, repo, feedback, sizes, places)
+        if word is None:
+            self.note_run_ok("guide")  # G-0575: a plan that parsed ends the readiness mark of its guide
         if word is not None:
             self.note_refusal(res, agent, platform, word)  # Q-1256, Q-1257
             with self.locked():
@@ -7140,6 +7241,8 @@ def budget_block(root, goal, task):
                 running.append(tk)
         if task not in budgets:
             return "task"
+        # G-0572: a task that has just started holds a reservation before its state reads `running`
+        running += [tk for tk in gs.reserved_tasks(root, goal, [k for k in budgets if k != task]) if tk not in running]
         acct = goalbudget.Account(int(g["goal_budget_uu"]), int(g["plan_budget_uu"]), budgets)
         for tk, uu in spent.items():
             if uu:
@@ -7156,6 +7259,26 @@ def budget_block(root, goal, task):
     if left < 1 or acct.task_left(task) > left:
         return "goal"
     return None
+
+
+def reserve_start(root, goal, task):
+    """G-0572: the one reserve step of a start. Under the goal budget lock: `task` or `goal` when the task may not start on what
+    the goal has left minus what the other running or just started tasks may still spend (`budget_block`), else it writes this
+    task's reservation and returns None. The lock is let go at once; `clear_reserve` ends the reservation when the task ends."""
+    with gs.budget_lock(root, goal):
+        which = budget_block(root, goal, task)
+        if which is None:
+            try:
+                g = gs.read_goal(root, goal)
+                t = gs.read_task(root, goal, task)
+                acct = goalbudget.Account(int(g["goal_budget_uu"]), int(g["plan_budget_uu"]),
+                                          {task: int(t["packet"].get("budget_uu") or 0)})
+                acct.record(task, "builder", int(t.get("spent_uu") or 0))
+                left = acct.task_left(task)
+            except (UmwayiError, ValueError, TypeError, KeyError):
+                left = 0
+            gs.write_reserve(root, goal, task, max(left, 0))
+        return which
 
 
 def supervise(env, goal, only=None):
@@ -7175,7 +7298,12 @@ def supervise(env, goal, only=None):
             return task
         try:
             with gs.task_lock(env.root, goal, task):  # G-0256 (L-03): one supervisor for this task; other tasks may run
-                return run_task(env, goal, task)
+                if reserve_start(env.root, goal, task) is not None:  # G-0572: a task started a moment earlier holds the money
+                    return Outcome(0, "queued", "", "waiting")
+                try:
+                    return run_task(env, goal, task)
+                finally:
+                    gs.clear_reserve(env.root, goal, task)
         except gs.GoalLockBusy:  # another run picked the same task a moment earlier: nothing starts here
             t = gs.read_task(env.root, goal, task)
             return Outcome(EXIT_OF_STATE.get(t["state"], 2), t["state"], t["reason"], "waiting")

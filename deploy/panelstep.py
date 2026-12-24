@@ -803,6 +803,8 @@ def _builder_words(root, name, approved):
         return None
     if mine.platform == "muse" and getattr(mine, "writes", False) is not True:
         return None  # G-0487: started read only, a Muse agent builds nothing
+    if getattr(mine, "read_only", False) is True:
+        return None  # G-0576: a reader row of the Bedrock OpenCode route holds no builder seat
     if mine.platform in gl.OWN_MODEL:
         return (None, None)
     own = (mine.model, mine.effort) if mine.model and mine.effort else None  # G-0487: the agent's own words are always allowed
@@ -917,6 +919,12 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
             last_roles = {"builder": template["last_builder"], "tester": template["last_tester"]}
         held = rolerotation.last_helpers(root)  # G-0437: no helper twice in a row in one role
         helper_of = needsyou._platforms(root).get
+        for kind, listed in (("builder", builders), ("tester", testers)):  # G-0575: the readiness record: say once who is skipped, or that nobody is ready
+            for line in roleseats.skip_lines(root, listed or roleseats.all_eligible(root, kind, None) or ()):
+                out(line)
+            none = roleseats.none_line(root, kind, listed or ())
+            if none:
+                out(none)
         builders = roleseats.pool(root, "builder", builders)  # G-0447: every helper that is on and can write takes part
         testers = roleseats.pool(root, "tester", testers)  # G-0447: every helper that is on and can read takes part
         builders = builders or roleseats.all_eligible(root, "builder")  # G-0504: a project with no list draws from every free helper, not the last builder

@@ -23,12 +23,12 @@ def reads_user_text(root, name, today=None) -> bool:
       - a helper the agents file does not list, or a file that does not load, is out (it fails closed).
     The `public: true` mark of the root does not lift this: it says the repo holds nothing private, not the user's text."""
     try:
-        from umwayi import agents, units
+        from umwayi import agents, bedrockgate, units
         found = agents.find(agents.load(root), name)
         if found.platform == "opencode" and agents.opencode_route_is_free(found.provider):
             return False
         loaded = units.load(Path(root), today or time.strftime("%Y-%m-%d", time.gmtime()))
-        provider = loaded.providers.get(found.platform)
+        provider = loaded.providers.get("bedrock" if found.platform in bedrockgate.PLATFORMS else found.platform)  # G-0576: the Aider route spends the Bedrock credits, so it has the Bedrock row's data rule
         if provider is not None:
             return provider.cost_kind != "free_credits"
         return found.platform in DATA_RULE_DECIDED

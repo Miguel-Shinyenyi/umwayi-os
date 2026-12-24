@@ -221,6 +221,14 @@ class JudgeLog:
         self.last[agent] = panel.Verdict(panel.REJECT, ("unclear",), panel.UNCLEAR_LINE)
         return GAVE_NOTHING
 
+    def _not_ready(self, agent, why, reply="") -> bool:
+        """G-0575: the readiness record (`roleseats.mark_not_ready`) of a judge whose run showed a fact the same ask will meet again. A fault here never changes the vote."""
+        try:
+            from umwayi import roleseats
+            return roleseats.mark_not_ready(self.root, agent, why, reply, now=time.time(), cli=shadow.platforms_of(self.root, [agent])[0])
+        except Exception:  # noqa: BLE001
+            return False
+
     def _mark_limit(self, agent, reply, until=None) -> bool:
         """G-0456: the agent is out until the time its limit message names, else its helper's window, else one hour (a probe that failed again: one hour)."""
         try:
@@ -297,6 +305,7 @@ class JudgeLog:
                 self.bad[agent] = True  # G-0453
                 if klass == "no_login" and isinstance(code, int):
                     self.hard.add(agent)  # G-0471
+                    self._not_ready(agent, "sign_in", reply)  # G-0575: no role draw takes it until it signs in again
             else:
                 self.bad.pop(agent, None)  # no answer, but not a failed run either: it neither counts nor resets
             self.out(f"Panel judge {agent}: no verdict line (reply {len(reply)} chars, took {took} s{_split(note.get('split'))}, "

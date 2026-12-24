@@ -23,7 +23,8 @@ SLACK_S = 60  # started this long after a named reset time
 
 # What a helper prints at its limit. Fixed words only; a helper that prints one of these and exits 0 is not paused.
 _LIMIT = re.compile(r"(?i)(?:usage limit reached|you(?:'|’)?ve hit your (?:usage |session |weekly )?limit"
-                    r"|\b(?:5-hour|five-hour|session|weekly) limit reached|you(?:'|’)?re out of (?:extra )?usage)")
+                    r"|\b(?:5-hour|five-hour|session|weekly) limit reached|you(?:'|’)?re out of (?:extra )?usage"
+                    r"|every model is used up|is used up for today|no further model is left|requires a payment method|allowance unavailable)")  # G-0574: umwayi's own Droid refusal and Muse's own words
 _RESET = re.compile(r"(?i)usage limit reached\|([0-9]{10})\b")
 
 

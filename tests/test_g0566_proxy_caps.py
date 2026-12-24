@@ -40,12 +40,12 @@ class CapTests(ProxyBase):
         status, data = self.call(f"/model/{GPT_PATH}/converse", token=a)
         self.assertEqual(json.loads(data)["message"], bp.LINES["run_cap"])
         self.assertEqual([self.call(f"/model/{GPT_PATH}/converse", token=b)[0] for _ in range(2)], [200, 200])  # a new run starts at 0
-        self.assertEqual(self.call(f"/model/{GPT_PATH}/converse")[0], 200)  # the plain slice token has no run cap
+        self.assertEqual(self.call(f"/model/{GPT_PATH}/converse")[0], 200)  # the plain slice token counts under the no word bucket (G-0570)
         self.assertEqual(self.proxy.calls, 5)
         status, data = self.call(f"/model/{GPT_PATH}/converse", token=f"{LOCAL}~runC")
         self.assertEqual((status, json.loads(data)["message"]), (429, bp.LINES["cap"]))  # the slice cap, 5 calls
         self.assertEqual(len(self.up.seen), 5)  # a refused call never reached the upstream
-        self.assertEqual(self.proxy.runs, {"runA": 2, "runB": 2})
+        self.assertEqual(self.proxy.runs, {"runA": 2, "runB": 2, bp.NO_RUN: 1})  # G-0570: a call with no run word is counted under one word
 
     def test_the_path_to_the_upstream_has_no_token_and_no_run_word(self):
         self.call(f"/model/{GPT_PATH}/converse", token=f"{LOCAL}~run1")
@@ -133,7 +133,7 @@ class StopWatcherTests(unittest.TestCase):
             return v
         done, lines = self.Done(10), []
         got = container.watch_stop(stop, verdict, done, out=lines.append)
-        self.assertEqual(done.waits, [30, 30, 30])
+        self.assertEqual(done.waits, [5, 5, 5])
         self.assertEqual(Path(stop).read_text(encoding="utf-8"), got)
         self.assertEqual(oct(os.stat(stop).st_mode & 0o777), "0o600")
         self.assertFalse(os.path.exists(stop + ".none"))
@@ -147,7 +147,7 @@ class StopWatcherTests(unittest.TestCase):
         stop = os.path.join(d, "stop.txt")
         done = self.Done(2)
         self.assertIsNone(container.watch_stop(stop, lambda: None, done))
-        self.assertEqual(done.waits, [30, 30, 30])
+        self.assertEqual(done.waits, [5, 5, 5])
         self.assertFalse(os.path.exists(stop))
 
     def test_harness_proxy_runs_the_watcher_during_the_slice_and_ends_it(self):

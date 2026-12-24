@@ -82,12 +82,22 @@ class OutsideEditTests(unittest.TestCase):
             return 0, text
         return fake
 
+    def tracked_git(self, *names, asked=None):
+        """G-0570: a fake git seam: tracks the named files (relative to the parent); `restore` True is recorded in `asked` and says yes."""
+        have = {str(self.top / n) for n in names}
+
+        def git(path, restore=True):
+            if restore and asked is not None:
+                asked.append(path)
+            return path in have
+        return git
+
     def go(self, text, git=None):
         with mock.patch.object(ab, "prepare", lambda *a, **k: {}):
             return ab.run(self.runner(text), "aider", str(self.private), "qwen.qwen3-coder-next", self.work, "t", self.proxy, git=git)
 
     def test_a_run_that_writes_outside_is_reverted_and_fails_with_the_fixed_line(self):
-        res = self.go("Applied edit to a.py\nApplied edit to ../keep.txt\nCreating empty file ../created.txt\n")
+        res = self.go("Applied edit to a.py\nApplied edit to ../keep.txt\nCreating empty file ../created.txt\n", git=self.tracked_git("keep.txt"))
         self.assertEqual(res["exit"], 2)
         self.assertEqual(res["failure"], ab.OUTSIDE_FAIL)
         self.assertTrue(res["failure"].startswith("Harness run failed: outside_edit"))
@@ -97,7 +107,7 @@ class OutsideEditTests(unittest.TestCase):
 
     def test_a_large_changed_file_goes_through_git_else_it_is_kept_and_said_so(self):
         asked = []
-        res = self.go("Applied edit to ../big.bin\n", git=lambda p: asked.append(p) or True)
+        res = self.go("Applied edit to ../big.bin\n", git=self.tracked_git("big.bin", asked=asked))
         self.assertEqual(asked, [str(self.big)])
         self.assertIn(": reverted", res["outside_line"])
         res = self.go("Applied edit to ../big.bin\n", git=None)
@@ -136,7 +146,7 @@ class OutsideEditTests(unittest.TestCase):
         victim.write_text("changed\n")
         run._harness_log = "Applied edit to ../g0565-victim.txt\n"
         err = io.StringIO()
-        with mock.patch("sys.stderr", err):
+        with mock.patch("sys.stderr", err), mock.patch.object(run, "_git_restore", lambda path, restore=True: True):  # G-0570: git tracks the victim
             line = run._outside_failure()
         self.assertEqual(line, ab.OUTSIDE_FAIL)
         self.assertEqual(victim.read_text(), "orig\n")

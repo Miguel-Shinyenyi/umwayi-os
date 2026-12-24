@@ -390,6 +390,12 @@ BEDROCK_OPENCODE_DENY = (
     ("webfetch", "*"),
     ("external_directory", "*"),
 )
+# G-0576 (owner, 2026-12-24: the Bedrock builders may take the other roles too): a row with `read_only: true` is a reader (tester, guide, judge). Its config
+# denies every edit and write of the harness, so a reader cannot change the tree (the tree check of a read only role stays as the second line). The shell stays
+# as the rules of the project allow it: a tester must run its targeted tests. The action words are the ones of OpenCode's permission names (not proven on the real CLI).
+BEDROCK_OPENCODE_READ_DENY = (("edit", "*"), ("write", "*"), ("patch", "*"))
+READ_ONLY_ONLY_LINE = "read_only is only for an OpenCode agent on the provider amazon-bedrock"
+READ_ONLY_BUILDER_LINE = "is a read only agent (read_only: true), so it holds no builder seat"
 FREE_OPENCODE_ROUTES = ("opencode",)  # the signed-out free tier: what is sent over it may be used by the provider (D-93). A local provider is not listed.
 PRIVATE_REPO_NAMED = "private_repo_named"  # the fixed word of the refusal, the same as the Muse route (docs/muse-route-design.md)
 OPENCODE_GO = "opencode-go"  # refused (OC13): its billing could not be told apart from Console credits (10.42)
@@ -490,7 +496,7 @@ KEYS = ("name", "platform", "command", "transport", "workdir", "kiro_agent", "tr
         "max_turns", "timeout_minutes", "provider", "model", "env_keep", "confine", "token_env", "writes", "models",
         "fallback_models", "compaction", "max_tool_output_bytes", "session", "effort",
         "schema", "max_budget_usd", "system_text", "exclude_dynamic", "images", "add_dirs",
-        "allowed_tools", "disallowed_tools", "permission_profile", "aliases")
+        "allowed_tools", "disallowed_tools", "permission_profile", "aliases", "read_only")
 MAX_ALIASES = 4  # G-0321: old names of one agent, kept so an old goal file, queue row or vote still names it
 MAX_MODELS = 8  # further models of an OpenCode agent
 MAX_FALLBACK_MODELS = 4  # further models of a Muse agent, tried in turn when its model is gone
@@ -542,6 +548,7 @@ class Agent:
     disallowed_tools: tuple = ()  # claude-code only: --disallowedTools (Opt-8)
     permission_profile: str | None = None  # muse only: --permission-profile (Opt-8)
     aliases: tuple = ()  # G-0321: old names of this agent (a rename keeps the history readable); `find` and `canonical` resolve them
+    read_only: bool = False  # G-0576: an OpenCode row on Bedrock that holds the reader roles only (tester, guide, judge): every edit and write is denied in its config
 
 
 @dataclass(frozen=True)
@@ -792,6 +799,12 @@ def check_text(text: str, root: Path) -> tuple:
                 problem(f"{label}: writes is only for platform muse or a route platform", "agents", i, "writes")
             elif not isinstance(writes, bool):
                 problem(f"{label}: writes must be true or false", "agents", i, "writes")
+        read_only = item.get("read_only", False)
+        if "read_only" in item:
+            if not (pname == "opencode" and item.get("provider") == BEDROCK_OPENCODE):  # G-0576: only an OpenCode row on Bedrock
+                problem(f"{label}: {READ_ONLY_ONLY_LINE}", "agents", i, "read_only")
+            elif not isinstance(read_only, bool):
+                problem(f"{label}: read_only must be true or false", "agents", i, "read_only")
         if pname == "bedrock-aider" and writes is not True:  # G-0557: Aider edits files, so the row is a builder
             problem(f"{label}: {aiderbedrock.BUILDER_ONLY_LINE}", "agents", i, "writes")
         env_keep = item.get("env_keep", [])
@@ -1061,7 +1074,7 @@ def check_text(text: str, root: Path) -> tuple:
                                 tuple(item["disallowed_tools"]) if isinstance(item.get("disallowed_tools"), list) else (),
                                 item.get("permission_profile")
                                 if isinstance(item.get("permission_profile"), str) else None,
-                                tuple(aliases)))
+                                tuple(aliases), read_only is True and pname == "opencode"))
     claimed: dict = {}
     for i, listed in alias_rows:  # an alias is not any agent's name and no two agents share one (G-0321)
         for a in listed:
@@ -1293,6 +1306,16 @@ def is_bedrock_route(agent) -> bool:
     return platform in bedrockgate.PLATFORMS or (platform == "opencode" and getattr(agent, "provider", None) == BEDROCK_OPENCODE)
 
 
+def ledger_platform(agent) -> str:
+    """G-0579: the platform word under which a run is reserved, settled and counted in the ledger. OpenCode on Bedrock (provider `amazon-bedrock`) is billed by
+    tokens through the credential proxy, so it books as `bedrock` (reading tokens, the same model rate rows, the same credits and 5 percent stop). Every other
+    row, a free OpenCode row and the Aider route (`bedrock-aider`, already a tokens platform of the stop) included, keeps its own platform word. The agent row
+    itself is not changed: the checks `platform == "opencode"` and the CLI switch `bedrock-opencode` still see the row."""
+    if getattr(agent, "platform", None) == "opencode" and getattr(agent, "provider", None) == BEDROCK_OPENCODE:
+        return bedrockgate.PLATFORM
+    return agent.platform
+
+
 def bedrock_opencode_refused(model) -> str | None:
     """G-0554: the fixed refusal line for a model id of the OpenCode Bedrock route (the id after `amazon-bedrock/`, or a bare id), or None. The
     Anthropic and Legacy lines are those of routeplatform.bedrock_refused; an id that is not one of BEDROCK_OPENCODE_MODELS gives the not listed line."""
@@ -1404,6 +1427,8 @@ def opencode_inline_config(agent: Agent, root, token, folder, python, src=None, 
         settings["baseURL"] = proxy
         config["providers"] = {provider: {"settings": settings}}
         config["permissions"] += [{"action": a, "resource": r, "effect": "deny"} for a, r in BEDROCK_OPENCODE_DENY]
+        if getattr(agent, "read_only", False) is True:  # G-0576: a reader row never edits or writes
+            config["permissions"] += [{"action": a, "resource": r, "effect": "deny"} for a, r in BEDROCK_OPENCODE_READ_DENY]
     text = json.dumps(config, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     if _OPENCODE_SUBSTITUTION.search(text):
         _refuse("the OpenCode config would hold '{env:' or '{file:' text, which OpenCode replaces with a variable or a "
@@ -3206,7 +3231,7 @@ class _Run:
                                   f"are not used. {not_started} (exit 2)"])
         # 3. the reservation against per_day, per_agent_per_day and per_platform_per_day (3)
         day = self.clock()
-        f = budget.fit(led, u, a.name, a.platform, day, cap_uu)
+        f = budget.fit(led, u, a.name, ledger_platform(a), day, cap_uu)
         if not f.ok:
             text = budget.refused_text(a.name, f)
             why = self.log(text, "the kill switch, the rules (Yes), the run lock, the gate checks, then the budget "
@@ -3215,9 +3240,9 @@ class _Run:
         if cap_uu is not None and a.platform != "claude-code":
             # W9.R15.5: umwayi reads no cost from this platform, so the cap is only the reservation. A run whose
             # declared or worst-case reading is above the cap is refused here, before the budget_check rule.
-            reading = units.reading(u, a.platform, None, True, f.need)
+            reading = units.reading(u, ledger_platform(a), None, True, f.need)  # G-0579: Bedrock OpenCode is read as `bedrock`
             if reading.micros > f.need:
-                text = budget.cap_refused_text(a.name, a.platform, cap_uu, reading)
+                text = budget.cap_refused_text(a.name, ledger_platform(a), cap_uu, reading)
                 why = self.log(text, "the kill switch, the rules (Yes), the run lock, the gate checks, the budget "
                                "limits, then the reading of this platform against the cap", "Nothing was started.")
                 return self.result(3, [rules.ASK, "Rule: (none)", f"Reason: {text}", f"{not_started} (exit 3) See "
@@ -3291,13 +3316,13 @@ class _Run:
         try:
             with budget.one_step(self.root):
                 led = budget.read_ledger(self.root)
-                f = budget.fit(led, u, a.name, a.platform, day, cap_uu)
+                f = budget.fit(led, u, a.name, ledger_platform(a), day, cap_uu)
                 if not f.ok:
                     return None, f, given
                 taken = given is not None and given in led.reserves
                 run = given if given is not None and not taken else secrets.token_hex(8)
                 why = self._budget_log(
-                    budget.reserve_text(run, a.name, a.platform, f.need, a.provider, a.model),
+                    budget.reserve_text(run, a.name, ledger_platform(a), f.need, a.provider, a.model),
                     f"the limits per_day, per_agent_per_day and per_platform_per_day fit; rule "
                     f"{rule_id or '(none)'} gave Yes for budget_check" + logbook.supervised_mark(given if taken else None),
                     "Nothing is spent until the agent runs; the rest is released when the run is settled.")
@@ -3360,10 +3385,13 @@ class _Run:
         if result is not None and self._c2():
             result = self._tool_review(result, report)
         u = b["units"]
-        # G-0557: an OpenCode run on Bedrock is priced by tokens at the model rates (the `bedrock` reading), never by a declared run of the platform `opencode`;
-        # no token report gives the unknown worst case. The ledger rows keep the platform `opencode`.
-        reading = units.reading(u, "bedrock" if oc_bedrock else a.platform, report, self.proc is not None, b["micros"])
-        why = self._budget_log(budget.settle_text(b["run"], a.name, a.platform, b["micros"], reading, report),
+        # G-0557, G-0579: an OpenCode run on Bedrock is priced by tokens at the model rates (the `bedrock` reading), never by a declared run of the platform
+        # `opencode`, and booked under the ledger platform `bedrock`; no token report gives the unknown worst case (never 0).
+        lp = ledger_platform(a)
+        reading = units.reading(u, lp, report, self.proc is not None, b["micros"])
+        if oc_bedrock and report is None and self.proc is not None:
+            reading = units.Reading(reading.tag, reading.micros, "no token report of the answer: settled at the unknown worst case, never at 0 or at a run rate")
+        why = self._budget_log(budget.settle_text(b["run"], a.name, lp, b["micros"], reading, report),
                                budget.settle_checked(u, reading, report), budget.SETTLE_NOT_DONE)
         if result is None:
             return None
@@ -4268,11 +4296,13 @@ class _Run:
             logs.append(self._read_err_spool())
         return harnesstest.failure_line(*logs)
 
-    def _git_restore(self, path: str) -> bool:
-        """G-0565: the git seam of `aiderbedrock.revert_outside`: `git checkout -- FILE` in the folder of the file; True when git put it back. Never raises."""
+    def _git_restore(self, path: str, restore: bool = True) -> bool:
+        """G-0565, G-0570: the git seam of `aiderbedrock.revert_outside`. `restore` False: True when git tracks the file (`git ls-files --error-unmatch`).
+        `restore` True: `git checkout -- FILE` in the folder of the file; True when git put it back (it fails for an untracked file). Never raises."""
         folder, name = os.path.dirname(path), os.path.basename(path)
+        argv = ["git", "-C", folder, "checkout", "--", name] if restore else ["git", "-C", folder, "ls-files", "--error-unmatch", "--", name]
         try:
-            done = subprocess.run(["git", "-C", folder, "checkout", "--", name], stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False,
+            done = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False,
                                   shell=False, env={"PATH": os.environ.get("PATH", ""), "GIT_TERMINAL_PROMPT": "0"})
             return done.returncode == 0
         except (OSError, subprocess.SubprocessError):
