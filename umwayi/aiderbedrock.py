@@ -30,8 +30,38 @@ VERSION = "0.86.2"  # deploy/imagecmds.py AIDER_VERSION: a test keeps the two th
 MODELS = ("openai.gpt-oss-20b-1:0", "openai.gpt-oss-120b-1:0", "qwen.qwen3-coder-next", "qwen.qwen3-next-80b-a3b", "minimax.minimax-m2.5",
           "amazon.nova-lite-v1:0", "amazon.nova-micro-v1:0", "global.amazon.nova-2-lite-v1:0")  # the same eight as OpenCode (agents.BEDROCK_OPENCODE_MODELS, a test keeps them equal); each passed the Aider file task on Modal 2026-12-24; output price at most US$2.50 per 1M (owner); qwen.qwen3-coder-30b-a3b is Legacy (owner rule 2026-12-23)
 MODEL_PREFIX = "bedrock/converse/"  # the Converse API through LiteLLM; the plain `bedrock/` prefix would use InvokeModel
-MAX_REPLY_TOKENS = 8192  # one reply of the `whole` edit format holds the whole file, so more than the 4096 of the text route (open question in the doc)
-CONTEXT_TOKENS = 128000  # a conservative window for both models (a model card was not read here): UNPROVEN, see the doc
+MAX_REPLY_TOKENS = 8192  # the most one reply of the `whole` edit format asks for: the whole file, so more than the 4096 of the text route; a model with a smaller card number asks for that number
+CONTEXT_TOKENS = 128000  # the conservative default window, used only for a model whose card gives no number (`unconfirmed` in LIMITS)
+# G-0561: the context window and the largest output of each model, from its Amazon Bedrock model card (read on READ_DATE, a web page read, not memory).
+# A card writes `128K`, `1M`: the number here is K = 1000, M = 1000000, so never above the card. A card with no number would hold None and `unconfirmed`:
+# the defaults above then apply. Row: model id -> (context tokens, max output tokens, card page, status).
+CARD_URL = "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-%s.html"
+READ_DATE = "2026-12-24"
+LIMITS = {
+    "openai.gpt-oss-20b-1:0": (128000, 16000, CARD_URL % "openai-gpt-oss-20b", "confirmed"),  # card: 128K, 16K
+    "openai.gpt-oss-120b-1:0": (128000, 16000, CARD_URL % "openai-gpt-oss-120b", "confirmed"),  # card: 128K, 16K
+    "qwen.qwen3-coder-next": (256000, 16000, CARD_URL % "qwen-qwen3-coder-next", "confirmed"),  # card: 256K, 16K
+    "qwen.qwen3-next-80b-a3b": (256000, 8000, CARD_URL % "qwen-qwen3-next-80b-a3b", "confirmed"),  # card: 256K, 8K
+    "minimax.minimax-m2.5": (196000, 8000, CARD_URL % "minimax-minimax-m2-5", "confirmed"),  # card: 196K, 8K
+    "amazon.nova-lite-v1:0": (300000, 10000, CARD_URL % "amazon-nova-lite", "confirmed"),  # card: 300K, 10K
+    "amazon.nova-micro-v1:0": (128000, 10000, CARD_URL % "amazon-nova-micro", "confirmed"),  # card: 128K, 10K
+    "global.amazon.nova-2-lite-v1:0": (1000000, 64000, CARD_URL % "amazon-nova-2-lite", "confirmed"),  # card: 1M, 64K
+}
+
+
+def limits(model) -> tuple:
+    """`(context tokens, max output tokens)` of a model: its card numbers, or the conservative defaults for a model with none (`unconfirmed`)."""
+    row = LIMITS.get(model if isinstance(model, str) else "")
+    if row is None or row[3] != "confirmed" or row[0] is None or row[1] is None:
+        return CONTEXT_TOKENS, MAX_REPLY_TOKENS
+    return row[0], row[1]
+
+
+def reply_tokens(model) -> int:
+    """The reply cap Aider asks for: the whole file edit size, and never above the card's largest output."""
+    return min(MAX_REPLY_TOKENS, limits(model)[1])
+
+
 ENV_FROM_PARENT = ("AWS_PROFILE", "AWS_REGION")  # the only two names that pass from the parent
 # Fixed words that WE set (never read from the parent). None holds a secret. AIDER_ANALYTICS is the off word of Aider's own option;
 # LITELLM_LOCAL_MODEL_COST_MAP makes LiteLLM use its packaged price list instead of fetching one from raw.githubusercontent.com when it is imported;
@@ -110,7 +140,8 @@ def environment(private_dir, parent=None) -> dict:
 def metadata(model) -> dict:
     """The model metadata file: names and numbers only. The price is 0 on purpose: Aider's own cost line is not the ledger (units.yaml prices the run)."""
     name = litellm_name(model)
-    return {name: {"max_tokens": MAX_REPLY_TOKENS, "max_input_tokens": CONTEXT_TOKENS, "max_output_tokens": MAX_REPLY_TOKENS,
+    context, out = limits(model)
+    return {name: {"max_tokens": out, "max_input_tokens": context, "max_output_tokens": out,
                    "input_cost_per_token": 0, "output_cost_per_token": 0, "litellm_provider": "bedrock_converse", "mode": "chat"}}
 
 
@@ -118,7 +149,7 @@ def settings_text(model) -> str:
     """The model settings file (YAML of ModelSettings, `aider/models.py`): the `whole` edit format, no repo map, no streaming, the reply cap."""
     name = litellm_name(model)
     return (f"- name: {name}\n  edit_format: whole\n  weak_model_name: {name}\n  use_repo_map: false\n  streaming: false\n"
-            f"  use_temperature: false\n  extra_params:\n    max_tokens: {MAX_REPLY_TOKENS}\n")
+            f"  use_temperature: false\n  extra_params:\n    max_tokens: {reply_tokens(model)}\n")
 
 
 def prompt_text(task) -> str:

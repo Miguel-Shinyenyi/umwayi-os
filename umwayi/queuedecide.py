@@ -29,6 +29,8 @@ TOLD = ".umwayi/queue-told.json"  # G-0544: row id -> fingerprint of the row tex
 MAX_RECHECKS = 5
 LINE_BUILT = "Queue row %s closed: pull request %d merged and named it."
 BUILT_REASON = "built_by_pr"
+LEFT_OPEN = ".umwayi/queue-left-open.json"  # Q-1260: row id -> the word of NEVER that kept it open although a merged pull request named it; each is said once
+LINE_LEFT_OPEN = "Row %s named by merged PR #%d is left open: it holds the owner's word %s"
 _CLOSES = re.compile(r"^[ \t>*_\-+]*Closes queue rows:?[ \t*_]*([^\r\n]*)", re.MULTILINE)  # Q-1255: a list dash, bold marks or CRLF do not hide the line
 _ROWID = re.compile(r"(?<![A-Za-z0-9-])Q-[A-Z]?[0-9]{4,}(?![A-Za-z0-9])")  # a trailing full stop or bracket does not hide the last id
 MAX_ROWS_PER_TICK = 3  # with no clock given
@@ -176,6 +178,23 @@ def named_rows(body) -> list:
     return found
 
 
+def _say_left_open(root, rid, number, word, out) -> None:
+    """Q-1260: one log line per row id, once only (the id is kept in a small private file, so the next slice stays quiet). A file that cannot be
+    written says the line again rather than hiding it."""
+    path = Path(root) / LEFT_OPEN
+    try:
+        data = json.loads(fsutil.read_regular(path, MAX_FILE + 1).decode("utf-8"))
+        if not (isinstance(data, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in data.items())):
+            data = {}
+    except (OSError, UmwayiError, ValueError):
+        data = {}
+    if rid in data:
+        return
+    out(LINE_LEFT_OPEN % (rid, number, word))
+    data[rid] = word
+    _write(path, data)
+
+
 def close_built(root, number, body, when, out) -> list:
     """G-0544: close each OPEN row a merged pull request named. Rows that are not open, not found, or that `NEVER` keeps with the owner
     are left. One fixed line per closed row (ids and the number only). Returns the closed ids. Never raises."""
@@ -188,7 +207,9 @@ def close_built(root, number, body, when, out) -> list:
             row = rows.get(rid)
             if row is None or row.kind not in taskqueue.KINDS:
                 continue
-            if never_word(row) is not None:
+            word = never_word(row)
+            if word is not None:
+                _say_left_open(root, rid, number, word, out)
                 continue
             taskqueue.close(Path(root), rid, when, reason=BUILT_REASON)
             out(LINE_BUILT % (rid, number))

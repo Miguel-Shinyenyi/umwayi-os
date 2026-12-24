@@ -3293,7 +3293,7 @@ class _Run:
                 taken = given is not None and given in led.reserves
                 run = given if given is not None and not taken else secrets.token_hex(8)
                 why = self._budget_log(
-                    budget.reserve_text(run, a.name, a.platform, f.need),
+                    budget.reserve_text(run, a.name, a.platform, f.need, a.provider, a.model),
                     f"the limits per_day, per_agent_per_day and per_platform_per_day fit; rule "
                     f"{rule_id or '(none)'} gave Yes for budget_check" + logbook.supervised_mark(given if taken else None),
                     "Nothing is spent until the agent runs; the rest is released when the run is settled.")

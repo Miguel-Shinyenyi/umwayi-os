@@ -37,10 +37,11 @@ def harness_agents(agents) -> frozenset:
 
 def spent_uu_since(ledger, read: str, harness_names=()) -> int:
     """The Bedrock UU of the ledger reserved on `read` or later: the settled micros, or the reservation when there is no settle. A run counts when its
-    platform is one of PLATFORMS, or when it is an `opencode` run of an agent in `harness_names` (G-0557: both harness routes spend the same credits)."""
+    platform is one of PLATFORMS, or when it is an `opencode` run whose row names the provider `amazon-bedrock` (G-0561), or of an agent in `harness_names` (G-0557: an older row without a provider; both harness routes spend the same credits)."""
     micros = 0
     for run, r in ledger.reserves.items():
-        if r.date < read or not (r.platform in PLATFORMS or (r.platform == HARNESS_PLATFORM and r.agent in harness_names)):
+        by_provider = getattr(r, "provider", "") == HARNESS_PROVIDER  # G-0561: the row itself names the provider, so a renamed or removed agent row changes nothing
+        if r.date < read or not (r.platform in PLATFORMS or (r.platform == HARNESS_PLATFORM and (by_provider or r.agent in harness_names))):
             continue
         s = ledger.settles.get(run)
         micros += s.micros if s is not None else r.micros

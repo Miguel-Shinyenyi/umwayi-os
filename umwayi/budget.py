@@ -42,7 +42,9 @@ _N = r"(0|[1-9][0-9]{0,15})"
 _WORD = r"([a-z][a-z0-9-]{0,31})"
 _RUN = r"([0-9a-f]{16})"
 _MODEL = r"[A-Za-z0-9._:/-]{1,64}"
-_RESERVE = re.compile(rf"^Reserved run {_RUN} for agent {_WORD} \({_WORD}\): {_N} micros \({_N} UU\)$")
+# G-0561: a new reserve row may end with ` on provider P` and ` model M` (the provider and model of the agent row at the start), so a stop that counts
+# a provider's spend still finds the row after its agent row is renamed or removed. A row without them is read as before (it counts by agent name).
+_RESERVE = re.compile(rf"^Reserved run {_RUN} for agent {_WORD} \({_WORD}\): {_N} micros \({_N} UU\)(?: on provider {_WORD})?(?: model ({_MODEL}))?$")
 _SETTLE = re.compile(
     rf"^Settled run {_RUN} for agent {_WORD} \({_WORD}\): (measured|declared|unknown) {_N} micros \({_N} UU\); "
     rf"models (none|{_MODEL}(?:, {_MODEL}){{0,9}}); tokens input {_N}, output {_N}, cache_read {_N}, "
@@ -68,6 +70,8 @@ class Reserve:
     micros: int
     date: str
     parent: str | None = None  # the run id that was given to this run and was taken already (a run inside a run, or a copied id)
+    provider: str = ""  # G-0561: the provider word of the agent row when the run was reserved ("" for an older row or an agent with none)
+    model: str = ""  # G-0561: the model id of the agent row then ("" when none)
 
 
 @dataclass(frozen=True)
@@ -108,10 +112,11 @@ def parse_ledger(entries: list) -> Ledger:
         m = _RESERVE.match(e.added)
         if m:
             run, agent, platform, micros, shown = m.group(1), m.group(2), m.group(3), int(m.group(4)), int(m.group(5))
+            provider, model = m.group(6) or "", m.group(7) or ""
             if shown != units.uu(micros) or run in led.reserves:
                 raise _bad(number, "a reservation with a new run id and its UU")
             parent = logbook.supervised_run_of(getattr(e, "checked", ""))
-            led.reserves[run] = Reserve(run, agent, platform, micros, e.date, parent if parent != run else None)
+            led.reserves[run] = Reserve(run, agent, platform, micros, e.date, parent if parent != run else None, provider, model)
             continue
         m = _SETTLE.match(e.added)
         if m:
@@ -361,8 +366,14 @@ def cap_doomed_reading(u: units.Units, platform: str, need_micros: int):
     return reading if reading.micros > need_micros else None
 
 
-def reserve_text(run: str, agent: str, platform: str, micros: int) -> str:
-    return f"Reserved run {run} for agent {agent} ({platform}): {micros} micros ({units.uu(micros)} UU)"
+def reserve_text(run: str, agent: str, platform: str, micros: int, provider: str | None = None, model: str | None = None) -> str:
+    """The reserve row. G-0561: `provider` and `model` of the agent row are written when they have the fixed shapes (anything else is left out)."""
+    text = f"Reserved run {run} for agent {agent} ({platform}): {micros} micros ({units.uu(micros)} UU)"
+    if provider and re.fullmatch(_WORD, provider):
+        text += f" on provider {provider}"
+    if model and re.fullmatch(_MODEL, model):
+        text += f" model {model}"
+    return text
 
 
 def settle_text(run: str, agent: str, platform: str, reserved: int, reading: units.Reading, report: dict | None) -> str:

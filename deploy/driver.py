@@ -109,6 +109,8 @@ MAX_LOOP_RESTARTS = 3  # restarts of the loop in one slice, so a loop that exits
 LEFT_ENV = "UMWAYI_LOOP_LEFT_S"  # G-0501: umwayi/goalloop.py reads it: the seconds left before the loop's deadline when the loop starts
 LINE_LOOP_NO_AGAIN = "Loop: not started again, the day's budget is spent (open mode is off)"  # G-0499
 LINE_LOOP_AGAIN = "Loop: started again for the rest of the slice ({n} s left)"
+LINE_END_ASKED = "Loop end asked (SIGUSR1): reason {word}; used {used} s, left {left} s"  # Q-1258: one line at each place the driver sends it, the word says why
+LINE_SLICE_EARLY = "Slice ends early: nothing can start (reason {word})"  # Q-1258: e2e19 ended its loop at 1433 of 3600 s with only waits for the owner
 QUEUE_AGE_SLICES = 2
 LINE_QUEUE_LATER = "Panel: the queue decisions wait for the reserved end of a slice (the loop was ended early; {n} of {m})."
 VOTE_SHARE = 0.6  # G-0453: the panel's vote steps after a slice (and the one before it) use at most this share of slice_seconds
@@ -751,6 +753,7 @@ class Driver:
                                  "or a plan or a question that waits). The loop ends after the work in hand, the panel "
                                  "acts, and the next slice starts.")
                     if why is not None:
+                        self.out(LINE_END_ASKED.format(word=why, used=int(self.mono() - begun), left=max(0, int(deadline - self.mono()))))
                         for proc, _tail, _reader in kids:
                             try:
                                 proc.send_signal(signal.SIGUSR1)  # to the loop only: its children go to their own end
@@ -783,6 +786,7 @@ class Driver:
                     if not plan_asked:
                         plan_asked = True
                         self.out(f"Project {self.p.id}: every build loop ended. The plan lane is asked to end after the work in hand.")
+                        self.out(LINE_END_ASKED.format(word="loop_ended", used=int(self.mono() - begun), left=max(0, int(deadline - self.mono()))))
                     try:
                         kids[-1][0].send_signal(signal.SIGUSR1)
                     except (ProcessLookupError, PermissionError):
@@ -907,9 +911,21 @@ class Driver:
             self._slice_why = result.reason
             self.review_wait()
             self.panel_steps(loop_s, panel_from, again)
+        self.slice_early_line(result)
         self.maybe_scan()  # muse try 6, step 15: at most one scan a day, in an idle pass only, code only
         self.maybe_scan_dead()  # G-0505: the daily dead code scan feeds queue rows to goal creation
         return result
+
+    def slice_early_line(self, result) -> None:
+        """Q-1258: the loop ended by itself with loop time left, and no restart follows: one fixed line says why the slice has nothing more to start.
+        `no_task_startable` when no task is queued or open, `owner_waits_only` when rows exist but none became startable. Never changes the slice."""
+        try:
+            start = getattr(self, "_reserve_start", None)
+            if result.reason != "loop_ended" or start is None or start - self.mono() < MIN_LOOP_RESTART_S:
+                return
+            self.out(LINE_SLICE_EARLY.format(word="owner_waits_only" if self.loop_has_work() else "no_task_startable"))
+        except Exception:  # noqa: BLE001
+            pass
 
     def panel_steps(self, loop_s, panel_from, restarts=0) -> None:
         """The panel's steps after the loop of a slice (G-0496: also after a loop that was started again)."""
