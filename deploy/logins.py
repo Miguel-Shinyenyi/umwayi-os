@@ -284,19 +284,22 @@ def _remove_but_sessions(target: str, rel: str) -> None:
             os.unlink(child)
 
 
-def install(mount, home, owner=None, chown=os.chown) -> dict:
+def install(mount, home, owner=None, chown=os.chown, off=()) -> dict:
     """Copy the login folders of one user's folder `mount` (see `owner_base`) into `home`. `owner` is (uid, gid) of the
     project user. A CLI whose
     folder holds a symlink, an oversize file or too many files is refused whole: none of its files are copied. Returns
-    `{"present": [...], "absent": [...], "refused": [...]}` of CLI names."""
+    `{"present": [...], "absent": [...], "refused": [...], "off": [...]}` of CLI names. G-0553: a CLI named in `off` (the Bedrock
+    route while the owner has not switched it on) is not read and not copied at all; the report names it under `off`."""
     home = str(home)
     remove(home)  # nothing from an earlier unpack stays, whatever put it there
-    report = {"present": [], "absent": [], "refused": [], "reasons": {}}
+    report = {"present": [], "absent": [], "refused": [], "reasons": {}, "off": [c for c in snapshot.LOGIN_PATHS if c in off]}
     if mount is None:  # no folder for this project's owner: nothing is copied, from anyone
-        report["absent"] = list(snapshot.LOGIN_PATHS)
+        report["absent"] = [c for c in snapshot.LOGIN_PATHS if c not in off]
         return report
     mount = str(mount)
     for cli, paths in snapshot.LOGIN_PATHS.items():
+        if cli in off:  # G-0553: the one line that keeps a switched off route's files out of the slice
+            continue
         try:
             planned = [(rel, os.path.join(mount, rel)) for rel in _plan(mount, cli, paths)]
         except LoginRefused as e:
@@ -517,7 +520,7 @@ def line(project_id, report) -> str:
     """One line for the slice's output: CLI names only."""
     reasons = report.get("reasons") or {}
     parts = [f"{cli} {state}" + (f" ({reasons[cli]})" if state == "refused" and reasons.get(cli) in REASONS else "")
-             for state in ("present", "absent", "refused") for cli in report.get(state, ())]
+             for state in ("present", "absent", "refused", "off") for cli in report.get(state, ())]
     return f"project {project_id}: sign ins on the private Volume: {', '.join(parts) or 'none'}."
 
 

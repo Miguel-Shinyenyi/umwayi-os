@@ -1019,7 +1019,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         if staged is not None:
             result["seed"] = staged
         if logins:
-            installed = login_store.install(login_base, project.home, (owner_of or _owner_of)(project), chown)
+            installed = login_store.install(login_base, project.home, (owner_of or _owner_of)(project), chown, off=logins_off(environ))
             out(login_store.line(project.id, installed))
             imported = import_opencode(project, run, capture, out, which)
             if imported is not None:
@@ -1189,6 +1189,13 @@ def _note_refused(result, refused) -> None:
     """G-0412: a refused count above 0 stays in the slice report (the key is absent when nothing was refused)."""
     if isinstance(refused, int) and refused > 0:
         result["sign_in_refused"] = max(refused, result.get("sign_in_refused", 0))
+
+
+def logins_off(environ=None) -> tuple:
+    """G-0553: the CLIs whose sign in files must not be copied into a slice because the owner has not switched the route on. Today only
+    `bedrock` (a paid route, off by default: `umwayi/clienable.py`; the owner switches it on with `python3 -m deploy.container cli PROJECT enable bedrock`)."""
+    from umwayi import clienable
+    return tuple(cli for cli in ("bedrock",) if not clienable.is_on(cli, environ))
 
 
 def _end_logins(project, base, save, commit, out) -> int:
@@ -1442,7 +1449,7 @@ def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out
         os.makedirs(home, mode=0o700, exist_ok=True)
         for folder in (home, cwd):
             os.chown(folder, *owner_ids)
-        installed = login_store.install(base, home, owner_ids, os.chown)
+        installed = login_store.install(base, home, owner_ids, os.chown, off=logins_off(environ))
         reasons = installed.get("reasons", {})
         os.environ["HOME"] = home
         os.environ["TMPDIR"] = cwd

@@ -178,8 +178,12 @@ HERMES_COMMANDS = (guarded("hermes", _HERMES_CHAIN, HERMES_CLEANUP),)
 
 # G-0548 (Amazon Bedrock): the AWS CLI v2 for Linux x86_64, the zip that AWS publishes (docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html,
 # read 2026-12-23): `unzip`, then `aws/install -i DIR -b DIR`. A versioned file name is `awscli-exe-linux-x86_64-VERSION.zip`.
-# PLACEHOLDERS: the version and the checksum were NOT read (no download was made). The tests refuse the placeholders, so the image
-# cannot ship until the owner allows the download and the real version and sha256 are written here, with the source named.
+# The pin is real (G-0553 states what happened). Version 2.44.7 was read on 2026-12-23 from CHANGELOG.rst of aws/aws-cli, branch v2
+# (raw.githubusercontent.com). Claude Code, the owner's builder session, downloaded the x86_64 zip over HTTPS from
+# https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.44.7.zip with the owner's permission on 2026-12-23 and computed its sha256 with
+# `shasum -a 256` (80820711 bytes). The unversioned latest zip of that day gave the same hash. The PGP signature was NOT verified (no gpg on
+# that machine); AWS publishes a .sig and the key fingerprint FB5D B77F D5C1 18B8 0511 ADA8 A631 0ACC 4672 475C, but no checksum.
+# The tests still refuse a placeholder value.
 AWSCLI_VERSION = "2.44.7"  # read 2026-12-23 from the changelog of aws/aws-cli (branch v2); the zip of this version is the same file as the unversioned latest zip of that day
 AWSCLI_FILE = f"awscli-exe-linux-x86_64-{AWSCLI_VERSION}.zip"
 AWSCLI_URL = f"https://awscli.amazonaws.com/{AWSCLI_FILE}"

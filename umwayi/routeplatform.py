@@ -50,6 +50,8 @@ MAX_REPLY = 64 * 1024
 # argv holds only `file://PATH`. The model id always comes from the agent row (`models:`), never from this module. Text only: the Converse call
 # has no tools here, so a builder (`writes: true`) is refused.
 FILE_PROMPT = ("bedrock",)
+BEDROCK_PROFILE = re.compile(r"[A-Za-z0-9._-]{1,64}")  # G-0553: an AWS profile name
+BEDROCK_PROFILE_LINE = "Bedrock: the profile name must be 1 to 64 letters, digits, dash, underscore or dot. Nothing was started."
 BEDROCK_REGION = "us-east-1"  # the default; units.yaml `providers.bedrock.region` overrides it (passed as `--region`, never in the environment)
 BEDROCK_MAX_TOKENS = 4096  # `--inference-config maxTokens=N`: the longest reply of one call
 _REGION = re.compile(r"[a-z]{2}(?:-[a-z]+)+-[0-9]{1,2}")
@@ -112,9 +114,9 @@ def bedrock_refused(model):
     return None
 
 
-def bedrock_argv(command_path, model, messages_file, region=None) -> list:
+def bedrock_argv(command_path, model, messages_file, region=None, profile=None) -> list:
     """G-0548: the argument list of one Bedrock Converse call: `aws bedrock-runtime converse --model-id ID --messages file://PATH
-    --inference-config maxTokens=N --region R --output json --no-cli-pager`. No prompt and no key is in it. `messages_file` is the path of
+    --inference-config maxTokens=N --region R --output json --no-cli-pager`, plus `--profile NAME` when `profile` is a valid name (G-0553). No prompt and no key is in it. `messages_file` is the path of
     the private file that holds `[{"role":"user","content":[{"text":PROMPT}]}]` (`bedrock_messages`). Raises ValueError with a fixed line."""
     if not isinstance(model, str) or not model_word_ok(model):
         raise ValueError(BEDROCK_NO_MODEL_LINE)
@@ -122,8 +124,13 @@ def bedrock_argv(command_path, model, messages_file, region=None) -> list:
     if refused:
         raise ValueError(refused)
     where = region if isinstance(region, str) and _REGION.fullmatch(region) else BEDROCK_REGION
-    return [command_path, "bedrock-runtime", "converse", "--model-id", model, "--messages", "file://" + str(messages_file),
+    argv = [command_path, "bedrock-runtime", "converse", "--model-id", model, "--messages", "file://" + str(messages_file),
             "--inference-config", f"maxTokens={BEDROCK_MAX_TOKENS}", "--region", where, "--output", "json", "--no-cli-pager"]
+    if profile is not None:  # G-0553: only a valid name, else a fixed line; the name is the only thing printed
+        if not isinstance(profile, str) or not BEDROCK_PROFILE.fullmatch(profile):
+            raise ValueError(BEDROCK_PROFILE_LINE)
+        argv += ["--profile", profile]
+    return argv
 
 
 def bedrock_messages(prompt) -> str:
@@ -270,7 +277,7 @@ def command_of(name):
     return None if route is None else route.command
 
 
-def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=False, model=None, messages_file=None, region=None) -> list:
+def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=False, model=None, messages_file=None, region=None, profile=None) -> list:
     """The argument list of one run of a BUILT CLI, the prompt last (the caller passes `skip=len(argv) - 1` to the flag guard).
     `session_id` is the id the CLI printed in its first turn (never one of ours); `resume` says to continue it. A reader gets the
     deny words, a builder the write words. Raises ValueError for a CLI that is not built."""
@@ -281,7 +288,7 @@ def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=Fa
     if cli == "bedrock":  # G-0548: the prompt is in the file `messages_file`, never in the list; a placeholder shows the shape of a preview
         if write:
             raise ValueError(BEDROCK_TEXT_ONLY_LINE)
-        return bedrock_argv(command_path, model, messages_file or "PROMPT-FILE", region)
+        return bedrock_argv(command_path, model, messages_file or "PROMPT-FILE", region, profile)
     usable = resume and isinstance(session_id, str) and clisession.valid_id(session_id, SHAPE_OF.get(cli, cli))
     mwords = model_words(cli, model)  # G-0444: empty for the CLI's own model
     if mwords and cli == "codex":

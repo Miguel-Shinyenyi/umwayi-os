@@ -117,6 +117,7 @@ VIDEO_MODES = ("on", "off")
 RATE_KEYS = ("value", "date", "source")
 DEFAULT_REGION = "us-east-1"  # G-0548
 _REGION = re.compile(r"^[a-z]{2}(?:-[a-z]+)+-[0-9]{1,2}$")
+_PROFILE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")  # G-0553: an AWS profile name (`providers.bedrock.profile`)
 
 _PLATFORM = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 MODEL_NAME = re.compile(r"^[A-Za-z0-9._:/-]{1,64}$")
@@ -164,6 +165,7 @@ class ProviderUnits:
     five_hour_stop_pct: int = DEFAULT_FIVE_HOUR_STOP_PCT
     weekly_stop_pct: int = DEFAULT_WEEKLY_STOP_PCT
     region: str = DEFAULT_REGION  # G-0548: the AWS region of a Bedrock provider (`providers.bedrock.region`); read only by the Bedrock route
+    profile: str | None = None  # G-0553: the AWS profile name of a Bedrock provider (`providers.bedrock.profile`); None: no `--profile`, the [default] profile
 
 
 @dataclass(frozen=True)
@@ -230,6 +232,8 @@ class Units:
                 out[f"providers.{name}.horizon_days"] = str(p.horizon_days)
             if p.region != DEFAULT_REGION:
                 out[f"providers.{name}.region"] = p.region
+            if p.profile:
+                out[f"providers.{name}.profile"] = p.profile
             if p.acceptance is not None:
                 a = p.acceptance
                 out[f"providers.{name}.acceptance"] = f"{a['amount_uu']} UU ({a['date']}, {a['source']})"
@@ -484,14 +488,16 @@ def check_text(text: str, today: str, sha256: str | None = None) -> tuple:
             continue
         before = len(problems)
         for key in p:
-            if key not in ("cost_kind", "limit", "acceptance", "until", "horizon_days", "stop_left_pct", "five_hour_stop_pct", "weekly_stop_pct", "region"):
-                problem(f"{label}: {_name(key)} is not allowed, only cost_kind, limit, acceptance, until, horizon_days, region and the stop keys",
+            if key not in ("cost_kind", "limit", "acceptance", "until", "horizon_days", "stop_left_pct", "five_hour_stop_pct", "weekly_stop_pct", "region", "profile"):
+                problem(f"{label}: {_name(key)} is not allowed, only cost_kind, limit, acceptance, until, horizon_days, region, profile and the stop keys",
                         "providers", name, key)
         for key in ("stop_left_pct", "five_hour_stop_pct", "weekly_stop_pct"):
             if key in p and (isinstance(p[key], bool) or not isinstance(p[key], int) or not 0 <= p[key] <= 100):
                 problem(f"{label}: {key} must be a whole number from 0 to 100", "providers", name, key)
         if "region" in p and not (isinstance(p["region"], str) and _REGION.match(p["region"])):
             problem(f"{label}: region must be an AWS region word such as us-east-1", "providers", name, "region")
+        if "profile" in p and not (isinstance(p["profile"], str) and _PROFILE.match(p["profile"])):
+            problem(f"{label}: profile must be 1 to 64 letters, digits, dash, underscore or dot", "providers", name, "profile")
         if "until" in p and not _real_date(p["until"]):
             problem(f"{label}: until must be a real date YYYY-MM-DD", "providers", name, "until")
         if "horizon_days" in p and (isinstance(p["horizon_days"], bool) or not isinstance(p["horizon_days"], int)
@@ -562,7 +568,7 @@ def check_text(text: str, today: str, sha256: str | None = None) -> tuple:
             providers[name] = ProviderUnits(kind, found, accepted, p.get("until"), p.get("horizon_days", DEFAULT_HORIZON_DAYS),
                                             p.get("stop_left_pct", DEFAULT_STOP_LEFT_PCT),
                                             p.get("five_hour_stop_pct", DEFAULT_FIVE_HOUR_STOP_PCT),
-                                            p.get("weekly_stop_pct", DEFAULT_WEEKLY_STOP_PCT), p.get("region", DEFAULT_REGION))
+                                            p.get("weekly_stop_pct", DEFAULT_WEEKLY_STOP_PCT), p.get("region", DEFAULT_REGION), p.get("profile"))
 
     goals: dict = {}
     raw_goals = data.get("goals")

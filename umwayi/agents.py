@@ -1613,7 +1613,7 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
                schema: dict | None = None, session=None, bedrock: tuple | None = None) -> tuple:
     """(argument list, stdin text or None). The only place an agent's command line is made.
 
-    `bedrock` (G-0548) is `(messages_file, region)` of a Bedrock run: the private file that holds the prompt, and the AWS region. With None a
+    `bedrock` (G-0548) is `(messages_file, region, profile)` of a Bedrock run: the private file that holds the prompt, the AWS region and the profile name or None. With None a
     preview shows a placeholder file; the prompt is never in the list.
 
     model and effort (W9.6) are for `agent run` of Claude Code and Kiro, and effort also of Muse; None adds nothing.
@@ -1664,7 +1664,8 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
             argv = routeplatform.exec_argv(agent.platform, command_path, prompt if prompt is not None else "", sid, resume,
                                            write=getattr(agent, "writes", False) is True,
                                            model=getattr(agent, "model", None) or (agent.models[0] if agent.platform == "bedrock" and agent.models else None),  # G-0548: a preview names the first id of the row
-                                           messages_file=bedrock[0] if bedrock else None, region=bedrock[1] if bedrock else None)
+                                           messages_file=bedrock[0] if bedrock else None, region=bedrock[1] if bedrock else None,
+                                           profile=bedrock[2] if bedrock and len(bedrock) > 2 else None)
         except ValueError as e:
             raise UsageError(str(e)) from None
         if agent.platform in routeplatform.FILE_PROMPT:  # G-0548: the prompt is in a file, so no word of the list is a free text
@@ -2929,7 +2930,7 @@ class _Run:
     def _prepare_bedrock(self, stack: ExitStack):
         """G-0548: for a Bedrock run, a private folder (mode 0700) with the messages file (mode 0600) that holds the prompt; the argument list
         names it as `file://PATH`, so the prompt and every secret stay off the command line. The folder goes on every way out. Returns
-        `(path, region)`, or a fixed sentence when the file cannot be made (then nothing starts). The region is `providers.bedrock.region`
+        `(path, region, profile)`, or a fixed sentence when the file cannot be made (then nothing starts). The region is `providers.bedrock.region`
         of units.yaml, else us-east-1; it is an argument, never an environment word."""
         try:
             folder = _real(_canary_folder())
@@ -2944,7 +2945,7 @@ class _Run:
         except (OSError, ValueError):
             return "the prompt file of the Bedrock run could not be written"
         provider = getattr((self.budget or {}).get("units"), "providers", {}).get("bedrock")
-        return path, getattr(provider, "region", None) or routeplatform.BEDROCK_REGION
+        return path, getattr(provider, "region", None) or routeplatform.BEDROCK_REGION, getattr(provider, "profile", None)
 
     def _bedrock_report(self):
         """G-0548: the usage report of a finished Bedrock run, in the shape `units.reading` takes (token counts by model and type), or None
