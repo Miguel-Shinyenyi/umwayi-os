@@ -604,7 +604,7 @@ class GlobalConfigTests(GateCase):
 
 class RouteTests(GateCase):
     def test_a_provider_that_is_pay_as_you_go_is_refused_with_its_name(self):
-        for provider in ("openrouter", "anthropic", "together", "fireworks", "groq", "huggingface", "amazon-bedrock"):
+        for provider in ("openrouter", "anthropic", "together", "fireworks", "groq", "huggingface"):  # amazon-bedrock is offered since G-0554 for the Bedrock OpenCode route (its refusals are tested in tests/test_g0554_bedrock_opencode.py)
             with self.subTest(provider=provider):
                 self.write_agent(provider)
                 self.assert_refused("route", f"provider {provider} is not offered")
