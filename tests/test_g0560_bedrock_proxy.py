@@ -142,7 +142,7 @@ class RoutingTests(ProxyBase):
         self.assertEqual(data, STREAM_BYTES)
         got = self.up.seen[0]
         self.assertEqual(got["path"], f"/model/{GPT_PATH}/converse")
-        self.assertEqual(got["body"], b'{"messages":[]}')
+        self.assertEqual(json.loads(got["body"]), {"messages": [], "inferenceConfig": {"maxTokens": bp.out_cap(GPT)}})  # G-0582: the output cap is injected
         auth = got["headers"]["authorization"]
         self.assertIn("Credential=" + REAL_ID + "/", auth)
         self.assertIn("/us-east-1/bedrock/aws4_request", auth)
