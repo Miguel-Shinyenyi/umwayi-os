@@ -140,3 +140,23 @@ What is proactive (G-0578): at slice start, in the container, `deploy.container.
 Two loops that ask for the same fix try meet the task lock (G-0568): the second does nothing and asks again after a wait of 2, 4 ... 64 passes, at most 6 times.
 
 See also: [a change to a guarded file asks the panel first](guard-ask.md).
+
+## The builder draw order and the Bedrock credits (G-0583)
+
+Owner: the free Bedrock credits (US$120) are to be used. In run e2e21 the first Bedrock builder came 33 minutes into the slice, because the 16 Bedrock harness rows were never used, tied with the other never used helpers, and so sat at the end of the list order.
+
+The rule, one place (`roleseats.prefer_bedrock`, called from the approval in `deploy/panelstep.py` after `roleseats.lru`):
+
+1. `lru` gives the order as before (fewest runs per hour of the helper's window, then the helper seated longest ago, then list order). Agents with a readiness mark, at a usage limit or switched off are not in the pool, so they are never preferred.
+2. While the Bedrock credits are above the 5 percent stop (`roleseats.bedrock_clear`, which is `bedrockgate.check` returning none), the builders alternate: one Bedrock agent, then one other agent, and so on (`BEDROCK_WEIGHT` = 1). The first builder of a slice is a Bedrock one.
+3. The turn comes from the builder drawn last (`rolerotation.load`): after a Bedrock builder the next is another kind, after another kind the next is a Bedrock one. The Bedrock agents rotate to start after the one drawn last. No random choice and no clock.
+4. With no credit reading, a broken file or the stop reached, nothing is preferred and the order is the `lru` order. One line says which case applied: `Draw: builder order: ...`.
+5. The helper rule of G-0437 still runs after this order: a helper does not hold a role twice in a row while another candidate is left. OpenCode on Bedrock shares the helper word `opencode` with the free OpenCode agents, so after an OpenCode builder the Bedrock OpenCode rows go behind the Bedrock and Aider rows.
+
+Why 1 to 1 and not all Bedrock first: every other helper still takes its turns (the owner's rotation, Grok and Droid stay in, swaps stay a usage limit only), and the credits are spent at a steady rate, not in one burst. This is the weighted round robin of a fair share scheduler (a queue with a weight is served that many times for each serve of another queue); the Kubernetes scheduler scores nodes with a weight in the same way. The weight is one constant. A model above the price rule is not in the agents file, so it is never drawn.
+
+What is not read: the proxy's call caps (600 a slice, 150 a run) live in the proxy process, so the draw does not know when they are used up; a Bedrock agent that hits one ends with an exit code and gets the 10 minute readiness mark.
+
+### Why the first build of a slice started late (Q-1281, run e2e21)
+
+Read from the log of the run: at the start of the slice (10:08:45) every approved goal was already halted (G-M0011, G-M0024, G-M0025, G-M0055: failed or stopped) or waited for the owner or for a free gap row (G-M0044, G-M0065, G-M0067: 5 of 5 open). No approved task could start, so the three build loops said `no task can start now` eight times. That was the correct answer, but the words `Waiting for a merge` were wrong: nothing waited for a merge. When no task is queued at all the line now says `No approved task is queued, so the plan lane makes the next plan.` (`goalloop.NONE_QUEUED`). The first approved task, G-M0071, came from a plan: guide u-vibe failed in 40 seconds, guide u-opencode planned until 10:15, two judges voted until 10:17:08, the first build started 10:17:45 (the other loops then said `another run holds it`, which is right). The plan lane is one loop (`plan-1`) and plans one goal at a time, so the plan phase of the slice is the wall time of one guide run plus one vote. Not changed: the number of plan lanes (a design choice for the owner).

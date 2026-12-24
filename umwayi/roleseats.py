@@ -555,6 +555,63 @@ def lru(root, kind, names, helper_of) -> list:
     return sorted(names, key=lambda n: (rank.get(helper_of(n) or "", 0), names.index(n)))
 
 
+# G-0583 (guide G-0383 point 7, owner: the free Bedrock credits of US$120 are to be used): the builder draw prefers an agent that spends them.
+# The rule is a weighted round robin of 1 to 1, the way a fair share scheduler gives two queues a weight and takes from each in turn: while the
+# credit stop is clear, the drawn builders alternate between the Bedrock agents and every other agent. The first builder of a slice is a Bedrock
+# one. Each side keeps the order `lru` gave it. The turn comes from the rotation record (the builder drawn last): after a Bedrock builder the
+# next is another one, after another one the next is a Bedrock one. No randomness, no clock: the same record gives the same order.
+BEDROCK_WEIGHT = 1  # Bedrock builders drawn for each builder of any other kind while the credit stop is clear
+LINE_BEDROCK = "Draw: builder order: Bedrock agents and the others alternate while the Bedrock credits are not at their stop; %s comes first."
+LINE_NO_BEDROCK = "Draw: builder order: the Bedrock credits are at their stop or unread, so no Bedrock preference."
+
+
+def bedrock_names(root) -> frozenset:
+    """The agent names of the project that spend the Bedrock credits: the Bedrock and Aider on Bedrock platforms, and an OpenCode row on the
+    provider `amazon-bedrock` (the same rule as `bedrockgate.spent_uu_since`). Empty when the agents file cannot be read."""
+    try:
+        from umwayi import agents, bedrockgate
+        return frozenset(a.name for a in agents.load(Path(root))
+                         if a.platform in bedrockgate.PLATFORMS or (a.platform == bedrockgate.HARNESS_PLATFORM
+                                                                    and getattr(a, "provider", None) == bedrockgate.HARNESS_PROVIDER))
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
+        return frozenset()
+
+
+def bedrock_clear(root, today=None) -> bool:
+    """True only when a credit reading exists and the Bedrock credits are above the 5 percent stop (`bedrockgate.check` says None). No reading,
+    a broken file or a stop gives False: nothing is preferred then. Reads files of the root; no network, no AWS call."""
+    try:
+        from umwayi import bedrockgate, budget, credits
+        day = today or time.strftime("%Y-%m-%d", time.gmtime())
+        return bedrockgate.check(credits.read(Path(root)), budget.read_ledger(Path(root)), day, budget.harness_names(Path(root))) is None
+    except Exception:  # noqa: BLE001  a reading that cannot be made means no preference
+        return False
+
+
+def prefer_bedrock(names, last_agent, bedrock, clear) -> list:
+    """`names` (the builders, already in the `lru` order) in the weighted round robin order: Bedrock agents and the others alternate, the side
+    whose turn it is first. The turn is the opposite of the side of `last_agent`, the builder drawn last (none: Bedrock first). Within a side
+    the order stays, except that the Bedrock agents rotate to start after `last_agent`, so the same Bedrock agent is not drawn again and again.
+    When `clear` is False, or there is no Bedrock agent or no other agent, `names` is returned as it is. `bedrock`: a set of names; `clear`: a
+    bool, both injected, so the same record gives the same order."""
+    names = list(names)
+    mine = [n for n in names if n in bedrock]
+    rest = [n for n in names if n not in bedrock]
+    if not clear or not mine or not rest:
+        return names
+    if last_agent in mine:  # the next Bedrock agent after the one drawn last, in the order of the list
+        at = mine.index(last_agent)
+        mine = mine[at + 1:] + mine[:at + 1]
+    first, second = (mine, rest) if last_agent not in bedrock else (rest, mine)
+    weights = (BEDROCK_WEIGHT, 1) if first is mine else (1, BEDROCK_WEIGHT)
+    out = []
+    while first or second:
+        for side, w in ((first, weights[0]), (second, weights[1])):
+            out.extend(side[:w])
+            del side[:w]
+    return out
+
+
 def mark(root, kind, helper) -> bool:
     """The helper now holds a seat of `kind`: it is the most recently used one."""
     return bool(helper) and rolerotation.mark_used(root, kind, [helper])
