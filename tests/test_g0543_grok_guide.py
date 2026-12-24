@@ -69,8 +69,10 @@ class Hook(Case):
     def test_a_guide_that_prints_one_line_and_exits_2_has_it_in_the_refusal_line(self):
         from tests.goal import cmdsupport as cs
         plant(self.root)
-        code = self.call("start", cs.GOAL_TEXT, "u-grok", 20,
-                         scripts=[{"steps": [{"print": "API error (status 402 Payment Required) https://x.example/a"}], "spend": 5, "exit": 2}])
+        from umwayi import goalrun
+        with mock.patch.object(goalrun, "REDRAW_WORDS", ()):  # G-0585: a refused guide is re-drawn; here no other ready agent takes the plan, so the refusal line is the case
+            code = self.call("start", cs.GOAL_TEXT, "u-grok", 20,
+                             scripts=[{"steps": [{"print": "API error (status 402 Payment Required) https://x.example/a"}], "spend": 5, "exit": 2}])
         self.assertEqual(code, 2)
         line = next(x for x in self.err if x.startswith("No: the plan of goal"))
         self.assertIn("(builder: exit code 2, 0 requests, last line: API error status 402 Payment Required)", line)

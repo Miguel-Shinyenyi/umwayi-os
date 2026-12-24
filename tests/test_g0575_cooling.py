@@ -81,8 +81,8 @@ class CoolBuilder(Case):
         super().setUp()
         plant(self.root)
 
-    def run_it(self, tail, klass):
-        res = SimpleNamespace(reader=SimpleNamespace(tail=tail))
+    def run_it(self, tail, klass, err=(), code=2):
+        res = SimpleNamespace(code=code, reader=SimpleNamespace(tail=tail, err_tail=list(err)))  # G-0580: the error tail and a code, not the answer
         stub = SimpleNamespace(root=self.root, env=SimpleNamespace(now=lambda: self.T, when=lambda: "2027-01-15"), agent_of=lambda role: "u-vibe")
         gr._Run.cool_builder(stub, res, klass)
 
@@ -95,7 +95,7 @@ class CoolBuilder(Case):
         self.assertIn("u-vibe", roleseats.out_today(self.root, now=back - 1))
 
     def test_not_signed_in_waits_for_the_login(self):
-        self.run_it(["Not signed in"], "no_login")
+        self.run_it([], "no_login", err=["Error: Not signed in. Run `grok login`."])
         self.assertEqual(roleseats.not_ready(self.root, self.T + 3600), {"u-vibe": "sign_in"})
         self.assertEqual(roleseats.not_ready(self.root, self.T + roleseats.LOGIN_S + 1), {})
 
@@ -119,14 +119,14 @@ class Readiness(Case):
         super().setUp()
         plant(self.root)
 
-    def test_reasons_from_class_and_words(self):
-        w = roleseats.why_of
-        self.assertEqual(w("usage_limit", "Weekly usage limit reached, resets in 2 days"), "usage_limit")
-        self.assertEqual(w("no_login", "Not signed in"), "sign_in")
-        self.assertEqual(w("usage_limit", "402 payment required"), "payment_required")
-        self.assertEqual(w("other", "Payment method required"), "payment_required")
-        self.assertEqual(w("refused", "every model is used up until 2027-01-15 11:25 UTC"), "usage_limit")
-        self.assertEqual(w("other", "boom"), "exit_2")
+    def test_reasons_from_the_error_lines(self):
+        w = lambda cli, lines, code=1: (roleseats.error_why(cli, lines, code) or (None,))[0]  # noqa: E731
+        self.assertEqual(w("cursor", ["Weekly usage limit reached. It resets in 2 days."]), "usage_limit")
+        self.assertEqual(w("grok", ["Error: Not signed in"]), "sign_in")
+        self.assertEqual(w("muse", ["Error: requires a payment method"]), "payment_required")
+        self.assertEqual(w("muse", ["subscription allowance unavailable"]), "usage_limit")
+        self.assertEqual(w("claude-code", ["You've hit your limit"]), "usage_limit")
+        self.assertIsNone(w("codex", ["boom"]))
 
     def test_until_shapes(self):
         t = self.T

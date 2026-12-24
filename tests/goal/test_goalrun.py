@@ -977,14 +977,16 @@ class BuilderTests(StartCase):
                 self.test_the_shared_docs_files_are_scope_violations_even_when_a_packet_lists_them()
 
     def test_a_missing_status_file_is_failed_outcome(self):
-        self.ends(self.steps(status=None), "failed", "outcome", 2)
+        with mock.patch("umwayi.goalcommit.write_status_part", lambda *a: False):  # G-0587: umwayi's own fallback is off here: the write itself failing is the case
+            self.ends(self.steps(status=None), "failed", "outcome", 2)
 
     def test_a_status_file_that_does_not_parse_is_failed_outcome(self):
         for bad in ("date: 2026-11-13\npr: none\nwhat: Did it \u2014 and more.\ntests: none\n", "not a part\n", "",
                     "date: 2026-13-45\npr: none\nwhat: x\ntests: none\n"):
             with self.subTest(bad=bad[:20]):
                 self.setUp()
-                self.ends(self.steps(status=bad), "failed", "outcome", 2)
+                with mock.patch("umwayi.goalcommit.write_status_part", lambda *a: False):  # G-0587: as above
+                    self.ends(self.steps(status=bad), "failed", "outcome", 2)
 
     def test_a_limits_file_is_read_the_same_way(self):
         good = "section: Goal orchestration (W9)\ntitle: A limit that was found\n\nThe body of the limit.\n"

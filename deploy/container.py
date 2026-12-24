@@ -704,6 +704,16 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
 SIGNIN_MARK_LINE = "Sign in check: %s is not signed in: its agents are not drawn until you sign in again"
 
 
+def signin_lines(project, states, by_cli, out) -> None:
+    """G-0585: one `Sign-in check: NAME signed in|not signed in|not known` line for each CLI the slice looked at: a CLI in `states` (the exit code of its
+    own status command, no output read) says signed in or not signed in; a CLI that has agents but no state (no status command, a late or refused
+    answer) says not known. Names and fixed words only."""
+    from umwayi import signincheck
+    for cli in sorted(set(states) | set(by_cli)):
+        word = signincheck.UNKNOWN if cli not in states else (signincheck.SIGNED if states[cli] else signincheck.NOT_SIGNED)
+        out(f"project {project.id}: " + (signincheck.UNKNOWN_LINE % cli if word == signincheck.UNKNOWN else f"Sign-in check: {cli} {word}"))
+
+
 def signin_marks(project, states, out, load=None, chown=os.chown, now=None) -> list:
     """G-0578 (owner: the rotator checks for a missing sign in and does not assign it). `states` is the answer `signin_report` already
     got from each CLI's own status command (exit code only, no model call, no output read): False marks every agent of that CLI
@@ -711,6 +721,7 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None) -> l
     missing from `states` (no status command, a late or refused answer) changes nothing. One line per marked CLI, names only.
     The record is written as root: the project user takes the folder and the file. Never raises; returns the marked CLI words."""
     marked = []
+    shown = False
     try:
         from pathlib import Path
         from umwayi import agents as agent_file, clienable, roleseats
@@ -720,6 +731,8 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None) -> l
         for agent in loaded:
             by_cli.setdefault(clienable.cli_of(agent.platform, getattr(agent, "provider", None)), []).append(agent.name)
         live = roleseats.not_ready(root, now=now, home=project.home)
+        signin_lines(project, states, by_cli, out)  # G-0585: the owner sees one line per checked CLI
+        shown = True
         wrote = False
         for cli, state in states.items():
             if state is False:
@@ -740,7 +753,8 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None) -> l
                 except OSError:
                     pass
     except Exception:  # noqa: BLE001  no readable agents file or record: no mark, the slice goes on
-        pass
+        if not shown:
+            signin_lines(project, states, {}, out)
     return marked
 
 

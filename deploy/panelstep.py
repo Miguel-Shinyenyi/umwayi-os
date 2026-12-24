@@ -930,7 +930,13 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
         builders = builders or roleseats.all_eligible(root, "builder")  # G-0504: a project with no list draws from every free helper, not the last builder
         testers = testers or roleseats.all_eligible(root, "tester")
         if builders:
-            tries = [(b, _builder_words(root, b, approved)) for b in roleseats.lru(root, "builder", next_builders(builders, last_roles["builder"], (mine.get("guide"),)), helper_of)]  # G-0447: longest ago first; the last goal's tester may build this one (the tester of THIS goal is drawn after, never the builder)
+            ordered = roleseats.lru(root, "builder", next_builders(builders, last_roles["builder"], (mine.get("guide"),)), helper_of)
+            bedrock = roleseats.bedrock_names(root)  # G-0583: the free Bedrock credits are used: one Bedrock builder for each other builder while the stop is clear
+            if any(b in bedrock for b in ordered):
+                clear = roleseats.bedrock_clear(root)
+                ordered = roleseats.prefer_bedrock(ordered, (rolerotation.load(root).get("builder") or {}).get("agent"), bedrock, clear)
+                out(roleseats.LINE_BEDROCK % ordered[0] if clear else roleseats.LINE_NO_BEDROCK)
+            tries = [(b, _builder_words(root, b, approved)) for b in ordered]  # G-0447: longest ago first; the last goal's tester may build this one (the tester of THIS goal is drawn after, never the builder)
             tries = [(b, w) for b, w in tries if w is not None]
             order, builder_repeat = rolerotation.order([b for b, _w in tries], held.get("builder"), helper_of)
             tries = [next(t for t in tries if t[0] == b) for b in order]

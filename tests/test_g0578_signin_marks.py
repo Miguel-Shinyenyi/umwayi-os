@@ -40,17 +40,22 @@ class MarkTests(Fixture):
     def test_not_signed_in_marks_every_agent_of_that_cli_and_prints_one_line(self):
         self.assertEqual(self.marks({"opencode": False}, now=1000), ["opencode"])
         self.assertEqual(roleseats.not_ready(self.root, now=1001, home=self.home), {"grok-a": "sign_in", "grok-b": "sign_in"})
-        self.assertEqual(self.out, ["Sign in check: opencode is not signed in: its agents are not drawn until you sign in again"])
+        self.assertEqual(self.out, ["project toy: Sign-in check: claude not known (its status command gave no clear answer)", "project toy: Sign-in check: codex not known (its status command gave no clear answer)",
+                                    "project toy: Sign-in check: opencode not signed in",
+                                    "Sign in check: opencode is not signed in: its agents are not drawn until you sign in again"])
 
     def test_signed_in_clears_a_sign_in_mark_only(self):
         roleseats.mark_not_ready(self.root, "grok-a", "sign_in", now=1000, home=self.home)
         roleseats.mark_not_ready(self.root, "codex-a", "usage_limit", now=1000, home=self.home)
         self.marks({"opencode": True, "codex": True}, now=1001)
         self.assertEqual(roleseats.not_ready(self.root, now=1002, home=self.home), {"codex-a": "usage_limit"})
-        self.assertEqual(self.out, [])
+        self.assertEqual(self.out, ["project toy: Sign-in check: claude not known (its status command gave no clear answer)", "project toy: Sign-in check: codex signed in", "project toy: Sign-in check: opencode signed in"])
 
     def test_an_unknown_cli_or_no_answer_makes_no_mark(self):
         self.assertEqual(self.marks({}, now=1000), [])
+        self.assertEqual(self.out, ["project toy: Sign-in check: claude not known (its status command gave no clear answer)",
+                                    "project toy: Sign-in check: codex not known (its status command gave no clear answer)",
+                                    "project toy: Sign-in check: opencode not known (its status command gave no clear answer)"])  # G-0585: one line per CLI that has agents
         self.assertEqual(self.marks({"nosuch": False}, now=1000), [])
         self.assertFalse((Path(self.root) / roleseats.READY_FILE).exists())
 

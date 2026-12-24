@@ -392,7 +392,7 @@ BEDROCK_OPENCODE_DENY = (
 )
 # G-0576 (owner, 2026-12-24: the Bedrock builders may take the other roles too): a row with `read_only: true` is a reader (tester, guide, judge). Its config
 # denies every edit and write of the harness, so a reader cannot change the tree (the tree check of a read only role stays as the second line). The shell stays
-# as the rules of the project allow it: a tester must run its targeted tests. The action words are the ones of OpenCode's permission names (not proven on the real CLI).
+# as the rules of the project allow it: a tester must run its targeted tests. On the real CLI (opencode 2.3.0, G-0581) one `edit` deny alone takes `edit` and `write` out of the tool list; `write` and `patch` stay as the second name of the same kind (docs/bedrock-harnesses.md).
 BEDROCK_OPENCODE_READ_DENY = (("edit", "*"), ("write", "*"), ("patch", "*"))
 READ_ONLY_ONLY_LINE = "read_only is only for an OpenCode agent on the provider amazon-bedrock"
 READ_ONLY_BUILDER_LINE = "is a read only agent (read_only: true), so it holds no builder seat"
@@ -2772,6 +2772,7 @@ class _Run:
         self.out = out  # chat: where the queue summary goes before the agent starts
         self.proc = None
         self.started = None
+        self.fast_end = None  # Q-1278: (exit code, seconds) of a helper that ended on its own
         self.signalled = False
         self.seen = {}  # chat: pid -> start time of every descendant of the agent seen so far
         self.tty = None  # chat: (fd, termios attributes) to put back after the agent
@@ -3391,6 +3392,10 @@ class _Run:
         reading = units.reading(u, lp, report, self.proc is not None, b["micros"])
         if oc_bedrock and report is None and self.proc is not None:
             reading = units.Reading(reading.tag, reading.micros, "no token report of the answer: settled at the unknown worst case, never at 0 or at a run rate")
+        shared = reading
+        fast = getattr(self, "fast_end", None)  # Q-1278: a test builds a _Run without go(), so the word may be missing
+        if fast is not None and not oc_bedrock:
+            reading = units.fast_failure(u, reading, report, *fast)
         why = self._budget_log(budget.settle_text(b["run"], a.name, lp, b["micros"], reading, report),
                                budget.settle_checked(u, reading, report), budget.SETTLE_NOT_DONE)
         if result is None:
@@ -3401,7 +3406,7 @@ class _Run:
                 f"The settle of run {b['run']} could not be logged ({why}); its reservation counts in full until "
                 "umwayi budget settle-lost --by NAME" + ("." if code else " (exit 2).")])
         lines.append(f"Budget: run {b['run']} settled, {reading.tag} {units.uu(reading.micros)} UU "
-                     f"({reading.micros} micros).")
+                     f"({reading.micros} micros)" + (f", fast failure share {u.failed_fast_share}." if reading is not shared else "."))
         if report is not None and report["invalid"] and code == 0:
             lines.append(f"The telemetry of agent {a.name} was not valid ({report['invalid']}), so its run is settled "
                          "at the full reservation (exit 2).")
@@ -4334,6 +4339,7 @@ class _Run:
             return self._login_end(code)
         a = self.agent
         seconds = round(time.monotonic() - self.started)
+        self.fast_end = (code, seconds)  # Q-1278: read by _settle
         leak = self._harness_leak()
         if leak is not None:  # G-0557: a credential shaped string in the run log fails the run, whatever the exit code was
             why = self.log(f"Agent {a.name} ended: credential_in_log after {seconds} s", "the log of the run held a credential shaped string; the value is not logged",

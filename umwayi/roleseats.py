@@ -224,18 +224,64 @@ _RESETS_IN = re.compile(r"resets? in (\d{1,3}) ?(day|hour|minute|min)s?", re.I)
 _UNIT_S = {"day": 86400, "hour": 3600, "minute": 60, "min": 60}
 
 
-def why_of(klass, text="") -> str:
-    """The readiness word for an exit class (`verdictwhy.EXIT_CLASSES`) and the tail text of a run that ended with a bad exit: `payment
-    required` or `payment method` words say payment_required, the class usage_limit says usage_limit, no_login says sign_in, anything else
-    exit_2. Pure; one place to align with the fixed cause words of `refusalnote` (G-0574: usage_limit, sign_in, payment_required)."""
-    low = text.lower() if isinstance(text, str) else ""
-    if "payment required" in low or "payment method" in low:
-        return "payment_required"
-    if "used up until" in low or klass == "usage_limit":
-        return "usage_limit"
-    if klass == "no_login" or "not signed in" in low:
-        return "sign_in"
-    return "exit_2"
+# G-0580 (guide review G-0383 points 2 and 3): a readiness mark can bench a working agent for 24 hours, so it is read from the ERROR TAIL only
+# (the helper's error stream, plus umwayi's own fixed lines about the run) and only for a run that ended with a code that is not 0. A line
+# must START with its words (after an optional `Error:` prefix): the helper's normal answer, or code it wrote that says `sign in` or
+# `resets in`, is never read. The real lines are those seen in the Modal logs (e2e21): Cursor `Weekly usage limit reached ... resets in`,
+# Droid's own `every model is used up until` and `no further model is left`, Grok `Error: Not signed in` and `grok login`, Muse
+# `requires a payment method` and `allowance unavailable`. The other platforms keep the generic usage limit words of `usagepause`.
+_PRE = r"^\s*(?:\[?error\]?:?\s*)?"
+_OWN_LINES = (  # umwayi's own sentences (agents.py): anchored on the `Agent NAME:` prefix, so a helper line that copies one needs the same prefix
+    ("usage_limit", re.compile(r"^Agent \S{1,60}: every model is used up until \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC")),
+    ("usage_limit", re.compile(r"^Agent \S{1,60}: no further model is left")),
+)
+_GENERIC = (
+    ("payment_required", re.compile(_PRE + r"payment required", re.I)),
+    ("usage_limit", re.compile(_PRE + r"(?:(?:weekly |monthly |daily )?usage limit reached|you(?:'|’)?ve hit your (?:usage |session |weekly )?limit"
+                                      r"|(?:5-hour|five-hour|session|weekly) limit reached|you(?:'|’)?re out of (?:extra )?usage)", re.I)),
+    ("sign_in", re.compile(_PRE + r"(?:not signed in|not logged in)", re.I)),
+)
+READY_TABLE = {  # platform word -> its own anchored lines, tried before the generic ones
+    "cursor": (("usage_limit", re.compile(_PRE + r"weekly usage limit reached", re.I)),),
+    "droid": (),
+    "grok": (("sign_in", re.compile(_PRE + r"not signed in", re.I)), ("sign_in", re.compile(r"^\s*(?:run )?`?grok login`?", re.I))),
+    "muse": (("payment_required", re.compile(_PRE + r"(?:[a-z ]{0,30})?requires a payment method", re.I)),
+             ("usage_limit", re.compile(_PRE + r"(?:[a-z ]{0,30})?allowance unavailable", re.I))),
+    "codex": (("sign_in", re.compile(_PRE + r"(?:please )?log ?in again|token (?:expired|revoked)", re.I)),),
+    "copilot": (("usage_limit", re.compile(_PRE + r"(?:you(?:'|’)?ve (?:reached|exceeded|used) (?:your )?(?:monthly )?(?:premium request|limit|quota)|monthly limit reached|premium requests? (?:limit|quota) (?:reached|exceeded))", re.I)),),
+    "claude-code": (("sign_in", re.compile(_PRE + r"(?:please run /login|invalid api key)", re.I)),),
+    "opencode": (("usage_limit", re.compile(_PRE + r"free usage exceeded", re.I)),),
+    "vibe": (), "antigravity": (("usage_limit", re.compile(_PRE + r"(?:individual quota reached|resource_exhausted)", re.I)),),
+    "hermes": (), "amp": (), "kimi": (),
+    "bedrock": (("usage_limit", re.compile(_PRE + r"(?:an error occurred \()?(?:throttlingexception|servicequotaexceeded)", re.I)),
+                ("sign_in", re.compile(_PRE + r"(?:an error occurred \()?(?:expiredtokenexception|accessdeniedexception)|unable to locate credentials", re.I))),
+}
+_WHY_ORDER = ("payment_required", "usage_limit", "sign_in")
+
+
+def own_lines(lines) -> list:
+    """The lines of `lines` that are umwayi's own fixed sentences about a run (never a helper's normal text)."""
+    return [x for x in (lines or ()) if isinstance(x, str) and any(rx.match(x) for _w, rx in _OWN_LINES)]
+
+
+def error_why(cli, err_lines, code, own=()) -> tuple | None:
+    """G-0580: (readiness word, the matched lines) for a run that ended with a code that is not 0, read from `err_lines` (the error stream
+    tail) and `own` (lines of stdout that are umwayi's own sentences, filtered here); else None. Exit 0, a code of None, or lines that do
+    not start with the anchored words of `cli` (`READY_TABLE`, then the generic ones) give None. Pure; never returns text beyond the matched lines."""
+    if not isinstance(code, int) or isinstance(code, bool) or code == 0:
+        return None
+    lines = [x.strip() for x in (err_lines or ()) if isinstance(x, str)] + [x.strip() for x in own_lines(own)]
+    rules = _OWN_LINES + tuple(READY_TABLE.get(cli, ())) + _GENERIC
+    found = {}
+    for line in lines:
+        for word, rx in rules:
+            if rx.match(line):
+                found.setdefault(word, []).append(line)
+                break
+    for word in _WHY_ORDER:
+        if word in found:
+            return word, "\n".join(found[word])
+    return None
 
 
 def until_of(text, now) -> int | None:
@@ -348,10 +394,16 @@ def cooling(root, now=None) -> set:
     return set(not_ready(root, now))
 
 
-def skip_lines(root, names, now=None, home=None) -> list:
-    """One `Draw: NAME skipped: REASON` line for each of `names` that has a live mark. Fixed words only."""
+LINE_OFF_WHY = "the CLI is switched off"
+
+
+def skip_lines(root, names, now=None, home=None, environ=None) -> list:
+    """One `Draw: NAME skipped: REASON` line for each of `names` that has a live mark, or whose own CLI is switched off (G-0585: the owner's switch is
+    read the same way in every draw). Fixed words only."""
     got = not_ready(root, now, home)
-    return [SKIP_LINE % (n, READY_TEXT[got[n]]) for n in names if n in got]
+    names = [n for n in names if isinstance(n, str)]
+    off = switched_off(root, names, environ)
+    return [SKIP_LINE % (n, LINE_OFF_WHY if n in off else READY_TEXT[got[n]]) for n in names if n in off or n in got]
 
 
 def none_line(root, kind, names, now=None, home=None) -> str | None:
@@ -507,6 +559,63 @@ def lru(root, kind, names, helper_of) -> list:
             place, prev = place + 1, key
         rank[h] = place
     return sorted(names, key=lambda n: (rank.get(helper_of(n) or "", 0), names.index(n)))
+
+
+# G-0583 (guide G-0383 point 7, owner: the free Bedrock credits of US$120 are to be used): the builder draw prefers an agent that spends them.
+# The rule is a weighted round robin of 1 to 1, the way a fair share scheduler gives two queues a weight and takes from each in turn: while the
+# credit stop is clear, the drawn builders alternate between the Bedrock agents and every other agent. The first builder of a slice is a Bedrock
+# one. Each side keeps the order `lru` gave it. The turn comes from the rotation record (the builder drawn last): after a Bedrock builder the
+# next is another one, after another one the next is a Bedrock one. No randomness, no clock: the same record gives the same order.
+BEDROCK_WEIGHT = 1  # Bedrock builders drawn for each builder of any other kind while the credit stop is clear
+LINE_BEDROCK = "Draw: builder order: Bedrock agents and the others alternate while the Bedrock credits are not at their stop; %s comes first."
+LINE_NO_BEDROCK = "Draw: builder order: the Bedrock credits are at their stop or unread, so no Bedrock preference."
+
+
+def bedrock_names(root) -> frozenset:
+    """The agent names of the project that spend the Bedrock credits: the Bedrock and Aider on Bedrock platforms, and an OpenCode row on the
+    provider `amazon-bedrock` (the same rule as `bedrockgate.spent_uu_since`). Empty when the agents file cannot be read."""
+    try:
+        from umwayi import agents, bedrockgate
+        return frozenset(a.name for a in agents.load(Path(root))
+                         if a.platform in bedrockgate.PLATFORMS or (a.platform == bedrockgate.HARNESS_PLATFORM
+                                                                    and getattr(a, "provider", None) == bedrockgate.HARNESS_PROVIDER))
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
+        return frozenset()
+
+
+def bedrock_clear(root, today=None) -> bool:
+    """True only when a credit reading exists and the Bedrock credits are above the 5 percent stop (`bedrockgate.check` says None). No reading,
+    a broken file or a stop gives False: nothing is preferred then. Reads files of the root; no network, no AWS call."""
+    try:
+        from umwayi import bedrockgate, budget, credits
+        day = today or time.strftime("%Y-%m-%d", time.gmtime())
+        return bedrockgate.check(credits.read(Path(root)), budget.read_ledger(Path(root)), day, budget.harness_names(Path(root))) is None
+    except Exception:  # noqa: BLE001  a reading that cannot be made means no preference
+        return False
+
+
+def prefer_bedrock(names, last_agent, bedrock, clear) -> list:
+    """`names` (the builders, already in the `lru` order) in the weighted round robin order: Bedrock agents and the others alternate, the side
+    whose turn it is first. The turn is the opposite of the side of `last_agent`, the builder drawn last (none: Bedrock first). Within a side
+    the order stays, except that the Bedrock agents rotate to start after `last_agent`, so the same Bedrock agent is not drawn again and again.
+    When `clear` is False, or there is no Bedrock agent or no other agent, `names` is returned as it is. `bedrock`: a set of names; `clear`: a
+    bool, both injected, so the same record gives the same order."""
+    names = list(names)
+    mine = [n for n in names if n in bedrock]
+    rest = [n for n in names if n not in bedrock]
+    if not clear or not mine or not rest:
+        return names
+    if last_agent in mine:  # the next Bedrock agent after the one drawn last, in the order of the list
+        at = mine.index(last_agent)
+        mine = mine[at + 1:] + mine[:at + 1]
+    first, second = (mine, rest) if last_agent not in bedrock else (rest, mine)
+    weights = (BEDROCK_WEIGHT, 1) if first is mine else (1, BEDROCK_WEIGHT)
+    out = []
+    while first or second:
+        for side, w in ((first, weights[0]), (second, weights[1])):
+            out.extend(side[:w])
+            del side[:w]
+    return out
 
 
 def mark(root, kind, helper) -> bool:
