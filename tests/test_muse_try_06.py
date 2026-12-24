@@ -6191,13 +6191,14 @@ class Q0656PlanGiveUpTests(loop_all.AllCase):
     way 3 times in a row, with every guide of the list failed since the last plan that was made, the plan lane plans
     nothing more in this run and says one line."""
 
-    def run_plans(self, goal, passes, scripts):
+    def run_plans(self, goal, passes, scripts, ready=False):
         c = self.ctx(scripts)
         with contextlib.ExitStack() as stack:
             for p in self.patches():
                 stack.enter_context(p)
             stack.enter_context(mock.patch.dict(os.environ, {goalloop.LANE_ENV: "plan"}))
-            stack.enter_context(mock.patch("umwayi.roleseats.mark_not_ready", return_value=False))  # G-0575: these tests count refusals of one guide; a mark would stop the draw first
+            if not ready:  # G-0580 tests the readiness mark itself with `ready=True`
+                stack.enter_context(mock.patch("umwayi.roleseats.mark_not_ready", return_value=False))  # G-0575: these tests count refusals of one guide; a mark would stop the draw first
             return goalloop.run_loop(c, goal, 1, passes, self.nap)
 
     def add_row(self, title, rec=""):
@@ -6228,6 +6229,21 @@ class Q0656PlanGiveUpTests(loop_all.AllCase):
         self.assertIn(f"umwayi goal show {last}", lines[0])
         self.assertIn("and the logbook", lines[0])
         self.assertIn("planning stopped after repeated failures", self.text())
+
+    def test_a_guide_refused_once_is_out_of_the_draw_until_the_mark_ends(self):
+        """G-0580 (review G-0383 point 3): with the readiness mark ON, one refusal takes the guide out of the draw; it is drawn again after the mark."""
+        import time
+        from umwayi import roleseats
+        goal = self.idle()
+        with mock.patch.dict(os.environ, {goalloop.GUIDES_ENV: "claude-guide"}):
+            self.assertEqual(self.run_plans(goal, 1, self.refuse(1), ready=True), 0, self.err)
+        names = ["claude-guide", "u-vibe"]
+        now = time.time()
+        self.assertEqual(roleseats.cooling(self.root, now), {"claude-guide"})
+        self.assertNotIn("claude-guide", roleseats.pool(self.root, "guide", names, now=now))
+        later = now + roleseats.COOL_S + 5  # the injected clock: the mark ends after COOL_S seconds
+        self.assertEqual(roleseats.cooling(self.root, later), set())
+        self.assertIn("claude-guide", roleseats.pool(self.root, "guide", names, now=later))
 
     def test_a_restart_reads_the_count_from_the_goal_records(self):
         goal = self.idle()

@@ -3867,8 +3867,13 @@ class _Run:
         tail = stderr_tail(proc)
         reader.err_tail = [x[:TAIL_LINE_CHARS] for x in tail]  # G-0574: the helper's error lines, read as data by `exit_word` and `_exit_class_of`
         if code not in (0, None) and getattr(reader, "usage", None) is None:  # G-0574: Cursor printed its limit on the error stream only: it is a usage limit all the same
-            from umwayi import verdictwhy
-            if tail and verdictwhy.exit_class("\n".join(tail)) == "usage_limit":
+            from umwayi import roleseats
+            try:
+                plat = agents.find(agents.load(self.root), agent).platform
+            except Exception:  # noqa: BLE001
+                plat = None
+            found = roleseats.error_why(plat, tail, code)  # G-0580: anchored lines of that platform, never a loose phrase
+            if found and found[0] == "usage_limit":
                 reader.usage = 0
         if code != 0 and tail and self.task_or_none():  # Q-0189: what the child said on its error output, for the owner only
             self.keep_why([f"{role} error output: {line}" for line in tail])
@@ -4138,15 +4143,21 @@ class _Run:
 
     def cool_builder(self, res, klass, role="builder"):
         """G-0575: a run of `role` ended with an exit code: the agent gets a readiness mark (`roleseats.mark_not_ready`), so no role draw and
-        no fix try takes it again until the mark ends. The reason comes from the exit class and the tail words (`roleseats.why_of`): a usage
-        limit (until the time printed, else the helper's window), not signed in or payment required (until the login file changes, or 24
-        hours), any other exit with a code (10 minutes). The clock is the env's. A swap stays a usage limit only. Never raises."""
+        no fix try takes it again until the mark ends. G-0580: the reason is read from the helper's ERROR tail and umwayi's own fixed lines
+        only, and only for a code that is not 0 (`roleseats.error_why`, anchored lines per platform): a usage limit (until the time printed,
+        else the helper's window), not signed in or payment required (until the login file changes, or 24 hours). Any other exit with a code
+        is 10 minutes. The helper's answer text is never read. The clock is the env's. A swap stays a usage limit only. Never raises."""
         try:
             from umwayi import modelturn, roleseats
             name, now = self.agent_of(role), int(self.env.now())
-            tail = "\n".join(str(x) for x in list(getattr(getattr(res, "reader", None), "tail", []) or [])[-20:])
-            why = roleseats.why_of(klass, tail)
+            reader = getattr(res, "reader", None)
+            code = getattr(res, "code", None)
+            if code == 0:  # G-0580: a run that ended with exit 0 never marks
+                return
             platform = agents.find(agents.load(self.root), name).platform
+            found = roleseats.error_why(platform, list(getattr(reader, "err_tail", None) or []), code,
+                                        own=list(getattr(reader, "tail", None) or [])[-20:])
+            why, tail = found if found else ("exit_2", "")
             if why == "usage_limit":
                 if roleseats.until_of(tail, now):
                     roleseats.mark_out(self.root, name, until=roleseats.until_of(tail, now), now=now)

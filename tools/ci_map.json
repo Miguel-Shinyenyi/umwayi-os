@@ -550,6 +550,7 @@
   "tests/test_g0576_bedrock_roles.py": [],
   "tests/test_g0577_parallel_proof.py": ["tools", "umwayi.json"],
   "tests/test_g0578_signin_marks.py": [],
+  "tests/test_g0580_readiness.py": ["umwayi.json"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

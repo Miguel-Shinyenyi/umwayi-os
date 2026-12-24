@@ -224,18 +224,64 @@ _RESETS_IN = re.compile(r"resets? in (\d{1,3}) ?(day|hour|minute|min)s?", re.I)
 _UNIT_S = {"day": 86400, "hour": 3600, "minute": 60, "min": 60}
 
 
-def why_of(klass, text="") -> str:
-    """The readiness word for an exit class (`verdictwhy.EXIT_CLASSES`) and the tail text of a run that ended with a bad exit: `payment
-    required` or `payment method` words say payment_required, the class usage_limit says usage_limit, no_login says sign_in, anything else
-    exit_2. Pure; one place to align with the fixed cause words of `refusalnote` (G-0574: usage_limit, sign_in, payment_required)."""
-    low = text.lower() if isinstance(text, str) else ""
-    if "payment required" in low or "payment method" in low:
-        return "payment_required"
-    if "used up until" in low or klass == "usage_limit":
-        return "usage_limit"
-    if klass == "no_login" or "not signed in" in low:
-        return "sign_in"
-    return "exit_2"
+# G-0580 (guide review G-0383 points 2 and 3): a readiness mark can bench a working agent for 24 hours, so it is read from the ERROR TAIL only
+# (the helper's error stream, plus umwayi's own fixed lines about the run) and only for a run that ended with a code that is not 0. A line
+# must START with its words (after an optional `Error:` prefix): the helper's normal answer, or code it wrote that says `sign in` or
+# `resets in`, is never read. The real lines are those seen in the Modal logs (e2e21): Cursor `Weekly usage limit reached ... resets in`,
+# Droid's own `every model is used up until` and `no further model is left`, Grok `Error: Not signed in` and `grok login`, Muse
+# `requires a payment method` and `allowance unavailable`. The other platforms keep the generic usage limit words of `usagepause`.
+_PRE = r"^\s*(?:\[?error\]?:?\s*)?"
+_OWN_LINES = (  # umwayi's own sentences (agents.py): anchored on the `Agent NAME:` prefix, so a helper line that copies one needs the same prefix
+    ("usage_limit", re.compile(r"^Agent \S{1,60}: every model is used up until \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC")),
+    ("usage_limit", re.compile(r"^Agent \S{1,60}: no further model is left")),
+)
+_GENERIC = (
+    ("payment_required", re.compile(_PRE + r"payment required", re.I)),
+    ("usage_limit", re.compile(_PRE + r"(?:(?:weekly |monthly |daily )?usage limit reached|you(?:'|’)?ve hit your (?:usage |session |weekly )?limit"
+                                      r"|(?:5-hour|five-hour|session|weekly) limit reached|you(?:'|’)?re out of (?:extra )?usage)", re.I)),
+    ("sign_in", re.compile(_PRE + r"(?:not signed in|not logged in)", re.I)),
+)
+READY_TABLE = {  # platform word -> its own anchored lines, tried before the generic ones
+    "cursor": (("usage_limit", re.compile(_PRE + r"weekly usage limit reached", re.I)),),
+    "droid": (),
+    "grok": (("sign_in", re.compile(_PRE + r"not signed in", re.I)), ("sign_in", re.compile(r"^\s*(?:run )?`?grok login`?", re.I))),
+    "muse": (("payment_required", re.compile(_PRE + r"(?:[a-z ]{0,30})?requires a payment method", re.I)),
+             ("usage_limit", re.compile(_PRE + r"(?:[a-z ]{0,30})?allowance unavailable", re.I))),
+    "codex": (("sign_in", re.compile(_PRE + r"(?:please )?log ?in again|token (?:expired|revoked)", re.I)),),
+    "copilot": (("usage_limit", re.compile(_PRE + r"(?:you(?:'|’)?ve (?:reached|exceeded|used) (?:your )?(?:monthly )?(?:premium request|limit|quota)|monthly limit reached|premium requests? (?:limit|quota) (?:reached|exceeded))", re.I)),),
+    "claude-code": (("sign_in", re.compile(_PRE + r"(?:please run /login|invalid api key)", re.I)),),
+    "opencode": (("usage_limit", re.compile(_PRE + r"free usage exceeded", re.I)),),
+    "vibe": (), "antigravity": (("usage_limit", re.compile(_PRE + r"(?:individual quota reached|resource_exhausted)", re.I)),),
+    "hermes": (), "amp": (), "kimi": (),
+    "bedrock": (("usage_limit", re.compile(_PRE + r"(?:an error occurred \()?(?:throttlingexception|servicequotaexceeded)", re.I)),
+                ("sign_in", re.compile(_PRE + r"(?:an error occurred \()?(?:expiredtokenexception|accessdeniedexception)|unable to locate credentials", re.I))),
+}
+_WHY_ORDER = ("payment_required", "usage_limit", "sign_in")
+
+
+def own_lines(lines) -> list:
+    """The lines of `lines` that are umwayi's own fixed sentences about a run (never a helper's normal text)."""
+    return [x for x in (lines or ()) if isinstance(x, str) and any(rx.match(x) for _w, rx in _OWN_LINES)]
+
+
+def error_why(cli, err_lines, code, own=()) -> tuple | None:
+    """G-0580: (readiness word, the matched lines) for a run that ended with a code that is not 0, read from `err_lines` (the error stream
+    tail) and `own` (lines of stdout that are umwayi's own sentences, filtered here); else None. Exit 0, a code of None, or lines that do
+    not start with the anchored words of `cli` (`READY_TABLE`, then the generic ones) give None. Pure; never returns text beyond the matched lines."""
+    if not isinstance(code, int) or isinstance(code, bool) or code == 0:
+        return None
+    lines = [x.strip() for x in (err_lines or ()) if isinstance(x, str)] + [x.strip() for x in own_lines(own)]
+    rules = _OWN_LINES + tuple(READY_TABLE.get(cli, ())) + _GENERIC
+    found = {}
+    for line in lines:
+        for word, rx in rules:
+            if rx.match(line):
+                found.setdefault(word, []).append(line)
+                break
+    for word in _WHY_ORDER:
+        if word in found:
+            return word, "\n".join(found[word])
+    return None
 
 
 def until_of(text, now) -> int | None:

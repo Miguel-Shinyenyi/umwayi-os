@@ -305,7 +305,8 @@ class JudgeLog:
                 self.bad[agent] = True  # G-0453
                 if klass == "no_login" and isinstance(code, int):
                     self.hard.add(agent)  # G-0471
-                    self._not_ready(agent, "sign_in", reply)  # G-0575: no role draw takes it until it signs in again
+                    if note.get("ready") == "sign_in":  # G-0580: a sign in line of the error stream, not a word in the reply
+                        self._not_ready(agent, "sign_in", reply)  # G-0575: no role draw takes it until it signs in again
             else:
                 self.bad.pop(agent, None)  # no answer, but not a failed run either: it neither counts nor resets
             self.out(f"Panel judge {agent}: no verdict line (reply {len(reply)} chars, took {took} s{_split(note.get('split'))}, "
