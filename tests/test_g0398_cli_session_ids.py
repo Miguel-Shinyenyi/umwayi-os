@@ -156,7 +156,7 @@ class FreeRuleTests(unittest.TestCase):
                 routeplatform.exec_argv(cli, "/x/" + cli, "P", write=True)
 
     def test_the_trial_table_is_three(self):
-        self.assertEqual(routeplatform.TRIAL, ("cursor", "grok", "hermes", "bedrock"))  # G-0548: Bedrock joined
+        self.assertEqual(routeplatform.TRIAL, ("cursor", "grok", "hermes", "bedrock", "bedrock-aider"))  # G-0548: Bedrock joined; G-0557: the Aider route
 
 
 class AnthropicStripTests(unittest.TestCase):

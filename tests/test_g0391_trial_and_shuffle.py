@@ -13,7 +13,7 @@ from umwayi import routeplatform, routeswitch, routetable, seats, taskqueue
 
 class TrialTableTests(unittest.TestCase):
     def test_status_words(self):
-        self.assertEqual(routeplatform.TRIAL, ("cursor", "grok", "hermes", "bedrock"))  # G-0548: Bedrock joined  # G-0398 (Q-1163): amp, gemini, kimi are off the free rule
+        self.assertEqual(routeplatform.TRIAL, ("cursor", "grok", "hermes", "bedrock", "bedrock-aider"))  # G-0548: Bedrock joined; G-0557: the Aider route  # G-0398 (Q-1163): amp, gemini, kimi are off the free rule
         for n in routeplatform.BUILT:
             self.assertEqual(routeplatform.status(n), "built")
         for n in routeplatform.TRIAL:

@@ -40,6 +40,7 @@ WINDOWS = {
     "vibe": (3600, "free mode has the lowest limits, plan budget monthly, no free reset time published (help.mistral.ai/en/articles/698531); probed hourly"),
     "agy": (3600, "paid plans refresh every 5 hours (blog.google antigravity rate limits); free tier unpublished, so probed hourly"),
     "bedrock": (3600, "ThrottlingException is a 429 on the account quota per minute, no reset time is given; the default hour, then one probe (docs.aws.amazon.com/bedrock/latest/userguide/troubleshooting-api-error-codes.html, read 2026-12-23)"),
+    "bedrock-aider": (3600, "ThrottlingException is a 429 on the account quota per minute, no reset time is given; the default hour, then one probe (docs.aws.amazon.com/bedrock/latest/userguide/troubleshooting-api-error-codes.html, read 2026-12-23)"),
     "hermes": (3600, "depends on the provider behind it; `hermes usage` shows account windows (its own help); probed hourly"),
 }
 

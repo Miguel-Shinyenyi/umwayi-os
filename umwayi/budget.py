@@ -186,6 +186,16 @@ def one_step(root):
 # ------------------------------------------------------------ change entries (B.5)
 
 
+def harness_names(root) -> frozenset:
+    """G-0557: the agent names of OpenCode on Bedrock in agents.yaml, whose spend the 5 percent stop counts too (see umwayi/bedrockgate.py). An unreadable
+    agents file gives no name, so only the platform rows count then. Reads one file of the root; no network."""
+    from umwayi import agents  # late: agents imports this module
+    try:
+        return bedrockgate.harness_agents(agents.load(root))
+    except (UmwayiError, OSError):
+        return frozenset()
+
+
 def pending_change(u: units.Units, led: Ledger) -> str | None:
     """The Added text of the change entry the current units.yaml needs, or None when it was logged already."""
     now = f"sha256 {u.sha256}" if u.present else "removed"
@@ -436,7 +446,7 @@ def status(root: Path, day: str, today: str) -> tuple:
         readings = None
         lines.append(f"{e}. The reading is ignored.")
     if "bedrock" in u.providers:  # G-0551: the 5 percent stop of the Bedrock route
-        lines += bedrockgate.line(readings, led, today) or [bedrockgate.NO_READING]
+        lines += bedrockgate.line(readings, led, today, harness_names(root)) or [bedrockgate.NO_READING]
     if pending_change(u, led) is not None:
         lines.append("units.yaml changed since the last logged change; the change is logged before the next start")
     if not u.present:

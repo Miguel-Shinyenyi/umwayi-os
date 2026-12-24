@@ -644,7 +644,7 @@ def bad_install(command):
         return muse_problem(command)
     if HERMES_EXCEPTION_URL in command:
         return hermes_problem(command)
-    if "/opt/aider-bedrock/" in command:  # G-0380: the one hashed pip install (a virtual environment of its own)
+    if "/opt/bedrock-aider/" in command:  # G-0380: the one hashed pip install (a virtual environment of its own)
         return aider_problem(command)
     m = DOWNLOAD.fullmatch(command)
     if m is None:
@@ -660,12 +660,12 @@ def bad_install(command):
 def aider_problem(command):
     """G-0380: Aider is not a download but one `pip install --require-hashes` of a repo file whose sha256 is checked first. Nothing else rides on it:
     no download, no pipe, wheels only, no dependency search, an unprivileged pip in a virtual environment of its own."""
-    if "curl" in command or "wget" in command or "npm " in command or re.search(r"\bpip3? install(?! --no-cache-dir)", command.replace("/opt/aider-bedrock/venv/bin/pip", "pip")):
+    if "curl" in command or "wget" in command or "npm " in command or re.search(r"\bpip3? install(?! --no-cache-dir)", command.replace("/opt/bedrock-aider/venv/bin/pip", "pip")):
         return "the Aider line downloads something else or installs outside its hashed set"
-    for word in ("--require-hashes", "--only-binary=:all:", "--no-deps", "-r /opt/aider-bedrock/requirements.txt", "python3 -m venv /opt/aider-bedrock/venv"):
+    for word in ("--require-hashes", "--only-binary=:all:", "--no-deps", "-r /opt/bedrock-aider/requirements.txt", "python3 -m venv /opt/bedrock-aider/venv"):
         if word not in command:
             return f"the Aider line lacks {word}"
-    if not re.search(r'echo "[0-9a-f]{64}  /opt/aider-bedrock/requirements\.txt" \| sha256sum -c - && ', command):
+    if not re.search(r'echo "[0-9a-f]{64}  /opt/bedrock-aider/requirements\.txt" \| sha256sum -c - && ', command):
         return "the Aider requirements file is not checked against a pinned sha256 before pip reads it"
     if command.index("sha256sum -c -") > command.index("pip install"):
         return "pip runs before the requirements file is checked"

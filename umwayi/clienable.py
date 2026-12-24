@@ -38,12 +38,12 @@ def flag_name(cli) -> str:
     return FLAG_PREFIX + str(cli).upper().replace("-", "_")
 
 
-ROUTE_CLI = {("opencode", "amazon-bedrock"): "opencode-bedrock"}  # G-0554: (platform, provider) of an agent row -> the CLI switch of that route
+ROUTE_CLI = {("opencode", "amazon-bedrock"): "bedrock-opencode"}  # G-0554: (platform, provider) of an agent row -> the CLI switch of that route
 
 
 def cli_of(platform, provider=None) -> str:
     """The CLI name of an agent platform word (`claude-code` is `claude`, `antigravity` is `agy`); the word itself otherwise. With a `provider`, an OpenCode
-    agent on the Bedrock route is `opencode-bedrock` (G-0554): its own switch, off by default."""
+    agent on the Bedrock route is `bedrock-opencode` (G-0554): its own switch, off by default."""
     if not isinstance(platform, str):
         return ""
     return ROUTE_CLI.get((platform, provider)) or PLATFORM_CLI.get(platform, platform)
@@ -83,7 +83,7 @@ def is_on(cli, environ=None, store=None) -> bool:
 
 def agent_is_on(platform, environ=None, provider=None) -> bool:
     """True when the CLI of an agent platform is switched on (a platform that is no known CLI is not governed here). `provider` (G-0554) is the
-    provider word of an OpenCode row: `amazon-bedrock` asks the `opencode-bedrock` switch."""
+    provider word of an OpenCode row: `amazon-bedrock` asks the `bedrock-opencode` switch."""
     cli = cli_of(platform, provider)
     return True if cli not in CLIS else is_on(cli, environ)
 

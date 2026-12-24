@@ -18,6 +18,9 @@ MAX_UU_TOTAL = 600  # the cap of the whole test of one pair
 MAX_MEDIAN_UU = 100
 MAX_TRIES = 3
 
+LOG_KEEP = 4 * 1024 * 1024  # characters of a run log kept for the scan (G-0557); the first LOG_KEEP only
+CREDENTIAL_LINE = "Harness run failed: credential_in_log. A credential shaped string was found in the run log (the value is not shown)"  # G-0557: one fixed line, exit 2
+
 KIND_KEY_ID = "access key id"
 KIND_SECRET = "secret key shape"
 
@@ -33,6 +36,37 @@ def scan_credentials(text) -> list:
         for _ in scribe._AWS_SECRET.finditer(line):
             hits.append((KIND_SECRET, n))
     return hits
+
+
+def failure_line(*logs):
+    """G-0557: the fixed failure line when any of the log texts holds a credential shaped string, else None. The line has no count, no kind and no value."""
+    return CREDENTIAL_LINE if any(scan_credentials(t) for t in logs) else None
+
+
+class LogTee:
+    """G-0557: a text stream that passes every write to `target` and keeps the first LOG_KEEP characters for `scan_credentials`. It holds no more than that
+    and raises nothing from a closed target (the run goes on, the scan still has the text)."""
+
+    def __init__(self, target):
+        self.target = target
+        self.kept = []
+        self.size = 0
+
+    def write(self, text):
+        if isinstance(text, str) and self.size < LOG_KEEP:
+            part = text[:LOG_KEEP - self.size]
+            self.kept.append(part)
+            self.size += len(part)
+        return self.target.write(text)
+
+    def flush(self):
+        return self.target.flush()
+
+    def text(self) -> str:
+        return "".join(self.kept)
+
+    def __getattr__(self, name):  # the other stream words (isatty, encoding) are the target's
+        return getattr(self.target, name)
 
 
 @dataclass(frozen=True)

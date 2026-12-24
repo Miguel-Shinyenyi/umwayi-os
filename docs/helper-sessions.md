@@ -315,4 +315,4 @@ Question: how do the helpers avoid reaching their usage limit together, so a hel
 
 ## G-0548: Bedrock (owner, 2026-12-23)
 
-Amazon Bedrock is a TRIAL route with no session: one Converse call per turn, the prompt in a private file. See [bedrock.md](bedrock.md) for the argument list, the credentials, the credit rules and the owner text. Aider as a builder harness on the same credits (not wired into the agent runner yet) is in [bedrock-aider.md](bedrock-aider.md).
+Amazon Bedrock is a TRIAL route with no session: one Converse call per turn, the prompt in a private file. See [bedrock.md](bedrock.md) for the argument list, the credentials, the credit rules and the owner text. Aider as a builder harness on the same credits (not wired into the agent runner yet) is in [bedrock-harnesses.md](bedrock-harnesses.md).

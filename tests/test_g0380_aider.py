@@ -1,4 +1,4 @@
-"""G-0380 (Aider half): Aider as a builder harness on the Bedrock route `aider-bedrock`.
+"""G-0380 (Aider half): Aider as a builder harness on the Bedrock route `bedrock-aider`.
 
 Fakes only: the runner is a function that records what it was given. No network, no AWS call, no Aider start, and no credential file of the
 machine is read (the login folder here is a made up folder with a canary word). The pin tests read the repo files only."""
@@ -21,7 +21,7 @@ from umwayi import aiderbedrock as ab
 from umwayi import bedrockgate, clienable, routeplatform
 
 REPO = Path(__file__).resolve().parent.parent
-REQ = REPO / "deploy" / "aider-bedrock-requirements.txt"
+REQ = REPO / "deploy" / "bedrock-aider-requirements.txt"
 CANARY = "CANARY-LOGIN-CONTENT-" + "x" * 3
 # built from pieces so no literal key sits in this file
 AKID = "AKIA" + "IOSFODNN7" + "EXAMPLE"
@@ -73,7 +73,7 @@ class PinTests(unittest.TestCase):
         (line,) = imagecmds.AIDER_COMMANDS
         self.assertTrue(line.startswith("mkdir -p /opt/umwayi-os; ( "), line)
         self.assertTrue(line.endswith("echo 'aider not installed at build' >> /opt/umwayi-os/build-info.txt ); true"))
-        for word in ("--require-hashes", "--only-binary=:all:", "--no-deps", "python3 -m venv /opt/aider-bedrock/venv", "version_info[:2] == (3, 12)",
+        for word in ("--require-hashes", "--only-binary=:all:", "--no-deps", "python3 -m venv /opt/bedrock-aider/venv", "version_info[:2] == (3, 12)",
                      f'echo "{imagecmds.AIDER_REQUIREMENTS_SHA256}  {imagecmds.AIDER_REQUIREMENTS}" | sha256sum -c -', "aider --version > /dev/null"):
             self.assertIn(word, line)
         self.assertLess(line.index("sha256sum -c -"), line.index("pip install"))  # the file is checked before pip reads it
@@ -85,7 +85,7 @@ class PinTests(unittest.TestCase):
     def test_modal_copies_the_requirements_file_and_runs_the_line(self):
         modal = (REPO / "deploy" / "modal_projects.py").read_text(encoding="utf-8")
         self.assertIn("imagecmds.AIDER_COMMANDS", modal)
-        self.assertIn("aider-bedrock-requirements.txt", modal)
+        self.assertIn("bedrock-aider-requirements.txt", modal)
         self.assertLess(modal.index("add_local_file"), modal.index("for _command in (imagecmds.OPENCODE_COMMANDS"))
         self.assertIn("copy=True", modal)
 
@@ -338,7 +338,7 @@ class ReadBackTests(Base):
 
 class ResultTests(unittest.TestCase):
     def good(self, task, uu=60, **kw):
-        base = dict(harness="aider-bedrock", model=QWEN, task=task, tests_passed=True, diff_clean=True, calls=3, input_tokens=9000, output_tokens=900, uu=uu,
+        base = dict(harness="bedrock-aider", model=QWEN, task=task, tests_passed=True, diff_clean=True, calls=3, input_tokens=9000, output_tokens=900, uu=uu,
                     seconds=42.04, tool_errors=0, blocked=0)
         base.update(kw)
         return ab.row(**base)
@@ -386,42 +386,42 @@ class ResultTests(unittest.TestCase):
 
 class SwitchTests(GateBase):
     def test_it_is_off_by_default_and_has_its_own_switch(self):
-        self.assertIn("aider-bedrock", clienable.CLIS)
-        self.assertIn("aider-bedrock", clienable.DEFAULT_OFF)
-        self.assertEqual(clienable.env_name("aider-bedrock"), "UMWAYI_CLI_AIDER_BEDROCK")
+        self.assertIn("bedrock-aider", clienable.CLIS)
+        self.assertIn("bedrock-aider", clienable.DEFAULT_OFF)
+        self.assertEqual(clienable.env_name("bedrock-aider"), "UMWAYI_CLI_BEDROCK_AIDER")
         self.assertEqual(clienable.env_name("bedrock"), "UMWAYI_CLI_BEDROCK")  # unchanged for every name without a dash
-        self.assertEqual(clienable.state("aider-bedrock", environ={}), (False, "default"))
-        self.assertEqual(clienable.state("aider-bedrock", environ={"UMWAYI_CLI_AIDER_BEDROCK": "1"}), (True, "env"))
+        self.assertEqual(clienable.state("bedrock-aider", environ={}), (False, "default"))
+        self.assertEqual(clienable.state("bedrock-aider", environ={"UMWAYI_CLI_BEDROCK_AIDER": "1"}), (True, "env"))
         self.assertTrue(clienable.is_on("bedrock", environ={}) is False)  # the other Bedrock switch does not turn this one on
-        self.assertFalse(clienable.is_on("aider-bedrock", environ={"UMWAYI_CLI_BEDROCK": "1"}))
+        self.assertFalse(clienable.is_on("bedrock-aider", environ={"UMWAYI_CLI_BEDROCK": "1"}))
 
     def test_the_owner_flag_file_turns_it_on_and_back_and_the_children_get_the_word(self):
         store = self.root / "store"
         store.mkdir()
-        self.assertTrue(clienable.set_flag(store, "aider-bedrock", True))
-        self.assertEqual(clienable.state("aider-bedrock", environ={}, store=store), (True, "owner"))
+        self.assertTrue(clienable.set_flag(store, "bedrock-aider", True))
+        self.assertEqual(clienable.state("bedrock-aider", environ={}, store=store), (True, "owner"))
         env = {}
         clienable.export(store, env)
-        self.assertEqual(env.get("UMWAYI_CLI_AIDER_BEDROCK"), "1")
-        self.assertEqual(clienable.passed_on(env), {"UMWAYI_CLI_AIDER_BEDROCK": "1"})
-        self.assertTrue(clienable.set_flag(store, "aider-bedrock", None))
-        self.assertEqual(clienable.state("aider-bedrock", environ={}, store=store), (False, "default"))
+        self.assertEqual(env.get("UMWAYI_CLI_BEDROCK_AIDER"), "1")
+        self.assertEqual(clienable.passed_on(env), {"UMWAYI_CLI_BEDROCK_AIDER": "1"})
+        self.assertTrue(clienable.set_flag(store, "bedrock-aider", None))
+        self.assertEqual(clienable.state("bedrock-aider", environ={}, store=store), (False, "default"))
 
     def test_the_agent_platform_word_maps_to_the_cli_name_and_the_off_line_names_the_command(self):
-        self.assertEqual(clienable.cli_of("aider-bedrock"), "aider-bedrock")
-        self.assertFalse(clienable.agent_is_on("aider-bedrock", environ={}))
-        self.assertIn("cli PROJECT enable aider-bedrock", clienable.off_line("u-aider", "aider-bedrock"))
+        self.assertEqual(clienable.cli_of("bedrock-aider"), "bedrock-aider")
+        self.assertFalse(clienable.agent_is_on("bedrock-aider", environ={}))
+        self.assertIn("cli PROJECT enable bedrock-aider", clienable.off_line("u-bedrock-aider", "bedrock-aider"))
 
     def test_the_five_percent_credit_stop_counts_the_aider_spend_too(self):
         self.credits()
         self.assertIsNone(self.verdict())
-        self.spend("2026-12-23", 11500, platform="aider-bedrock")
+        self.spend("2026-12-23", 11500, platform="bedrock-aider")
         self.assertIn("Bedrock: stop, 5 percent of the credits is left", self.verdict() or "")
-        self.assertEqual(bedrockgate.PLATFORMS, ("bedrock", "aider-bedrock"))
+        self.assertEqual(bedrockgate.PLATFORMS, ("bedrock", "bedrock-aider"))
 
     def test_the_route_name_and_the_two_models_are_fixed(self):
         self.assertEqual(ab.MODELS, (QWEN, GPT))
-        self.assertEqual(ab.ROUTE, "aider-bedrock")
+        self.assertEqual(ab.ROUTE, "bedrock-aider")
 
 
 if __name__ == "__main__":

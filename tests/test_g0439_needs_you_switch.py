@@ -133,7 +133,7 @@ class WorkingBuilderTests(t37b.Planted):
 
     def pick(self, builders=("b-old", "b-one", "b-two")):
         with mock.patch.object(needsyou, "_platforms", lambda root: self.PLATS), \
-                mock.patch.object(needsyou.clienable, "agent_is_on", lambda platform, environ=None: True), \
+                mock.patch.object(needsyou.clienable, "agent_is_on", lambda platform, environ=None, provider=None: True), \
                 mock.patch.object(needsyou.gs, "read_goal", lambda root, goal: {"guide": "g"}), \
                 mock.patch.object(needsyou.gs, "read_task", lambda root, goal, task: {}), \
                 mock.patch.object(needsyou.gs, "task_roles", lambda g, t: {"builder": "b-old", "tester": "t"}):

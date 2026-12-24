@@ -280,6 +280,15 @@ def mark(root, goal, task, cause) -> bool:
         return False
 
 
+def _providers(root) -> dict:
+    """G-0557: agent name -> provider word (or None), from the project's agent list; the switch of an OpenCode row on Bedrock is asked with it."""
+    try:
+        from umwayi import agents
+        return {a.name: getattr(a, "provider", None) for a in agents.load(root)}
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
+        return {}
+
+
 def _platforms(root) -> dict:
     """agent name -> platform word, from the project's agent list. Empty when it cannot be read."""
     try:
@@ -306,6 +315,7 @@ def builder_walk(root, goal, task, builders, environ=None):
         return None
     from umwayi import datarule
     listed = _platforms(root)
+    providers = _providers(root)
     given = [b for b in builders if isinstance(b, str)]
     names = list(roleseats.pool(root, "builder", given, environ) or given)  # G-0447
     gone = roleseats.out_today(root)
@@ -322,7 +332,7 @@ def builder_walk(root, goal, task, builders, environ=None):
         plat = listed.get(name)
         if name in gone:
             count["out_limit"] += 1
-        elif plat is None or not clienable.agent_is_on(plat, environ):
+        elif plat is None or not clienable.agent_is_on(plat, environ, providers.get(name)):  # G-0557: the row's provider
             count["benched"] += 1
         elif not gp.roles_ok(guide, name, tester):
             count["same_role"] += 1

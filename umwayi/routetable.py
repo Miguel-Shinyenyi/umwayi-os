@@ -134,6 +134,10 @@ ROUTES = {
     # environment). The words are those of `aws bedrock-runtime converse help`; the prompt goes through a private file, `routeplatform.bedrock_argv`.
     "bedrock": _r("bedrock", "Amazon Bedrock (AWS CLI)", "aws", ("bedrock-runtime", "converse"), ("reviewer", "guide", "tester"), _BEDROCK_LIMIT,
                   "unverified: account quota window, probed after the default hour", model_flag="--model-id", free=False, signin="aws configure"),
+    # G-0557: Aider as a builder harness on the Bedrock credits (G-0380). Never a reader: Aider edits files. The model id is named by the agent row
+    # (`models:`), the argument list is `aiderbedrock.argv` and the prompt is in a private file, never in the list (`routeplatform.exec_argv`).
+    "bedrock-aider": _r("bedrock-aider", "Aider on Amazon Bedrock", "aider", ("--message-file",), ("builder",), _BEDROCK_LIMIT,
+                        "unverified: account quota window, probed after the default hour", model_flag="--model", free=False, signin="aws configure"),
     "ollama": _r("ollama", "Ollama (laptop)", "ollama", ("run", "qwen2.5-coder:7b"), ("reviewer", "tester"),
                  (r"(?i)out of memory", r"(?i)model.*not found"), "never: runs on this machine", data="local"),
     "ollama-modal": _r("ollama-modal", "Ollama on Modal", "ollama", ("run", "qwen2.5-coder:7b"), ("reviewer", "tester"),

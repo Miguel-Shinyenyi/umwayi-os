@@ -122,7 +122,7 @@ class FixTryTests(Planted):
         plats = {"b-old": "opencode", "b-one": "codex", "b-two": "droid"}
         rolerotation.save(self.root, "builder", "b-one-earlier", "codex")
         with mock.patch.object(needsyou, "_platforms", lambda root: plats), \
-                mock.patch.object(needsyou.clienable, "agent_is_on", lambda platform, environ=None: True), \
+                mock.patch.object(needsyou.clienable, "agent_is_on", lambda platform, environ=None, provider=None: True), \
                 mock.patch.object(needsyou.gs, "read_goal", lambda root, goal: {"guide": "g"}), \
                 mock.patch.object(needsyou.gs, "read_task", lambda root, goal, task: {}), \
                 mock.patch.object(needsyou.gs, "task_roles", lambda g, t: {"builder": "b-old", "tester": "t"}):
