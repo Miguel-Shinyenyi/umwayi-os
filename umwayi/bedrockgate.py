@@ -19,6 +19,7 @@ from datetime import date
 
 STOP_PERCENT = 5
 PLATFORM = "bedrock"
+PLATFORMS = ("bedrock", "aider-bedrock")  # G-0380: the platforms that spend the Bedrock credits; the Aider route draws from the same credits.yaml reading
 NO_READING = "Bedrock: no credit reading in credits.yaml, route off"
 
 
@@ -30,7 +31,7 @@ def spent_uu_since(ledger, read: str) -> int:
     """The Bedrock UU of the ledger reserved on `read` or later: the settled micros, or the reservation when there is no settle."""
     micros = 0
     for run, r in ledger.reserves.items():
-        if r.platform != PLATFORM or r.date < read:
+        if r.platform not in PLATFORMS or r.date < read:
             continue
         s = ledger.settles.get(run)
         micros += s.micros if s is not None else r.micros

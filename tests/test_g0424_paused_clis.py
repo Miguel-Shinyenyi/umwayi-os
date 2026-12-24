@@ -8,7 +8,7 @@ from deploy import container
 class DefaultOffTest(unittest.TestCase):
     def test_default_off_names(self):
         from umwayi import clienable
-        self.assertEqual(clienable.DEFAULT_OFF, ("kimi", "amp", "bedrock", "opencode-bedrock"))  # G-0548, G-0554: Bedrock is paid, off until the owner enables it
+        self.assertEqual(clienable.DEFAULT_OFF, ("kimi", "amp", "bedrock", "bedrock-opencode", "bedrock-aider"))  # G-0548, G-0554, G-0380: Bedrock is paid, off until the owner enables it; each harness route has its own switch
 
     def test_tables_leave_them_out(self):
         env = {}

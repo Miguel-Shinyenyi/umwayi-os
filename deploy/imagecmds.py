@@ -191,3 +191,23 @@ AWSCLI_SHA256 = "814ff4b326b77832924082ce5b23a562795d56972db977a6fe0a64ff683c712
 AWSCLI_UNPACK = ("unzip -q {file} -d /tmp/awscli-unpack && /tmp/awscli-unpack/aws/install -i /usr/local/aws-cli -b /usr/local/bin && "
                  "aws --version > /dev/null && rm -rf /tmp/awscli-unpack")
 AWSCLI_COMMANDS = (checked_download(AWSCLI_URL, AWSCLI_SHA256, AWSCLI_FILE, AWSCLI_UNPACK),)
+
+# G-0380 (Aider half, owner order 2026-12-24): Aider for the Bedrock route, in its own virtual environment so its exact pins (litellm and
+# the rest) cannot touch any other tool. aider-chat 0.86.2 (PyPI, released 2026-02-12) needs Python >=3.10,<3.13; the image is
+# `debian_slim(python_version="3.12")`, so `python3` is 3.12 (the line stops if it is not). boto3 is NOT a dependency of aider-chat: without it Aider
+# asks to `pip install` it and hangs, so it is in the hashed set. `deploy/aider-bedrock-requirements.txt` holds 112 packages at exact versions with the
+# sha256 of every fitting wheel (how it was made is in its header); `pip install --require-hashes --only-binary=:all: --no-deps` takes nothing else.
+# The file itself is checked against AIDER_REQUIREMENTS_SHA256 first. The line is `guarded`: a failure leaves Aider absent and the image still builds.
+# Not proven: no image was built, so no step of this line has run. A tool is not run at build except `aider --version`.
+AIDER_VERSION = "0.86.2"
+AIDER_DIR = "/opt/aider-bedrock"
+AIDER_REQUIREMENTS = f"{AIDER_DIR}/requirements.txt"  # copied into the image by deploy/modal_projects.py from deploy/aider-bedrock-requirements.txt
+AIDER_REQUIREMENTS_SHA256 = "a3cd5d4c4b04362ab48764a8414c5c7f2e65f52f20844252682da2379ad35aa6"  # sha256 of that repo file; a test recomputes it
+AIDER_WHEEL_SHA256 = "64f6a0c66c9f4633ad9f479bca3e64ebcba02b9da03c6b604b74a44736b2416e"  # the aider_chat-0.86.2-py3-none-any.whl line of that file (PyPI digests, read 2026-12-24)
+_AIDER_CHAIN = (f"python3 -c 'import sys; sys.exit(0 if sys.version_info[:2] == (3, 12) else 1)' && mkdir -p {AIDER_DIR} && "
+                f'echo "{AIDER_REQUIREMENTS_SHA256}  {AIDER_REQUIREMENTS}" | sha256sum -c - && '
+                f"python3 -m venv {AIDER_DIR}/venv && "
+                f"{AIDER_DIR}/venv/bin/pip install --no-cache-dir --only-binary=:all: --require-hashes --no-deps -r {AIDER_REQUIREMENTS} && "
+                f"{AIDER_DIR}/venv/bin/aider --version > /dev/null && ln -sf {AIDER_DIR}/venv/bin/aider /usr/local/bin/aider && test -x /usr/local/bin/aider")
+AIDER_CLEANUP = f"rm -rf {AIDER_DIR}/venv; rm -f /usr/local/bin/aider"
+AIDER_COMMANDS = (guarded("aider", _AIDER_CHAIN, AIDER_CLEANUP),)

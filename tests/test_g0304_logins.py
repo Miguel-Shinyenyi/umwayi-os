@@ -644,6 +644,8 @@ def bad_install(command):
         return muse_problem(command)
     if HERMES_EXCEPTION_URL in command:
         return hermes_problem(command)
+    if "/opt/aider-bedrock/" in command:  # G-0380: the one hashed pip install (a virtual environment of its own)
+        return aider_problem(command)
     m = DOWNLOAD.fullmatch(command)
     if m is None:
         return "neither an exact npm install nor a checked download"
@@ -652,6 +654,21 @@ def bad_install(command):
         return "the checked file is not the downloaded file"
     if "curl" in after or "sh -c" in after:
         return "the step after the check downloads or shells out again"
+    return None
+
+
+def aider_problem(command):
+    """G-0380: Aider is not a download but one `pip install --require-hashes` of a repo file whose sha256 is checked first. Nothing else rides on it:
+    no download, no pipe, wheels only, no dependency search, an unprivileged pip in a virtual environment of its own."""
+    if "curl" in command or "wget" in command or "npm " in command or re.search(r"\bpip3? install(?! --no-cache-dir)", command.replace("/opt/aider-bedrock/venv/bin/pip", "pip")):
+        return "the Aider line downloads something else or installs outside its hashed set"
+    for word in ("--require-hashes", "--only-binary=:all:", "--no-deps", "-r /opt/aider-bedrock/requirements.txt", "python3 -m venv /opt/aider-bedrock/venv"):
+        if word not in command:
+            return f"the Aider line lacks {word}"
+    if not re.search(r'echo "[0-9a-f]{64}  /opt/aider-bedrock/requirements\.txt" \| sha256sum -c - && ', command):
+        return "the Aider requirements file is not checked against a pinned sha256 before pip reads it"
+    if command.index("sha256sum -c -") > command.index("pip install"):
+        return "pip runs before the requirements file is checked"
     return None
 
 
