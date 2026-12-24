@@ -153,7 +153,6 @@ Locks here work as readers and writers do in an operating system. Whoever only n
 | Who | `.umwayi/goal.run.lock` | Its own lock |
 | --- | --- | --- |
 | `goal run` (the supervisor of a task) | reader | `.umwayi/task-GOAL-TASK.lock`, alone |
-| A fix try or a repair of one task (G-0568) is a reader with its task lock; the update of `main` and `run_free` | alone | |
 | `goal start` (planning) | not taken | `.umwayi/goal.plan.lock`, alone |
 
 | Who | `.umwayi/run.lock` | Its own lock |
