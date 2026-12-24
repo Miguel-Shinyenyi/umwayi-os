@@ -165,6 +165,19 @@ class MergeMainBase(unittest.TestCase):
         self.land(self.a)
 
 
+SITE = (
+    "import os, sys\n"
+    "if sys.orig_argv[1:4] == ['-m', 'unittest', 'tests.test_ui_package']:\n"
+    "    count = os.environ['UMWAYI_MM_COUNT']\n"
+    "    first = not os.path.exists(count)\n"
+    "    open(count, 'a').write('x\\n')\n"
+    "    if first and os.environ.get('UMWAYI_MM_TOUCH'):\n"
+    "        open('ui/dist/progress.html', 'a').write('<!-- touched while it ran -->')\n"
+    "    os._exit(0)\n"
+)
+RULE = "    return before is not None and now is not None and before == now"
+
+
 class SkipUiVerifyTests(MergeMainBase):
     """W47d. The final pass skips the ui verify when no file of its path list changed since it passed, and runs it
     otherwise. A stand-in for `python -m unittest tests.test_ui_package` (a sitecustomize in PYTHONPATH) counts the runs

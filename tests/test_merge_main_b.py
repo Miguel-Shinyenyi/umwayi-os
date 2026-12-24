@@ -248,19 +248,6 @@ class FailureTests(MergeMainBase):
         self.assertFalse((self.b / "docs" / "other.txt").exists())
 
 
-SITE = (
-    "import os, sys\n"
-    "if sys.orig_argv[1:4] == ['-m', 'unittest', 'tests.test_ui_package']:\n"
-    "    count = os.environ['UMWAYI_MM_COUNT']\n"
-    "    first = not os.path.exists(count)\n"
-    "    open(count, 'a').write('x\\n')\n"
-    "    if first and os.environ.get('UMWAYI_MM_TOUCH'):\n"
-    "        open('ui/dist/progress.html', 'a').write('<!-- touched while it ran -->')\n"
-    "    os._exit(0)\n"
-)
-RULE = "    return before is not None and now is not None and before == now"
-
-
 class AppendOnlyTests(unittest.TestCase):
     """tools.merge_main.append_only (owner, 2026-12-08: a conflict where both sides only added rows is solved by the tool)."""
 
