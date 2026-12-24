@@ -702,6 +702,8 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
 
 
 SIGNIN_MARK_LINE = "Sign in check: %s is not signed in: its agents are not drawn until you sign in again"
+SIGNIN_FIX_LINE = ("Sign in needed for: %s. Fix: open `modal shell deploy/modal_projects.py::login_shell` and run `python3 -m deploy.signin_assist`; "
+                  "the next slice reads the sign ins and goes on by itself (docs/modal-deploy.md)")
 
 
 def signin_lines(project, states, by_cli, out) -> None:
@@ -1129,7 +1131,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             if sign_in_problem(again) is not None:
                 out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[NO_SIGN_IN]}. Nothing was started.")
                 return dict(result, exit=3, why=NO_SIGN_IN)
-        signin_marks(project, final_report.get("states") or {}, out, chown=chown)  # G-0578: before the loops start, no model call
+        marked = signin_marks(project, final_report.get("states") or {}, out, chown=chown)  # G-0578: before the loops start, no model call
+        if marked:  # G-0596: one fixed line says how to sign in, and that the next slice goes on by itself
+            out(SIGNIN_FIX_LINE % ", ".join(marked))
         hermes_handoff(project, run, out)  # G-0404: before anything starts as the project user
         mirror_flag(project, store)
         env = child_environ(project, environ)
