@@ -23,6 +23,16 @@ def scripts(goal, task, n):
 
 
 class StackCase(StartCase):
+    SHARED = "umwayi/shared.py"  # G-0563: the plans overlap, so a task stacks on the earlier one in review (None: disjoint)
+
+    def planned(self, n=2, **kw):
+        from tests.goal.goalsupport import plan_bytes
+        from umwayi import goalpacket as gp
+        goal = self.started(**kw)
+        gs.record_plan(self.root, goal, gp.parse_plan(plan_bytes(n, shared=self.SHARED)), "claude-guide", when=self.when,
+                       now=self.clock())
+        return goal
+
     def branch_tip(self, task):
         return rs.git(self.root, "rev-parse", gg.task_branch(self.goal, task))
 

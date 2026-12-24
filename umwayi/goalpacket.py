@@ -111,6 +111,8 @@ CAUSES = {
     "supervisor_lost": ("stopped", "supervisor"),
     # G-0256: a task whose supervisor ended goes back to `queued` and goes on from its kept work (goalstate.mark_lost)
     "supervisor_resumed": ("queued", "resumed"),
+    # G-0563: a task that started beside another one changed files outside its plan: it goes back to queued, to run in series
+    "undeclared_files": ("queued", "resumed"),
     # needs owner
     "rules_said_ask": ("needs owner", "ask"),
     "budget_said_ask": ("needs owner", "ask"),

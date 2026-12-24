@@ -2255,6 +2255,74 @@ def plan_files(root, goal, task):
         return None
 
 
+# G-0563 (owner order 2026-12-24): tasks of one goal that declare no plan file in common start side by side. The files
+# below are generated or shared by every task, so a plan that names one of them runs alone, in task order. The list is
+# the generated files of this repo (tools/generated_files.json, pinned by a test), the frozen docs parts, and lock files.
+SERIAL_SHARED = ("docs/status-log.md", "docs/status-log-archive.md", "docs/KNOWN-LIMITS.md", "tools/ci_map.json",
+                 "tools/ci_shards.json", "tools/ci_map_table.md", "ui/src/data/cli-map.json", "ui/dist/build.json")
+SERIAL_SHARED_DIRS = ("docs-parts/status-log/00-", "docs-parts/known-limits/00-")
+SERIAL_LOCK_NAMES = ("package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "Pipfile.lock", "uv.lock",
+                     "Cargo.lock", "Gemfile.lock", "composer.lock", "go.sum")
+SERIAL_MARK = ".serial"  # the file `T-NN.serial` beside the task file: this task was put back to run in series
+UNDECLARED = "undeclared_files"
+UNDECLARED_NAMES = 5
+
+
+def serial_shared(path):
+    """True when `path` is a file that every task may regenerate: a generated file, a frozen docs part, or a lock file."""
+    if not isinstance(path, str):
+        return True
+    n = path.replace("\\", "/").lstrip("/")
+    return (n in SERIAL_SHARED or n.startswith(SERIAL_SHARED_DIRS) or n.endswith(".lock")
+            or n.rsplit("/", 1)[-1] in SERIAL_LOCK_NAMES)
+
+
+def _covers(a, b):
+    """True when the plan entry `a` names `b` (the same path, or a folder that holds it, or the other way round)."""
+    if a == b:
+        return True
+    return (a.endswith("/") and b.startswith(a)) or (b.endswith("/") and a.startswith(b))
+
+
+def plan_overlap(mine, theirs):
+    """True when two plan file sets may touch one file: a path in both, a folder over a path, or either plan names a
+    shared generated file (such a plan runs alone). Anything that is not a set is an overlap (closed)."""
+    if not isinstance(mine, (set, frozenset)) or not isinstance(theirs, (set, frozenset)):
+        return True
+    if any(serial_shared(f) for f in mine) or any(serial_shared(f) for f in theirs):
+        return True
+    return any(_covers(a, b) for a in mine for b in theirs)
+
+
+def serial_path(root, goal, task):
+    return gs.goal_dir(root, goal) / f"{gs._task_id(task)}{SERIAL_MARK}"
+
+
+def is_serial(root, goal, task):
+    """True when the task was put back to run in series after it changed files outside its plan. Any doubt is True."""
+    try:
+        return os.path.lexists(serial_path(root, goal, task))
+    except (UmwayiError, OSError, ValueError):
+        return True
+
+
+def earlier_open(root, goal, task):
+    """The earlier tasks of the goal that are queued, running or in review (not dropped): the tasks this one starts beside.
+    Unreadable records are left out."""
+    found = []
+    for earlier in gs.list_tasks(root, goal):
+        if earlier >= task:
+            break
+        e = _read_task(root, goal, earlier)
+        if e is not None and not e["dropped"] and e["state"] in ("queued", "running", "in review"):
+            found.append(earlier)
+    return found
+
+
+def mark_serial(root, goal, task):
+    fsutil.atomic_write(serial_path(root, goal, task), b"serial\n", 0o600)
+
+
 def system_given_up(root, goal, t):
     """True when a terminal task was stopped or given up by the system, never by the owner: a stopped task the system
     stopped, or a failed task for budget or with no fix try left. A task in needs owner, for any reason, is False:
@@ -2278,7 +2346,8 @@ def system_given_up(root, goal, t):
 def start_past(root, goal, task):
     """Muse try 6, step 2 (Q-0553): may queued `task` start past the earlier terminal tasks of its goal? (True, the ids
     it starts past) when every earlier task is dropped, merged, in review, or given up by the system with no plan file
-    in common with this one. (False, (word, blocker, state, reason)) otherwise: `order` for an earlier queued,
+    in common with this one. G-0563: an earlier task that is queued or running no longer holds it when the two plans
+    share no file (`plan_overlap`) and neither task was put back to run in series (`is_serial`). (False, (word, blocker, state, reason)) otherwise: `order` for an earlier queued,
     running, or needs owner task, `owner` for an earlier task the owner stopped, `overlap` for a shared plan file
     with a task the system stopped, `unreadable` when a record or packet cannot be read. A task the owner stopped,
     and any task in needs owner, always hold."""
@@ -2286,9 +2355,7 @@ def start_past(root, goal, task):
         ids = gs.list_tasks(root, goal)
     except UmwayiError:
         return False, ("unreadable", task, "", "")
-    mine = plan_files(root, goal, task)
-    if mine is None:
-        return False, ("unreadable", task, "", "")
+    mine = plan_files(root, goal, task)  # None is only a hold once an earlier task is queued, running or given up
     skipped = []
     for earlier in ids:
         if earlier >= task:
@@ -2299,31 +2366,37 @@ def start_past(root, goal, task):
         if e["dropped"] or e["state"] in STACK_STATES:
             continue
         if e["state"] in ("queued", "running"):
-            return False, ("order", earlier, e["state"], e["reason"])
+            # G-0563: an earlier task still to run or running holds this one, unless both declare disjoint plan files
+            # and neither was put back to run in series
+            theirs = plan_files(root, goal, earlier)
+            if mine is None or theirs is None:
+                return False, ("unreadable", earlier, e["state"], e["reason"])
+            if is_serial(root, goal, task) or is_serial(root, goal, earlier) or plan_overlap(mine, theirs):
+                return False, ("order", earlier, e["state"], e["reason"])
+            continue
         if e["state"] not in ("failed", "stopped"):
             return False, ("order", earlier, e["state"], e["reason"])
         if (e["state"], e["reason"]) == ("stopped", "owner") or not system_given_up(root, goal, e):
             return False, ("owner", earlier, e["state"], e["reason"])
         theirs = plan_files(root, goal, earlier)
-        if theirs is None:
+        if mine is None or theirs is None:
             return False, ("unreadable", earlier, e["state"], e["reason"])
-        if mine & theirs:
+        if plan_overlap(mine, theirs):
             return False, ("overlap", earlier, e["state"], e["reason"])
         skipped.append(earlier)
     return True, skipped
 
 
 def stack_base_task(root, goal, task):
-    """G-0037, stacked tasks: may `task` start, and on what? Reads the task files of the earlier tasks (a dropped one is
-    skipped). False when an earlier task is in any state but merged or in review (queued, running, needs owner, failed,
-    stopped): the task stays queued. Muse try 6, step 2 (Q-0553): an earlier task the system stopped or gave up on holds
-    only when it shares a plan file with this one (`start_past`); a task the owner stopped, or in needs owner, always
-    holds. Else the id of
-    the latest earlier task in review, whose branch tip is the base, or None when every earlier task is merged: the base
-    is `main`, as before."""
+    """G-0037, stacked tasks: may `task` start, and on what? False when `start_past` says it must wait (an earlier task
+    that is queued, running or in needs owner and shares a plan file or is in series, a task the owner stopped, or a
+    failed or stopped task with a shared plan file). G-0563 (owner order 2026-12-24): else the id of the latest earlier
+    task in review whose plan files overlap this one's (or whose plan cannot be read: closed), whose branch tip is the
+    base. With no such task the base is `main`: tasks with disjoint plans build side by side, each from main."""
     ok, _info = start_past(root, goal, task)
     if not ok:
         return False
+    mine = plan_files(root, goal, task)
     on = None
     for earlier in gs.list_tasks(root, goal):
         if earlier >= task:
@@ -2334,7 +2407,9 @@ def stack_base_task(root, goal, task):
         if e["dropped"]:
             continue
         if e["state"] == "in review":
-            on = earlier
+            theirs = plan_files(root, goal, earlier)
+            if mine is None or theirs is None or plan_overlap(mine, theirs):
+                on = earlier
     return on
 
 
@@ -3070,6 +3145,7 @@ class _Run:
             self.stack_on = stack_base_task(self.root, self.goal, self.task)
             if self.stack_on is False:
                 raise _Done(Outcome(2, t["state"], "", "order"))
+            self.parallel = bool(earlier_open(self.root, self.goal, self.task)) and not is_serial(self.root, self.goal, self.task)
 
     def step_rules(self, role, agent, platform):  # 3
         e = self.env
@@ -4198,6 +4274,33 @@ class _Run:
         except (UmwayiError, gg.GitError, ValueError, OSError, TypeError):
             return
 
+    def requeue_in_series(self, bad):
+        """G-0563 (the Bazel idea: an action sees only its declared inputs and outputs): a task that started beside an
+        earlier open task of its goal changed files outside its plan, so its plan did not tell the truth about its files
+        and the other task may clash. It is marked to run in series (`start_past` refuses a parallel start for it and
+        for every later task beside it), its commit is kept on a kept branch name, and it goes back to queued with the
+        cause `undeclared_files`. The scope check above it stays the one test: a task that did not start beside another
+        one, and a protected file, still end as `file_outside_packet` or `protected_file_changed`."""
+        names = [b for b in bad if isinstance(b, str)][:UNDECLARED_NAMES]
+        shown = ", ".join("".join(c if c.isprintable() else "?" for c in n)[:gg.SHOWN_PATH_CHARS] for n in names)
+        line = f"Task {self.task} of goal {self.goal} changed files outside its plan: {shown}"
+        self.say(line)
+        self.keep_why([line])
+        try:
+            mark_serial(self.root, self.goal, self.task)
+        except (UmwayiError, OSError, ValueError):
+            self.finish("file_outside_packet")  # no mark, no second parallel start: the task fails as it did before
+        try:  # the work stays under a kept branch name; the task then builds again from main, alone
+            tip = GIT.head(self.root, self.worktree)
+            if goalworktree.remove(self.root, self.goal, self.task):
+                self.worktree = None
+                kept = gg.first_free_kept(self.root, self.goal, self.task)
+                if not gg.rename_kept(self.root, self.branch, kept, tip):
+                    self.say(f"Task {self.task} of goal {self.goal} could not keep its branch aside, so the next start stops as leftover.")
+        except (UmwayiError, gg.GitError, ValueError, OSError):
+            self.say(f"Task {self.task} of goal {self.goal} could not keep its branch aside, so the next start stops as leftover.")
+        self.finish(UNDECLARED)
+
     def scope_check(self):
         """After the builder exits 0, by umwayi alone (W9.R8.3): a commit, a clean tree, only allowed paths, a status file
         that parses, a limits file that parses if there is one. A failure ends the task and the tester is not started."""
@@ -4216,6 +4319,8 @@ class _Run:
         # G-0339: a guarded file that the panel approved for this task and this exact path is as good as the task's own
         extra = guardask.approved_paths(self.root, f"{self.goal}-{self.task}", self.env.when()) if guardask.enabled() else ()
         bad = gp.scope_violations(changed, self.packet.files, own=tuple(self.own or ()) + extra if extra else self.own)
+        if bad and getattr(self, "parallel", False) and not any(isinstance(b, str) and gp.is_protected(b) for b in bad):
+            self.requeue_in_series(bad)
         if bad:
             self.note_scope_out(bad, diff, git.head(root, path))
             # Q-0189: which files, for the owner only (the why file is 0600, redacted and capped; no entry or row names them)
@@ -6872,29 +6977,29 @@ def sweep_stopped(env):
 # ----------------------------------------------------------------------------------------------- the supervisor
 
 
-def next_queued(root, goal):
-    """G-0052 T-02 (refill): the queued task that `supervise` would start for `goal`, or None when it would start nothing
-    (the first task that is not dropped, merged or in review is not queued, or none is left). Muse try 6, step 2
-    (Q-0553): a later queued task starts past earlier tasks the system stopped or gave up on when they share no plan
-    file (`start_past`); a task the owner stopped, or in needs owner, still holds everything behind it. Reads the task
-    files only."""
-    blockers = []
+def queued_candidates(root, goal):
+    """G-0563: every queued task that `supervise` could start for `goal` now, in task order. A queued task starts when
+    `start_past` says so: every earlier task is done, in review, given up by the system with no shared plan file, or
+    queued or running with a plan that shares no file with this one (and neither was put back to run in series). A task
+    the owner stopped, or in needs owner, still holds everything behind it. A task file or plan that cannot be read
+    holds the tasks behind it. Reads the task files only."""
+    found = []
     for task in gs.list_tasks(root, goal):
         t = _read_task(root, goal, task)
         if t is None:
-            return None  # Q-0553: a plan that cannot be read holds the tasks behind it
-        if t["dropped"] or t["state"] in ("merged", "in review"):
+            break  # Q-0553: a plan that cannot be read holds the tasks behind it
+        if t["dropped"] or t["state"] in STACK_STATES:
             continue
-        if t["state"] == "queued":
-            if not blockers:
-                return task
-            ok, _info = start_past(root, goal, task)
-            return task if ok else None
-        if t["state"] in ("failed", "stopped"):
-            blockers.append(t)
-            continue
-        return None
-    return None
+        if t["state"] == "queued" and start_past(root, goal, task)[0]:
+            found.append(task)
+    return found
+
+
+def next_queued(root, goal):
+    """G-0052 T-02 (refill): the queued task that `supervise` would start for `goal`, or None when it would start nothing.
+    The first of `queued_candidates`. Reads the task files only."""
+    found = queued_candidates(root, goal)
+    return found[0] if found else None
 
 
 def _open_limit(why, own, own_left, own_budget, goal_left, goal_budget, day_left):
@@ -6967,13 +7072,15 @@ def budget_block(root, goal, task):
     Muse try 6, step 19: in open mode neither budget blocks the refill or the loop's wait lists."""
     try:
         g = gs.read_goal(root, goal)
-        budgets, spent = {}, {}
+        budgets, spent, running = {}, {}, []
         for tk in gs.list_tasks(root, goal):
             t = gs.read_task(root, goal, tk)
             if t["dropped"] or t["packet"].get("budget_uu") in (None, ""):
                 continue
             budgets[tk] = int(t["packet"]["budget_uu"])
             spent[tk] = int(t.get("spent_uu") or 0)
+            if t["state"] == "running" and tk != task:
+                running.append(tk)
         if task not in budgets:
             return "task"
         acct = goalbudget.Account(int(g["goal_budget_uu"]), int(g["plan_budget_uu"]), budgets)
@@ -6986,12 +7093,15 @@ def budget_block(root, goal, task):
         return None
     if acct.task_left(task) < 1:
         return "task"
-    if acct.goal_left() < 1 or acct.task_left(task) > acct.goal_left():
+    # G-0563: tasks of one goal run side by side. What the running ones may still spend is reserved against the goal
+    # budget, so a second task never starts on money that the first one can still use.
+    left = acct.goal_left() - sum(max(acct.task_left(tk), 0) for tk in running)
+    if left < 1 or acct.task_left(task) > left:
         return "goal"
     return None
 
 
-def supervise(env, goal):
+def supervise(env, goal, only=None):
     """`goal run G` (design.md, "The supervisor, step by step", steps 2 to 10). The tamper check of the logbook and the
     strict parse of the goal entries come first; either failing raises and nothing starts. Then repair, expired
     approvals, a lost supervisor, the kill switch, the merge observation, the pick, and one task. The caller prints
@@ -7003,7 +7113,7 @@ def supervise(env, goal):
     it again for each of its own record writes and never holds it while a child runs, so `approve` and `answer` work during a run."""
     logbook.read_checked_chain(env.root)  # G-0120: before the run lock, whose file a refused run must not be the first to make
     with run_lock(env.root, shared=True):
-        task = _pick_task(env, goal)
+        task = _pick_task(env, goal, only)
         if isinstance(task, Outcome):
             return task
         try:
@@ -7014,7 +7124,7 @@ def supervise(env, goal):
             return Outcome(EXIT_OF_STATE.get(t["state"], 2), t["state"], t["reason"], "waiting")
 
 
-def _pick_task(env, goal):
+def _pick_task(env, goal, only=None):
     """The start steps of a run, under the goal lock: an Outcome when the run ends here, else the id of the queued task to run.
     G-0120: it waits for the lock, which a planning run holds for a moment at a time."""
     with waited_goal_lock(env.root, env.sleep):
@@ -7037,13 +7147,12 @@ def _pick_task(env, goal):
         if not g["approved"] or g["stopped"]:
             return Outcome(2, "stopped" if g["stopped"] else "plan", g["stopped"] or "", "not_runnable")
         review = None  # G-0037: a task in review no longer holds the next one; it is stacked on it
-        blockers = []  # Muse try 6, step 2 (Q-0553): earlier terminal tasks a later queued task may start past
+        hold = None  # the outcome of the first earlier task that is not done: what a run reports when no task can start
         for task in gs.list_tasks(env.root, goal):
             t = _read_task(env.root, goal, task)
             if t is None:
-                if blockers:
-                    first = blockers[0]
-                    return Outcome(EXIT_OF_STATE.get(first["state"], 2), first["state"], first["reason"], "waiting")
+                if hold is not None:
+                    return hold
                 return Outcome(2, "", "", "waiting")  # Q-0553: a plan that cannot be read holds the run
             if task in fresh and not t["dropped"] and t["state"] not in ("merged", "in review"):
                 return Outcome(EXIT_OF_STATE.get(t["state"], 2), t["state"], t["reason"], "waiting")
@@ -7053,20 +7162,16 @@ def _pick_task(env, goal):
                 review = review or t
                 continue
             if t["state"] == "queued":
-                if not blockers:
+                # G-0563: a queued task starts past earlier tasks when `start_past` says so (disjoint plans, or given up)
+                # `only` names the task the loop chose (the first free one that its budget lets start); another task
+                # that another run holds at this moment is left to that run
+                if (only is None or only == task) and start_past(env.root, goal, task)[0] \
+                        and gs.task_free(env.root, goal, task):
                     return task
-                ok, _info = start_past(env.root, goal, task)
-                if ok:
-                    return task
-                first = blockers[0]
-                return Outcome(EXIT_OF_STATE.get(first["state"], 2), first["state"], first["reason"], "waiting")
-            if t["state"] in ("failed", "stopped"):
-                blockers.append(t)
-                continue
-            return Outcome(EXIT_OF_STATE.get(t["state"], 2), t["state"], t["reason"], "waiting")
-        if blockers:
-            first = blockers[0]
-            return Outcome(EXIT_OF_STATE.get(first["state"], 2), first["state"], first["reason"], "waiting")
+            if hold is None:
+                hold = Outcome(EXIT_OF_STATE.get(t["state"], 2), t["state"], t["reason"], "waiting")
+        if hold is not None:
+            return hold
         if review is not None:
             return Outcome(0, "in review", review["reason"], "waiting")
         return Outcome(0, "merged", "", "all_merged")

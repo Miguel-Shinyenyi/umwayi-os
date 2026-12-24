@@ -444,6 +444,38 @@ def waiting_gap(root, goal, task, reason, environ=None):
         return None
 
 
+PARKED_WORDS = (("needs owner", "fix_cap"), ("failed", "scope"))  # G-0563: how a task of a goal from a gap row parks (fix_cap, failed_scope)
+
+
+def _parked_goal(ctx, name) -> bool:
+    """G-0563 (G-0567 keeps the gap row open for one replan): True when every kept task of the goal is parked as `fix_cap` (needs owner)
+    or `failed_scope` (failed, reason scope), and there is at least one. Any record that cannot be read is False."""
+    try:
+        tasks = [gs.read_task(ctx.root, name, t) for t in gs.list_tasks(ctx.root, name)]
+    except UmwayiError:
+        return False
+    kept = [t for t in tasks if not t["dropped"]]
+    return bool(kept) and all((t["state"], t["reason"]) in PARKED_WORDS for t in kept)
+
+
+def _row_words(ctx, goals):
+    """The word of each goal planned from one row: `refused`, the goal's status, or `parked` for the FIRST goal whose tasks all parked
+    (it may be planned again once). A second parked goal keeps its status word, so the row stays in work: never a third goal."""
+    words, parked = [], 0
+    for name, g in goals:
+        if g["refused"]:
+            words.append("refused")
+        elif _parked_goal(ctx, name) and parked == 0:
+            parked += 1
+            words.append("parked")
+        else:
+            words.append(_goal_word(ctx, name))
+    return words
+
+
+REPLAN_WORDS = ("refused", "stopped", "parked")
+
+
 def expire_gap_row(root, when, say=None):
     """G-0556 (dead letter): close the OLDEST open gap row whose rounds of goal creation are all used (6 plans counted) and that no goal of
     it still works on, with the fixed word `gap_rounds_used`, so a full cap cannot hold the waiting tasks for ever. `goal next` closes such a
@@ -455,7 +487,7 @@ def expire_gap_row(root, when, say=None):
             if gapfeed.MARK not in row.title:
                 continue
             goals = planned.get(row.id, [])
-            if any(w not in ("refused", "stopped") for w in [("refused" if g["refused"] else _goal_word(ctx, n)) for n, g in goals]):
+            if any(w not in REPLAN_WORDS for w in _row_words(ctx, goals)):
                 continue
             counted = len(_counted_goals(ctx, goals))
             if roundloop.decide(counted, roundloop.ROUNDS) != roundloop.DISCARD:
@@ -480,6 +512,8 @@ def _next_row(ctx):
     * a goal of it is merged, or its guide answered `covered` (the repository already does it): the row is closed
       through the queue writer, with the goal named as the reason, and the next row is looked at;
     * a goal of it still waits, is approved or runs: the row is in work and is passed over;
+    * G-0563: the first goal of a gap row whose tasks all parked as fix_cap or failed_scope counts as refused: the row is planned
+      once more; a second such goal keeps the row in work, so no third goal comes from it;
     * goals of it were refused or stopped before any approval (G-0503, `roundloop`): the row is planned again, the reason of the
       earlier plan carried in the goal text, and `Goal creation: row Q round N of 6` is said; after the last round the row is
       closed and `Goal creation: row Q discarded after N rounds (reason WORD)` is said."""
@@ -506,8 +540,8 @@ def _next_row(ctx):
             except (UmwayiError, OSError):
                 ctx.say(f"Queue row {row.id} is done (goal {done}) but could not be closed. It is passed over.")
             continue
-        words = [("refused" if g["refused"] else _goal_word(ctx, name)) for name, g in goals]
-        if any(w not in ("refused", "stopped") for w in words):
+        words = _row_words(ctx, goals)  # G-0563: a goal that ran and parked (fix_cap, failed_scope) is planned again once
+        if any(w not in REPLAN_WORDS for w in words):
             continue  # a goal of this row waits for approval, is approved or runs: the row is in work
         # G-0506: one cap for every kind of stop: 6 plans in all (`gs.MAX_PLAN_ROUNDS` is the same number); then the row is discarded
         cap = roundloop.ROUNDS
@@ -1006,7 +1040,8 @@ def run(ctx, goal):
             break
         current, task = pick
         ctx.say(f"Refill: goal {current} task {task} starts next.")
-        o = _run_one(ctx, current)
+        # G-0563: name the task only when the first startable one is not the one the refill chose
+        o = _run_one(ctx, current, task if task != gr.next_queued(ctx.root, current) else None)
     return o.exit
 
 
@@ -1036,11 +1071,11 @@ def _loop_again(ctx, goal, wait_seconds):
     return ASK
 
 
-def _run_one(ctx, goal):
-    """One supervised run of the next task of `goal`, then the owner line, the report and the auto publish."""
+def _run_one(ctx, goal, task=None):
+    """One supervised run of the next task of `goal` (G-0563: of `task` when the caller names it), then the owner line, the report and the auto publish."""
     env = ctx.env()
     try:
-        o = gr.supervise(env, goal)
+        o = gr.supervise(env, goal, task) if task else gr.supervise(env, goal)
     except gs.GoalLockBusy as e:
         raise AskFirst(str(e)) from None
     if o.state == "needs owner":
@@ -1088,17 +1123,20 @@ def _next_runnable(ctx, first, skipped, halted=()):
             g = gs.read_goal(ctx.root, goal)
             if not g["approved"] or g["stopped"]:
                 continue
-            task = gr.next_queued(ctx.root, goal)
+            candidates = gr.queued_candidates(ctx.root, goal)
         except UmwayiError:
             continue
-        if task is None or not gs.task_free(ctx.root, goal, task):
-            continue  # nothing queued, or (G-0256) another goal run holds this task: a second loop takes another goal
-        which = gr.budget_block(ctx.root, goal, task)
-        if which is None:
-            return goal, task
-        if (goal, task) not in skipped:
-            skipped.add((goal, task))
-            ctx.say(f"Refill: goal {goal} task {task} is not started, it would pass its {which} budget.")
+        for task in candidates:
+            # G-0563: the first queued task that is free (no other run holds its task lock) and may start past the
+            # earlier ones (`start_past`, already true for each candidate); the later ones of the goal are tried in turn
+            if not gs.task_free(ctx.root, goal, task):
+                continue  # (G-0256) another goal run holds this task
+            which = gr.budget_block(ctx.root, goal, task)
+            if which is None:
+                return goal, task
+            if (goal, task) not in skipped:
+                skipped.add((goal, task))
+                ctx.say(f"Refill: goal {goal} task {task} is not started, it would pass its {which} budget.")
     return None
 
 
