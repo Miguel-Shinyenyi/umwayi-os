@@ -88,12 +88,12 @@ class FileTests(unittest.TestCase):
         self.assertEqual(pj.find(pj.parse(text(SELF, with_panel)), "toy").builders, ())
         self.assertEqual(pj.find(pj.parse(text(SELF, dict(with_panel, builders=[]))), "toy").builders, ())
         self.assertEqual(pj.find(pj.parse(text(SELF, dict(with_panel, builders=["x", "y"]))), "toy").builders, ("x", "y"))
-        for bad in (["x", "x"], ["x y"], "x", [1], list("abcdefghijklm"), True):  # G-0424: twelve at most
+        for bad in (["x", "x"], ["x y"], "x", [1], list("abcdefghijklmnopqrstuvwxyz") + ["aa"], True):  # G-0424, G-0559: 26 at most
             with self.assertRaises(pj.ProjectsError, msg=bad):
                 pj.parse(text(SELF, dict(with_panel, builders=bad)))
         with self.assertRaises(pj.ProjectsError):
             pj.parse(text(SELF, dict(GOOD, builders=["x"])))  # no panel: nobody approves, so nobody takes turns
-        self.assertTrue(all(len(set(p.builders)) == len(p.builders) <= 12 for p in pj.load()))  # G-0369: self names its builders
+        self.assertTrue(all(len(set(p.builders)) == len(p.builders) <= 26 for p in pj.load()))  # G-0369: self names its builders
         self.assertTrue(pj.find(pj.load(), "self").builders)
 
     def test_testers_and_guides_are_lists_of_the_same_kind(self):
@@ -102,7 +102,7 @@ class FileTests(unittest.TestCase):
         for key in ("testers", "guides"):
             self.assertEqual(getattr(pj.find(pj.parse(text(SELF, with_panel)), "toy"), key), ())
             self.assertEqual(getattr(pj.find(pj.parse(text(SELF, dict(with_panel, **{key: ["x", "y"]}))), "toy"), key), ("x", "y"))
-            for bad in ("x", ["x", "x"], [1], ["a b"], list("abcdefghijklm")):
+            for bad in ("x", ["x", "x"], [1], ["a b"], list("abcdefghijklmnopqrstuvwxyz") + ["aa"]):
                 with self.assertRaises(pj.ProjectsError):
                     pj.parse(text(SELF, dict(with_panel, **{key: bad})))
             with self.assertRaises(pj.ProjectsError):

@@ -110,7 +110,7 @@ class InventoryTests(unittest.TestCase):
         start = inspect.getsource(agents._Run._start)
         sources = {line.split("=", 1)[1].split("(")[0].strip() for line in start.splitlines()
                    if line.strip().startswith("env = ")}
-        self.assertEqual(sources, {"login_env", "opencode_env", "child_env", "enforced_env", "claude_env", "kiro_env", "muse_env", "route_env"})  # G-0387
+        self.assertEqual(sources, {"login_env", "opencode_env", "child_env", "enforced_env", "claude_env", "kiro_env", "muse_env", "route_env", "aiderbedrock.environment"})  # G-0387; aiderbedrock.environment (G-0380): the fixed environment of Aider on Bedrock, no parent word but AWS_REGION
 
     def test_the_goal_supervisor_starts_only_umwayi_agent_run(self):
         """Its children are `umwayi agent run`, which builds the helper's environment with the builders above."""

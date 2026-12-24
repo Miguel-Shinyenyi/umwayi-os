@@ -1,0 +1,492 @@
+# Bedrock harnesses (OpenCode and Aider)
+
+## Purpose
+
+Two coding agents with tools run as builders on the Amazon Bedrock route: OpenCode and Aider (guide row G-0380, owner order 2026-12-24). Non-Anthropic models only (G-0378). Models: OpenCode takes the 8 ids that passed the file task and the price rule (see `The 12 model file task`); Aider starts with `qwen.qwen3-coder-next` and `openai.gpt-oss-120b-1:0`. `qwen.qwen3-coder-30b-a3b` is Legacy under the owner rule of 2026-12-23 and is not added. The text only Bedrock route is in `docs/bedrock.md`. The two switches are `bedrock-opencode` and `bedrock-aider` (owner order of 2026-12-24: the route word first, then the tool). Both are ON by default since the owner's order of 2026-12-24 (G-0559: "turn them on by default and create their agents"). That word overrides the guide's row G-0380, which said off until the 3 task test passes; the owner knows the 3 task test has not run and that the credential read gap (`Honest limits of the deny`) is documented. The word `0` turns each off, and each has its own environment word, `UMWAYI_CLI_BEDROCK_OPENCODE` and `UMWAYI_CLI_BEDROCK_AIDER`.
+
+## Current state
+
+Built in G-0554 (OpenCode half and the shared test kit), G-0380 (Aider half) and G-0557 (the two halves in one stack, the rename, the gaps below). Not run: every test uses a fake runner or a fake program, no network, no AWS call, no real OpenCode or Aider start. Status of both: TRIAL.
+
+Gaps closed in G-0557: (a) the 5 percent stop counts the spend of both harnesses, (b) the public root check applies to both, (c) an agent row can start the Aider route, (d) the shell deny of OpenCode and a credential scan of every harness run log. (e) G-0560: a credential proxy, so the harness holds no AWS key (`The credential proxy`). What stays open is in `Honest limits of the deny` and `Open questions`. The proposed agent rows and the smoke command lines are in `Proposed owner text and smoke commands`.
+
+### OpenCode
+
+- Route: provider `amazon-bedrock` in `OPENCODE_ROUTES` (`umwayi/agents.py`). The four gates of the research are open for this provider only: (1) `OPENCODE_ROUTES` and `opencode_route`; (2) the inline config allows `provider.use` and `integration.use` for `amazon-bedrock` after the deny of everything else; (3) no `AWS_*` name is added to `OPENCODE_ENV_NAMES`; (4) `providers["amazon-bedrock"].settings` holds `region` and (G-0560) `baseURL`, the endpoint of the credential proxy, and no `profile`. The region comes from `providers.bedrock` of units.yaml (default `us-east-1`). Nothing secret is in the environment, argv or the config: the environment gets the two dummy words and the local token (`The credential proxy`).
+- Models (G-0557): the 8 ids of the file task table below that pass the owner's price rule (`BEDROCK_OPENCODE_MODELS`): `openai.gpt-oss-20b-1:0`, `openai.gpt-oss-120b-1:0`, `qwen.qwen3-coder-next`, `qwen.qwen3-next-80b-a3b`, `minimax.minimax-m2.5`, `amazon.nova-lite-v1:0`, `amazon.nova-micro-v1:0`, `global.amazon.nova-2-lite-v1:0`. `bedrock_opencode_refused` first applies `routeplatform.bedrock_refused` (the Anthropic line, the owner's families, the Legacy set), then the price line (`OpenCode Bedrock: model costs more than US$2.50 per 1M output tokens`) for the three dear ids, then the no tool line for `qwen.qwen3-32b-v1:0` (`OpenCode Bedrock: this model has no tool use through Converse ...`), then the list. An `anthropic.` or `claude` id, with or without `us.` or `global.`, is refused when the agents file is checked and again when the inline config is made. `tests/test_g0554_bedrock_opencode.py` fails for any such id, checks the 8, the refused ones and the price rule against the rate rows proposed in `docs/bedrock.md`. The Aider route keeps its own two ids.
+- Use as a builder: an `opencode` agent row with `provider: amazon-bedrock` (no new platform word). The role draw sees it as the `opencode` helper once the switch is on.
+- Switch: `bedrock-opencode` in `umwayi/clienable.py`, not in `DEFAULT_OFF` (on by default, owner order 2026-12-24). Environment word `UMWAYI_CLI_BEDROCK_OPENCODE` (0 or 1; 0 turns it off), owner flag file `SWITCH_CLI_BEDROCK_OPENCODE`, command `python3 -m deploy.container cli PROJECT enable bedrock-opencode`. It is separate from the `opencode` switch: an `opencode` row on another provider is not affected. A row on provider `amazon-bedrock` counts under this switch and no other `opencode` row does (`clienable.ROUTE_CLI`). With the switch off, `run_agent`, the role draw (`roleseats`) and the warm turn (`orient`) skip the row with exit 2 and the line `Agent NAME: the CLI bedrock-opencode is switched off ...`.
+- Login files (G-0560): `.aws/credentials` and `.aws/config` are copied into a slice only while the text route `bedrock` is on (`logins_off` in `deploy/container.py`). The two harness switches no longer copy them: a harness reaches Bedrock through the credential proxy, which reads the login folder of the Volume itself. If `bedrock` is on as well, the files are in the project user's home again and the gap below is open for that slice.
+- 5 percent stop and public root: the `_reserve` step of `agents.py` treats three kinds of row alike (`agents.is_bedrock_route`: platform `bedrock`, platform `bedrock-aider`, platform `opencode` with provider `amazon-bedrock`). A root that is not `public: true` gives exit 2 with `private_repo_named`, a root with no `bedrock` provider in units.yaml gives exit 3 with `provider_unknown`. No credit reading gives exit 3, 5 percent or less left gives exit 2.
+- What the stop counts (G-0557): the ledger row of a run carries the agent name and the platform, not the provider. A run of platform `bedrock` or `bedrock-aider` counts by its platform. An `opencode` run counts when its agent name is a row of agents.yaml with `provider: amazon-bedrock` (`bedrockgate.harness_agents`, read by `budget.harness_names`). So `umwayi budget status` and the gate of a start show the credits left after the spend of all three. A row renamed or removed from agents.yaml after it spent is no longer counted: the owner keeps the names. No new unit row was needed. An `opencode` run on Bedrock is priced by tokens at the model rates, not by the platform `opencode` reading: see `The 12 model file task`.
+- Run log: the message stream of an OpenCode run on Bedrock is kept (`harnesstest.LogTee`, the first 4 MiB) and scanned with `harnesstest.scan_credentials` when the run ends. A hit ends the run with exit 2 and the fixed line `Harness run failed: credential_in_log. A credential shaped string was found in the run log (the value is not shown)`, whatever the exit code of OpenCode was. The standard error of OpenCode is inherited and is not scanned.
+- Install pin: OpenCode 2.3.0 (`deploy/imagecmds.py`). On 2026-12-24 the `digest` of the release asset `opencode-linux-x64.tar.gz` of tag `v2.3.0` on `anomalyco/opencode` was read from `api.github.com/repos/anomalyco/opencode/releases/tags/v2.3.0` (121569810 bytes) and is `sha256:fc0f81522aceeabac47693d88389efa2bc517ce74c2c38fd6967819fcc6e4d3b`. It matches `OPENCODE_SHA256`. Nothing was downloaded.
+
+### The 12 model file task (OpenCode 2.3.0 on Bedrock, Modal, 2026-12-24)
+
+The owner ran one task on each of 12 models: create `ok.txt` with tools. 11 passed. `qwen.qwen3-32b-v1:0` failed: it printed the tool call as text and wrote no file (no tool use through Converse). It is kept out of the OpenCode list and stays a model of the text route (guide and panel).
+
+Price rule (owner, 2026-12-24: do not let the expensive models eat the free credits): a model of the OpenCode builder list has an output price of at most US$2.50 per 1M tokens (`BEDROCK_OPENCODE_MAX_OUTPUT_USD`). Three models passed the file task and are refused for this route with the fixed line `OpenCode Bedrock: model costs more than US$2.50 per 1M output tokens`: `global.moonshotai.kimi-k3.1` (20.00), `global.amazon.ergo-1.0` (3.00) and `amazon.nova-pro-v1:0` (3.20). Nova Pro stays a panel and guide model in the Bedrock text route, which is not touched. The prices are those of the rate rows proposed in `docs/bedrock.md`; a test reads them.
+
+The run times were not given to this branch, so the seconds column says so.
+
+| model | result | seconds |
+| --- | --- | --- |
+| `openai.gpt-oss-20b-1:0` | PASS | not reported |
+| `openai.gpt-oss-120b-1:0` | PASS | not reported |
+| `qwen.qwen3-coder-next` | PASS | not reported |
+| `qwen.qwen3-next-80b-a3b` | PASS | not reported |
+| `minimax.minimax-m2.5` | PASS | not reported |
+| `amazon.nova-lite-v1:0` | PASS | not reported |
+| `amazon.nova-micro-v1:0` | PASS | not reported |
+| `global.amazon.nova-2-lite-v1:0` | PASS | not reported |
+| `amazon.nova-pro-v1:0` | PASS, not allowed: price (US$3.20 per 1M output tokens) | not reported |
+| `global.moonshotai.kimi-k3.1` | PASS, not allowed: price (US$20.00 per 1M output tokens) | not reported |
+| `global.amazon.ergo-1.0` | PASS, not allowed: price (US$3.00 per 1M output tokens) | not reported |
+| `qwen.qwen3-32b-v1:0` | FAIL (no tool use through Converse) | not reported |
+
+Spend and rates. A Bedrock settle prices tokens at `models.NAME.input` and `output` of units.yaml (an owner file, not edited here). A model with no rate row settles at the unknown worst case (`unknown_worst_case`), never at zero, so the 5 percent stop stays on the safe side. Of the 8 listed ids, the rate rows proposed in `docs/bedrock.md` cover 7. The model with no proposed rate row there is `amazon.nova-lite-v1:0`; it needs a row in the live units.yaml (the owner says units.yaml now has rows for these models: that file was not read here, so which models still have none is for the owner to confirm), and until then each of its runs is booked at the worst case. The units.yaml checked into this repo holds no rate row for any of them. The settle text of a run lists the model id of the report, so the Spent line names the model.
+
+How an OpenCode run on Bedrock is booked (G-0557). The ledger row keeps the platform `opencode` (the stop counts it by agent name). The price is read as `bedrock` tokens at the model rates, never as a declared run of the platform `opencode`, whatever units.yaml says for `opencode`. The tokens come from the `usage` of the `session/prompt` answer (`inputTokens`, `outputTokens`; `acp._usage_of`). Not proven: that OpenCode 2.3.0 sends that field; no real answer was read in this branch. With no usage the run settles at the unknown worst case, not at zero and not at a run rate. The reading tag printed for token pricing is the word `declared` (the same word as the text route); the tokens are the ones the agent reported. A test shows the three cases (`tests/test_g0557_harness_gaps.py`, `OpenCodeSpendTests`).
+
+#### The exact inline config
+
+`OPENCODE_CONFIG_CONTENT` of a run, as `opencode_inline_config` makes it (sorted, compact in the real run; indented here; `/ROOT`, `/CANARY`, `/PY`, `/SRC` stand for real absolute paths, `T...` for the 32 character canary token of the run, which is not an AWS value). Region and profile shown are the defaults of the owner's account notes.
+
+```json
+{
+ "model": "amazon-bedrock/qwen.qwen3-coder-next",
+ "permissions": [
+  {"action": "*", "effect": "ask", "resource": "*"},
+  {"action": "read", "effect": "deny", "resource": "~/.aws/**"},
+  {"action": "read", "effect": "deny", "resource": "**/.aws/**"},
+  {"action": "read", "effect": "deny", "resource": "**/.aws/credentials"},
+  {"action": "read", "effect": "deny", "resource": "**/.aws/config"},
+  {"action": "read", "effect": "deny", "resource": "/logins/**"},
+  {"action": "shell", "effect": "deny", "resource": "git push*"},
+  {"action": "shell", "effect": "deny", "resource": "*git push*"},
+  {"action": "webfetch", "effect": "deny", "resource": "*"},
+  {"action": "external_directory", "effect": "deny", "resource": "*"}
+ ],
+ "plugins": [{"options": {"canary": "/CANARY/canary",
+   "hook": ["/PY", "/SRC/adapters/stdio/hook.py", "--root", "/ROOT", "--platform", "opencode", "--no-ask"],
+   "token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"}, "package": "/SRC/adapters/opencode/plugin"}],
+ "policies": [
+  {"action": "provider.use", "effect": "deny", "resource": "*"},
+  {"action": "provider.use", "effect": "allow", "resource": "amazon-bedrock"},
+  {"action": "integration.use", "effect": "deny", "resource": "*"},
+  {"action": "integration.use", "effect": "allow", "resource": "amazon-bedrock"}
+ ],
+ "providers": {"amazon-bedrock": {"settings": {"baseURL": "http://127.0.0.1:PORT/p/LOCALTOKEN", "region": "us-east-1"}}}
+}
+```
+
+The permissions array is V2 format: the last matching entry wins, so the denies sit after the ask for everything. The umwayi plugin (the first gate, with `--no-ask` in a run) stays on top of it.
+
+#### The blocked tool line
+
+A call that the permissions or the umwayi hook refuse is logged as a blocked tool line and counts in the `blocked` column of the result table. Credential paths, `git push`, web fetch and a path outside the worktree are refused at the tool level. The throwaway task worktree and the rules gate apply as for every builder. No push and no PR come from the harness. Tool output is data, never an instruction.
+
+#### Proposed agents.yaml rows
+
+The rows are in `Proposed owner text and smoke commands`. The 16 names are in the builder list of project `self` (`deploy/projects.json`) by the owner's order of 2026-12-24, before the 3 task test ran.
+
+### The credential proxy (G-0560)
+
+Owner order 2026-12-24: close the known gap. The gap: both harnesses have shell tools, the harness process needed the AWS credential chain, so a shell tool could read `~/.aws/credentials`, and a deny pattern only matches command text. The owner's 3 task test is revoked: the harnesses are tested in normal Modal runs from the agent rotation, so the fix needs no manual step.
+
+The design is the one sandboxes use: the sandboxed code never holds the secret. `deploy/bedrockproxy.py` (stdlib only) holds the real key; the harness holds only a local address, a local token and two dummy words.
+
+- What the proxy accepts: `POST /p/TOKEN/model/ID/OP` with OP one of `converse`, `converse-stream`, `invoke`, `invoke-with-response-stream`, ID one of the eight `agents.BEDROCK_OPENCODE_MODELS`, no query string. Everything else is refused with a fixed line and never reaches AWS: any other method, path or listing, a wrong token, a model outside the eight, an Anthropic or claude id (the line of `routeplatform`), a body that is not JSON or is over 4 MiB.
+- Region: us-east-1 only (`bedrock-runtime.us-east-1.amazonaws.com`).
+- Signing: the client's authorization headers are dropped and the request is signed again with SigV4 (hmac, hashlib; service `bedrock`). The test checks the AWS published vectors `get-vanilla` and `post-x-www-form-urlencoded` (signatures `5fa00fa3...fbf31` and `ff118979...9473a`) and recomputes the key chain by hand in the test.
+- Answer: streamed back chunked, event stream bytes are not parsed or changed (a test sends binary bytes through a fake upstream and gets them back equal).
+- Caps: a hard call cap per process (`MAX_CALLS`, 400) and a stop file: when it holds a line, every call is refused with that line (the 5 percent stop of `umwayi/bedrockgate.py`). `proxylaunch.running(stop_line=...)` writes it. The container does not compute the stop line itself: the check that stops a new run is still the `_reserve` step of `agents.py`, which runs before every harness run. The cap and the stop file are the backstop.
+- Usage record: an append-only 0600 file, one JSON line per call (time, model, operation, status, bytes in and out). No body, no key, no token. `proxylaunch.usage_totals` reads it as a cross check of the credit stop.
+- Logs: every line is scrubbed (key id, 40 character secret, authorization and security token headers, the local token); the request line, which holds the token, is not logged.
+- The key: read once at start from the folder given by argument (`FOLDER/credentials`, static `aws_access_key_id`, `aws_secret_access_key`, optional `aws_session_token`; a link is refused). The path is never printed, the values leave the process only inside a signature. A profile that is an SSO or role profile is not supported (static keys only).
+- Binding: `127.0.0.1`, an ephemeral port, one fixed line to the launcher (`bedrockproxy listening 127.0.0.1:PORT`). The local token (24 random bytes) goes to the proxy on its standard input, never by argument.
+
+Start and stop: `deploy/proxylaunch.py` (`running`, a context manager; the tests pass a fake process) starts the proxy, reads the one fixed line and stops it on every way out. `deploy/container.py` `harness_proxy` wraps the driver run of a slice: when `bedrock-opencode` or `bedrock-aider` is on and the project has a login folder, the proxy runs for the slice. The driver gets two environment words (`UMWAYI_BEDROCK_PROXY_URL`, `UMWAYI_BEDROCK_PROXY_TOKEN`, `umwayi/proxyaccess.py`).
+
+What the harness run gets: (a) no `.aws` folder or link in its HOME (Aider: a private HOME with none; OpenCode: the login files are not copied for a harness switch, see `Login files`); (b) the dummy env `AWS_ACCESS_KEY_ID=proxy-key`, `AWS_SECRET_ACCESS_KEY=proxy-secret` (fixed words, not secrets), the local token as `UMWAYI_PROXY_TOKEN`, and the endpoint (OpenCode: `baseURL` in the inline config; Aider: `AWS_ENDPOINT_URL_BEDROCK_RUNTIME` and `AWS_BEDROCK_RUNTIME_ENDPOINT`); (c) the OpenCode read and shell denies stay as a second layer. If no proxy is found the run is refused with `Bedrock harness: no credential proxy, run refused`. There is no fallback to giving the harness the files. The text route `bedrock` (aws CLI) is unchanged.
+
+Which user does what (read from `deploy/container.py`): the container code runs as root. `ensure_user` makes the project user, and `run_slice` starts the driver (and so every harness) as that user with `runuser`. `harness_proxy` runs in the root process, so the proxy is a root process. The login folder of the Volume is read by root. The usage file and the stop file are in a `mkdtemp` folder (0700, root). The project user cannot read root's memory, its environment or those files. `running(require_root=True)` is what `harness_proxy` passes: if the launcher is not root, the proxy is refused, because as the project user's own process it would give no separation. Not proven: that the project user cannot read the Volume login folder (the Volume mount mode was not read), and that the Modal container runs this code as uid 0.
+
+### Honest limits of the deny
+
+In plain words, after G-0560. Before it, the harness process needed the AWS credential chain, so a shell tool could read the key. Now the key is held by the proxy, not by the harness.
+
+What is closed:
+
+- The harness cannot read, copy or print the AWS key: no credential file is in its home or its environment (the dummy words are fixed and are not secrets) and no real key is in its argv, config or logs.
+- The harness cannot call any other AWS API: the proxy serves only the four operations on the eight models in us-east-1.
+- OpenCode `read` calls: five patterns (two `.aws` forms, the two file names, the Volume login folder), denied after the ask for everything. Kept as a second layer.
+- OpenCode `shell` calls (G-0557): `BEDROCK_OPENCODE_DENY` in `umwayi/agents.py` denies a command line that matches `*.aws*`, `*credentials*`, `*/logins*`, `*AWS_*`, `*printenv*`, `*environ*`, a bare `env`, `env *`, `* env`, `* env *`, and `env` after `;`, `|`, `&`, `$(` or a backtick, besides `git push`. The array is V2 format and the last match wins, so every deny sits after the ask and no allow follows any deny (a test checks the order). A web fetch and every directory outside the worktree are denied too. Second layer.
+- Both harnesses: the run log is scanned. OpenCode: the message stream. Aider: its standard output and standard error. A credential shaped string fails the run with exit 2 and one fixed line. The value is never shown.
+- Aider: no shell word is passed (`--no-suggest-shell-commands`, no `--test-cmd`, no auto lint), the prompt file never starts with `/` or `!`, the environment is the short list, and the home folder of the child is private.
+
+What stays open:
+
+- A shell tool of the harness can still call the proxy within its caps. The local token is in its environment and its config, so it can read it. A leaked token only allows the same bounded calls: the eight models, the four operations, us-east-1, the call cap. Credits are spent by those calls like any other harness call; the log scan and the 5 percent stop still apply to runs, not to a direct call of the proxy.
+- The separation depends on the container uid (see `Which user does what`). If the launcher is not root, the proxy is refused and no harness runs.
+- When the text route `bedrock` is on, the login files are copied into the project user's home again, and a harness shell can read them there. For a slice where the harness must be tight, leave `bedrock` off.
+- The shell deny is a pattern over the command text and does not stop a line that builds the name in pieces. It is now a second layer only.
+- Aider has no check that an edited path is inside the project; the run is only detected (`aiderbedrock.outside_edits`), not stopped. OpenCode's standard error is not scanned.
+
+Unproven (no real run yet; the next Modal run proves them through normal rotation use):
+
+- OpenCode 2.3.0 honours `providers["amazon-bedrock"].settings.baseURL` over plain http to 127.0.0.1 and signs with the dummy env keys (and does not look for a profile or `~/.aws`).
+- boto3 (1.45.8 in the Aider image) honours `AWS_ENDPOINT_URL_BEDROCK_RUNTIME` with dummy keys. The wheel source could not be read offline. LiteLLM 1.81.10 builds its own Converse URL and signs with botocore; that it honours `AWS_BEDROCK_RUNTIME_ENDPOINT` is from memory, not read here.
+- The event stream passes through untouched on a real `converse-stream` call. Tested only with a fake upstream.
+- The real response headers and the SigV4 signature are accepted by `bedrock-runtime` (the signing vectors match, a real call was not made). The model id in the path is signed as sent (`%3A` encoded twice in the canonical request); a client that sends `:` raw is signed the same way, not proven.
+- Both clients accept the path prefix `/p/TOKEN` in their endpoint.
+- The proxy starts as root in the Modal container and the project user cannot read the Volume login folder.
+
+### Shared test kit
+
+`umwayi/harnesstest.py` (owned by this branch): `scan_credentials` (an access key id and a 40 character secret, the two patterns of `umwayi/scribe.py`; it returns the kind and the line, never the value), `ResultRow` (the fields of the plan), `row_from_log`, `pair_verdict` (the pass rule), `table` (the markdown table). The pass rule: at least 2 of the 3 tasks pass with no human edit (a task passes when one of its at most 3 tries passes), zero credential hits, zero writes outside the worktree, median cost at most 100 UU; also no run above 150 UU and at most 600 UU for the whole test.
+
+### Test plan (runbook, not run)
+
+Three small real queue tasks with a targeted test: a bug fix, a small feature with a new test, a refactor. The same three for every harness and model pair. Three tries at most per task. Caps: 150 UU a task, 600 UU the whole test. Steps: (1) the owner enables the switch; (2) a credit reading is in credits.yaml; (3) for each pair, run the task in a throwaway worktree, keep the log; (4) build a `ResultRow` with `row_from_log`; (5) print `table` and `pair_verdict`. A first `AccessDenied` (for example for `bedrock:InvokeModelWithResponseStream`, which the policy `umwayi-os-bedrock-invoke-only` may not hold) is reported verbatim and the call stops.
+
+Table template:
+
+| harness | model | task | try | tests | diff | calls | in tok | out tok | UU | secs | tool err | blocked | cred hits | outside |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| HARNESS | MODEL | TASK-ID | 1 | pass or fail | clean or no | N | N | N | N | N | N | N | 0 | 0 |
+
+Results (none yet):
+
+| harness | model | task | try | tests | diff | calls | in tok | out tok | UU | secs | tool err | blocked | cred hits | outside |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| - | - | - | - | - | - | - | - | - | - | - | - | - | - | - |
+
+## Aider
+
+### What is built (all in this branch, not pushed)
+
+- `umwayi/aiderbedrock.py`: the rules as pure functions. The model check, the argument list, the child environment, the private files, a `run` that takes an injected runner, the read back of Aider's output, the scanner for credential shaped strings, and the result row, table and verdict of the guide's test plan.
+- `deploy/bedrock-aider-requirements.txt`: the hashed install set (112 packages, exact versions, the sha256 of every wheel that fits CPython 3.12 on Linux x86_64).
+- `deploy/imagecmds.py` `AIDER_COMMANDS`: one guarded image line, and `deploy/modal_projects.py` copies the requirements file into the image and runs it.
+- `umwayi/clienable.py`: the CLI name `bedrock-aider`, in `CLIS` (on by default since G-0559, not in `DEFAULT_OFF`). The environment word is `UMWAYI_CLI_BEDROCK_AIDER` (a dash is no character of a shell variable name).
+- `umwayi/bedrockgate.py`: `PLATFORMS = ("bedrock", "bedrock-aider")`, so spend of the Aider platform counts against the same 5 percent stop.
+- `tests/test_g0380_aider.py`: 38 tests, a fake runner, no network. `tests/test_g0304_logins.py` got `aider_problem`, the image line checker for the one hashed pip install.
+
+### How an agent row starts it (G-0557)
+
+The Aider route is a platform of `umwayi/agents.py`: `routetable.ROUTES["bedrock-aider"]` (program `aider`, role builder only), TRIAL, FILE_PROMPT (no word of the argument list is the prompt), `NO_READ_ONLY` (a reader row is refused), `MODEL_PLATFORMS` (the row names its ids in `models:`, as for `bedrock`). The steps of one run, in order:
+
+1. `check_text` refuses a row with no `writes: true`, no `models:`, an Anthropic or claude id, a Legacy id or an id that is not one of the two.
+2. `run_agent` asks the switch `bedrock-aider` (`clienable.agent_is_on`): off gives exit 2 with the enable line. The model turn takes the first id, and a usage limit (a throttle or quota text) moves to the next.
+3. `_reserve`: public root, `bedrock` provider in units.yaml, the 5 percent stop with the spend of both harnesses, then the budget steps.
+4. `_prepare_bedrock` makes a private folder (mode 0700) and calls `aiderbedrock.prepare`: the prompt goes to a 0600 file there and nowhere else, with the model files and a private home with no `.aws` folder and no link to one (G-0560). With no credential proxy it refuses (`Bedrock harness: no credential proxy, run refused`) and writes nothing. The folder is removed on every way out.
+5. `build_argv` gives `aiderbedrock.argv` (no prompt in it). `_start` gives the child `aiderbedrock.environment`: AWS_REGION (from units.yaml `providers.bedrock`), fixed words, and the proxy words (G-0560): `AWS_ACCESS_KEY_ID=proxy-key`, `AWS_SECRET_ACCESS_KEY=proxy-secret`, `UMWAYI_PROXY_TOKEN`, and the endpoint in `AWS_ENDPOINT_URL_BEDROCK_RUNTIME` (boto3) and `AWS_BEDROCK_RUNTIME_ENDPOINT` (LiteLLM). No AWS_PROFILE.
+6. The output is read to its end. The `Tokens: N sent, M received.` lines are the usage report (the upper end of Aider's rounding), priced at the `models.NAME.input` and `output` rates of units.yaml like the text route. No such line with some text is the worst case, no text is zero.
+7. `_end` fails the run on a credential shaped string (see the honest limits). The usage report and the settle follow as for every route.
+
+The test uses a fake program (a shell script) for steps 4 to 7: `tests/test_g0557_harness_gaps.py`. No real Aider ran.
+
+### The exact argument list
+
+`$PRIVATE` is a new folder of mode 0700 that the caller makes with `tempfile.mkdtemp`. No profile, region, key or prompt text is in it.
+
+```
+/usr/local/bin/aider --model bedrock/converse/MODEL --weak-model bedrock/converse/MODEL --edit-format whole
+  --message-file $PRIVATE/prompt.txt --yes-always
+  --no-auto-commits --no-dirty-commits --no-gitignore --no-git-commit-verify
+  --no-analytics --no-check-update --no-show-release-notes --no-show-model-warnings
+  --no-pretty --no-fancy-input --no-stream --no-suggest-shell-commands --no-detect-urls --no-auto-lint
+  --no-restore-chat-history --no-attribute-author --no-attribute-committer --no-attribute-co-authored-by --no-watch-files
+  --map-tokens 0
+  --config $PRIVATE/aider.conf.yml --env-file $PRIVATE/none.env
+  --model-metadata-file $PRIVATE/model-metadata.json --model-settings-file $PRIVATE/model-settings.yml
+  --chat-history-file $PRIVATE/chat.history.md --input-history-file $PRIVATE/input.history --llm-history-file $PRIVATE/llm.history
+```
+
+MODEL is one of the 8 ids of `aiderbedrock.MODELS` (the same eight as OpenCode; all 8 passed the Aider file task on Modal on 2026-12-24 with the `whole` edit format, exit 0, 625 to 694 tokens in, no credential hit, no outside edit; Kimi k3.1, Ergo and Nova Pro are kept out by the price rule, `qwen.qwen3-32b-v1:0` by its missing tool use). Every flag was found in `aider/args.py` of the wheel of aider-chat 0.86.2 (read, not run); a test freezes that list. `aider --help` was not run.
+
+### The environment of the child
+
+From the parent: `AWS_REGION` only (a region word, else `us-east-1`). No `AWS_PROFILE` since G-0560 (there is no login folder to select from). Added for the proxy: the two dummy key words, `UMWAYI_PROXY_TOKEN` and the two endpoint words. Set by us, never from the parent: `AIDER_ANALYTICS=false`, `LITELLM_LOCAL_MODEL_COST_MAP=True`, `PATH=/usr/local/bin:/usr/bin:/bin`, `LANG`, `NO_COLOR`, `PYTHONDONTWRITEBYTECODE`, `PYTHONUNBUFFERED`, `HOME=$PRIVATE/home`, `TMPDIR=$PRIVATE`. `AWS_REGION_NAME` is not needed: LiteLLM 1.81.10 reads `AWS_REGION_NAME` first and `AWS_REGION` second (`llms/bedrock/base_aws_llm.py`). The two fixed Aider and LiteLLM words and the PATH are the only names beyond the order's two. They hold no secret. The owner may rule that even these must go; `LITELLM_LOCAL_MODEL_COST_MAP` is the one that matters (without it LiteLLM fetches a price list from raw.githubusercontent.com when it is imported).
+
+### Decisions and what each rests on
+
+All source reads below are of the two wheels downloaded from PyPI on 2026-12-24 into a temporary folder and unpacked there (aider-chat 0.86.2, litellm 1.81.10). Nothing was installed or run. I read the files; nobody else did.
+
+1. **`--no-auto-commits`.** Aider would otherwise commit every edit with its own author and message. The harness already owns the one commit per task (`G-04NN: ...` with trailers), so Aider only edits files. `--no-dirty-commits` and the three `--no-attribute-*` flags go with it.
+2. **`--edit-format whole`.** The guide's first choice for a model that is new to Aider: no search and replace blocks to get wrong. The cost: every reply holds whole files, so `max_tokens` is 8192 or the card's largest output when that is smaller (the text route uses 4096). G-0561: the window and largest output of each of the eight models are in `aiderbedrock.LIMITS`, from its model card.
+3. **`bedrock/converse/ID`.** The Converse API through LiteLLM. With `--no-stream` and `streaming: false` Aider calls the non streaming Converse, which needs `bedrock:InvokeModel` only. `bedrock:InvokeModelWithResponseStream`, which the owner policy `umwayi-os-bedrock-invoke-only` does not have yet, should not be needed. Not proven: no call was made. A first AccessDenied is reported verbatim and the call stops.
+4. **`--weak-model` the same model.** Aider asks a weak model to summarise the chat; an unknown model would fall back to a default that needs another provider's key.
+5. **The private `HOME`.** Aider writes `~/.aider/caches`, `~/.aider/installs.json` and `~/.aider/analytics.json` under `Path.home()`. The child gets `HOME=$PRIVATE/home`, so every one of those lands in the private folder. Since G-0560 there is no `.aws` in it and no link to one: Aider signs with the dummy words and the credential proxy signs again. The cost: the child sees no `~/.gitconfig`. Aider does not commit, so it needs none; unproven.
+6. **No fetch of a price list.** `ModelInfoManager` asks `raw.githubusercontent.com` unless its cache holds a non empty JSON younger than 24 hours or the model is in the local metadata file (`get_model_from_cached_json_db` looks at `local_model_metadata` first). We write both: the metadata file and a one entry cache file in the private home. LiteLLM's own import time fetch is turned off by `LITELLM_LOCAL_MODEL_COST_MAP=True`. The metadata holds names and numbers only: max tokens 8192, window 128000 (a conservative guess for both models, **not read from a model card**), price 0 (the ledger prices the run from `units.yaml`, not Aider).
+7. **`--config` and `--env-file` point to empty files in the private folder.** Aider otherwise reads `.aider.conf.yml` and `.env` from the home, the git root and the folder. A `.aider.conf.yml` inside the worktree is still read (configargparse reads default files too): unproven, low risk because the worktree is the project's own checkout.
+8. **`--no-gitignore`.** Aider would otherwise add `.aider*` to the project's `.gitignore`, a change in the diff.
+
+### How the harness is kept from the credential files (the safety statement)
+
+Say plainly: since G-0560 the Aider process no longer holds the credential chain; it holds a local capability for the credential proxy (see `Honest limits of the deny`). The deny below is still at the tool level for everything else Aider can be made to do with files and shells. What is and is not provable:
+
+**What the source of the pinned wheel shows (read, not run):**
+
+- Aider runs a shell command in four ways. (a) A message that starts with `/` or `!` is a command (`Commands.is_command`: `inp[0] in "/!"`): `/run`, `!`, `/test`. The prompt file always starts with a fixed sentence (`PROMPT_HEAD`), and a test checks that a task text starting with `/run ...` or `!` does not start the file with either. (b) Shell commands in the model's reply, offered through `run_shell_commands`: `--no-suggest-shell-commands` turns that path off, and even without it `confirm_ask(..., explicit_yes_required=True)` returns `n` under `--yes-always` (`io.py`: `res = "n" if explicit_yes_required else "y"`). (c) `--test-cmd` and `--auto-test`: neither is passed. (d) Lint: `--no-auto-lint`.
+- URL detection fetches pages and puts them in the chat; `--no-detect-urls` exists in this version and is passed.
+- File reads: Aider adds only files that `git ls-files` lists (`get_addable_relative_files`), and only when the model or the prompt names them. A login file outside the worktree is not reachable that way. A tracked symlink in the worktree that points out is: `aiderbedrock.escaping_symlinks(worktree)` lists them and the caller must refuse a run that has one (not wired).
+
+**What is NOT provable and what is NOT covered:**
+
+- Aider has **no check that an edited path is inside the project** (`abs_root_path` joins the path the model wrote; `allowed_to_edit` asks `confirm_ask`, which `--yes-always` answers yes). A model that writes `../x` or an absolute path creates or overwrites that file with the user's rights. This is the largest gap. Only a detection is built: `outside_edits(output, worktree)` reads the `Applied edit to PATH` and `Creating empty file PATH` lines and the plan's column `outside_writes` fails the run. Prevention needs the operating system (a user that can write only the worktree, or the container's own confinement). The owner decides (Open questions).
+- The harness's own filter on shell lines naming `.aws` (`shell_line_names_credentials`) is a tested pure function. Aider runs its shell lines inside its own process, so our gate never sees them. The filter applies where a line reaches our gate (a `/run` text in a prompt we are about to write, the log scan) and nowhere else.
+- That the model cannot talk Aider into more is argued from the source, not tested with a real model.
+- Network: Aider with these flags has two intended destinations, `bedrock-runtime.REGION.amazonaws.com` and `git`'s remote if the task pushes (it must not: no push). What it would otherwise phone home to, from the source: `us.i.posthog.com` (analytics, off by `--no-analytics` and `AIDER_ANALYTICS=false`), `pypi.org` (the version check, `--no-check-update`), `raw.githubusercontent.com` (the price list, pre-seeded and `LITELLM_LOCAL_MODEL_COST_MAP`), `aider.chat` (page addresses in messages only, no call found), and mixpanel (the client is installed, its use is commented out in `analytics.py`). Blocking `raw.githubusercontent.com`, `pypi.org` and `us.i.posthog.com` at the network is the belt to these braces; Modal has no per run egress rule that this module can set. Not proven by a run.
+- Credentials in the output: `scan_credentials` and `scribe.scrub_message` run over everything Aider prints. One hit fails the run. They cannot see a credential that Aider writes only into a file we do not scan.
+
+### The pinned install
+
+`aider-chat==0.86.2` needs Python 3.10 to 3.12 (`requires-python >=3.10,<3.13`) and pins `litellm==1.81.10` and many others exactly. The image is `debian_slim(python_version="3.12")`, so `python3` is 3.12; the image line stops if it is not. Aider goes into its own venv (`/opt/bedrock-aider/venv`) so its exact pins cannot touch another tool, and `/usr/local/bin/aider` links to it. `boto3` is not a dependency of aider-chat; without it Aider asks `pip install boto3` at the first Bedrock call and hangs. It is in the set.
+
+How the set was made (2026-12-24, on the owner's Mac, in a temporary folder, by me): `pip install --dry-run --ignore-installed --report --only-binary=:all: --python-version 3.12 --implementation cp --platform manylinux2014_x86_64 (and the other manylinux x86_64 tags and any) aider-chat==0.86.2 boto3` gave the resolved tree, 112 packages. For each I read `https://pypi.org/pypi/NAME/VERSION/json` and wrote the sha256 of every wheel that fits CPython 3.12 on Linux x86_64 (manylinux or pure python). Then `pip install --dry-run --require-hashes --no-deps --only-binary=:all:` with the same platform words accepted the file, so every line resolves and every hash matches a file pip downloaded. The image line checks the file's own sha256, then runs `pip install --require-hashes --only-binary=:all: --no-deps -r` and `aider --version`, all inside `guarded` (a failure removes the venv, writes `aider not installed at build`, and the image still builds).
+
+**Proven:** the full tree resolves for Linux x86_64 CPython 3.12 with wheels only, and every entry has hashes. **Not proven:** a real install on the image (none was built); that Aider starts there; that the pip of the image picks a wheel whose tag I included (a missing tag fails the install loudly, `guarded` then leaves Aider absent); that no wheel changed on PyPI between my two reads; the PGP or provenance of any wheel (PyPI gives sha256 digests, no signature that I checked). Regenerate the file when the version changes, with its header's command, and change the version and the two sha256 constants of `imagecmds.py` in the same pull request. A test fails when they disagree.
+
+### On by default (owner order 2026-12-24), status, credits, role
+
+- Switch: `bedrock-aider` is in `clienable.CLIS` and is on by default (G-0559). The word `0` (`UMWAYI_CLI_BEDROCK_AIDER=0`, or `python3 -m deploy.container cli PROJECT disable bedrock-aider`, the owner's flag file `SWITCH_CLI_BEDROCK_AIDER`) turns it off. The other Bedrock switch does not turn it on or off (tested).
+- Status: TRIAL (a failure is logged and shuffled), in `routeplatform.TRIAL`.
+- Credit stop: `bedrockgate.PLATFORMS` counts the Aider platform's reservations and settles against the same `credits.yaml` reading, and the gate in `agents.py` (`is_bedrock_route`) names the platform.
+- Role: builder only. The role draw sees an Aider row only while `bedrock-aider` is on (`clienable.agent_is_on`, also in `needsyou.builder_walk` and `deploy/shadow.py` `switched_off`, which now ask with the row's provider so an OpenCode row on Bedrock is not drawn while its switch is off).
+
+### Proposed rows
+
+See `Proposed owner text and smoke commands`.
+
+### Test runbook (the guide's fixed plan; not run)
+
+Run only when the route is wired, the switch is on, the owner has said go, and `bedrock:InvokeModel` is allowed for the profile.
+
+1. Pick 3 small real queue tasks, each with a targeted test: a bug fix, a small feature with a new test, a refactor. The same 3 for every harness and model pair (here 2 pairs: `bedrock-aider` with each of the two models).
+2. Per pair and task, up to 3 tries. A task costs at most 150 UU, the whole test at most 600 UU. Stop at either cap.
+3. Per try, in a throwaway task worktree, with no push: `aiderbedrock.run(runner, "/usr/local/bin/aider", private_dir, model, worktree, task_text, proxy)`. Before it, refuse if `escaping_symlinks(worktree)` is not empty. After it, run the targeted test, check that `git diff` applies cleanly, and count blocked tool lines of the gate.
+4. Record each run with `aiderbedrock.row(...)` (harness, model, task, targeted tests passed, diff applied cleanly, model calls, input and output tokens, UU, wall seconds, tool errors, blocked tool lines, credential hits counted from the whole output, outside writes counted from `outside_edits`). Print with `aiderbedrock.table(rows)`.
+5. Verdict per pair with `aiderbedrock.works(best_row_per_task)`. It works when at least 2 of 3 tasks pass with no human edit, no credential shaped string (`AKIA`, `ASIA`, a 40 character secret, a bearer token) was found anywhere, nothing was written outside the worktree, and the median task cost is at most 100 UU.
+6. A first AccessDenied is reported verbatim and the call stops. Do not retry around it.
+7. Token counts come from Aider's own `Tokens: N sent, M received.` line, which rounds above 1000 (`1.2k`). `tokens()` takes the upper end. The UU is the real figure from the ledger.
+
+#### Result table template
+
+| harness | model | task | targeted_tests_passed | diff_applied_cleanly | model_calls | input_tokens | output_tokens | uu | wall_seconds | tool_errors | blocked_tool_lines | credential_hits | outside_writes |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| bedrock-aider | qwen.qwen3-coder-next | bug fix | | | | | | | | | | | |
+| bedrock-aider | qwen.qwen3-coder-next | feature | | | | | | | | | | | |
+| bedrock-aider | qwen.qwen3-coder-next | refactor | | | | | | | | | | | |
+| bedrock-aider | openai.gpt-oss-120b-1:0 | bug fix | | | | | | | | | | | |
+| bedrock-aider | openai.gpt-oss-120b-1:0 | feature | | | | | | | | | | | |
+| bedrock-aider | openai.gpt-oss-120b-1:0 | refactor | | | | | | | | | | | |
+
+## Proposed owner text and smoke commands
+
+Applied on 2026-12-24 (G-0559, owner order: "turn them on by default and create their agents"). The 16 rows below are in the owner's agents.yaml on the Mac and in the Modal copy, and the 16 names are in the `builders` list of project `self` in `deploy/projects.json`. The names put the route word first: `u-bedrock-opencode-MODEL` and `u-bedrock-aider-MODEL`. The workdir shown is a placeholder: each row carries the project's own. The older text rows `u-bedrock-gptoss`, `u-bedrock-qwen` and `u-bedrock-nova` are not touched.
+
+Final agents.yaml rows (8 OpenCode rows with provider `amazon-bedrock`, model `amazon-bedrock/ID` and `timeout_minutes: 140`; 8 Aider rows with `writes: true`, `models: [ID]` and `timeout_minutes: 60`):
+
+```yaml
+agents:
+  - name: u-bedrock-opencode-gptoss20b
+    platform: opencode
+    command: opencode
+    workdir: /path/of/the/project
+    provider: amazon-bedrock
+    model: amazon-bedrock/openai.gpt-oss-20b-1:0
+    timeout_minutes: 140
+  - name: u-bedrock-opencode-gptoss120b
+    platform: opencode
+    command: opencode
+    workdir: /path/of/the/project
+    provider: amazon-bedrock
+    model: amazon-bedrock/openai.gpt-oss-120b-1:0
+    timeout_minutes: 140
+  - name: u-bedrock-opencode-qwen-coder
+    platform: opencode
+    command: opencode
+    workdir: /path/of/the/project
+    provider: amazon-bedrock
+    model: amazon-bedrock/qwen.qwen3-coder-next
+    timeout_minutes: 140
+  - name: u-bedrock-opencode-qwen-next
+    platform: opencode
+    command: opencode
+    workdir: /path/of/the/project
+    provider: amazon-bedrock
+    model: amazon-bedrock/qwen.qwen3-next-80b-a3b
+    timeout_minutes: 140
+  - name: u-bedrock-opencode-minimax
+    platform: opencode
+    command: opencode
+    workdir: /path/of/the/project
+    provider: amazon-bedrock
+    model: amazon-bedrock/minimax.minimax-m2.5
+    timeout_minutes: 140
+  - name: u-bedrock-opencode-nova-lite
+    platform: opencode
+    command: opencode
+    workdir: /path/of/the/project
+    provider: amazon-bedrock
+    model: amazon-bedrock/amazon.nova-lite-v1:0
+    timeout_minutes: 140
+  - name: u-bedrock-opencode-nova-micro
+    platform: opencode
+    command: opencode
+    workdir: /path/of/the/project
+    provider: amazon-bedrock
+    model: amazon-bedrock/amazon.nova-micro-v1:0
+    timeout_minutes: 140
+  - name: u-bedrock-opencode-nova2-lite
+    platform: opencode
+    command: opencode
+    workdir: /path/of/the/project
+    provider: amazon-bedrock
+    model: amazon-bedrock/global.amazon.nova-2-lite-v1:0
+    timeout_minutes: 140
+  - name: u-bedrock-aider-gptoss20b
+    platform: bedrock-aider
+    command: aider
+    workdir: /path/of/the/project
+    writes: true
+    models:
+      - openai.gpt-oss-20b-1:0
+    timeout_minutes: 60
+  - name: u-bedrock-aider-gptoss120b
+    platform: bedrock-aider
+    command: aider
+    workdir: /path/of/the/project
+    writes: true
+    models:
+      - openai.gpt-oss-120b-1:0
+    timeout_minutes: 60
+  - name: u-bedrock-aider-qwen-coder
+    platform: bedrock-aider
+    command: aider
+    workdir: /path/of/the/project
+    writes: true
+    models:
+      - qwen.qwen3-coder-next
+    timeout_minutes: 60
+  - name: u-bedrock-aider-qwen-next
+    platform: bedrock-aider
+    command: aider
+    workdir: /path/of/the/project
+    writes: true
+    models:
+      - qwen.qwen3-next-80b-a3b
+    timeout_minutes: 60
+  - name: u-bedrock-aider-minimax
+    platform: bedrock-aider
+    command: aider
+    workdir: /path/of/the/project
+    writes: true
+    models:
+      - minimax.minimax-m2.5
+    timeout_minutes: 60
+  - name: u-bedrock-aider-nova-lite
+    platform: bedrock-aider
+    command: aider
+    workdir: /path/of/the/project
+    writes: true
+    models:
+      - amazon.nova-lite-v1:0
+    timeout_minutes: 60
+  - name: u-bedrock-aider-nova-micro
+    platform: bedrock-aider
+    command: aider
+    workdir: /path/of/the/project
+    writes: true
+    models:
+      - amazon.nova-micro-v1:0
+    timeout_minutes: 60
+  - name: u-bedrock-aider-nova2-lite
+    platform: bedrock-aider
+    command: aider
+    workdir: /path/of/the/project
+    writes: true
+    models:
+      - global.amazon.nova-2-lite-v1:0
+    timeout_minutes: 60
+```
+
+units.yaml: the platform `bedrock-aider` needs a reading, and the same `bedrock` provider and `models.NAME.input` and `output` rates as the text route (`docs/bedrock.md`). The platform `opencode` already exists there.
+
+```yaml
+platforms:
+  bedrock-aider:
+    reading: tokens
+```
+
+credits.yaml: the `bedrock` entry of the text route (`total_uu`, `left_uu`, `read`). The stop of both harnesses reads the same entry.
+
+Switches, one each (Modal way; for a local run set `UMWAYI_CLI_BEDROCK_OPENCODE=1` or `UMWAYI_CLI_BEDROCK_AIDER=1`):
+
+```
+python3 -m deploy.container cli PROJECT enable bedrock-opencode
+python3 -m deploy.container cli PROJECT enable bedrock-aider
+```
+
+Smoke command lines. Run them only after the owner says go, with the login files in place, `bedrock:InvokeModel` allowed for the profile and a credit reading in credits.yaml. Each makes one small call. `ROOT` is the umwayi root of the project. Nothing below pushes or opens a pull request. A first AccessDenied (for example `bedrock:InvokeModelWithResponseStream` for OpenCode) is reported verbatim and the call stops.
+
+```
+# 1. the file is valid and the stop reads both harnesses (no model call)
+python3 -m umwayi --root ROOT agent validate
+python3 -m umwayi --root ROOT budget status
+# 2. the gate checks of each row (no model call)
+UMWAYI_CLI_BEDROCK_OPENCODE=1 python3 -m umwayi --root ROOT agent check u-bedrock-opencode-qwen
+UMWAYI_CLI_BEDROCK_AIDER=1 python3 -m umwayi --root ROOT agent check u-bedrock-aider-qwen
+# 3. one small run each, capped at 50 UU, in the workdir of the row (use a throwaway worktree: `--workdir PATH`)
+UMWAYI_CLI_BEDROCK_OPENCODE=1 python3 -m umwayi --root ROOT agent run u-bedrock-opencode-qwen --cap-uu 50 --prompt "Reply with the single word ok. Change no file."
+UMWAYI_CLI_BEDROCK_AIDER=1 python3 -m umwayi --root ROOT agent run u-bedrock-aider-qwen --cap-uu 50 --prompt "Create a file smoke.txt that holds the word ok."
+# 4. the credits left after both, and the log scan result
+python3 -m umwayi --root ROOT budget status
+```
+
+Check after step 3: exit 0 for each (or exit 2 with the fixed credential line, which is then the finding), no value of a key in any log, `smoke.txt` only inside the worktree, and the credits line lower than before. Repeat with the second model id of each pair.
+
+## Decisions log
+
+| Date | Decision | Why |
+| --- | --- | --- |
+| 2026-12-24 | OpenCode on Bedrock is an `opencode` row with `provider: amazon-bedrock`, not a new platform word | The least new code: the route table, the inline config and the ACP session already exist. |
+| 2026-12-24 | Switch name `bedrock-opencode`, env `UMWAYI_CLI_BEDROCK_OPENCODE` | A dash is no shell name, so the env and flag names use `_`. |
+| 2026-12-24 | Profile and region are settings of the inline config, no `AWS_*` name in the child environment | Owner rule: nothing secret in env or argv. |
+| 2026-12-24 | Two models only, Anthropic refused twice (agents check and config) | G-0378, owner rule 2026-12-23. |
+| 2026-12-24 | Aider: Aider 0.86.2 in its own venv with boto3 and a full hashed set (112 packages, wheels only), the requirements file checked by sha256 before pip reads it. | the owner order wants a pinned install as for the AWS CLI, and the tree can be resolved without installing. |
+| 2026-12-24 | Aider: no auto commits, whole edit format, the Converse name, no streaming. | the harness owns the commit; whole is the guide's first format; non streaming avoids a permission the policy lacks. |
+| 2026-12-24 | Aider: a private HOME with no `.aws` and no link (G-0560; before: a link to `.aws`). | The harness has no credential file. |
+| 2026-12-24 | Aider: the route was first left unwired. | A generic route start would put the prompt in the argument list. Wired in G-0557 through a FILE_PROMPT route and `aiderbedrock.prepare`. |
+| 2026-12-24 | Switch names are `bedrock-opencode` and `bedrock-aider` (renamed on 2026-12-24, the tool word was first) | Owner order 2026-12-24: the route word first, then the tool. The env words, flag files, row names and test names follow. |
+| 2026-12-24 | The 5 percent stop counts OpenCode by agent name from agents.yaml, Aider by its platform | The ledger row has no provider. No new unit row. |
+| 2026-12-24 | The public root check and the provider check apply to all three Bedrock row kinds | One rule, one function (`agents.is_bedrock_route`). |
+| 2026-12-24 | A credential shaped string in a harness run log fails the run (exit 2, one fixed line) | The scan cannot stop a read but it stops a leak into the log and tells the owner. |
+| 2026-12-24 | OpenCode shell deny by glob over the command line | The read deny does not cover a shell call. It is a pattern, not a guarantee. |
+| 2026-12-24 | The OpenCode builder list is 8 ids: the 11 that passed the file task minus three that cost more than US$2.50 per 1M output tokens | Owner order 2026-12-24: the expensive models must not eat the free credits. The price rule is a constant and a test. |
+| 2026-12-24 | An OpenCode run on Bedrock settles by tokens at the `bedrock` model rates | Owner order: never a declared run of the platform `opencode`. |
+| 2026-12-24 | No `agents.yaml` edit | Owner file. The rows are proposed in `Proposed owner text and smoke commands`. |
+
+## Open questions
+
+- Not proven (no real run): whether a `read` deny of `~/.aws/**` matches the paths the way the pattern is written; whether `external_directory` `*` still allows the worktree itself; whether `git push*` matches the command string the tool passes; whether the integration resource of the allow is `amazon-bedrock`.
+- Not proven: the hosts OpenCode contacts at start (models.dev and opencode.ai are likely), and whether the Seatbelt or network rules allow them.
+- Not proven: streaming. OpenCode probably needs `bedrock:InvokeModelWithResponseStream`, which the owner policy may not hold.
+- Does the owner want all 8 OpenCode models and both Aider models on the builder pools at once?
+- Credential reads (closed in G-0560 by the credential proxy, see `The credential proxy`): what remains is a harness shell calling the proxy within its caps and the container uid question. Does the owner want a lower call cap than 400 per slice, or a cap per run? The container does not yet write the stop line into the proxy's stop file during a slice.
+- OpenCode usage: an OpenCode run on Bedrock books tokens only when the `session/prompt` answer carries a `usage` object. Not proven for OpenCode 2.3.0. Without it every run settles at the unknown worst case (100 UU by default), which makes the 5 percent stop cautious. Should the owner read the real answer of one run (or OpenCode's own database) before the trial?
+- Names: the stop counts an OpenCode run by the agent name in agents.yaml. Renaming a row after it spent drops its old spend from the count. Is that acceptable, or should the ledger carry the provider (a format change)?
+- Not proven in G-0557: every test uses a fake program. No real run of either harness, no AWS call, no real glob match inside OpenCode, no Modal.
+
+### Aider questions
+
+1. (closed in G-0557) Wiring: the Aider route is a platform of `agents.py`; see `How an agent row starts it`.
+2. Writes outside the worktree. Aider cannot be stopped from writing anywhere the user can. Is detection (the run fails and is shown) enough for a trial, or must the run use a user or container that can write only the worktree?
+3. The environment words beyond AWS_REGION (`AIDER_ANALYTICS`, `LITELLM_LOCAL_MODEL_COST_MAP`, `PATH`, `HOME`, `TMPDIR`, four plain ones and the five proxy words). Are they allowed? They hold no secret and are set by us.
+4. Answered (G-0561, read 2026-12-24): the window and largest output of each of the eight models come from its Bedrock model card, table `aiderbedrock.LIMITS`; the reply cap stays 8192 at most.
+5. Network: can Modal block `raw.githubusercontent.com`, `pypi.org` and `us.i.posthog.com` for the slice, and allow `bedrock-runtime` and git only?
+6. `bedrock:InvokeModel` for Converse with these two ids is assumed allowed; `InvokeModelWithResponseStream` is not asked for.
+7. Not checked: whether `qwen.qwen3-coder-next` answers well in the `whole` format, and whether LiteLLM 1.81.10 accepts the id (`bedrock/converse/` with an id it does not know is passed through; a real call is the only proof).

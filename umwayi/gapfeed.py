@@ -11,14 +11,25 @@ The title holds ids and fixed words only: no helper text. The call sits in `goal
 `needs owner`, and it never raises into the loop. Standard library only."""
 from __future__ import annotations
 
+import json
 import re
 import sys
+from pathlib import Path
 
 from umwayi import fsutil, needsyou, taskqueue
 from umwayi.errors import UmwayiError
 
 MAX_OPEN = 5  # open rows of this kind at once: one slice of main goal creation reads up to 10 task rows, the gaps may not fill it
 MARK = " parked as "
+# G-0556 (owner, 2026-12-24: "users building their projects will only interact with the chat"): a wait that no gap row can carry yet is
+# never the owner's. The panel records that it took the wait (`take`), and the owner list, the gate and the notice read that record
+# (`panel_wait`). Method copied from a job queue with retry and a dead letter queue (Sidekiq, SQS): a retry per pass, a bound, then the
+# job is parked visibly and the queue goes on. The bound for a full cap is MAX_FULL_PASSES passes of the panel step (one per slice).
+FILE = ".umwayi/gap-waits.json"
+MAX_FULL_PASSES = 12  # 6 rounds of goal creation at up to 2 slices a round; then a row whose rounds are used is closed (`goal.expire_gap_row`)
+FULL, CLOSED, NO_ROW = "gap_rows_full", "gap_row_closed", "no_gap_row"
+WORDS = (FULL, CLOSED, NO_ROW)
+MAX_FILE = 64 * 1024
 LINE = "Gap queued: %s for goal %s task %s (reason %s)"
 LINE_TRIES = "Gap queued: %s for goal %s task %s (reason %s). Fix tries: %d of %d failed."
 LINE_FAILED = "Gap not queued for goal %s task %s (reason %s): the queue row could not be written."
@@ -170,4 +181,86 @@ def feed_failed(root, goal, task, reason, capped, when):
             say(LINE_FAILED % (goal, task, reason))
         except Exception:  # noqa: BLE001
             pass
+        return None
+
+
+def open_count(root) -> int:
+    """How many open task rows are gap rows. An unreadable queue counts as full (nothing is fed into it)."""
+    try:
+        return sum(MARK in r.title for r in taskqueue.open_tasks(root))
+    except (OSError, UmwayiError):
+        return MAX_OPEN
+
+
+def diagnose(root, goal, task, reason) -> str | None:
+    """Why a feedable wait has no open gap row: CLOSED (the same title went round goal creation and its row is closed, never fed again),
+    FULL (MAX_OPEN rows are open), else NO_ROW (the row could not be written). None when the row is open. Reads only."""
+    text = title(goal, task, reason)
+    if taskqueue.find_open(root, "task", text) is not None:
+        return None
+    if closed_gap(root, text):
+        return CLOSED
+    return FULL if open_count(root) >= MAX_OPEN else NO_ROW
+
+
+def _key(goal, task, reason) -> str:
+    return "%s %s %s" % (goal, task, reason)
+
+
+def waits(root) -> dict:
+    """The record of the waits the panel took: key `G T reason` -> {word, passes, tip}. Unreadable or wrongly shaped: no record."""
+    try:
+        data = json.loads(fsutil.read_regular(Path(root) / FILE, MAX_FILE + 1).decode("utf-8"))
+    except (OSError, UmwayiError, ValueError):
+        return {}
+    ok = isinstance(data, dict) and all(
+        isinstance(k, str) and isinstance(v, dict) and v.get("word") in WORDS and isinstance(v.get("passes"), int)
+        and not isinstance(v.get("passes"), bool) and isinstance(v.get("tip", ""), str) for k, v in data.items())
+    return dict(data) if ok else {}
+
+
+def _save(root, data) -> bool:
+    try:
+        (Path(root) / FILE).parent.mkdir(parents=True, exist_ok=True)
+        fsutil.atomic_write(Path(root) / FILE, (json.dumps(data, sort_keys=True) + "\n").encode("utf-8"), mode=0o600)
+        return True
+    except (OSError, UmwayiError):
+        return False
+
+
+def take(root, goal, task, reason, word, tip=None) -> int | None:
+    """Record that the panel took this wait for `word`, and count one more pass. Returns the passes, or None when it could not be written
+    (then the wait is not hidden from the owner). A tip, when given, is the main tip of the last retry."""
+    if word not in WORDS:
+        return None
+    data = waits(root)
+    old = data.get(_key(goal, task, reason), {})
+    passes = old.get("passes", 0) + 1 if old.get("word") == word else 1
+    data[_key(goal, task, reason)] = {"word": word, "passes": min(passes, 10000), "tip": tip if tip is not None else old.get("tip", "")}
+    return passes if _save(root, data) else None
+
+
+def tip_of(root, goal, task, reason) -> str:
+    """The main tip of the last retry the panel made for this wait, or an empty text."""
+    return waits(root).get(_key(goal, task, reason), {}).get("tip", "")
+
+
+def drop(root, goal, task, reason) -> None:
+    """Forget the record of a wait (its row is open, or the task left `needs owner`)."""
+    data = waits(root)
+    if data.pop(_key(goal, task, reason), None) is not None:
+        _save(root, data)
+
+
+def panel_wait(root, goal, task, reason, environ=None):
+    """(word, passes) when the panel took this wait and it still holds (the diagnosis is the recorded word). The panel drops the record when
+    it could not go on (a closed gate), so then the owner is told, as before. Reads only; never raises."""
+    try:
+        if not (feedable(reason) and needsyou.enabled(environ) and needsyou.owner_cause(root, goal, task, reason) is None):
+            return None
+        got = waits(root).get(_key(goal, task, reason))
+        if not got or diagnose(root, goal, task, reason) != got["word"]:
+            return None
+        return got["word"], got["passes"]
+    except Exception:  # noqa: BLE001  a notice never fails for this
         return None

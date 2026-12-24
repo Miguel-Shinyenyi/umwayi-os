@@ -178,8 +178,12 @@ HERMES_COMMANDS = (guarded("hermes", _HERMES_CHAIN, HERMES_CLEANUP),)
 
 # G-0548 (Amazon Bedrock): the AWS CLI v2 for Linux x86_64, the zip that AWS publishes (docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html,
 # read 2026-12-23): `unzip`, then `aws/install -i DIR -b DIR`. A versioned file name is `awscli-exe-linux-x86_64-VERSION.zip`.
-# PLACEHOLDERS: the version and the checksum were NOT read (no download was made). The tests refuse the placeholders, so the image
-# cannot ship until the owner allows the download and the real version and sha256 are written here, with the source named.
+# The pin is real (G-0553 states what happened). Version 2.44.7 was read on 2026-12-23 from CHANGELOG.rst of aws/aws-cli, branch v2
+# (raw.githubusercontent.com). Claude Code, the owner's builder session, downloaded the x86_64 zip over HTTPS from
+# https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.44.7.zip with the owner's permission on 2026-12-23 and computed its sha256 with
+# `shasum -a 256` (80820711 bytes). The unversioned latest zip of that day gave the same hash. The PGP signature was NOT verified (no gpg on
+# that machine); AWS publishes a .sig and the key fingerprint FB5D B77F D5C1 18B8 0511 ADA8 A631 0ACC 4672 475C, but no checksum.
+# The tests still refuse a placeholder value.
 AWSCLI_VERSION = "2.44.7"  # read 2026-12-23 from the changelog of aws/aws-cli (branch v2); the zip of this version is the same file as the unversioned latest zip of that day
 AWSCLI_FILE = f"awscli-exe-linux-x86_64-{AWSCLI_VERSION}.zip"
 AWSCLI_URL = f"https://awscli.amazonaws.com/{AWSCLI_FILE}"
@@ -187,3 +191,23 @@ AWSCLI_SHA256 = "814ff4b326b77832924082ce5b23a562795d56972db977a6fe0a64ff683c712
 AWSCLI_UNPACK = ("unzip -q {file} -d /tmp/awscli-unpack && /tmp/awscli-unpack/aws/install -i /usr/local/aws-cli -b /usr/local/bin && "
                  "aws --version > /dev/null && rm -rf /tmp/awscli-unpack")
 AWSCLI_COMMANDS = (checked_download(AWSCLI_URL, AWSCLI_SHA256, AWSCLI_FILE, AWSCLI_UNPACK),)
+
+# G-0380 (Aider half, owner order 2026-12-24): Aider for the Bedrock route, in its own virtual environment so its exact pins (litellm and
+# the rest) cannot touch any other tool. aider-chat 0.86.2 (PyPI, released 2026-02-12) needs Python >=3.10,<3.13; the image is
+# `debian_slim(python_version="3.12")`, so `python3` is 3.12 (the line stops if it is not). boto3 is NOT a dependency of aider-chat: without it Aider
+# asks to `pip install` it and hangs, so it is in the hashed set. `deploy/bedrock-aider-requirements.txt` holds 112 packages at exact versions with the
+# sha256 of every fitting wheel (how it was made is in its header); `pip install --require-hashes --only-binary=:all: --no-deps` takes nothing else.
+# The file itself is checked against AIDER_REQUIREMENTS_SHA256 first. The line is `guarded`: a failure leaves Aider absent and the image still builds.
+# Not proven: no image was built, so no step of this line has run. A tool is not run at build except `aider --version`.
+AIDER_VERSION = "0.86.2"
+AIDER_DIR = "/opt/bedrock-aider"
+AIDER_REQUIREMENTS = f"{AIDER_DIR}/requirements.txt"  # copied into the image by deploy/modal_projects.py from deploy/bedrock-aider-requirements.txt
+AIDER_REQUIREMENTS_SHA256 = "a3cd5d4c4b04362ab48764a8414c5c7f2e65f52f20844252682da2379ad35aa6"  # sha256 of that repo file; a test recomputes it
+AIDER_WHEEL_SHA256 = "64f6a0c66c9f4633ad9f479bca3e64ebcba02b9da03c6b604b74a44736b2416e"  # the aider_chat-0.86.2-py3-none-any.whl line of that file (PyPI digests, read 2026-12-24)
+_AIDER_CHAIN = (f"python3 -c 'import sys; sys.exit(0 if sys.version_info[:2] == (3, 12) else 1)' && mkdir -p {AIDER_DIR} && "
+                f'echo "{AIDER_REQUIREMENTS_SHA256}  {AIDER_REQUIREMENTS}" | sha256sum -c - && '
+                f"python3 -m venv {AIDER_DIR}/venv && "
+                f"{AIDER_DIR}/venv/bin/pip install --no-cache-dir --only-binary=:all: --require-hashes --no-deps -r {AIDER_REQUIREMENTS} && "
+                f"{AIDER_DIR}/venv/bin/aider --version > /dev/null && ln -sf {AIDER_DIR}/venv/bin/aider /usr/local/bin/aider && test -x /usr/local/bin/aider")
+AIDER_CLEANUP = f"rm -rf {AIDER_DIR}/venv; rm -f /usr/local/bin/aider"
+AIDER_COMMANDS = (guarded("aider", _AIDER_CHAIN, AIDER_CLEANUP),)

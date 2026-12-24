@@ -22,6 +22,21 @@ def project():
     return next(p for p in json.loads((REPO / "deploy" / "projects.json").read_text(encoding="utf-8"))["projects"] if p["id"] == "self")
 
 
+BEDROCK_MODELS = {"gptoss20b": "openai.gpt-oss-20b-1:0", "gptoss120b": "openai.gpt-oss-120b-1:0", "qwen-coder": "qwen.qwen3-coder-next",
+                  "qwen-next": "qwen.qwen3-next-80b-a3b", "minimax": "minimax.minimax-m2.5", "nova-lite": "amazon.nova-lite-v1:0",
+                  "nova-micro": "amazon.nova-micro-v1:0", "nova2-lite": "global.amazon.nova-2-lite-v1:0"}
+
+
+def bedrock_rows(name, work):
+    harness, key = name[len("u-bedrock-"):].split("-", 1)
+    mid = BEDROCK_MODELS[key]
+    if harness == "opencode":
+        return [f"  - name: {name}", "    platform: opencode", "    command: opencode", f"    workdir: {work}", "    provider: amazon-bedrock",
+                f"    model: amazon-bedrock/{mid}", "    timeout_minutes: 140"]
+    return [f"  - name: {name}", "    platform: bedrock-aider", "    command: aider", f"    workdir: {work}", "    writes: true", "    models:",
+            f"      - {mid}", "    timeout_minutes: 60"]
+
+
 def rows(work):
     out, seen = [], set()
     p = project()
@@ -29,6 +44,9 @@ def rows(work):
         if name in seen:
             continue
         seen.add(name)
+        if name.startswith(("u-bedrock-opencode-", "u-bedrock-aider-")):  # G-0559: the 16 Bedrock harness builders, rows as the owner's agents.yaml holds them
+            out += bedrock_rows(name, work)
+            continue
         build = name.endswith("-build")
         plat = PLAT.get(name[:-6] if build else name, "claude-code")
         extra = ["    provider: opencode", "    model: opencode/x"] if plat == "opencode" else (["    model: muse-spark-1.3", "    effort: medium"] if plat == "muse" else [])
@@ -100,6 +118,22 @@ class RealNames(Case):
         self.assertTrue(use.startswith("Role use today: builder "), use)
         self.assertIn("tester ", use)
         self.assertEqual(rolerotation.used_today(self.root, "builder", "1999-01-01"), {})
+
+    def test_the_sixteen_bedrock_harness_builders_can_be_drawn_and_each_switch_governs_its_own_rows(self):  # G-0559
+        from umwayi import clienable
+        self.g_approved()
+        names = [n for n in project()["builders"] if n.startswith(("u-bedrock-opencode-", "u-bedrock-aider-"))]
+        self.assertEqual(len(names), 16)
+        got = self.draws(16, builders=names)
+        self.assertTrue(all(ok for ok, _b, _t in got), got)
+        platforms = {b.split("-")[2] for _ok, b, _t in got}
+        self.assertTrue({b for _ok, b, _t in got} <= set(names) and platforms == {"opencode", "aider"}, got)  # the draw is by helper word: one name stands for its platform
+        self.assertTrue(clienable.agent_is_on("opencode", {}, "amazon-bedrock") and clienable.agent_is_on("bedrock-aider", {}))
+        bed = lambda env: {n for n in roleseats.eligible(self.root, "builder", env) if n.startswith(("u-bedrock-opencode-", "u-bedrock-aider-"))}  # the pool asks each row's own switch
+        self.assertEqual(bed({}), set(names))
+        self.assertEqual(bed({"UMWAYI_CLI_BEDROCK_OPENCODE": "0"}), {n for n in names if "-aider-" in n})
+        self.assertEqual(bed({"UMWAYI_CLI_BEDROCK_AIDER": "0"}), {n for n in names if "-opencode-" in n})
+        self.assertIn("u-opencode-build", roleseats.eligible(self.root, "builder", {"UMWAYI_CLI_BEDROCK_OPENCODE": "0"}))  # the other OpenCode rows are not touched
 
     def test_the_owners_own_names_stay(self):
         goal = self.g_start()

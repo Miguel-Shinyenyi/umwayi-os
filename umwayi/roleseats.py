@@ -272,7 +272,7 @@ def eligible(root, kind, environ=None) -> list:
     gone = out_today(root) | (guides_blocked(root) if kind == "guide" else set())  # G-0524
     out = []
     for a in loaded:
-        if a.name in gone or not fits(a, kind) or not clienable.agent_is_on(a.platform, environ):
+        if a.name in gone or not fits(a, kind) or not clienable.agent_is_on(a.platform, environ, getattr(a, "provider", None)):
             continue
         cli = clienable.cli_of(a.platform)
         route = next((w for w in (a.platform, cli) if routetable.get(w) is not None), None)

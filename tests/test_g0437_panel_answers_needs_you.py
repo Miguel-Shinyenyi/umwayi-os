@@ -17,7 +17,7 @@ PLATFORMS = {"old-build": "opencode", "same-build": "opencode", "off-build": "ki
 LIST = ("old-build", "same-build", "off-build", "next-build")
 
 
-def on_unless_kimi(platform, environ=None):
+def on_unless_kimi(platform, environ=None, provider=None):
     return platform != "kimi"
 
 
@@ -112,7 +112,7 @@ class FixCapTests(Base):
 
     def test_no_next_builder_means_the_owner(self):
         goal = self.cap_goal("no_login", "no_login")
-        with mock.patch.object(needsyou.clienable, "agent_is_on", lambda platform, environ=None: platform == "opencode"):
+        with mock.patch.object(needsyou.clienable, "agent_is_on", lambda platform, environ=None, provider=None: platform == "opencode"):
             got, given = self.run_vote(goal)
         self.assertNotIn("answered", got)
         self.assertEqual(given, [])

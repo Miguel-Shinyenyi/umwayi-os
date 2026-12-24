@@ -63,7 +63,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from umwayi import __version__, acp, agentflags, bedrockgate, budget, clienable, codemap, confine, credits, headroom, helpersession, kill, limitwindows, logbook, miniyaml, modelturn, muse, opencodesession, orient, sessionledger, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, usagepause, watched
+from umwayi import __version__, acp, agentflags, aiderbedrock, bedrockgate, budget, clienable, codemap, confine, credits, harnesstest, headroom, helpersession, kill, limitwindows, logbook, miniyaml, modelturn, muse, opencodesession, orient, proxyaccess, sessionledger, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, usagepause, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 AGENTS_FILE = "agents.yaml"
@@ -361,7 +361,35 @@ OPENCODE_ROUTES = {
     "vllm": ("vllm", "http://127.0.0.1:8000/v1"),
     "openai": ("openai#*", None),
     "github-copilot": ("github-copilot#*", None),
+    "amazon-bedrock": ("amazon-bedrock", None),  # G-0554: TRIAL, off by default (switch bedrock-opencode), two models only (docs/bedrock-harnesses.md)
 }
+BEDROCK_OPENCODE = "amazon-bedrock"
+BEDROCK_PLATFORMS = ("bedrock", "bedrock-aider")  # G-0557: the route platforms with an AWS login, a private prompt file and `models:` with no default (the Converse text route and the Aider route)
+# G-0557: the ids that passed the 12 model file task on Modal (OpenCode 2.3.0, create ok.txt with tools, 2026-12-24, run by the owner), minus the ones the owner's price
+# rule of 2026-12-24 takes out (output price at most US$2.50 per 1M tokens, so the free credits last). Anthropic stays refused by routeplatform.bedrock_refused.
+# qwen.qwen3-32b-v1:0 failed the file task (it printed the tool call as text and wrote no file) and is refused here, see BEDROCK_OPENCODE_NO_TOOLS.
+BEDROCK_OPENCODE_MODELS = ("openai.gpt-oss-20b-1:0", "openai.gpt-oss-120b-1:0", "qwen.qwen3-coder-next", "qwen.qwen3-next-80b-a3b", "minimax.minimax-m2.5",
+                           "amazon.nova-lite-v1:0", "amazon.nova-micro-v1:0", "global.amazon.nova-2-lite-v1:0")
+BEDROCK_OPENCODE_MAX_OUTPUT_USD = 2.50  # US$ per 1M output tokens
+BEDROCK_OPENCODE_PRICE_REFUSED = {"global.moonshotai.kimi-k3.1": 20.00, "global.amazon.ergo-1.0": 3.00, "amazon.nova-pro-v1:0": 3.20}  # passed the file task, too dear
+BEDROCK_OPENCODE_PRICE_LINE = "OpenCode Bedrock: model costs more than US$2.50 per 1M output tokens"
+BEDROCK_OPENCODE_NO_TOOLS = ("qwen.qwen3-32b-v1:0",)  # still a guide and panel model of the text route
+BEDROCK_OPENCODE_NO_TOOLS_LINE = "OpenCode Bedrock: this model has no tool use through Converse (it printed the tool call as text in the file task), so it is not used here"
+# G-0554: the `permissions` entries added after the ask-for-everything entry of a Bedrock run (the last match wins). The read of an AWS credential path,
+# a shell `git push`, any web fetch and any path outside the worktree are denied. The harness process itself still reads the credential chain: this is
+# a tool level deny only (docs/bedrock-harnesses.md says what is not proven).
+BEDROCK_OPENCODE_DENY = (
+    ("read", "~/.aws/**"), ("read", "**/.aws/**"), ("read", "**/.aws/credentials"), ("read", "**/.aws/config"), ("read", "/logins/**"),
+    ("shell", "git push*"), ("shell", "*git push*"),
+    # G-0557: a shell line that names a credential place or prints the environment. A shell call is not a read call, so the read denies above do not stop
+    # `cat ~/.aws/credentials`. The patterns are globs over the whole command line. They cannot stop a line that builds the name in pieces (`cat ~/.a""ws/c*`);
+    # docs/bedrock-harnesses.md lists that as open.
+    ("shell", "*.aws*"), ("shell", "*credentials*"), ("shell", "*/logins*"), ("shell", "*AWS_*"), ("shell", "*printenv*"), ("shell", "*environ*"),
+    ("shell", "env"), ("shell", "env *"), ("shell", "* env"), ("shell", "* env *"), ("shell", "*;env*"), ("shell", "*|env*"), ("shell", "*&env*"),
+    ("shell", "*$(env*"), ("shell", "*`env*"),
+    ("webfetch", "*"),
+    ("external_directory", "*"),
+)
 FREE_OPENCODE_ROUTES = ("opencode",)  # the signed-out free tier: what is sent over it may be used by the provider (D-93). A local provider is not listed.
 PRIVATE_REPO_NAMED = "private_repo_named"  # the fixed word of the refusal, the same as the Muse route (docs/muse-route-design.md)
 OPENCODE_GO = "opencode-go"  # refused (OC13): its billing could not be told apart from Console credits (10.42)
@@ -764,6 +792,8 @@ def check_text(text: str, root: Path) -> tuple:
                 problem(f"{label}: writes is only for platform muse or a route platform", "agents", i, "writes")
             elif not isinstance(writes, bool):
                 problem(f"{label}: writes must be true or false", "agents", i, "writes")
+        if pname == "bedrock-aider" and writes is not True:  # G-0557: Aider edits files, so the row is a builder
+            problem(f"{label}: {aiderbedrock.BUILDER_ONLY_LINE}", "agents", i, "writes")
         env_keep = item.get("env_keep", [])
         if "env_keep" in item:
             if not isinstance(env_keep, list):
@@ -821,6 +851,11 @@ def check_text(text: str, root: Path) -> tuple:
                 elif provider_ok and model.split("/", 1)[0] != provider:
                     problem(f"{label}: model must start with the same provider as provider, followed by '/'",
                             "agents", i, "model")
+            if provider == BEDROCK_OPENCODE:  # G-0554: only the two ids, never an Anthropic one
+                for m in [model] + (list(item["models"]) if isinstance(item.get("models"), list) else []):
+                    if isinstance(m, str) and bedrock_opencode_refused(m):
+                        problem(f"{label}: {bedrock_opencode_refused(m)}", "agents", i, "model")
+                        break
         models = item.get("models")
         if "models" in item:
             if pname in routeplatform.MODEL_PLATFORMS:  # G-0444: the model words of a route CLI, in the CLI's own flag form
@@ -830,6 +865,8 @@ def check_text(text: str, root: Path) -> tuple:
                             f"({routeplatform.MODEL_WORD_RULE}), each named once", "agents", i, "models")
                 elif pname == "bedrock" and any(routeplatform.bedrock_refused(m) for m in models):  # G-0548/G-0549: only the owner's families, no Legacy, no Anthropic on the Bedrock route
                     problem(f"{label}: {next(x for x in map(routeplatform.bedrock_refused, models) if x)}", "agents", i, "models")
+                elif pname == "bedrock-aider" and any(aiderbedrock.model_refused(m) for m in models):  # G-0557: the Anthropic line, the owner's families, then the two ids
+                    problem(f"{label}: {next(x for x in map(aiderbedrock.model_refused, models) if x)}", "agents", i, "models")
             elif pname == "muse":  # G-0449: further Muse models, used only on a usage limit, after muse-spark-1.3
                 if not (isinstance(models, list) and 0 < len(models) <= MAX_MODELS and len(set(map(str, models))) == len(models)
                         and all(isinstance(m, str) and _muse_word_ok(m) for m in models) and model not in models and MUSE_FIRST_MODEL not in models):
@@ -845,8 +882,8 @@ def check_text(text: str, root: Path) -> tuple:
             elif any(m.split("/", 1)[0] != provider for m in models):
                 problem(f"{label}: every one of models must start with the same provider as provider, followed by '/'",
                         "agents", i, "models")
-        elif pname == "bedrock":  # G-0548: Bedrock has no default model, so the row names every model id (the first is tried first)
-            problem(f"{label}: models is required for platform bedrock: {routeplatform.BEDROCK_NO_MODEL_LINE}", "agents", i, "models")
+        elif pname in BEDROCK_PLATFORMS:  # G-0548: Bedrock has no default model, so the row names every model id (the first is tried first)
+            problem(f"{label}: models is required for platform {pname}: {routeplatform.BEDROCK_NO_MODEL_LINE}", "agents", i, "models")
         fallbacks = item.get("fallback_models")
         if "fallback_models" in item:
             if pname != "muse":
@@ -1249,6 +1286,29 @@ def _refuse(why: str):
     raise OpenCodeRefused(f"agent: {why} Nothing was started.")
 
 
+def is_bedrock_route(agent) -> bool:
+    """G-0557: this agent row runs on the Bedrock credits: the text route `bedrock`, the Aider route `bedrock-aider`, or OpenCode with the provider
+    `amazon-bedrock`. The public mark, the provider of units.yaml and the 5 percent stop apply to all three alike."""
+    platform = getattr(agent, "platform", None)
+    return platform in bedrockgate.PLATFORMS or (platform == "opencode" and getattr(agent, "provider", None) == BEDROCK_OPENCODE)
+
+
+def bedrock_opencode_refused(model) -> str | None:
+    """G-0554: the fixed refusal line for a model id of the OpenCode Bedrock route (the id after `amazon-bedrock/`, or a bare id), or None. The
+    Anthropic and Legacy lines are those of routeplatform.bedrock_refused; an id that is not one of BEDROCK_OPENCODE_MODELS gives the not listed line."""
+    bare = model.split("/", 1)[1] if isinstance(model, str) and model.startswith(BEDROCK_OPENCODE + "/") else model
+    refused = routeplatform.bedrock_refused(bare)
+    if refused:
+        return refused
+    if bare in BEDROCK_OPENCODE_PRICE_REFUSED:
+        return BEDROCK_OPENCODE_PRICE_LINE
+    if bare in BEDROCK_OPENCODE_NO_TOOLS:
+        return BEDROCK_OPENCODE_NO_TOOLS_LINE
+    if bare not in BEDROCK_OPENCODE_MODELS:
+        return "OpenCode Bedrock: model ID is not one of " + ", ".join(BEDROCK_OPENCODE_MODELS)
+    return None
+
+
 def opencode_route_is_free(provider) -> bool:
     """True for a route over which the provider may use what is sent (the signed-out free tier). A local provider, an unknown name and a non-string are False."""
     return isinstance(provider, str) and provider in FREE_OPENCODE_ROUTES
@@ -1285,7 +1345,7 @@ def _opencode_path(label: str, value) -> str:
     return text
 
 
-def opencode_inline_config(agent: Agent, root, token, folder, python, src=None, no_ask: bool = False) -> str:
+def opencode_inline_config(agent: Agent, root, token, folder, python, src=None, no_ask: bool = False, bedrock=None) -> str:
     """The one JSON document umwayi passes in OPENCODE_CONFIG_CONTENT (10.R13.5, design.md "The inline config").
 
     Pure: the same agent, token and paths give the same bytes (sorted keys, compact, ASCII only), and nothing is
@@ -1303,6 +1363,10 @@ def opencode_inline_config(agent: Agent, root, token, folder, python, src=None, 
     if not (isinstance(model, str) and _OPENCODE_MODEL.fullmatch(model)) or model.split("/", 1)[0] != provider:
         _refuse("the OpenCode agent's model is missing, malformed or of another provider.")
     integration, url = opencode_route(provider)
+    if provider == BEDROCK_OPENCODE:  # G-0554: the Anthropic line and the two ids, before anything is built
+        refused = bedrock_opencode_refused(model)
+        if refused:
+            _refuse(refused)
     if not (isinstance(token, str) and _OPENCODE_TOKEN.fullmatch(token)):
         _refuse("the canary token must be 16 to 128 letters, digits, '_' or '-'.")
     root_text = _opencode_path("root", root)
@@ -1331,6 +1395,15 @@ def opencode_inline_config(agent: Agent, root, token, folder, python, src=None, 
     }
     if url is not None:
         config["providers"] = {provider: {"settings": {"baseURL": url}}}
+    if provider == BEDROCK_OPENCODE:  # G-0554: profile and region are settings of the config, not environment words; no key, secret or token anywhere
+        region, profile, proxy = (tuple(bedrock) + (None, None, None))[:3] if bedrock else (None, None, None)
+        settings = {"region": region if isinstance(region, str) and routeplatform._REGION.fullmatch(region) else routeplatform.BEDROCK_REGION}
+        # G-0560: the harness gets NO profile and no login folder, only the endpoint of the credential proxy (umwayi/proxyaccess.py). No proxy, no run.
+        if not (isinstance(proxy, str) and proxyaccess.ENDPOINT.fullmatch(proxy)):
+            _refuse(proxyaccess.NO_PROXY_LINE)
+        settings["baseURL"] = proxy
+        config["providers"] = {provider: {"settings": settings}}
+        config["permissions"] += [{"action": a, "resource": r, "effect": "deny"} for a, r in BEDROCK_OPENCODE_DENY]
     text = json.dumps(config, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     if _OPENCODE_SUBSTITUTION.search(text):
         _refuse("the OpenCode config would hold '{env:' or '{file:' text, which OpenCode replaces with a variable or a "
@@ -1613,7 +1686,7 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
                schema: dict | None = None, session=None, bedrock: tuple | None = None) -> tuple:
     """(argument list, stdin text or None). The only place an agent's command line is made.
 
-    `bedrock` (G-0548) is `(messages_file, region)` of a Bedrock run: the private file that holds the prompt, and the AWS region. With None a
+    `bedrock` (G-0548) is `(messages_file, region, profile)` of a Bedrock run: the private file that holds the prompt, the AWS region and the profile name or None. With None a
     preview shows a placeholder file; the prompt is never in the list.
 
     model and effort (W9.6) are for `agent run` of Claude Code and Kiro, and effort also of Muse; None adds nothing.
@@ -1663,8 +1736,9 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
         try:
             argv = routeplatform.exec_argv(agent.platform, command_path, prompt if prompt is not None else "", sid, resume,
                                            write=getattr(agent, "writes", False) is True,
-                                           model=getattr(agent, "model", None) or (agent.models[0] if agent.platform == "bedrock" and agent.models else None),  # G-0548: a preview names the first id of the row
-                                           messages_file=bedrock[0] if bedrock else None, region=bedrock[1] if bedrock else None)
+                                           model=getattr(agent, "model", None) or (agent.models[0] if agent.platform in BEDROCK_PLATFORMS and agent.models else None),  # G-0548: a preview names the first id of the row
+                                           messages_file=bedrock[0] if bedrock else None, region=bedrock[1] if bedrock else None,
+                                           profile=bedrock[2] if bedrock and len(bedrock) > 2 else None)
         except ValueError as e:
             raise UsageError(str(e)) from None
         if agent.platform in routeplatform.FILE_PROMPT:  # G-0548: the prompt is in a file, so no word of the list is a free text
@@ -2259,7 +2333,11 @@ def _route_checks(agent: Agent, plat: Platform, gate: Gate) -> Gate:
     if not ok:
         return gate
     from umwayi import signincheck  # late: a pure module, read only here
-    if agent.platform == "bedrock":  # G-0548: no AWS login file means the route is off (names of files only, no file is opened)
+    if agent.platform == "bedrock-aider":  # G-0560: the Aider route has no login of its own: it needs the credential proxy of the launcher
+        found_proxy = proxyaccess.found(os.environ) is not None
+        if not done("sign in", found_proxy, "credential proxy found (names only)" if found_proxy else proxyaccess.NO_PROXY_LINE):
+            return gate
+    elif agent.platform in BEDROCK_PLATFORMS:  # G-0557: the Aider route too. G-0548: no AWS login file means the route is off (names of files only, no file is opened)
         found_login = routeplatform.aws_login_found(os.environ.get("HOME") or os.path.expanduser("~"))
         if not done("sign in", found_login, "AWS login files found under .aws (names only, never opened)" if found_login
                     else routeplatform.BEDROCK_NO_LOGIN_LINE):
@@ -2873,7 +2951,7 @@ class _Run:
 
         # 5d. G-0548: a Bedrock run keeps its prompt in a private file (never in the argument list)
         bedrock = None
-        if a.platform == "bedrock" and self.mode == RUN:
+        if a.platform in BEDROCK_PLATFORMS and self.mode == RUN:  # G-0557: the Aider route has a private folder with its prompt and files too
             bedrock = self._prepare_bedrock(stack)
             if isinstance(bedrock, str):
                 why = self.log(f"Refused agent {a.name}: {bedrock}", "the gate checks and the budget steps passed, then the private prompt file of the Bedrock run was made",
@@ -2929,13 +3007,15 @@ class _Run:
     def _prepare_bedrock(self, stack: ExitStack):
         """G-0548: for a Bedrock run, a private folder (mode 0700) with the messages file (mode 0600) that holds the prompt; the argument list
         names it as `file://PATH`, so the prompt and every secret stay off the command line. The folder goes on every way out. Returns
-        `(path, region)`, or a fixed sentence when the file cannot be made (then nothing starts). The region is `providers.bedrock.region`
+        `(path, region, profile)`, or a fixed sentence when the file cannot be made (then nothing starts). The region is `providers.bedrock.region`
         of units.yaml, else us-east-1; it is an argument, never an environment word."""
         try:
             folder = _real(_canary_folder())
         except OSError:
             return "the private folder of the Bedrock run could not be made"
         stack.callback(_remove_canary_folder, folder)
+        if self.agent.platform == "bedrock-aider":  # G-0557: the prompt, the model files and the private HOME go in the folder (aiderbedrock.prepare); never in the argument list
+            return self._prepare_aider(folder)
         path = os.path.join(folder, "messages.json")
         try:
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -2944,13 +3024,32 @@ class _Run:
         except (OSError, ValueError):
             return "the prompt file of the Bedrock run could not be written"
         provider = getattr((self.budget or {}).get("units"), "providers", {}).get("bedrock")
-        return path, getattr(provider, "region", None) or routeplatform.BEDROCK_REGION
+        return path, getattr(provider, "region", None) or routeplatform.BEDROCK_REGION, getattr(provider, "profile", None)
+
+    def _prepare_aider(self, folder: str):
+        """G-0557: the private files of an Aider run (`aiderbedrock.prepare`: the prompt in a 0600 file, the model files, a private HOME with no login folder). Returns `(prompt path, region, profile)` like `_prepare_bedrock`, or a fixed sentence (then nothing starts). The child environment is
+        `aiderbedrock.environment(folder, {AWS_REGION}, proxy)`, made in `_start`; the folder is kept as `self.aider_private`."""
+        try:
+            self.aider_proxy = proxyaccess.found(os.environ)  # G-0560: no .aws folder or link in the private HOME; the credential proxy of the launcher, or no run
+            made = aiderbedrock.prepare(folder, self.prompt, self.agent.model, self.aider_proxy)
+        except ValueError as e:
+            return str(e).rstrip(".")
+        except OSError:
+            return "the private files of the Aider run could not be made"
+        provider = getattr((self.budget or {}).get("units"), "providers", {}).get("bedrock")
+        region = getattr(provider, "region", None) or routeplatform.BEDROCK_REGION
+        profile = getattr(provider, "profile", None)
+        self.aider_private = folder
+        self.aider_parent = {"AWS_REGION": region}
+        return str(made["prompt"]), region, profile
 
     def _bedrock_report(self):
         """G-0548: the usage report of a finished Bedrock run, in the shape `units.reading` takes (token counts by model and type), or None
         when the reply gave none. Token counts only: never a word of the reply."""
         usage = getattr(self, "route_usage", None)
         model = self.agent.model
+        if isinstance(model, str) and model.startswith(BEDROCK_OPENCODE + "/"):
+            model = model.split("/", 1)[1]  # G-0557: the rate rows are keyed by the bare id
         if not usage or not isinstance(model, str):
             return None
         # G-0552: spend counts every input token (input, cache read, cache write, the unsplit rest of totalTokens) at the input rate; the
@@ -3060,7 +3159,7 @@ class _Run:
                            "owner's public mark before a free route", "Nothing was started.")
             return self.result(2, [f"agent: {PRIVATE_REPO_NAMED}: only a root the owner marked public (public: true in units.yaml) may go over a "
                                    f"free route. {not_started} (exit 2)"], why)
-        if a.platform == "bedrock" and (not u.public or "bedrock" not in u.providers):  # G-0548: public work only (the owner's credit rule), and the owner declares the provider first
+        if is_bedrock_route(a) and (not u.public or "bedrock" not in u.providers):  # G-0557: both harness routes too. G-0548: public work only (the owner's credit rule), and the owner declares the provider first
             word = PRIVATE_REPO_NAMED if not u.public else "provider_unknown"
             why = self.log(f"Refused agent {a.name}: {word}", "the gate checks passed, then the public mark and the bedrock provider of units.yaml were checked",
                            "Nothing was started.")
@@ -3088,12 +3187,12 @@ class _Run:
             led = budget.read_ledger(root)
         except UmwayiError as e:
             return Result(2, [f"{str(e).rstrip('. ')}. {not_started} (exit 2)"])
-        if a.platform == "bedrock":  # G-0551: the stop at 5 percent of the credits, read from credits.yaml and the ledger (local files only, no AWS call)
+        if is_bedrock_route(a):  # G-0557: the Aider route too. G-0554: the OpenCode route stops at the same 5 percent. G-0551: the stop at 5 percent of the credits, read from credits.yaml and the ledger (local files only, no AWS call)
             try:
                 readings = credits.read(root)
             except ConfigError:
                 readings = None  # a broken credits.yaml is no reading
-            stop = bedrockgate.check(readings, led, self.clock())
+            stop = bedrockgate.check(readings, led, self.clock(), budget.harness_names(root))  # G-0557: the spend of OpenCode on Bedrock counts too
             if stop is not None:
                 why = self.log(f"Refused agent {a.name}: {stop}", "the gate checks passed, then the public mark, then the credit reading and the ledger "
                                "were checked against the 5 percent stop", "Nothing was started.")
@@ -3198,7 +3297,7 @@ class _Run:
                 taken = given is not None and given in led.reserves
                 run = given if given is not None and not taken else secrets.token_hex(8)
                 why = self._budget_log(
-                    budget.reserve_text(run, a.name, a.platform, f.need),
+                    budget.reserve_text(run, a.name, a.platform, f.need, a.provider, a.model),
                     f"the limits per_day, per_agent_per_day and per_platform_per_day fit; rule "
                     f"{rule_id or '(none)'} gave Yes for budget_check" + logbook.supervised_mark(given if taken else None),
                     "Nothing is spent until the agent runs; the rest is released when the run is settled.")
@@ -3247,7 +3346,8 @@ class _Run:
             b["receiver"].drain(TELEMETRY_GRACE)  # the agent is stopped: only a report still in flight can arrive
             b["receiver"].stop()
             report = b["receiver"].totals.report()
-        if report is None and a.platform == "bedrock":  # G-0548: the usage of the Converse reply, priced at units.yaml models.NAME.input and output
+        oc_bedrock = a.platform == "opencode" and a.provider == BEDROCK_OPENCODE
+        if report is None and (a.platform in BEDROCK_PLATFORMS or oc_bedrock):  # G-0557: the Aider route too. G-0548: the usage of the Converse reply, priced at units.yaml models.NAME.input and output
             report = self._bedrock_report()
         if self._broker_end() and result is not None:  # W78 step 5: the broker ended before the run did: every later call was No
             why = self.log(f"Enforcement broker lost during the run of agent {self.agent.name}",
@@ -3258,7 +3358,9 @@ class _Run:
         if result is not None and self._c2():
             result = self._tool_review(result, report)
         u = b["units"]
-        reading = units.reading(u, a.platform, report, self.proc is not None, b["micros"])
+        # G-0557: an OpenCode run on Bedrock is priced by tokens at the model rates (the `bedrock` reading), never by a declared run of the platform `opencode`;
+        # no token report gives the unknown worst case. The ledger rows keep the platform `opencode`.
+        reading = units.reading(u, "bedrock" if oc_bedrock else a.platform, report, self.proc is not None, b["micros"])
         why = self._budget_log(budget.settle_text(b["run"], a.name, a.platform, b["micros"], reading, report),
                                budget.settle_checked(u, reading, report), budget.SETTLE_NOT_DONE)
         if result is None:
@@ -3441,8 +3543,12 @@ class _Run:
         self.canary = (folder, token)
         if self._opencode():
             try:
+                bp = getattr((self.budget or {}).get("units"), "providers", {}).get("bedrock")
+                found = proxyaccess.found(os.environ)  # G-0560: the credential proxy of the launcher, or no run
+                self.opencode_proxy = found
                 self.opencode_config = opencode_inline_config(self.agent, self.root, token, folder, python,
-                                                              no_ask=self.mode == RUN)
+                                                              no_ask=self.mode == RUN,
+                                                              bedrock=(getattr(bp, "region", None), None, proxyaccess.endpoint(found) if found else None))
             except OpenCodeRefused as e:
                 return str(e).rstrip(". ")
             return None
@@ -3552,8 +3658,12 @@ class _Run:
         enforced = scrub_applies(self.root, self.agent.name, self.clock())
         if self.mode == LOGIN and self.agent.platform == "claude-code":
             env = login_env(os.environ)  # the allow list plus only what a browser sign-in needs (10.R12.9)
+        elif self.mode == RUN and self.agent.platform == "bedrock-aider" and getattr(self, "aider_private", None):
+            env = aiderbedrock.environment(self.aider_private, getattr(self, "aider_parent", {}), getattr(self, "aider_proxy", None))  # G-0557, G-0560: AWS_REGION, fixed words and the proxy words only
         elif self._opencode():
             env = opencode_env(os.environ, self.opencode_config)  # the allow list of 10.R13.4 and the inline config
+            if self.mode == RUN and getattr(self, "opencode_proxy", None):  # G-0560: the two dummy words and the local token of the credential proxy; no real key
+                env.update(proxyaccess.harness_env(self.opencode_proxy))
             if self.mode == RUN and getattr(self, "prompt", None) is not None and os.environ.get("UMWAYI_OPENCODE_OWN_DB") != "0" and opencodesession.ensure_dir(self.root):  # G-0450: the agent's own database; a planted OPENCODE_DB of the environment is still never passed
                 env["OPENCODE_DB"] = opencodesession.db_path(self.root, self.agent.name) or ""
                 if not env["OPENCODE_DB"]:
@@ -3684,11 +3794,17 @@ class _Run:
             self.route_id = routeplatform.session_id(self.agent.platform, text)
             if self.agent.platform == "bedrock":  # G-0548: the token counts of the Converse reply; a call that printed nothing failed and cost nothing
                 self.route_usage = routeplatform.bedrock_usage(text) or ({"input": 0, "output": 0} if not text.strip() else None)
+            elif self.agent.platform == "bedrock-aider":  # G-0557: the `Tokens: N sent, M received.` lines of Aider (the upper end of its rounding); no line, no model call, no cost
+                sent, received = aiderbedrock.tokens(text)
+                self.route_usage = {"input": sent, "output": received} if (sent or received) else ({"input": 0, "output": 0} if not text.strip() else None)  # no Tokens line but some text: the worst case, as for the text route
+                self._harness_log = text + "\n" + err_text
             self.route_limit = (routeplatform.limit_hit(self.agent.platform, text)
                                 or routeplatform.limit_hit(self.agent.platform, err_text))  # G-0430: a limit message goes to the error stream
             _LAST_ROUTE.clear()
             _LAST_ROUTE.update(limit=bool(self.route_limit), klass=verdictwhy.exit_class(err_text + "\n" + text))
             reply = routeplatform.reply_text(self.agent.platform, text)
+            if reply is None and self.agent.platform == "bedrock-aider" and not harnesstest.failure_line(text, err_text):  # G-0557: Aider's own output is the log of the run (scrubbed); none when it holds a credential shape
+                reply = aiderbedrock.shown(text, self.agent.workdir)
             if reply is not None:
                 sys.stdout.write(reply if reply.endswith("\n") else reply + "\n")
                 sys.stdout.flush()
@@ -4088,7 +4204,10 @@ class _Run:
         chat. No second prompt, no retry; an Ask me first is rejected."""
         a = self.agent
         load = opencodesession.saved_id(self.root, a.name, a.workdir)  # G-0450: the session of the last run, loaded again when the agent has its database
-        run = acp.Run(self.proc, out=self.out or sys.stdout, workdir=a.workdir, permission=self._permission, tick=self._tick,
+        out = self.out or sys.stdout
+        if self.mode == RUN and a.platform == "opencode" and a.provider == BEDROCK_OPENCODE:  # G-0557: the run log is kept for the credential scan of `_end`
+            out = self._log_tee = harnesstest.LogTee(out)
+        run = acp.Run(self.proc, out=out, workdir=a.workdir, permission=self._permission, tick=self._tick,
                       client_version=__version__, prompt=self.prompt, tick_interval=WATCH_INTERVAL,
                       gate_ready=self._opencode_ready, expect_model=a.model, sign_in=OPENCODE_SIGN_IN, load_id=load)
         outcome = run.run()
@@ -4109,6 +4228,8 @@ class _Run:
                                + (f" (model {a.model})" if self.model_used_up else ""), "the agent was stopped", NOT_LOGGED)
             return self.result(2, sessionfacts.with_words(sessionfacts.with_facts(outcome[2], a.workdir), getattr(run, "last_error", None), a.workdir), why)
         self._track()  # what it started, before its exit orphans it
+        if a.provider == BEDROCK_OPENCODE and getattr(run, "usage", None):  # G-0557: measured tokens of the answer, priced at the model rates in `_settle`
+            self.route_usage = {"input": run.usage[0], "output": run.usage[1]}
         for note in getattr(run, "catalog_notes", []):  # G-0438: the retry lines of a catalog that was not ready; not on stdout, which is the answer
             print(note, file=sys.stderr)
         self._end_line(run)
@@ -4124,6 +4245,16 @@ class _Run:
                            "the agent was stopped (SIGTERM, then SIGKILL after 10 s)", NOT_LOGGED)
             return self.result(2, [f"Agent {a.name} did not exit after the run ended, so it was stopped (exit 2)."], why)
         return self._end(code)
+
+    def _harness_leak(self) -> str | None:
+        """G-0557: the fixed failure line when the log of a Bedrock harness run (OpenCode: the message stream; Aider: its output and error stream) holds a
+        credential shaped string, else None. Never carries the value. Other runs have no such log and give None."""
+        if self.mode != RUN:
+            return None
+        tee = getattr(self, "_log_tee", None)
+        logs = [tee.text()] if tee is not None else []
+        logs.append(getattr(self, "_harness_log", "") or "")
+        return harnesstest.failure_line(*logs)
 
     def _end_line(self, run) -> None:
         """G-0256: the agent's last line gets its line end, so umwayi's own line starts a new one. A reader of a tagged last
@@ -4141,6 +4272,11 @@ class _Run:
             return self._login_end(code)
         a = self.agent
         seconds = round(time.monotonic() - self.started)
+        leak = self._harness_leak()
+        if leak is not None:  # G-0557: a credential shaped string in the run log fails the run, whatever the exit code was
+            why = self.log(f"Agent {a.name} ended: credential_in_log after {seconds} s", "the log of the run held a credential shaped string; the value is not logged",
+                           NOT_LOGGED)
+            return self.result(2, [leak + " (exit 2)."], why)
         gone = self._model_gone(code)
         self.model_gone_name = gone[0] if gone is not None else None
         if gone is None and self.mode == RUN and a.platform == "muse" and code != 0:  # G-0449: Muse's usage limit signal: its credits used up
@@ -4282,8 +4418,8 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
         model = None  # the agent's own model is the one in the inline config; nothing is passed on the command line
     if agent.platform not in PLATFORMS:
         raise UsageError("agent: unknown platform. Nothing was started.")
-    if not clienable.agent_is_on(agent.platform):  # G-0427 (owner): the CLI of this agent is switched off; refused like a used-up model (exit 2), not a fault of the agent
-        return Result(2, [clienable.off_line(agent.name, agent.platform)])
+    if not clienable.agent_is_on(agent.platform, None, agent.provider):  # G-0554: an OpenCode row on Bedrock asks its own switch. G-0427 (owner): the CLI of this agent is switched off; refused like a used-up model (exit 2), not a fault of the agent
+        return Result(2, [clienable.off_line(agent.name, agent.platform, agent.provider)])
     prompt = check_prompt(prompt, agent.platform)
     options = check_options(agent, cap_uu, model, effort)  # the checks run as they always did; the pin comes after them
     if agent.platform in PINNED_MODEL and os.environ.get(PIN_ENV, "").strip() == "1":  # G-0451/G-0452: the agent's own pin, whatever the task or the approval names
@@ -4304,7 +4440,7 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
             problem = None  # an invalid units.yaml is refused (64, one entry) by the run itself
         if problem is not None:
             raise UsageError(f"agent: {problem}. Nothing was started.")
-    if agent.platform == "bedrock" and agent.model is None and agent.models:  # G-0548: Bedrock has no default model: the first id of the row is the first candidate, the others follow on a usage limit
+    if agent.platform in BEDROCK_PLATFORMS and agent.model is None and agent.models:  # G-0557: the Aider route too. G-0548: Bedrock has no default model: the first id of the row is the first candidate, the others follow on a usage limit
         agent = replace(agent, model=agent.models[0], models=tuple(agent.models[1:]))
     route_turn = agent.platform in routeplatform.MODEL_PLATFORMS and bool(agent.models)  # G-0444: a route CLI with further model words
     muse_turn = agent.platform == "muse" and bool(agent.models) and not agent.fallback_models  # G-0449: further Muse models, only on a usage limit

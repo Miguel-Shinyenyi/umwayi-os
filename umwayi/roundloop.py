@@ -36,10 +36,12 @@ def round_line(row, plans, cap=ROUNDS) -> str:
     return LINE_ROUND % (row, plans + 1, cap)
 
 
-def free_line(row, round_no, cap, goal, guide, word) -> str:
-    """G-0527: a refused plan of an unproven guide uses no round. Fixed words and ids only."""
-    return LINE_FREE % (row, round_no, cap, goal, guide if _NAME.match(guide or "") else "unknown",
+def free_line(row, round_no, cap, goal, guide, word, cause="") -> str:
+    """G-0527: a refused plan of an unproven guide uses no round. Fixed words and ids only. Q-1256: `cause` is the one line of
+    umwayi/refusalnote.py (the agent, its platform and the fixed form cause); with none the line is as before."""
+    line = LINE_FREE % (row, round_no, cap, goal, guide if _NAME.match(guide or "") else "unknown",
                         word if _WORD.match(word or "") else REASON_STOPPED)
+    return line + (f" Cause: {cause}" if isinstance(cause, str) and cause else "")
 
 
 def discard_line(row, plans, word) -> str:

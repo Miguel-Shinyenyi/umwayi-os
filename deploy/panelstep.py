@@ -1477,6 +1477,11 @@ GAP_REASONS = ("fix_cap", "leftover")  # G-0545: the waits whose table row is a 
 HANDED = "handed_to_goal_creation"
 LINE_LEFT = "Panel: %s %s reason %s is left to the owner: %s"
 LINE_HANDED = "Needs you: goal %s task %s cause %s answered by the panel: gap row %s is with goal creation (round %d of %d)"
+LINE_FULL = "Handled, no action for you: goal %s task %s waits for a free gap row (%d of %d open)"
+LINE_NEW_TIP = "Handled, no action for you: goal %s task %s waits for a new main tip before the panel retries it (%d of %d rechecks used)"
+LINE_ROW_AGAIN = "Handled, no action for you: goal %s task %s: its gap row was not written, the panel tries again next slice (%d of %d rechecks used)"
+LINE_RETRY = "Needs you: goal %s task %s cause %s answered by the panel: yes as a retry, its gap row was closed (main tip %s)"
+LINE_NO = "Needs you: goal %s task %s cause %s answered by the panel: no, its gap row was closed and %d rechecks are used; the task is stopped and its goal is halted"
 
 
 def _hand_to_goal_creation(root, goal: str, task: str, reason: str, when, out):
@@ -1485,7 +1490,7 @@ def _hand_to_goal_creation(root, goal: str, task: str, reason: str, when, out):
     and shows as handled (`goal.handled_gap`). Returns None when the row is open, else a fixed word that says why not
     (`gap_row_closed`, `gap_rows_full`, `no_gap_row`, `owner_cause`). Never raises."""
     try:
-        from umwayi import gapfeed, goal as gl, taskqueue
+        from umwayi import gapfeed, goal as gl
         if needsyou.owner_cause(root, goal, task, reason) is not None or not gapfeed.feedable(reason):
             return "owner_cause"
         if gl.handled_gap(Path(root), goal, task, reason) is None:
@@ -1495,12 +1500,7 @@ def _hand_to_goal_creation(root, goal: str, task: str, reason: str, when, out):
                 gapfeed.feed(Path(root), goal, task, reason, (), when)
         got = gl.handled_gap(Path(root), goal, task, reason)
         if got is None:
-            text = gapfeed.title(goal, task, reason)
-            if gapfeed.closed_gap(Path(root), text):
-                return "gap_row_closed"
-            if sum(gapfeed.MARK in r.title for r in taskqueue.open_tasks(Path(root))) >= gapfeed.MAX_OPEN:
-                return "gap_rows_full"
-            return "no_gap_row"
+            return gapfeed.diagnose(Path(root), goal, task, reason) or gapfeed.NO_ROW  # G-0556: one place says why there is no open row
         out(LINE_HANDED % (goal, task, reason, got[0], got[1], got[2]))
         try:
             logbook.append(root, logbook.Entry(shadow.log_today(root, when), "umwayi panel", "handed %s %s %s" % (goal, task, reason),
@@ -1512,10 +1512,110 @@ def _hand_to_goal_creation(root, goal: str, task: str, reason: str, when, out):
         return "no_gap_row"
 
 
-def hand_voted(root, goal: str, task: str, row, when=None, out=print, environ=None) -> bool:
+def _main_tip(root) -> str:
+    """The commit of `main` in the root (12 characters), or `unknown` when git cannot say. Read only."""
+    for ref in ("refs/remotes/origin/main", "refs/heads/main"):
+        try:
+            p = subprocess.run(["git", "rev-parse", "--verify", "--quiet", ref], cwd=str(root), capture_output=True, text=True, timeout=20, check=False)
+            if p.returncode == 0 and re.fullmatch(r"[0-9a-f]{40,64}", p.stdout.strip()):
+                return p.stdout.strip()[:12]
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return "unknown"
+
+
+def _gap_answer(root, goal, task, reason, word, when, out, give, environ, judges, vote_ok) -> str:
+    """G-0556: give the answer `word` (yes as a retry, no as the end) for a wait whose gap row cannot be fed, with the gates of every automatic
+    answer: the owner's rule `panel_answer` (the rule does not ask for the word, `goal answer` asks again with it), the day ceiling, and
+    the shadow rows of the vote. Returns `answered_yes`, `answered_no`, or the fixed word of the gate that said no."""
+    if not vote_ok:
+        return "too_few_rows"
+    if not _day_gate(root, environ, out, ids=[goal, task]):
+        return "day_gate"
+    if not _yes_rule(root, "panel_answer", goal, task):
+        return "no_yes_rule"
+    from umwayi import gapfeed
+    if word == "yes":
+        gapfeed.take(Path(root), goal, task, reason, gapfeed.CLOSED, _main_tip(root))  # the tip is marked first: a failed try is not repeated at once
+    if not _give_after(root, goal, task, word, out, give, (None, None), when, judges):
+        return "answer_not_given"
+    from deploy import autocount
+    autocount.count_one(root, kind="answer", out=out, ref=f"goal {goal} task {task}")  # G-0459
+    if word == "yes":
+        _count_recheck(root, goal, task, reason, word, (None, None), out)
+        out(LINE_RETRY % (goal, task, reason, gapfeed.tip_of(Path(root), goal, task, reason)))
+    else:
+        gapfeed.drop(Path(root), goal, task, reason)
+        out(LINE_NO % (goal, task, reason, needsyou.MAX_RECHECKS))
+    try:
+        logbook.append(root, logbook.Entry(shadow.log_today(root, when), "umwayi panel", "answered %s %s %s %s" % (goal, task, reason, word),
+                                           "gap row closed", "nothing"))
+    except Exception:  # noqa: BLE001 the entry is visibility only
+        pass
+    return "answered_" + word
+
+
+def _ended(root, goal, task, reason, result: str) -> str:
+    """G-0556: an answer that was not given (a closed gate) drops the record of the wait, so the owner list shows it with the real word."""
+    if not result.startswith("answered_"):
+        from umwayi import gapfeed
+        gapfeed.drop(root, goal, task, reason)
+    return result
+
+
+def _settle_gap(root, goal: str, task: str, reason: str, when, out, give=_answer_for, environ=None, judges=(), vote_ok=True) -> str:
+    """G-0556 (owner, 2026-12-24: the user of a built project talks only to the chat): no wait of `fix_cap` or `leftover` ends as a human
+    step because its gap row cannot be fed. Returns `handed` (the row is open), `waits` (the panel holds the wait and says so), `answered_yes`,
+    `answered_no`, or the real word of why the owner keeps it (`owner_cause`, or the word of a closed gate).
+    * the cap of open gap rows is full: the wait is handed, counted, and fed as soon as a row frees (every pass calls this again); after
+      MAX_FULL_PASSES passes the oldest row whose rounds are all used is closed (`goal.expire_gap_row`), then the row is fed.
+    * the row of the same title was closed: yes as a retry, once per new main tip, and each retry is one of MAX_RECHECKS; then no.
+    * the row could not be written: tried again next pass, each pass one of MAX_RECHECKS; then no."""
+    from umwayi import gapfeed, goal as gl
+    left = _hand_to_goal_creation(root, goal, task, reason, when, out)
+    if left is None:
+        gapfeed.drop(Path(root), goal, task, reason)
+        return "handed"
+    if left == "owner_cause":
+        return left
+    r = Path(root)
+    if left == gapfeed.FULL:
+        n = gapfeed.take(r, goal, task, reason, left)
+        if n is None:
+            return left
+        if n >= gapfeed.MAX_FULL_PASSES and gl.expire_gap_row(r, shadow.log_today(root, when), out) is not None:
+            left = _hand_to_goal_creation(root, goal, task, reason, when, out)
+            if left is None:
+                gapfeed.drop(r, goal, task, reason)
+                return "handed"
+        if left == gapfeed.FULL:
+            out(LINE_FULL % (goal, task, gapfeed.open_count(r), gapfeed.MAX_OPEN))
+            return "waits"
+    if left not in (gapfeed.CLOSED, gapfeed.NO_ROW) or not needsyou.recheckable(reason):
+        return left
+    if not needsyou.recheck_left(r, goal, task, reason):
+        return _ended(r, goal, task, reason, _gap_answer(root, goal, task, reason, "no", when, out, give, environ, judges, vote_ok))
+    if left == gapfeed.NO_ROW:
+        n = needsyou.bump(r, goal, task, reason)
+        if n is None or gapfeed.take(r, goal, task, reason, left) is None:
+            return left
+        out(LINE_ROW_AGAIN % (goal, task, n, needsyou.MAX_RECHECKS))
+        return "waits"
+    tip = _main_tip(root)
+    if tip != "unknown" and gapfeed.tip_of(r, goal, task, reason) == tip:
+        if gapfeed.take(r, goal, task, reason, left) is None:
+            return left
+        out(LINE_NEW_TIP % (goal, task, needsyou.recheck_count(r, goal, task, reason) or 0, needsyou.MAX_RECHECKS))
+        return "waits"
+    return _ended(r, goal, task, reason, _gap_answer(root, goal, task, reason, "yes", when, out, give, environ, judges, vote_ok))
+
+
+def hand_voted(root, goal: str, task: str, row, when=None, out=print, environ=None, give=_answer_for) -> bool:
     """G-0545: a `fix_cap` or `leftover` wait whose vote row was kept (both judges agreed, nothing was done, as in e2e18) is handed to goal
-    creation in the next slice with no new vote, once its gap row is not open. True when the row is open after this call and it was this
-    call that fed it. A vote that did not agree, a switch word 0, a reason of another kind or an owner cause do nothing."""
+    creation in the next slice with no new vote, once its gap row is not open. G-0556: and when the row cannot be fed, `_settle_gap` holds,
+    retries or ends the wait. True when the wait is handed, held or answered by this call; else one line with the REAL word of why not
+    (`gap_row_closed`, `gap_rows_full`, `no_gap_row`, `owner_cause`, or a closed gate). A vote that did not agree, a switch word 0, a reason of
+    another kind or an owner cause do nothing."""
     try:
         from umwayi import goal as gl, goalstate as gs
         if not (needsyou.enabled(environ) and isinstance(row, dict) and row.get("panel") in (panel.MERGE, panel.FIX)):
@@ -1523,12 +1623,34 @@ def hand_voted(root, goal: str, task: str, row, when=None, out=print, environ=No
         reason = gs.read_task(Path(root), goal, task).get("reason")
         if reason not in GAP_REASONS or gl.handled_gap(Path(root), goal, task, reason) is not None:
             return False
-        if _hand_to_goal_creation(root, goal, task, reason, shadow.log_today(root, when), out) is None:
+        got = _settle_gap(root, goal, task, reason, shadow.log_today(root, when), out, give, environ)
+        if got in ("handed", "waits", "answered_yes", "answered_no"):
             return True
-        out(LINE_LEFT % (goal, task, reason, "gap_row_not_open"))
+        out(LINE_LEFT % (goal, task, reason, got))
     except Exception:  # noqa: BLE001  closed
         pass
     return False
+
+
+def _gap_used_up(root, goal: str, task: str, when, out, give, environ):
+    """G-0556: the word `answered_no` when the task's reason is a gap reason, its gap row is closed or was never written, and its rechecks
+    are used (`_settle_gap` gave no); the other words of `_settle_gap` when it says a closed gate; None when this does not apply."""
+    try:
+        from umwayi import gapfeed, goalstate as gs
+        reason = gs.read_task(Path(root), goal, task).get("reason")
+        if reason not in GAP_REASONS or needsyou.recheck_left(root, goal, task, reason) or needsyou.recheck_count(root, goal, task, reason) is None:
+            return None
+        if needsyou.owner_cause(root, goal, task, reason) is not None or not gapfeed.feedable(reason):
+            return None
+        if gapfeed.diagnose(Path(root), goal, task, reason) not in (gapfeed.CLOSED, gapfeed.NO_ROW):
+            return None
+        got = _settle_gap(root, goal, task, reason, when, out, give, environ)
+        if got == "answered_no":
+            return got
+        out(LINE_LEFT % (goal, task, reason, got))
+        return "owner"
+    except Exception:  # noqa: BLE001  closed: the old path decides
+        return None
 
 
 def _rechecks_used(root, goal: str, task: str, out) -> bool:
@@ -1608,6 +1730,8 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     cause of the owner's list stay with the owner.
     Any other reason (another rule, a budget, a guard file, a config) always goes to the owner."""
     when = shadow.log_today(root, when)
+    if auto and needsyou.enabled(environ) and (ended := _gap_used_up(root, goal, task, when, out, give, environ)) is not None:
+        return ended  # G-0556: the retries of a closed or unwritten gap row are used: the panel answers no, it does not hand the task to a person
     if auto and needsyou.enabled(environ) and _rechecks_used(root, goal, task, out):  # G-0441: 5 rechecks went by, no more votes
         return "owner"
     roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"answer {goal} {task}", root=root)
@@ -1686,9 +1810,11 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
         if word_why == "not_a_panel_reason" and reason in GAP_REASONS:
             # G-0545: the table (docs/panel.md, Stuck tasks and who answers) says a `fix_cap` or `leftover` wait that no builder swap or
             # clean up answers goes to goal creation as a gap row. Both judges said so: the panel does it now, in this slice.
-            left = _hand_to_goal_creation(root, goal, task, reason, when, out)
-            if left is None:
+            left = _settle_gap(root, goal, task, reason, when, out, give, environ, roles.judges, panel.may_turn_on(rows, "answer", needed)[0])
+            if left in ("handed", "waits"):
                 return HANDED
+            if left in ("answered_yes", "answered_no"):
+                return left
             word_why = left
         out(LINE_LEFT % (goal, task, reason or "unknown", word_why))
         return word
@@ -1716,14 +1842,81 @@ QUEUE_QUESTION = ("Accept means the recommendation is right and safe for this pr
 
 
 def merged_pulls(root, limit=30) -> list:
-    """(number, body) of the newest merged pull requests, read only through gh. Unreadable: an empty list."""
+    """(number, body) of the newest merged pull requests, read through gh. Q-1255: when gh gives nothing, the merge commits of git
+    (`Merge pull request #N`, subject and body) are read instead. Unreadable: an empty list."""
     try:
         p = subprocess.run(["gh", "pr", "list", "--state", "merged", "--limit", str(limit), "--json", "number,body"], cwd=str(root),
                            capture_output=True, text=True, timeout=120, check=False)
         data = json.loads(p.stdout) if p.returncode == 0 else []
-        return [(d["number"], d.get("body") or "") for d in data if isinstance(d, dict) and isinstance(d.get("number"), int)]
+        got = [(d["number"], d.get("body") or "") for d in data if isinstance(d, dict) and isinstance(d.get("number"), int)]
     except (OSError, ValueError, subprocess.SubprocessError, TypeError):
+        got = []
+    if got:
+        return got
+    try:
+        p = subprocess.run(["git", "log", "--merges", "-n", str(limit), "--format=%x1e%B"], cwd=str(root), capture_output=True, text=True,
+                           timeout=60, check=False)
+        found = []
+        for chunk in (p.stdout.split("\x1e") if p.returncode == 0 else []):
+            m = re.match(r"\s*Merge pull request #([0-9]+)", chunk)
+            if m:
+                found.append((int(m.group(1)), chunk))
+        return found
+    except (OSError, subprocess.SubprocessError):
         return []
+
+
+GUARD_TITLE = re.compile(r"Guard: change to (\S{1,200}) for task (G-[A-Z]?\d{4,})-(T-\d{2}) needs the owner")
+LINE_GUARD_CLOSED = "Guard decision %s closed: no change found for goal %s task %s"
+GUARD_CLOSE_REASON = "guard_no_change"
+
+
+def _branch_files(root, goal: str, task: str):
+    """G-0556: the files the task branch changes against main, or None when the branch cannot be found. Read only (git diff --name-only)."""
+    from umwayi import goalgit
+    try:
+        branch = goalgit.task_branch(goal, task)
+        for base in ("refs/remotes/origin/main", "refs/heads/main"):
+            p = subprocess.run(["git", "diff", "--name-only", f"{base}...refs/heads/{branch}"], cwd=str(root), capture_output=True, text=True,
+                               timeout=60, check=False)
+            if p.returncode == 0:
+                return [x for x in p.stdout.split("\n") if x]
+    except (OSError, ValueError, subprocess.SubprocessError, UmwayiError):
+        pass
+    return None
+
+
+def close_stale_guards(root, when, out, files=None) -> list:
+    """G-0556 (owner, 2026-12-24, Q-M0034 of e2e19: a guard decision reached the owner after 5 rechecks although the goal had no task file and no
+    branch held a change under the guarded path): an open decision row `Guard: change to PATH for task G-T needs the owner` is closed with the
+    fixed word `guard_no_change` and one line when its goal or task cannot be found, its task branch cannot be found, or the branch diff holds no
+    file under the guarded path. A real change under that path stays the owner's. A goal whose plan still waits is left: the file is only named
+    in the plan. `files(root, goal, task)` is the diff reader (a test gives its own). Returns the closed row ids. Never raises."""
+    from umwayi import goalstate as gs, taskqueue
+    closed = []
+    try:
+        for row in taskqueue.list_rows(Path(root), status="open", kind="decision"):
+            m = GUARD_TITLE.fullmatch(row.title)
+            if not m:
+                continue
+            path, goal, task = m.groups()
+            try:
+                g = gs.read_goal(Path(root), goal) if goal in gs.list_goals(Path(root)) else None
+                if g is not None and g.get("plan") is not None and not (g.get("approved") or g.get("refused") or g.get("stopped")):
+                    continue
+                found = g is not None and task in gs.list_tasks(Path(root), goal)
+                changed = (files or _branch_files)(root, goal, task) if found else None
+            except (UmwayiError, OSError, KeyError, TypeError):
+                continue
+            prefix = path if path.endswith("/") else path + "/"
+            if changed is not None and any(c == path or c.startswith(prefix) for c in changed):
+                continue  # a real change under the guarded path: the owner's
+            taskqueue.close(Path(root), row.id, when, reason=GUARD_CLOSE_REASON)
+            out(LINE_GUARD_CLOSED % (row.id, goal, task))
+            closed.append(row.id)
+    except Exception:  # noqa: BLE001
+        pass
+    return closed
 
 
 def close_by_merge(root, when, out, pulls=None) -> list:
@@ -1755,6 +1948,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
     if allowed is None:
         allowed = _queue_allowed(root, when)
     queuedecide.close_allowed_starts(root, shadow.log_today(root, when), out)  # G-0516: a start row the rules now allow is closed before any vote
+    close_stale_guards(root, shadow.log_today(root, when), out)  # G-0556: a guard row with no change behind it never reaches the owner
     close_by_merge(root, shadow.log_today(root, when), out, pulls=pulls)  # G-0544: a row a merged pull request named is closed before any vote
     for line in queuedecide.owner_lines(root):
         out(line)

@@ -78,8 +78,11 @@ for _package, _version in EXTRA_HELPERS:
     _base = _base.run_commands(f"npm install --global {_package}@{_version}")
 for _package, _version in EXTRA_PIP:
     _base = _base.run_commands(f"pip install {_package}=={_version}")
+# G-0380: the hashed install set of Aider is copied into the image (copy=True, so a later command may read it); its line is in imagecmds.AIDER_COMMANDS
+_base = _base.add_local_file(str(pathlib.Path(__file__).resolve().parent / "bedrock-aider-requirements.txt"), imagecmds.AIDER_REQUIREMENTS, copy=True)
 for _command in (imagecmds.OPENCODE_COMMANDS + imagecmds.DROID_COMMANDS + imagecmds.AGY_COMMANDS + imagecmds.MUSE_COMMANDS
-                 + imagecmds.CURSOR_COMMANDS + imagecmds.HERMES_COMMANDS + imagecmds.AWSCLI_COMMANDS):  # G-0548: the AWS CLI v2
+                 + imagecmds.CURSOR_COMMANDS + imagecmds.HERMES_COMMANDS + imagecmds.AWSCLI_COMMANDS  # G-0548: the AWS CLI v2
+                 + imagecmds.AIDER_COMMANDS):  # G-0380: Aider 0.86.2 in its own venv
     _base = _base.run_commands(_command)
 # G-0319: `project_*` is a serialized function. Its body names `_slice` of this module, which is pickled by reference
 # (`deploy.modal_projects._slice`), so the container must be able to import `deploy` while it loads the function, before

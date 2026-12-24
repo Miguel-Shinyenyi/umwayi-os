@@ -46,7 +46,7 @@ HELPER_COMMANDS = ("claude", "muse", "opencode", "codex", "copilot", "kimi", "am
 # (opencode: `auth list` exits 0 with no account; the route CLIs: none was read) and is reported as
 # `sign_in_unchecked`, never as signed in.
 STATUS_COMMANDS = {"claude": ("auth", "status"), "codex": ("login", "status"), "muse": ("usage",)}
-PANEL_HELPERS = ("claude", "muse", "opencode")  # the panel needs one helper each of these three
+PANEL_HELPERS = ("claude", "muse", "opencode")  # Q-1254: only the fallback, when the project's panel names cannot be read; see panel_helpers_of
 STATUS_S = 60  # a status command starts no model turn and must answer within this
 UNCHECKED = "sign_in_unchecked"
 HELPER_MISSING, NO_SIGN_IN = "helper_missing", "no_sign_in_variable"
@@ -625,7 +625,30 @@ def _signed_in(name, environ, project=None, which=None, run=_run, notes=None, fa
         return False
 
 
-def signin_report(project, environ, which=None, run=_run, capture=None, fallback=None, opencode_ok=False) -> dict:
+def panel_helpers_of(project, load=None) -> tuple:
+    """Q-1254: the helper commands of the platforms of the project's own `panel` names (deploy/projects.json), one word each, in order
+    (claude-code is `claude`, a route platform its command). A platform with no helper command here (bedrock) is left out. `load` reads
+    the agents of the root (default: umwayi.agents.load of the project's root). When the names or the file cannot be read, the old default
+    `PANEL_HELPERS` stands. Never raises."""
+    names = list(getattr(project, "panel", ()) or ())
+    if not names:
+        return PANEL_HELPERS
+    try:
+        from pathlib import Path
+        from umwayi import agents as agent_file, routeplatform
+        loaded = load() if load is not None else agent_file.load(Path(getattr(project, "home", "")) / "root")
+        platforms = [agent_file.find(loaded, n).platform for n in names]
+        words = []
+        for plat in platforms:
+            word = "claude" if plat == "claude-code" else (routeplatform.command_of(plat) or plat)
+            if word in HELPER_COMMANDS and word not in words:
+                words.append(word)
+        return tuple(words) or PANEL_HELPERS
+    except Exception:  # noqa: BLE001  no readable agents.yaml yet (the first slice): the default stands
+        return PANEL_HELPERS
+
+
+def signin_report(project, environ, which=None, run=_run, capture=None, fallback=None, opencode_ok=False, panel_helpers=None) -> dict:
     """One line per installed helper command, and how many of the three panel platforms are signed in.
 
     `{"lines", "signed", "installed"}`: `installed` is whether any helper command is on the path; `signed`
@@ -633,6 +656,7 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
     import shutil
     which = which or shutil.which
     lines, signed, installed, unchecked, deferred = [], 0, False, 0, False
+    panel_helpers = panel_helpers or PANEL_HELPERS
     for name in HELPER_COMMANDS:
         if not which(name):
             continue
@@ -657,12 +681,12 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
             lines.append(f"project {project.id}: helper {name}: signed in (login files present, credentials import ok).")
             signed += 1
         elif state is None:
-            if name in PANEL_HELPERS:
+            if name in panel_helpers:
                 unchecked += 1
             lines.append(f"project {project.id}: helper {name}: installed, {UNCHECKED} (it has no status command).")
         elif state:
             lines.append(f"project {project.id}: helper {name}: signed in.")
-            if name in PANEL_HELPERS:
+            if name in panel_helpers:
                 signed += 1
         else:
             seen = status_head(name, environ, project, which, capture) if capture is not None else None
@@ -670,7 +694,8 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
                 seen = f"could not run: {notes[f'{name}_fault']}"
             lines.append(f"project {project.id}: helper {name}: not signed in" + (f" ({seen})" if seen else "")
                          + f" (repair: {SIGNIN_REPAIR[name]}).")
-    return {"lines": lines, "signed": signed, "installed": installed, "unchecked": unchecked, "deferred": deferred}
+    return {"lines": lines, "signed": signed, "installed": installed, "unchecked": unchecked, "deferred": deferred,
+            "panel": tuple(panel_helpers)}
 
 
 def sign_in_problem(report, files_on_volume=None) -> str | None:
@@ -689,15 +714,21 @@ def sign_in_problem(report, files_on_volume=None) -> str | None:
 
 
 
-def panel_short_line(project_id, signed: int, unchecked: int = 0) -> str:
-    """The panel needs one helper each of claude, muse and opencode. A panel helper with no status command (OpenCode)
-    is named as not checked: it is neither counted as signed in nor said to be out."""
+def _and(words) -> str:
+    words = list(words)
+    return ", ".join(words[:-1]) + " and " + words[-1] if len(words) > 1 else "".join(words)
+
+
+def panel_short_line(project_id, signed: int, unchecked: int = 0, platforms=None) -> str:
+    """The panel needs one helper each of the platforms of the project's panel names (Q-1254; `platforms` from `panel_helpers_of`,
+    the old three when None). A panel helper with no status command (OpenCode) is named as not checked: it is neither counted as
+    signed in nor said to be out."""
+    platforms = tuple(platforms) if platforms else PANEL_HELPERS
+    need = f"the panel needs one helper each of {_and(platforms)}"
     if unchecked:
-        return (f"project {project_id}: {signed} of 3 panel platforms signed in, {unchecked} not checkable (no status "
-                "command, so it is judged by its login files and by use): the panel needs one helper each of claude, muse "
-                "and opencode.")
-    return (f"project {project_id}: {signed} of 3 panel platforms signed in: the panel needs one helper each of "
-            "claude, muse and opencode and will do nothing in this container.")
+        return (f"project {project_id}: {signed} of {len(platforms)} panel platforms signed in, {unchecked} not checkable (no status "
+                f"command, so it is judged by its login files and by use): {need}.")
+    return f"project {project_id}: {signed} of {len(platforms)} panel platforms signed in: {need} and will do nothing in this container."
 
 
 def helper_problem(environ, which=None, project=None, run=None) -> str | None:
@@ -944,7 +975,7 @@ def mirror_flag(project, store) -> None:
 def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, environ=None, commit=lambda: None,
               reload=None, now=time.time, out=print, which=None, pin="", version_of=_version_of, logins=None,
               save_logins=None, logins_commit=lambda: None, owner_of=None, chown=os.chown, capture=None,
-              probe=None, session_runner=None, test_mode=False) -> dict:
+              probe=None, session_runner=None, test_mode=False, proxy_starter=None) -> dict:
     """One slice. `logins` is the folder where the private Volume of sign ins is mounted (None: no sign in files, only
     the token variable). Only the folder of the project's owner is read (`project.owner`, a user id); with no owner, or
     no folder for it, no sign in file is copied and a CLI that needs one is not signed in. There is no fallback. `save_logins(payload)` keeps refreshed sign in files (default: write them into `logins`)."""
@@ -974,13 +1005,14 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     if only_first:  # G-0379: the owner sees the most an only-this run can spend before it starts
         out(switches.expected_line(len(session_clis(environ)), *session_creates(project, environ)))
     fallback = {}  # the Claude fallback call is a real model call: at most one per slice, both reports share this
-    report = signin_report(project, environ, which, run, capture, fallback=fallback)
+    panel_cmds = panel_helpers_of(project)  # Q-1254: the platforms of the project's own panel names
+    report = signin_report(project, environ, which, run, capture, fallback=fallback, panel_helpers=panel_cmds)
     for line in report["lines"]:  # one line per helper, names only, before anything is restored or started
         out(line)
     # a deferred check says nothing yet, and with sign in files to install the OpenCode answer comes after the import
     held = report["deferred"] or bool(logins and report["unchecked"])
-    if report["installed"] and report["signed"] < 3 and not held:
-        out(panel_short_line(project.id, report["signed"], report["unchecked"]))
+    if report["installed"] and report["signed"] < len(panel_cmds) and not held:
+        out(panel_short_line(project.id, report["signed"], report["unchecked"], panel_cmds))
     # the owner's own folder, or none: a project never reads another user's folder, and has no fallback to the admin's
     login_base = login_store.owner_base(logins, getattr(project, "owner", None)) if logins else None
     on_volume = login_store.present(login_base) if logins else {}
@@ -1019,7 +1051,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         if staged is not None:
             result["seed"] = staged
         if logins:
-            installed = login_store.install(login_base, project.home, (owner_of or _owner_of)(project), chown)
+            installed = login_store.install(login_base, project.home, (owner_of or _owner_of)(project), chown, off=logins_off(environ))
             out(login_store.line(project.id, installed))
             imported = import_opencode(project, run, capture, out, which)
             if imported is not None:
@@ -1027,11 +1059,11 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             if imported == 0:
                 warm_opencode_catalog(project, out, which)  # G-0438
             again = signin_report(project, environ, which, run, capture, fallback=fallback,
-                                  opencode_ok=imported == 0 and bool(on_volume.get("opencode")))
+                                  opencode_ok=imported == 0 and bool(on_volume.get("opencode")), panel_helpers=panel_cmds)
             for text in again["lines"]:
                 out(text)
-            if held and again["signed"] < 3:  # the line that was held back, now with real counts
-                out(panel_short_line(project.id, again["signed"], again["unchecked"]))
+            if held and again["signed"] < len(panel_cmds):  # the line that was held back, now with real counts
+                out(panel_short_line(project.id, again["signed"], again["unchecked"], panel_cmds))
             if sign_in_problem(again) is not None:
                 out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[NO_SIGN_IN]}. Nothing was started.")
                 return dict(result, exit=3, why=NO_SIGN_IN)
@@ -1140,7 +1172,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         threading.Thread(target=keep_flag, daemon=True).start()
         argv = as_user(project, ["python3", "-B", "-m", "deploy.driver", "run", project.id, "--slice-seconds", str(driver_s)])
         try:
-            result["exit"] = run(argv, cwd=TOOL, env=env, timeout=slice_s + MARGIN_S)
+            with harness_proxy(login_base, environ, out, project.id, starter=proxy_starter) as proxy_env:  # G-0560
+                env.update(proxy_env)
+                result["exit"] = run(argv, cwd=TOOL, env=env, timeout=slice_s + MARGIN_S)
         except subprocess.TimeoutExpired:
             result["exit"], result["why"] = 2, "driver_timeout"
         done.set()
@@ -1189,6 +1223,40 @@ def _note_refused(result, refused) -> None:
     """G-0412: a refused count above 0 stays in the slice report (the key is absent when nothing was refused)."""
     if isinstance(refused, int) and refused > 0:
         result["sign_in_refused"] = max(refused, result.get("sign_in_refused", 0))
+
+
+def logins_off(environ=None) -> tuple:
+    """G-0553: the CLIs whose sign in files must not be copied into a slice because the owner has not switched the route on. Today only
+    `bedrock` (a paid route, off by default: `umwayi/clienable.py`; the owner switches it on with `python3 -m deploy.container cli PROJECT enable bedrock`). G-0559: the two harness routes are on by default (owner order 2026-12-24), so the files copy by default; a word 0 for both and for `bedrock` returns `("bedrock",)`."""
+    from umwayi import clienable
+    on = clienable.is_on("bedrock", environ)  # G-0560: the two harness routes no longer get the files; they reach Bedrock through the credential proxy (harness_proxy)
+    return () if on else ("bedrock",)
+
+
+@__import__("contextlib").contextmanager  # G-0560: no new import line above (the docs pin line numbers of this file)
+def harness_proxy(login_base, environ, out, project_id, starter=None):
+    """G-0560: while a Bedrock harness route (`bedrock-opencode`, `bedrock-aider`) is on and the project has a login folder, run the credential proxy
+    (deploy/proxylaunch.py) around the driver. Yields the two environment words for the driver, or `{}` (switch off, no folder, or the proxy did not
+    start: then every harness run is refused by umwayi with `Bedrock harness: no credential proxy, run refused`; the files are never handed over instead).
+    The folder is the `.aws` folder of the project owner's login folder on the Volume, read by the proxy as root."""
+    from umwayi import clienable
+    if login_base is None or not any(clienable.is_on(cli, environ) for cli in ("bedrock-opencode", "bedrock-aider")):
+        yield {}
+        return
+    from deploy import proxylaunch
+    start = starter or proxylaunch.running
+    manager = start(os.path.join(login_base, ".aws"), require_root=True)
+    try:
+        info = manager.__enter__()
+    except proxylaunch.ProxyUnavailable as e:
+        out(f"project {project_id}: {e}. Harness runs on Bedrock are refused this slice.")
+        yield {}
+        return
+    try:
+        out(f"project {project_id}: Bedrock credential proxy running (separated from the project user: {proxylaunch.separated()}).")
+        yield info["env"]
+    finally:
+        manager.__exit__(None, None, None)
 
 
 def _end_logins(project, base, save, commit, out) -> int:
@@ -1442,7 +1510,7 @@ def probe_routes(owner, logins_mount, work, run=subprocess.run, ensure=None, out
         os.makedirs(home, mode=0o700, exist_ok=True)
         for folder in (home, cwd):
             os.chown(folder, *owner_ids)
-        installed = login_store.install(base, home, owner_ids, os.chown)
+        installed = login_store.install(base, home, owner_ids, os.chown, off=logins_off(environ))
         reasons = installed.get("reasons", {})
         os.environ["HOME"] = home
         os.environ["TMPDIR"] = cwd

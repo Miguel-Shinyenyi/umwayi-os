@@ -12,6 +12,8 @@ from unittest import mock
 from umwayi import agents, clisession, helpersession, panel, routeplatform, routetable
 
 REPO = Path(__file__).resolve().parent.parent
+BEDROCK_IDS = ["gptoss20b", "gptoss120b", "qwen-coder", "qwen-next", "minimax", "nova-lite", "nova-micro", "nova2-lite"]
+BEDROCK_BUILDERS = [f"u-bedrock-{h}-{i}" for h in ("opencode", "aider") for i in BEDROCK_IDS]
 UUID1 = "0f8fad5b-d9cb-469f-a165-70867728950e"
 NONCE = "a1b2c3d4e5f60718"
 LINE = f'{panel.TAG} {NONCE} {{"verdict": "accept", "codes": ["ok"], "line": "fine"}}'
@@ -137,7 +139,7 @@ class SeatingTests(unittest.TestCase):
         project = [p for p in raw["projects"] if p.get("id") == "self"][0]
         self.assertEqual(project["panel"], ["u-guide", "u-opencode", "u-copilot", "u-droid", "u-bedrock-qwen", "u-bedrock-nova"])  # G-0394, Muse benched 2026-12-23; the owner seated two Bedrock agents 2026-12-24 (one helper word, so one judge seat at a time)
         self.assertEqual(project["guides"], ["u-guide2", "u-copilot", "u-opencode"] + [f"u-{c}" for c in ['droid', 'codex', 'vibe', 'agy', 'cursor', 'grok']] + ["u-bedrock-qwen"])  # hermes is a builder only: a reader of it cannot start. G-0424: the other CLI agents join  # G-0391: OpenCode is unbenched
-        self.assertEqual(project["builders"], ["u-builder", "u-copilot-build", "u-opencode-build"] + [f"u-{c}-build" for c in ['droid', 'codex', 'vibe', 'agy', 'cursor', 'grok', 'hermes']])
+        self.assertEqual(project["builders"], ["u-builder", "u-copilot-build", "u-opencode-build"] + [f"u-{c}-build" for c in ['droid', 'codex', 'vibe', 'agy', 'cursor', 'grok', 'hermes']] + BEDROCK_BUILDERS)  # G-0559: the owner added the 16 Bedrock harness agents 2026-12-24
         self.assertEqual(project["testers"], ["u-tester", "u-copilot", "u-opencode"] + [f"u-{c}" for c in ['droid', 'codex', 'vibe', 'agy', 'cursor', 'grok']])
         self.assertIn("u-copilot", project["panel"])  # G-0394: copilot and OpenCode both sit on the five name panel
 

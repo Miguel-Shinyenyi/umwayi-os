@@ -266,7 +266,7 @@ class PromptFileTests(unittest.TestCase):
         return made, stack
 
     def test_the_prompt_goes_to_a_private_file_that_goes_away(self):
-        (path, region), stack = self.prepared()
+        (path, region, profile), stack = self.prepared()
         folder = os.path.dirname(path)
         self.assertEqual(region, "us-east-1")
         self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o700)
@@ -276,7 +276,7 @@ class PromptFileTests(unittest.TestCase):
         self.assertFalse(os.path.exists(folder))
 
     def test_the_region_comes_from_the_bedrock_provider_of_units(self):
-        (path, region), stack = self.prepared(provider=mock.Mock(region="eu-west-2"))
+        (path, region, profile), stack = self.prepared(provider=mock.Mock(region="eu-west-2", profile=None))
         self.assertEqual(region, "eu-west-2")
         stack.close()
 
@@ -292,8 +292,8 @@ class FakeCliTests(unittest.TestCase):
         run.budget = None
         stack = ExitStack()
         self.addCleanup(stack.close)
-        path, region = run._prepare_bedrock(stack)
-        argv, _ = agents.build_argv(run.agent, agents.RUN, str(fake.exe), fake.base, "python3", prompt=PROMPT, bedrock=(path, region))
+        path, region, profile = run._prepare_bedrock(stack)
+        argv, _ = agents.build_argv(run.agent, agents.RUN, str(fake.exe), fake.base, "python3", prompt=PROMPT, bedrock=(path, region, profile))
         code, out, err = fake.run(argv, mode)
         return fake, argv, code, out, err
 
@@ -469,7 +469,7 @@ class SpendTests(unittest.TestCase):
     def test_tokens_are_priced_at_the_rates_of_units(self):
         u = self.load_units()
         reading = units.reading(u, "bedrock", self.report({"input": 1_000_000, "output": 500_000}), True, 10 ** 6)
-        self.assertEqual((reading.tag, reading.micros), (units.DECLARED, 1_000_000 + 1_500_000))
+        self.assertEqual((reading.tag, reading.micros), (units.MEASURED, 1_000_000 + 1_500_000))  # Q-1259
         small = units.reading(u, "bedrock", self.report({"input": 120, "output": 45}), True, 10 ** 6)
         self.assertEqual(small.micros, 120 * 1 + 45 * 3)  # micros per million tokens at 1 and 3 dollars
 

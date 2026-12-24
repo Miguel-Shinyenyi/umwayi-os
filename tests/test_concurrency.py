@@ -132,7 +132,7 @@ class ReservationTests(BudgetCase):
     def reserve(self, run, agent="reviewer"):
         """The one-step write of agents.py, called as two runs that both passed the first check would call it."""
         me = types.SimpleNamespace(root=self.root, clock=lambda: WHEN,
-                                   agent=types.SimpleNamespace(name=agent, platform="claude-code"))
+                                   agent=types.SimpleNamespace(name=agent, platform="claude-code", provider="", model=""))  # G-0561: the reserve row carries the provider and model
         step = next(v for v in vars(agents).values() if isinstance(v, type) and "_reserve_entry" in vars(v))
         me._budget_log = step._budget_log.__get__(me)
         return step._reserve_entry(me, units.load(self.root, WHEN), run, WHEN, None, "R-1")

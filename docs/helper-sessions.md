@@ -93,6 +93,7 @@ run on a real helper, and the flip is an edit of this table (a test lists every 
 | grok | Grok | `-r ID` | unverified (trial, assumed until a real run) |
 | hermes | Hermes | `--resume ID` (id `local-` and 64 hex, read from the `hermes --resume ID` line) | verified on the Mac, 2026-12-21 (create and resume) |
 | bedrock | Amazon Bedrock | none: one Converse call per turn, nothing resumes | unverified (trial, no real call was made) |
+| bedrock-aider | Aider on Amazon Bedrock | none: one `aider --message-file` run per turn, nothing resumes (history files are off or private) | unverified (file task passed on 8 models on Modal 2026-12-24, no resume tested) |
 
 ## Decisions log
 
@@ -301,7 +302,7 @@ The first run of a trial CLI shows whether these words work. A run that fails is
 3. The next start of the task takes the next fresh helper. When no helper is free the line says `Ask me first`.
 4. An accepted trial CLI takes a seat with no probe record (`routeswitch.trial_seat`). A built CLI still needs its probe.
 
-A failure still counts the same way for a built CLI. The panel does not seat a trial CLI (`PANEL_PLATFORMS` holds built ones only).
+A failure still counts the same way for a built CLI. The panel seats a trial CLI too: `PANEL_PLATFORMS` holds the built and the trial platforms. A platform of `NO_READ_ONLY` (amp, hermes, bedrock-aider) is never drawn as a judge.
 
 ## G-0450: holding sessions outside the slice (owner, 2026-12-22)
 
@@ -315,4 +316,4 @@ Question: how do the helpers avoid reaching their usage limit together, so a hel
 
 ## G-0548: Bedrock (owner, 2026-12-23)
 
-Amazon Bedrock is a TRIAL route with no session: one Converse call per turn, the prompt in a private file. See [bedrock.md](bedrock.md) for the argument list, the credentials, the credit rules and the owner text.
+Amazon Bedrock is a TRIAL route with no session: one Converse call per turn, the prompt in a private file. See [bedrock.md](bedrock.md) for the argument list, the credentials, the credit rules and the owner text. Aider as a builder harness on the same credits (not wired into the agent runner yet) is in [bedrock-harnesses.md](bedrock-harnesses.md).

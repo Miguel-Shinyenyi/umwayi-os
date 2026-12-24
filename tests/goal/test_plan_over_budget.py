@@ -42,7 +42,7 @@ class PlanOverBudgetTests(cs.CmdCase):
         goal = self.over_start([cs.plan_line(tasks=2)])
         g = gs.read_goal(self.root, goal)
         self.assertEqual(g["refused"], "budget")
-        self.assertEqual(self.err, [refused_line(goal)])
+        self.assertEqual(self.err[:1], [refused_line(goal)])
         self.assertIn(str(OVER_SPEND), self.err[0])
         self.assertIn(str(PLAN_BUDGET), self.err[0])
         self.assertIn("UU", self.err[0])
@@ -82,7 +82,7 @@ class PlanOverBudgetTests(cs.CmdCase):
         goal = self.over_start([{"print": "hello"}])
         g = gs.read_goal(self.root, goal)
         self.assertEqual(g["refused"], "budget")
-        self.assertEqual(self.err, [no_kept_line(goal)])
+        self.assertEqual(self.err[:1], [no_kept_line(goal)])
         goal_dir = gs.goal_dir(self.root, goal)
         self.assertFalse((goal_dir / "plan.json").exists())
         self.assertFalse((goal_dir / gs.KEPT_PLAN_REL).exists())
@@ -93,7 +93,7 @@ class PlanOverBudgetTests(cs.CmdCase):
                          scripts=[{"steps": [{"print": "hello"}], "spend": 5}])
         self.assertEqual(code, 2, self.err)
         goal = gs.list_goals(self.root)[-1]
-        self.assertEqual(self.err, [f"No: the plan of goal {goal} was refused (unclear). "
+        self.assertEqual(self.err[:1], [f"No: the plan of goal {goal} was refused (unclear). "
                                     f"The goal stays without packets; start a new goal."])
         goal_dir = gs.goal_dir(self.root, goal)
         self.assertFalse((goal_dir / "plan.json").exists())

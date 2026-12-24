@@ -2,13 +2,13 @@
 
 ## Purpose
 
-Run umwayi-os helpers on Amazon Bedrock models through the AWS CLI v2. The route is one more route platform (`bedrock`, program `aws`), like Droid or Vibe, so an agent row of agents.yaml can name it as a judge, guide or tester. It is text only: one Converse call, no tools, so it never builds. It is a paid route (`free: false` in the route table) and public work only.
+Run umwayi-os helpers on Amazon Bedrock models through the AWS CLI v2. The route is one more route platform (`bedrock`, program `aws`), like Droid or Vibe, so an agent row of agents.yaml can name it as a judge, guide or tester. It is text only: one Converse call, no tools, so it never builds. It is a paid route (`free: false` in the route table) and public work only. OpenCode and Aider as builders on this route: [bedrock-harnesses.md](bedrock-harnesses.md).
 
 ## Current state
 
 Built in G-0548 (guide row G-0376, owner order 2026-12-23). Not run against a real account: every test uses a fake `aws` script. The first real call waits for the owner's recorded yes.
 
-- Route: `umwayi/routetable.py` entry `bedrock`; platform words in `umwayi/routeplatform.py` (a TRIAL route, so a failure is logged and the seat shuffles). The route is off until the owner enables it (`DEFAULT_OFF` in `umwayi/clienable.py`).
+- Route: `umwayi/routetable.py` entry `bedrock`; platform words in `umwayi/routeplatform.py` (a TRIAL route, so a failure is logged and the seat shuffles). The text route is off until the owner enables it (`DEFAULT_OFF` in `umwayi/clienable.py`); the two harness routes are on by default (`docs/bedrock-harnesses.md`).
 - Argument list, built by `routeplatform.bedrock_argv`, with `PATH` standing for the temp file of the run:
 
 ```
@@ -18,11 +18,15 @@ aws bedrock-runtime converse --model-id MODEL --messages file://PATH/messages.js
   The prompt sits in `messages.json` (`[{"role":"user","content":[{"text":PROMPT}]}]`) inside a private folder (mode 0700, the file mode 0600) that goes away when the run ends. The list holds no prompt and no secret. The child environment is the route environment: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` and `AWS_BEARER_TOKEN_BEDROCK` are removed from it, and no new name is added.
 - Model ids come from `models:` of the agent row, first id first. A usage limit moves a run to the next id (`umwayi/modelturn.py`, as for the other route CLIs). No id is written in code.
 - Region: `providers.bedrock.region` of units.yaml, else `us-east-1`. It is an argument, never an environment word.
+- Profile (G-0553): the route passes no `--profile` by default, so the AWS CLI uses the `[default]` profile of the two copied files (what `aws configure` writes). The owner's CLI profile of the guide's tests is named `umwayi-os`. To use another name, set `providers.bedrock.profile: NAME` in units.yaml (read like `region`: 1 to 64 letters, digits, `-`, `_` or `.`; anything else is refused by `units.load` and by the driver with the fixed line `Bedrock: the profile name must be 1 to 64 letters, digits, dash, underscore or dot. Nothing was started.`). The profile must exist in the files on the Volume. The exact argument list of a real call, no secret in it:
+  `aws bedrock-runtime converse --model-id MODEL --messages file://PRIVATE_TMP/messages.json --inference-config maxTokens=4096 --region us-east-1 --output json --no-cli-pager`
+  and, only when the key is set, `--profile NAME` after `--no-cli-pager`. `PRIVATE_TMP` is the private 0700 folder of the run (it goes away at the end), and the prompt is only in that file.
+- Login files (G-0553): `.aws/credentials` and `.aws/config` are copied into a slice only while the Bedrock route is switched on. The one line is the `off=logins_off(environ)` argument of `login_store.install` in `deploy/container.py`; `logins_off` returns `("bedrock",)` while none of `bedrock`, `bedrock-opencode` and `bedrock-aider` is on (`bedrock` is off by default; the two harness switches are on by default since the owner's order of 2026-12-24, so the files copy by default), and `install` then skips the CLI without reading its files. The slice line says `bedrock off`. With the route off no `.aws` copy exists in the home, so nothing is collected back; `remove` deletes any `.aws` copy at the end of every slice as for the other CLIs (`_end_logins`, unchanged).
 - Reply: the `text` blocks of `output.message.content[]` are joined; `toolUse` and `reasoningContent` blocks are skipped. Tokens (G-0552): AWS `TokenUsage` may also hold `cacheReadInputTokens` and `cacheWriteInputTokens`, and `inputTokens` may leave them out (Kimi K3.1 showed 7 input tokens on prompts of about 1000). Input tokens for spend are `inputTokens` + `cacheReadInputTokens` + `cacheWriteInputTokens`, all at the input rate (conservative: a cache read is often cheaper, a write may cost more). When the reply names neither cache field and `totalTokens` is more than input plus output, the difference counts as input too (`unsplit`). The settle line keeps the split (`input`, `cache_read`, `cache_creation`). `usage.inputTokens` (so counted) and `usage.outputTokens` are priced at `models.NAME.input` and `models.NAME.output` of units.yaml with `platforms.bedrock.reading: tokens`. A call that printed nothing failed and counts zero tokens.
 - Limits: `ThrottlingException`, `ServiceQuotaExceededException` and `Too many requests` are a usage limit. The helper is out for one hour (`limitwindows.WINDOWS`) and the seat swaps by the same `UMWAYI_SEATS` rule as every other route. `ExpiredTokenException`, `AccessDeniedException` and `Unable to locate credentials` read as `no_login`.
 - Refusals, each one fixed line: an Anthropic model id (`anthropic` or `claude` in it) gives `Bedrock: Anthropic models are not used on this route (Marketplace agreement)`; an id outside gpt-oss, Qwen, Kimi, GLM, Gemma, MiniMax, Nova and Ergo gives `Bedrock: model ID is not in the owner's list (gpt-oss, Qwen, Kimi, GLM, Gemma, MiniMax, Nova, Ergo)`; a Legacy id or a model that is no text model gives `Bedrock: model ID is marked Legacy or is not a text model on its AWS card` (lists in `routeplatform.py`, AWS model cards read 2026-12-23; recheck Legacy status before a change); an agent with `writes: true` is refused (text only); no AWS login file gives `Bedrock: no AWS login found, route off`; a root that is not marked `public: true` or has no `bedrock` provider in units.yaml is refused before any call.
 - Redaction: `scribe.scrub_message` and `deploy.container.scrub_head` remove an access key id, a 40 character secret key and a Bearer or `AWS_BEARER_TOKEN_BEDROCK=` pair.
-- Image: `deploy/imagecmds.py` `AWSCLI_COMMANDS` is a checked download. The version (2.44.7) and the sha256 were read on 2026-12-23 after the owner allowed the download; the PGP signature was not verified (no gpg on the machine). `tests/test_g0548_bedrock.py` fails while either is a placeholder, so the image cannot ship with them.
+- Image: `deploy/imagecmds.py` `AWSCLI_COMMANDS` is a checked download. Version 2.44.7 was read on 2026-12-23 from `CHANGELOG.rst` of `aws/aws-cli` on branch `v2` (raw.githubusercontent.com). Claude Code (the owner's builder session) downloaded the x86_64 zip over HTTPS from `https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.44.7.zip` with the owner's permission on 2026-12-23 and computed its sha256 with `shasum -a 256` (80820711 bytes). The unversioned latest zip of that day gave the same hash. The PGP signature was not verified (no gpg on the machine); AWS publishes a `.sig` and the key fingerprint `FB5D B77F D5C1 18B8 0511 ADA8 A631 0ACC 4672 475C` but no checksum. The pin is real, not a placeholder; `tests/test_g0548_bedrock.py` still fails if either value turns back into a placeholder.
 - Not wired on purpose: the slice probe, the session probe, the judge probe and the sign in status command. Each would send a model call or an AWS call by itself, and the owner's rule is no automatic call.
 
 ## Set the credentials and turn the route on
@@ -36,6 +40,12 @@ The owner does this by hand. umwayi never creates, reads, prints or logs a key.
 5. Say yes in writing for the first real call (the credit rules below). Only then type `accept bedrock` in `.umwayi/routes-accepted.txt` if the route may take a seat in the shuffle. Without that line an agent row still runs when named.
 
 With no file under `.aws` the gate check `sign in` fails with `Bedrock: no AWS login found, route off`.
+
+## Owner decisions and what is unproven
+
+- Done: one real converse call by the owner on 2026-12-23 (`openai.gpt-oss-20b-1:0` failed on a wrong id); the bench of 72 calls ran on Modal.
+- Seen: the AccessDenied path for `global.zai.glm-5.4`; the cause is that the model is not available for the account, not a policy error.
+- Unproven: the login files reaching a slice on Modal (and the switch above that keeps them off until the route is on).
 
 ## Credit rules (owner, 2026-12-23)
 

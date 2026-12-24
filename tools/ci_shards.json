@@ -1412,6 +1412,10 @@
    "seconds": 0.1,
    "shard": 1
   },
+  "tests/test_g0380_aider.py": {
+   "seconds": 7.5,
+   "shard": 4
+  },
   "tests/test_g0380_modal_test_4.py": {
    "seconds": 0.0,
    "shard": 5
@@ -1971,6 +1975,34 @@
   "tests/test_g0552_bedrock_usage.py": {
    "seconds": 7.5,
    "shard": 6
+  },
+  "tests/test_g0553_bedrock_followup.py": {
+   "seconds": 7.5,
+   "shard": 3
+  },
+  "tests/test_g0554_bedrock_opencode.py": {
+   "seconds": 7.5,
+   "shard": 1
+  },
+  "tests/test_g0556_gap_waits.py": {
+   "seconds": 7.5,
+   "shard": 5
+  },
+  "tests/test_g0557_harness_gaps.py": {
+   "seconds": 7.5,
+   "shard": 2
+  },
+  "tests/test_g0558_logs.py": {
+   "seconds": 7.5,
+   "shard": 6
+  },
+  "tests/test_g0560_bedrock_proxy.py": {
+   "seconds": 7.5,
+   "shard": 4
+  },
+  "tests/test_g0561_gaps.py": {
+   "seconds": 7.5,
+   "shard": 3
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,

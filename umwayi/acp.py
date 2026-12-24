@@ -699,6 +699,18 @@ class Chat:
             return ("failed", f.why, f.lines)
 
 
+def _usage_of(result):
+    """G-0557: `(input, output)` token counts from the `usage` object of a `session/prompt` result (`inputTokens`, `outputTokens`; also under `_meta`), or None
+    when the answer has none or the numbers are not plain non negative integers. Only numbers are read, never text."""
+    for holder in (result, result.get("_meta") if isinstance(result.get("_meta"), dict) else {}):
+        u = holder.get("usage")
+        if isinstance(u, dict):
+            a, b = u.get("inputTokens"), u.get("outputTokens")
+            if all(isinstance(n, int) and not isinstance(n, bool) and 0 <= n < 10 ** 9 for n in (a, b)):
+                return (a, b)
+    return None
+
+
 class Run(Chat):
     """W9.13: one non-interactive turn of an OpenCode agent, for a goal helper.
 
@@ -735,6 +747,7 @@ class Run(Chat):
                           [f"The agent answered the prompt with an error{error_tag(msg)}. The run ended (exit 2)."])
         result = msg.get("result") if isinstance(msg.get("result"), dict) else {}
         reason = result.get("stopReason") if isinstance(result.get("stopReason"), str) else "(none)"
+        self.usage = _usage_of(result)  # G-0557: the token counts of the answer when the agent gives them (UNPROVEN for OpenCode 2.3.0: no real run was read)
         return ("done", safe_text(reason)[:40])
 
     def run(self):

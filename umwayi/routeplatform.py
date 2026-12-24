@@ -16,17 +16,18 @@ A route run is cooperative: no hook runs inside the CLI. A reader (judge, guide,
 deny tools; a builder gets the write words only when its agent row says `writes: true`. See docs/helper-sessions.md."""
 from __future__ import annotations
 
+import os
 import re
 
 from umwayi import clisession
 from umwayi import routetable
 
 BUILT = ("copilot", "codex", "droid", "vibe", "antigravity")  # G-0388: each passed one real smoke on the Mac (a verdict line through its own reader)
-TRIAL = ("cursor", "grok", "hermes", "bedrock")  # G-0548: Bedrock is a trial route (a failure is logged and shuffled), no session shape: FILE_PROMPT. G-0391: a shape and the words of the CLI's own --help, not proven yet (G-0398: amp, gemini, kimi left, see FREE_RULE)
+TRIAL = ("cursor", "grok", "hermes", "bedrock", "bedrock-aider")  # G-0548: Bedrock is a trial route (a failure is logged and shuffled), no session shape: FILE_PROMPT. G-0391: a shape and the words of the CLI's own --help, not proven yet (G-0398: amp, gemini, kimi left, see FREE_RULE)
 # G-0398 (Q-1163): the Mac test of 2026-12-21 showed three CLIs that cannot run on the free rule. They stay declared, a start is refused
 # with the fixed words `not usable on the free rule (REASON)`, and the reason is one fact of that test, never a guess.
 FREE_RULE = {"amp": "needs paid credits", "kimi": "no read only turn", "gemini": "client retired for individuals"}
-NO_READ_ONLY = ("amp", "hermes")  # their --help has no word that makes a run read only: only a builder (writes: true) may start
+NO_READ_ONLY = ("amp", "hermes", "bedrock-aider")  # G-0557: Aider edits files, so only a builder may start it  # their --help has no word that makes a run read only: only a builder (writes: true) may start
 # G-0451 (hermes as a reader, owner 2026-12-22): `hermes chat --help` has `-t TOOLSETS` and `hermes tools list` names the toolsets (terminal, file,
 # code_execution, browser, web, vision, skills, todo, memory ...). `file` holds reads and writes together and `terminal` and `code_execution`
 # run commands, so a toolset list without them could stop writes but would also stop reading the repo, and what a toolset list really
@@ -49,7 +50,9 @@ MAX_REPLY = 64 * 1024
 # call, so nothing is resumed) and its prompt never sits on the command line: `agents.py` writes the messages JSON to a private file and the
 # argv holds only `file://PATH`. The model id always comes from the agent row (`models:`), never from this module. Text only: the Converse call
 # has no tools here, so a builder (`writes: true`) is refused.
-FILE_PROMPT = ("bedrock",)
+FILE_PROMPT = ("bedrock", "bedrock-aider")  # G-0557: the Aider route keeps its prompt in a private file too (aiderbedrock.prepare)
+BEDROCK_PROFILE = re.compile(r"[A-Za-z0-9._-]{1,64}")  # G-0553: an AWS profile name
+BEDROCK_PROFILE_LINE = "Bedrock: the profile name must be 1 to 64 letters, digits, dash, underscore or dot. Nothing was started."
 BEDROCK_REGION = "us-east-1"  # the default; units.yaml `providers.bedrock.region` overrides it (passed as `--region`, never in the environment)
 BEDROCK_MAX_TOKENS = 4096  # `--inference-config maxTokens=N`: the longest reply of one call
 _REGION = re.compile(r"[a-z]{2}(?:-[a-z]+)+-[0-9]{1,2}")
@@ -112,9 +115,9 @@ def bedrock_refused(model):
     return None
 
 
-def bedrock_argv(command_path, model, messages_file, region=None) -> list:
+def bedrock_argv(command_path, model, messages_file, region=None, profile=None) -> list:
     """G-0548: the argument list of one Bedrock Converse call: `aws bedrock-runtime converse --model-id ID --messages file://PATH
-    --inference-config maxTokens=N --region R --output json --no-cli-pager`. No prompt and no key is in it. `messages_file` is the path of
+    --inference-config maxTokens=N --region R --output json --no-cli-pager`, plus `--profile NAME` when `profile` is a valid name (G-0553). No prompt and no key is in it. `messages_file` is the path of
     the private file that holds `[{"role":"user","content":[{"text":PROMPT}]}]` (`bedrock_messages`). Raises ValueError with a fixed line."""
     if not isinstance(model, str) or not model_word_ok(model):
         raise ValueError(BEDROCK_NO_MODEL_LINE)
@@ -122,8 +125,13 @@ def bedrock_argv(command_path, model, messages_file, region=None) -> list:
     if refused:
         raise ValueError(refused)
     where = region if isinstance(region, str) and _REGION.fullmatch(region) else BEDROCK_REGION
-    return [command_path, "bedrock-runtime", "converse", "--model-id", model, "--messages", "file://" + str(messages_file),
+    argv = [command_path, "bedrock-runtime", "converse", "--model-id", model, "--messages", "file://" + str(messages_file),
             "--inference-config", f"maxTokens={BEDROCK_MAX_TOKENS}", "--region", where, "--output", "json", "--no-cli-pager"]
+    if profile is not None:  # G-0553: only a valid name, else a fixed line; the name is the only thing printed
+        if not isinstance(profile, str) or not BEDROCK_PROFILE.fullmatch(profile):
+            raise ValueError(BEDROCK_PROFILE_LINE)
+        argv += ["--profile", profile]
+    return argv
 
 
 def bedrock_messages(prompt) -> str:
@@ -177,7 +185,7 @@ _VIBE_WRITE = ("--auto-approve",)
 # G-0444 (the owner, 2026-12-22: "use the models as they are until usage limit response and switch between them"): a CLI that has
 # a model flag in the route table may be given further model words in agents.yaml (`models:`). The first candidate is always the
 # CLI's own default (no model flag, as every run is now); a further word is sent only after a usage limit reply of the one before.
-MODEL_PLATFORMS = ("codex", "droid", "vibe", "antigravity", "copilot", "cursor", "grok", "hermes", "bedrock")  # G-0448: every route CLI whose own --help names a model flag (`copilot --model`, `agent --model`, `grok -m/--model`, `hermes chat -m/--model`); `amp --help` names none (only --mode), `kimi` is declared and refused (FREE_RULE)
+MODEL_PLATFORMS = ("codex", "droid", "vibe", "antigravity", "copilot", "cursor", "grok", "hermes", "bedrock", "bedrock-aider")  # G-0557: the Aider route names its models in `models:` like bedrock. G-0448: every route CLI whose own --help names a model flag (`copilot --model`, `agent --model`, `grok -m/--model`, `hermes chat -m/--model`); `amp --help` names none (only --mode), `kimi` is declared and refused (FREE_RULE)
 MODEL_WORD_RULE = "1 to 64 letters, digits, '.', '_', ':', '/' or '-', not starting with '-', and not the word default"
 _MODEL_WORD = re.compile(r"[A-Za-z0-9._/:][A-Za-z0-9._/:-]{0,63}")
 
@@ -270,7 +278,7 @@ def command_of(name):
     return None if route is None else route.command
 
 
-def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=False, model=None, messages_file=None, region=None) -> list:
+def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=False, model=None, messages_file=None, region=None, profile=None) -> list:
     """The argument list of one run of a BUILT CLI, the prompt last (the caller passes `skip=len(argv) - 1` to the flag guard).
     `session_id` is the id the CLI printed in its first turn (never one of ours); `resume` says to continue it. A reader gets the
     deny words, a builder the write words. Raises ValueError for a CLI that is not built."""
@@ -281,7 +289,10 @@ def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=Fa
     if cli == "bedrock":  # G-0548: the prompt is in the file `messages_file`, never in the list; a placeholder shows the shape of a preview
         if write:
             raise ValueError(BEDROCK_TEXT_ONLY_LINE)
-        return bedrock_argv(command_path, model, messages_file or "PROMPT-FILE", region)
+        return bedrock_argv(command_path, model, messages_file or "PROMPT-FILE", region, profile)
+    if cli == "bedrock-aider":  # G-0557: the prompt is in the private file next to `messages_file` (aiderbedrock.prepare), never in the list
+        from umwayi import aiderbedrock  # late: aiderbedrock reads this module
+        return aiderbedrock.argv(command_path, os.path.dirname(str(messages_file)) if messages_file else "PRIVATE-DIR", model)
     usable = resume and isinstance(session_id, str) and clisession.valid_id(session_id, SHAPE_OF.get(cli, cli))
     mwords = model_words(cli, model)  # G-0444: empty for the CLI's own model
     if mwords and cli == "codex":

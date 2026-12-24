@@ -109,6 +109,8 @@ MAX_LOOP_RESTARTS = 3  # restarts of the loop in one slice, so a loop that exits
 LEFT_ENV = "UMWAYI_LOOP_LEFT_S"  # G-0501: umwayi/goalloop.py reads it: the seconds left before the loop's deadline when the loop starts
 LINE_LOOP_NO_AGAIN = "Loop: not started again, the day's budget is spent (open mode is off)"  # G-0499
 LINE_LOOP_AGAIN = "Loop: started again for the rest of the slice ({n} s left)"
+LINE_END_ASKED = "Loop end asked (SIGUSR1): reason {word}; used {used} s, left {left} s"  # Q-1258: one line at each place the driver sends it, the word says why
+LINE_SLICE_EARLY = "Slice ends early: nothing can start (reason {word})"  # Q-1258: e2e19 ended its loop at 1433 of 3600 s with only waits for the owner
 QUEUE_AGE_SLICES = 2
 LINE_QUEUE_LATER = "Panel: the queue decisions wait for the reserved end of a slice (the loop was ended early; {n} of {m})."
 VOTE_SHARE = 0.6  # G-0453: the panel's vote steps after a slice (and the one before it) use at most this share of slice_seconds
@@ -751,6 +753,7 @@ class Driver:
                                  "or a plan or a question that waits). The loop ends after the work in hand, the panel "
                                  "acts, and the next slice starts.")
                     if why is not None:
+                        self.out(LINE_END_ASKED.format(word=why, used=int(self.mono() - begun), left=max(0, int(deadline - self.mono()))))
                         for proc, _tail, _reader in kids:
                             try:
                                 proc.send_signal(signal.SIGUSR1)  # to the loop only: its children go to their own end
@@ -783,6 +786,7 @@ class Driver:
                     if not plan_asked:
                         plan_asked = True
                         self.out(f"Project {self.p.id}: every build loop ended. The plan lane is asked to end after the work in hand.")
+                        self.out(LINE_END_ASKED.format(word="loop_ended", used=int(self.mono() - begun), left=max(0, int(deadline - self.mono()))))
                     try:
                         kids[-1][0].send_signal(signal.SIGUSR1)
                     except (ProcessLookupError, PermissionError):
@@ -888,6 +892,7 @@ class Driver:
         loop_s = int(self.mono() - loop_from)
         panel_from = self.mono()
         self._slice_why = result.reason  # G-0468: `queue_turn` reads how the loop ended
+        self._queued_before = self.queued_tasks()  # G-0556: what the panel step makes startable is told from this
         self.seat_summary()
         self.cost_summary()
         self.review_wait()  # the review lane of this slice ends before the steps after it: never two at once
@@ -906,9 +911,21 @@ class Driver:
             self._slice_why = result.reason
             self.review_wait()
             self.panel_steps(loop_s, panel_from, again)
+        self.slice_early_line(result)
         self.maybe_scan()  # muse try 6, step 15: at most one scan a day, in an idle pass only, code only
         self.maybe_scan_dead()  # G-0505: the daily dead code scan feeds queue rows to goal creation
         return result
+
+    def slice_early_line(self, result) -> None:
+        """Q-1258: the loop ended by itself with loop time left, and no restart follows: one fixed line says why the slice has nothing more to start.
+        `no_task_startable` when no task is queued or open, `owner_waits_only` when rows exist but none became startable. Never changes the slice."""
+        try:
+            start = getattr(self, "_reserve_start", None)
+            if result.reason != "loop_ended" or start is None or start - self.mono() < MIN_LOOP_RESTART_S:
+                return
+            self.out(LINE_SLICE_EARLY.format(word="owner_waits_only" if self.loop_has_work() else "no_task_startable"))
+        except Exception:  # noqa: BLE001
+            pass
 
     def panel_steps(self, loop_s, panel_from, restarts=0) -> None:
         """The panel's steps after the loop of a slice (G-0496: also after a loop that was started again)."""
@@ -942,7 +959,12 @@ class Driver:
         """G-0496: the loop ended because the panel had work, at least MIN_LOOP_RESTART_S of loop time are left and the project has work.
         G-0499: a restart follows the day budget as the first start does: in capped mode it does not start when the day's UU is spent
         (`over_cap`; open mode lifts the cap by design). The hard stop of 12 (`deploy/autocount.py`) does not apply: see docs/panel.md."""
-        if result.reason != "panel_work" or self.stop_asked() or getattr(self, "_reserve_start", None) is None:
+        panel_ended = result.reason == "panel_work"
+        if not panel_ended and result.reason == "loop_ended":
+            # G-0556 (e2e19: every goal waited, the loop found no task to start and ended at 1433 of 3600 s; the panel then answered or handed the
+            # waits): a loop that ended by itself starts again when the panel step made a task startable, so the slice is not left idle.
+            panel_ended = bool(self.queued_tasks() - getattr(self, "_queued_before", frozenset()))
+        if not panel_ended or self.stop_asked() or getattr(self, "_reserve_start", None) is None:
             return False
         if self.over_cap():
             self.out(LINE_LOOP_NO_AGAIN)
@@ -2173,6 +2195,13 @@ class Driver:
         except Exception:  # noqa: BLE001
             return False
         return False
+
+    def queued_tasks(self) -> frozenset:
+        """G-0556: the (goal, task) pairs in the state `queued`. Read only; unreadable gives no pair."""
+        try:
+            return frozenset(k for k, v in (rootstate.read(self.root, self.today()).tasks or {}).items() if v == "queued")
+        except Exception:  # noqa: BLE001
+            return frozenset()
 
     def build_waits(self) -> bool:
         """G-0468: True when a goal task is queued, that is, a builder has something to start. Read only; unreadable is False."""

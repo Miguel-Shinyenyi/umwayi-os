@@ -103,7 +103,7 @@ class NoBuilderLineTests(unittest.TestCase):
         plats = {"old": "opencode", "same": "opencode", "off": "codex", "lim": "droid", "nodata": "vibe", "guide": "copilot", "ok": "cursor"}
         names = list(plats)
         with mock.patch.object(needsyou, "_platforms", lambda root: plats), \
-                mock.patch.object(needsyou.clienable, "agent_is_on", lambda platform, environ=None: platform != "codex"), \
+                mock.patch.object(needsyou.clienable, "agent_is_on", lambda platform, environ=None, provider=None: platform != "codex"), \
                 mock.patch.object(needsyou.roleseats, "pool", lambda root, kind, listed, environ=None: tuple(n for n in listed if n != "lim")), \
                 mock.patch.object(needsyou.roleseats, "out_today", lambda root: set()), \
                 mock.patch("umwayi.datarule.reads_user_text", lambda root, name, today=None: name not in ("nodata", "ok")), \
@@ -119,7 +119,7 @@ class NoBuilderLineTests(unittest.TestCase):
     def test_no_line_when_a_builder_is_found(self):
         plats = {"old": "opencode", "new": "droid"}
         with mock.patch.object(needsyou, "_platforms", lambda root: plats), \
-                mock.patch.object(needsyou.clienable, "agent_is_on", lambda platform, environ=None: True), \
+                mock.patch.object(needsyou.clienable, "agent_is_on", lambda platform, environ=None, provider=None: True), \
                 mock.patch("umwayi.datarule.reads_user_text", lambda root, name, today=None: True), \
                 mock.patch.object(needsyou.roleseats, "out_today", lambda root: set()), \
                 mock.patch.object(needsyou.probecount, "not_working", lambda root, cli, route: False), \

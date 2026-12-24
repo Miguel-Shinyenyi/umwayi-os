@@ -76,7 +76,7 @@ class OpenCodeSessionTests(Base):
             def run(self):
                 return ("done", "end_turn")
 
-        me = SimpleNamespace(agent=SimpleNamespace(name="oc-a", workdir="/w", model="m"), root=root, out=None, _permission=None,
+        me = SimpleNamespace(agent=SimpleNamespace(name="oc-a", workdir="/w", model="m", provider="opencode", platform="opencode"), mode=None, root=root, out=None, _permission=None,
                              _tick=None, _opencode_ready=None, prompt="p", proc=mock.Mock(), _track=lambda: None,
                              _end_line=lambda r: None, _end=lambda code: ("ended", code))
         me.proc.wait.return_value = 0

@@ -792,6 +792,25 @@ def writers_of(root, names) -> set:
     return out
 
 
+def switched_off(root, names, environ=None) -> set:
+    """G-0557: the names whose own CLI switch is off, asked with the row's provider, so an OpenCode row on `amazon-bedrock` (switch `bedrock-opencode`,
+    off by default) is not drawn while a plain OpenCode row is. `judge_pool` looks at platforms only and cannot tell the two rows apart."""
+    from umwayi import agents, clienable
+    try:
+        loaded = agents.load(Path(root))
+    except Exception:  # noqa: BLE001
+        return set()
+    out = set()
+    for name in names:
+        try:
+            a = agents.find(loaded, name)
+            if not clienable.agent_is_on(a.platform, environ, getattr(a, "provider", None)):
+                out.add(name)
+        except Exception:  # noqa: BLE001
+            pass
+    return out
+
+
 SEAT_COUNT_FILE = ".umwayi/panel-seat-count"  # under the root: how many votes the rotation of the drawn seats has seen
 
 
@@ -860,7 +879,8 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
     from umwayi import rolerotation
     from deploy import judgelimit, judgeslice
     gone = judgelimit.out_today(root) | judgeslice.out_slice(root)  # G-0446: a judge at its usage limit today is not drawn; G-0453: nor one that is out for the slice
-    members = [(n, p) for n, p in zip(names, platforms) if n not in writers and n not in gone]
+    off = switched_off(root, names)  # G-0557: a row whose own switch is off is not drawn
+    members = [(n, p) for n, p in zip(names, platforms) if n not in writers and n not in gone and n not in off]
     roles = panel.pick(seed, key, builder, mine, members, pool=judge_pool(), vote=next_vote(root, seed),
                        last=rolerotation.last_helpers(root),  # G-0437: no constant seat; no helper twice in a row in one seat
                        used=headroom_ticks(root, [p for _n, p in members], rolerotation.used(root, "judge")))  # G-0446: the helper that held any judge seat longest ago sits first; G-0546: after the fewest runs in its window
@@ -1107,7 +1127,7 @@ def reseat_next(root, builder, names, roles: panel.Roles, silent: str):
     try:
         order = list(names)
         plats = platforms_of(root, order)
-        writers = writers_of(root, order) | _limit_names(root)  # G-0446: a judge at its limit today does not sit in
+        writers = writers_of(root, order) | _limit_names(root) | switched_off(root, order)  # G-0446: a judge at its limit today does not sit in; G-0557: nor a row whose switch is off
         pool = judge_pool()
         seated = [j for j in roles.judges if j != silent]
         closed = {plats[order.index(j)] for j in seated if j in order}

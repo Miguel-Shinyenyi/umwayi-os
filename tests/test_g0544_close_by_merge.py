@@ -35,6 +35,16 @@ class CloseByMergeTests(unittest.TestCase):
         panelstep.close_by_merge(self.root, DAY, self.out.append, pulls=[(5, body)])
         self.out.clear()
         self.assertEqual(panelstep.close_by_merge(self.root, DAY, self.out.append, pulls=[(5, body)]), [])
+        self.assertEqual(self.out, [])  # Q-1260: the never-word row was said once in the first look, so the second look is silent
+        self.assertEqual(self.status(self.k), "open")
+
+    def test_a_never_word_row_named_by_a_merged_pr_says_why_once(self):
+        body = f"Closes queue rows: {self.k}"
+        self.assertEqual(panelstep.close_by_merge(self.root, DAY, self.out.append, pulls=[(5, body)]), [])
+        self.assertEqual(self.out, [f"Row {self.k} named by merged PR #5 is left open: it holds the owner's word key"])
+        self.out.clear()
+        for number in (5, 6):  # the same row again, in a later slice, even named by another pull request
+            panelstep.close_by_merge(self.root, DAY, self.out.append, pulls=[(number, body)])
         self.assertEqual(self.out, [])
         self.assertEqual(self.status(self.k), "open")
 

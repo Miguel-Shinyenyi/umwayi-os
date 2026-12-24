@@ -70,7 +70,7 @@ class GateTests(unittest.TestCase):
         logbook.append(self.root, budget.entry(TODAY, budget.reserve_text(run, "u-bedrock-x", "bedrock", micros), "x", "x"))
         rep = report_of(text)
         reading = units.reading(units.load(self.root, TODAY), "bedrock", rep, True, micros)
-        self.assertEqual(reading.tag, "declared", reading)
+        self.assertEqual(reading.tag, "measured", reading)  # Q-1259: a route reply with token counts is measured
         logbook.append(self.root, budget.entry(TODAY, budget.settle_text(run, "u-bedrock-x", "bedrock", micros, reading, rep), "x", "x"))
         return bedrockgate.spent_uu_since(budget.read_ledger(self.root), "2026-12-24")
 

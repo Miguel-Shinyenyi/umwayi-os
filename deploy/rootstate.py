@@ -50,8 +50,37 @@ def spent_breakdown(root, day: str) -> str | None:
     except (UmwayiError, OSError):
         return None
     uu = lambda m: -(-m // units.MICROS_PER_UU)  # noqa: E731
-    return (f"used {uu(d.used)} UU (measured {uu(d.by_tag['measured'])}, declared {uu(d.by_tag['declared'])}, "
+    text = (f"used {uu(d.used)} UU (measured {uu(d.by_tag['measured'])}, declared {uu(d.by_tag['declared'])}, "
             f"unknown {uu(d.by_tag['unknown'])}), open reservations {uu(d.reserved)} UU")
+    return text + unknown_holders(root, day)
+
+
+def unknown_holders(root, day: str, top=4) -> str:
+    """Q-1259: `; unknown held by u-droid (droid) 400 UU, ...; no platforms row in units.yaml for: droid`. The agents and platforms
+    whose settled runs of the day are tagged unknown, largest first, and which of those platforms the owner's units.yaml has no row
+    for (a row would make the reading declared). Empty text when nothing is unknown or the ledger cannot be read."""
+    try:
+        led = budget.read_ledger(Path(root))
+        if led is None or not getattr(led, "reserves", None):
+            return ""
+        held = {}
+        for run, r in led.reserves.items():
+            s = led.settles.get(run)
+            if r.date == day and s is not None and s.tag == "unknown" and s.micros:
+                held[(r.agent, r.platform)] = held.get((r.agent, r.platform), 0) + s.micros
+        if not held:
+            return ""
+        have = set(units.load(Path(root), day).platforms)
+        ranked = sorted(held.items(), key=lambda kv: (-kv[1], kv[0]))
+        words = ", ".join(f"{a} ({p}) {uu_of(m)} UU" for (a, p), m in ranked[:top]) + (f" and {len(ranked) - top} more" if len(ranked) > top else "")
+        lacking = sorted({p for (_a, p) in held if p not in have})
+        return f"; unknown held by {words}" + (f"; no platforms row in units.yaml for: {', '.join(lacking)}" if lacking else "")
+    except (UmwayiError, OSError, ValueError, AttributeError):
+        return ""
+
+
+def uu_of(micros: int) -> int:
+    return -(-micros // units.MICROS_PER_UU)
 
 
 def created_day(root, goal: str) -> datetime.date | None:
@@ -110,7 +139,7 @@ def _handled(root, goal, task, reason) -> bool:
     """G-0527: True when the gap row of this wait is open (`goal.handled_gap`), so the panel and goal creation act."""
     try:
         from umwayi import goal as gl
-        return gl.handled_gap(root, goal, task, reason) is not None
+        return gl.handled_gap(root, goal, task, reason) is not None or gl.waiting_gap(root, goal, task, reason) is not None  # G-0556
     except Exception:  # noqa: BLE001  an unread row is a wait the owner is told
         return False
 

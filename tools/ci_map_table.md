@@ -250,6 +250,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0369_guide_points_343_344.py` | `docs`, `docs-parts` |
 | `tests/test_g0376_guide_0347.py` | `docs`, `docs-parts` |
 | `tests/test_g0379_guide_points.py` | `docs`, `docs-parts` |
+| `tests/test_g0380_aider.py` | `docs`, `docs-parts` |
 | `tests/test_g0381_modal_test_5.py` | `docs`, `docs-parts` |
 | `tests/test_g0382_modal_test_6.py` | `docs` |
 | `tests/test_g0383_modal_test_7.py` | `docs` |
@@ -294,6 +295,9 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0543_grok_guide.py` | `umwayi.json` |
 | `tests/test_g0545_stuck_yes.py` | `umwayi.json` |
 | `tests/test_g0548_bedrock.py` | `docs` |
+| `tests/test_g0553_bedrock_followup.py` | `docs`, `docs-parts` |
+| `tests/test_g0554_bedrock_opencode.py` | `docs` |
+| `tests/test_g0556_gap_waits.py` | `umwayi.json` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |

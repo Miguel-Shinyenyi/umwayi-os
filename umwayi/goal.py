@@ -59,7 +59,7 @@ from umwayi import agents, anyproject, budget, enforce, fsutil, goalbudget, goal
 from umwayi import goalclaim, goalpacket as gp, goalrun as gr, goalstate as gs
 from umwayi import gapfeed, goalfix, goalpropose as gpr, needsyou, queuedecide, roundloop
 from umwayi import goalwatch as gw, guidance, kill, logbook, rules, taskqueue, units
-from umwayi import goalwhy, goalworktree, roleseats, routeplatform
+from umwayi import goalwhy, goalworktree, refusalnote, roleseats, routeplatform
 from umwayi import scribe
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
@@ -301,6 +301,9 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
         except UmwayiError:
             turns = ""
         ctx.warn(f"No: the plan of goal {goal} was refused ({word}).{turns} {tail}")
+        why = refusalnote.cause_of(ctx.root, goal)  # Q-1256, Q-1257: the agent, the platform and the cause, in one fixed form
+        if why:
+            ctx.warn(f"Refused plan of goal {goal}: {why}")
         try:  # G-0524: an unproven guide whose plan was refused is out as a guide for 4 hours; its round is not used up
             line = roleseats.mark_guide_out(ctx.root, gs.read_goal(ctx.root, goal).get("guide"), o.word or "refused")
             if line:
@@ -418,6 +421,52 @@ def handled_gap(root, goal, task, reason):
 
 
 HANDLED = "handled: gap row %s (round %d of %d)"
+EXPIRED_WORD = "gap_rounds_used"
+LINE_EXPIRED = "Gap row %s closed by the panel (%s): all %d rounds of goal creation are used. A waiting task may take its place."
+HANDLED_WAIT = {
+    gapfeed.FULL: "waits for a free gap row (%d of %d open)",
+    gapfeed.CLOSED: "waits for the panel to retry it on a new main tip (%d of %d rechecks used)",
+    gapfeed.NO_ROW: "waits for the panel to write its gap row again (%d of %d rechecks used)",
+}
+
+
+def waiting_gap(root, goal, task, reason, environ=None):
+    """G-0556: the sentence of a wait the panel took but that has no open gap row yet (`gapfeed.panel_wait`), else None. Fixed words and
+    numbers only: `waits for a free gap row (5 of 5 open)`. Reads only; never raises."""
+    try:
+        got = gapfeed.panel_wait(root, goal, task, reason, environ)
+        if got is None:
+            return None
+        if got[0] == gapfeed.FULL:
+            return HANDLED_WAIT[got[0]] % (gapfeed.open_count(root), gapfeed.MAX_OPEN)
+        return HANDLED_WAIT[got[0]] % (needsyou.recheck_count(root, goal, task, reason) or 0, needsyou.MAX_RECHECKS)
+    except Exception:  # noqa: BLE001  a notice never fails for this
+        return None
+
+
+def expire_gap_row(root, when, say=None):
+    """G-0556 (dead letter): close the OLDEST open gap row whose rounds of goal creation are all used (6 plans counted) and that no goal of
+    it still works on, with the fixed word `gap_rounds_used`, so a full cap cannot hold the waiting tasks for ever. `goal next` closes such a
+    row itself when it reaches it; this is for the slice where it does not. Returns the row id, or None. Never raises."""
+    try:
+        ctx = types.SimpleNamespace(root=root)
+        planned = _row_goals(ctx)
+        for row in taskqueue.open_tasks(root):
+            if gapfeed.MARK not in row.title:
+                continue
+            goals = planned.get(row.id, [])
+            if any(w not in ("refused", "stopped") for w in [("refused" if g["refused"] else _goal_word(ctx, n)) for n, g in goals]):
+                continue
+            counted = len(_counted_goals(ctx, goals))
+            if roundloop.decide(counted, roundloop.ROUNDS) != roundloop.DISCARD:
+                continue
+            taskqueue.close(root, row.id, when, reason=EXPIRED_WORD)
+            if say is not None:
+                say(LINE_EXPIRED % (row.id, EXPIRED_WORD, roundloop.ROUNDS))
+            return row.id
+    except Exception:  # noqa: BLE001
+        pass
+    return None
 
 
 def _next_row(ctx):
@@ -468,7 +517,7 @@ def _next_row(ctx):
             continue
         if free and free[-1][0] == goals[-1][0]:  # G-0527: the newest plan was refused by an unproven guide and uses no round: said once, as it is new
             name, g = free[-1]
-            ctx.say(roundloop.free_line(row.id, len(counted) + 1, cap, name, g.get("guide"), g["refused"]))
+            ctx.say(roundloop.free_line(row.id, len(counted) + 1, cap, name, g.get("guide"), g["refused"], refusalnote.cause_of(ctx.root, name)))  # Q-1256
         ctx.say(roundloop.round_line(row.id, len(counted), cap))
         if asks:
             ctx.say(f"{asks} older queue row(s) ask you to decide about a gap and were passed over: nothing is planned from them.")
@@ -1959,7 +2008,7 @@ def report_lines(ctx, goal):
     if _open_mode(ctx):  # Muse try 6, step 19: the spend over the fixed budget, plainly, marked not enforced
         spent_line = _open_spend_line("goal", _spent(ctx, goal), g["goal_budget_uu"])
         plan_line = _open_plan_line(gs.plan_used_uu(g), g["plan_budget_uu"], g["refused"], _refused_words(g, ctx))
-    lines += ["## The goal", "", spent_line, plan_line,
+    lines += ["## The goal", "", spent_line, plan_line, *(refusalnote.report_line(ctx.root, goal) if g["refused"] else []),
               "- Needs you: " + (", ".join(needs) or "nothing"),
               "- Waiting for your merge: " + (", ".join(review) or "nothing")]
     d = _docs_line(ctx)

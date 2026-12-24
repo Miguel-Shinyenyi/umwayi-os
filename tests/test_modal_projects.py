@@ -79,7 +79,7 @@ class DeployFolderTests(unittest.TestCase):
     def test_the_network_is_used_by_the_notifier_only_and_nothing_is_submitted_anywhere(self):
         net = sorted(name for name, code in self.sources().items()
                      if re.search(r"\b(?:import|from)\s+(urllib|http\.client|http|socket|requests|httpx|ftplib|smtplib)\b", code))
-        self.assertEqual(net, ["accountwire.py", "notify.py"])  # accountwire.py: the Google key fetch and the tool whoami of the accounts app
+        self.assertEqual(net, ["accountwire.py", "bedrockproxy.py", "notify.py"])  # bedrockproxy.py (G-0560, owner stop): the credential proxy, 127.0.0.1 in, bedrock-runtime out, 8 models, a call cap; accountwire.py: the Google key fetch and the tool whoami of the accounts app
         for name, code in self.sources().items():
             if name == "safety.py":  # the guard names these sites and commands in order to refuse them
                 continue
@@ -89,7 +89,7 @@ class DeployFolderTests(unittest.TestCase):
         # storyclip.py (the owner, 2026-12-12) starts vhs, ffmpeg, ffprobe and gh, each with a fixed argument list
         starters = sorted(name for name, code in self.sources().items() if "subprocess" in code)
         self.assertEqual(starters, ["accountwire.py", "bedrock_bench.py", "container.py", "driver.py", "first_goal.py", "modal_app.py", "panelstep.py",
-                                    "proof.py", "safety.py", "shadow.py", "storyclip.py"])  # accountwire.py: one fixed list argv, the queue add; bedrock_bench.py (G-0550): the owner's bench, one fixed `aws bedrock-runtime converse` argv list
+                                    "proof.py", "proxylaunch.py", "safety.py", "shadow.py", "storyclip.py"])  # proxylaunch.py (G-0560, owner stop): starts the credential proxy with a fixed argument list; accountwire.py: one fixed list argv, the queue add; bedrock_bench.py (G-0550): the owner's bench, one fixed `aws bedrock-runtime converse` argv list
         for name, code in self.sources().items():
             self.assertNotIn("shell=True", code, name)
             self.assertNotIn("os.system", code, name)

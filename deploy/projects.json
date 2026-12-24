@@ -16,7 +16,7 @@
       "panel_approves": true,
       "panel_after": 3,
       "guides": ["u-guide2", "u-copilot", "u-opencode", "u-droid", "u-codex", "u-vibe", "u-agy", "u-cursor", "u-grok", "u-bedrock-qwen"],
-      "builders": ["u-builder", "u-copilot-build", "u-opencode-build", "u-droid-build", "u-codex-build", "u-vibe-build", "u-agy-build", "u-cursor-build", "u-grok-build", "u-hermes-build"],
+      "builders": ["u-builder", "u-copilot-build", "u-opencode-build", "u-droid-build", "u-codex-build", "u-vibe-build", "u-agy-build", "u-cursor-build", "u-grok-build", "u-hermes-build", "u-bedrock-opencode-gptoss20b", "u-bedrock-opencode-gptoss120b", "u-bedrock-opencode-qwen-coder", "u-bedrock-opencode-qwen-next", "u-bedrock-opencode-minimax", "u-bedrock-opencode-nova-lite", "u-bedrock-opencode-nova-micro", "u-bedrock-opencode-nova2-lite", "u-bedrock-aider-gptoss20b", "u-bedrock-aider-gptoss120b", "u-bedrock-aider-qwen-coder", "u-bedrock-aider-qwen-next", "u-bedrock-aider-minimax", "u-bedrock-aider-nova-lite", "u-bedrock-aider-nova-micro", "u-bedrock-aider-nova2-lite"],
       "testers": ["u-tester", "u-copilot", "u-opencode", "u-droid", "u-codex", "u-vibe", "u-agy", "u-cursor", "u-grok"]
     }
   ]

@@ -46,7 +46,7 @@ class PlanRefusedAskTests(cs.CmdCase):
 
     def test_the_refusal_line_and_the_goal_record_name_the_last_ask(self):
         goal = self.refused_start({"hook": UNMATCHED}, {"hook": SHELL})
-        self.assertEqual(self.err, [line(goal, WORDS)])
+        self.assertEqual(self.err[:1], [line(goal, WORDS)])
         g = gs.read_goal(self.root, goal)
         self.assertEqual((g["refused"], g[gs.REFUSED_ASK_KEY]), ("builder", ASK))
         self.assertIn("Last Ask me first of the guide run: action type tool_execute_bash, command word curl.",
@@ -58,7 +58,7 @@ class PlanRefusedAskTests(cs.CmdCase):
 
     def test_an_ask_that_is_not_a_shell_call_has_no_command_word(self):
         goal = self.refused_start({"hook": UNMATCHED})
-        self.assertEqual(self.err, [line(goal, "builder: last Ask me first: action type tool_other, "
+        self.assertEqual(self.err[:1], [line(goal, "builder: last Ask me first: action type tool_other, "
                                                  "exit code 2, 0 requests")])
         self.assertEqual(gs.read_goal(self.root, goal)[gs.REFUSED_ASK_KEY], {"type": "tool_other"})
 
@@ -68,13 +68,13 @@ class PlanRefusedAskTests(cs.CmdCase):
         for steps in ((), ({"hook": DELETE},)):  # no block at all, and a No only
             with self.subTest(steps=steps):
                 goal = self.refused_start(*steps)
-                self.assertEqual(self.err, [line(goal, "builder: exit code 2, 0 requests")])
+                self.assertEqual(self.err[:1], [line(goal, "builder: exit code 2, 0 requests")])
                 self.assertNotIn(gs.REFUSED_ASK_KEY, gs.read_goal(self.root, goal))
                 self.assertNotIn("Last Ask me first", self.entry(goal).checked)
 
     def test_a_later_no_does_not_replace_the_ask_and_only_the_first_word_is_kept(self):
         goal = self.refused_start({"hook": SHELL}, {"hook": DELETE})
-        self.assertEqual(self.err, [line(goal, WORDS)])
+        self.assertEqual(self.err[:1], [line(goal, WORDS)])
         self.assertEqual(gs.read_goal(self.root, goal)[gs.REFUSED_ASK_KEY], ASK)
         text = self.records(goal)
         for rest in (SECRET, "example.invalid", "token="):

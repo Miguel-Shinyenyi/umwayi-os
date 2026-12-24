@@ -1567,6 +1567,10 @@ def _gate_all(ctx, own_goal_only=False):
                                      f"gap row {got[0]} is with goal creation (round {got[1]} of {got[2]}). "
                                      f"Nothing more of goal {goal} starts until that row is built and merged.")
                         continue
+                    if (wait := gl.waiting_gap(ctx.root, goal, task, t["reason"])) is not None:  # G-0556: the panel took this wait, it is no owner step
+                        lines.append(f"Handled, no action for you: goal {goal} task {task} {wait}. Nothing more of goal {goal} starts until the panel "
+                                     "has handed it to goal creation or answered it.")
+                        continue
                     what = (f"Nothing more of goal {goal} starts until you answer; the other goals go on."
                             if own_goal_only else "Nothing more starts until you answer.")
                     lines.append(f"Waiting for you: goal {goal} task {task} needs you ({t['reason']}). {what} "
@@ -2857,8 +2861,8 @@ def waiting_for_owner(ctx):
                 if t["dropped"]:
                     continue
                 if t["state"] == "needs owner":
-                    if gl.handled_gap(ctx.root, goal, task, t["reason"]) is not None:
-                        continue  # G-0527: the gap row is with goal creation, `handled_lines` says it
+                    if gl.handled_gap(ctx.root, goal, task, t["reason"]) is not None or gl.waiting_gap(ctx.root, goal, task, t["reason"]) is not None:
+                        continue  # G-0527: the gap row is with goal creation, `handled_lines` says it (G-0556: or the panel holds the wait)
                     lines.append(f"goal {goal} task {task} needs you ({t['reason']}): umwayi goal answer {goal} {task} yes|no")
                 elif t["state"] == "in review":
                     number = goalpr.own_number(ctx.root, goal, task)
@@ -2896,6 +2900,8 @@ def handled_lines(ctx):
                 got = gl.handled_gap(ctx.root, goal, task, t["reason"])
                 if got is not None:
                     lines.append(f"goal {goal} task {task} ({t['reason']}): " + gl.HANDLED % got)
+                elif (wait := gl.waiting_gap(ctx.root, goal, task, t["reason"])) is not None:  # G-0556
+                    lines.append(f"goal {goal} task {task} ({t['reason']}): {wait}")
     except (UmwayiError, OSError, KeyError, TypeError):
         pass
     return lines

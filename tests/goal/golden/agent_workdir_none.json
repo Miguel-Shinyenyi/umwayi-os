@@ -314,7 +314,7 @@
    [
     "umwayi budget",
     "Settled run RUNID for agent helper (kiro): unknown 1000000 micros (100 UU); models none; tokens input 0, output 0, cache_read 0, cache_creation 0; requests 0; released 0 micros",
-    "units.yaml sha256 none (no units.yaml); reading: units.yaml declares nothing for kiro; no telemetry receiver for this platform",
+    "units.yaml sha256 none (no units.yaml); reading: units.yaml declares nothing for kiro: no platforms.kiro row, so a run of it counts at the worst case; no telemetry receiver for this platform",
     "No prompt, response or other telemetry content was kept or logged."
    ]
   ],
