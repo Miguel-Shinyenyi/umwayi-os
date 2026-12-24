@@ -132,6 +132,10 @@
    "seconds": 10.0,
    "shard": 4
   },
+  "tests/agents/test_g0574_exit_cause.py": {
+   "seconds": 7.5,
+   "shard": 4
+  },
   "tests/agents/test_kiro_hook_root.py": {
    "seconds": 0.5,
    "shard": 6
@@ -2047,6 +2051,14 @@
   "tests/test_g0570_aider_proxy.py": {
    "seconds": 7.5,
    "shard": 3
+  },
+  "tests/test_g0571_locks.py": {
+   "seconds": 7.5,
+   "shard": 1
+  },
+  "tests/test_g0572_budget_reserve.py": {
+   "seconds": 7.5,
+   "shard": 2
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,

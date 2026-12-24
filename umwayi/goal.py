@@ -1825,6 +1825,14 @@ def _fix_tries_line(t, events):
     return f"{line} The cap is {goalfix.MAX_TRIES} failed tries."
 
 
+def _why_text(root, goal, task) -> str:
+    """The text of the owner's why file of a task for `refusalnote.exit_causes`, which keeps only umwayi's own lines. Empty when unreadable."""
+    try:
+        return fsutil.read_regular(goalwhy.path(root, goal, task), goalwhy.MAX_BYTES + 1).decode("utf-8", "replace")
+    except (OSError, UmwayiError, ValueError):
+        return ""
+
+
 def _causes(ctx):
     """{(goal, task): the cause word of its failed or needs owner entry} from the tamper checked logbook (W55a, G-0013).
     A logbook that cannot be read gives none: the cause is shown only when the record holds it."""
@@ -2007,6 +2015,9 @@ def report_lines(ctx, goal):
         cause = causes.get((goal, task)) if t["state"] in CAUSE_STATES else None
         if cause:
             lines.append(f"- Cause: {cause}")
+            why_words = refusalnote.exit_causes(_why_text(ctx.root, goal, task)) if str(cause).startswith(("agent_exit", "builder_exit", "tester_exit", "check_exit")) else []
+            if why_words:
+                lines.append(f"- Exit cause: {why_words[-1]}")  # G-0574: why umwayi gave the helper run exit 2, a fixed word
         unclear = _unclear_line(cause, events)
         if unclear:
             lines.append("- " + unclear)

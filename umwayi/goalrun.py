@@ -4099,7 +4099,11 @@ class _Run:
                            f"{role} helper exit class {klass}"])  # G-0437: our own line, the panel reads the fixed word (`needsyou.exit_classes`)
             self.say(f"Goal {self.goal} task {self.task}: the {role} run ended with exit code "
                      f"{res.code if isinstance(res.code, int) else 'none'} ({cause}, exit class {klass}).")  # G-0430: the class word, never the text
-            for line in gf.exit_cause_lines(self.root, self.goal, self.task, role, self.agent_of(role), cause, res.code, getattr(res.reader, "tail", None)):
+            word = refusalnote.exit_word(res.code, getattr(res.reader, "tail", None), getattr(res.reader, "usage", None) is not None) if res.code == 2 else None
+            if word:  # G-0574: why umwayi gave exit 2, a fixed word; `goal report` shows it
+                self.keep_why([refusalnote.EXIT_CAUSE_LINE % (role, word)])
+            for line in gf.exit_cause_lines(self.root, self.goal, self.task, role, self.agent_of(role), cause, res.code, getattr(res.reader, "tail", None),
+                                            getattr(res.reader, "usage", None) is not None):
                 self.say(line)  # Q-1270: agent, platform, exit words and the last line; a repeated cause once (G-0567)
             tail = list(getattr(res.reader, "tail", []) or [])  # step 12: the last stdout lines, read as data
             if tail:

@@ -41,6 +41,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/agents/test_claude_acp_package.py` | `*`, `adapters` |
 | `tests/agents/test_confined_run.py` | `adapters` |
 | `tests/agents/test_fake_opencode.py` | `adapters` |
+| `tests/agents/test_g0574_exit_cause.py` | `adapters` |
 | `tests/agents/test_kiro_hook_root.py` | `adapters` |
 | `tests/agents/test_kiro_whoami_timeout.py` | `adapters` |
 | `tests/agents/test_launch_env.py` | `adapters` |
@@ -307,6 +308,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0568_fix_lock.py` | `umwayi.json` |
 | `tests/test_g0569_gate.py` | `umwayi.json` |
 | `tests/test_g0571_locks.py` | `umwayi.json` |
+| `tests/test_g0572_budget_reserve.py` | `tools`, `umwayi.json` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |
