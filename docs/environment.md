@@ -25,7 +25,7 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 - `UMWAYI_NEEDS_YOU_PANEL`: `0` sends every wait on the needs you list to the owner; `1` always lets the panel answer first. The container sets it for the driver child. Default on.
 - `UMWAYI_GUARD_ASK`: `0` stops the loop asking the panel before the owner about a protected file. The owner or a test sets it. Default on.
 - `UMWAYI_ADMIN_OWNER`: names the admin owner; only a project whose owner is that admin is treated as the admin's. The owner sets it in the accounts Secret. Fails closed when it is missing.
-- `UMWAYI_CLI_`: the key is a CLI name, for example `UMWAYI_CLI_<NAME>` (the two Bedrock harness switches are `UMWAYI_CLI_BEDROCK_OPENCODE` and `UMWAYI_CLI_BEDROCK_AIDER`); the word `0` or `1` switches that CLI off or on. The owner sets it, and a slice passes the word to its driver. Default per CLI, in `umwayi/clienable.py`.
+- `UMWAYI_CLI_`: the key is a CLI name, for example `UMWAYI_CLI_<NAME>` (the two Bedrock harness switches are `UMWAYI_CLI_BEDROCK_OPENCODE` and `UMWAYI_CLI_BEDROCK_AIDER`); the word `0` or `1` switches that CLI off or on (G-0559, owner order 2026-12-24: the two Bedrock harness switches are on by default, so `0` turns one off). The owner sets it, and a slice passes the word to its driver. Default per CLI, in `umwayi/clienable.py`.
 - `UMWAYI_PROBE`: `0` or `1` turns the slice's probe of signed in route CLIs off or on. Default on inside a Modal container and off elsewhere.
 - `UMWAYI_JUDGE_PRIMER`: `0` turns the judge primer off. The owner or a test sets it. Default on.
 

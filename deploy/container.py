@@ -1225,7 +1225,7 @@ def _note_refused(result, refused) -> None:
 
 def logins_off(environ=None) -> tuple:
     """G-0553: the CLIs whose sign in files must not be copied into a slice because the owner has not switched the route on. Today only
-    `bedrock` (a paid route, off by default: `umwayi/clienable.py`; the owner switches it on with `python3 -m deploy.container cli PROJECT enable bedrock`)."""
+    `bedrock` (a paid route, off by default: `umwayi/clienable.py`; the owner switches it on with `python3 -m deploy.container cli PROJECT enable bedrock`). G-0559: the two harness routes are on by default (owner order 2026-12-24), so the files copy by default; a word 0 for both and for `bedrock` returns `("bedrock",)`."""
     from umwayi import clienable
     on = any(clienable.is_on(cli, environ) for cli in ("bedrock", "bedrock-opencode", "bedrock-aider"))  # G-0554, G-0557: the two harness routes read the same two files
     return () if on else ("bedrock",)

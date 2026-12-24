@@ -93,6 +93,7 @@ run on a real helper, and the flip is an edit of this table (a test lists every 
 | grok | Grok | `-r ID` | unverified (trial, assumed until a real run) |
 | hermes | Hermes | `--resume ID` (id `local-` and 64 hex, read from the `hermes --resume ID` line) | verified on the Mac, 2026-12-21 (create and resume) |
 | bedrock | Amazon Bedrock | none: one Converse call per turn, nothing resumes | unverified (trial, no real call was made) |
+| bedrock-aider | Aider on Amazon Bedrock | none: one `aider --message-file` run per turn, nothing resumes (history files are off or private) | unverified (file task passed on 8 models on Modal 2026-12-24, no resume tested) |
 
 ## Decisions log
 

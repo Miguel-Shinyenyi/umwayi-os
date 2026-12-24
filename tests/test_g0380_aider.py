@@ -385,31 +385,33 @@ class ResultTests(unittest.TestCase):
 
 
 class SwitchTests(GateBase):
-    def test_it_is_off_by_default_and_has_its_own_switch(self):
+    def test_it_is_on_by_default_a_word_0_turns_it_off_and_it_has_its_own_switch(self):  # G-0559: the owner's order of 2026-12-24
         self.assertIn("bedrock-aider", clienable.CLIS)
-        self.assertIn("bedrock-aider", clienable.DEFAULT_OFF)
+        self.assertNotIn("bedrock-aider", clienable.DEFAULT_OFF)
+        self.assertFalse(clienable.is_on("bedrock-aider", environ={"UMWAYI_CLI_BEDROCK_AIDER": "0"}))
         self.assertEqual(clienable.env_name("bedrock-aider"), "UMWAYI_CLI_BEDROCK_AIDER")
         self.assertEqual(clienable.env_name("bedrock"), "UMWAYI_CLI_BEDROCK")  # unchanged for every name without a dash
-        self.assertEqual(clienable.state("bedrock-aider", environ={}), (False, "default"))
+        self.assertEqual(clienable.state("bedrock-aider", environ={}), (True, "default"))
         self.assertEqual(clienable.state("bedrock-aider", environ={"UMWAYI_CLI_BEDROCK_AIDER": "1"}), (True, "env"))
         self.assertTrue(clienable.is_on("bedrock", environ={}) is False)  # the other Bedrock switch does not turn this one on
-        self.assertFalse(clienable.is_on("bedrock-aider", environ={"UMWAYI_CLI_BEDROCK": "1"}))
+        self.assertFalse(clienable.is_on("bedrock-aider", environ={"UMWAYI_CLI_BEDROCK": "1", "UMWAYI_CLI_BEDROCK_AIDER": "0"}))  # the text route word does not turn it on
 
     def test_the_owner_flag_file_turns_it_on_and_back_and_the_children_get_the_word(self):
         store = self.root / "store"
         store.mkdir()
-        self.assertTrue(clienable.set_flag(store, "bedrock-aider", True))
-        self.assertEqual(clienable.state("bedrock-aider", environ={}, store=store), (True, "owner"))
+        self.assertTrue(clienable.set_flag(store, "bedrock-aider", False))
+        self.assertEqual(clienable.state("bedrock-aider", environ={}, store=store), (False, "owner"))
         env = {}
         clienable.export(store, env)
-        self.assertEqual(env.get("UMWAYI_CLI_BEDROCK_AIDER"), "1")
-        self.assertEqual(clienable.passed_on(env), {"UMWAYI_CLI_BEDROCK_AIDER": "1"})
+        self.assertEqual(env.get("UMWAYI_CLI_BEDROCK_AIDER"), "0")
+        self.assertEqual(clienable.passed_on(env), {"UMWAYI_CLI_BEDROCK_AIDER": "0"})
         self.assertTrue(clienable.set_flag(store, "bedrock-aider", None))
-        self.assertEqual(clienable.state("bedrock-aider", environ={}, store=store), (False, "default"))
+        self.assertEqual(clienable.state("bedrock-aider", environ={}, store=store), (True, "default"))
 
     def test_the_agent_platform_word_maps_to_the_cli_name_and_the_off_line_names_the_command(self):
         self.assertEqual(clienable.cli_of("bedrock-aider"), "bedrock-aider")
-        self.assertFalse(clienable.agent_is_on("bedrock-aider", environ={}))
+        self.assertTrue(clienable.agent_is_on("bedrock-aider", environ={}))
+        self.assertFalse(clienable.agent_is_on("bedrock-aider", environ={"UMWAYI_CLI_BEDROCK_AIDER": "0"}))
         self.assertIn("cli PROJECT enable bedrock-aider", clienable.off_line("u-bedrock-aider", "bedrock-aider"))
 
     def test_the_five_percent_credit_stop_counts_the_aider_spend_too(self):

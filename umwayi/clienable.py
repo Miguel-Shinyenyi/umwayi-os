@@ -15,7 +15,7 @@ from pathlib import Path
 from umwayi import routeplatform
 
 CLIS = ("claude", "muse", "opencode", "codex", "copilot", "kimi", "amp", "droid", "vibe", "agy", "cursor", "grok", "gemini", "hermes", "bedrock", "bedrock-opencode", "bedrock-aider")
-DEFAULT_OFF = ("kimi", "amp", "bedrock", "bedrock-opencode", "bedrock-aider")  # kimi and amp: the free rule refuses both (routeplatform.FREE_RULE); the owner may still switch them on, the rule still refuses. G-0548: bedrock is a paid route, off until the owner enables it (docs/bedrock.md). G-0554, G-0380: the two harness routes bedrock-opencode and bedrock-aider are the same, one switch each (docs/bedrock-harnesses.md)
+DEFAULT_OFF = ("kimi", "amp", "bedrock")  # kimi and amp: the free rule refuses both (routeplatform.FREE_RULE); the owner may still switch them on, the rule still refuses. G-0548: bedrock is a paid route, off until the owner enables it (docs/bedrock.md). G-0559 (owner order 2026-12-24): the two harness routes bedrock-opencode and bedrock-aider are ON by default, one switch each, and a word 0 turns each off (docs/bedrock-harnesses.md); the text route bedrock stays off
 PLATFORM_CLI = {"claude-code": "claude", "antigravity": "agy"}  # the platform word of agents.yaml -> the CLI name
 ENV_PREFIX = "UMWAYI_CLI_"
 FLAG_PREFIX = "SWITCH_CLI_"
@@ -43,7 +43,7 @@ ROUTE_CLI = {("opencode", "amazon-bedrock"): "bedrock-opencode"}  # G-0554: (pla
 
 def cli_of(platform, provider=None) -> str:
     """The CLI name of an agent platform word (`claude-code` is `claude`, `antigravity` is `agy`); the word itself otherwise. With a `provider`, an OpenCode
-    agent on the Bedrock route is `bedrock-opencode` (G-0554): its own switch, off by default."""
+    agent on the Bedrock route is `bedrock-opencode` (G-0554): its own switch, on by default since G-0559."""
     if not isinstance(platform, str):
         return ""
     return ROUTE_CLI.get((platform, provider)) or PLATFORM_CLI.get(platform, platform)

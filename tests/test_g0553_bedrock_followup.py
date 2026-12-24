@@ -33,8 +33,19 @@ class LoginCopyTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.home, True)
         self.chown = lambda *a: None
 
-    def test_route_off_copies_nothing_and_says_so(self):
+    ALL_OFF = {"UMWAYI_CLI_BEDROCK_OPENCODE": "0", "UMWAYI_CLI_BEDROCK_AIDER": "0"}  # G-0559: the two harness routes are on by default, a word 0 turns each off
+
+    def test_a_harness_on_by_default_copies_the_files_and_never_says_bedrock_off(self):
         off = container.logins_off({})
+        self.assertEqual(off, ())
+        report = logins.install(self.mount, self.home, None, self.chown, off=off)
+        self.assertIn("bedrock", report["present"])
+        self.assertNotIn("bedrock off", logins.line("p1", report))
+        only_one = container.logins_off({"UMWAYI_CLI_BEDROCK_OPENCODE": "0"})
+        self.assertEqual(only_one, ())  # the Aider harness is still on by default
+
+    def test_route_off_copies_nothing_and_says_so(self):
+        off = container.logins_off(self.ALL_OFF)
         self.assertEqual(off, ("bedrock",))
         report = logins.install(self.mount, self.home, None, self.chown, off=off)
         self.assertFalse(os.path.exists(os.path.join(self.home, ".aws")))
@@ -79,7 +90,10 @@ class LoginCopyTests(unittest.TestCase):
         store = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, store, True)
         from umwayi import clienable
-        self.assertEqual(container.logins_off({}), ("bedrock",))
+        for cli in ("bedrock-opencode", "bedrock-aider"):
+            Path(store, clienable.flag_name(cli)).write_text("off", encoding="ascii")
+        clienable.export(store, env := {})
+        self.assertEqual(container.logins_off(env), ("bedrock",))  # G-0559: the owner flag file turns each harness off
         Path(store, clienable.flag_name("bedrock")).write_text("on", encoding="ascii")
         clienable.export(store, env := {})
         self.assertEqual(container.logins_off(env), ())

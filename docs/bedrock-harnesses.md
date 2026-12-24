@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Two coding agents with tools run as builders on the Amazon Bedrock route: OpenCode and Aider (guide row G-0380, owner order 2026-12-24). Non-Anthropic models only (G-0378). Models: OpenCode takes the 8 ids that passed the file task and the price rule (see `The 12 model file task`); Aider starts with `qwen.qwen3-coder-next` and `openai.gpt-oss-120b-1:0`. `qwen.qwen3-coder-30b-a3b` is Legacy under the owner rule of 2026-12-23 and is not added. The text only Bedrock route is in `docs/bedrock.md`. The two switches are `bedrock-opencode` and `bedrock-aider` (owner order of 2026-12-24: the route word first, then the tool). Both are off by default and each has its own environment word, `UMWAYI_CLI_BEDROCK_OPENCODE` and `UMWAYI_CLI_BEDROCK_AIDER`.
+Two coding agents with tools run as builders on the Amazon Bedrock route: OpenCode and Aider (guide row G-0380, owner order 2026-12-24). Non-Anthropic models only (G-0378). Models: OpenCode takes the 8 ids that passed the file task and the price rule (see `The 12 model file task`); Aider starts with `qwen.qwen3-coder-next` and `openai.gpt-oss-120b-1:0`. `qwen.qwen3-coder-30b-a3b` is Legacy under the owner rule of 2026-12-23 and is not added. The text only Bedrock route is in `docs/bedrock.md`. The two switches are `bedrock-opencode` and `bedrock-aider` (owner order of 2026-12-24: the route word first, then the tool). Both are ON by default since the owner's order of 2026-12-24 (G-0559: "turn them on by default and create their agents"). That word overrides the guide's row G-0380, which said off until the 3 task test passes; the owner knows the 3 task test has not run and that the credential read gap (`Honest limits of the deny`) is documented. The word `0` turns each off, and each has its own environment word, `UMWAYI_CLI_BEDROCK_OPENCODE` and `UMWAYI_CLI_BEDROCK_AIDER`.
 
 ## Current state
 
@@ -15,8 +15,8 @@ Gaps closed in G-0557: (a) the 5 percent stop counts the spend of both harnesses
 - Route: provider `amazon-bedrock` in `OPENCODE_ROUTES` (`umwayi/agents.py`). The four gates of the research are open for this provider only: (1) `OPENCODE_ROUTES` and `opencode_route`; (2) the inline config allows `provider.use` and `integration.use` for `amazon-bedrock` after the deny of everything else; (3) no `AWS_*` name is added to `OPENCODE_ENV_NAMES`, profile and region are settings of the inline config; (4) `providers["amazon-bedrock"].settings` holds `region` and, when `providers.bedrock.profile` is set in units.yaml, `profile`. The values come from `providers.bedrock` of units.yaml (region default `us-east-1`). Nothing secret is in the environment, argv or the config.
 - Models (G-0557): the 8 ids of the file task table below that pass the owner's price rule (`BEDROCK_OPENCODE_MODELS`): `openai.gpt-oss-20b-1:0`, `openai.gpt-oss-120b-1:0`, `qwen.qwen3-coder-next`, `qwen.qwen3-next-80b-a3b`, `minimax.minimax-m2.5`, `amazon.nova-lite-v1:0`, `amazon.nova-micro-v1:0`, `global.amazon.nova-2-lite-v1:0`. `bedrock_opencode_refused` first applies `routeplatform.bedrock_refused` (the Anthropic line, the owner's families, the Legacy set), then the price line (`OpenCode Bedrock: model costs more than US$2.50 per 1M output tokens`) for the three dear ids, then the no tool line for `qwen.qwen3-32b-v1:0` (`OpenCode Bedrock: this model has no tool use through Converse ...`), then the list. An `anthropic.` or `claude` id, with or without `us.` or `global.`, is refused when the agents file is checked and again when the inline config is made. `tests/test_g0554_bedrock_opencode.py` fails for any such id, checks the 8, the refused ones and the price rule against the rate rows proposed in `docs/bedrock.md`. The Aider route keeps its own two ids.
 - Use as a builder: an `opencode` agent row with `provider: amazon-bedrock` (no new platform word). The role draw sees it as the `opencode` helper once the switch is on.
-- Switch: `bedrock-opencode` in `umwayi/clienable.py`, in `DEFAULT_OFF`. Environment word `UMWAYI_CLI_BEDROCK_OPENCODE` (0 or 1), owner flag file `SWITCH_CLI_BEDROCK_OPENCODE`, command `python3 -m deploy.container cli PROJECT enable bedrock-opencode`. It is separate from the `opencode` switch: an `opencode` row on another provider is not affected. With the switch off, `run_agent`, the role draw (`roleseats`) and the warm turn (`orient`) skip the row with exit 2 and the line `Agent NAME: the CLI bedrock-opencode is switched off ...`.
-- Login files: `.aws/credentials` and `.aws/config` are copied into a slice while `bedrock` or `bedrock-opencode` is on (`logins_off` in `deploy/container.py`, G-0553 item 2).
+- Switch: `bedrock-opencode` in `umwayi/clienable.py`, not in `DEFAULT_OFF` (on by default, owner order 2026-12-24). Environment word `UMWAYI_CLI_BEDROCK_OPENCODE` (0 or 1; 0 turns it off), owner flag file `SWITCH_CLI_BEDROCK_OPENCODE`, command `python3 -m deploy.container cli PROJECT enable bedrock-opencode`. It is separate from the `opencode` switch: an `opencode` row on another provider is not affected. A row on provider `amazon-bedrock` counts under this switch and no other `opencode` row does (`clienable.ROUTE_CLI`). With the switch off, `run_agent`, the role draw (`roleseats`) and the warm turn (`orient`) skip the row with exit 2 and the line `Agent NAME: the CLI bedrock-opencode is switched off ...`.
+- Login files: `.aws/credentials` and `.aws/config` are copied into a slice while `bedrock`, `bedrock-opencode` or `bedrock-aider` is on (`logins_off` in `deploy/container.py`, G-0553 item 2). Both harnesses are on by default, so the `.aws` files now copy by default and the slice line no longer says `bedrock off`. The owner's order of 2026-12-24 is the say that G-0379 item 2 asked for. A word `0` for all three switches stops the copy.
 - 5 percent stop and public root: the `_reserve` step of `agents.py` treats three kinds of row alike (`agents.is_bedrock_route`: platform `bedrock`, platform `bedrock-aider`, platform `opencode` with provider `amazon-bedrock`). A root that is not `public: true` gives exit 2 with `private_repo_named`, a root with no `bedrock` provider in units.yaml gives exit 3 with `provider_unknown`. No credit reading gives exit 3, 5 percent or less left gives exit 2.
 - What the stop counts (G-0557): the ledger row of a run carries the agent name and the platform, not the provider. A run of platform `bedrock` or `bedrock-aider` counts by its platform. An `opencode` run counts when its agent name is a row of agents.yaml with `provider: amazon-bedrock` (`bedrockgate.harness_agents`, read by `budget.harness_names`). So `umwayi budget status` and the gate of a start show the credits left after the spend of all three. A row renamed or removed from agents.yaml after it spent is no longer counted: the owner keeps the names. No new unit row was needed. An `opencode` run on Bedrock is priced by tokens at the model rates, not by the platform `opencode` reading: see `The 12 model file task`.
 - Run log: the message stream of an OpenCode run on Bedrock is kept (`harnesstest.LogTee`, the first 4 MiB) and scanned with `harnesstest.scan_credentials` when the run ends. A hit ends the run with exit 2 and the fixed line `Harness run failed: credential_in_log. A credential shaped string was found in the run log (the value is not shown)`, whatever the exit code of OpenCode was. The standard error of OpenCode is inherited and is not scanned.
@@ -89,7 +89,7 @@ A call that the permissions or the umwayi hook refuse is logged as a blocked too
 
 #### Proposed agents.yaml rows
 
-The rows are in `Proposed owner text and smoke commands`. Add the two OpenCode names to the builder pools only after the owner enables `bedrock-opencode` and the test below passed.
+The rows are in `Proposed owner text and smoke commands`. The 16 names are in the builder list of project `self` (`deploy/projects.json`) by the owner's order of 2026-12-24, before the 3 task test ran.
 
 ### Honest limits of the deny
 
@@ -137,7 +137,7 @@ Results (none yet):
 - `umwayi/aiderbedrock.py`: the rules as pure functions. The model check, the argument list, the child environment, the private files, a `run` that takes an injected runner, the read back of Aider's output, the scanner for credential shaped strings, and the result row, table and verdict of the guide's test plan.
 - `deploy/bedrock-aider-requirements.txt`: the hashed install set (112 packages, exact versions, the sha256 of every wheel that fits CPython 3.12 on Linux x86_64).
 - `deploy/imagecmds.py` `AIDER_COMMANDS`: one guarded image line, and `deploy/modal_projects.py` copies the requirements file into the image and runs it.
-- `umwayi/clienable.py`: the CLI name `bedrock-aider`, in `CLIS` and `DEFAULT_OFF`. The environment word is `UMWAYI_CLI_BEDROCK_AIDER` (a dash is no character of a shell variable name).
+- `umwayi/clienable.py`: the CLI name `bedrock-aider`, in `CLIS` (on by default since G-0559, not in `DEFAULT_OFF`). The environment word is `UMWAYI_CLI_BEDROCK_AIDER` (a dash is no character of a shell variable name).
 - `umwayi/bedrockgate.py`: `PLATFORMS = ("bedrock", "bedrock-aider")`, so spend of the Aider platform counts against the same 5 percent stop.
 - `tests/test_g0380_aider.py`: 38 tests, a fake runner, no network. `tests/test_g0304_logins.py` got `aider_problem`, the image line checker for the one hashed pip install.
 
@@ -217,9 +217,9 @@ How the set was made (2026-12-24, on the owner's Mac, in a temporary folder, by 
 
 **Proven:** the full tree resolves for Linux x86_64 CPython 3.12 with wheels only, and every entry has hashes. **Not proven:** a real install on the image (none was built); that Aider starts there; that the pip of the image picks a wheel whose tag I included (a missing tag fails the install loudly, `guarded` then leaves Aider absent); that no wheel changed on PyPI between my two reads; the PGP or provenance of any wheel (PyPI gives sha256 digests, no signature that I checked). Regenerate the file when the version changes, with its header's command, and change the version and the two sha256 constants of `imagecmds.py` in the same pull request. A test fails when they disagree.
 
-### Off by default, status, credits, role
+### On by default (owner order 2026-12-24), status, credits, role
 
-- Switch: `bedrock-aider` is in `clienable.CLIS` and `DEFAULT_OFF`. Turn it on with `python3 -m deploy.container cli PROJECT enable bedrock-aider` (the owner's flag file `SWITCH_CLI_BEDROCK_AIDER`) or `UMWAYI_CLI_BEDROCK_AIDER=1` for a local run. The other Bedrock switch does not turn it on (tested).
+- Switch: `bedrock-aider` is in `clienable.CLIS` and is on by default (G-0559). The word `0` (`UMWAYI_CLI_BEDROCK_AIDER=0`, or `python3 -m deploy.container cli PROJECT disable bedrock-aider`, the owner's flag file `SWITCH_CLI_BEDROCK_AIDER`) turns it off. The other Bedrock switch does not turn it on or off (tested).
 - Status: TRIAL (a failure is logged and shuffled), in `routeplatform.TRIAL`.
 - Credit stop: `bedrockgate.PLATFORMS` counts the Aider platform's reservations and settles against the same `credits.yaml` reading, and the gate in `agents.py` (`is_bedrock_route`) names the platform.
 - Role: builder only. The role draw sees an Aider row only while `bedrock-aider` is on (`clienable.agent_is_on`, also in `needsyou.builder_walk` and `deploy/shadow.py` `switched_off`, which now ask with the row's provider so an OpenCode row on Bedrock is not drawn while its switch is off).
@@ -253,84 +253,132 @@ Run only when the route is wired, the switch is on, the owner has said go, and `
 
 ## Proposed owner text and smoke commands
 
-Nothing here is applied. Every file named is the owner's. The names put the route word first: `u-bedrock-opencode-MODEL` and `u-bedrock-aider-MODEL`. Replace the workdir with the project's own.
+Applied on 2026-12-24 (G-0559, owner order: "turn them on by default and create their agents"). The 16 rows below are in the owner's agents.yaml on the Mac and in the Modal copy, and the 16 names are in the `builders` list of project `self` in `deploy/projects.json`. The names put the route word first: `u-bedrock-opencode-MODEL` and `u-bedrock-aider-MODEL`. The workdir shown is a placeholder: each row carries the project's own. The older text rows `u-bedrock-gptoss`, `u-bedrock-qwen` and `u-bedrock-nova` are not touched.
 
-agents.yaml rows (the 8 OpenCode models that pass the file task and the price rule, then the two Aider rows):
+Final agents.yaml rows (8 OpenCode rows with provider `amazon-bedrock`, model `amazon-bedrock/ID` and `timeout_minutes: 140`; 8 Aider rows with `writes: true`, `models: [ID]` and `timeout_minutes: 60`):
 
 ```yaml
 agents:
   - name: u-bedrock-opencode-gptoss20b
     platform: opencode
     command: opencode
-    transport: cli
     workdir: /path/of/the/project
     provider: amazon-bedrock
     model: amazon-bedrock/openai.gpt-oss-20b-1:0
+    timeout_minutes: 140
   - name: u-bedrock-opencode-gptoss120b
     platform: opencode
     command: opencode
-    transport: cli
     workdir: /path/of/the/project
     provider: amazon-bedrock
     model: amazon-bedrock/openai.gpt-oss-120b-1:0
+    timeout_minutes: 140
   - name: u-bedrock-opencode-qwen-coder
     platform: opencode
     command: opencode
-    transport: cli
     workdir: /path/of/the/project
     provider: amazon-bedrock
     model: amazon-bedrock/qwen.qwen3-coder-next
+    timeout_minutes: 140
   - name: u-bedrock-opencode-qwen-next
     platform: opencode
     command: opencode
-    transport: cli
     workdir: /path/of/the/project
     provider: amazon-bedrock
     model: amazon-bedrock/qwen.qwen3-next-80b-a3b
+    timeout_minutes: 140
   - name: u-bedrock-opencode-minimax
     platform: opencode
     command: opencode
-    transport: cli
     workdir: /path/of/the/project
     provider: amazon-bedrock
     model: amazon-bedrock/minimax.minimax-m2.5
+    timeout_minutes: 140
   - name: u-bedrock-opencode-nova-lite
     platform: opencode
     command: opencode
-    transport: cli
     workdir: /path/of/the/project
     provider: amazon-bedrock
     model: amazon-bedrock/amazon.nova-lite-v1:0
+    timeout_minutes: 140
   - name: u-bedrock-opencode-nova-micro
     platform: opencode
     command: opencode
-    transport: cli
     workdir: /path/of/the/project
     provider: amazon-bedrock
     model: amazon-bedrock/amazon.nova-micro-v1:0
+    timeout_minutes: 140
   - name: u-bedrock-opencode-nova2-lite
     platform: opencode
     command: opencode
-    transport: cli
     workdir: /path/of/the/project
     provider: amazon-bedrock
     model: amazon-bedrock/global.amazon.nova-2-lite-v1:0
-  - name: u-bedrock-aider-qwen
+    timeout_minutes: 140
+  - name: u-bedrock-aider-gptoss20b
     platform: bedrock-aider
     command: aider
     workdir: /path/of/the/project
     writes: true
     models:
-      - qwen.qwen3-coder-next
-    timeout_minutes: 15
-  - name: u-bedrock-aider-gptoss
+      - openai.gpt-oss-20b-1:0
+    timeout_minutes: 60
+  - name: u-bedrock-aider-gptoss120b
     platform: bedrock-aider
     command: aider
     workdir: /path/of/the/project
     writes: true
     models:
       - openai.gpt-oss-120b-1:0
-    timeout_minutes: 15
+    timeout_minutes: 60
+  - name: u-bedrock-aider-qwen-coder
+    platform: bedrock-aider
+    command: aider
+    workdir: /path/of/the/project
+    writes: true
+    models:
+      - qwen.qwen3-coder-next
+    timeout_minutes: 60
+  - name: u-bedrock-aider-qwen-next
+    platform: bedrock-aider
+    command: aider
+    workdir: /path/of/the/project
+    writes: true
+    models:
+      - qwen.qwen3-next-80b-a3b
+    timeout_minutes: 60
+  - name: u-bedrock-aider-minimax
+    platform: bedrock-aider
+    command: aider
+    workdir: /path/of/the/project
+    writes: true
+    models:
+      - minimax.minimax-m2.5
+    timeout_minutes: 60
+  - name: u-bedrock-aider-nova-lite
+    platform: bedrock-aider
+    command: aider
+    workdir: /path/of/the/project
+    writes: true
+    models:
+      - amazon.nova-lite-v1:0
+    timeout_minutes: 60
+  - name: u-bedrock-aider-nova-micro
+    platform: bedrock-aider
+    command: aider
+    workdir: /path/of/the/project
+    writes: true
+    models:
+      - amazon.nova-micro-v1:0
+    timeout_minutes: 60
+  - name: u-bedrock-aider-nova2-lite
+    platform: bedrock-aider
+    command: aider
+    workdir: /path/of/the/project
+    writes: true
+    models:
+      - global.amazon.nova-2-lite-v1:0
+    timeout_minutes: 60
 ```
 
 units.yaml: the platform `bedrock-aider` needs a reading, and the same `bedrock` provider and `models.NAME.input` and `output` rates as the text route (`docs/bedrock.md`). The platform `opencode` already exists there.

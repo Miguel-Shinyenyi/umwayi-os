@@ -148,10 +148,14 @@ class DenyTests(unittest.TestCase):
 
 
 class SwitchTests(unittest.TestCase):
-    def test_the_switch_is_off_by_default_and_named(self):
+    def test_the_switch_is_on_by_default_a_word_0_turns_it_off_and_it_is_named(self):  # G-0559: the owner's order of 2026-12-24
         self.assertIn("bedrock-opencode", clienable.CLIS)
-        self.assertIn("bedrock-opencode", clienable.DEFAULT_OFF)
-        self.assertFalse(clienable.agent_is_on("opencode", {}, "amazon-bedrock"))
+        self.assertNotIn("bedrock-opencode", clienable.DEFAULT_OFF)
+        self.assertTrue(clienable.agent_is_on("opencode", {}, "amazon-bedrock"))
+        self.assertFalse(clienable.agent_is_on("opencode", {"UMWAYI_CLI_BEDROCK_OPENCODE": "0"}, "amazon-bedrock"))
+        self.assertTrue(clienable.agent_is_on("opencode", {"UMWAYI_CLI_BEDROCK_OPENCODE": "0"}, "ollama"))  # the other OpenCode rows are not touched
+        self.assertTrue(clienable.agent_is_on("opencode", {"UMWAYI_CLI_BEDROCK_OPENCODE": "0"}))
+        self.assertFalse(clienable.agent_is_on("bedrock", {}))  # the text route keeps its default
         self.assertTrue(clienable.agent_is_on("opencode", {}, "ollama"))
         self.assertTrue(clienable.agent_is_on("opencode", {}))
         self.assertTrue(clienable.agent_is_on("opencode", {"UMWAYI_CLI_BEDROCK_OPENCODE": "1"}, "amazon-bedrock"))
@@ -170,8 +174,10 @@ class SwitchTests(unittest.TestCase):
 
     def test_login_files_copy_when_either_switch_is_on(self):
         from deploy import container
-        self.assertEqual(container.logins_off({}), ("bedrock",))
-        self.assertEqual(container.logins_off({"UMWAYI_CLI_BEDROCK": "1"}), ())
+        off_words = {"UMWAYI_CLI_BEDROCK_OPENCODE": "0", "UMWAYI_CLI_BEDROCK_AIDER": "0"}
+        self.assertEqual(container.logins_off({}), ())  # G-0559: a harness is on by default, so the files copy
+        self.assertEqual(container.logins_off(off_words), ("bedrock",))
+        self.assertEqual(container.logins_off(dict(off_words, UMWAYI_CLI_BEDROCK="1")), ())
 
 
 class GateTests(unittest.TestCase):
