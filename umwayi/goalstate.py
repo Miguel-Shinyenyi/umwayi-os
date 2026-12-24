@@ -604,11 +604,12 @@ def write_task(root, goal, task, obj):
     _write_file(goal_dir(root, goal) / f"{task}.json", _dump(_check_task(obj, task), MAX_TASK_FILE))
 
 
-def mark_restack(root, goal, task):
+def mark_restack(root, goal, task, only=None):
     """G-0568: a fix try changed the tip of `task`. Every LATER task of the goal that was built on it (it is not dropped, and it has a
-    branch tip: in review, running, failed, needs owner or stopped) gets `task` in its `restack_wanted`. A queued task builds on the new
-    tip by itself. The caller holds the goal lock. One atomic `write_task` per marked task; a task that cannot be read is skipped. Returns
-    the ids marked."""
+    branch tip: in review, failed, needs owner or stopped) gets `task` in its `restack_wanted`. A queued task builds on the new
+    tip by itself. G-0577: a task that is running now has no tip yet but was started on the old one, so it is marked too; and with
+    `only` (the ids of the tasks that were stacked on `task`) no other task is marked. The caller holds the goal lock. One atomic
+    `write_task` per marked task; a task that cannot be read is skipped. Returns the ids marked."""
     marked = []
     for later in list_tasks(root, goal):
         if later <= task:
@@ -617,7 +618,9 @@ def mark_restack(root, goal, task):
             t = read_task(root, goal, later)
         except (GoalError, OSError):
             continue
-        if t["dropped"] or t["state"] in ("queued", "merged") or not t.get("tip"):
+        if only is not None and later not in only:
+            continue
+        if t["dropped"] or t["state"] in ("queued", "merged") or not (t.get("tip") or t["state"] == "running"):
             continue
         have = list(t.get(RESTACK_KEY) or [])
         if task in have:

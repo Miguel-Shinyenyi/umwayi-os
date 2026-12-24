@@ -2490,6 +2490,21 @@ def stack_base_task(root, goal, task):
     return on
 
 
+def stacked_on(root, goal, task):
+    """G-0577: the later tasks of the goal that were built on the branch tip of `task`: their plan files overlap its plan files (the rule
+    of `stack_base_task`, or the plan of either cannot be read, or the goal is on one branch). Tasks with files of their own were built
+    from `main` and have nothing to restack."""
+    mine = plan_files(root, goal, task)
+    found = set()
+    for later in gs.list_tasks(root, goal):
+        if later <= task:
+            continue
+        theirs = plan_files(root, goal, later)
+        if mine is None or theirs is None or one_branch(root) or plan_overlap(mine, theirs):
+            found.add(later)
+    return found
+
+
 def unpassed_repair(root, goal, task):
     """G-0114: True when the task is in review because a repair try of its pull request failed or was cut off: only such
     an `in review` entry names a cause. Its branch may then hold commits that no one reviewed. Reads only."""
@@ -5528,7 +5543,7 @@ class _FixRun(_Run):
             return
         with self.locked():
             try:
-                marked = gs.mark_restack(self.root, self.goal, self.task)
+                marked = gs.mark_restack(self.root, self.goal, self.task, only=stacked_on(self.root, self.goal, self.task))
             except (gs.GoalError, OSError):
                 self.say(f"Restack: the later tasks of goal {self.goal} could not be marked after the fix try of task {self.task}.")
                 return

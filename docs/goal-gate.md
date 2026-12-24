@@ -40,6 +40,25 @@ At every timeout the step records nothing, writes nothing, and the next pass tri
 
 Tests: `tests/test_g0569_gate.py`, `tests/test_g0571_locks.py`.
 
+## Proof of parallel work
+
+`tests/test_g0577_parallel_proof.py` (G-0577) runs the parallel work of PR 555 together once, with real git in a temp root. Each loop is a real process (a logbook write must run in the main thread). The fake builders meet at a rendezvous: each writes a start marker and waits for the marker of the builder it must overlap with. Builders that did not run side by side would time out and fail the task. No wall clock decides anything.
+
+What it proves:
+
+1. A goal of four tasks. T-01 and T-02 declare disjoint files and run at the same time. T-03 shares a file with T-01 and waits (`order`). Then T-03 and T-04 run side by side, each on the tip of the earlier task it overlaps.
+2. A goal with files of its own starts beside a goal that has a finished task. A goal that shares a file with it waits and says the fixed line `waits: its files overlap goal`.
+3. Two starts in the same instant against a goal budget for one task: exactly one starts (the G-0572 reservation).
+4. A fix try of T-01 runs beside the builds of T-03 and T-04. After its tip moves, the task stacked on T-01 wants a restack, and the tasks with files of their own do not.
+5. The combined goal passes the gate in plan order with the checks run after each merge, after the restack. A failed check of T-02 requeues T-02 and T-04 (its dependant) and keeps T-01 and T-03.
+
+Bugs it found, both fixed in G-0577:
+
+- `restack_wanted` was written only to tasks that already had a tip. A task that was still running when the fix try ended, built on the old tip of T-01, was never marked and the gate then met a conflict or a stale base. A running task is marked now.
+- `restack_wanted` was written to every later built task, also those with files of their own. A restack then merged T-01 into a task that never stacked on it, and the gate stopped on `gate_conflict`. Only the tasks whose plan overlaps (`goalrun.stacked_on`, the rule of `stack_base_task`) are marked.
+
+What it does not prove: no real helper ran (the helpers are fake processes), no Modal run, no real clock or network, no pull request. The check runner of the gate is a fake that answers pass or fail. The next Modal run is the first real look. A fake helper that does not take the `--run-id` of the supervisor is counted by agent, so two builders of one agent at once would over-count each other. `agent run` takes the id, and the proof's double does too.
+
 ## Decisions log
 
 - 2026-12-24: the gate stops at the first conflict or failed check and keeps what is before it. Only tasks that share plan files with the stopped task restart. The check after each merge stays even for disjoint files, since a silent break between files shows only there.
@@ -49,6 +68,6 @@ Tests: `tests/test_g0569_gate.py`, `tests/test_g0571_locks.py`.
 
 ## Open questions
 
-- The field `restack_wanted` is written by G-0568 (a fix try that moves a task tip). Until it lands no task carries it and `restack` does nothing.
+- The field `restack_wanted` is written by G-0568 (a fix try that moves a task tip) and, since G-0577, only to the tasks stacked on it.
 - A requeued task restarts on its old branch. Whether it should restart from a fresh base is for the start rule of G-0563.
 - Not run on Modal.
