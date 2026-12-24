@@ -205,15 +205,136 @@ def shown(text, worktree) -> str:
     return scribe.scrub_message(text, limit=len(text) + 64, worktree=str(worktree))
 
 
-def run(runner, command, private_dir, model, worktree, task, proxy, parent=None, timeout_s=900) -> dict:
+OUTSIDE_FAIL = "Harness run failed: outside_edit. Aider wrote outside the worktree (each change was reverted where it could be)"  # G-0565: one fixed line, exit 2
+OUTSIDE_LINE = "Aider changed %d path(s) outside the worktree: reverted"
+OUTSIDE_PART = "Aider changed %d path(s) outside the worktree: reverted %d, could not revert %d"
+SNAP_FILES = 400  # the most files the pre run snapshot lists
+SNAP_COPY = 65536  # a file up to this many bytes is copied, so a changed one can be put back
+SNAP_DEPTH = 2  # folders under the parent of the worktree that the snapshot reads
+
+
+def snapshot(worktree) -> dict:
+    """G-0565: the files under the parent of `worktree` (the worktree and every `.git` left out, no link followed, at most SNAP_DEPTH folders deep and
+    SNAP_FILES files) before the run: `{parent, files: {path: (size, mtime_ns, copy bytes or None)}, scanned: {folders read to the end}}`. Reads only."""
+    base = os.path.realpath(str(worktree))
+    parent = os.path.dirname(base)
+    snap = {"parent": parent, "files": {}, "scanned": set()}
+
+    def walk(folder, depth):
+        try:
+            entries = sorted(os.scandir(folder), key=lambda e: e.name)
+        except OSError:
+            return
+        for e in entries:
+            if len(snap["files"]) >= SNAP_FILES:
+                return
+            try:
+                if e.is_symlink() or e.path == base or e.name == ".git":
+                    continue
+                if e.is_dir(follow_symlinks=False):
+                    if depth < SNAP_DEPTH:
+                        walk(e.path, depth + 1)
+                elif e.is_file(follow_symlinks=False):
+                    st = e.stat(follow_symlinks=False)
+                    copy = None
+                    if st.st_size <= SNAP_COPY:
+                        with open(e.path, "rb") as f:
+                            copy = f.read(SNAP_COPY + 1)
+                    snap["files"][e.path] = (st.st_size, st.st_mtime_ns, copy)
+            except OSError:
+                continue
+        if len(snap["files"]) < SNAP_FILES:
+            snap["scanned"].add(folder)
+
+    if parent and parent != base:
+        walk(parent, 1)
+    return snap
+
+
+def _under(path, parent) -> bool:
+    return path != parent and path.startswith(parent + os.sep)
+
+
+def revert_outside(snap, worktree, names, git=None) -> tuple:
+    """G-0565: put back what Aider changed outside the worktree. `names` are the paths `outside_edits` found. Only a path under the parent that the
+    snapshot read is touched, and never through a link. A file the snapshot holds a copy of is written back from it; another tracked file goes through
+    `git(path)` (the caller's git seam: it runs `git checkout -- path` and says yes or no); a file in a folder the snapshot read to the end that it did not list was
+    created by the run and is deleted; a path that did not change is left alone. Returns `(reverted, kept)`, two lists of the names as given."""
+    base = os.path.realpath(str(worktree))
+    parent = snap.get("parent") if isinstance(snap, dict) else None
+    ok, bad = [], []
+    for name in names:
+        full = os.path.normpath(os.path.expanduser(name) if name.startswith("~") else (name if os.path.isabs(name) else os.path.join(base, name)))
+        if not parent or not _under(full, parent) or full == base or full.startswith(base + os.sep):
+            bad.append(name)
+            continue
+        try:
+            real_dir = os.path.realpath(os.path.dirname(full))
+            if real_dir != os.path.dirname(full) or os.path.islink(full):  # a link on the way: nothing is followed
+                bad.append(name)
+                continue
+            before = snap["files"].get(full)
+            exists = os.path.lexists(full)
+            if before is not None:
+                size, mtime, copy = before
+                same = exists and os.path.isfile(full) and (lambda st: (st.st_size, st.st_mtime_ns) == (size, mtime))(os.lstat(full))
+                if same:
+                    ok.append(name)
+                elif copy is not None:
+                    tmp = full + ".umwayi-revert"
+                    with open(tmp, "wb") as f:
+                        f.write(copy)
+                    os.replace(tmp, full)
+                    ok.append(name)
+                elif git is not None and git(full):
+                    ok.append(name)
+                else:
+                    bad.append(name)
+            elif not exists:
+                ok.append(name)
+            elif git is not None and git(full):
+                ok.append(name)
+            elif os.path.dirname(full) in snap["scanned"] and os.path.isfile(full):
+                os.unlink(full)
+                ok.append(name)
+            else:
+                bad.append(name)
+        except OSError:
+            bad.append(name)
+    return ok, bad
+
+
+def outside_line(reverted, kept, names) -> str:
+    """G-0565: the fixed line of a detected outside edit: the count, `reverted`, and at most 3 names (each cut to 60 printable characters)."""
+    total = len(reverted) + len(kept)
+    line = OUTSIDE_LINE % total if not kept else OUTSIDE_PART % (total, len(reverted), len(kept))
+    shown = ["".join(c for c in str(n)[:60] if c.isprintable()) for n in names[:3]]
+    return line + (" (" + ", ".join(shown) + ")" if shown else "")
+
+
+def check_outside(snap, text, worktree, git=None) -> tuple:
+    """G-0565: `(fail line, log line)` for the output `text` of a finished run: the paths it printed outside the worktree are reverted and the run fails with
+    `OUTSIDE_FAIL`; `(None, None)` when it printed none."""
+    names = outside_edits(text, worktree)
+    if not names:
+        return None, None
+    ok, bad = revert_outside(snap, worktree, names, git)
+    return OUTSIDE_FAIL, outside_line(ok, bad, names)
+
+
+def run(runner, command, private_dir, model, worktree, task, proxy, parent=None, timeout_s=900, git=None) -> dict:
     """Prepare the private folder and call `runner(argv, env, cwd, timeout_s)`, which returns `(exit_code, output_text)`. The runner is the caller's:
-    the tests pass a fake. The answer holds the exit code, the scrubbed output, the token counts and the problems found in it."""
+    the tests pass a fake. The answer holds the exit code, the scrubbed output, the token counts and the problems found in it. G-0565: a run that
+    wrote outside the worktree is reverted and fails (`failure` is `OUTSIDE_FAIL`, `outside_line` the fixed line, `exit` 2)."""
     p = prepare(private_dir, task, model, proxy)
+    snap = snapshot(worktree)
     code, text = runner(argv(command, private_dir, model), environment(private_dir, parent, proxy), str(worktree), timeout_s)
     text = text if isinstance(text, str) else ""
     sent, received = tokens(text)
-    return {"exit": code, "output": scribe.scrub_message(text, limit=len(text) + 64, worktree=str(worktree)), "input_tokens": sent, "output_tokens": received,
-            "outside_edits": outside_edits(text, worktree), "credential_hits": scan_credentials(text), "files": {k: str(v) for k, v in p.items()}}
+    failure, line = check_outside(snap, text, worktree, git)
+    return {"exit": 2 if failure else code, "output": scribe.scrub_message(text, limit=len(text) + 64, worktree=str(worktree)), "input_tokens": sent, "output_tokens": received,
+            "outside_edits": outside_edits(text, worktree), "credential_hits": scan_credentials(text), "files": {k: str(v) for k, v in p.items()},
+            "failure": failure, "outside_line": line}
 
 
 _TOKENS = re.compile(r"Tokens: ([0-9][0-9.,]*k?) sent(?:, [0-9][0-9.,]*k? cache write)?(?:, [0-9][0-9.,]*k? cache hit)?, ([0-9][0-9.,]*k?) received")

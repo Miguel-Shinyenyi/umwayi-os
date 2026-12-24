@@ -361,7 +361,7 @@ OPENCODE_ROUTES = {
     "vllm": ("vllm", "http://127.0.0.1:8000/v1"),
     "openai": ("openai#*", None),
     "github-copilot": ("github-copilot#*", None),
-    "amazon-bedrock": ("amazon-bedrock", None),  # G-0554: TRIAL, off by default (switch bedrock-opencode), two models only (docs/bedrock-harnesses.md)
+    "amazon-bedrock": ("amazon-bedrock", None),  # G-0554: TRIAL, on by default since 2026-12-24 (owner; switch bedrock-opencode, word 0 turns it off), the listed models only (docs/bedrock-harnesses.md)
 }
 BEDROCK_OPENCODE = "amazon-bedrock"
 BEDROCK_PLATFORMS = ("bedrock", "bedrock-aider")  # G-0557: the route platforms with an AWS login, a private prompt file and `models:` with no default (the Converse text route and the Aider route)
@@ -3030,7 +3030,7 @@ class _Run:
         """G-0557: the private files of an Aider run (`aiderbedrock.prepare`: the prompt in a 0600 file, the model files, a private HOME with no login folder). Returns `(prompt path, region, profile)` like `_prepare_bedrock`, or a fixed sentence (then nothing starts). The child environment is
         `aiderbedrock.environment(folder, {AWS_REGION}, proxy)`, made in `_start`; the folder is kept as `self.aider_private`."""
         try:
-            self.aider_proxy = proxyaccess.found(os.environ)  # G-0560: no .aws folder or link in the private HOME; the credential proxy of the launcher, or no run
+            self.aider_proxy = proxyaccess.found(os.environ, (self.budget or {}).get("run"))  # G-0565: the token of this run (TOKEN~RUN); G-0560: no .aws folder or link in the private HOME; the credential proxy of the launcher, or no run
             made = aiderbedrock.prepare(folder, self.prompt, self.agent.model, self.aider_proxy)
         except ValueError as e:
             return str(e).rstrip(".")
@@ -3341,6 +3341,8 @@ class _Run:
         b["settled"] = True
         self.signalled = True  # a signal now must not interrupt the settle; umwayi exits right after it
         a = self.agent
+        if getattr(self, "_err_spool", None) is not None and a.platform == "opencode":  # G-0565: the stderr of an OpenCode Bedrock run that ended before `_harness_leak` read it still reaches the old place
+            self._read_err_spool()
         report = None
         if b["receiver"] is not None:
             b["receiver"].drain(TELEMETRY_GRACE)  # the agent is stopped: only a report still in flight can arrive
@@ -3544,7 +3546,7 @@ class _Run:
         if self._opencode():
             try:
                 bp = getattr((self.budget or {}).get("units"), "providers", {}).get("bedrock")
-                found = proxyaccess.found(os.environ)  # G-0560: the credential proxy of the launcher, or no run
+                found = proxyaccess.found(os.environ, (self.budget or {}).get("run"))  # G-0560: the credential proxy of the launcher, or no run; G-0565: the token of this run (TOKEN~RUN)
                 self.opencode_proxy = found
                 self.opencode_config = opencode_inline_config(self.agent, self.root, token, folder, python,
                                                               no_ask=self.mode == RUN,
@@ -3708,9 +3710,17 @@ class _Run:
         if receiver is not None:  # B.R2.2: this run's own receiver; claude_env and child_env carry no other OTEL_*
             env.update(telemetry.telemetry_env(receiver.server.server_address[1], receiver.secret))
         err_target = None
+        if self.mode == RUN and self.agent.platform == "bedrock-aider":
+            self._aider_snap = aiderbedrock.snapshot(self.agent.workdir)  # G-0565: the files under the parent of the worktree before the run, to revert an outside edit
         if self._route():
             try:
                 self._err_spool = tempfile.TemporaryFile()  # G-0430: the error stream is read after the end (its words name the limit and the class), then written to the old place
+                err_target = self._err_spool
+            except OSError:
+                self._err_spool = None
+        elif self.mode == RUN and self.agent.platform == "opencode" and self.agent.provider == BEDROCK_OPENCODE:
+            try:
+                self._err_spool = tempfile.TemporaryFile()  # G-0565: the stderr of an OpenCode Bedrock run is scanned for credential strings like its stdout (`_harness_leak`), then written to the old place
                 err_target = self._err_spool
             except OSError:
                 self._err_spool = None
@@ -4254,7 +4264,28 @@ class _Run:
         tee = getattr(self, "_log_tee", None)
         logs = [tee.text()] if tee is not None else []
         logs.append(getattr(self, "_harness_log", "") or "")
+        if self.agent.platform == "opencode" and getattr(self, "_err_spool", None) is not None:  # G-0565: the stderr of the OpenCode run, read back and passed on to the old place, is scanned too
+            logs.append(self._read_err_spool())
         return harnesstest.failure_line(*logs)
+
+    def _git_restore(self, path: str) -> bool:
+        """G-0565: the git seam of `aiderbedrock.revert_outside`: `git checkout -- FILE` in the folder of the file; True when git put it back. Never raises."""
+        folder, name = os.path.dirname(path), os.path.basename(path)
+        try:
+            done = subprocess.run(["git", "-C", folder, "checkout", "--", name], stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False)
+            return done.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    def _outside_failure(self):
+        """G-0565: for an Aider run that printed an edit outside the worktree: revert it, say the fixed line, and return the failure line; else None."""
+        snap = getattr(self, "_aider_snap", None)
+        if self.mode != RUN or self.agent.platform != "bedrock-aider" or snap is None:
+            return None
+        failure, line = aiderbedrock.check_outside(snap, getattr(self, "_harness_log", "") or "", self.agent.workdir, self._git_restore)
+        if failure is not None:
+            print(line, file=sys.stderr)
+        return failure
 
     def _end_line(self, run) -> None:
         """G-0256: the agent's last line gets its line end, so umwayi's own line starts a new one. A reader of a tagged last
@@ -4277,6 +4308,10 @@ class _Run:
             why = self.log(f"Agent {a.name} ended: credential_in_log after {seconds} s", "the log of the run held a credential shaped string; the value is not logged",
                            NOT_LOGGED)
             return self.result(2, [leak + " (exit 2)."], why)
+        outside = self._outside_failure()
+        if outside is not None:  # G-0565: an edit outside the worktree is reverted and fails the run, whatever the exit code was
+            why = self.log(f"Agent {a.name} ended: outside_edit after {seconds} s", "Aider wrote outside the worktree; the change was reverted where it could be", NOT_LOGGED)
+            return self.result(2, [outside + " (exit 2)."], why)
         gone = self._model_gone(code)
         self.model_gone_name = gone[0] if gone is not None else None
         if gone is None and self.mode == RUN and a.platform == "muse" and code != 0:  # G-0449: Muse's usage limit signal: its credits used up

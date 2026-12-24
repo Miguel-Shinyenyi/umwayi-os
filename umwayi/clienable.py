@@ -27,7 +27,8 @@ LINE_UNKNOWN = "project %s: no CLI named %s; the names are %s."
 LINE_SET = "project %s: CLI %s is now %s; it is read at the next slice."
 LINE_RESET = "project %s: CLI %s is back to its default (%s); it is read at the next slice."
 LINE_NOT_WRITTEN = "project %s: the CLI flag could not be written next to the snapshots."
-USAGE = "usage: python3 -m deploy.container cli PROJECT list | enable NAME | disable NAME | reset NAME [--projects FILE] [--store DIR]"
+GROUPS = {"bedrock-harnesses": ("bedrock-opencode", "bedrock-aider")}  # G-0565: one word for both Bedrock harness switches: `disable bedrock-harnesses` turns both off, `enable` and `reset` likewise
+USAGE = "usage: python3 -m deploy.container cli PROJECT list | enable NAME... | disable NAME... | reset NAME... [--projects FILE] [--store DIR]  (NAME is a CLI name or the group word bedrock-harnesses)"
 
 
 def env_name(cli) -> str:
@@ -147,24 +148,30 @@ def list_lines(environ=None, store=None) -> list:
 
 
 def command(argv, store, project_id, environ=None, out=print) -> int:
-    """The owner's command words after `cli PROJECT`: `list`, `enable NAME`, `disable NAME`, `reset NAME`. Exit 0, 64 (a bad word)
-    or 2 (the flag could not be written)."""
+    """The owner's command words after `cli PROJECT`: `list`, `enable NAME...`, `disable NAME...`, `reset NAME...`. One or more names; the group word
+    `bedrock-harnesses` stands for `bedrock-opencode` and `bedrock-aider` (G-0565). Every name is checked before any flag is written. Exit 0, 64 (a bad
+    word) or 2 (a flag could not be written)."""
     if argv == ["list"]:
         for line in list_lines(environ, store):
             out(line)
         return 0
-    if len(argv) != 2 or argv[0] not in ("enable", "disable", "reset"):
+    if len(argv) < 2 or argv[0] not in ("enable", "disable", "reset"):
         out(USAGE)
         return 64
-    verb, cli = argv
-    if cli not in CLIS:
-        out(LINE_UNKNOWN % (project_id, cli, ", ".join(CLIS)))
-        return 64
-    if not set_flag(store, cli, None if verb == "reset" else verb == "enable"):
-        out(LINE_NOT_WRITTEN % project_id)
-        return 2
-    if verb == "reset":
-        out(LINE_RESET % (project_id, cli, "on" if default_on(cli) else "off"))
-    else:
-        out(LINE_SET % (project_id, cli, "on" if verb == "enable" else "off"))
+    verb, clis = argv[0], []
+    for word in argv[1:]:
+        for cli in GROUPS.get(word, (word,)):
+            if cli not in CLIS:
+                out(LINE_UNKNOWN % (project_id, cli, ", ".join(CLIS + tuple(GROUPS))))
+                return 64
+            if cli not in clis:
+                clis.append(cli)
+    for cli in clis:
+        if not set_flag(store, cli, None if verb == "reset" else verb == "enable"):
+            out(LINE_NOT_WRITTEN % project_id)
+            return 2
+        if verb == "reset":
+            out(LINE_RESET % (project_id, cli, "on" if default_on(cli) else "off"))
+        else:
+            out(LINE_SET % (project_id, cli, "on" if verb == "enable" else "off"))
     return 0

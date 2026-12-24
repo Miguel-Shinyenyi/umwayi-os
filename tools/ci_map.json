@@ -532,6 +532,7 @@
   "tests/test_g0558_logs.py": [],
   "tests/test_g0560_bedrock_proxy.py": [],
   "tests/test_g0561_gaps.py": [],
+  "tests/test_g0565_review.py": ["docs"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
