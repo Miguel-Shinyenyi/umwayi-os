@@ -512,3 +512,37 @@ def read_split_fixed(root, goal, task):
         return split_fixed(goallog.read(fsutil.read_regular(path, goallog.MAX_LOG + goallog.MAX_LINE + 1))[0])
     except OSError:
         return True
+
+
+# Q-1270 (Modal run e2e20): a builder run that ended with an exit code named no cause in the log. The same fixed form as a refused plan
+# (`refusalnote.describe`): the agent, its platform, the cause word, the fixed words of the exit code and the last printed line, scrubbed.
+def exit_cause_lines(root, goal, task, role, agent, cause, code, tail):
+    """The lines after `the ROLE run ended with exit code N`: `Goal G task T: ROLE run cause: agent X, platform P, cause: ...`, and once, on the
+    second consecutive fix try that failed with the same cause word, `Fix tries of task T repeat cause C: the same refusal each time`.
+    Fixed words and scrubbed text only. Never raises."""
+    try:
+        from umwayi import agents, refusalnote
+        try:
+            platform = agents.find(agents.load(root), agent).platform
+        except Exception:  # noqa: BLE001  a gate fault is reported by its own line
+            platform = None
+        last = None
+        for line in reversed([x for x in (tail or ()) if isinstance(x, str) and x.strip()]):
+            last = line.strip()
+            break
+        lines = [f"Goal {goal} task {task}: the {role} run refused: "
+                 + refusalnote.describe(agent, platform, cause, code if isinstance(code, int) else None, last)]
+        causes = [c for _n, c, _i in earlier_failures(_events_of(root, goal, task), 1000)]
+        if role == "builder" and cause != UNKNOWN_CAUSE and causes and causes[-1] == cause and (len(causes) == 1 or causes[-2] != cause):
+            lines.append(f"Fix tries of task {task} repeat cause {cause}: the same refusal each time")
+        return lines
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _events_of(root, goal, task):
+    try:
+        data = fsutil.read_regular(gs.events_path(root, goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1)
+    except (OSError, ValueError):
+        return []
+    return goallog.read(data)[0]

@@ -87,6 +87,7 @@ class CloseByMergeTests(unittest.TestCase):
         git("add", "g")
         git("commit", "-q", "-m", "two")
         git("checkout", "-q", "main")
+        env.update({"GIT_COMMITTER_NAME": "GitHub", "GIT_COMMITTER_EMAIL": "noreply@github.com"})  # G-0567: only the merge identity counts
         git("merge", "-q", "--no-ff", "side", "-m", f"Merge pull request #553 from owner/side\n\nCloses queue rows: {self.a}.")
         real = subprocess.run
 
@@ -205,7 +206,8 @@ class SpendReadingTests(unittest.TestCase):
             logbook.append(root, budget.entry(DAY, budget.settle_text(run, who, plat, 500 * units.MICROS_PER_UU, reading, None), "x", "x"))
         text = rootstate.spent_breakdown(root, DAY)
         self.assertIn("unknown held by u-copilot (copilot) 400 UU, u-droid (droid) 300 UU", text)
-        self.assertIn("no platforms row in units.yaml for: copilot, droid", text)
+        self.assertIn("no platforms row in units.yaml for: copilot (measured 0 UU, unknown 400 UU), droid (measured 0 UU, unknown 300 UU)", text)  # G-0567
+        self.assertIn("the owner can add: platforms: copilot: reading: runs, run_micros: 1000000; platforms: droid: reading: runs, run_micros: 1000000", text)
         self.assertNotIn("u-bedrock-x", text)
 
 

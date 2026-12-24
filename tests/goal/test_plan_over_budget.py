@@ -7,11 +7,18 @@ import unittest
 
 from tests.goal import cmdsupport as cs
 from umwayi import goalstate as gs
-from umwayi import logbook
+from umwayi import logbook, refusalnote
 from umwayi import taskqueue
 
 PLAN_BUDGET = 20
 OVER_SPEND = 23
+
+
+def second_line(goal, word, exit_code=None):
+    """The second stderr line of a refused plan (G-0558, Q-1256): `Refused plan of goal G: agent X, platform P, cause: ...`, composed here from the
+    agent and platform of the test with `refusalnote.describe`, so the tests compare the WHOLE list again (G-0567, Q-1264: a slice of the first
+    line only hid a changed or a missing second line)."""
+    return f"Refused plan of goal {goal}: " + refusalnote.describe("claude-guide", "claude-code", word, exit_code)
 
 
 def refused_line(goal, cost=OVER_SPEND, budget=PLAN_BUDGET):
@@ -42,7 +49,7 @@ class PlanOverBudgetTests(cs.CmdCase):
         goal = self.over_start([cs.plan_line(tasks=2)])
         g = gs.read_goal(self.root, goal)
         self.assertEqual(g["refused"], "budget")
-        self.assertEqual(self.err[:1], [refused_line(goal)])
+        self.assertEqual(self.err, [refused_line(goal), second_line(goal, "budget")])
         self.assertIn(str(OVER_SPEND), self.err[0])
         self.assertIn(str(PLAN_BUDGET), self.err[0])
         self.assertIn("UU", self.err[0])
@@ -82,7 +89,7 @@ class PlanOverBudgetTests(cs.CmdCase):
         goal = self.over_start([{"print": "hello"}])
         g = gs.read_goal(self.root, goal)
         self.assertEqual(g["refused"], "budget")
-        self.assertEqual(self.err[:1], [no_kept_line(goal)])
+        self.assertEqual(self.err, [no_kept_line(goal), second_line(goal, "budget")])
         goal_dir = gs.goal_dir(self.root, goal)
         self.assertFalse((goal_dir / "plan.json").exists())
         self.assertFalse((goal_dir / gs.KEPT_PLAN_REL).exists())
@@ -93,8 +100,8 @@ class PlanOverBudgetTests(cs.CmdCase):
                          scripts=[{"steps": [{"print": "hello"}], "spend": 5}])
         self.assertEqual(code, 2, self.err)
         goal = gs.list_goals(self.root)[-1]
-        self.assertEqual(self.err[:1], [f"No: the plan of goal {goal} was refused (unclear). "
-                                    f"The goal stays without packets; start a new goal."])
+        self.assertEqual(self.err, [f"No: the plan of goal {goal} was refused (unclear). "
+                                    f"The goal stays without packets; start a new goal.", second_line(goal, "unclear")])
         goal_dir = gs.goal_dir(self.root, goal)
         self.assertFalse((goal_dir / "plan.json").exists())
         self.assertFalse((goal_dir / gs.KEPT_PLAN_REL).exists())
