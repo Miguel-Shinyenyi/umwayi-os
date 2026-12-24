@@ -133,7 +133,7 @@ class StopWatcherTests(unittest.TestCase):
             return v
         done, lines = self.Done(10), []
         got = container.watch_stop(stop, verdict, done, out=lines.append)
-        self.assertEqual(done.waits, [30, 30, 30])
+        self.assertEqual(done.waits, [5, 5, 5])
         self.assertEqual(Path(stop).read_text(encoding="utf-8"), got)
         self.assertEqual(oct(os.stat(stop).st_mode & 0o777), "0o600")
         self.assertFalse(os.path.exists(stop + ".none"))
@@ -147,7 +147,7 @@ class StopWatcherTests(unittest.TestCase):
         stop = os.path.join(d, "stop.txt")
         done = self.Done(2)
         self.assertIsNone(container.watch_stop(stop, lambda: None, done))
-        self.assertEqual(done.waits, [30, 30, 30])
+        self.assertEqual(done.waits, [5, 5, 5])
         self.assertFalse(os.path.exists(stop))
 
     def test_harness_proxy_runs_the_watcher_during_the_slice_and_ends_it(self):

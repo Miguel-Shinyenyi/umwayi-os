@@ -1239,7 +1239,7 @@ def harness_proxy(login_base, environ, out, project_id, starter=None, root=None,
     (deploy/proxylaunch.py) around the driver. Yields the two environment words for the driver, or `{}` (switch off, no folder, or the proxy did not
     start: then every harness run is refused by umwayi with `Bedrock harness: no credential proxy, run refused`; the files are never handed over instead).
     The folder is the `.aws` folder of the project owner's login folder on the Volume, read by the proxy as root.
-    G-0566: the proxy gets the slice and run call caps, and a thread (`watch_stop`) computes the 5 percent stop every 30 seconds and writes it into the
+    G-0566: the proxy gets the slice and run call caps, and a thread (`watch_stop`) computes the 5 percent stop every 5 seconds and writes it into the
     stop file. `verdict` is a function with no argument that gives the stop line or None; with none, `stop_verdict` reads the ledger of `root`."""
     from umwayi import clienable
     if login_base is None or not any(clienable.is_on(cli, environ) for cli in ("bedrock-opencode", "bedrock-aider")):
@@ -1269,11 +1269,11 @@ def harness_proxy(login_base, environ, out, project_id, starter=None, root=None,
         manager.__exit__(None, None, None)
 
 
-STOP_EVERY_S = 30  # G-0566: how often the container computes the 5 percent stop while a slice runs
+STOP_EVERY_S = 5  # G-0566: how often the container computes the 5 percent stop while a slice runs
 
 
 def watch_stop(stop_file, verdict, finished, every=None, out=None):
-    """G-0566: until `finished` is set, wait `every` seconds (30), ask `verdict()` for the stop line and, when there is one, write it into the proxy stop
+    """G-0566: until `finished` is set, wait `every` seconds (5), ask `verdict()` for the stop line and, when there is one, write it into the proxy stop
     file (mode 0600) and return it: the proxy then refuses every call. The line is never removed (the slice ends the proxy). A verdict that raises
     is skipped, because the `_reserve` check of agents.py still stops every new run. `finished.wait(seconds)` is the only clock, so a test passes a fake."""
     while not finished.wait(STOP_EVERY_S if every is None else every):
