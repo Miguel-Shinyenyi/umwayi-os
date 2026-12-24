@@ -975,7 +975,7 @@ def mirror_flag(project, store) -> None:
 def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, environ=None, commit=lambda: None,
               reload=None, now=time.time, out=print, which=None, pin="", version_of=_version_of, logins=None,
               save_logins=None, logins_commit=lambda: None, owner_of=None, chown=os.chown, capture=None,
-              probe=None, session_runner=None, test_mode=False) -> dict:
+              probe=None, session_runner=None, test_mode=False, proxy_starter=None) -> dict:
     """One slice. `logins` is the folder where the private Volume of sign ins is mounted (None: no sign in files, only
     the token variable). Only the folder of the project's owner is read (`project.owner`, a user id); with no owner, or
     no folder for it, no sign in file is copied and a CLI that needs one is not signed in. There is no fallback. `save_logins(payload)` keeps refreshed sign in files (default: write them into `logins`)."""
@@ -1172,7 +1172,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         threading.Thread(target=keep_flag, daemon=True).start()
         argv = as_user(project, ["python3", "-B", "-m", "deploy.driver", "run", project.id, "--slice-seconds", str(driver_s)])
         try:
-            result["exit"] = run(argv, cwd=TOOL, env=env, timeout=slice_s + MARGIN_S)
+            with harness_proxy(login_base, environ, out, project.id, starter=proxy_starter) as proxy_env:  # G-0560
+                env.update(proxy_env)
+                result["exit"] = run(argv, cwd=TOOL, env=env, timeout=slice_s + MARGIN_S)
         except subprocess.TimeoutExpired:
             result["exit"], result["why"] = 2, "driver_timeout"
         done.set()
@@ -1227,8 +1229,34 @@ def logins_off(environ=None) -> tuple:
     """G-0553: the CLIs whose sign in files must not be copied into a slice because the owner has not switched the route on. Today only
     `bedrock` (a paid route, off by default: `umwayi/clienable.py`; the owner switches it on with `python3 -m deploy.container cli PROJECT enable bedrock`). G-0559: the two harness routes are on by default (owner order 2026-12-24), so the files copy by default; a word 0 for both and for `bedrock` returns `("bedrock",)`."""
     from umwayi import clienable
-    on = any(clienable.is_on(cli, environ) for cli in ("bedrock", "bedrock-opencode", "bedrock-aider"))  # G-0554, G-0557: the two harness routes read the same two files
+    on = clienable.is_on("bedrock", environ)  # G-0560: the two harness routes no longer get the files; they reach Bedrock through the credential proxy (harness_proxy)
     return () if on else ("bedrock",)
+
+
+@__import__("contextlib").contextmanager  # G-0560: no new import line above (the docs pin line numbers of this file)
+def harness_proxy(login_base, environ, out, project_id, starter=None):
+    """G-0560: while a Bedrock harness route (`bedrock-opencode`, `bedrock-aider`) is on and the project has a login folder, run the credential proxy
+    (deploy/proxylaunch.py) around the driver. Yields the two environment words for the driver, or `{}` (switch off, no folder, or the proxy did not
+    start: then every harness run is refused by umwayi with `Bedrock harness: no credential proxy, run refused`; the files are never handed over instead).
+    The folder is the `.aws` folder of the project owner's login folder on the Volume, read by the proxy as root."""
+    from umwayi import clienable
+    if login_base is None or not any(clienable.is_on(cli, environ) for cli in ("bedrock-opencode", "bedrock-aider")):
+        yield {}
+        return
+    from deploy import proxylaunch
+    start = starter or proxylaunch.running
+    manager = start(os.path.join(login_base, ".aws"), require_root=True)
+    try:
+        info = manager.__enter__()
+    except proxylaunch.ProxyUnavailable as e:
+        out(f"project {project_id}: {e}. Harness runs on Bedrock are refused this slice.")
+        yield {}
+        return
+    try:
+        out(f"project {project_id}: Bedrock credential proxy running (separated from the project user: {proxylaunch.separated()}).")
+        yield info["env"]
+    finally:
+        manager.__exit__(None, None, None)
 
 
 def _end_logins(project, base, save, commit, out) -> int:

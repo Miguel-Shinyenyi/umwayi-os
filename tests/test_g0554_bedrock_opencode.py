@@ -16,7 +16,11 @@ def agent(model="amazon-bedrock/qwen.qwen3-coder-next", provider="amazon-bedrock
                         provider=provider, model=model, **kw)
 
 
+ENDPOINT = "http://127.0.0.1:41234/p/" + "T" * 24  # G-0560: what proxyaccess.endpoint gives
+
+
 def config(a=None, **kw):
+    kw.setdefault("bedrock", (None, None, ENDPOINT))
     return json.loads(agents.opencode_inline_config(a or agent(), "/tmp/root", TOKEN, "/tmp/canary", "/usr/bin/python3", src="/tmp/src", **kw))
 
 
@@ -26,18 +30,20 @@ class RouteTests(unittest.TestCase):
         with self.assertRaises(agents.OpenCodeRefused):
             agents.opencode_route("anthropic")
 
-    def test_both_models_make_a_config_with_profile_and_region_in_the_settings(self):
+    def test_both_models_make_a_config_with_the_proxy_endpoint_and_region_in_the_settings(self):
         for m in agents.BEDROCK_OPENCODE_MODELS:
-            c = config(agent(model="amazon-bedrock/" + m), bedrock=("us-west-2", "umwayi-os"))
+            c = config(agent(model="amazon-bedrock/" + m), bedrock=("us-west-2", "umwayi-os", ENDPOINT))
             self.assertEqual(c["model"], "amazon-bedrock/" + m)
-            self.assertEqual(c["providers"]["amazon-bedrock"]["settings"], {"profile": "umwayi-os", "region": "us-west-2"})
+            self.assertEqual(c["providers"]["amazon-bedrock"]["settings"], {"baseURL": ENDPOINT, "region": "us-west-2"})  # G-0560: no profile
             self.assertIn({"action": "provider.use", "resource": "amazon-bedrock", "effect": "allow"}, c["policies"])
             self.assertIn({"action": "integration.use", "resource": "amazon-bedrock", "effect": "allow"}, c["policies"])
 
-    def test_the_region_defaults_and_a_bad_profile_is_refused(self):
-        self.assertEqual(config()["providers"]["amazon-bedrock"]["settings"], {"region": routeplatform.BEDROCK_REGION})
-        with self.assertRaises(agents.OpenCodeRefused):
-            config(bedrock=("us-east-1", "bad profile;rm"))
+    def test_the_region_defaults_and_no_proxy_endpoint_is_refused(self):
+        self.assertEqual(config()["providers"]["amazon-bedrock"]["settings"], {"baseURL": ENDPOINT, "region": routeplatform.BEDROCK_REGION})
+        for bad in (None, "", "http://example.com/p/" + "T" * 24, "http://127.0.0.1:41234", "http://127.0.0.1:41234/p/short"):
+            with self.assertRaises(agents.OpenCodeRefused, msg=bad) as cm:  # G-0560: never a fallback to a profile or a login folder
+                config(bedrock=("us-east-1", "umwayi-os", bad))
+            self.assertIn("Bedrock harness: no credential proxy, run refused", str(cm.exception))
 
     def test_no_anthropic_or_claude_id_is_ever_accepted(self):
         for m in ("anthropic.claude-3-5-sonnet-20241022-v2:0", "us.anthropic.claude-sonnet-4", "claude-3", "global.anthropic.claude-opus-4-1", "Anthropic.X", "qwen.claude-x"):
@@ -101,7 +107,7 @@ class RouteTests(unittest.TestCase):
             config(agent(model="amazon-bedrock/global.zai.glm-5.4"))
 
     def test_the_inline_config_holds_no_secret_name_or_value(self):
-        text = agents.opencode_inline_config(agent(), "/tmp/root", TOKEN, "/tmp/canary", "/usr/bin/python3", src="/tmp/src", bedrock=("us-east-1", "umwayi-os"))
+        text = agents.opencode_inline_config(agent(), "/tmp/root", TOKEN, "/tmp/canary", "/usr/bin/python3", src="/tmp/src", bedrock=("us-east-1", None, ENDPOINT))
         cfg = json.loads(text)
         cfg["permissions"] = [e for e in cfg["permissions"] if e["effect"] != "deny"]  # G-0557: a deny line names AWS_ on purpose (it blocks a shell line that has it)
         text = json.dumps(cfg)

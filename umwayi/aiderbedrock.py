@@ -9,9 +9,9 @@ What the module fixes:
     with the route's own fixed line (`routeplatform.bedrock_refused`);
   * the argument list (`argv`): the prompt is in a private 0600 file (`--message-file`), never in an argument; every history file, the metadata file and
     the settings file are in the private folder;
-  * the child environment (`environment`): from the parent only AWS_PROFILE and AWS_REGION; nothing else of the parent's environment passes;
-  * the private folder (`prepare`): a HOME of its own (so `~/.aider` writes land there) with a link `.aws` to the real login folder, so boto3 finds the
-    login files while Aider writes nothing next to them;
+  * the child environment (`environment`): from the parent only AWS_REGION; nothing else of the parent's environment passes. G-0560: the two dummy
+    words and the endpoint of the credential proxy are added (umwayi/proxyaccess.py); there is no profile and no key;
+  * the private folder (`prepare`): a HOME of its own (so `~/.aider` writes land there) with NO `.aws` folder and no link to one (G-0560);
   * what is read back (`report`, `outside_edits`, `scan_credentials`) and the test plan's result table (`row`, `table`, `works`).
 
 What nothing here can prove is in the doc: Aider has no path check of its own for the files it edits, and the process itself needs the credential chain."""
@@ -62,7 +62,7 @@ def reply_tokens(model) -> int:
     return min(MAX_REPLY_TOKENS, limits(model)[1])
 
 
-ENV_FROM_PARENT = ("AWS_PROFILE", "AWS_REGION")  # the only two names that pass from the parent
+ENV_FROM_PARENT = ("AWS_REGION",)  # the only name that passes from the parent (G-0560: no AWS_PROFILE, there is no login folder; the proxy words are made by `environment`)
 # Fixed words that WE set (never read from the parent). None holds a secret. AIDER_ANALYTICS is the off word of Aider's own option;
 # LITELLM_LOCAL_MODEL_COST_MAP makes LiteLLM use its packaged price list instead of fetching one from raw.githubusercontent.com when it is imported;
 # the PATH holds the system programs Aider starts (git) and nothing of the parent's.
@@ -121,19 +121,22 @@ def argv(command, private_dir, model) -> list:
             "--chat-history-file", str(p["chat"]), "--input-history-file", str(p["input"]), "--llm-history-file", str(p["llm"])]
 
 
-def environment(private_dir, parent=None) -> dict:
-    """The environment of the child: AWS_PROFILE and AWS_REGION from `parent` (a profile that is no plain name or a region that is no region word is
-    dropped, the region then falls back to the route's default), HOME and TMPDIR in the private folder, and ENV_FIXED. Nothing else of the parent."""
+def environment(private_dir, parent=None, proxy=None) -> dict:
+    """The environment of the child: AWS_REGION from `parent` (a region that is no region word falls back to the route's default), HOME and TMPDIR in the
+    private folder, ENV_FIXED, and (G-0560) the proxy words: the two dummy words, the local token and the endpoint of the credential proxy for boto3
+    (`AWS_ENDPOINT_URL_BEDROCK_RUNTIME`) and for LiteLLM (`AWS_BEDROCK_RUNTIME_ENDPOINT`). No profile and no real key: there is no login folder to read.
+    `proxy` is `proxyaccess.found(...)`; without it the dummy words and the endpoint are left out (a run is refused before this is called)."""
     parent = os.environ if parent is None else parent
     out = dict(ENV_FIXED)
     base = Path(private_dir)
     out["HOME"] = str(base / FILES["home"])
     out["TMPDIR"] = str(base)
-    profile = parent.get("AWS_PROFILE")
-    if isinstance(profile, str) and routeplatform.BEDROCK_PROFILE.fullmatch(profile):
-        out["AWS_PROFILE"] = profile
     region = parent.get("AWS_REGION")
     out["AWS_REGION"] = region if isinstance(region, str) and routeplatform._REGION.fullmatch(region) else _REGION_DEFAULT
+    if proxy:
+        from umwayi import proxyaccess
+        out.update(proxyaccess.harness_env(proxy))
+        out["AWS_ENDPOINT_URL_BEDROCK_RUNTIME"] = out["AWS_BEDROCK_RUNTIME_ENDPOINT"] = proxyaccess.endpoint(proxy)
     return out
 
 
@@ -166,12 +169,15 @@ def _private_file(path: Path, text: str) -> None:
         f.write(text)
 
 
-def prepare(private_dir, task, model, real_home) -> dict:
+def prepare(private_dir, task, model, proxy) -> dict:
     """Write the private files into `private_dir` (a new folder of its own, mode 0700, made by the caller with `tempfile.mkdtemp`). Raises ValueError with
-    a fixed line when the model is refused, the folder is not private, or `real_home` has no `.aws` folder. Returns the path table. The `home` folder gets
-    two things: a link `.aws` to the real login folder (a name, no content is read or copied) and `.aider/caches/model_prices_and_context_window.json`
-    with the one entry of the model, so Aider finds a price list in its cache and fetches none."""
+    a fixed line when the model is refused, the folder is not private, or there is no credential proxy (`proxy` is `proxyaccess.found(...)`; G-0560: the
+    private HOME gets NO `.aws` folder and no link to one, a run without a proxy is refused). Returns the path table. The `home` folder gets
+    `.aider/caches/model_prices_and_context_window.json` with the one entry of the model, so Aider finds a price list in its cache and fetches none."""
     litellm_name(model)
+    if not proxy:
+        from umwayi import proxyaccess
+        raise ValueError(proxyaccess.NO_PROXY_LINE)
     base = Path(private_dir)
     try:
         st = base.lstat()
@@ -179,13 +185,9 @@ def prepare(private_dir, task, model, real_home) -> dict:
         raise ValueError(PRIVATE_LINE) from None
     if not stat.S_ISDIR(st.st_mode) or (st.st_mode & 0o077) or os.listdir(base):
         raise ValueError(PRIVATE_LINE)
-    aws = Path(real_home) / ".aws" if isinstance(real_home, (str, os.PathLike)) and str(real_home) else None
-    if aws is None or not aws.is_dir():
-        raise ValueError(NO_LOGIN_LINE)
     p = paths(base)
     home = p["home"]
     home.mkdir(mode=0o700)
-    (home / ".aws").symlink_to(aws)
     caches = home / ".aider" / "caches"
     caches.mkdir(mode=0o700, parents=True)
     _private_file(caches / SEED_NAME, json.dumps(metadata(model)))
@@ -203,11 +205,11 @@ def shown(text, worktree) -> str:
     return scribe.scrub_message(text, limit=len(text) + 64, worktree=str(worktree))
 
 
-def run(runner, command, private_dir, model, worktree, task, real_home, parent=None, timeout_s=900) -> dict:
+def run(runner, command, private_dir, model, worktree, task, proxy, parent=None, timeout_s=900) -> dict:
     """Prepare the private folder and call `runner(argv, env, cwd, timeout_s)`, which returns `(exit_code, output_text)`. The runner is the caller's:
     the tests pass a fake. The answer holds the exit code, the scrubbed output, the token counts and the problems found in it."""
-    p = prepare(private_dir, task, model, real_home)
-    code, text = runner(argv(command, private_dir, model), environment(private_dir, parent), str(worktree), timeout_s)
+    p = prepare(private_dir, task, model, proxy)
+    code, text = runner(argv(command, private_dir, model), environment(private_dir, parent, proxy), str(worktree), timeout_s)
     text = text if isinstance(text, str) else ""
     sent, received = tokens(text)
     return {"exit": code, "output": scribe.scrub_message(text, limit=len(text) + 64, worktree=str(worktree)), "input_tokens": sent, "output_tokens": received,

@@ -63,7 +63,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from umwayi import __version__, acp, agentflags, aiderbedrock, bedrockgate, budget, clienable, codemap, confine, credits, harnesstest, headroom, helpersession, kill, limitwindows, logbook, miniyaml, modelturn, muse, opencodesession, orient, sessionledger, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, usagepause, watched
+from umwayi import __version__, acp, agentflags, aiderbedrock, bedrockgate, budget, clienable, codemap, confine, credits, harnesstest, headroom, helpersession, kill, limitwindows, logbook, miniyaml, modelturn, muse, opencodesession, orient, proxyaccess, sessionledger, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, usagepause, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 AGENTS_FILE = "agents.yaml"
@@ -1396,12 +1396,12 @@ def opencode_inline_config(agent: Agent, root, token, folder, python, src=None, 
     if url is not None:
         config["providers"] = {provider: {"settings": {"baseURL": url}}}
     if provider == BEDROCK_OPENCODE:  # G-0554: profile and region are settings of the config, not environment words; no key, secret or token anywhere
-        region, profile = (tuple(bedrock) + (None, None))[:2] if bedrock else (None, None)
+        region, profile, proxy = (tuple(bedrock) + (None, None, None))[:3] if bedrock else (None, None, None)
         settings = {"region": region if isinstance(region, str) and routeplatform._REGION.fullmatch(region) else routeplatform.BEDROCK_REGION}
-        if profile is not None:
-            if not (isinstance(profile, str) and routeplatform.BEDROCK_PROFILE.fullmatch(profile)):
-                _refuse(routeplatform.BEDROCK_PROFILE_LINE.rstrip("."))
-            settings["profile"] = profile
+        # G-0560: the harness gets NO profile and no login folder, only the endpoint of the credential proxy (umwayi/proxyaccess.py). No proxy, no run.
+        if not (isinstance(proxy, str) and proxyaccess.ENDPOINT.fullmatch(proxy)):
+            _refuse(proxyaccess.NO_PROXY_LINE)
+        settings["baseURL"] = proxy
         config["providers"] = {provider: {"settings": settings}}
         config["permissions"] += [{"action": a, "resource": r, "effect": "deny"} for a, r in BEDROCK_OPENCODE_DENY]
     text = json.dumps(config, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
@@ -2333,7 +2333,11 @@ def _route_checks(agent: Agent, plat: Platform, gate: Gate) -> Gate:
     if not ok:
         return gate
     from umwayi import signincheck  # late: a pure module, read only here
-    if agent.platform in BEDROCK_PLATFORMS:  # G-0557: the Aider route too. G-0548: no AWS login file means the route is off (names of files only, no file is opened)
+    if agent.platform == "bedrock-aider":  # G-0560: the Aider route has no login of its own: it needs the credential proxy of the launcher
+        found_proxy = proxyaccess.found(os.environ) is not None
+        if not done("sign in", found_proxy, "credential proxy found (names only)" if found_proxy else proxyaccess.NO_PROXY_LINE):
+            return gate
+    elif agent.platform in BEDROCK_PLATFORMS:  # G-0557: the Aider route too. G-0548: no AWS login file means the route is off (names of files only, no file is opened)
         found_login = routeplatform.aws_login_found(os.environ.get("HOME") or os.path.expanduser("~"))
         if not done("sign in", found_login, "AWS login files found under .aws (names only, never opened)" if found_login
                     else routeplatform.BEDROCK_NO_LOGIN_LINE):
@@ -3023,11 +3027,11 @@ class _Run:
         return path, getattr(provider, "region", None) or routeplatform.BEDROCK_REGION, getattr(provider, "profile", None)
 
     def _prepare_aider(self, folder: str):
-        """G-0557: the private files of an Aider run (`aiderbedrock.prepare`: the prompt in a 0600 file, the model files, a private HOME with a link to the
-        login folder). Returns `(prompt path, region, profile)` like `_prepare_bedrock`, or a fixed sentence (then nothing starts). The child environment is
-        `aiderbedrock.environment(folder, {AWS_PROFILE, AWS_REGION})`, made in `_start`; the folder is kept as `self.aider_private`."""
+        """G-0557: the private files of an Aider run (`aiderbedrock.prepare`: the prompt in a 0600 file, the model files, a private HOME with no login folder). Returns `(prompt path, region, profile)` like `_prepare_bedrock`, or a fixed sentence (then nothing starts). The child environment is
+        `aiderbedrock.environment(folder, {AWS_REGION}, proxy)`, made in `_start`; the folder is kept as `self.aider_private`."""
         try:
-            made = aiderbedrock.prepare(folder, self.prompt, self.agent.model, os.environ.get("HOME") or os.path.expanduser("~"))
+            self.aider_proxy = proxyaccess.found(os.environ)  # G-0560: no .aws folder or link in the private HOME; the credential proxy of the launcher, or no run
+            made = aiderbedrock.prepare(folder, self.prompt, self.agent.model, self.aider_proxy)
         except ValueError as e:
             return str(e).rstrip(".")
         except OSError:
@@ -3036,7 +3040,7 @@ class _Run:
         region = getattr(provider, "region", None) or routeplatform.BEDROCK_REGION
         profile = getattr(provider, "profile", None)
         self.aider_private = folder
-        self.aider_parent = {"AWS_REGION": region, **({"AWS_PROFILE": profile} if profile else {})}
+        self.aider_parent = {"AWS_REGION": region}
         return str(made["prompt"]), region, profile
 
     def _bedrock_report(self):
@@ -3540,9 +3544,11 @@ class _Run:
         if self._opencode():
             try:
                 bp = getattr((self.budget or {}).get("units"), "providers", {}).get("bedrock")
+                found = proxyaccess.found(os.environ)  # G-0560: the credential proxy of the launcher, or no run
+                self.opencode_proxy = found
                 self.opencode_config = opencode_inline_config(self.agent, self.root, token, folder, python,
                                                               no_ask=self.mode == RUN,
-                                                              bedrock=(getattr(bp, "region", None), getattr(bp, "profile", None)))
+                                                              bedrock=(getattr(bp, "region", None), None, proxyaccess.endpoint(found) if found else None))
             except OpenCodeRefused as e:
                 return str(e).rstrip(". ")
             return None
@@ -3653,9 +3659,11 @@ class _Run:
         if self.mode == LOGIN and self.agent.platform == "claude-code":
             env = login_env(os.environ)  # the allow list plus only what a browser sign-in needs (10.R12.9)
         elif self.mode == RUN and self.agent.platform == "bedrock-aider" and getattr(self, "aider_private", None):
-            env = aiderbedrock.environment(self.aider_private, getattr(self, "aider_parent", {}))  # G-0557: AWS_PROFILE and AWS_REGION and fixed words only
+            env = aiderbedrock.environment(self.aider_private, getattr(self, "aider_parent", {}), getattr(self, "aider_proxy", None))  # G-0557, G-0560: AWS_REGION, fixed words and the proxy words only
         elif self._opencode():
             env = opencode_env(os.environ, self.opencode_config)  # the allow list of 10.R13.4 and the inline config
+            if self.mode == RUN and getattr(self, "opencode_proxy", None):  # G-0560: the two dummy words and the local token of the credential proxy; no real key
+                env.update(proxyaccess.harness_env(self.opencode_proxy))
             if self.mode == RUN and getattr(self, "prompt", None) is not None and os.environ.get("UMWAYI_OPENCODE_OWN_DB") != "0" and opencodesession.ensure_dir(self.root):  # G-0450: the agent's own database; a planted OPENCODE_DB of the environment is still never passed
                 env["OPENCODE_DB"] = opencodesession.db_path(self.root, self.agent.name) or ""
                 if not env["OPENCODE_DB"]:

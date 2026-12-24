@@ -208,7 +208,8 @@ class AiderRunTests(Base):
         self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
         (self.home / ".aws").mkdir()  # an empty folder: the route reads the NAME only, no file of it is opened by the code under test
         p = mock.patch.dict(os.environ, {"HOME": str(self.home), "UMWAYI_CLI_BEDROCK_AIDER": "1", "AWS_SECRET_ACCESS_KEY": "x" * 40, "AWS_ACCESS_KEY_ID": KEY_ID,
-                                         "AWS_PROFILE": "parent-profile"})
+                                         "AWS_PROFILE": "parent-profile",
+                                         "UMWAYI_BEDROCK_PROXY_URL": "http://127.0.0.1:41234", "UMWAYI_BEDROCK_PROXY_TOKEN": "T" * 24})
         p.start()
         self.addCleanup(p.stop)
 
@@ -242,8 +243,9 @@ class AiderRunTests(Base):
         self.assertIn("SENTINEL-PROMPT-TEXT", fake.prompt_file.read_text(encoding="utf-8"))  # the program read the file the list names
         self.assertEqual(argv, aiderbedrock.argv(str(fake.exe), os.path.dirname(prompt_path), QWEN))
         names = set(fake.env_file.read_text(encoding="utf-8").split())
-        self.assertLessEqual(names - {"PWD", "SHLVL", "_", "OLDPWD"}, set(aiderbedrock.ENV_FIXED) | {"HOME", "TMPDIR", "AWS_REGION", "AWS_PROFILE"})
-        for bad in ("AWS_SECRET_ACCESS_KEY", "AWS_ACCESS_KEY_ID", "AWS_SESSION_TOKEN"):
+        self.assertLessEqual(names - {"PWD", "SHLVL", "_", "OLDPWD"}, set(aiderbedrock.ENV_FIXED) | {"HOME", "TMPDIR", "AWS_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "UMWAYI_PROXY_TOKEN",
+                                                                                      "AWS_ENDPOINT_URL_BEDROCK_RUNTIME", "AWS_BEDROCK_RUNTIME_ENDPOINT"})
+        for bad in ("AWS_PROFILE", "AWS_SESSION_TOKEN", "AWS_SHARED_CREDENTIALS_FILE"):  # G-0560: the parent's profile does not pass; the two key names hold only the dummy words
             self.assertNotIn(bad, names)
         self.assertEqual(result.code, 0, result.lines)
 
@@ -282,16 +284,17 @@ class AiderRunTests(Base):
         self.assertTrue(os.path.isdir(folder))
         stack.close()
         self.assertFalse(os.path.exists(folder))
-        self.assertTrue((self.home / ".aws").is_dir())  # the link was removed, not the login folder it names
+        self.assertTrue((self.home / ".aws").is_dir())  # the real login folder is untouched, and the private HOME never held it (G-0560)
 
-    def test_a_missing_login_folder_is_one_fixed_line(self):
-        shutil.rmtree(self.home / ".aws")
+    def test_no_proxy_is_one_fixed_line_and_nothing_is_made(self):
         run = self.run_of("u-bedrock-aider-qwen")
         run.mode, run.prompt, run.budget = agents.RUN, self.PROMPT, {"units": units.load(self.root, TODAY)}
         run.agent = agents.replace(run.agent, model=QWEN)
         stack = ExitStack()
         self.addCleanup(stack.close)
-        self.assertEqual(run._prepare_bedrock(stack), aiderbedrock.NO_LOGIN_LINE.rstrip("."))
+        with mock.patch.dict(os.environ):
+            os.environ.pop("UMWAYI_BEDROCK_PROXY_URL"), os.environ.pop("UMWAYI_BEDROCK_PROXY_TOKEN")
+            self.assertEqual(run._prepare_bedrock(stack), "Bedrock harness: no credential proxy, run refused")
 
 
 RATES = """models:
@@ -415,7 +418,8 @@ class ShellDenyTests(unittest.TestCase):
     def config(self, model=QWEN):
         a = agents.Agent(name="u-bedrock-opencode-qwen", platform="opencode", command="opencode", transport="cli", workdir="/tmp/w", provider="amazon-bedrock",
                          model="amazon-bedrock/" + model)
-        return json.loads(agents.opencode_inline_config(a, "/tmp/root", "abcdef0123456789abcdef0123456789", "/tmp/canary", "/usr/bin/python3", src="/tmp/src"))
+        return json.loads(agents.opencode_inline_config(a, "/tmp/root", "abcdef0123456789abcdef0123456789", "/tmp/canary", "/usr/bin/python3", src="/tmp/src",
+                                                       bedrock=(None, None, "http://127.0.0.1:41234/p/" + "T" * 24)))
 
     def test_the_shell_denies_come_after_the_ask_and_after_any_allow(self):
         p = self.config()["permissions"]

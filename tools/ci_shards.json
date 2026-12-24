@@ -1996,6 +1996,10 @@
    "seconds": 7.5,
    "shard": 6
   },
+  "tests/test_g0560_bedrock_proxy.py": {
+   "seconds": 7.5,
+   "shard": 4
+  },
   "tests/test_g0561_gaps.py": {
    "seconds": 7.5,
    "shard": 3

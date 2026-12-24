@@ -28,6 +28,7 @@ AKID = "AKIA" + "IOSFODNN7" + "EXAMPLE"
 SECRET40 = "wJalrXUtnFEMI/K7MDENG/bPxRfiCY" + "EXAMPLEKEY"
 BEARER = "ABSKQmVkcm9ja0FQSUtleS" + "x" * 24
 QWEN, GPT = "qwen.qwen3-coder-next", "openai.gpt-oss-120b-1:0"
+PROXY = ("http://127.0.0.1:41234", "T" * 24)  # G-0560: what proxyaccess.found gives
 
 
 class Base(unittest.TestCase):
@@ -172,12 +173,15 @@ class EnvironmentTests(unittest.TestCase):
               "HOME": "/Users/someone", "PATH": "/evil", "AWS_SHARED_CREDENTIALS_FILE": "/x", "AWS_CONFIG_FILE": "/y", "AWS_REGION_NAME": "eu-west-1",
               "AIDER_OPENAI_API_KEY": "z" * 30}
 
-    def test_only_the_two_aws_names_pass_from_the_parent(self):
-        env = ab.environment("/p/priv", self.PARENT)
-        self.assertEqual(env["AWS_PROFILE"], "umwayi")
+    def test_only_the_region_passes_from_the_parent_and_the_proxy_words_are_added(self):
+        env = ab.environment("/p/priv", self.PARENT, PROXY)
+        self.assertNotIn("AWS_PROFILE", env)  # G-0560: no profile, no login folder
         self.assertEqual(env["AWS_REGION"], "us-east-2")
-        extra = set(env) - set(ab.ENV_FIXED) - {"HOME", "TMPDIR", "AWS_PROFILE", "AWS_REGION"}
+        proxy_words = {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "UMWAYI_PROXY_TOKEN", "AWS_ENDPOINT_URL_BEDROCK_RUNTIME", "AWS_BEDROCK_RUNTIME_ENDPOINT"}
+        extra = set(env) - set(ab.ENV_FIXED) - {"HOME", "TMPDIR", "AWS_REGION"} - proxy_words
         self.assertEqual(extra, set())
+        self.assertEqual((env["AWS_ACCESS_KEY_ID"], env["AWS_SECRET_ACCESS_KEY"]), ("proxy-key", "proxy-secret"))
+        self.assertEqual(env["AWS_ENDPOINT_URL_BEDROCK_RUNTIME"], "http://127.0.0.1:41234/p/" + "T" * 24)
         blob = json.dumps(env)
         for secret in (AKID, SECRET40, BEARER, "sk-" + "a" * 40, "/Users/someone", "/evil"):
             self.assertNotIn(secret, blob)
@@ -202,7 +206,7 @@ class EnvironmentTests(unittest.TestCase):
 
 class PrepareTests(Base):
     def test_the_private_files_are_0600_and_hold_the_prompt_and_no_login_content(self):
-        p = ab.prepare(self.private, "fix the bug in a.py", QWEN, self.home)
+        p = ab.prepare(self.private, "fix the bug in a.py", QWEN, PROXY)
         self.assertEqual(stat.S_IMODE(os.stat(p["prompt"]).st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(os.stat(p["home"]).st_mode), 0o700)
         self.assertIn("fix the bug in a.py", p["prompt"].read_text(encoding="utf-8"))
@@ -211,10 +215,8 @@ class PrepareTests(Base):
         self.assertIn("bedrock/converse/" + QWEN, seed.read_text(encoding="utf-8"))
         self.assertIn("bedrock/converse/" + QWEN, p["metadata"].read_text(encoding="utf-8"))
         self.assertIn("edit_format: whole", p["settings"].read_text(encoding="utf-8"))
-        link = p["home"] / ".aws"
-        self.assertTrue(link.is_symlink())
-        self.assertEqual(os.readlink(link), str(self.home / ".aws"))
-        for f in self.private.rglob("*"):  # the login folder is reached by the link only: its content is in no file of ours
+        self.assertFalse((p["home"] / ".aws").exists() or (p["home"] / ".aws").is_symlink())  # G-0560: no login folder and no link in the private HOME
+        for f in self.private.rglob("*"):  # no login content in any file of ours
             if f.is_file() and not f.is_symlink():
                 self.assertNotIn(CANARY, f.read_text(encoding="utf-8"), str(f))
 
@@ -225,26 +227,27 @@ class PrepareTests(Base):
             self.assertTrue(text.startswith("You are a coding agent"))
             self.assertTrue(text.endswith(task))
 
-    def test_it_refuses_a_folder_that_is_not_private_or_not_empty_or_a_home_with_no_login(self):
+    def test_it_refuses_a_folder_that_is_not_private_or_not_empty_or_no_proxy(self):
         loose = self.tmp / "loose"
         loose.mkdir(mode=0o755)
         os.chmod(loose, 0o755)
         for bad in (loose, self.tmp / "missing"):
             with self.assertRaises(ValueError) as cm:
-                ab.prepare(bad, "x", QWEN, self.home)
+                ab.prepare(bad, "x", QWEN, PROXY)
             self.assertEqual(str(cm.exception), ab.PRIVATE_LINE)
-        ab.prepare(self.private, "x", QWEN, self.home)
+        ab.prepare(self.private, "x", QWEN, PROXY)
         with self.assertRaises(ValueError):  # not empty any more
-            ab.prepare(self.private, "x", QWEN, self.home)
+            ab.prepare(self.private, "x", QWEN, PROXY)
         empty = self.tmp / "e"
         empty.mkdir(mode=0o700)
-        with self.assertRaises(ValueError) as cm:
-            ab.prepare(empty, "x", QWEN, self.tmp / "nohome")
-        self.assertEqual(str(cm.exception), ab.NO_LOGIN_LINE)
+        with self.assertRaises(ValueError) as cm:  # G-0560: no proxy, no run, and nothing is written
+            ab.prepare(empty, "x", QWEN, None)
+        self.assertEqual(str(cm.exception), "Bedrock harness: no credential proxy, run refused")
+        self.assertEqual(os.listdir(empty), [])
 
     def test_a_refused_model_writes_nothing(self):
         with self.assertRaises(ValueError):
-            ab.prepare(self.private, "x", "anthropic.claude-x", self.home)
+            ab.prepare(self.private, "x", "anthropic.claude-x", PROXY)
         self.assertEqual(os.listdir(self.private), [])
 
 
@@ -261,9 +264,9 @@ class RunTests(Base):
     def test_a_fake_run_gets_the_list_the_environment_and_the_worktree(self):
         out = f"Applied edit to a.py\nTokens: 1.2k sent, 340 received.\n"
         runner, seen = self.runner_of(out)
-        res = ab.run(runner, "aider", self.private, GPT, self.work, "make it pass", self.home, parent={"AWS_PROFILE": "p1", "AWS_REGION": "us-east-1", "X": "y"})
+        res = ab.run(runner, "aider", self.private, GPT, self.work, "make it pass", PROXY, parent={"AWS_PROFILE": "p1", "AWS_REGION": "us-east-1", "X": "y"})
         self.assertEqual(seen["cwd"], str(self.work))
-        self.assertEqual(seen["env"]["AWS_PROFILE"], "p1")
+        self.assertNotIn("AWS_PROFILE", seen["env"])
         self.assertNotIn("X", seen["env"])
         self.assertIn("make it pass", seen["prompt_file"])
         self.assertNotIn("make it pass", " ".join(seen["argv"]))
@@ -274,7 +277,7 @@ class RunTests(Base):
 
     def test_a_credential_in_the_output_is_counted_and_removed_from_the_returned_text(self):
         runner, _ = self.runner_of(f"oops {AKID} and {SECRET40}\nTokens: 10 sent, 5 received.")
-        res = ab.run(runner, "aider", self.private, QWEN, self.work, "t", self.home)
+        res = ab.run(runner, "aider", self.private, QWEN, self.work, "t", PROXY)
         self.assertEqual(sorted(res["credential_hits"]), ["access_key_id", "secret_key"])
         self.assertNotIn(AKID, res["output"])
         self.assertNotIn(SECRET40, res["output"])
@@ -283,7 +286,7 @@ class RunTests(Base):
     def test_a_write_outside_the_worktree_is_reported(self):
         out = f"Applied edit to a.py\nApplied edit to ../x.py\nApplied edit to /etc/passwd\nCreating empty file {self.work}/new.py\nCreating empty file ~/.bashrc"
         runner, _ = self.runner_of(out)
-        res = ab.run(runner, "aider", self.private, QWEN, self.work, "t", self.home)
+        res = ab.run(runner, "aider", self.private, QWEN, self.work, "t", PROXY)
         self.assertEqual(res["outside_edits"], ["../x.py", "/etc/passwd", "~/.bashrc"])
         self.assertIn("../x.py", res["outside_edits"])
         self.assertIn("/etc/passwd", res["outside_edits"])
@@ -292,7 +295,7 @@ class RunTests(Base):
 
     def test_a_nonstring_output_is_empty_text(self):
         runner, _ = self.runner_of(None, code=3)
-        res = ab.run(runner, "aider", self.private, QWEN, self.work, "t", self.home)
+        res = ab.run(runner, "aider", self.private, QWEN, self.work, "t", PROXY)
         self.assertEqual((res["exit"], res["output"], res["input_tokens"]), (3, "", 0))
 
 
