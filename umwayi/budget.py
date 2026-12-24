@@ -272,14 +272,20 @@ def limited(u) -> bool:
     return getattr(u, "mode", units.CAPPED_MODE) != units.OPEN_MODE
 
 
-def open_mode(root, day=None) -> bool:
-    """True when this root's units.yaml turns open mode on. An unreadable or invalid file is not open: closed.
-    Reads only; takes no lock. `day` defaults to today (UTC); the mode does not depend on it."""
+def open_mode_read(root, day=None):
+    """True or False for the mode of this root's units.yaml, None when the file cannot be read or is invalid (G-0593: the
+    caller may then keep what it last read). Reads only; takes no lock. `day` defaults to today (UTC)."""
     try:
         u = units.load(Path(root), day or time.strftime("%Y-%m-%d", time.gmtime()))
     except ConfigError:
-        return False
+        return None
     return not limited(u)
+
+
+def open_mode(root, day=None) -> bool:
+    """True when this root's units.yaml turns open mode on. An unreadable or invalid file is not open: closed.
+    Reads only, takes no lock. `day` defaults to today (UTC); the mode does not depend on it."""
+    return open_mode_read(root, day) is True
 
 
 def open_pass_text(limit: str, have_uu, budget_uu, cap_uu: int) -> str:
