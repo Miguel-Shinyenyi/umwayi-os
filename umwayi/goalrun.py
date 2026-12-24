@@ -4511,10 +4511,14 @@ class _Run:
         else:
             try:
                 part = _read_part(path, self.own[0], goaldocs.read_status_part, name)
+                bad = None
             except goaldocs.PartError as err:
-                self.finish("status_file_invalid", error=_part_error_line(self.own[0], err))
-            if part is None:
-                self.finish("status_file_missing")
+                part, bad = None, err
+            if part is None:  # G-0587: derivable bookkeeping is made by umwayi, not asked of the model
+                if not self.write_status_part(path, root, git, len(changed)):
+                    if bad is not None:
+                        self.finish("status_file_invalid", error=_part_error_line(self.own[0], bad))
+                    self.finish("status_file_missing", error=_part_error_line(self.own[0], "is not there"))
             if len(self.own) < 2:
                 self.limits_found = False
             else:
@@ -4527,6 +4531,22 @@ class _Run:
         self.nfiles = len(changed)
         # G-0043: the builder's own diff, kept before the merge step, so the tester and the check judge only it
         self.own_diff = (self.base, self.resume_tip or self.tip, tuple(changed))
+
+    def write_status_part(self, path, root, git, nfiles):
+        """G-0587: the status part is missing or invalid and every other check of the scope check passed (a commit, a clean tree, files
+        inside the packet). umwayi writes the part from its own facts and commits it, and one fixed line says so. False when it cannot."""
+        try:
+            from umwayi import goalcommit  # late: only this fallback needs it
+            text = goalcommit.status_part_text(self.env.when(), self.goal, self.task, nfiles)
+            if not goalcommit.write_status_part(root, path, self.branch, self.own[0], text):
+                return False
+            if git.status(root, path):
+                return False
+            goaldocs.read_status_part(f"{self.goal}-{self.task}.md", text.encode("utf-8"))
+        except (UmwayiError, gg.GitError, goaldocs.PartError, ValueError, OSError):
+            return False
+        self.say(f"Goal {self.goal} task {self.task}: the status part was missing; umwayi wrote it from its own facts")
+        return True
 
     def merge_retry_ok(self):
         """G-0502: True when the root is not behind the remote main and the task's worktree has no change and is at its tip, so a
