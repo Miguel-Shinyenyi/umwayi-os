@@ -754,6 +754,71 @@ def task_lock(root, goal, task):
         os.close(fd)
 
 
+def budget_lock_rel(goal) -> str:
+    return f".umwayi/budget-{goal}.lock"
+
+
+def reserve_rel(goal, task) -> str:
+    return f".umwayi/reserve-{goal}-{task}.uu"
+
+
+@contextmanager
+def budget_lock(root, goal):
+    """G-0572: the goal budget lock. A flock on `.umwayi/budget-GOAL.lock`, taken for the few lines that decide whether a task
+    may start and write its reservation, then let go (never held across a run). A second start waits its turn (a short wait,
+    the kernel frees the lock when its holder dies), so two starts in the same instant see each other's reservation."""
+    if fcntl is None:
+        raise GoalError("file locking is not available here, so nothing was done")
+    if not (isinstance(goal, str) and re.fullmatch(r"G-[A-Z]?\d{4,}", goal)):
+        raise GoalError("a budget lock needs a goal id")
+    _real_dir(Path(root) / ".umwayi", True)
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(Path(root) / budget_lock_rel(goal), flags, 0o600)
+    except OSError:
+        raise GoalError("the budget lock cannot be opened (is it a link or a folder?)") from None
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        except OSError:
+            raise GoalError("the operating system refused the budget lock") from None
+        try:
+            yield
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+    finally:
+        os.close(fd)
+
+
+def write_reserve(root, goal, task, uu) -> None:
+    """The reservation of a task that starts: what it may still spend, in UU. Written under the budget lock."""
+    p = Path(root) / reserve_rel(goal, task)
+    _real_dir(p.parent, True)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(f"{int(uu)}\n", encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def clear_reserve(root, goal, task) -> None:
+    try:
+        os.unlink(Path(root) / reserve_rel(goal, task))
+    except OSError:
+        pass
+
+
+def reserved_tasks(root, goal, tasks) -> list:
+    """The tasks of `tasks` with a reservation whose supervisor lives (it holds the task lock). A reservation whose
+    supervisor died is stale and does not count."""
+    out = []
+    for tk in tasks:
+        if os.path.lexists(Path(root) / reserve_rel(goal, tk)) and not task_free(root, goal, tk):
+            out.append(tk)
+    return out
+
+
 def task_free(root, goal, task) -> bool:
     """True when no supervisor holds the lock of this task (or it has no lock file yet). A probe that makes no file."""
     try:

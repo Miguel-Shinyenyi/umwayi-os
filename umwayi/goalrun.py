@@ -7174,6 +7174,8 @@ def budget_block(root, goal, task):
                 running.append(tk)
         if task not in budgets:
             return "task"
+        # G-0572: a task that has just started holds a reservation before its state reads `running`
+        running += [tk for tk in gs.reserved_tasks(root, goal, [k for k in budgets if k != task]) if tk not in running]
         acct = goalbudget.Account(int(g["goal_budget_uu"]), int(g["plan_budget_uu"]), budgets)
         for tk, uu in spent.items():
             if uu:
@@ -7190,6 +7192,26 @@ def budget_block(root, goal, task):
     if left < 1 or acct.task_left(task) > left:
         return "goal"
     return None
+
+
+def reserve_start(root, goal, task):
+    """G-0572: the one reserve step of a start. Under the goal budget lock: `task` or `goal` when the task may not start on what
+    the goal has left minus what the other running or just started tasks may still spend (`budget_block`), else it writes this
+    task's reservation and returns None. The lock is let go at once; `clear_reserve` ends the reservation when the task ends."""
+    with gs.budget_lock(root, goal):
+        which = budget_block(root, goal, task)
+        if which is None:
+            try:
+                g = gs.read_goal(root, goal)
+                t = gs.read_task(root, goal, task)
+                acct = goalbudget.Account(int(g["goal_budget_uu"]), int(g["plan_budget_uu"]),
+                                          {task: int(t["packet"].get("budget_uu") or 0)})
+                acct.record(task, "builder", int(t.get("spent_uu") or 0))
+                left = acct.task_left(task)
+            except (UmwayiError, ValueError, TypeError, KeyError):
+                left = 0
+            gs.write_reserve(root, goal, task, max(left, 0))
+        return which
 
 
 def supervise(env, goal, only=None):
@@ -7209,7 +7231,12 @@ def supervise(env, goal, only=None):
             return task
         try:
             with gs.task_lock(env.root, goal, task):  # G-0256 (L-03): one supervisor for this task; other tasks may run
-                return run_task(env, goal, task)
+                if reserve_start(env.root, goal, task) is not None:  # G-0572: a task started a moment earlier holds the money
+                    return Outcome(0, "queued", "", "waiting")
+                try:
+                    return run_task(env, goal, task)
+                finally:
+                    gs.clear_reserve(env.root, goal, task)
         except gs.GoalLockBusy:  # another run picked the same task a moment earlier: nothing starts here
             t = gs.read_task(env.root, goal, task)
             return Outcome(EXIT_OF_STATE.get(t["state"], 2), t["state"], t["reason"], "waiting")
