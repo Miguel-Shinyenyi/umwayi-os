@@ -6197,6 +6197,7 @@ class Q0656PlanGiveUpTests(loop_all.AllCase):
             for p in self.patches():
                 stack.enter_context(p)
             stack.enter_context(mock.patch.dict(os.environ, {goalloop.LANE_ENV: "plan"}))
+            stack.enter_context(mock.patch("umwayi.roleseats.mark_not_ready", return_value=False))  # G-0575: these tests count refusals of one guide; a mark would stop the draw first
             return goalloop.run_loop(c, goal, 1, passes, self.nap)
 
     def add_row(self, title, rec=""):

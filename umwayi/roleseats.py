@@ -196,32 +196,169 @@ GUIDE_OUT_LINE = "Guide %s is marked out for 4 hours: its plan was refused (reas
 LIMIT_WORDS = ("usagelimit",)  # G-0532: the refusal word of a plan that ended at the guide's usage limit with no other guide to take it on
 _WORD = re.compile(r"[a-z0-9_]{1,40}")
 
-# G-0575 (Modal run e2e21): u-grok-build ran the same task four times in 90 seconds, each an exit 2, and u-muse failed four planner draws in
-# a row. A run that ended with an agent exit is not repeated at once on the same agent: the agent is "cooling" for COOL_S seconds and the
-# builder and guide draws (`eligible`, `pool`, the fix try's rotation) skip it. It is the same mark file form as the limit marks; it is no
-# bench and no swap (a swap stays a usage limit only): after COOL_S the agent is drawn as before.
-COOL_FILE = ".umwayi/agents-cooling.json"  # {name: return epoch}
+# G-0575 (Modal run e2e21, owner: "the rotator should check/probe for such and not assign them"): one readiness record. An agent whose run
+# ended in a way that the same ask will meet again is not drawn for ANY role (`eligible`, `pool`) until its mark ends. The reasons:
+#   usage_limit       until the time umwayi printed (`used up until 2026-12-24 11:25 UTC`, `resets in 2 days`), else COOL_S seconds
+#   sign_in           until the owner's login file of that CLI changes (mtime or size, never its content), or 24 hours
+#   payment_required  as sign_in
+#   exit_2            COOL_S seconds: any other exit with a code is not repeated at once by the same agent
+# A later run of the agent that succeeds removes the mark (`mark_ready`). A mark is temporary and no bench; a swap stays a usage limit only.
+READY_FILE = ".umwayi/agents-ready.json"  # {"agents": {name: {"why": word, "until": epoch, "login": [[file, mtime, size], ...]}}}
+READY_WHYS = ("usage_limit", "sign_in", "payment_required", "exit_2")
 COOL_S = 600
-COOL_KINDS = ("builder", "guide")
 COOL_WORD = "builder"  # the refusal word of a plan whose guide run ended with an exit code (`refusalnote`, `goal.py`)
 COOL_LINE = "Agent %s is not drawn again for 10 minutes: its %s run just ended with an exit code."
+LOGIN_S = 24 * 3600
+READY_MAX = 64
+LOGIN_FILES = {  # kept in step with `deploy.snapshot.LOGIN_FILES` by tests/test_g0575_cooling.py; paths relative to the user's home
+    "codex": (".codex/auth.json",), "muse": (".config/muse/auth.json",), "opencode": (".config/opencode/export.json",),
+    "droid": (".factory/auth.v2.file", ".factory/auth.v2.key"), "bedrock": (".aws/credentials", ".aws/config"),
+}
+READY_TEXT = {"usage_limit": "usage limit reached", "sign_in": "not signed in (until you sign in again)",
+              "payment_required": "payment required (until you sign in again)", "exit_2": "its last run ended with an exit code"}
+SKIP_LINE = "Draw: %s skipped: %s"
+NONE_LINE = "Draw: every agent of the %s role is not ready (%s), so nothing is started."
+_RESETS_IN = re.compile(r"resets? in (\d{1,3}) ?(day|hour|minute|min)s?", re.I)
+_UNIT_S = {"day": 86400, "hour": 3600, "minute": 60, "min": 60}
 
 
-def mark_cooling(root, name, now=None) -> bool:
-    """The agent `name` just ended a builder or guide run with an exit code: skip it in the next draws for COOL_S seconds. Never raises."""
+def why_of(klass, text="") -> str:
+    """The readiness word for an exit class (`verdictwhy.EXIT_CLASSES`) and the tail text of a run that ended with a bad exit: `payment
+    required` or `payment method` words say payment_required, the class usage_limit says usage_limit, no_login says sign_in, anything else
+    exit_2. Pure; one place to align with the fixed cause words of `refusalnote` (G-0574: usage_limit, sign_in, payment_required)."""
+    low = text.lower() if isinstance(text, str) else ""
+    if "payment required" in low or "payment method" in low:
+        return "payment_required"
+    if "used up until" in low or klass == "usage_limit":
+        return "usage_limit"
+    if klass == "no_login" or "not signed in" in low:
+        return "sign_in"
+    return "exit_2"
+
+
+def until_of(text, now) -> int | None:
+    """The return time that umwayi's own lines or the helper's name: `every model is used up until YYYY-MM-DD HH:MM UTC` or `resets in N
+    days|hours|minutes`. Only these shapes; None for anything else."""
+    if not isinstance(text, str):
+        return None
+    from umwayi import verdictwhy
+    said = verdictwhy.refusal(text) or {}
+    if isinstance(said.get("until"), int) and said["until"] > now:
+        return said["until"]
+    m = _RESETS_IN.search(text)
+    return int(now) + int(m.group(1)) * _UNIT_S[m.group(2).lower()] if m else None
+
+
+def _stamp(files, home) -> list:
+    out = []
+    for rel in files:
+        try:
+            st = os.lstat(os.path.join(home, rel))
+            out.append([rel, int(st.st_mtime), int(st.st_size)])
+        except OSError:
+            out.append([rel, 0, 0])
+    return out
+
+
+def _home(home=None) -> str:
+    return home or os.environ.get("HOME") or ""
+
+
+def _read_ready(root) -> dict:
     try:
-        t = time.time() if now is None else now
-        return set_mark(root, COOL_FILE, "names", name, until=int(t) + COOL_S, now=t)
+        data = json.loads((Path(root) / READY_FILE).read_text(encoding="utf-8")).get("agents", {})
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return {n: r for n, r in (data.items() if isinstance(data, dict) else ())
+            if isinstance(n, str) and _NAME.fullmatch(n) and isinstance(r, dict) and r.get("why") in READY_WHYS
+            and isinstance(r.get("until"), int) and not isinstance(r.get("until"), bool)}
+
+
+def _write_ready(root, rows) -> bool:
+    try:
+        path = Path(root) / READY_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fsutil.atomic_write(path, (json.dumps({"agents": dict(sorted(rows.items())[:READY_MAX])}, sort_keys=True) + "\n").encode("utf-8"), 0o600)
+        return True
+    except (OSError, UmwayiError, ValueError):
+        return False
+
+
+def mark_not_ready(root, name, why, text="", now=None, cli=None, home=None) -> bool:
+    """Record that `name` should not be drawn: see the reasons above. `text` is the tail of the run (the time is read from it); `cli` is the
+    platform word of the agent, for the login file stamp of a sign_in or payment_required mark. Never raises."""
+    try:
+        if not isinstance(name, str) or not _NAME.fullmatch(name) or why not in READY_WHYS:
+            return False
+        t = int(time.time() if now is None else now)
+        row = {"why": why}
+        if why in ("sign_in", "payment_required"):
+            row["until"] = t + LOGIN_S
+            row["login"] = _stamp(LOGIN_FILES.get(cli, ()), _home(home))
+        else:
+            row["until"] = (until_of(text, t) or t + COOL_S) if why == "usage_limit" else t + COOL_S
+        rows = _read_ready(root)
+        old = rows.get(name)
+        if old and old["until"] > row["until"] and old["until"] > t:
+            row["until"] = old["until"]
+        rows[name] = row
+        return _write_ready(root, rows)
     except (UmwayiError, OSError, KeyError, TypeError, ValueError):
         return False
 
 
-def cooling(root, now=None) -> set:
-    """The agent names that just failed a run and are cooling now. Reads only; never raises."""
+def mark_ready(root, name) -> bool:
+    """A later run of `name` succeeded: its mark ends. True when one was removed. Never raises."""
     try:
-        return live(read_until(root, COOL_FILE, "names"), time.time() if now is None else now)
-    except (UmwayiError, OSError, KeyError, TypeError, ValueError):
-        return set()
+        rows = _read_ready(root)
+        if name not in rows:
+            return False
+        del rows[name]
+        return _write_ready(root, rows)
+    except (UmwayiError, OSError, TypeError, ValueError):
+        return False
+
+
+def not_ready(root, now=None, home=None) -> dict:
+    """{agent name: reason word} of the agents with a live mark. A sign_in or payment_required mark ends when a login file recorded at mark
+    time changed (mtime or size). Reads only; never raises."""
+    try:
+        t = time.time() if now is None else now
+        out = {}
+        for n, r in _read_ready(root).items():
+            if r["until"] <= t:
+                continue
+            login = r.get("login")
+            if r["why"] in ("sign_in", "payment_required") and isinstance(login, list) and login and \
+                    _stamp([x[0] for x in login if isinstance(x, list) and x and isinstance(x[0], str)], _home(home)) != login:
+                continue
+            out[n] = r["why"]
+        return out
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, IndexError):
+        return {}
+
+
+def mark_cooling(root, name, now=None) -> bool:
+    return mark_not_ready(root, name, "exit_2", now=now)
+
+
+def cooling(root, now=None) -> set:
+    return set(not_ready(root, now))
+
+
+def skip_lines(root, names, now=None, home=None) -> list:
+    """One `Draw: NAME skipped: REASON` line for each of `names` that has a live mark. Fixed words only."""
+    got = not_ready(root, now, home)
+    return [SKIP_LINE % (n, READY_TEXT[got[n]]) for n in names if n in got]
+
+
+def none_line(root, kind, names, now=None, home=None) -> str | None:
+    """The one line when every agent of `names` (the candidates of role `kind`) is marked, else None."""
+    got = not_ready(root, now, home)
+    names = list(names)
+    if names and all(n in got for n in names):
+        return NONE_LINE % (kind, ", ".join(sorted({READY_TEXT[got[n]].split(" (")[0] for n in names})))
+    return None
 
 
 def guide_proven(platform) -> bool:
@@ -300,7 +437,7 @@ def eligible(root, kind, environ=None, now=None) -> list:
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
         return []
     gone = out_today(root) | (guides_blocked(root) if kind == "guide" else set())  # G-0524
-    gone |= cooling(root, now) if kind in COOL_KINDS else set()  # G-0575
+    gone |= cooling(root, now)  # G-0575: every role
     out = []
     for a in loaded:
         if a.name in gone or not fits(a, kind) or not clienable.agent_is_on(a.platform, environ, getattr(a, "provider", None)):
@@ -336,7 +473,7 @@ def pool(root, kind, listed, environ=None, now=None) -> tuple:
     if not names:
         return ()
     gone = out_today(root) | (guides_blocked(root) if kind == "guide" else set())  # G-0524
-    gone |= cooling(root, now) if kind in COOL_KINDS else set()  # G-0575: an agent whose run just ended with an exit code waits COOL_S seconds
+    gone |= cooling(root, now)  # G-0575: an agent with a readiness mark is not drawn for any role
     env = os.environ if environ is None else environ
     gone = gone | switched_off(root, names, environ)  # G-0565: an agent whose CLI switch is off is not drawn from the owner's list either
     extra = [n for n in eligible(root, kind, environ, now) if n not in names] if len(names) >= 2 and str(env.get(ALL_ENV, "")).strip() == "1" else []

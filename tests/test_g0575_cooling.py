@@ -43,10 +43,10 @@ class Cooling(Case):
         self.assertIn("4 hours", roleseats.mark_guide_out(self.root, "u-vibe", roleseats.COOL_WORD, now=t))
         self.assertEqual(roleseats.cooling(self.root, t), set())
 
-    def test_the_tester_draw_ignores_cooling(self):
+    def test_the_tester_draw_skips_a_marked_agent_too(self):
         t = 2_000_000
         roleseats.mark_cooling(self.root, "u-vibe", now=t)
-        self.assertEqual(roleseats.pool(self.root, "tester", ["u-vibe", "u-codex"], now=t + 1), ("u-vibe", "u-codex"))
+        self.assertEqual(roleseats.pool(self.root, "tester", ["u-vibe", "u-codex"], now=t + 1), ("u-codex",))
 
 
 class FixTry(unittest.TestCase):
@@ -71,6 +71,110 @@ class FixTry(unittest.TestCase):
     def test_no_cooling_means_no_rotation(self):
         self.assertIsNone(self.pick(set()))
         self.assertIsNone(self.pick({"c-build"}))  # another agent cooling does not move this task's builder
+
+
+class CoolBuilder(Case):
+    """`_Run.cool_builder` for the cases of the Modal run e2e21: used up until TIME, not signed in, any other exit 2."""
+    T = 1_800_000_000  # 2027-01-15 08:00:00 UTC
+
+    def setUp(self):
+        super().setUp()
+        plant(self.root)
+
+    def run_it(self, tail, klass):
+        res = SimpleNamespace(reader=SimpleNamespace(tail=tail))
+        stub = SimpleNamespace(root=self.root, env=SimpleNamespace(now=lambda: self.T, when=lambda: "2027-01-15"), agent_of=lambda role: "u-vibe")
+        gr._Run.cool_builder(stub, res, klass)
+
+    def test_used_up_until_names_the_return_time(self):
+        import calendar
+        back = calendar.timegm((2027, 1, 15, 11, 25, 0))
+        self.run_it(["Agent u-vibe: every model is used up until 2027-01-15 11:25 UTC. Nothing was started. (exit 2)"], "refused")
+        self.assertEqual(roleseats.not_ready(self.root, back - 1), {"u-vibe": "usage_limit"})
+        self.assertEqual(roleseats.not_ready(self.root, back + 1), {})
+        self.assertIn("u-vibe", roleseats.out_today(self.root, now=back - 1))
+
+    def test_not_signed_in_waits_for_the_login(self):
+        self.run_it(["Not signed in"], "no_login")
+        self.assertEqual(roleseats.not_ready(self.root, self.T + 3600), {"u-vibe": "sign_in"})
+        self.assertEqual(roleseats.not_ready(self.root, self.T + roleseats.LOGIN_S + 1), {})
+
+    def test_other_exit_two_only_cools(self):
+        self.run_it(["boom"], "other")
+        self.assertNotIn("u-vibe", roleseats.out_today(self.root, now=self.T + 1))
+        self.assertEqual(roleseats.not_ready(self.root, self.T + 1), {"u-vibe": "exit_2"})
+        self.assertEqual(roleseats.not_ready(self.root, self.T + roleseats.COOL_S + 1), {})
+
+    def test_a_run_that_succeeds_ends_the_mark(self):
+        self.run_it(["boom"], "other")
+        stub = SimpleNamespace(root=self.root, agent_of=lambda role: "u-vibe")
+        gr._Run.note_run_ok(stub, "builder")
+        self.assertEqual(roleseats.not_ready(self.root, self.T + 1), {})
+
+
+class Readiness(Case):
+    T = 1_800_000_000
+
+    def setUp(self):
+        super().setUp()
+        plant(self.root)
+
+    def test_reasons_from_class_and_words(self):
+        w = roleseats.why_of
+        self.assertEqual(w("usage_limit", "Weekly usage limit reached, resets in 2 days"), "usage_limit")
+        self.assertEqual(w("no_login", "Not signed in"), "sign_in")
+        self.assertEqual(w("usage_limit", "402 payment required"), "payment_required")
+        self.assertEqual(w("other", "Payment method required"), "payment_required")
+        self.assertEqual(w("refused", "every model is used up until 2027-01-15 11:25 UTC"), "usage_limit")
+        self.assertEqual(w("other", "boom"), "exit_2")
+
+    def test_until_shapes(self):
+        t = self.T
+        self.assertEqual(roleseats.until_of("limit reached, resets in 2 days", t), t + 2 * 86400)
+        self.assertEqual(roleseats.until_of("resets in 3 hours", t), t + 3 * 3600)
+        self.assertEqual(roleseats.until_of("every model is used up until 2027-01-15 11:25 UTC", t), 1_800_000_000 + 3 * 3600 + 25 * 60)
+        self.assertIsNone(roleseats.until_of("try later", t))
+        roleseats.mark_not_ready(self.root, "u-vibe", "usage_limit", "resets in 2 days", now=t)
+        self.assertEqual(roleseats.not_ready(self.root, t + 2 * 86400 - 1), {"u-vibe": "usage_limit"})
+        self.assertEqual(roleseats.not_ready(self.root, t + 2 * 86400 + 1), {})
+        roleseats.mark_not_ready(self.root, "u-codex", "usage_limit", "no time here", now=t)
+        self.assertEqual(roleseats.not_ready(self.root, t + roleseats.COOL_S + 1), {"u-vibe": "usage_limit"})
+
+    def test_a_changed_login_file_clears_a_sign_in_mark(self):
+        import os
+        import pathlib
+        import tempfile
+        with tempfile.TemporaryDirectory() as home:
+            f = os.path.join(home, ".codex")
+            os.makedirs(f)
+            pathlib.Path(f, "auth.json").write_text("a")
+            roleseats.mark_not_ready(self.root, "u-codex", "sign_in", "", now=self.T, cli="codex", home=home)
+            self.assertEqual(roleseats.not_ready(self.root, self.T + 5, home=home), {"u-codex": "sign_in"})
+            pathlib.Path(f, "auth.json").write_text("a longer file")  # signed in again: the size changes
+            self.assertEqual(roleseats.not_ready(self.root, self.T + 5, home=home), {})
+
+    def test_login_table_matches_the_deploy_table(self):
+        from deploy import snapshot
+        self.assertEqual({k: tuple(v) for k, v in roleseats.LOGIN_FILES.items()}, {k: tuple(v) for k, v in snapshot.LOGIN_FILES.items()})
+
+    def test_success_clears_and_draw_skips_every_role(self):
+        t = self.T
+        roleseats.mark_not_ready(self.root, "claude-guide", "exit_2", now=t)
+        for kind in ("builder", "tester", "guide"):
+            self.assertNotIn("claude-guide", roleseats.eligible(self.root, kind, now=t + 1))
+        self.assertTrue(roleseats.mark_ready(self.root, "claude-guide"))
+        self.assertFalse(roleseats.mark_ready(self.root, "claude-guide"))
+        self.assertEqual(roleseats.not_ready(self.root, t + 1), {})
+
+    def test_the_draw_lines(self):
+        t = self.T
+        roleseats.mark_not_ready(self.root, "u-vibe", "sign_in", now=t, cli="vibe", home="/nonexistent")
+        self.assertEqual(roleseats.skip_lines(self.root, ["u-vibe", "u-codex"], t + 1, home="/nonexistent"),
+                         ["Draw: u-vibe skipped: not signed in (until you sign in again)"])
+        self.assertIsNone(roleseats.none_line(self.root, "guide", ["u-vibe", "u-codex"], t + 1, home="/nonexistent"))
+        roleseats.mark_not_ready(self.root, "u-codex", "usage_limit", "resets in 2 days", now=t)
+        line = roleseats.none_line(self.root, "guide", ["u-vibe", "u-codex"], t + 1, home="/nonexistent")
+        self.assertEqual(line, "Draw: every agent of the guide role is not ready (not signed in, usage limit reached), so nothing is started.")
 
 
 if __name__ == "__main__":

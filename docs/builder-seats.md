@@ -118,8 +118,23 @@ Nothing is written, no helper is marked used up, and the task is not stopped. Th
 1. **Seats during a usage pause (task Q-0905).** Should the swap also happen during a usage pause, so that the loop moves on to another signed in helper at once and does not wait for the first one's allowance to return? The decider is the owner. My recommendation: keep today's behaviour, where the paused helper restarts after the wait, and revisit after the first seeded slice on Modal has shown that the swap at the next start works. Swaps are triggered only by a model's usage limit being reached; umwayi units and caps never trigger one (owner, 2026-12-18).
 
 
-## A run that just failed is not repeated at once (G-0575)
+## An agent that is not ready is not drawn (G-0575)
 
-Modal run e2e21: one builder ran the same task four times in 90 seconds, each an exit 2, and one guide failed four plan draws in a row. Now a builder run that ends with `agent_exit_2` or `agent_exit_nonzero`, and a plan refused with the word `builder` (the guide run ended with an exit code), mark that agent as cooling for 10 minutes (`roleseats.mark_cooling`, file `.umwayi/agents-cooling.json`). The builder and guide draws (`eligible`, `pool`) skip a cooling agent, and the next fix try of a task takes another known builder (`_FixRun._pick_rotated_builder`) after one failed try, not two. It is no bench and no swap: a swap stays a usage limit only, and after 10 minutes the agent is drawn as before. Two loops that ask for the same fix try meet the task lock (G-0568): the second does nothing and asks again after a wait of 2, 4 ... 64 passes, at most 6 times.
+Modal run e2e21: one builder ran the same task four times in 90 seconds, each an exit 2 (a usage limit, a missing sign in, a missing payment method), and one guide failed four plan draws in a row. Owner order: the rotator checks for such facts and does not assign those agents.
+
+One readiness record, `.umwayi/agents-ready.json` (`roleseats.mark_not_ready`, `not_ready`, `mark_ready`), holds for each agent a reason and an end time:
+
+| Reason | Set when | Ends |
+|---|---|---|
+| usage_limit | exit class usage_limit, or `used up until TIME` | the time umwayi printed (`used up until 2026-12-24 11:25 UTC`, `resets in 2 days`), else 10 minutes (the limit record of `modelturn.note_usage_limit` is written too) |
+| sign_in | exit class no_login (builder, tester, guide and panel judge runs) | the owner's login file of that CLI changes (mtime or size, never its content; `roleseats.LOGIN_FILES`, kept equal to `deploy.snapshot.LOGIN_FILES` by a test), or 24 hours |
+| payment_required | `payment required` or `payment method` words | as sign_in |
+| exit_2 | any other exit with a code | 10 minutes |
+
+A later run of the agent that ends with exit 0 removes its mark. `roleseats.eligible` and `roleseats.pool` leave a marked agent out for every role (builder, tester, guide, judge, fix try, repair). The fix try (`_FixRun._pick_rotated_builder`) draws another known builder after one failed try, not two. Each draw says it once: `Draw: u-grok-build skipped: not signed in (until you sign in again)`; when every agent of the role is marked it says `Draw: every agent of the guide role is not ready (...), so nothing is started.` and the loop plans nothing, so nothing is charged. A mark is temporary and no bench: Grok, Droid and Muse (as a guide) stay in the rotation, and a swap stays a usage limit only.
+
+What is proactive: the mark is read before an assignment, from facts recorded by earlier runs (`after_exit`, the refused plan path, the panel judge path, and the usage limit record the judge path already wrote). The session probe rows (`probecount.not_working`) were already read by `eligible`. What is not: no extra paid run is added, so the first failure of an agent in a slice is still taken.
+
+Two loops that ask for the same fix try meet the task lock (G-0568): the second does nothing and asks again after a wait of 2, 4 ... 64 passes, at most 6 times.
 
 See also: [a change to a guarded file asks the panel first](guard-ask.md).
