@@ -60,6 +60,8 @@ BODY_CAP_MAX = 1024 * 1024  # G-0582: the most one call body may be, whatever th
 BYTES_PER_TOKEN = 4  # G-0582: the body cap of a model is its context tokens times this, never above BODY_CAP_MAX
 CALL_OUT_MAX = 16000  # G-0582: the most output tokens one call may ask for, and never above the card's largest output (`aiderbedrock.LIMITS`)
 OUT_FIELDS = ("max_tokens", "max_completion_tokens", "max_gen_len", "max_new_tokens")  # the invoke body fields that are clamped down when present
+ERR_MAX = 200  # G-0586: characters of a Bedrock error type and message kept in the log line of a call that failed (status 400 and up)
+ERR_READ = 8192  # G-0586: the most bytes of an error answer that are read for that line (the rest still goes on to the client)
 PREFIX = "/p/"
 LINES = {
     "method": "Bedrock proxy: only POST is accepted",
@@ -96,6 +98,26 @@ def scrub(text, secrets=()) -> str:
     text = _AUTH.sub(lambda m: m.group(1) + " [removed]", text)
     text = _KEY_ID.sub("[key id]", text)
     return _SECRET.sub("[secret]", text)
+
+
+def error_line(status, body: bytes, header_type=None) -> str:
+    """G-0586: one fixed log line for an upstream answer with status 400 or more: the status, the Bedrock error type and its message. Only the JSON
+    fields `__type` and `message` of the ANSWER are read (never the request body or the prompt); the text is one line, scrubbed of key shapes, and at
+    most ERR_MAX characters. An answer that is not such JSON gives the status and the header type only."""
+    kind = message = ""
+    try:
+        obj = json.loads(body.decode("utf-8"))
+        if isinstance(obj, dict):
+            kind = obj.get("__type") if isinstance(obj.get("__type"), str) else ""
+            raw = obj.get("message", obj.get("Message"))
+            message = raw if isinstance(raw, str) else ""
+    except (ValueError, UnicodeError):
+        pass
+    if not kind and isinstance(header_type, str):
+        kind = header_type
+    kind = kind.rsplit("#", 1)[-1]
+    text = " ".join(f"{kind}: {message}".strip(": ").split())
+    return scrub(f"upstream error {status} {text}" if text else f"upstream error {status}")[:ERR_MAX + 20]
 
 
 # ---- the money bound of one call (G-0582) -------------------------------------------------------------------------------------------------------
@@ -407,7 +429,7 @@ def make_handler(proxy: Proxy):
                 return self._fail(*refused)
             wire = "/" + self.path[len(PREFIX):].partition("/")[2]
             sent = {k.lower(): v for k, v in self.headers.items()}
-            status, n_out = 502, 0
+            status, n_out, err = 502, 0, b""
             try:
                 host, port, tls = proxy.upstream
                 conn = (http.client.HTTPSConnection if tls else http.client.HTTPConnection)(host, port, timeout=300)
@@ -426,10 +448,14 @@ def make_handler(proxy: Proxy):
                     if not chunk:
                         break
                     n_out += len(chunk)
+                    if status >= 400 and len(err) < ERR_READ:
+                        err += chunk[:ERR_READ - len(err)]
                     self.wfile.write(b"%x\r\n" % len(chunk) + chunk + b"\r\n")
                     self.wfile.flush()
                 self.wfile.write(b"0\r\n\r\n")
                 conn.close()
+                if status >= 400:
+                    proxy.log(f"call {proxy.calls} {error_line(status, err, resp.getheader('x-amzn-ErrorType'))}")
             except (OSError, http.client.HTTPException):
                 if n_out == 0 and status == 502:
                     self._fail(502, LINES["upstream"])

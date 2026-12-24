@@ -554,6 +554,7 @@
   "tests/test_g0580_readiness.py": ["umwayi.json"],
   "tests/test_g0582_proxycap.py": ["docs"],
   "tests/test_g0583_bedrock_draw.py": ["umwayi.json"],
+  "tests/test_g0586_nochange.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

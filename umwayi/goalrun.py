@@ -1589,6 +1589,7 @@ SUPERVISOR_COMMITS_LINE = ("You run confined: you may read git (status, diff, lo
                            "commit: umwayi commits your work after you stop. Leave your files in place and stop.")
 
 
+NO_COMMIT_LAST_MAX = 200  # G-0586: characters of the helper's last line kept in the no commit line
 FAST_S = 60  # G-0517: a builder that ends with no commit in under this many seconds gets the fast no_commit line
 COOL_CAUSES = ("agent_exit_2", "agent_exit_nonzero")  # G-0575: a builder that ended with these is not asked again at once
 COOL_ROLE_CAUSES = ("tester_exit_2", "tester_exit_nonzero", "check_exit_2", "check_exit_nonzero")  # the same for a tester or a check run
@@ -4416,6 +4417,10 @@ class _Run:
             limit = klass == "usage_limit"
             line = (f"Builder {name} ended after {int(seconds)} s with exit code {code if code is not None else 'none'} and no commit "
                     f"(exit class {klass}, usage limit words {'yes' if limit else 'no'}).")
+            if code == 0:  # G-0586: an exit 0 with no change names no cause, so the helper's own last line is shown (redacted words, 200 characters)
+                said = gs.last_line_words(list(getattr(res.reader, "tail", None) or []), NO_COMMIT_LAST_MAX)
+                if said:
+                    line = line[:-1] + f"; last line: {said}."
             self.say(f"Goal {self.goal} task {self.task}: {line}")
             self.keep_why([line])
             if not limit and not git.status(root, path):

@@ -192,16 +192,16 @@ def _check_refused_requests(v):
     return v
 
 
-def last_line_words(lines):
+def last_line_words(lines, limit=LAST_LINE_MAX):
     """G-0543: the last non empty line of the printed lines as plain words: secrets, emails and home paths redacted, links and every
     character outside letters, digits, space and `_.:=,-` dropped, words of 31 or more characters dropped, at most LAST_LINE_MAX
-    characters. None when nothing is left. Never raises."""
+    characters (`limit`, G-0586: 200 for the no commit line). None when nothing is left. Never raises."""
     try:
         from umwayi import feedback
         text = next((str(x) for x in reversed(list(lines or [])) if str(x).strip()), "")
         text = _LAST_URL.sub(" ", feedback.redact(text)[0])
         words = [w for w in _LAST_BAD.sub(" ", text).split() if len(w) <= 30]
-        out = " ".join(words)[:LAST_LINE_MAX].strip()
+        out = " ".join(words)[:limit].strip()
         return out or None
     except Exception:  # noqa: BLE001  a log line never fails for this
         return None

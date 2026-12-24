@@ -137,6 +137,16 @@ This subsection replaces the cap, stop and usage sentences above where they diff
 
 The input side dominates: the body cap equals the window the model enforces anyway for most models, so only the output cap and the nova-2-lite window lower the old figures (nova-2-lite 460,000 to 340,000 micros). A tighter body cap would lower the table at once.
 
+### Exit 0 with no change, and the 400 of run e2e22 (G-0586)
+
+Read from the Modal run e2e22: the first Aider builders (`u-bedrock-aider-gptoss20b` 55 s, `u-bedrock-aider-gptoss120b` 32 s) ended with exit code 0 and no commit. The proxy log shows `converse-stream 200` calls (those are OpenCode: it streams) and then one `converse 400` per Aider run. Aider runs with `--no-stream`, so its calls are the plain `converse` ones: the 400 was a call of Aider itself, and Aider ended quietly after it. The cause is not known: the proxy logged only the status. Candidates from the research (a web search, not a run): Converse refuses `stopSequences` for gpt-oss (reported for LiteLLM through CrewAI and for inspect_ai), `maxTokens` under 16 for OpenAI models, duplicate `toolResult` blocks, and a region without the data retention mode set. umwayi sends none of the first three (`use_temperature: false`, `max_tokens` 8192, no tools in the `whole` format); the region word is the only one it cannot check. Not reproduced locally: no Aider or LiteLLM is installed on the Mac and a call needs AWS.
+
+Two lines now tell the cause on the next run.
+- The proxy logs, for every upstream answer with status 400 or more, `call N MODEL OP STATUS` and then `call N upstream error STATUS TYPE: MESSAGE`. Only the `__type` and `message` fields of the ANSWER are read (the `x-amzn-ErrorType` header when the body has no type), one line, key shapes scrubbed, 200 characters. The request body and the prompt are never read for it (`bedrockproxy.error_line`, `tests/test_g0586_nochange.py`).
+- When a builder ends in under a minute with exit code 0 and no commit, the log and the why file line end with `; last line: ...`: the helper's last printed line as plain redacted words (`goalstate.last_line_words`, the helper of the refusal line), 200 characters (`goalrun.NO_COMMIT_LAST_MAX`).
+
+Needs the next Modal run: one Aider builder on gpt-oss. Read the `upstream error 400` line, fix what it names.
+
 ### Honest limits of the deny
 
 In plain words, after G-0560. Before it, the harness process needed the AWS credential chain, so a shell tool could read the key. Now the key is held by the proxy, not by the harness.
