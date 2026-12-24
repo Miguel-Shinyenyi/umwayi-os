@@ -255,7 +255,7 @@ def _under(path, parent) -> bool:
     return path != parent and path.startswith(parent + os.sep)
 
 
-PROTECTED = ("queue.md", "rules.yaml", "agents.yaml", "units.yaml", "autonomy.yaml", "guidance.yaml", "credits.yaml", "jobs.yaml", "main-goal.md")  # G-0570: owner files, never touched
+PROTECTED = tuple("queue.md rules.yaml agents.yaml units.yaml autonomy.yaml guidance.yaml credits.yaml jobs.yaml main-goal.md".split())  # G-0570: owner files, never touched
 PROTECTED_DIR = ".umwayi"
 
 

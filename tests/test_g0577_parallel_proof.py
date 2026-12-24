@@ -339,6 +339,11 @@ def gate_run(case):
 
 
 class GateTests(ProofCase):
+    def setUp(self):
+        super().setUp()
+        rs.git(self.root, "config", "user.name", "t")  # the merge commits of the gate need an identity; a CI machine has none
+        rs.git(self.root, "config", "user.email", "t@example.invalid")
+
     def combine(self, goal, verdicts=None, say=None):
         obj = json.loads((gs.goal_dir(self.root, goal) / "goal.json").read_text(encoding="utf-8"))
         obj["pr_mode"] = "goal"

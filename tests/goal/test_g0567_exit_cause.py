@@ -27,7 +27,7 @@ class ExitCause(FixCase):
         self.assertEqual(len(got), 1, self.out)
         self.assertIn(f"Goal {goal} task {T1}: the builder run refused: agent ", got[0])
         self.assertIn(", platform ", got[0])
-        self.assertIn("cause: agent_exit_2, exit code 2 (" + refusalnote.EXIT_WORDS[("", 2)] + "), last line: Agent stopped by the guard", got[0])
+        self.assertIn("cause: agent_exit_2, exit code 2 (" + refusalnote.EXIT_WORDS[("", 2)] + "), exit cause: unknown_exit_2, last line: Agent stopped by the guard", got[0])  # G-0574: the fixed cause word comes before the last line
         self.assertNotIn(SECRET, got[0])
         self.assertEqual(self.lines("repeat cause"), [])
 

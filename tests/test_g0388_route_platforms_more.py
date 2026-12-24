@@ -138,9 +138,9 @@ class SeatingTests(unittest.TestCase):
         raw = json.loads((REPO / "deploy" / "projects.json").read_text(encoding="utf-8"))
         project = [p for p in raw["projects"] if p.get("id") == "self"][0]
         self.assertEqual(project["panel"], ["u-guide", "u-opencode", "u-copilot", "u-droid", "u-bedrock-qwen", "u-bedrock-nova"])  # G-0394, Muse benched 2026-12-23; the owner seated two Bedrock agents 2026-12-24 (one helper word, so one judge seat at a time)
-        self.assertEqual(project["guides"], ["u-guide2", "u-copilot", "u-opencode"] + [f"u-{c}" for c in ['droid', 'codex', 'vibe', 'agy', 'cursor', 'grok']] + ["u-bedrock-qwen"])  # hermes is a builder only: a reader of it cannot start. G-0424: the other CLI agents join  # G-0391: OpenCode is unbenched
+        self.assertEqual(project["guides"], ["u-guide2", "u-copilot", "u-opencode"] + [f"u-{c}" for c in ['droid', 'codex', 'vibe', 'agy', 'cursor', 'grok']] + ["u-bedrock-qwen"] + ["u-bedrock-read-gptoss120b", "u-bedrock-read-qwen-coder", "u-bedrock-read-qwen-next", "u-bedrock-read-minimax"])  # hermes is a builder only: a reader of it cannot start. G-0424: the other CLI agents join  # G-0391: OpenCode is unbenched
         self.assertEqual(project["builders"], ["u-builder", "u-copilot-build", "u-opencode-build"] + [f"u-{c}-build" for c in ['droid', 'codex', 'vibe', 'agy', 'cursor', 'grok', 'hermes']] + BEDROCK_BUILDERS)  # G-0559: the owner added the 16 Bedrock harness agents 2026-12-24
-        self.assertEqual(project["testers"], ["u-tester", "u-copilot", "u-opencode"] + [f"u-{c}" for c in ['droid', 'codex', 'vibe', 'agy', 'cursor', 'grok']])
+        self.assertEqual(project["testers"], ["u-tester", "u-copilot", "u-opencode"] + [f"u-{c}" for c in ['droid', 'codex', 'vibe', 'agy', 'cursor', 'grok']] + ["u-bedrock-read-gptoss120b", "u-bedrock-read-qwen-coder", "u-bedrock-read-qwen-next", "u-bedrock-read-minimax"])  # G-0576: the four Bedrock readers test and guide
         self.assertIn("u-copilot", project["panel"])  # G-0394: copilot and OpenCode both sit on the five name panel
 
     def test_every_built_platform_shares_one_session_record_for_all_its_agent_names(self):
