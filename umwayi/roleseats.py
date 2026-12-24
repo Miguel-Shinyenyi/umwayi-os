@@ -394,10 +394,16 @@ def cooling(root, now=None) -> set:
     return set(not_ready(root, now))
 
 
-def skip_lines(root, names, now=None, home=None) -> list:
-    """One `Draw: NAME skipped: REASON` line for each of `names` that has a live mark. Fixed words only."""
+LINE_OFF_WHY = "the CLI is switched off"
+
+
+def skip_lines(root, names, now=None, home=None, environ=None) -> list:
+    """One `Draw: NAME skipped: REASON` line for each of `names` that has a live mark, or whose own CLI is switched off (G-0585: the owner's switch is
+    read the same way in every draw). Fixed words only."""
     got = not_ready(root, now, home)
-    return [SKIP_LINE % (n, READY_TEXT[got[n]]) for n in names if n in got]
+    names = [n for n in names if isinstance(n, str)]
+    off = switched_off(root, names, environ)
+    return [SKIP_LINE % (n, LINE_OFF_WHY if n in off else READY_TEXT[got[n]]) for n in names if n in off or n in got]
 
 
 def none_line(root, kind, names, now=None, home=None) -> str | None:

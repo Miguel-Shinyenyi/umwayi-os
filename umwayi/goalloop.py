@@ -1953,7 +1953,7 @@ def _guide_turn(ctx, g, environ=None):
             last, last_words = g["guide"], (g["guide_model"], g["guide_effort"])
         else:
             last, last_words = sg["guide"], (sg.get("guide_model") or "", sg.get("guide_effort") or "")
-        for line in roleseats.skip_lines(ctx.root, names):  # G-0575: the readiness record, said once per draw
+        for line in roleseats.skip_lines(ctx.root, names, environ=environ):  # G-0575: the readiness record, said once per draw
             ctx.say(line)
         none = roleseats.none_line(ctx.root, "guide", names)
         if none:
