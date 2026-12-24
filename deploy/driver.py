@@ -236,6 +236,11 @@ SEED_QUEUE_IDLE = {"none": "nothing to start (no seeded queue waits)", "stopped"
 
 
 class Driver:
+    environ = os.environ  # a test builds a Driver without __init__; __init__ always sets the real values
+    sleep = staticmethod(lambda seconds: None)
+    _open_seen = None
+    cap_why = "spend over cap"
+
     def __init__(self, project, home=None, slice_s=SLICE_S, out=_print, spawn=_spawn, clone=_clone, mono=time.monotonic,
                  sleep=time.sleep, today=_today, environ=None, post=None, fetch=None, git=_git, goal_stop=_goal_stop):
         self.git, self.goal_stop = git, goal_stop
@@ -276,44 +281,41 @@ class Driver:
     CAP_WAIT_S = 5
 
     def over_cap(self) -> bool:
-        """True when the day's loops and votes must stop. G-0593: in open mode (`limits.mode` in units.yaml) the day cap never
-        ends anything, whatever the spend reads, even None: the e2e23 slice was cut at 126 s by a spend that read as closed.
-        Capped mode keeps the closed rule, but an unreadable spend or file is read twice, `CAP_WAIT_S` apart, before it closes.
-        `self.cap_why` holds the word of the branch that fired (`CAP_WHY`), for the 'Loop end asked' line."""
-        if testmode.on(self.environ):  # G-0593 (owner): test mode lifts the day cap, as open mode does
-            return False
+        """True when the day's loops and votes must stop. G-0593: open mode (`limits.mode` in units.yaml) and test mode lift the day CAP: a spend
+        over it ends nothing. A spend that cannot be read is another fault (no run can be reserved): it is read twice, `CAP_WAIT_S` apart, and then
+        closes in every mode (the e2e23 ledger broke in the middle of a slice; going on would only have failed every task). An unreadable units
+        file keeps what the last read said. `self.cap_why` holds the word of the branch that fired (`CAP_WHY`), for the 'Loop end asked' line."""
+        test = testmode.on(self.environ)  # G-0593 (owner): test mode lifts the day cap, as open mode does
         day = self.today()
         for read in range(self.CAP_READS):
             spent = rootstate.spent_today_uu(self.root, day)
-            if spent is not None:
-                mode = budget.open_mode_read(self.root, day)
-                if mode is not None:
-                    self._open_seen = mode
-                if spent < self.p.daily_cap_uu or mode:
-                    return False
-                if mode is None and getattr(self, "_open_seen", None):
-                    self.cap_note("Day budget: units.yaml is not readable; it was open on the last read, the loops go on")
-                    return False
-                if mode is None and read + 1 < self.CAP_READS:
+            if spent is None:
+                if read + 1 < self.CAP_READS:
                     self.sleep(self.CAP_WAIT_S)
-                    continue
-                self.cap_why = self.CAP_WHY["over" if mode is False else "mode"]
-                return True
+                continue
+            if spent < self.p.daily_cap_uu or test:
+                return False
             mode = budget.open_mode_read(self.root, day)
             if mode is not None:
                 self._open_seen = mode
-            if self._open_seen:
-                self.cap_note("Day spend not readable; open mode: the loops go on")
+            if mode:
                 return False
-            if read + 1 < self.CAP_READS:
+            if mode is None and getattr(self, "_open_seen", None):
+                self.cap_note("Day budget: units.yaml is not readable; it was open on the last read, the loops go on")
+                return False
+            if mode is None and read + 1 < self.CAP_READS:
                 self.sleep(self.CAP_WAIT_S)
+                continue
+            self.cap_why = self.CAP_WHY["over" if mode is False else "mode"]
+            return True
         self.cap_why = self.CAP_WHY["spend"]
         return True
 
     def cap_note(self, line: str) -> None:
         """One line, once per driver, for an unreadable read that open mode lets pass."""
-        if line not in self.cap_said:
-            self.cap_said.add(line)
+        said = self.__dict__.setdefault("cap_said", set())  # a test builds a Driver without __init__
+        if line not in said:
+            said.add(line)
             self.out(f"Project {self.p.id}: {line}.")
 
     def prepare(self) -> str | None:

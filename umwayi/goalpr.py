@@ -335,8 +335,8 @@ def status_by_umwayi(root, goal: str, task: str) -> bool:
     """G-0592: True when the task's event log holds the flag that umwayi wrote its status part. Reads only; any doubt is False."""
     try:
         events, _skipped = goallog.read(fsutil.read_regular(gs.events_path(root, goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1))
-        return any(e["kind"] == goallog.STATUS_BY_UMWAYI_KIND for e in events)
-    except (OSError, ValueError, UmwayiError):
+        return any(isinstance(e, dict) and e.get("kind") == goallog.STATUS_BY_UMWAYI_KIND for e in events)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, UmwayiError):
         return False
 
 

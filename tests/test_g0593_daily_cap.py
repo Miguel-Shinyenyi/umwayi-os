@@ -28,14 +28,13 @@ class OverCapTests(base.Case):
         d, closed = self.go([CAP + 5000], [True])
         self.assertFalse(closed)
 
-    def test_open_mode_with_an_unreadable_spend_goes_on_and_says_it_once(self):
+    def test_open_mode_with_an_unreadable_spend_still_closes_after_two_reads(self):
+        """The open mode lifts the day CAP, not an unreadable ledger: no run can be reserved then (e2e23: the ledger broke mid slice)."""
         d = self.driver()
         with mock.patch.object(rootstate, "spent_today_uu", return_value=None), \
                 mock.patch.object(budget, "open_mode_read", return_value=True):
-            self.assertFalse(d.over_cap())
-            self.assertFalse(d.over_cap())
-        said = [x for x in self.out if "Day spend not readable; open mode: the loops go on" in x]
-        self.assertEqual(len(said), 1)
+            self.assertTrue(d.over_cap())
+        self.assertEqual(d.cap_why, d.CAP_WHY["spend"])
 
     def test_an_unreadable_units_file_keeps_what_the_last_read_said(self):
         d = self.driver()
@@ -119,7 +118,7 @@ class TestModeTests(base.Case):
             self.assertFalse(d.over_cap())  # the loops go on: the tick check reads over_cap
         with mock.patch.object(rootstate, "spent_today_uu", return_value=None), \
                 mock.patch.object(budget, "open_mode_read", return_value=False):
-            self.assertFalse(d.over_cap())
+            self.assertTrue(d.over_cap())  # test mode lifts the CAP; a spend that cannot be read still closes
 
     def test_the_vote_runs(self):
         d = self.over()
