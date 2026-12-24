@@ -525,6 +525,7 @@
   "tests/test_g0551_bedrock_stop.py": [],
   "tests/test_g0552_bedrock_usage.py": [],
   "tests/test_g0553_bedrock_followup.py": ["docs", "docs-parts"],
+  "tests/test_g0554_opencode_bedrock.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

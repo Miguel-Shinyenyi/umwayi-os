@@ -361,7 +361,19 @@ OPENCODE_ROUTES = {
     "vllm": ("vllm", "http://127.0.0.1:8000/v1"),
     "openai": ("openai#*", None),
     "github-copilot": ("github-copilot#*", None),
+    "amazon-bedrock": ("amazon-bedrock", None),  # G-0554: TRIAL, off by default (switch opencode-bedrock), two models only (docs/bedrock-harnesses.md)
 }
+OPENCODE_BEDROCK = "amazon-bedrock"
+OPENCODE_BEDROCK_MODELS = ("qwen.qwen3-coder-next", "openai.gpt-oss-120b-1:0")  # G-0554: the only ids OpenCode takes on Bedrock; Anthropic stays refused by routeplatform.bedrock_refused
+# G-0554: the `permissions` entries added after the ask-for-everything entry of a Bedrock run (the last match wins). The read of an AWS credential path,
+# a shell `git push`, any web fetch and any path outside the worktree are denied. The harness process itself still reads the credential chain: this is
+# a tool level deny only (docs/bedrock-harnesses.md says what is not proven).
+OPENCODE_BEDROCK_DENY = (
+    ("read", "~/.aws/**"), ("read", "**/.aws/**"), ("read", "**/.aws/credentials"), ("read", "**/.aws/config"), ("read", "/logins/**"),
+    ("shell", "git push*"), ("shell", "*git push*"),
+    ("webfetch", "*"),
+    ("external_directory", "*"),
+)
 FREE_OPENCODE_ROUTES = ("opencode",)  # the signed-out free tier: what is sent over it may be used by the provider (D-93). A local provider is not listed.
 PRIVATE_REPO_NAMED = "private_repo_named"  # the fixed word of the refusal, the same as the Muse route (docs/muse-route-design.md)
 OPENCODE_GO = "opencode-go"  # refused (OC13): its billing could not be told apart from Console credits (10.42)
@@ -821,6 +833,11 @@ def check_text(text: str, root: Path) -> tuple:
                 elif provider_ok and model.split("/", 1)[0] != provider:
                     problem(f"{label}: model must start with the same provider as provider, followed by '/'",
                             "agents", i, "model")
+            if provider == OPENCODE_BEDROCK:  # G-0554: only the two ids, never an Anthropic one
+                for m in [model] + (list(item["models"]) if isinstance(item.get("models"), list) else []):
+                    if isinstance(m, str) and opencode_bedrock_refused(m):
+                        problem(f"{label}: {opencode_bedrock_refused(m)}", "agents", i, "model")
+                        break
         models = item.get("models")
         if "models" in item:
             if pname in routeplatform.MODEL_PLATFORMS:  # G-0444: the model words of a route CLI, in the CLI's own flag form
@@ -1249,6 +1266,18 @@ def _refuse(why: str):
     raise OpenCodeRefused(f"agent: {why} Nothing was started.")
 
 
+def opencode_bedrock_refused(model) -> str | None:
+    """G-0554: the fixed refusal line for a model id of the OpenCode Bedrock route (the id after `amazon-bedrock/`, or a bare id), or None. The
+    Anthropic and Legacy lines are those of routeplatform.bedrock_refused; an id that is not one of OPENCODE_BEDROCK_MODELS gives the not listed line."""
+    bare = model.split("/", 1)[1] if isinstance(model, str) and model.startswith(OPENCODE_BEDROCK + "/") else model
+    refused = routeplatform.bedrock_refused(bare)
+    if refused:
+        return refused
+    if bare not in OPENCODE_BEDROCK_MODELS:
+        return "OpenCode Bedrock: model ID is not one of " + ", ".join(OPENCODE_BEDROCK_MODELS)
+    return None
+
+
 def opencode_route_is_free(provider) -> bool:
     """True for a route over which the provider may use what is sent (the signed-out free tier). A local provider, an unknown name and a non-string are False."""
     return isinstance(provider, str) and provider in FREE_OPENCODE_ROUTES
@@ -1285,7 +1314,7 @@ def _opencode_path(label: str, value) -> str:
     return text
 
 
-def opencode_inline_config(agent: Agent, root, token, folder, python, src=None, no_ask: bool = False) -> str:
+def opencode_inline_config(agent: Agent, root, token, folder, python, src=None, no_ask: bool = False, bedrock=None) -> str:
     """The one JSON document umwayi passes in OPENCODE_CONFIG_CONTENT (10.R13.5, design.md "The inline config").
 
     Pure: the same agent, token and paths give the same bytes (sorted keys, compact, ASCII only), and nothing is
@@ -1303,6 +1332,10 @@ def opencode_inline_config(agent: Agent, root, token, folder, python, src=None, 
     if not (isinstance(model, str) and _OPENCODE_MODEL.fullmatch(model)) or model.split("/", 1)[0] != provider:
         _refuse("the OpenCode agent's model is missing, malformed or of another provider.")
     integration, url = opencode_route(provider)
+    if provider == OPENCODE_BEDROCK:  # G-0554: the Anthropic line and the two ids, before anything is built
+        refused = opencode_bedrock_refused(model)
+        if refused:
+            _refuse(refused)
     if not (isinstance(token, str) and _OPENCODE_TOKEN.fullmatch(token)):
         _refuse("the canary token must be 16 to 128 letters, digits, '_' or '-'.")
     root_text = _opencode_path("root", root)
@@ -1331,6 +1364,15 @@ def opencode_inline_config(agent: Agent, root, token, folder, python, src=None, 
     }
     if url is not None:
         config["providers"] = {provider: {"settings": {"baseURL": url}}}
+    if provider == OPENCODE_BEDROCK:  # G-0554: profile and region are settings of the config, not environment words; no key, secret or token anywhere
+        region, profile = (tuple(bedrock) + (None, None))[:2] if bedrock else (None, None)
+        settings = {"region": region if isinstance(region, str) and routeplatform._REGION.fullmatch(region) else routeplatform.BEDROCK_REGION}
+        if profile is not None:
+            if not (isinstance(profile, str) and routeplatform.BEDROCK_PROFILE.fullmatch(profile)):
+                _refuse(routeplatform.BEDROCK_PROFILE_LINE.rstrip("."))
+            settings["profile"] = profile
+        config["providers"] = {provider: {"settings": settings}}
+        config["permissions"] += [{"action": a, "resource": r, "effect": "deny"} for a, r in OPENCODE_BEDROCK_DENY]
     text = json.dumps(config, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     if _OPENCODE_SUBSTITUTION.search(text):
         _refuse("the OpenCode config would hold '{env:' or '{file:' text, which OpenCode replaces with a variable or a "
@@ -3089,7 +3131,7 @@ class _Run:
             led = budget.read_ledger(root)
         except UmwayiError as e:
             return Result(2, [f"{str(e).rstrip('. ')}. {not_started} (exit 2)"])
-        if a.platform == "bedrock":  # G-0551: the stop at 5 percent of the credits, read from credits.yaml and the ledger (local files only, no AWS call)
+        if a.platform == "bedrock" or (a.platform == "opencode" and a.provider == OPENCODE_BEDROCK):  # G-0554: the OpenCode route stops at the same 5 percent. G-0551: the stop at 5 percent of the credits, read from credits.yaml and the ledger (local files only, no AWS call)
             try:
                 readings = credits.read(root)
             except ConfigError:
@@ -3442,8 +3484,10 @@ class _Run:
         self.canary = (folder, token)
         if self._opencode():
             try:
+                bp = getattr((self.budget or {}).get("units"), "providers", {}).get("bedrock")
                 self.opencode_config = opencode_inline_config(self.agent, self.root, token, folder, python,
-                                                              no_ask=self.mode == RUN)
+                                                              no_ask=self.mode == RUN,
+                                                              bedrock=(getattr(bp, "region", None), getattr(bp, "profile", None)))
             except OpenCodeRefused as e:
                 return str(e).rstrip(". ")
             return None
@@ -4283,8 +4327,8 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
         model = None  # the agent's own model is the one in the inline config; nothing is passed on the command line
     if agent.platform not in PLATFORMS:
         raise UsageError("agent: unknown platform. Nothing was started.")
-    if not clienable.agent_is_on(agent.platform):  # G-0427 (owner): the CLI of this agent is switched off; refused like a used-up model (exit 2), not a fault of the agent
-        return Result(2, [clienable.off_line(agent.name, agent.platform)])
+    if not clienable.agent_is_on(agent.platform, None, agent.provider):  # G-0554: an OpenCode row on Bedrock asks its own switch. G-0427 (owner): the CLI of this agent is switched off; refused like a used-up model (exit 2), not a fault of the agent
+        return Result(2, [clienable.off_line(agent.name, agent.platform, agent.provider)])
     prompt = check_prompt(prompt, agent.platform)
     options = check_options(agent, cap_uu, model, effort)  # the checks run as they always did; the pin comes after them
     if agent.platform in PINNED_MODEL and os.environ.get(PIN_ENV, "").strip() == "1":  # G-0451/G-0452: the agent's own pin, whatever the task or the approval names

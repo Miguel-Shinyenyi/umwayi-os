@@ -23,7 +23,7 @@ class StateTest(unittest.TestCase):
         for cli in clienable.CLIS:
             on, source = clienable.state(cli, {}, self.store)
             self.assertEqual(source, "default")
-            self.assertEqual(on, cli not in ("kimi", "amp", "bedrock"), cli)  # G-0548
+            self.assertEqual(on, cli not in ("kimi", "amp", "bedrock", "opencode-bedrock"), cli)  # G-0548, G-0554
 
     def test_owner_flag_both_ways(self):
         self.assertTrue(clienable.set_flag(self.store, "codex", False))

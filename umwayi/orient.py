@@ -497,7 +497,7 @@ def limited(root, helper, now) -> bool:
 def _one(root, helper, run, go, out, build_map, environ, now):
     """One helper, once. Returns a word: ran, failed, skipped, dry, none."""
     name = helper.name
-    if not clienable.agent_is_on(helper.platform):  # G-0427: the owner switched this CLI off: no warm turn
+    if not clienable.agent_is_on(helper.platform, None, getattr(helper, "provider", None)):  # G-0427: the owner switched this CLI off: no warm turn
         out(LINE_WARM_OFF % name)
         return "skipped"
     if reader_without_words(helper):  # G-0429: it can never start as a reader

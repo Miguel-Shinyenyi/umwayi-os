@@ -1195,7 +1195,8 @@ def logins_off(environ=None) -> tuple:
     """G-0553: the CLIs whose sign in files must not be copied into a slice because the owner has not switched the route on. Today only
     `bedrock` (a paid route, off by default: `umwayi/clienable.py`; the owner switches it on with `python3 -m deploy.container cli PROJECT enable bedrock`)."""
     from umwayi import clienable
-    return tuple(cli for cli in ("bedrock",) if not clienable.is_on(cli, environ))
+    on = clienable.is_on("bedrock", environ) or clienable.is_on("opencode-bedrock", environ)  # G-0554: the OpenCode route reads the same two files
+    return () if on else ("bedrock",)
 
 
 def _end_logins(project, base, save, commit, out) -> int:

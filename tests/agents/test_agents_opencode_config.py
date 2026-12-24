@@ -335,7 +335,7 @@ class RefusalTests(unittest.TestCase):
                 self.refused(agent(provider, f"{provider}/m"))
 
     def test_pay_as_you_go_routes_are_refused(self):
-        for provider in ("openrouter", "anthropic", "together", "fireworks", "groq", "huggingface", "amazon-bedrock",
+        for provider in ("openrouter", "anthropic", "together", "fireworks", "groq", "huggingface",
                          "google", "azure", "mistral", "deepseek", "xai"):
             with self.subTest(provider=provider):
                 msg = self.refused(agent(provider, f"{provider}/some-model"), words="pay as you go is not offered")
@@ -346,7 +346,7 @@ class RefusalTests(unittest.TestCase):
         self.assertNotIn("pay as you go is not offered", msg)
 
     def test_the_route_function_is_the_one_table(self):
-        self.assertEqual(sorted(agents.OPENCODE_ROUTES), sorted(p for p, *_ in ROUTES))
+        self.assertEqual(sorted(set(agents.OPENCODE_ROUTES) - {agents.OPENCODE_BEDROCK}), sorted(p for p, *_ in ROUTES))  # G-0554: the Bedrock route has its own tests (tests/test_g0554_opencode_bedrock.py)
         for provider, _, integration, providers in ROUTES:
             route_integration, url = agents.OPENCODE_ROUTES[provider]
             self.assertEqual(route_integration, integration)

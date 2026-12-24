@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Run umwayi-os helpers on Amazon Bedrock models through the AWS CLI v2. The route is one more route platform (`bedrock`, program `aws`), like Droid or Vibe, so an agent row of agents.yaml can name it as a judge, guide or tester. It is text only: one Converse call, no tools, so it never builds. It is a paid route (`free: false` in the route table) and public work only.
+Run umwayi-os helpers on Amazon Bedrock models through the AWS CLI v2. The route is one more route platform (`bedrock`, program `aws`), like Droid or Vibe, so an agent row of agents.yaml can name it as a judge, guide or tester. It is text only: one Converse call, no tools, so it never builds. It is a paid route (`free: false` in the route table) and public work only. OpenCode and Aider as builders on this route: [bedrock-harnesses.md](bedrock-harnesses.md).
 
 ## Current state
 
