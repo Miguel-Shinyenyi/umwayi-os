@@ -368,6 +368,23 @@ class LaneTests(Case):
         self.assertEqual((r.exit, r.reason), (0, "loop_ended"), self.out)
         self.assertEqual(self.lane_words(), ["build", "build", "plan"])
 
+    def test_three_build_loops_and_one_plan_loop_start_together_and_each_has_a_name_with_a_number(self):
+        # G-0564: the five minute digest tells the loops of one project apart by these names
+        self.modes("exit 0", "exit 0", "exit 0", "exit 0")
+        r = self.lanes(loops=3).run()
+        self.assertEqual((r.exit, r.reason), (0, "loop_ended"), self.out)
+        self.assertEqual(self.lane_words(), ["build", "build", "build", "plan"])
+        self.assertEqual([environ.get(driver.LOOP_ENV) for _argv, environ in self.spawned],
+                         ["build-1", "build-2", "build-3", "plan-1"])
+        said = [line for line in self.out if "Loop " in line and " started" in line]
+        self.assertEqual([line.split("] ", 1)[1] for line in said],
+                         ["Loop build-1 started", "Loop build-2 started", "Loop build-3 started", "Loop plan-1 started"])
+
+    def test_a_project_without_lanes_names_its_loops_loop_and_a_number_and_ignores_the_drivers_own_name(self):
+        self.modes("exit 0")
+        self.driver(environ={driver.LOOP_ENV: "plan-9"}).run()
+        self.assertEqual([environ.get(driver.LOOP_ENV) for _argv, environ in self.spawned], ["loop-1"])
+
     def test_a_project_without_lanes_names_no_lane_whatever_the_drivers_own_environment_says(self):
         self.modes("exit 0")
         self.driver(environ={driver.LANE_ENV: "plan"}).run()
@@ -463,14 +480,14 @@ class LaneTests(Case):
         self.assertTrue(any("the review lane met an error" in line for line in self.out))
 
     @needs_usr1
-    def test_a_fix_try_that_waits_ends_the_loops_after_the_work_in_hand(self):
+    def test_a_wanted_fix_try_does_not_end_the_loops(self):  # G-0568: it runs beside them, on its task's own worktree
         d = self.lanes(slice_s=400)
         self.modes("drain", "drain")
         with mock.patch.object(d, "fix_wanted", lambda: {"7": {"goal": "G-0001", "task": "T-01", "head": "h"}}), \
                 mock.patch.object(d, "merge_judged", lambda: 0), mock.patch.object(d, "judge_new", lambda: 0), \
                 mock.patch.object(d, "vote_waiting", lambda **kw: 0):
             r = d.run()
-        self.assertEqual(r.reason, "panel_work", self.out)
+        self.assertNotEqual(r.reason, "panel_work", self.out)
 
     def test_a_judge_of_a_project_with_lanes_is_started_with_a_run_id_so_it_runs_beside_a_build(self):
         from deploy import shadow as sh

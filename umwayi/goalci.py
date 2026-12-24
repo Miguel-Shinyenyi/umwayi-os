@@ -853,7 +853,7 @@ def _second_goal_failure(ctx, say, held, said, gh, repo, goal, task, number, bra
     def why(cause, line):
         once(say, said, cause, number, head, line)
 
-    with gr.run_lock(ctx.root):  # as `goal fix --run`: no second child on this root
+    with gr.task_try_locks(ctx.root, goal, task), gr.goal_branch_lock(ctx.root, goal):  # G-0568: shared run lock, the task's lock, the one writer of the goal branch
         # G-0102: no try while a repair goes on. Looked at and let go, so a repair of another branch may run beside the try.
         # Busy raises before anything is recorded, so a later pass asks again.
         with gr.repair_lock(ctx.root):
@@ -937,7 +937,7 @@ def _second_failure(ctx, say, held, said, gh, repo, goal, task, number, branch, 
         # the goal's pull request: the fix try runs on the goal branch and is pushed there, never on a task branch
         return _second_goal_failure(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run, names,
                                     repair_s)
-    with gr.run_lock(ctx.root):  # as `goal fix --run`: no second child on this root
+    with gr.task_try_locks(ctx.root, goal, task):  # G-0568: as `goal fix --run`: the shared run lock and the task's own lock
         # G-0102: no try while a repair goes on. Looked at and let go, so a repair of another branch may run beside the try.
         # Busy raises before anything is recorded, so a later pass asks again.
         with gr.repair_lock(ctx.root):

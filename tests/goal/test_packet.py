@@ -313,7 +313,7 @@ class StateTableTests(unittest.TestCase):
         T = gp.TRANSITIONS
         self.assertEqual(set(T["queued"]), {"running", "needs owner", "stopped"})
         self.assertEqual(set(T["running"]), {"in review", "failed", "needs owner", "stopped", "queued"})  # queued: G-0256, a lost task
-        self.assertEqual(set(T["in review"]), {"merged"})
+        self.assertEqual(set(T["in review"]), {"merged", "queued"})  # queued: G-0569, the gate sends a task back
         self.assertEqual(set(T["needs owner"]), {"queued", "stopped", "merged"})  # merged: Q-0446, its pull request was merged
         self.assertEqual(set(T["failed"]), {"merged"})  # merged: Q-0592, its own pull request was merged after it failed
         for end in ("merged", "stopped"):
@@ -335,7 +335,8 @@ class StateTableTests(unittest.TestCase):
 
     def test_reasons_are_a_closed_list_per_state(self):
         queued = {"approved", "answered", "resumed",
-                  "root_current"}  # root_current: the loop requeued a stale task once the root was current (Auto-7)
+                  "root_current",  # root_current: the loop requeued a stale task once the root was current (Auto-7)
+                  "gate_conflict", "gate_failed", "restack_conflict"}  # G-0569: the gate or a restack sent it back
         failed = {"builder", "outcome", "scope", "tests", "rejected", "stalled", "looping", "budget", "timeout", "readonly",
                   "tester", "check", "empty"}  # empty: a build that made nothing (cause nothing_built)
         stopped = {"kill", "owner", "log", "signal", "unanswered", "supervisor"}

@@ -8,6 +8,7 @@ published while it has no draft pull request.
 import unittest
 from unittest import mock
 
+from tests.goal import runsupport as rs
 from tests.goal import test_goal_loop_all as ta
 from umwayi import goalci, goalloop, goalpr
 from umwayi import goalstate as gs
@@ -18,6 +19,18 @@ class WaitingCase(ta.AllCase):
     def setUp(self):
         super().setUp()
         self.open_prs = [7]  # a pull request is open, so no finished task can be published
+        self.goals_made = 0
+
+    def g_start(self, tasks=1, size=40, folder="umwayi"):
+        # G-0564: each goal plans its own files, so the cross goal guard (umwayi/goalfiles.py) lets goals start side by side
+        # here, as these tests pin the waiting limits and not the files. test_g0564_cross_goal pins the files.
+        self.goals_made += 1
+        folder = f"umwayi/area{self.goals_made}"
+        (self.root / folder).mkdir(parents=True, exist_ok=True)
+        (self.root / folder / "notes.md").write_text("notes\n", encoding="utf-8")
+        rs.git(self.root, "add", folder)
+        rs.git(self.root, "commit", "-q", "-m", f"area {self.goals_made}")
+        return super().g_start(tasks, size, folder)
 
     def held_lines(self):
         return [line for line in self.out if "wait to be published" in line]

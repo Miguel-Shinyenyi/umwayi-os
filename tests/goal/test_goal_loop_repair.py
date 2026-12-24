@@ -43,7 +43,7 @@ class Repair:
     def watch_starts(self):
         self.starts = []
 
-        def run_one(ctx, goal):
+        def run_one(ctx, goal, task=None):
             self.starts.append(goal)
             return gr.Outcome(0, "in review", "checked", "waiting")
 

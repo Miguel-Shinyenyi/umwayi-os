@@ -452,6 +452,10 @@
    "seconds": 7.5,
    "shard": 4
   },
+  "tests/goal/test_g0567_exit_cause.py": {
+   "seconds": 7.5,
+   "shard": 2
+  },
   "tests/goal/test_gen.py": {
    "seconds": 0.6,
    "shard": 4
@@ -2003,6 +2007,42 @@
   "tests/test_g0561_gaps.py": {
    "seconds": 7.5,
    "shard": 3
+  },
+  "tests/test_g0563_gap_replan.py": {
+   "seconds": 7.5,
+   "shard": 5
+  },
+  "tests/test_g0563_parallel_tasks.py": {
+   "seconds": 7.5,
+   "shard": 6
+  },
+  "tests/test_g0564_cross_goal.py": {
+   "seconds": 7.5,
+   "shard": 3
+  },
+  "tests/test_g0565_review.py": {
+   "seconds": 7.5,
+   "shard": 1
+  },
+  "tests/test_g0566_proxy_caps.py": {
+   "seconds": 7.5,
+   "shard": 4
+  },
+  "tests/test_g0567_gap_of_gap.py": {
+   "seconds": 7.5,
+   "shard": 1
+  },
+  "tests/test_g0567_merge_log.py": {
+   "seconds": 7.5,
+   "shard": 2
+  },
+  "tests/test_g0568_fix_lock.py": {
+   "seconds": 7.5,
+   "shard": 6
+  },
+  "tests/test_g0569_gate.py": {
+   "seconds": 7.5,
+   "shard": 5
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,

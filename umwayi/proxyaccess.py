@@ -14,15 +14,20 @@ NO_PROXY_LINE = "Bedrock harness: no credential proxy, run refused"
 DUMMY = {"AWS_ACCESS_KEY_ID": "proxy-key", "AWS_SECRET_ACCESS_KEY": "proxy-secret"}  # fixed words, not secrets: the proxy drops them and signs with the real key
 _URL = re.compile(r"http://127\.0\.0\.1:([0-9]{2,5})")
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{16,128}")
-ENDPOINT = re.compile(r"http://127\.0\.0\.1:[0-9]{2,5}/p/[A-Za-z0-9_-]{16,128}")  # what `endpoint` returns
+RUN_WORD = re.compile(r"[A-Za-z0-9_-]{1,40}")  # G-0565: the run id that follows `~` in the token of one run
+ENDPOINT = re.compile(r"http://127\.0\.0\.1:[0-9]{2,5}/p/[A-Za-z0-9_-]{16,128}(?:~[A-Za-z0-9_-]{1,40})?")  # what `endpoint` returns
 
 
-def found(environ):
-    """`(base url, token)` when the two words are set and have the shape the launcher writes, else None."""
+def found(environ, run=None):
+    """`(base url, token)` when the two words are set and have the shape the launcher writes, else None. G-0565: with a `run` id (only letters, digits, `_` and
+    `-`, 40 at most) the token is `TOKEN~RUN`, the word the proxy counts the calls of one run under (`proxylaunch.run_token`); a token that already holds a
+    `~` word is kept as it is. A run id of another shape is no run word: the slice token is returned."""
     if not isinstance(environ, (dict, type(None))) and not hasattr(environ, "get"):
         return None
     url, token = (environ or {}).get(URL_ENV), (environ or {}).get(TOKEN_ENV)
     if isinstance(url, str) and isinstance(token, str) and _URL.fullmatch(url) and _TOKEN.fullmatch(token) and 0 < int(url.rsplit(":", 1)[1]) < 65536:
+        if isinstance(run, str) and RUN_WORD.fullmatch(run):
+            token = token + "~" + run
         return url, token
     return None
 

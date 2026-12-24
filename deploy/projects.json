@@ -13,6 +13,8 @@
       "enabled": false,
       "owner": "b763290f3fab2d3d",
       "panel": ["u-guide", "u-opencode", "u-copilot", "u-droid", "u-bedrock-qwen", "u-bedrock-nova"],
+      "loops": 3,
+      "lanes": true,
       "panel_approves": true,
       "panel_after": 3,
       "guides": ["u-guide2", "u-copilot", "u-opencode", "u-droid", "u-codex", "u-vibe", "u-agy", "u-cursor", "u-grok", "u-bedrock-qwen"],

@@ -1172,7 +1172,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         threading.Thread(target=keep_flag, daemon=True).start()
         argv = as_user(project, ["python3", "-B", "-m", "deploy.driver", "run", project.id, "--slice-seconds", str(driver_s)])
         try:
-            with harness_proxy(login_base, environ, out, project.id, starter=proxy_starter) as proxy_env:  # G-0560
+            with harness_proxy(login_base, environ, out, project.id, starter=proxy_starter, root=os.path.join(project.home, "root"), now=now) as proxy_env:  # G-0560
                 env.update(proxy_env)
                 result["exit"] = run(argv, cwd=TOOL, env=env, timeout=slice_s + MARGIN_S)
         except subprocess.TimeoutExpired:
@@ -1234,11 +1234,13 @@ def logins_off(environ=None) -> tuple:
 
 
 @__import__("contextlib").contextmanager  # G-0560: no new import line above (the docs pin line numbers of this file)
-def harness_proxy(login_base, environ, out, project_id, starter=None):
+def harness_proxy(login_base, environ, out, project_id, starter=None, root=None, verdict=None, now=time.time, every=None):
     """G-0560: while a Bedrock harness route (`bedrock-opencode`, `bedrock-aider`) is on and the project has a login folder, run the credential proxy
     (deploy/proxylaunch.py) around the driver. Yields the two environment words for the driver, or `{}` (switch off, no folder, or the proxy did not
     start: then every harness run is refused by umwayi with `Bedrock harness: no credential proxy, run refused`; the files are never handed over instead).
-    The folder is the `.aws` folder of the project owner's login folder on the Volume, read by the proxy as root."""
+    The folder is the `.aws` folder of the project owner's login folder on the Volume, read by the proxy as root.
+    G-0566: the proxy gets the slice and run call caps, and a thread (`watch_stop`) computes the 5 percent stop every 30 seconds and writes it into the
+    stop file. `verdict` is a function with no argument that gives the stop line or None; with none, `stop_verdict` reads the ledger of `root`."""
     from umwayi import clienable
     if login_base is None or not any(clienable.is_on(cli, environ) for cli in ("bedrock-opencode", "bedrock-aider")):
         yield {}
@@ -1252,11 +1254,71 @@ def harness_proxy(login_base, environ, out, project_id, starter=None):
         out(f"project {project_id}: {e}. Harness runs on Bedrock are refused this slice.")
         yield {}
         return
+    finished = threading.Event()
     try:
-        out(f"project {project_id}: Bedrock credential proxy running (separated from the project user: {proxylaunch.separated()}).")
+        out(f"project {project_id}: Bedrock credential proxy running (separated from the project user: {proxylaunch.separated()}; "
+            f"call caps {info.get('slice_cap')} a slice, {info.get('run_cap')} a run).")
+        if verdict is None and root is not None:
+            base = ledger_spend(root, now)
+            verdict = lambda: stop_verdict(root, info["usage_file"], base, now)  # noqa: E731
+        if verdict is not None and info.get("stop_file"):
+            threading.Thread(target=watch_stop, args=(info["stop_file"], verdict, finished, every, out), daemon=True).start()
         yield info["env"]
     finally:
+        finished.set()
         manager.__exit__(None, None, None)
+
+
+STOP_EVERY_S = 30  # G-0566: how often the container computes the 5 percent stop while a slice runs
+
+
+def watch_stop(stop_file, verdict, finished, every=None, out=None):
+    """G-0566: until `finished` is set, wait `every` seconds (30), ask `verdict()` for the stop line and, when there is one, write it into the proxy stop
+    file (mode 0600) and return it: the proxy then refuses every call. The line is never removed (the slice ends the proxy). A verdict that raises
+    is skipped, because the `_reserve` check of agents.py still stops every new run. `finished.wait(seconds)` is the only clock, so a test passes a fake."""
+    while not finished.wait(STOP_EVERY_S if every is None else every):
+        try:
+            line = verdict()
+        except Exception:  # noqa: BLE001  a ledger that cannot be read this time is read again at the next turn
+            continue
+        if line:
+            tmp = f"{stop_file}.{os.getpid()}.tmp"  # whole or not at all: the proxy never reads a half written line
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(str(line)[:300])
+            os.replace(tmp, stop_file)
+            if out is not None:
+                out(f"Bedrock credential proxy: stop line written ({line})")
+            return line
+    return None
+
+
+def _day(now):
+    return time.strftime("%Y-%m-%d", time.gmtime(now()))
+
+
+def ledger_spend(root, now=time.time) -> int:
+    """G-0566: the Bedrock UU of the ledger now (the baseline of a slice), or 0 when there is no reading or the ledger cannot be read."""
+    from umwayi import bedrockgate, budget, credits
+    try:
+        got = credits.read(root).get(bedrockgate.PLATFORM)
+        return bedrockgate.spent_uu_since(budget.read_ledger(root), got.read, budget.harness_names(root)) if got is not None else 0
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def stop_verdict(root, usage_file, baseline_uu, now=time.time):
+    """G-0566: the 5 percent stop line or None, by the SAME function the `_reserve` check uses (`bedrockgate.check`), with the proxy spend added (the
+    larger of the ledger's and the proxy's spend in this slice, see `bedrockgate.extra_uu`)."""
+    from deploy import proxylaunch
+    from umwayi import bedrockgate, budget, credits, units
+    day = _day(now)
+    try:
+        readings = credits.read(root)
+    except Exception:  # noqa: BLE001  a broken credits.yaml is no reading, as in agents.py
+        readings = None
+    used = bedrockgate.proxy_uu(proxylaunch.usage_by_model(usage_file), units.load(root, day).models)
+    return bedrockgate.check(readings, budget.read_ledger(root), day, budget.harness_names(root), used, baseline_uu)
 
 
 def _end_logins(project, base, save, commit, out) -> int:

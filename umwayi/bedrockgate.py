@@ -23,6 +23,8 @@ PLATFORMS = ("bedrock", "bedrock-aider")  # G-0380: the platforms that spend the
 HARNESS_PLATFORM = "opencode"  # G-0557: OpenCode books its spend under its own platform, whatever the provider, so the ledger row alone cannot tell a Bedrock run
 HARNESS_PROVIDER = "amazon-bedrock"  # from a free one: the rows of agents.yaml with this provider say which agent names are Bedrock runs
 NO_READING = "Bedrock: no credit reading in credits.yaml, route off"
+BYTES_PER_TOKEN = 4  # G-0566: the proxy sees bytes, not tokens; four bytes a token, so JSON framing makes the count high (the safe side)
+WORST_MICROS_PER_MTOK = 2_500_000  # G-0566: the owner's price rule of the builder models (output at most US$2.50 per 1M), the floor of the unknown price
 
 
 def stop_line(left: int, total: int) -> str:
@@ -48,17 +50,42 @@ def spent_uu_since(ledger, read: str, harness_names=()) -> int:
     return -(-micros // 10_000)  # units.MICROS_PER_UU, rounded up so a cent is never lost
 
 
-def status(readings, ledger, today: str, harness_names=()):
-    """`(left_uu, total_uu)` of the credits, or None when there is no usable reading. `readings` is None when the file could not be read."""
+def proxy_uu(by_model, models) -> int:
+    """G-0566: the UU the credential proxy measured in a slice. `by_model` is `{model: (calls, bytes in, bytes out)}` (the usage file), `models` is
+    `units.models` (`{model: {type: Rate}}`). Tokens are bytes // 4. A model, or a token type, with no rate is priced at the worst case: the larger of
+    WORST_MICROS_PER_MTOK and the highest rate of that type in `models`. Rounded up to whole UU."""
+    worst = {t: max([WORST_MICROS_PER_MTOK] + [r[t].value for r in (models or {}).values() if t in r]) for t in ("input", "output")}
+    scaled = 0  # micros times one million
+    for model, (_calls, n_in, n_out) in (by_model or {}).items():
+        rates = (models or {}).get(model, {})
+        price = {t: rates[t].value if t in rates else worst[t] for t in worst}
+        scaled += (n_in // BYTES_PER_TOKEN) * price["input"] + (n_out // BYTES_PER_TOKEN) * price["output"]
+    micros = -(-scaled // 1_000_000)
+    return -(-micros // 10_000)  # micros rounded up, then UU rounded up
+
+
+def extra_uu(spent_uu: int, baseline_uu: int, proxy: int) -> int:
+    """G-0566: the proxy spend that the ledger does not show yet, so spend is never counted twice. `spent_uu` is the ledger spend now, `baseline_uu`
+    the ledger spend when the slice began, `proxy` the proxy spend of the slice. The slice spend is the LARGER of the ledger's and the proxy's:
+    the extra is `max(0, proxy - ledger spend of the slice)`."""
+    return max(0, int(proxy) - max(0, spent_uu - baseline_uu))
+
+
+def status(readings, ledger, today: str, harness_names=(), proxy: int = 0, baseline_uu: int = 0):
+    """`(left_uu, total_uu)` of the credits, or None when there is no usable reading. `readings` is None when the file could not be read.
+    G-0566: `proxy` (UU, see `proxy_uu`) and `baseline_uu` (the ledger spend at the start of the slice) add what the proxy measured and the ledger
+    does not hold (`extra_uu`); 0 for both changes nothing."""
     r = (readings or {}).get(PLATFORM)
     if r is None or r.total_uu is None or date.fromisoformat(r.read) > date.fromisoformat(today):
         return None
-    return max(0, r.left_uu - spent_uu_since(ledger, r.read, harness_names)), r.total_uu
+    spent = spent_uu_since(ledger, r.read, harness_names)
+    return max(0, r.left_uu - spent - extra_uu(spent, baseline_uu, proxy)), r.total_uu
 
 
-def check(readings, ledger, today: str, harness_names=()) -> str | None:
-    """None when a Bedrock run may go on, else the fixed refusal line."""
-    got = status(readings, ledger, today, harness_names)
+def check(readings, ledger, today: str, harness_names=(), proxy: int = 0, baseline_uu: int = 0) -> str | None:
+    """None when a Bedrock run may go on, else the fixed refusal line. G-0566: `proxy` and `baseline_uu` as in `status`; the `_reserve` check of
+    agents.py passes neither (the proxy is not running yet), the stop watcher of the container passes both."""
+    got = status(readings, ledger, today, harness_names, proxy, baseline_uu)
     if got is None:
         return NO_READING
     left, total = got

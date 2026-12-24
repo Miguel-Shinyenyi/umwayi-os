@@ -218,6 +218,9 @@ COMBINE_COMMANDS = {
     "merge_commit": ("root", ("commit-tree", "{SHA}", "-p", "{TIP}", "-p", "{BASE}",
                               "-m", "Combine {GOAL} {TASK}"), True),
     "goal_move": ("root", ("update-ref", "refs/heads/{GOALBRANCH}", "{TIP}", "{SHA}"), True),
+    # G-0569: the restack of a pending in-review task branch onto the tip it now stacks on; moves only while the branch
+    # still holds the tip the merge started from, never forced
+    "restack_move": ("root", ("update-ref", "refs/heads/{BRANCH}", "{TIP}", "{SHA}"), True),
 }
 # The rename of a refused task branch (muse try 6, fix 2, Q-0639, Q-0640, repair: Q-0642): on the start of a task
 # the owner answered yes whose branch sits at its recorded base while main does not hold that base (refused work),

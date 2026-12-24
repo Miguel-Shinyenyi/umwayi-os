@@ -4,6 +4,7 @@ The set up is that of tests/goal/test_loop_publish_fix.py (real git, a fake GitH
 another process is played by holding the run lock and recording a task as running.
 """
 
+import contextlib
 import unittest
 from unittest import mock
 
@@ -64,7 +65,7 @@ class BesideABuilderTests(Case):
     def test_a_loop_pass_pushes_the_fix_tip_under_the_repair_lock(self):
         other = self.start_other()
         seen = self.locks_at_push()
-        with gr.run_lock(self.root):
+        with gr.run_lock(self.root, shared=True):
             self.assertEqual(self.loop(), 0, self.err)  # `loop` also checks that no AI helper started
         self.assertEqual(self.github.head(), self.new, self.said())
         self.assertEqual(self.pushes, [f"{self.new}:refs/heads/{self.branch}"])
@@ -95,14 +96,14 @@ class BesideABuilderTests(Case):
             while held:
                 held.pop().__exit__(None, None, None)
 
-        with gr.run_lock(self.root), mock.patch.object(goalpublish, "decide", decide):
+        with gr.run_lock(self.root, shared=True), mock.patch.object(goalpublish, "decide", decide):
             self.assertTrue(self.look(sleep=sleep), self.lines)
         self.assertEqual(waits, [gr.LOCK_WAIT_S])
         self.assertEqual(self.github.head(), self.new, self.lines)
 
 
 class NoBuilderElsewhereTests(Case):
-    def test_a_run_with_no_running_task_means_nothing_is_pushed(self):
+    def test_a_holder_of_the_root_alone_means_nothing_is_pushed(self):  # G-0568: the update of main, not a run
         with gr.run_lock(self.root):
             self.loop(passes=2)
         self.assert_not_published()
@@ -119,7 +120,14 @@ class NoBuilderElsewhereTests(Case):
             self.start(self.goal, fix_try=True)
             return found
 
-        with gr.run_lock(self.root), mock.patch.object(goalci, "_unpublished_fix", unpublished):
+        stack = contextlib.ExitStack()
+
+        def locked(*a):
+            found = unpublished(*a)
+            stack.enter_context(gs.task_lock(self.root, self.goal, T1))  # the task's own supervisor holds its lock
+            return found
+
+        with stack, gr.run_lock(self.root, shared=True), mock.patch.object(goalci, "_unpublished_fix", locked):
             self.assertFalse(self.look())
         self.assert_not_published()
 
@@ -132,7 +140,7 @@ class OneRepairAtATimeTests(Case):
 
     def test_a_held_repair_lock_stops_the_publish_beside_a_builder(self):
         self.start_other()
-        with gr.run_lock(self.root), gr.repair_lock(self.root):
+        with gr.run_lock(self.root, shared=True), gr.repair_lock(self.root):
             self.assertFalse(self.look())
         self.assert_not_published()
 
@@ -157,13 +165,13 @@ class GatesBesideABuilderTests(Case):
 
     def test_the_kill_switch_means_nothing_is_pushed(self):
         kill.turn_on(self.root, self.when)
-        with gr.run_lock(self.root):
+        with gr.run_lock(self.root, shared=True):
             self.assertEqual(self.loop(passes=2), 3)
         self.assert_not_published()
 
     def test_a_kill_switch_turned_on_during_the_pass_means_nothing_is_pushed(self):
         self.github.on_view = lambda: kill.turn_on(self.root, self.when)
-        with gr.run_lock(self.root):
+        with gr.run_lock(self.root, shared=True):
             self.assertFalse(self.look())
         self.assert_not_published()
         self.assertIn("kill switch is on", "\n".join(self.lines))
@@ -171,7 +179,7 @@ class GatesBesideABuilderTests(Case):
     def test_no_yes_rule_for_goal_publish_means_nothing_is_pushed(self):
         path = self.root / "rules.yaml"
         path.write_text(path.read_text(encoding="utf-8").replace(lp.PUBLISH_YES, ""), encoding="utf-8")
-        with gr.run_lock(self.root):
+        with gr.run_lock(self.root, shared=True):
             self.loop(passes=2)
         self.assert_not_published()
         self.assertIn("goal_publish rule did not say Yes", self.said())

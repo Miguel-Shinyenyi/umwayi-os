@@ -175,7 +175,7 @@ def fix_after_reject(root, goal: str, task: str, head: str, out=print, run_fix=N
                         data["lines"] = lines
                     goallog.Writer(gs.events_path(ctx.root, goal, task), lambda: ctx.now).open().append(
                         goallog.PANEL_KIND, data)
-        with gr.run_lock(ctx.root):
+        with gr.task_try_locks(ctx.root, goal, task):  # G-0568: shared run lock and the task's lock, not the root alone
             with gr.repair_lock(ctx.root):
                 pass
             with gs.lock(ctx.root):
@@ -1854,16 +1854,35 @@ def merged_pulls(root, limit=30) -> list:
     if got:
         return got
     try:
-        p = subprocess.run(["git", "log", "--merges", "-n", str(limit), "--format=%x1e%B"], cwd=str(root), capture_output=True, text=True,
-                           timeout=60, check=False)
-        found = []
-        for chunk in (p.stdout.split("\x1e") if p.returncode == 0 else []):
-            m = re.match(r"\s*Merge pull request #([0-9]+)", chunk)
-            if m:
-                found.append((int(m.group(1)), chunk))
-        return found
+        p = subprocess.run(["git", "log", "--first-parent", "--merges", "-n", str(limit), "--format=%x1e%H%x1f%cn%x1f%ce%x1f%s%x1f%b"],
+                           cwd=str(root), capture_output=True, text=True, timeout=60, check=False)
+        return parse_merge_log(p.stdout if p.returncode == 0 else "")
     except (OSError, subprocess.SubprocessError):
         return []
+
+
+# G-0567 (Q-1265): the git log stand in reads data, never orders. Only a merge commit on the FIRST PARENT line of main, made by the GitHub merge
+# identity (committer email noreply@github.com: the repo has no constant of its own for the owner's merge identity, so this is the one the merge
+# button writes), with a subject of exactly this shape counts. A commit of a side branch, a commit with one parent and any other committer is
+# ignored even when its subject says `Merge pull request #N`.
+MERGE_IDENTITY_EMAIL = "noreply@github.com"
+MERGE_SUBJECT = re.compile(r"^Merge pull request #([0-9]{1,7}) from [A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+$")
+
+
+def parse_merge_log(text) -> list:
+    """(number, body) of the merge commits of `git log --first-parent --merges --format=%x1e%H%x1f%cn%x1f%ce%x1f%s%x1f%b`. The subject is
+    data, matched by `MERGE_SUBJECT` only; the committer must be `MERGE_IDENTITY_EMAIL`. The body of an accepted merge commit is the text
+    `queuedecide.named_rows` reads; the message of any other commit never is."""
+    found = []
+    for chunk in (text.split("\x1e") if isinstance(text, str) else []):
+        parts = chunk.split("\x1f", 4)
+        if len(parts) != 5 or not re.fullmatch(r"[0-9a-f]{40}", parts[0].strip()):
+            continue
+        _sha, _name, email, subject, body = parts
+        m = MERGE_SUBJECT.fullmatch(subject.strip())
+        if m and email.strip().lower() == MERGE_IDENTITY_EMAIL:
+            found.append((int(m.group(1)), body))
+    return found
 
 
 GUARD_TITLE = re.compile(r"Guard: change to (\S{1,200}) for task (G-[A-Z]?\d{4,})-(T-\d{2}) needs the owner")

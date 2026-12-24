@@ -473,12 +473,16 @@ class CodeGuardTests(unittest.TestCase):
         # W78 step 5: `_broker_start` also starts the enforcement broker, with the fixed argument list of umwayi/broker.py (`brk.argv`)
         # and a small environment of its own; it is its own process, so it needs no session of the agent's
         self.assertEqual(sorted((f, attr) for f, attr, _ in calls),
-                         [("_broker_start", "Popen"), ("_run_child", "run"), ("_start", "Popen")])
+                         [("_broker_start", "Popen"), ("_git_restore", "run"), ("_run_child", "run"), ("_start", "Popen")])
         for fname, attr, kw in calls:
             with self.subTest(call=f"{fname}: subprocess.{attr}"):
                 self.assertIs(kw["shell"].value, False)
                 if fname == "_broker_start":
                     self.assertEqual(kw["env"].id, "env")
+                    continue
+                if fname == "_git_restore":  # G-0565: one `git checkout -- FILE` that puts back a file Aider changed outside the worktree
+                    self.assertIn("timeout", kw)
+                    self.assertIn("env", kw)
                     continue
                 if attr == "run":
                     self.assertIn("timeout", kw)

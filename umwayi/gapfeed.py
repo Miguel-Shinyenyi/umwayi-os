@@ -129,12 +129,71 @@ def closed_gap(root, text) -> bool:
         return False
 
 
+# G-0567 (Q-1271): a gap of a gap. A goal planned from a gap row whose own task parks for one of these words adds no gap row: e2e20 filled
+# the cap of 5 with rows whose goals were themselves parked. The origin row is closed once a second goal of it parked too.
+GAP_OF_GAP_WORDS = ("fix_cap", "failed_scope")
+_ROW_OF = re.compile(r"Plan the queue task (Q-[A-Z]?\d{4,}):")
+LINE_ROW_CLOSED = "Gap row %s closed: its goal %s parked too (cause %s)"
+LINE_ROW_KEPT = "Gap row %s kept for one replan: its goal %s parked (cause %s)"
+
+
+def origin_gap_row(root, goal):
+    """The open gap row (a row with MARK in its title) the goal was planned from, or None. Reads only; never raises."""
+    try:
+        from umwayi import goalstate as gs
+        text = gs.read_goal(root, goal).get("text")
+        m = _ROW_OF.match(text) if isinstance(text, str) else None
+        if m is None:
+            return None
+        for r in taskqueue.open_tasks(root):
+            if r.id == m.group(1):
+                return r if MARK in r.title else None
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def _goals_of_row(root, row_id) -> int:
+    from umwayi import goalstate as gs
+    n = 0
+    for name in gs.list_goals(root):
+        try:
+            text = gs.read_goal(root, name).get("text")
+        except UmwayiError:
+            continue
+        m = _ROW_OF.match(text) if isinstance(text, str) else None
+        n += bool(m and m.group(1) == row_id)
+    return n
+
+
+def settle_gap_of_gap(root, goal, word, when) -> bool:
+    """True when `goal` was planned from an open gap row and `word` is a parked cause of GAP_OF_GAP_WORDS: no new gap row is added. The goal gets
+    one replan (its row stays open while it is the first goal of the row); a second goal of the row that parked closes the row, freeing its
+    slot. Never raises."""
+    try:
+        if word not in GAP_OF_GAP_WORDS:
+            return False
+        row = origin_gap_row(root, goal)
+        if row is None:
+            return False
+        if _goals_of_row(root, row.id) >= 2:
+            taskqueue.close(root, row.id, when, reason=LINE_ROW_CLOSED % (row.id, goal, word))
+            say(LINE_ROW_CLOSED % (row.id, goal, word))
+        else:
+            say(LINE_ROW_KEPT % (row.id, goal, word))
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def feed(root, goal, task, reason, facts, when):
     """Queue one gap row for a task that has just parked as needs you. Returns the row id when a row was added, else None.
     Never raises: a failure is one line and the loop goes on."""
     try:
         word = cause_word(reason, facts)
         if word is None or not feedable(word):
+            return None
+        if settle_gap_of_gap(root, goal, word, when):
             return None
         text = title(goal, task, word)
         if closed_gap(root, text):
@@ -165,6 +224,8 @@ def feed_failed(root, goal, task, reason, capped, when):
         elif reason in FAILED_REASONS:
             word = "failed_" + reason
         else:
+            return None
+        if settle_gap_of_gap(root, goal, word, when):
             return None
         text = title(goal, task, word)
         if closed_gap(root, text):

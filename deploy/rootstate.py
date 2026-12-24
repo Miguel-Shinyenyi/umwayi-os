@@ -74,9 +74,25 @@ def unknown_holders(root, day: str, top=4) -> str:
         ranked = sorted(held.items(), key=lambda kv: (-kv[1], kv[0]))
         words = ", ".join(f"{a} ({p}) {uu_of(m)} UU" for (a, p), m in ranked[:top]) + (f" and {len(ranked) - top} more" if len(ranked) > top else "")
         lacking = sorted({p for (_a, p) in held if p not in have})
-        return f"; unknown held by {words}" + (f"; no platforms row in units.yaml for: {', '.join(lacking)}" if lacking else "")
+        return f"; unknown held by {words}" + (missing_rows(led, day, lacking, units.load(Path(root), day)) if lacking else "")
     except (UmwayiError, OSError, ValueError, AttributeError):
         return ""
+
+
+def missing_rows(led, day: str, lacking, loaded) -> str:
+    """G-0567 (Q-1272): `; no platforms row in units.yaml for: droid (measured 0 UU, unknown 400 UU), ...; the owner can add: platforms: droid:
+    reading: runs, run_micros: 1000000`. Every platform with a settled run of the day and no row, with what that platform spent measured and
+    unknown, and the one line of the shape of the existing rows that would make its runs declared. The figure of the line is the per run limit of
+    this root (a number the owner can change). Code never writes units.yaml: the owner approves a row."""
+    sums = {p: [0, 0] for p in lacking}
+    for run, r in led.reserves.items():
+        s = led.settles.get(run)
+        if r.date == day and s is not None and r.platform in sums and s.tag in ("measured", "unknown"):
+            sums[r.platform][0 if s.tag == "measured" else 1] += s.micros or 0
+    per_run = int(loaded.limits.get("per_run", units.PLACEHOLDERS["per_run"])) * units.MICROS_PER_UU
+    seen = ", ".join(f"{p} (measured {uu_of(m)} UU, unknown {uu_of(u)} UU)" for p, (m, u) in sorted(sums.items()))
+    add = "; ".join(f"platforms: {p}: reading: runs, run_micros: {per_run}" for p in sorted(sums))
+    return f"; no platforms row in units.yaml for: {seen}; the owner can add: {add}"
 
 
 def uu_of(micros: int) -> int:

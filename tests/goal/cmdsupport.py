@@ -31,10 +31,10 @@ guidance:
 GOAL_TEXT = "Build the thing the owner asked for, in small safe steps."
 
 
-def plan_line(tasks=1, size=40):
-    obj = {"tasks": [{"goal": f"Do the numbered piece of work number {i} now.", "context": ["umwayi/notes.md"],
+def plan_line(tasks=1, size=40, folder="umwayi"):
+    obj = {"tasks": [{"goal": f"Do the numbered piece of work number {i} now.", "context": [f"{folder}/notes.md"],
                       "checks": [f"Check number {i} of the piece can be answered pass or fail."], "size": size,
-                      "files": [f"umwayi/piece{i}.py", "umwayi/notes.md"]} for i in range(1, tasks + 1)]}
+                      "files": [f"{folder}/piece{i}.py", f"{folder}/notes.md"]} for i in range(1, tasks + 1)]}
     return {"result": "UMWAYI-PLAN", "body": obj}
 
 
@@ -71,8 +71,8 @@ class CmdCase(rs.RunCase):
 
     # ---- a goal at each stage, through the commands
 
-    def g_start(self, tasks=1, size=40):
-        code = self.call("start", GOAL_TEXT, "claude-guide", 20, scripts=[{"steps": [plan_line(tasks, size)], "spend": 5}])
+    def g_start(self, tasks=1, size=40, folder="umwayi"):  # G-0564: another folder gives a goal plan files of its own
+        code = self.call("start", GOAL_TEXT, "claude-guide", 20, scripts=[{"steps": [plan_line(tasks, size, folder)], "spend": 5}])
         self.assertEqual(code, 0, self.err)
         return gs.list_goals(self.root)[-1]
 

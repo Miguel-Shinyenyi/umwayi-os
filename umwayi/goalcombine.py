@@ -72,7 +72,7 @@ PR_MODES = (TASK, GOAL)
 # existing `worktree_remove` entry.
 COMBINE_NAMES = frozenset(("goal_worktree", "goal_tip", "goal_main_commit", "worktree_remove", "goal_exists",
                            "goal_create", "branch_tip", "merge_base", "combine_tree", "changed_names",
-                           "merge_commit", "goal_move", "origin_main_tip"))
+                           "merge_commit", "goal_move", "origin_main_tip", "restack_move"))
 # the event mark of the combined-tip run: the verdicts read as the tester's (and the guide's) verdicts do, with
 # `"combined": True` beside them
 COMBINED = "combined"
@@ -207,7 +207,7 @@ def _git(name: str, root, run, **params) -> tuple:
     return r.code, r.text()
 
 
-def combine_branches(root, goal: str, tasks, main_tip: str, run=None):
+def combine_branches(root, goal: str, tasks, main_tip: str, run=None, after_merge=None, resume=False):
     """Cut `umwayi/g-NNNN` at `main_tip` and merge each task branch into it in
     task order. Returns ("ok", tip) or ("conflict", task, files) or
     ("error", word, ()). Nothing is checked out: merge-tree writes the result
@@ -216,7 +216,12 @@ def combine_branches(root, goal: str, tasks, main_tip: str, run=None):
     update: the branch is created only when it is absent, and every later
     move checks the tip it started from, so the task branches stay as they
     are. `run` is (name, **params) -> (code, text); the real one is the fixed
-    runner `goalgit.run_git`, the only place this module's git runs."""
+    runner `goalgit.run_git`, the only place this module's git runs.
+
+    G-0569 (the gate, `umwayi/goalgate.py`): `after_merge(task, tip, tree)` runs after each task merge and
+    returns None to go on or a cause word to stop; the goal branch then moves back to the tip before that task
+    and ("gate", task, cause, kept_tip) comes back. `resume` goes on from a goal branch that already exists
+    (the tasks before a stop), skipping every task whose branch tip it already holds."""
     from umwayi import goalpacket as gp
 
     if not (isinstance(main_tip, str) and goalpush._TIP.fullmatch(main_tip)):
@@ -231,11 +236,16 @@ def combine_branches(root, goal: str, tasks, main_tip: str, run=None):
             branches.append(gp.branch_name(goal, task))
         except ValueError:
             return "error", "bad_task", ()
-    if _git("goal_exists", root, run, GOALBRANCH=name)[0] == 0:
-        return "error", "exists", ()
-    if _git("goal_create", root, run, GOALBRANCH=name, TIP=main_tip)[0] != 0:
-        return "error", "exists", ()
     tip = main_tip
+    if _git("goal_exists", root, run, GOALBRANCH=name)[0] == 0:
+        if not resume:
+            return "error", "exists", ()
+        have = _git("goal_tip", root, run, GOALBRANCH=name)[1].strip().split()
+        if not have or not goalpush._TIP.fullmatch(have[0]):
+            return "error", "exists", ()
+        tip = have[0]
+    elif _git("goal_create", root, run, GOALBRANCH=name, TIP=main_tip)[0] != 0:
+        return "error", "exists", ()
     for task, tb in zip(tasks, branches):
         tb_tip = _git("branch_tip", root, run, BRANCH=tb)[1].strip().split()
         if not tb_tip or not goalpush._TIP.fullmatch(tb_tip[0]):
@@ -243,6 +253,8 @@ def combine_branches(root, goal: str, tasks, main_tip: str, run=None):
         base = _git("merge_base", root, run, SHA=tip, TIP=tb_tip[0])[1].strip().split()
         if not base or not goalpush._TIP.fullmatch(base[0]):
             return "error", "base", ()
+        if resume and base[0] == tb_tip[0]:
+            continue  # the goal branch already holds this task
         code, tree = _git("combine_tree", root, run, BASE=base[0], SHA=tip, TIP=tb_tip[0])
         tree = tree.strip().split()
         if code != 0 or not tree or not goalpush._TIP.fullmatch(tree[0]):
@@ -258,7 +270,13 @@ def combine_branches(root, goal: str, tasks, main_tip: str, run=None):
             return "error", "commit", ()
         if _git("goal_move", root, run, GOALBRANCH=name, TIP=commit[0], SHA=tip)[0] != 0:
             return "error", "moved", ()
-        tip = commit[0]
+        before, tip = tip, commit[0]
+        if after_merge is not None:
+            cause = after_merge(task, tip, tree[0])
+            if cause:
+                if _git("goal_move", root, run, GOALBRANCH=name, TIP=before, SHA=tip)[0] != 0:
+                    return "error", "moved", ()
+                return "gate", task, cause, before
     return "ok", tip, ()
 
 
@@ -311,7 +329,7 @@ def describe_conflict(goal: str, tasks, task: str, files) -> str:
 
 
 def publish(root, goal: str, repo: str, *, when: str, main_tip=None, run=None, gh_run=None, env=None,
-            run_tester=None, run_guide=None, start_fix=None, push=None, say=None):
+            run_tester=None, run_guide=None, start_fix=None, push=None, say=None, gate=True):
     """Publish the combined goal as its ONE pull request. (word, number or
     None, the tasks on it). Nothing was pushed: `kill`, `name`, the reason of
     `ready_to_combine` (`single`, `waiting`, `open`, `overlap`, `owner`,
@@ -328,7 +346,7 @@ def publish(root, goal: str, repo: str, *, when: str, main_tip=None, run=None, g
 
     `run_tester`, `run_guide` and `start_fix` replace the tester, the guide and
     the fix machinery (the tests' fake helpers); `push` replaces the push;
-    `say` says the owner line."""
+    `say` says the owner line. `gate` False combines without the G-0569 gate (the point-4 tests)."""
     from umwayi import goalbranch, goalgit as gg, goalpr, goalpublish, kill
 
     switch = kill.state(root)
@@ -351,8 +369,22 @@ def publish(root, goal: str, repo: str, *, when: str, main_tip=None, run=None, g
     if main_tip is None:
         code, out = _git("origin_main_tip", root, run)
         main_tip = out.strip().split()[0] if code == 0 and out.strip().split() else ""
-    word = combine_branches(root, goal, tasks, main_tip, run=run)
+    from umwayi import goalgate  # G-0569: the serialized gate; plain combine when the goal is not combined
+
+    from umwayi import goalrun  # G-0568: the one writer of the goal branch; the recheck below takes it again in a fix try, so it is not held across it
+
+    try:
+        with goalrun.goal_branch_lock(root, goal):
+            pending = goalgate.restack(root, goal, tasks, run=run, when=when, say=say) if gate else ("ok", [])  # G-0569: tasks whose base moved
+            if pending[0] == "conflict":
+                return "gate", None, (pending[1],)
+            word = goalgate.combine(root, goal, tasks, main_tip, run=run, when=when, env=env, say=say, run_tester=run_tester,
+                                    gate=gate)
+    except goalrun.gs.GoalLockBusy:  # a fix try on the goal branch is writing it: the next pass tries again
+        return "busy", None, tasks
     if word[0] != "ok":
+        if word[0] == "gate":
+            return "gate", word[1], (word[2],)
         if word[0] == "conflict":
             return "conflict", word[1], word[2]
         return word[1], None, tasks

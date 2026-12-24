@@ -793,8 +793,8 @@ def writers_of(root, names) -> set:
 
 
 def switched_off(root, names, environ=None) -> set:
-    """G-0557: the names whose own CLI switch is off, asked with the row's provider, so an OpenCode row on `amazon-bedrock` (switch `bedrock-opencode`,
-    off by default) is not drawn while a plain OpenCode row is. `judge_pool` looks at platforms only and cannot tell the two rows apart."""
+    """G-0557: the names whose own CLI switch the owner turned off, asked with the row's provider, so an OpenCode row on `amazon-bedrock` (switch `bedrock-opencode`,
+    on by default since 2026-12-24, word 0 turns it off) is not drawn while a plain OpenCode row is. `judge_pool` looks at platforms only and cannot tell the two rows apart."""
     from umwayi import agents, clienable
     try:
         loaded = agents.load(Path(root))

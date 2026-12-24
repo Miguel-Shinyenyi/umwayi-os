@@ -285,6 +285,18 @@ def eligible(root, kind, environ=None) -> list:
 ALL_ENV = "UMWAYI_ALL_HELPERS"  # `1`: the pools take every eligible helper; the container sets it for the driver, so a test or a run by hand keeps the owner's list as it is
 
 
+def switched_off(root, names, environ=None) -> set:
+    """G-0565: the names of `names` whose own CLI switch is off (`clienable.agent_is_on` with the row's provider: `bedrock-opencode` for an OpenCode row on
+    `amazon-bedrock`, `bedrock-aider` for an Aider row, every other CLI by its own switch). A name that is no agent of the project stays. Reads only;
+    an unreadable agents file gives none."""
+    try:
+        from umwayi import agents
+        rows = {a.name: a for a in agents.load(Path(root))}
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
+        return set()
+    return {n for n in names if n in rows and not clienable.agent_is_on(rows[n].platform, environ, getattr(rows[n], "provider", None))}
+
+
 def pool(root, kind, listed, environ=None) -> tuple:
     """The project's own list (the owner's order and names stay), minus the agents at their usage limit today. With `UMWAYI_ALL_HELPERS=1`
     (set by the container for every slice) and a list of two or more names, every other eligible agent is added after it; a list of
@@ -294,6 +306,7 @@ def pool(root, kind, listed, environ=None) -> tuple:
         return ()
     gone = out_today(root) | (guides_blocked(root) if kind == "guide" else set())  # G-0524
     env = os.environ if environ is None else environ
+    gone = gone | switched_off(root, names, environ)  # G-0565: an agent whose CLI switch is off is not drawn from the owner's list either
     extra = [n for n in eligible(root, kind, environ) if n not in names] if len(names) >= 2 and str(env.get(ALL_ENV, "")).strip() == "1" else []
     return tuple(n for n in names + extra if n not in gone)
 

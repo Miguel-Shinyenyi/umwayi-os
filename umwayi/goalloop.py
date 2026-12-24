@@ -16,10 +16,10 @@ The loop repeats passes until it is stopped. Each pass does these steps, in this
      about is skipped with one line;
      Then (G-0081), when GitHub says the one open published pull request is CONFLICTING, `goalpush.merge_open` merges
      main into its branch, runs the task's checks and publishes it, or one queue row asks the owner. It runs under
-     `goal.repair.lock`, never two at once. (G-0102) It also takes the run lock when that is free; when a run holds it,
-     the repair goes on only while a task other than the repaired one is running (`_repair_locks`);
+     `goal.repair.lock`, never two at once. (G-0102, G-0568) It also takes the shared run lock and the lock of
+     the repaired task (`_repair_locks`), so it works beside builds of other tasks;
      (G-0127) when `merge_open` ends with `conflict`, one fix try (`goalrun.run_merge_try`) has a builder merge main by
-     hand. The owner is asked only when that try fails. It needs the run lock, so it waits while a run holds it;
+     hand. The owner is asked only when that try fails. It needs the lock of its task, so it waits while a run of that task holds it;
      (G-0114) that merge, and the CI fix try of step 7, is one repair try of at most `REPAIR_S` seconds for a head of
      the pull request, or `REPAIR_BUILDER_S` seconds when the try starts a builder (muse try 5, step 8). Whether a new
      task then starts is asked in step 8;
@@ -99,8 +99,8 @@ import sys
 import threading
 import time
 
-from umwayi import budget, fsutil, goal as gl, goalci, goalclaim, goalcombine, goalconflict, goaldraw, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, treedraw, treesync
-from umwayi import goalbranch, goalsync, guidance, kill, rolerotation, roleseats, rules, taskqueue, trouble, units
+from umwayi import budget, fsutil, goal as gl, goalci, goalclaim, goalcombine, goalconflict, goaldraw, goalfiles, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, treedraw, treesync
+from umwayi import goalbranch, goalsync, guidance, kill, rolerotation, roleseats, rules, taskqueue, trouble, units, goalwindow
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 OK, NO, ASK = gl.OK, gl.NO, gl.ASK
@@ -220,6 +220,7 @@ class _State:
         self.plan_held = []  # G-0303: what held the last `_keep_ready` that planned nothing, when it has a name
         self.moved = False  # G-0135: main moved since this loop began
         self.fail_open = False  # G-0149: this pass found no hold because GitHub could not be read or an error was met
+        self.window_seen = None  # G-0564: (goal, task) -> state at the last look, to see merges and failures after the loop began
 
     def begin(self):
         self.prev, self.now, self.idle = self.now, [], False
@@ -277,6 +278,88 @@ def _observe(ctx):
             g = gs.read_goal(ctx.root, goal)
             if g["approved"] and not g["stopped"]:
                 gr.observe_merges(env, goal)
+
+
+def _window_events(ctx, st):
+    """G-0564: the window of a goal (umwayi/goalwindow.py) halves on a task that failed and grows on a task that merged,
+    or, for a goal that combines, reached review. Only changes seen after this loop began count, and an event is keyed,
+    so loops that see one event count it once. A said line when the window changes."""
+    try:
+        views = gs.view(ctx.root)
+    except UmwayiError:
+        return
+    seen, now = st.window_seen, {}
+    for goal, view in views.items():
+        for task, tv in view.tasks.items():
+            now[(goal, task)] = tv.state
+    st.window_seen = now
+    if seen is None:
+        return
+    for (goal, task), state in sorted(now.items()):
+        old = seen.get((goal, task))
+        if old is None or old == state:
+            continue
+        word, key = None, None
+        if state == "failed":
+            word, key = goalwindow.FAIL, f"{goalwindow.FAIL}:{task}:{views[goal].tasks[task].seq}"
+        elif state == "merged":
+            word, key = goalwindow.MERGE, f"{goalwindow.MERGE}:{task}"
+        elif state == "in review":
+            try:
+                if goalcombine.is_combined(gs.read_goal(ctx.root, goal)):
+                    word, key = goalwindow.PUBLISH, f"{goalwindow.PUBLISH}:{task}"
+            except UmwayiError:
+                pass
+        if word:
+            _window_note(ctx, goal, word, key)
+
+
+def _window_note(ctx, goal, word, key=None):
+    changed = goalwindow.note(ctx.root, goal, word, key)
+    if changed:
+        ctx.say(goalwindow.line(goal, changed[1], word))
+
+
+def _running_count(ctx, goal):
+    """The tasks of `goal` that are running now (the logbook view)."""
+    try:
+        view = gs.view(ctx.root).get(goal)
+    except UmwayiError:
+        return 0
+    return sum(1 for tv in view.tasks.values() if tv.state == "running") if view else 0
+
+
+def _start_block(ctx, st, goal, task, busy):
+    """G-0564: None when the task may start, else a reason word. `window`: the goal already has as many tasks running as its
+    window allows. `files`: the plan files overlap a running or finished, not yet merged task of another goal (one line,
+    said once). `busy` is the list of goalfiles.busy_files, or None when it could not be read (then no file wait)."""
+    if _running_count(ctx, goal) >= goalwindow.limit(ctx.root, goal):
+        return "window"
+    if busy:
+        hit = goalfiles.conflict(ctx.root, goal, task, busy)
+        if hit:
+            st.note(ctx, goalfiles.skip_line(goal, task, *hit))
+            return "files"
+    return None
+
+
+def _guarded_pick(ctx, st, first, avoid):
+    """The pick of `gl._next_runnable`, with a goal whose next task may not start now passed over (G-0564): the goal waits
+    and the next goal is tried. Reads only."""
+    try:
+        busy = goalfiles.busy_files(ctx.root, None)
+    except UmwayiError:
+        busy = None
+    skip = set(avoid)
+    while True:
+        pick = gl._next_runnable(ctx, first, st.skipped, tuple(sorted(skip)))
+        if pick is None:
+            return None
+        goal, task = pick
+        mine = [b for b in busy if b[1] != goal] if busy else busy
+        if _start_block(ctx, st, goal, task, mine) is None:
+            return pick
+        skip.add(goal)
 
 
 def _unpublished(ctx):
@@ -474,6 +557,8 @@ def _publish_task(ctx, st, repo, goal, task):
         return False
     words = gl.auto_publish(ctx, goal, only=task)
     word = words.get(task) if isinstance(words, dict) else None
+    if word in gl.PUBLISH_CONFLICT_WORDS and head:
+        _window_note(ctx, goal, goalwindow.CONFLICT, f"{goalwindow.CONFLICT}:{task}:{head[:12]}")  # G-0564: a conflict halves the window
     if word not in gl.PUBLISH_CONFLICT_WORDS or not head or _merge_open(ctx, goal, task, head) != []:
         return False
     sleep = ctx.env().sleep
@@ -630,6 +715,8 @@ def _combine(ctx, st):
             goalci.once(ctx.say, st.said, "combine_conflict", goal, second,
                         goalcombine.describe_conflict(goal, tasks, second, third))
             st.idle = False
+        elif word == "gate":
+            st.idle = False  # G-0569: the gate said its one line and requeued the tasks from the stop on
         elif word == "ask":
             # point 4: the fix cap asked the owner with the one line already; the goal waits for the owner now
             goalci.once(ctx.say, st.said, "combine_ask", goal, "",
@@ -780,20 +867,12 @@ def _merge_open(ctx, goal, task, head, main=None):
 
 @contextlib.contextmanager
 def _repair_locks(ctx, goal, task):
-    """G-0102: the locks of one repair. Always the repair lock. Also the run lock when it is free, so no run starts
-    meanwhile. When a run holds it, the repair goes on beside it only while some task is running and none of them is the
-    repaired one; otherwise this raises `GoalLockBusy`. Gives True when the run lock is held here too."""
-    with gr.repair_lock(ctx.root), contextlib.ExitStack() as locks:
-        alone = True
-        try:
-            locks.enter_context(gr.run_lock(ctx.root))
-        except gs.GoalLockBusy:
-            alone = False
-            running = {(g, t) for g, view in gs.view(ctx.root).items()
-                       for t, tv in view.tasks.items() if tv.state == "running"}
-            if not running or (goal, task) in running:
-                raise
-        yield alone
+    """G-0102: the locks of one repair. Always the repair lock. G-0568 (owner order 2026-12-24): then the shared run lock and the
+    task's own lock (`gr.task_try_locks`), no longer the run lock alone, so the repair works in the task's worktree beside
+    the builds of other tasks and goals. A task that has a supervisor or another try holds its task lock: this raises
+    `GoalLockBusy`. Gives True (the root's runs need not end first), as before for a repair that had the root."""
+    with gr.repair_lock(ctx.root), gr.task_try_locks(ctx.root, goal, task):
+        yield True
 
 
 def _conflict(ctx, st):
@@ -1324,7 +1403,6 @@ def _retry_failed(ctx, goal, st):
                     # again after a wait that doubles (2, 4, 8 ... passes), at most RETRY_BUSY_MAX times.
                     n = (busy[1] if busy else 0) + 1
                     if n <= RETRY_BUSY_MAX:
-                        gr.want_run(ctx.root)  # scan 5: the running tasks end and no new one starts before this try
                         st.held.discard(key)
                         st.busy[key] = (st.passes + 2 ** n, n)
                         st.idle = True
@@ -1807,6 +1885,16 @@ def lane(environ=None):
     """The lane of this loop: PLAN_LANE, BUILD_LANE or None (any other value is None)."""
     word = (os.environ if environ is None else environ).get(LANE_ENV) or ""
     return word if word in (PLAN_LANE, BUILD_LANE) else None
+
+
+LOOP_ENV = "UMWAYI_LOOP"  # G-0564: the driver names each loop of a project (build-1, build-2, plan-1)
+
+
+def _loop_name(environ=None):
+    """G-0564: ' (loop build-2)' for the task start line when the driver named this loop, else nothing. Only a short word
+    with a number is taken."""
+    word = (os.environ if environ is None else environ).get(LOOP_ENV) or ""
+    return f" (loop {word})" if re.fullmatch(r"[a-z]{2,8}-[0-9]{1,2}", word) else ""
 
 
 GUIDES_ENV = "UMWAYI_GUIDES"  # agent names with commas between them, from the project's `guides` (deploy/driver.py)
@@ -2724,6 +2812,7 @@ def _pass_steps(ctx, goal, st):
         st.idle = st.soon = True
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
         return None
+    _window_events(ctx, st)  # G-0564: failures and merges move the window of a goal
     _requeue_stale(ctx, st)  # Auto-7: a stale wait whose root is current goes back to queued
     _clear_leftover(ctx, st)  # G-0518: a leftover that holds no work is cleared by the loop itself
     every = goal == ALL
@@ -2766,12 +2855,13 @@ def _pass_steps(ctx, goal, st):
         st.note(ctx, "Loop: the logbook view cannot be read (LOGBOOK.md or LOGBOOK.record: check it with umwayi logbook verify), so no task starts.")
         _keep_ready(ctx, goal, st)
         return None
+    waiting = _task_pending(ctx, waiting)  # G-0564: a goal that combines never publishes a task alone, so its tasks do not count
     full = {g for g in {g for g, _t in waiting} if sum(1 for w, _t in waiting if w == g) > MAX_WAITING}
     names = ", ".join(f"goal {g} task {t}" for g, t in waiting)
     pick = None
     held = _holder_goals(ctx)  # their next step is the fix try of the task that holds the pull request, not a build
     if len(waiting) <= MAX_WAITING_ALL and (every or goal not in full | held):  # a loop of one goal stays with its goal
-        pick = gl._next_runnable(ctx, None if every else goal, st.skipped, tuple(halted) + tuple(sorted(full | held | ({broken} if broken else set()))))
+        pick = _guarded_pick(ctx, st, None if every else goal, tuple(halted) + tuple(sorted(full | held | ({broken} if broken else set()))))
     if pick is None and (full or len(waiting) > MAX_WAITING_ALL):
         st.idle = not worked
         st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task starts while two "
@@ -2814,9 +2904,9 @@ def _pass_steps(ctx, goal, st):
     if taken.moved:
         st.moved = True
         gl._guard(ctx)  # the update may have changed a file the guard pins
-    ctx.say(f"Loop: goal {picked_goal} task {task} starts next.")
+    ctx.say(f"Loop: goal {picked_goal} task {task} starts next." + _loop_name())
     try:
-        o = gl._run_one(ctx, picked_goal)
+        o = gl._run_one(ctx, picked_goal, task if task != gr.next_queued(ctx.root, picked_goal) else None)  # G-0563: the task the pick named, when it is not the one the supervisor takes first
     except gl.AskFirst:
         st.idle = st.soon = True
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")

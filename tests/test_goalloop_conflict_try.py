@@ -217,18 +217,24 @@ class GateTests(TryCase):
         self.assertEqual(self.tries(), [])
         self.assert_still_in_review()
 
-    def test_a_run_that_holds_the_run_lock_makes_the_try_wait(self):
+    def test_a_build_of_another_task_does_not_make_the_try_wait(self):  # G-0568: shared run lock and the task's own lock
         other = self.approved(1)
         gs.change_state(self.root, other, T1, "running", "start", when=self.when, now=self.clock(), role="builder",
                         agent="claude-build", cap_uu=5, base="a" * 40)
+        with gr.run_lock(self.root, shared=True), gs.task_lock(self.root, other, T1):
+            goalloop._conflict(self.ctx([builder()]), goalloop._State())
+        self.assertEqual(self.children.started(), 1)
+        self.assert_merged_and_pushed()
+
+    def test_a_holder_of_the_root_alone_makes_the_try_wait(self):
         st = goalloop._State()
         with gr.run_lock(self.root):
             for _ in range(2):
                 goalloop._conflict(self.ctx([builder()]), st)
                 self.assertEqual(self.children.started(), 0)
-        self.assertEqual(self.order, ["tool"])
+        self.assertEqual(self.order, [])
         self.assertEqual(self.rows(), [])
-        goalloop._conflict(self.ctx([builder()]), st)  # the run is over: the same loop tries now
+        goalloop._conflict(self.ctx([builder()]), st)  # the holder is gone: the same loop tries now
         self.assertEqual(self.children.started(), 1)
         self.assert_merged_and_pushed()
 

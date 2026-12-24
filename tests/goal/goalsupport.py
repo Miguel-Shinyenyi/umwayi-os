@@ -10,10 +10,11 @@ GOAL_TEXT = "Build the thing the owner asked for, in small safe steps."
 SENTINEL = "SENTINEL-GOAL-TEXT-must-not-reach-the-logbook"
 
 
-def plan_bytes(n=2, size=40):
+def plan_bytes(n=2, size=40, shared=None):
     tasks = [{"goal": f"Do the numbered piece of work number {i} now.", "context": [],
               "checks": [f"Check number {i} of the piece can be answered pass or fail."], "size": size,
-              "files": [f"umwayi/piece{i}.py", f"tests/goal/test_piece{i}.py"]} for i in range(1, n + 1)]
+              "files": [f"umwayi/piece{i}.py", f"tests/goal/test_piece{i}.py"] + ([shared] if shared else [])}
+             for i in range(1, n + 1)]  # G-0563: `shared` is a file every task declares, so the plans overlap
     return json.dumps({"tasks": tasks}).encode("utf-8")
 
 
@@ -24,9 +25,9 @@ class GoalCase(FakeRoot):
         return gs.start_goal(self.root, text, "claude-guide", 20, when=self.when, now=self.clock(),
                              plan_hours=plan_hours, wait_hours=wait_hours)
 
-    def planned(self, n=2, **kw):
+    def planned(self, n=2, shared=None, **kw):
         goal = self.started(**kw)
-        gs.record_plan(self.root, goal, gp.parse_plan(plan_bytes(n)), "claude-guide", when=self.when, now=self.clock())
+        gs.record_plan(self.root, goal, gp.parse_plan(plan_bytes(n, shared=shared)), "claude-guide", when=self.when, now=self.clock())
         return goal
 
     def approved(self, n=2, keep=None, goal_budget=100, **kw):
