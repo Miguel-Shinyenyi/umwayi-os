@@ -139,12 +139,13 @@ class RefusalNoteTests(unittest.TestCase):
         self.assertIsNone(refusalnote.latest(self.root, "G-0001"))  # the oldest were dropped
         self.assertEqual(refusalnote.latest(self.root, "G-0400")["platform"], "bedrock")
 
-    def test_the_report_shows_the_cause_and_the_head(self):
+    def test_the_report_shows_the_cause_and_not_the_head(self):
         refusalnote.note(self.root, "G-M0062", "u-bedrock-qwen", "bedrock", "agent u-bedrock-qwen, platform bedrock, cause: context",
                          "I could not plan")
         lines = refusalnote.report_line(self.root, "G-M0062")
         self.assertEqual(lines[0], "- Plan refusal: agent u-bedrock-qwen, platform bedrock, cause: context")
-        self.assertIn("I could not plan", lines[1])
+        self.assertEqual(len(lines), 1)  # the head of the reply is not in the report: it stays in the private record
+        self.assertEqual(refusalnote.latest(self.root, "G-M0062")["head"], "I could not plan")
         self.assertEqual(refusalnote.report_line(self.root, "G-0001"), [])
 
     def test_the_free_line_carries_the_cause(self):

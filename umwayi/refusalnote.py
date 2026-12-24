@@ -105,11 +105,9 @@ def cause_of(root, goal) -> str:
 
 
 def report_line(root, goal) -> list:
-    """The lines the goal report shows: the cause and the redacted head of the reply."""
+    """The lines the goal report shows: the cause only. The redacted head of the reply stays in the private record (`.umwayi/refusals.jsonl`): a report is
+    shown to others and a plan reply can name context files, which the planted words test forbids in every output."""
     d = latest(root, goal)
     if not d:
         return []
-    out = [f"- Plan refusal: {d['cause']}"]
-    if d.get("head"):
-        out.append(f"- Head of the reply (redacted, private): {d['head']}")
-    return out
+    return [f"- Plan refusal: {d['cause']}"]
