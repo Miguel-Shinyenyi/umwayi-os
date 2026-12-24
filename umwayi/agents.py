@@ -4268,11 +4268,13 @@ class _Run:
             logs.append(self._read_err_spool())
         return harnesstest.failure_line(*logs)
 
-    def _git_restore(self, path: str) -> bool:
-        """G-0565: the git seam of `aiderbedrock.revert_outside`: `git checkout -- FILE` in the folder of the file; True when git put it back. Never raises."""
+    def _git_restore(self, path: str, restore: bool = True) -> bool:
+        """G-0565, G-0570: the git seam of `aiderbedrock.revert_outside`. `restore` False: True when git tracks the file (`git ls-files --error-unmatch`).
+        `restore` True: `git checkout -- FILE` in the folder of the file; True when git put it back (it fails for an untracked file). Never raises."""
         folder, name = os.path.dirname(path), os.path.basename(path)
+        argv = ["git", "-C", folder, "checkout", "--", name] if restore else ["git", "-C", folder, "ls-files", "--error-unmatch", "--", name]
         try:
-            done = subprocess.run(["git", "-C", folder, "checkout", "--", name], stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False,
+            done = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False,
                                   shell=False, env={"PATH": os.environ.get("PATH", ""), "GIT_TERMINAL_PROMPT": "0"})
             return done.returncode == 0
         except (OSError, subprocess.SubprocessError):

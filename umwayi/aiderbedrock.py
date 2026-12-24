@@ -255,17 +255,31 @@ def _under(path, parent) -> bool:
     return path != parent and path.startswith(parent + os.sep)
 
 
+PROTECTED = ("queue.md", "rules.yaml", "agents.yaml", "units.yaml", "autonomy.yaml", "guidance.yaml", "credits.yaml", "jobs.yaml", "main-goal.md")  # G-0570: owner files, never touched
+PROTECTED_DIR = ".umwayi"
+
+
+def _protected(full) -> bool:
+    parts = full.split(os.sep)
+    return os.path.basename(full) in PROTECTED or PROTECTED_DIR in parts
+
+
 def revert_outside(snap, worktree, names, git=None) -> tuple:
-    """G-0565: put back what Aider changed outside the worktree. `names` are the paths `outside_edits` found. Only a path under the parent that the
-    snapshot read is touched, and never through a link. A file the snapshot holds a copy of is written back from it; another tracked file goes through
-    `git(path)` (the caller's git seam: it runs `git checkout -- path` and says yes or no); a file in a folder the snapshot read to the end that it did not list was
-    created by the run and is deleted; a path that did not change is left alone. Returns `(reverted, kept)`, two lists of the names as given."""
+    """G-0565, G-0570: put back what Aider changed outside the worktree. `names` are the paths `outside_edits` found, and only those are ever touched. The rule:
+    a path must lie under the parent that the snapshot read, must not go through a link, must not be an owner file (`PROTECTED`) or sit in a `.umwayi` folder.
+    A file that existed before the run is put back only when git tracks it (`git(path, False)` answers yes): from the snapshot copy when it holds one, else by
+    `git(path, True)` (`git checkout -- path`); an untracked file that existed before is never touched. A file the snapshot did not list, in a folder it read to
+    the end, was created by the run and is deleted when git does not track it. A path that did not change is left alone. Returns `(reverted, kept)`, the names as given."""
     base = os.path.realpath(str(worktree))
     parent = snap.get("parent") if isinstance(snap, dict) else None
     ok, bad = [], []
+
+    def tracked(full) -> bool:
+        return git is not None and bool(git(full, False))
+
     for name in names:
         full = os.path.normpath(os.path.expanduser(name) if name.startswith("~") else (name if os.path.isabs(name) else os.path.join(base, name)))
-        if not parent or not _under(full, parent) or full == base or full.startswith(base + os.sep):
+        if not parent or not _under(full, parent) or full == base or full.startswith(base + os.sep) or _protected(full):
             bad.append(name)
             continue
         try:
@@ -280,22 +294,24 @@ def revert_outside(snap, worktree, names, git=None) -> tuple:
                 same = exists and os.path.isfile(full) and (lambda st: (st.st_size, st.st_mtime_ns) == (size, mtime))(os.lstat(full))
                 if same:
                     ok.append(name)
+                elif not tracked(full):  # an untracked file that was there before: not ours to touch
+                    bad.append(name)
                 elif copy is not None:
                     tmp = full + ".umwayi-revert"
                     with open(tmp, "wb") as f:
                         f.write(copy)
                     os.replace(tmp, full)
                     ok.append(name)
-                elif git is not None and git(full):
+                elif git(full, True):
                     ok.append(name)
                 else:
                     bad.append(name)
             elif not exists:
                 ok.append(name)
-            elif git is not None and git(full):
-                ok.append(name)
+            elif tracked(full):
+                ok.append(name) if git(full, True) else bad.append(name)
             elif os.path.dirname(full) in snap["scanned"] and os.path.isfile(full):
-                os.unlink(full)
+                os.unlink(full)  # not in the snapshot of a folder read to the end, not tracked: the run created it
                 ok.append(name)
             else:
                 bad.append(name)

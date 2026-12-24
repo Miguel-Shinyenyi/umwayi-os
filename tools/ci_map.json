@@ -542,6 +542,7 @@
   "tests/test_g0567_merge_log.py": [],
   "tests/test_g0568_fix_lock.py": ["umwayi.json"],
   "tests/test_g0569_gate.py": ["umwayi.json"],
+  "tests/test_g0570_aider_proxy.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
