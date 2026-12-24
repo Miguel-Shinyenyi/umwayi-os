@@ -2152,6 +2152,18 @@
    "seconds": 0.0,
    "shard": 7
   },
+  "tests/test_g0602_timeout_fit_real.py": {
+   "seconds": 7.0,
+   "shard": 7
+  },
+  "tests/test_g0603_class_docstrings.py": {
+   "seconds": 7.0,
+   "shard": 1
+  },
+  "tests/test_g0604_ruled_record.py": {
+   "seconds": 7.0,
+   "shard": 2
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 7

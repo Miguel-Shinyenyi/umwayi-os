@@ -2728,8 +2728,8 @@ def scribe_map(worktree):
 
 
 class _Run:
-    ENDS_AT_TASK_CAP = True  # G-0597: the runs of one task end with its cap in open mode; the fix, merge, plan and combined runs have their own budgets
     """The state of one task through its runs: the builder, the scope check, the tester and the guide's check."""
+    ENDS_AT_TASK_CAP = True  # G-0597: the runs of one task end with its cap in open mode; the fix, merge, plan and combined runs have their own budgets
 
     resume_tip = None  # G-0091: the builder's commit of an earlier run, when this run goes on from it with no builder
 
@@ -5510,8 +5510,8 @@ def next_fix_builder(all_agents, last, avoid=(), known=None):
 
 
 class _FixRun(_Run):
-    ENDS_AT_TASK_CAP = False  # G-0597: a fix try has its own fix budget
     """One fix try of one task (G-0047). Refusals before the start move change no state."""
+    ENDS_AT_TASK_CAP = False  # G-0597: a fix try has its own fix budget
 
     def __init__(self, env, goal, task, fix_budget_uu=None, ci_head=None):
         super().__init__(env, goal, task)
@@ -6409,9 +6409,9 @@ class _LockedWriter:
 
 
 class _PlanRun(_Run):
-    ENDS_AT_TASK_CAP = False  # G-0597: the plan has its own budget
     """The guide's planning run (W9.R5.1, W9.R8.15). It has no task: its events are the goal's, its worktree is
     `g-0007-plan` at BASE with no branch, and it is removed as soon as the plan is recorded or refused (W9.R8.15)."""
+    ENDS_AT_TASK_CAP = False  # G-0597: the plan has its own budget
 
     def __init__(self, env, goal):
         self.env, self.goal, self.task = env, goal, "plan"

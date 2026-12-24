@@ -4499,7 +4499,8 @@ class OpenModeLiftTests(_goalsupport19.GoalCase):
         run, lines = self._run_of(goal)
         cap, _before = run.step_budget("builder", "claude-build", "claude-code")
         self.assertEqual(cap, 100)
-        self.assertTrue(any("task budget is spent" in line or "20 UU left of 30 UU" in line for line in lines), lines)
+        self.assertEqual(lines, ["Goal G-0001 task T-01: the task budget is spent (20 UU left of 30 UU), and the budget mode is open "
+                                 "(limits.mode is open in units.yaml), so the run starts with the per-run cap of 100 UU"])
 
     def test_step_budget_task_fully_spent_open_ends_the_task(self):
         """G-0597 (Q-1291): nothing left in open mode: no further run starts, the task ends as task_budget_spent."""
