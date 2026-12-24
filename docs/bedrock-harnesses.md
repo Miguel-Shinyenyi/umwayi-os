@@ -300,6 +300,21 @@ Run only when the route is wired, the switch is on, the owner has said go, and `
 | bedrock-aider | openai.gpt-oss-120b-1:0 | feature | | | | | | | | | | | |
 | bedrock-aider | openai.gpt-oss-120b-1:0 | refactor | | | | | | | | | | | |
 
+## Roles beyond builder (G-0576)
+
+Owner order, 2026-12-24: the Bedrock builders may take the other roles too. What each route can hold, from the code:
+
+| Route | builder | tester | guide | judge | Why |
+| --- | --- | --- | --- | --- | --- |
+| OpenCode on Bedrock | yes | yes | yes (4 strongest) | yes (4 strongest) | It has tools and the ACP session, as `u-opencode` has. `roleseats.fits` already seats an `opencode` row without `writes` as reader. |
+| Aider on Bedrock | yes | no | no | no | `routeplatform.NO_READ_ONLY` holds it: it edits files, runs no test of its own and answers in edit blocks, not in a verdict line. The same models serve the text route (`docs/bedrock.md`) for a judge or guide row if the owner wants one after a bench. |
+
+Same name or own row. The role draw forbids one name twice in ONE goal (`goalpacket.roles_ok`: tester and guide are not the builder), not across goals, so a builder row could also test another goal. A reader gets its own row anyway, as every other helper does (`u-copilot` and `u-copilot-build`): the builder row has `timeout_minutes: 140`, and a tester or guide that hangs would hold that long. The reader row has 10. It also carries `read_only: true` (`agents.Agent.read_only`, only for an OpenCode row on `amazon-bedrock`): its config adds a deny of every `edit`, `write` and `patch` after the credential denies (`BEDROCK_OPENCODE_READ_DENY`), it never holds a builder seat (`roleseats.fits`, `goal._pair_checked`, `panelstep._builder_words`), and the tree check of a read only role (`readonly_role_changed_tree`) stays as the second line. The shell stays as the rules of the project allow it, because a tester must run its targeted tests. The three action words are those of OpenCode's permission names and are not proven on the real CLI; the first Modal run shows whether an edit is refused.
+
+The four readers are the strongest models only: `gpt-oss-120b`, `qwen3-coder-next`, `qwen3-next-80b` and `minimax-m2.5` (`u-bedrock-read-gptoss120b`, `-qwen-coder`, `-qwen-next`, `-minimax`; names are at most 32 characters). The four others (`gpt-oss-20b`, `nova-lite`, `nova-micro`, `nova2-lite`) are builders only: the bench of `docs/bedrock.md` has `gpt-oss-20b` at 1 of 3 on the goal plan and 0 of 3 on the long diff, and `nova-micro` with a bad judge format. A tester that guesses pass is worse than none. The lists of `deploy/projects.json` take 13 testers and 14 guides (cap 26, `projects.MAX_BUILDERS`, one cap for all three lists). Credit rule and price rule are untouched: a reader row is an `amazon-bedrock` OpenCode row, so `agents.is_bedrock_route`, the public mark and the 5 percent stop apply (`bedrockgate.harness_agents` lists it by name).
+
+`GUIDE_PROVEN` is by platform, so a Bedrock reader counts as a proven guide because `opencode` is. A refused plan of a reader costs a creation round and does not mark it out. Open question below. The data rule of the Aider route now reads the `bedrock` provider of `units.yaml` (before, `bedrock-aider` had no provider row, so no Aider builder could take over a failed task or a limit swap).
+
 ## Proposed owner text and smoke commands
 
 Applied on 2026-12-24 (G-0559, owner order: "turn them on by default and create their agents"). The 16 rows below are in the owner's agents.yaml on the Mac and in the Modal copy, and the 16 names are in the `builders` list of project `self` in `deploy/projects.json`. The names put the route word first: `u-bedrock-opencode-MODEL` and `u-bedrock-aider-MODEL`. The workdir shown is a placeholder: each row carries the project's own. The older text rows `u-bedrock-gptoss`, `u-bedrock-qwen` and `u-bedrock-nova` are not touched.
@@ -493,6 +508,8 @@ Check after step 3: exit 0 for each (or exit 2 with the fixed credential line, w
 | 2026-12-24 | No `agents.yaml` edit | Owner file. The rows are proposed in `Proposed owner text and smoke commands`. |
 
 ## Open questions
+
+- G-0576: `roleseats.GUIDE_PROVEN` is by platform, so the Bedrock readers are treated as proven guides. Should a guide row on `amazon-bedrock` be unproven (one try a day, marked out 4 hours after a refused plan) until it has a good plan on Modal?
 
 - Not proven (no real run): whether a `read` deny of `~/.aws/**` matches the paths the way the pattern is written; whether `external_directory` `*` still allows the worktree itself; whether `git push*` matches the command string the tool passes; whether the integration resource of the allow is `amazon-bedrock`.
 - Not proven: the hosts OpenCode contacts at start (models.dev and opencode.ai are likely), and whether the Seatbelt or network rules allow them.

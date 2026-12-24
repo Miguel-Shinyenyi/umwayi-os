@@ -803,6 +803,8 @@ def _builder_words(root, name, approved):
         return None
     if mine.platform == "muse" and getattr(mine, "writes", False) is not True:
         return None  # G-0487: started read only, a Muse agent builds nothing
+    if getattr(mine, "read_only", False) is True:
+        return None  # G-0576: a reader row of the Bedrock OpenCode route holds no builder seat
     if mine.platform in gl.OWN_MODEL:
         return (None, None)
     own = (mine.model, mine.effort) if mine.model and mine.effort else None  # G-0487: the agent's own words are always allowed

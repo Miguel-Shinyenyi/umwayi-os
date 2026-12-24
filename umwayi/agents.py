@@ -390,6 +390,12 @@ BEDROCK_OPENCODE_DENY = (
     ("webfetch", "*"),
     ("external_directory", "*"),
 )
+# G-0576 (owner, 2026-12-24: the Bedrock builders may take the other roles too): a row with `read_only: true` is a reader (tester, guide, judge). Its config
+# denies every edit and write of the harness, so a reader cannot change the tree (the tree check of a read only role stays as the second line). The shell stays
+# as the rules of the project allow it: a tester must run its targeted tests. The action words are the ones of OpenCode's permission names (not proven on the real CLI).
+BEDROCK_OPENCODE_READ_DENY = (("edit", "*"), ("write", "*"), ("patch", "*"))
+READ_ONLY_ONLY_LINE = "read_only is only for an OpenCode agent on the provider amazon-bedrock"
+READ_ONLY_BUILDER_LINE = "is a read only agent (read_only: true), so it holds no builder seat"
 FREE_OPENCODE_ROUTES = ("opencode",)  # the signed-out free tier: what is sent over it may be used by the provider (D-93). A local provider is not listed.
 PRIVATE_REPO_NAMED = "private_repo_named"  # the fixed word of the refusal, the same as the Muse route (docs/muse-route-design.md)
 OPENCODE_GO = "opencode-go"  # refused (OC13): its billing could not be told apart from Console credits (10.42)
@@ -490,7 +496,7 @@ KEYS = ("name", "platform", "command", "transport", "workdir", "kiro_agent", "tr
         "max_turns", "timeout_minutes", "provider", "model", "env_keep", "confine", "token_env", "writes", "models",
         "fallback_models", "compaction", "max_tool_output_bytes", "session", "effort",
         "schema", "max_budget_usd", "system_text", "exclude_dynamic", "images", "add_dirs",
-        "allowed_tools", "disallowed_tools", "permission_profile", "aliases")
+        "allowed_tools", "disallowed_tools", "permission_profile", "aliases", "read_only")
 MAX_ALIASES = 4  # G-0321: old names of one agent, kept so an old goal file, queue row or vote still names it
 MAX_MODELS = 8  # further models of an OpenCode agent
 MAX_FALLBACK_MODELS = 4  # further models of a Muse agent, tried in turn when its model is gone
@@ -542,6 +548,7 @@ class Agent:
     disallowed_tools: tuple = ()  # claude-code only: --disallowedTools (Opt-8)
     permission_profile: str | None = None  # muse only: --permission-profile (Opt-8)
     aliases: tuple = ()  # G-0321: old names of this agent (a rename keeps the history readable); `find` and `canonical` resolve them
+    read_only: bool = False  # G-0576: an OpenCode row on Bedrock that holds the reader roles only (tester, guide, judge): every edit and write is denied in its config
 
 
 @dataclass(frozen=True)
@@ -792,6 +799,12 @@ def check_text(text: str, root: Path) -> tuple:
                 problem(f"{label}: writes is only for platform muse or a route platform", "agents", i, "writes")
             elif not isinstance(writes, bool):
                 problem(f"{label}: writes must be true or false", "agents", i, "writes")
+        read_only = item.get("read_only", False)
+        if "read_only" in item:
+            if not (pname == "opencode" and item.get("provider") == BEDROCK_OPENCODE):  # G-0576: only an OpenCode row on Bedrock
+                problem(f"{label}: {READ_ONLY_ONLY_LINE}", "agents", i, "read_only")
+            elif not isinstance(read_only, bool):
+                problem(f"{label}: read_only must be true or false", "agents", i, "read_only")
         if pname == "bedrock-aider" and writes is not True:  # G-0557: Aider edits files, so the row is a builder
             problem(f"{label}: {aiderbedrock.BUILDER_ONLY_LINE}", "agents", i, "writes")
         env_keep = item.get("env_keep", [])
@@ -1061,7 +1074,7 @@ def check_text(text: str, root: Path) -> tuple:
                                 tuple(item["disallowed_tools"]) if isinstance(item.get("disallowed_tools"), list) else (),
                                 item.get("permission_profile")
                                 if isinstance(item.get("permission_profile"), str) else None,
-                                tuple(aliases)))
+                                tuple(aliases), read_only is True and pname == "opencode"))
     claimed: dict = {}
     for i, listed in alias_rows:  # an alias is not any agent's name and no two agents share one (G-0321)
         for a in listed:
@@ -1414,6 +1427,8 @@ def opencode_inline_config(agent: Agent, root, token, folder, python, src=None, 
         settings["baseURL"] = proxy
         config["providers"] = {provider: {"settings": settings}}
         config["permissions"] += [{"action": a, "resource": r, "effect": "deny"} for a, r in BEDROCK_OPENCODE_DENY]
+        if getattr(agent, "read_only", False) is True:  # G-0576: a reader row never edits or writes
+            config["permissions"] += [{"action": a, "resource": r, "effect": "deny"} for a, r in BEDROCK_OPENCODE_READ_DENY]
     text = json.dumps(config, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     if _OPENCODE_SUBSTITUTION.search(text):
         _refuse("the OpenCode config would hold '{env:' or '{file:' text, which OpenCode replaces with a variable or a "

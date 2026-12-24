@@ -820,6 +820,8 @@ def _pair_checked(ctx, guide, builder, tester, model, effort, tester_model, test
         raise Refused("The tester and the guide must not be the builder. Nothing changed.")
     b, t = _agent(ctx, builder, "builder"), _agent(ctx, tester, "tester")
     _agent(ctx, guide, "guide")
+    if getattr(b, "read_only", False) is True:  # G-0576: a reader row of the Bedrock OpenCode route holds no builder seat
+        raise Refused(f"The builder {b.name} {agents.READ_ONLY_BUILDER_LINE}. Nothing changed.")
     # A Muse agent without `writes: true` runs with its shell off (umwayi/muse.py READ_ONLY_FLAGS): as a tester it can
     # run no test, so every check ends unclear and the task waits for the owner (G-0171 T-01, 2026-12-13). Refused
     # here, as a read only Muse builder already is, so the owner and the panel both take another tester.

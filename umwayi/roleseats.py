@@ -176,6 +176,8 @@ def fits(agent, kind) -> bool:
         return False
     writes = bool(getattr(agent, "writes", False))
     if kind == "builder":
+        if getattr(agent, "read_only", False) is True:  # G-0576: a reader row of the Bedrock OpenCode route
+            return False
         return writes or plat in ("claude-code", "opencode")
     if plat == "muse" and kind == "tester":  # G-0487: a Muse agent is started read only unless `writes: true`: it judges and guides, it runs no test
         return False
