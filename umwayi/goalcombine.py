@@ -371,8 +371,17 @@ def publish(root, goal: str, repo: str, *, when: str, main_tip=None, run=None, g
         main_tip = out.strip().split()[0] if code == 0 and out.strip().split() else ""
     from umwayi import goalgate  # G-0569: the serialized gate; plain combine when the goal is not combined
 
-    word = goalgate.combine(root, goal, tasks, main_tip, run=run, when=when, env=env, say=say, run_tester=run_tester,
-                            gate=gate)
+    from umwayi import goalrun  # G-0568: the one writer of the goal branch; the recheck below takes it again in a fix try, so it is not held across it
+
+    try:
+        with goalrun.goal_branch_lock(root, goal):
+            pending = goalgate.restack(root, goal, tasks, run=run, when=when, say=say) if gate else ("ok", [])  # G-0569: tasks whose base moved
+            if pending[0] == "conflict":
+                return "gate", None, (pending[1],)
+            word = goalgate.combine(root, goal, tasks, main_tip, run=run, when=when, env=env, say=say, run_tester=run_tester,
+                                    gate=gate)
+    except goalrun.gs.GoalLockBusy:  # a fix try on the goal branch is writing it: the next pass tries again
+        return "busy", None, tasks
     if word[0] != "ok":
         if word[0] == "gate":
             return "gate", word[1], (word[2],)

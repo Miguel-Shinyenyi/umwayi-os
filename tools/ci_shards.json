@@ -2036,6 +2036,10 @@
    "seconds": 7.5,
    "shard": 2
   },
+  "tests/test_g0568_fix_lock.py": {
+   "seconds": 7.5,
+   "shard": 6
+  },
   "tests/test_g0569_gate.py": {
    "seconds": 7.5,
    "shard": 5

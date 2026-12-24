@@ -540,6 +540,7 @@
   "tests/test_g0566_proxy_caps.py": [],
   "tests/test_g0567_gap_of_gap.py": ["umwayi.json"],
   "tests/test_g0567_merge_log.py": [],
+  "tests/test_g0568_fix_lock.py": ["umwayi.json"],
   "tests/test_g0569_gate.py": ["umwayi.json"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],

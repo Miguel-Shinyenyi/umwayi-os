@@ -226,11 +226,11 @@ def _tip(root, task_branch: str, run):
 
 
 def restack(root, goal: str, tasks, *, run=None, when: str = "", say=None, requeue_task=None, now=None):
-    """Bring each pending in-review task that depends on a task whose tip moved up to that tip, in plan order. The
-    moved task names its dependants in `restack_wanted`. A clean merge moves the dependant's branch (only while it
-    still holds the tip the merge started from) and records its new tip; the first conflict sends that task, and the
-    tasks that depend on it, to `queued` with `restack_conflict` and stops. Returns ("ok", moved ids) or
-    ("conflict", task)."""
+    """Bring each pending in-review task whose base moved up to the new tip, in plan order. A task names the earlier tasks
+    whose tip moved in its own `restack_wanted` (written by `goalstate.mark_restack` after a passed fix try, G-0568). A clean
+    merge moves the task's branch (only while it still holds the tip the merge started from), records its new tip and clears
+    the field; the first conflict sends that task, and the tasks that depend on it, to `queued` with `restack_conflict` and
+    stops. Returns ("ok", moved ids) or ("conflict", task)."""
     from umwayi import goalpacket as gp
     from umwayi import goalstate as gs
 
@@ -238,24 +238,20 @@ def restack(root, goal: str, tasks, *, run=None, when: str = "", say=None, reque
     tasks = list(tasks)
     requeue_task = requeue_task or (lambda t, cause: requeue(root, goal, t, cause, when=when, now=now))
     moved = []
-    for f in tasks:
+    for later in tasks:
         try:
-            ft = gs.read_task(root, goal, f)
+            lt = gs.read_task(root, goal, later)
         except UmwayiError:
-            return "conflict", f
-        wanted = ft.get("restack_wanted") or []
-        if not wanted or ft["state"] != "in review":
+            return "conflict", later
+        wanted = [f for f in tasks if f in (lt.get("restack_wanted") or []) and f < later]
+        if not wanted or lt["state"] != "in review":
             continue
-        f_tip = _tip(root, gp.branch_name(goal, f), run)
-        if f_tip is None:
-            return "conflict", f
-        deps = set(dependants(root, goal, tasks, f)[1:]) & set(wanted)
-        for later in tasks:
-            if later not in deps:
-                continue
-            lb = gp.branch_name(goal, later)
+        lb = gp.branch_name(goal, later)
+        new_tip = None
+        for f in wanted:
+            f_tip = _tip(root, gp.branch_name(goal, f), run)
             l_tip = _tip(root, lb, run)
-            if l_tip is None:
+            if f_tip is None or l_tip is None:
                 return "conflict", later
             base = gc._git("merge_base", root, run, SHA=f_tip, TIP=l_tip)[1].strip().split()
             if not base or not goalpush._TIP.fullmatch(base[0]):
@@ -275,16 +271,15 @@ def restack(root, goal: str, tasks, *, run=None, when: str = "", say=None, reque
                 return "conflict", later
             if gc._git("restack_move", root, run, BRANCH=lb, TIP=commit[0], SHA=l_tip)[0] != 0:
                 return "conflict", later
-            try:
-                lt = gs.read_task(root, goal, later)
-                gs.write_task(root, goal, later, dict(lt, tip=commit[0]))
-            except (UmwayiError, OSError, ValueError, KeyError):
-                return "conflict", later
-            moved.append(later)
+            new_tip = commit[0]
         try:
-            rest = dict(ft)
+            rest = dict(lt)
             rest.pop("restack_wanted", None)
-            gs.write_task(root, goal, f, rest)
+            if new_tip:
+                rest["tip"] = new_tip
+            gs.write_task(root, goal, later, rest)
         except (UmwayiError, OSError, ValueError, KeyError):
-            return "conflict", f
+            return "conflict", later
+        if new_tip:
+            moved.append(later)
     return "ok", moved

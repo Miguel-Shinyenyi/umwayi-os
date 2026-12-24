@@ -194,7 +194,7 @@ class RestackTests(GateCase):
 
         def read(root, g, t):
             obj = real(root, g, t)
-            return dict(obj, restack_wanted=list(later)) if t == "T-01" else obj
+            return dict(obj, restack_wanted=["T-01"]) if t in later else obj  # G-0568: the LATER task names the earlier ones whose tip moved
 
         def write(root, g, t, obj):
             writes.append((t, obj))
@@ -215,7 +215,7 @@ class RestackTests(GateCase):
         new = self.git("rev-parse", gp.branch_name(goal, "T-02"))
         self.assertNotEqual(old, new)
         self.assertEqual(self.git("show", f"{gp.branch_name(goal, 'T-02')}:a.txt"), "a")  # now stacked on T-01
-        self.assertEqual([t for t, _o in writes], ["T-02", "T-01"])
+        self.assertEqual([t for t, _o in writes], ["T-02"])
         self.assertNotIn("restack_wanted", writes[-1][1])
 
     def test_a_restack_conflict_goes_back_to_a_fix_try(self):
