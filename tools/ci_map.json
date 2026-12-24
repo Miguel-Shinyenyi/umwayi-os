@@ -547,6 +547,7 @@
   "tests/test_g0571_locks.py": ["umwayi.json"],
   "tests/test_g0572_budget_reserve.py": ["tools", "umwayi.json"],
   "tests/test_g0575_cooling.py": ["umwayi.json"],
+  "tests/test_g0578_signin_marks.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
