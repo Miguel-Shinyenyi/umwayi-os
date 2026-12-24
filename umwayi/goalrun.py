@@ -3611,7 +3611,7 @@ class _Run:
                 argv[argv.index("--cap-uu") + 1] = str(cap)
                 argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
                 continue
-            if (role in ("tester", "guide", "check") and res.code not in (0, 3) and res.why is None and usage is None and redraws < REDRAW_TRIES
+            if (role in ("builder", "tester", "guide", "check") and res.code not in (0, 3) and res.why is None and usage is None and redraws < REDRAW_TRIES
                     and not (res.guard or res.broker_lost or res.unchecked or res.over)):
                 word = refusalnote.exit_word(res.code, list(getattr(res.reader, "tail", None) or []) + list(getattr(res.reader, "err_tail", None) or []))
                 took = self.limit_swap(role, agent, res, redraw=word) if word in REDRAW_WORDS else None  # G-0585: a role re-draw, no try counted
