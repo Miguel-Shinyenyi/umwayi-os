@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from tests.agents.test_agents_run import RunCase
-from umwayi import goalfix, refusalnote
+from umwayi import goalfix, refusalnote, usagepause, verdictwhy
 
 
 class ExitWordTests(unittest.TestCase):
@@ -39,6 +39,38 @@ class ExitWordTests(unittest.TestCase):
     def test_the_why_line_reads_back_only_our_own_form(self):
         text = "2026-12-24 builder helper exit cause helper_exit_2\n2026-12-24 builder helper output, read as data: builder helper exit cause timeout\n"
         self.assertEqual(refusalnote.exit_causes(text), ["helper_exit_2"])
+
+
+SETTLE = "Budget: run abc settled, declared 100 UU (1000000 micros)."
+# The four real causes of Modal run e2e21, as synthetic text of the same shape: (error lines, stdout lines, word, exit class).
+FOUR = (
+    ("cursor", ["Weekly usage limit reached. It resets in 2 days."], ["Agent u-cursor-build exited with code 1 (exit 2).", SETTLE], "usage_limit", "usage_limit"),
+    ("droid", [], ["Agent u-droid-build: every model is used up until 2026-12-24 11:25 UTC. Nothing was started. (exit 2)", SETTLE], "usage_limit", "usage_limit"),
+    ("droid2", [], ["the model m1 is used up for today, and no further model is left for today.", SETTLE], "usage_limit", "usage_limit"),
+    ("grok", ["Error: Not signed in. To authenticate run: grok login --device-code"], ["Agent u-grok-build exited with code 1 (exit 2).", SETTLE], "sign_in", "no_login"),
+    ("muse-pay", ["Muse Code requires a payment method"], ["Agent u-muse exited with code 1 (exit 2).", SETTLE], "payment_required", "usage_limit"),
+    ("muse-allow", ["subscription allowance unavailable: refresh failed"], ["Agent u-muse exited with code 1 (exit 2).", SETTLE], "usage_limit", "usage_limit"),
+    ("muse-hook", ["hook_not_confirmed"], ["Agent u-muse exited with code 1 (exit 2).", SETTLE], "hook_not_confirmed", "refused"),
+)
+
+
+class HelperTailTests(unittest.TestCase):
+    def test_the_four_tails_get_a_fixed_word_and_an_exit_class(self):
+        for name, err, out, word, klass in FOUR:
+            with self.subTest(name):
+                self.assertEqual(refusalnote.exit_word(2, out + err), word)
+                self.assertEqual(verdictwhy.exit_class("\n".join(out + err)), klass)
+
+    def test_the_swap_on_usage_limit_sees_umwayi_own_and_the_helper_words(self):
+        for line in ("the model m1 is used up for today, and no further model is left for today.",
+                     "Agent u-droid-build: every model is used up until 2026-12-24 11:25 UTC.", "Muse Code requires a payment method",
+                     "Weekly usage limit reached. It resets in 2 days."):
+            self.assertIsNotNone(usagepause.seen(line), line)
+        self.assertIsNone(usagepause.seen("the build passed"))
+
+    def test_the_word_never_holds_helper_text(self):
+        word = refusalnote.exit_word(2, ["Error: Not signed in as a@b.com token=abcd1234"])
+        self.assertEqual(word, "sign_in")
 
 
 class RefusalLineTests(unittest.TestCase):

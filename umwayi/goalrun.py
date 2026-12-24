@@ -829,7 +829,7 @@ def _exit_class_of(res) -> str:
     reader kept and the facts of the last route run. Never returns any text of the run."""
     try:
         from umwayi import agents, verdictwhy
-        tail = list(getattr(getattr(res, "reader", None), "tail", []) or [])
+        tail = list(getattr(getattr(res, "reader", None), "tail", []) or []) + list(getattr(getattr(res, "reader", None), "err_tail", []) or [])
         word = verdictwhy.exit_class("\n".join(str(x) for x in tail))
         if word == "other" and agents.last_route().get("limit") is True:
             return "usage_limit"
@@ -3848,6 +3848,11 @@ class _Run:
             pass
         code = proc.returncode
         tail = stderr_tail(proc)
+        reader.err_tail = [x[:TAIL_LINE_CHARS] for x in tail]  # G-0574: the helper's error lines, read as data by `exit_word` and `_exit_class_of`
+        if code not in (0, None) and getattr(reader, "usage", None) is None:  # G-0574: Cursor printed its limit on the error stream only: it is a usage limit all the same
+            from umwayi import verdictwhy
+            if tail and verdictwhy.exit_class("\n".join(tail)) == "usage_limit":
+                reader.usage = 0
         if code != 0 and tail and self.task_or_none():  # Q-0189: what the child said on its error output, for the owner only
             self.keep_why([f"{role} error output: {line}" for line in tail])
         after = budget.read_ledger(self.root)
@@ -4099,11 +4104,11 @@ class _Run:
                            f"{role} helper exit class {klass}"])  # G-0437: our own line, the panel reads the fixed word (`needsyou.exit_classes`)
             self.say(f"Goal {self.goal} task {self.task}: the {role} run ended with exit code "
                      f"{res.code if isinstance(res.code, int) else 'none'} ({cause}, exit class {klass}).")  # G-0430: the class word, never the text
-            word = refusalnote.exit_word(res.code, getattr(res.reader, "tail", None), getattr(res.reader, "usage", None) is not None) if res.code == 2 else None
+            word = refusalnote.exit_word(res.code, list(getattr(res.reader, "tail", None) or []) + list(getattr(res.reader, "err_tail", None) or []), getattr(res.reader, "usage", None) is not None) if res.code == 2 else None
             if word:  # G-0574: why umwayi gave exit 2, a fixed word; `goal report` shows it
                 self.keep_why([refusalnote.EXIT_CAUSE_LINE % (role, word)])
             for line in gf.exit_cause_lines(self.root, self.goal, self.task, role, self.agent_of(role), cause, res.code, getattr(res.reader, "tail", None),
-                                            getattr(res.reader, "usage", None) is not None):
+                                            getattr(res.reader, "usage", None) is not None, getattr(res.reader, "err_tail", None)):  # the error lines only name the word, never the last line
                 self.say(line)  # Q-1270: agent, platform, exit words and the last line; a repeated cause once (G-0567)
             tail = list(getattr(res.reader, "tail", []) or [])  # step 12: the last stdout lines, read as data
             if tail:

@@ -46,8 +46,11 @@ _EXIT_PICKS = (  # first match wins; fixed umwayi sentences of agents.py
     ("check_gap", re.compile(r"tool call\(s\) ran without a check entry")),
     ("timeout", re.compile(r"was stopped after its timeout of \d+ min")),
     ("budget_stop", re.compile(r"passed its budget of|settled at the full reservation|credit stop")),
-    ("usage_limit", re.compile(r"every model is used up|no further model is left|usage limit", re.I)),
-    ("sign_in", re.compile(r"\blogin for agent\b|not signed in|no sign in", re.I)),
+    ("payment_required", re.compile(r"requires a payment method|payment required|add a payment method", re.I)),  # Muse Code, Modal run e2e21
+    ("usage_limit", re.compile(r"every model is used up|is used up|no further model is left|usage limit|limit reached|quota|resets in|"
+                               r"allowance unavailable|out of credits", re.I)),  # Cursor `Weekly usage limit reached. It resets in 2 days.`; Droid; Muse `subscription allowance unavailable`
+    ("sign_in", re.compile(r"\blogin for agent\b|not signed in|no sign in|sign in|log ?in\b|unauthori[sz]ed", re.I)),  # Grok `Error: Not signed in ... grok login`
+    ("hook_not_confirmed", re.compile(r"hook_not_confirmed")),  # umwayi's own refusal: the layer 9 hook was not confirmed
     ("log_fault", re.compile(r"could not be logged|logbook can no longer be written|credential_in_log|outside_edit")),
     ("not_started", re.compile(r"Nothing was started|was not started|could not be started")),
 )
