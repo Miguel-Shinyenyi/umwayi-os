@@ -118,4 +118,8 @@ Nothing is written, no helper is marked used up, and the task is not stopped. Th
 1. **Seats during a usage pause (task Q-0905).** Should the swap also happen during a usage pause, so that the loop moves on to another signed in helper at once and does not wait for the first one's allowance to return? The decider is the owner. My recommendation: keep today's behaviour, where the paused helper restarts after the wait, and revisit after the first seeded slice on Modal has shown that the swap at the next start works. Swaps are triggered only by a model's usage limit being reached; umwayi units and caps never trigger one (owner, 2026-12-18).
 
 
+## A run that just failed is not repeated at once (G-0575)
+
+Modal run e2e21: one builder ran the same task four times in 90 seconds, each an exit 2, and one guide failed four plan draws in a row. Now a builder run that ends with `agent_exit_2` or `agent_exit_nonzero`, and a plan refused with the word `builder` (the guide run ended with an exit code), mark that agent as cooling for 10 minutes (`roleseats.mark_cooling`, file `.umwayi/agents-cooling.json`). The builder and guide draws (`eligible`, `pool`) skip a cooling agent, and the next fix try of a task takes another known builder (`_FixRun._pick_rotated_builder`) after one failed try, not two. It is no bench and no swap: a swap stays a usage limit only, and after 10 minutes the agent is drawn as before. Two loops that ask for the same fix try meet the task lock (G-0568): the second does nothing and asks again after a wait of 2, 4 ... 64 passes, at most 6 times.
+
 See also: [a change to a guarded file asks the panel first](guard-ask.md).

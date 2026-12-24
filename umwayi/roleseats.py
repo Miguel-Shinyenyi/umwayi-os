@@ -196,6 +196,33 @@ GUIDE_OUT_LINE = "Guide %s is marked out for 4 hours: its plan was refused (reas
 LIMIT_WORDS = ("usagelimit",)  # G-0532: the refusal word of a plan that ended at the guide's usage limit with no other guide to take it on
 _WORD = re.compile(r"[a-z0-9_]{1,40}")
 
+# G-0575 (Modal run e2e21): u-grok-build ran the same task four times in 90 seconds, each an exit 2, and u-muse failed four planner draws in
+# a row. A run that ended with an agent exit is not repeated at once on the same agent: the agent is "cooling" for COOL_S seconds and the
+# builder and guide draws (`eligible`, `pool`, the fix try's rotation) skip it. It is the same mark file form as the limit marks; it is no
+# bench and no swap (a swap stays a usage limit only): after COOL_S the agent is drawn as before.
+COOL_FILE = ".umwayi/agents-cooling.json"  # {name: return epoch}
+COOL_S = 600
+COOL_KINDS = ("builder", "guide")
+COOL_WORD = "builder"  # the refusal word of a plan whose guide run ended with an exit code (`refusalnote`, `goal.py`)
+COOL_LINE = "Agent %s is not drawn again for 10 minutes: its %s run just ended with an exit code."
+
+
+def mark_cooling(root, name, now=None) -> bool:
+    """The agent `name` just ended a builder or guide run with an exit code: skip it in the next draws for COOL_S seconds. Never raises."""
+    try:
+        t = time.time() if now is None else now
+        return set_mark(root, COOL_FILE, "names", name, until=int(t) + COOL_S, now=t)
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+        return False
+
+
+def cooling(root, now=None) -> set:
+    """The agent names that just failed a run and are cooling now. Reads only; never raises."""
+    try:
+        return live(read_until(root, COOL_FILE, "names"), time.time() if now is None else now)
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+        return set()
+
 
 def guide_proven(platform) -> bool:
     return platform in GUIDE_PROVEN
@@ -252,8 +279,11 @@ def mark_guide_out(root, name, word, now=None):
             return None
         from umwayi import agents
         plat = {a.name: a.platform for a in agents.load(Path(root))}.get(name)
-        if plat is None or word in LIMIT_WORDS or not round_free(plat, word):  # a limit is marked with its own return time (`mark_guide_limited`)
+        if plat is None or word in LIMIT_WORDS:  # a limit is marked with its own return time (`mark_guide_limited`)
             return None
+        if not round_free(plat, word):
+            # G-0575: a proven guide whose run ended with an exit code is not drawn again for COOL_S seconds
+            return COOL_LINE % (name, "guide") if word == COOL_WORD and mark_cooling(root, name, now=t) else None
         if not set_mark(root, GUIDE_OUT_FILE, "names", name, until=int(t) + GUIDE_OUT_S, now=t):
             return None
         return GUIDE_OUT_LINE % (name, word)
@@ -261,7 +291,7 @@ def mark_guide_out(root, name, word, now=None):
         return None
 
 
-def eligible(root, kind, environ=None) -> list:
+def eligible(root, kind, environ=None, now=None) -> list:
     """The agent names of the project's agents.yaml that may hold a seat of `kind` today, in file order. Empty when the list cannot
     be read (nothing is invented)."""
     try:
@@ -270,6 +300,7 @@ def eligible(root, kind, environ=None) -> list:
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
         return []
     gone = out_today(root) | (guides_blocked(root) if kind == "guide" else set())  # G-0524
+    gone |= cooling(root, now) if kind in COOL_KINDS else set()  # G-0575
     out = []
     for a in loaded:
         if a.name in gone or not fits(a, kind) or not clienable.agent_is_on(a.platform, environ, getattr(a, "provider", None)):
@@ -297,7 +328,7 @@ def switched_off(root, names, environ=None) -> set:
     return {n for n in names if n in rows and not clienable.agent_is_on(rows[n].platform, environ, getattr(rows[n], "provider", None))}
 
 
-def pool(root, kind, listed, environ=None) -> tuple:
+def pool(root, kind, listed, environ=None, now=None) -> tuple:
     """The project's own list (the owner's order and names stay), minus the agents at their usage limit today. With `UMWAYI_ALL_HELPERS=1`
     (set by the container for every slice) and a list of two or more names, every other eligible agent is added after it; a list of
     exactly one name is a deliberate constant and stays that one. With no list the project has not opted in to turns and the result is none."""
@@ -305,9 +336,10 @@ def pool(root, kind, listed, environ=None) -> tuple:
     if not names:
         return ()
     gone = out_today(root) | (guides_blocked(root) if kind == "guide" else set())  # G-0524
+    gone |= cooling(root, now) if kind in COOL_KINDS else set()  # G-0575: an agent whose run just ended with an exit code waits COOL_S seconds
     env = os.environ if environ is None else environ
     gone = gone | switched_off(root, names, environ)  # G-0565: an agent whose CLI switch is off is not drawn from the owner's list either
-    extra = [n for n in eligible(root, kind, environ) if n not in names] if len(names) >= 2 and str(env.get(ALL_ENV, "")).strip() == "1" else []
+    extra = [n for n in eligible(root, kind, environ, now) if n not in names] if len(names) >= 2 and str(env.get(ALL_ENV, "")).strip() == "1" else []
     return tuple(n for n in names + extra if n not in gone)
 
 
