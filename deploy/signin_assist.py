@@ -76,6 +76,7 @@ EXIT_STATUS = {"muse": ("usage",)}
 NO_LOGIN = {"claude": "no login file here: run `claude setup-token` on your own machine and put the token in the Secret "
                       "`umwayi-cli-signin` as CLAUDE_CODE_OAUTH_TOKEN"}
 ORDER = ("claude", "codex", "opencode", "copilot", "droid", "vibe", "agy", "cursor", "grok", "kimi", "amp", "muse", "bedrock")
+PROBE_ENV = {"NO_OPEN_BROWSER": "1", "VIBE_TOKEN_STORE": "file", "FACTORY_DISABLE_KEYRING": "1"}  # the words main() adds to every program's environment
 OK_WORD = re.compile(r"(?i)\bok\b")
 
 

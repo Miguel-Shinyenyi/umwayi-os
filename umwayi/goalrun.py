@@ -115,6 +115,7 @@ _CAP_REFUSAL_TEXT = re.compile(r"the cap of \d+ UU is below the \d+ UU that umwa
 TAIL_KEPT = 8
 TAIL_LINE_CHARS = 200
 RECENT_KEPT = 20  # G-0334
+HELPER_TAIL_KEPT = 40  # G-0598: the last printable lines of the helper, written to the why log after an exit 0 with no commit
 # Scan 15 (Q-0381): the supervisor probes the run lock and lets it go, and the child takes it a moment later. A job or
 # a chat that took the lock in between made the child end with exit 3, and the task needed the owner. That is a race
 # like the budget one, so the child is started again after a short wait, at most LOCK_RACE_TRIES times.
@@ -2123,6 +2124,7 @@ class OutputReader(threading.Thread):
         self.saw_timeout = self.saw_budget = self.saw_race = self.saw_lock = False
         self.saw_cap_refusal = False  # step 12: the child's own cap refusal, which is not a budget race
         self.tail = []  # step 12: the last printable stdout lines, at most TAIL_KEPT, each cut to TAIL_LINE_CHARS
+        self.out = []  # G-0598: the last HELPER_TAIL_KEPT printable lines, each cut to TAIL_LINE_CHARS
         self.recent = []  # G-0334: the last RECENT_KEPT printable lines, for the scribe's notes only
         self.usage = None  # G-0256: a usage limit line was printed: its reset time, or 0 when it named none
         self.first_token = None  # G-0519: the first word of the first line with text, lower case, at most 40 characters; read only as a word of a fixed set
@@ -2148,6 +2150,8 @@ class OutputReader(threading.Thread):
         if text.isprintable():  # step 12: the last lines of a helper that dies, read as data by after_exit
             self.tail.append(text[:TAIL_LINE_CHARS])
             del self.tail[:-TAIL_KEPT]
+            self.out.append(text[:TAIL_LINE_CHARS])  # G-0598
+            del self.out[:-HELPER_TAIL_KEPT]
             self.recent.append(text[:TAIL_LINE_CHARS])  # G-0334: the scribe reads these, filtered, for its notes
             del self.recent[:-RECENT_KEPT]
         limit = usagepause.seen(text)
@@ -4427,7 +4431,11 @@ class _Run:
                 if said:
                     line = line[:-1] + f"; last line: {said}."
             self.say(f"Goal {self.goal} task {self.task}: {line}")
-            self.keep_why([line])
+            extra = []
+            if code == 0:  # G-0598: the helper's own last lines go to the why log too (goalwhy redacts every line)
+                seen = (list(getattr(res.reader, "out", None) or []) + list(getattr(res.reader, "err_tail", None) or []))[-HELPER_TAIL_KEPT:]
+                extra = [f"helper output: {x}" for x in seen if str(x).strip()]
+            self.keep_why([line] + extra)
             if not limit and not git.status(root, path):
                 from umwayi import roleseats
                 roleseats.mark_out(root, name, until=int(time.time()) + HARD_FAULT_S)
@@ -6698,7 +6706,8 @@ class _PlanRun(_Run):
         try:
             detail = None
             for attr, make in (("refused_context", gs.refused_context_words), ("refused_size", gs.refused_size_words),
-                               ("refused_shape", gs.refused_shape_words)):
+                               ("refused_shape", gs.refused_shape_words), ("refused_protected", refusalnote.protected_words),
+                               ("refused_ruled", refusalnote.ruled_words)):  # Q-1294: the entry or file that caused it
                 value = getattr(self, attr, None)
                 if value:
                     detail = make(value)
@@ -6748,7 +6757,7 @@ class _PlanRun(_Run):
         if word == "context" and getattr(self, "refused_size", None) is not None:
             self.say("The guide's second plan is still too large, so the plan is refused.")
             return dataclasses.replace(res, spent_uu=spent), word
-        for name in ("refused_context", "refused_protected", "refused_shape", "refused_ask", "refused_exit", "refused_requests",
+        for name in ("refused_context", "refused_protected", "refused_ruled", "refused_shape", "refused_ask", "refused_exit", "refused_requests",
                      "refused_max_turns", "refused_last"):
             try:
                 delattr(self, name)
@@ -6807,7 +6816,7 @@ class _PlanRun(_Run):
                                    own=_planning_own_display(self.root), test_command=_project_command(self.root))
         res = self.run_child("guide", argv, prompt, None, cap, before, agent, None)
         kept = {name: getattr(self, name, None) for name in
-                ("refused_context", "refused_protected", "refused_shape", "refused_ask", "refused_size", "refused_exit",
+                ("refused_context", "refused_protected", "refused_ruled", "refused_shape", "refused_ask", "refused_size", "refused_exit",
                  "refused_requests", "refused_max_turns", "refused_last")}
         word = self.plan_word(res, nonce)
         if word is not None:
@@ -6959,8 +6968,11 @@ class _PlanRun(_Run):
         # Q-0399: a task with a file that the rules refuse every builder to write is turned away here, before any
         # build spend. The guide is told why at its next plan for the same text (REFUSAL_HINTS).
         from umwayi import goalrefuse
-        for packet in self.packets:
-            if goalrefuse.refused_for_all(self.root, self.worktree, packet.files, self.env.when()):
+        for number, packet in enumerate(self.packets, 1):
+            hit = goalrefuse.refused_for_all(self.root, self.worktree, packet.files, self.env.when())
+            if hit:
+                n, rule_id = hit[0]
+                self.refused_ruled = {"task": number, "file": packet.files[n - 1], "rule": rule_id}  # Q-1294: the file and the rule
                 self.packets = None
                 return RULED
         return None

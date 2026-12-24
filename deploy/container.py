@@ -718,7 +718,30 @@ def signin_lines(project, states, by_cli, out) -> None:
         out(f"project {project.id}: " + (signincheck.UNKNOWN_LINE % cli if word == signincheck.UNKNOWN else f"Sign-in check: {cli} {word}"))
 
 
-def signin_marks(project, states, out, load=None, chown=os.chown, now=None) -> list:
+def signin_probe(project, environ, which, runner=None):
+    """G-0601 (Q-1295): a function `cli -> True | False | None` that checks one CLI by the real probe of `deploy/signin_assist.py` (one tiny headless
+    call, or `muse usage`), run as the project user with the status environment and a hard timeout of `signin_assist.PROBE_TIMEOUT_S` a CLI.
+    Only on where the route probes are on (`probing_on`: a Modal container, or `UMWAYI_PROBE=1`), so a test or a Mac run starts nothing.
+    None is not known. A Bedrock route is never probed (it would be a paid call). Names and fixed words only."""
+    if not probing_on(environ):
+        return None
+    from deploy import signin_assist
+    run_one = runner or subprocess.run
+
+    def runner_as_user(argv, **kw):
+        return run_one(_found(as_user(project, list(argv))), **kw)
+
+    def probe(cli):
+        if cli.startswith("bedrock") or cli not in signin_assist.ORDER:
+            return None
+        env = status_env(cli, environ or {}, project)
+        env.update(signin_assist.PROBE_ENV)
+        word = signin_assist.state_of(cli, project.home, env, runner_as_user, which)
+        return True if word == signin_assist.SIGNED else (False if word == signin_assist.NOT_SIGNED else None)
+    return probe
+
+
+def signin_marks(project, states, out, load=None, chown=os.chown, now=None, probe=None, environ=None) -> list:
     """G-0578 (owner: the rotator checks for a missing sign in and does not assign it). `states` is the answer `signin_report` already
     got from each CLI's own status command (exit code only, no model call, no output read): False marks every agent of that CLI
     `sign_in` in the readiness record (`roleseats.mark_not_ready`), True removes a `sign_in` mark of those agents, a CLI that is
@@ -735,6 +758,18 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None) -> l
         for agent in loaded:
             by_cli.setdefault(clienable.cli_of(agent.platform, getattr(agent, "provider", None)), []).append(agent.name)
         live = roleseats.not_ready(root, now=now, home=project.home)
+        if probe is not None:  # G-0601 (Q-1295): every other working CLI is checked by one real probe, never one already in `states`
+            from umwayi import clienable
+            states = dict(states)
+            for cli in sorted(by_cli):
+                if cli in states or cli.startswith("bedrock") or not clienable.is_on(cli, environ):  # a Bedrock route is never probed
+                    continue
+                try:
+                    seen = probe(cli)
+                except Exception:  # noqa: BLE001  a probe that fails says not known
+                    seen = None
+                if seen is not None:
+                    states[cli] = seen
         signin_lines(project, states, by_cli, out)  # G-0585: the owner sees one line per checked CLI
         shown = True
         wrote = False
@@ -1133,7 +1168,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             if sign_in_problem(again) is not None:
                 out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[NO_SIGN_IN]}. Nothing was started.")
                 return dict(result, exit=3, why=NO_SIGN_IN)
-        marked = signin_marks(project, final_report.get("states") or {}, out, chown=chown)  # G-0578: before the loops start, no model call
+        marked = signin_marks(project, final_report.get("states") or {}, out, chown=chown, probe=signin_probe(project, environ, which), environ=environ)  # G-0578: before the loops start, no model call
         if marked:  # G-0596: one fixed line says how to sign in, and that the next slice goes on by itself
             out(SIGNIN_FIX_LINE % ", ".join(marked))
         hermes_handoff(project, run, out)  # G-0404: before anything starts as the project user

@@ -927,6 +927,9 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                 out(none)
         builders = roleseats.pool(root, "builder", builders)  # G-0447: every helper that is on and can write takes part
         testers = roleseats.pool(root, "tester", testers)  # G-0447: every helper that is on and can read takes part
+        need = -(-max(p.size for p in packets_now) * 3 // 2) if packets_now else 0  # the same figure `goal approve` checks (umwayi/goal.py)
+        builders = _fit_timeout(root, builders, need, out)  # G-0599: skipped before approval is asked, never when all would be
+        testers = _fit_timeout(root, testers, need, out)
         builders = builders or roleseats.all_eligible(root, "builder")  # G-0504: a project with no list draws from every free helper, not the last builder
         testers = testers or roleseats.all_eligible(root, "tester")
         if builders:
@@ -1003,6 +1006,25 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
         return False
     except (UmwayiError, OSError, KeyError, TypeError, ValueError):
         return False
+
+
+def _fit_timeout(root, names, need, out):
+    """G-0599: the names whose timeout_minutes in agents.yaml is at least `need` (1.5 times the largest task), one
+    `Draw: NAME skipped: ...` line for each other one. When every name would go, or nothing can be read, the list is
+    returned as it is: the approval refuses as before. Never raises."""
+    try:
+        from umwayi import agents
+        names = tuple(names or ())
+        by = {a.name: a for a in agents.load(root)}
+        by.update({old: a for a in by.copy().values() for old in a.aliases if old not in by})
+        low = [n for n in names if n in by and by[n].timeout_minutes < need]
+        if not low or len(low) == len(names):
+            return names
+        for n in low:
+            out(roleseats.SKIP_LINE % (n, f"its timeout_minutes {by[n].timeout_minutes} is under the {need} the largest task needs"))
+        return tuple(n for n in names if n not in low)
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
+        return names
 
 
 def _refusal(said) -> str:

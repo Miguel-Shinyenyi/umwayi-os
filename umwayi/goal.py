@@ -549,6 +549,9 @@ def _next_row(ctx):
         if roundloop.decide(len(counted), cap) == roundloop.DISCARD:
             _discard_row(ctx, row, len(counted), roundloop.ASK_WORD if ask_row else roundloop.reason_word(counted[-1][1]))
             continue
+        if _same_refusal_twice(ctx, counted):  # Q-1294: no existing park store, so the row is closed after 2 identical refusals, not 6
+            _discard_row(ctx, row, len(counted), roundloop.SAME_WORD)
+            continue
         if free and free[-1][0] == goals[-1][0]:  # G-0527: the newest plan was refused by an unproven guide and uses no round: said once, as it is new
             name, g = free[-1]
             ctx.say(roundloop.free_line(row.id, len(counted) + 1, cap, name, g.get("guide"), g["refused"], refusalnote.cause_of(ctx.root, name)))  # Q-1256
@@ -565,6 +568,16 @@ def _next_row(ctx):
         ctx.say(f"{off_module} open queue row(s) are not of module {module}: nothing is planned from them. "
                 f"A row is marked for the module when its title starts with \"{_module_mark(module)}\".")
     return None
+
+
+def _same_refusal_twice(ctx, counted) -> bool:
+    """Q-1294: True when the last two counted plans of a row were refused as `protected` or `ruled` for the same file or entry."""
+    if len(counted) < 2:
+        return False
+    last = counted[-2:]
+    if any(g.get("refused") not in refusalnote.PARK_WORDS for _n, g in last) or last[0][1]["refused"] != last[1][1]["refused"]:
+        return False
+    return refusalnote.same_cause(refusalnote.cause_of(ctx.root, last[0][0]), refusalnote.cause_of(ctx.root, last[1][0]))
 
 
 _CAUSE_OF = re.compile(r"Cause: ([a-z0-9_]{1,40})\.")
