@@ -68,3 +68,26 @@ class ValueShapeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FailedFastShareTests(unittest.TestCase):
+    def test_a_decimal_share_is_a_change_entry_the_reader_accepts(self):
+        """G-0589 (found on Modal, e2e23): `limits.failed_fast_share: 0.1` is written by `state` as `0.1`; the reader took whole numbers only, so the
+        first start after the owner added the line wrote an entry the next read refused, and every start was refused."""
+        text = FULL + "limits:\n  failed_fast_share: 0.1\n"
+        u, problems = units.check_text(text, TODAY, SHA)
+        self.assertEqual(problems, [])
+        with tempfile.TemporaryDirectory() as d:
+            added = budget.pending_change(u, budget.Ledger())
+            self.assertIn("limits.failed_fast_share none to 0.1", added)
+            logbook.append(Path(d), budget.change_entry(TODAY, added))
+            led = budget.read_ledger(Path(d))
+            self.assertEqual(led.units_state.get("limits.failed_fast_share"), "0.1")
+
+    def test_an_odd_value_is_still_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            added = f"units.yaml changed (sha256 {SHA}): limits.failed_fast_share none to 0.1.2.3"
+            logbook.append(Path(d), budget.change_entry(TODAY, added))
+            with self.assertRaises(Exception):
+                budget.read_ledger(Path(d))
+

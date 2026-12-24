@@ -541,32 +541,58 @@ def status_part_text(date: str, goal: str, task: str, nfiles: int) -> str:
     """G-0587: a minimal status part made from facts umwayi knows (the date, the goal and task ids, the count of files the task changed).
     No helper text and no free text. It is the form `goaldocs.read_status_part` reads: date, pr none, what, tests, one newline at the end."""
     n = int(nfiles)
-    return f"date: {date}\npr: none\nwhat: {goal} {task}: {n} file{'s' if n != 1 else ''} changed, status part written by umwayi\ntests: none\n"
+    return f"date: {date}\npr: none\nwhat: {goal} {task}: {n} file{'s' if n != 1 else ''} changed, written by umwayi, not the helper\ntests: none\n"
 
 
 def write_status_part(root, worktree: str, branch: str, rel: str, text: str) -> bool:
-    """G-0587: write the task's status part (a missing or invalid one) in its worktree and commit that one path as the supervisor. True when
-    both ran. Derivable bookkeeping is made by the tool, not asked of the model (towncrier and release-please make their entries the same way).
-    A path that is not a plain relative one, a link, a folder in the way, or a parent that leaves the worktree is False and nothing is written."""
+    """G-0587, G-0592: write the task's status part (a missing or invalid one) in its worktree and commit that one path as the supervisor. True
+    when both ran. Derivable bookkeeping is made by the tool, not asked of the model (towncrier and release-please make their entries the same way).
+    A path that is not a plain relative one, a link, a folder in the way, or a parent that leaves the worktree is False and nothing is written.
+    G-0592: the tree must hold no other change (`status --porcelain`); with one, or when that cannot be read, nothing is written and nothing is
+    committed. The commit names the one path (`commit -- PATH`), so no other staged path can go in. A failed write or commit leaves the tree
+    as it was: the new file is removed, an old one is restored. The commit has no `--no-verify`: `_PREFIX` already turns every hook off.
+    The message and the part's `what` line say that umwayi wrote it and not the helper."""
     directory = gg.check_path(root, worktree)
     if not safe_relative(rel) or not isinstance(text, str):
         return False
     target = os.path.join(directory, rel)
+    pre = [*_PREFIX, directory]
     try:
-        if os.path.lexists(target) and not stat.S_ISREG(os.lstat(target).st_mode):
+        code, out = _git([*pre, "status", "--porcelain", "--untracked-files=all"])
+        if code != 0 or out.strip():
             return False
+        existed = os.path.lexists(target)
+        if existed and not stat.S_ISREG(os.lstat(target).st_mode):
+            return False
+    except (gg.GitError, OSError, ValueError):
+        return False
+    try:
         os.makedirs(os.path.dirname(target), exist_ok=True)
         real = os.path.realpath(os.path.dirname(target))
         if os.path.commonpath([real, os.path.realpath(directory)]) != os.path.realpath(directory):
             return False
-        with open(os.path.join(real, os.path.basename(target)), "w", encoding="utf-8", newline="") as f:
+        path = os.path.join(real, os.path.basename(target))
+        with open(path, "w", encoding="utf-8", newline="") as f:
             f.write(text)
-        pre = [*_PREFIX, directory]
-        if _git([*pre, "add", "--", rel])[0] != 0:
-            return False
-        return _git([*pre, "commit", "--no-verify", "--quiet", "--message", f"{AUTHOR}: the status part of {branch}"])[0] == 0
+        if _git([*pre, "add", "--", rel])[0] == 0 and _git(
+                [*pre, "commit", "--quiet", "--message", f"{AUTHOR}: the status part of {branch}, written by umwayi, not the helper", "--", rel])[0] == 0:
+            return True
     except (gg.GitError, OSError, ValueError):
-        return False
+        pass
+    _undo_part(pre, target, rel, existed)
+    return False
+
+
+def _undo_part(pre: list, target: str, rel: str, existed: bool) -> None:
+    """Put the one path back as it was after a failed write or commit. Never raises."""
+    try:
+        _git([*pre, "reset", "--quiet", "--", rel])
+        if existed:
+            _git([*pre, "checkout", "--quiet", "--", rel])
+        elif os.path.lexists(target):
+            os.remove(target)
+    except (gg.GitError, OSError, ValueError):
+        pass
 
 
 STATUS_LOG = "docs/status-log.md"  # the number tool rebuilds this generated file from the parts

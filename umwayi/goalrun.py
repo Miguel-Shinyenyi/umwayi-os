@@ -4545,7 +4545,12 @@ class _Run:
             goaldocs.read_status_part(f"{self.goal}-{self.task}.md", text.encode("utf-8"))
         except (UmwayiError, gg.GitError, goaldocs.PartError, ValueError, OSError):
             return False
-        self.say(f"Goal {self.goal} task {self.task}: the status part was missing; umwayi wrote it from its own facts")
+        self.say(f"Goal {self.goal} task {self.task}: the status part was missing; umwayi wrote it from its own facts "
+                 "(flag: status part written by umwayi, not the helper)")
+        try:
+            self.events().append(goallog.STATUS_BY_UMWAYI_KIND, {"by": "umwayi"})  # G-0592: the report and the pull request show the flag
+        except (UmwayiError, OSError, ValueError):
+            pass
         return True
 
     def merge_retry_ok(self):

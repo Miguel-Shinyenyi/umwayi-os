@@ -2044,6 +2044,8 @@ def report_lines(ctx, goal):
                   _branch_line(t, runs),
                   *_worktree_line(ctx, goal, t, runs),
                   f"- Files changed: {_files_changed(ctx, goal, task, bases.get(task) or t['base'])}",
+                  *(["- Flag: status part written by umwayi, not the helper"]
+                    if any(e["kind"] == goallog.STATUS_BY_UMWAYI_KIND for e in events) else []),
                   "- The tester's verdicts: " + (", ".join(f"{n} {v}" for n, v in verdicts) or "none"),
                   f"- The guide's word: {guide_word or 'none'}",
                   f"- Skipped log lines: {len(skipped)}",

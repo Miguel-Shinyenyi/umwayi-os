@@ -472,6 +472,10 @@
    "seconds": 7.5,
    "shard": 3
   },
+  "tests/goal/test_g0592_status_part_guard.py": {
+   "seconds": 7.5,
+   "shard": 1
+  },
   "tests/goal/test_gen.py": {
    "seconds": 0.6,
    "shard": 4
@@ -2103,6 +2107,18 @@
   "tests/test_g0586_nochange.py": {
    "seconds": 7.5,
    "shard": 6
+  },
+  "tests/test_g0590_bedrock_report.py": {
+   "seconds": 7.5,
+   "shard": 1
+  },
+  "tests/test_g0591_proxy_fields.py": {
+   "seconds": 7.5,
+   "shard": 2
+  },
+  "tests/test_g0593_daily_cap.py": {
+   "seconds": 7.5,
+   "shard": 5
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,

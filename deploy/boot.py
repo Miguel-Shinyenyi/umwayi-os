@@ -363,7 +363,7 @@ def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, to
         if spent_uu is None:  # a missing spend is not a free pass, in open mode too: nothing is known, so nothing starts
             out(LINE_SKIP_SPEND)
             return False
-        if not (open_mode or _open_mode)(root) and spent_uu + first_goal.TOTAL_UU > daily_cap_uu:  # G-0384: follows open mode as over_cap does
+        if not (testmode.on(environ) or (open_mode or _open_mode)(root)) and spent_uu + first_goal.TOTAL_UU > daily_cap_uu:  # G-0384: follows open mode as over_cap does
             out(LINE_SKIP_CAP.format(spent=spent_uu, need=first_goal.TOTAL_UU, cap=daily_cap_uu))
             return False
         guide = (guide_of or pick_guide)(root, guides)

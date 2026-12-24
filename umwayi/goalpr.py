@@ -252,7 +252,7 @@ def closes_line(g, t) -> str | None:
 
 
 def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int, story=None, video=False,
-            builder=None, tester=None, project="umwayi-os", header=None, branch=None) -> tuple:
+            builder=None, tester=None, project="umwayi-os", header=None, branch=None, status_umwayi=False) -> tuple:
     """(title, body) of the draft pull request of one task. Pure. `t` is the task file, `g` the goal file, `verdicts` the tester's
     (number, word) pairs and `files` the number of files changed. Fixed words, ids, counts and the packet's own sentences;
     and, the owner, 2026-12-12, the builder's own story of the change when it wrote a usable one (`story`, the free
@@ -322,12 +322,22 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
             "branch. The derived files a goal cannot make (generated maps, the pull request number) may still need a person."), "",
             "## Record", "",
             f"- Branch `{branch if branch is not None else gp.branch_name(goal, task)}`, reviewed tip `{tip}`, {files} files changed.",
+            *(["- Flag: the status part was written by umwayi, not the helper."] if status_umwayi else []),
             f"- Spent: {spent} of {budget} UU on this task.",
             f"- The tester's verdicts: {passed} of {len(checks)} pass.",
             *[f"- Check {i}: {c}" for i, c in enumerate(checks, 1)],
             "", "- [ ] The owner read the diff (umwayi cannot tick this)", "",
             say(project, f"Built-by: umwayi-os goal {goal} task {task}")]
     return title, "\n".join(body) + "\n"
+
+
+def status_by_umwayi(root, goal: str, task: str) -> bool:
+    """G-0592: True when the task's event log holds the flag that umwayi wrote its status part. Reads only; any doubt is False."""
+    try:
+        events, _skipped = goallog.read(fsutil.read_regular(gs.events_path(root, goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1))
+        return any(isinstance(e, dict) and e.get("kind") == goallog.STATUS_BY_UMWAYI_KIND for e in events)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, UmwayiError):
+        return False
 
 
 def _branch_re(prefix="umwayi/"):
@@ -357,8 +367,8 @@ def create_argv(gh: str, repo: str, branch: str, title: str, body_file: str, bas
 def _gh(argv: list) -> tuple:
     """The one way this module starts gh: no shell, an allow list of environment names, 60 seconds. A test replaces it."""
     env = {k: os.environ[k] for k in _GH_ENV if k in os.environ}
-    global LAST_WHY
-    LAST_WHY = ""
+    global LAST_WHY, LAST_LINE
+    LAST_WHY = LAST_LINE = ""
     try:
         p = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=GH_TIMEOUT, check=False)
     except subprocess.TimeoutExpired:
@@ -369,9 +379,11 @@ def _gh(argv: list) -> tuple:
         return 1, b""
     if p.returncode != 0:
         LAST_WHY = why_word(p.stderr)
+        LAST_LINE = ghwhy.last_line(p.stderr)
     return p.returncode, p.stdout
 
 
+LAST_LINE = ""  # G-0593: the redacted last line of stderr of the last failed `_gh` call
 LAST_WHY = ""  # G-0508: the fixed word for why the last `_gh` call failed ("" when it did not)
 
 
@@ -969,7 +981,8 @@ def open_draft(root, goal: str, task: str, repo: str, *, when: str, verdicts=(),
         title, body = pr_text(goal, task, gs.read_task(root, goal, task), gs.read_goal(root, goal), tuple(verdicts), int(files),
                               story=builder_story(root, goal, task), video=video_word(root, when) == "within_cap",
                               builder=made[0], tester=made[1],
-                              project=mark["name"], header=mark["header"], branch=branch)
+                              project=mark["name"], header=mark["header"], branch=branch,
+                              status_umwayi=status_by_umwayi(root, goal, task))
     except (UmwayiError, KeyError, TypeError, ValueError):
         return "state", None
     if not _log(root, when, goal, task, "draft pull request attempt starts", "Pull requests to open: 1.", "None was opened yet."):

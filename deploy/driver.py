@@ -236,9 +236,15 @@ SEED_QUEUE_IDLE = {"none": "nothing to start (no seeded queue waits)", "stopped"
 
 
 class Driver:
+    environ = os.environ  # a test builds a Driver without __init__; __init__ always sets the real values
+    sleep = staticmethod(lambda seconds: None)
+    _open_seen = None
+    cap_why = "spend over cap"
+
     def __init__(self, project, home=None, slice_s=SLICE_S, out=_print, spawn=_spawn, clone=_clone, mono=time.monotonic,
                  sleep=time.sleep, today=_today, environ=None, post=None, fetch=None, git=_git, goal_stop=_goal_stop):
         self.git, self.goal_stop = git, goal_stop
+        self.cap_why, self.cap_said, self._open_seen = "spend over cap", set(), None  # G-0593: see over_cap
         self.p, self.home = project, Path(home or project.home)
         self.root = self.home / "root"
         self.slice_s, self.out = slice_s, out
@@ -270,14 +276,47 @@ class Driver:
         except Exception:  # noqa: BLE001  the page is an extra; the build goes on without it
             return None
 
+    CAP_WHY = {"over": "spend over cap", "spend": "spend unreadable", "mode": "open mode unreadable"}
+    CAP_READS = 2  # G-0593: an unreadable spend or mode is read again, CAP_WAIT_S later, before it closes anything
+    CAP_WAIT_S = 5
+
     def over_cap(self) -> bool:
-        """True when the day's spend is at or over the project's cap, or cannot be read: closed. Muse try 6,
-        step 19: open mode (`limits.mode` in units.yaml) lifts the day cap, so the judges still vote over the day
-        budget; the spend is still recorded, and the slice gate says the pass line instead."""
-        spent = rootstate.spent_today_uu(self.root, self.today())
-        if spent is None or spent < self.p.daily_cap_uu:
-            return spent is None
-        return not budget.open_mode(self.root, self.today())
+        """True when the day's loops and votes must stop. G-0593: open mode (`limits.mode` in units.yaml) and test mode lift the day CAP: a spend
+        over it ends nothing. A spend that cannot be read is another fault (no run can be reserved): it is read twice, `CAP_WAIT_S` apart, and then
+        closes in every mode (the e2e23 ledger broke in the middle of a slice; going on would only have failed every task). An unreadable units
+        file keeps what the last read said. `self.cap_why` holds the word of the branch that fired (`CAP_WHY`), for the 'Loop end asked' line."""
+        test = testmode.on(self.environ)  # G-0593 (owner): test mode lifts the day cap, as open mode does
+        day = self.today()
+        for read in range(self.CAP_READS):
+            spent = rootstate.spent_today_uu(self.root, day)
+            if spent is None:
+                if read + 1 < self.CAP_READS:
+                    self.sleep(self.CAP_WAIT_S)
+                continue
+            if spent < self.p.daily_cap_uu or test:
+                return False
+            mode = budget.open_mode_read(self.root, day)
+            if mode is not None:
+                self._open_seen = mode
+            if mode:
+                return False
+            if mode is None and getattr(self, "_open_seen", None):
+                self.cap_note("Day budget: units.yaml is not readable; it was open on the last read, the loops go on")
+                return False
+            if mode is None and read + 1 < self.CAP_READS:
+                self.sleep(self.CAP_WAIT_S)
+                continue
+            self.cap_why = self.CAP_WHY["over" if mode is False else "mode"]
+            return True
+        self.cap_why = self.CAP_WHY["spend"]
+        return True
+
+    def cap_note(self, line: str) -> None:
+        """One line, once per driver, for an unreadable read that open mode lets pass."""
+        said = self.__dict__.setdefault("cap_said", set())  # a test builds a Driver without __init__
+        if line not in said:
+            said.add(line)
+            self.out(f"Project {self.p.id}: {line}.")
 
     def prepare(self) -> str | None:
         """Clone at the first start and install the hook. None, or the fixed word of what went wrong."""
@@ -759,7 +798,7 @@ class Driver:
                                  "or a plan or a question that waits). The loop ends after the work in hand, the panel "
                                  "acts, and the next slice starts.")
                     if why is not None:
-                        self.out(LINE_END_ASKED.format(word=why, used=int(self.mono() - begun), left=max(0, int(deadline - self.mono()))))
+                        self.out(LINE_END_ASKED.format(word=why if why != "daily_cap" else f"daily_cap ({self.cap_why})", used=int(self.mono() - begun), left=max(0, int(deadline - self.mono()))))
                         for proc, _tail, _reader in kids:
                             try:
                                 proc.send_signal(signal.SIGUSR1)  # to the loop only: its children go to their own end
@@ -1116,7 +1155,8 @@ class Driver:
                     return -1, ""
             seams.setdefault("run", start)
             seams.setdefault("guide_of", lambda root: boot.pick_guide(root, getattr(self.p, "guides", ())))
-            word = seedqueue.step(self.root, out=lambda line: self.out(f"Project {self.p.id}: {line}"), cap_uu=self.p.daily_cap_uu,
+            word = seedqueue.step(self.root, out=lambda line: self.out(f"Project {self.p.id}: {line}"), cap_uu=(testmode.LIFTED if testmode.on(self.environ) or budget.open_mode(self.root, self.today())
+                                          else self.p.daily_cap_uu),  # G-0593: test mode and open mode lift the day cap
                                   spent_uu=rootstate.spent_today_uu(self.root, self.today()), main_word=main_word,
                                   kill_stopped=kill.stopped(kill.state(self.root)), stop_asked=self.stop_asked(),
                                   budget_s=self.slice_s // 3, mono=self.mono, environ=self.environ, today=self.today(),
@@ -2760,9 +2800,10 @@ class Driver:
             self._reserve_start, self._reserve_s = deadline, self.slice_s - loop_s
         spent = rootstate.spent_today_uu(self.root, self.today())
         if (spent is not None and spent >= self.p.daily_cap_uu
-                and budget.open_mode(self.root, self.today())):  # step 19: the cap is lifted, said once per slice
+                and (budget.open_mode(self.root, self.today()) or testmode.on(self.environ))):  # step 19: the cap is lifted, said once per slice
             line = (f"Project {self.p.id} spent {spent} UU, at or over its cap of {self.p.daily_cap_uu} UU for today, "
-                    f"but the budget mode is open (limits.mode is open in units.yaml), so the slice starts.")
+                    + ("but test mode is on, so the slice starts." if not budget.open_mode(self.root, self.today()) else
+                       "but the budget mode is open (limits.mode is open in units.yaml), so the slice starts."))
             try:
                 logbook.append(self.root, budget.open_pass_entry(self.today(), line))
             except UmwayiError:
@@ -2771,7 +2812,7 @@ class Driver:
             words = rootstate.spent_breakdown(self.root, self.today())
             if words:
                 self.out(f"Project {self.p.id} spent, in parts: {words}.")
-        if spent is None or (spent >= self.p.daily_cap_uu and not budget.open_mode(self.root, self.today())):
+        if spent is None or (spent >= self.p.daily_cap_uu and not (budget.open_mode(self.root, self.today()) or testmode.on(self.environ))):
             projects_file = str(getattr(self, "projects_file", None) or pj.FILE)
             if spent is None:
                 self.out(f"Ask me first: project {self.p.id}: the ledger cannot be read, so nothing more starts. "
