@@ -1293,6 +1293,16 @@ def is_bedrock_route(agent) -> bool:
     return platform in bedrockgate.PLATFORMS or (platform == "opencode" and getattr(agent, "provider", None) == BEDROCK_OPENCODE)
 
 
+def ledger_platform(agent) -> str:
+    """G-0579: the platform word under which a run is reserved, settled and counted in the ledger. OpenCode on Bedrock (provider `amazon-bedrock`) is billed by
+    tokens through the credential proxy, so it books as `bedrock` (reading tokens, the same model rate rows, the same credits and 5 percent stop). Every other
+    row, a free OpenCode row and the Aider route (`bedrock-aider`, already a tokens platform of the stop) included, keeps its own platform word. The agent row
+    itself is not changed: the checks `platform == "opencode"` and the CLI switch `bedrock-opencode` still see the row."""
+    if getattr(agent, "platform", None) == "opencode" and getattr(agent, "provider", None) == BEDROCK_OPENCODE:
+        return bedrockgate.PLATFORM
+    return agent.platform
+
+
 def bedrock_opencode_refused(model) -> str | None:
     """G-0554: the fixed refusal line for a model id of the OpenCode Bedrock route (the id after `amazon-bedrock/`, or a bare id), or None. The
     Anthropic and Legacy lines are those of routeplatform.bedrock_refused; an id that is not one of BEDROCK_OPENCODE_MODELS gives the not listed line."""
@@ -3206,7 +3216,7 @@ class _Run:
                                   f"are not used. {not_started} (exit 2)"])
         # 3. the reservation against per_day, per_agent_per_day and per_platform_per_day (3)
         day = self.clock()
-        f = budget.fit(led, u, a.name, a.platform, day, cap_uu)
+        f = budget.fit(led, u, a.name, ledger_platform(a), day, cap_uu)
         if not f.ok:
             text = budget.refused_text(a.name, f)
             why = self.log(text, "the kill switch, the rules (Yes), the run lock, the gate checks, then the budget "
@@ -3215,9 +3225,9 @@ class _Run:
         if cap_uu is not None and a.platform != "claude-code":
             # W9.R15.5: umwayi reads no cost from this platform, so the cap is only the reservation. A run whose
             # declared or worst-case reading is above the cap is refused here, before the budget_check rule.
-            reading = units.reading(u, a.platform, None, True, f.need)
+            reading = units.reading(u, ledger_platform(a), None, True, f.need)  # G-0579: Bedrock OpenCode is read as `bedrock`
             if reading.micros > f.need:
-                text = budget.cap_refused_text(a.name, a.platform, cap_uu, reading)
+                text = budget.cap_refused_text(a.name, ledger_platform(a), cap_uu, reading)
                 why = self.log(text, "the kill switch, the rules (Yes), the run lock, the gate checks, the budget "
                                "limits, then the reading of this platform against the cap", "Nothing was started.")
                 return self.result(3, [rules.ASK, "Rule: (none)", f"Reason: {text}", f"{not_started} (exit 3) See "
@@ -3291,13 +3301,13 @@ class _Run:
         try:
             with budget.one_step(self.root):
                 led = budget.read_ledger(self.root)
-                f = budget.fit(led, u, a.name, a.platform, day, cap_uu)
+                f = budget.fit(led, u, a.name, ledger_platform(a), day, cap_uu)
                 if not f.ok:
                     return None, f, given
                 taken = given is not None and given in led.reserves
                 run = given if given is not None and not taken else secrets.token_hex(8)
                 why = self._budget_log(
-                    budget.reserve_text(run, a.name, a.platform, f.need, a.provider, a.model),
+                    budget.reserve_text(run, a.name, ledger_platform(a), f.need, a.provider, a.model),
                     f"the limits per_day, per_agent_per_day and per_platform_per_day fit; rule "
                     f"{rule_id or '(none)'} gave Yes for budget_check" + logbook.supervised_mark(given if taken else None),
                     "Nothing is spent until the agent runs; the rest is released when the run is settled.")
@@ -3360,10 +3370,13 @@ class _Run:
         if result is not None and self._c2():
             result = self._tool_review(result, report)
         u = b["units"]
-        # G-0557: an OpenCode run on Bedrock is priced by tokens at the model rates (the `bedrock` reading), never by a declared run of the platform `opencode`;
-        # no token report gives the unknown worst case. The ledger rows keep the platform `opencode`.
-        reading = units.reading(u, "bedrock" if oc_bedrock else a.platform, report, self.proc is not None, b["micros"])
-        why = self._budget_log(budget.settle_text(b["run"], a.name, a.platform, b["micros"], reading, report),
+        # G-0557, G-0579: an OpenCode run on Bedrock is priced by tokens at the model rates (the `bedrock` reading), never by a declared run of the platform
+        # `opencode`, and booked under the ledger platform `bedrock`; no token report gives the unknown worst case (never 0).
+        lp = ledger_platform(a)
+        reading = units.reading(u, lp, report, self.proc is not None, b["micros"])
+        if oc_bedrock and report is None and self.proc is not None:
+            reading = units.Reading(reading.tag, reading.micros, "no token report of the answer: settled at the unknown worst case, never at 0 or at a run rate")
+        why = self._budget_log(budget.settle_text(b["run"], a.name, lp, b["micros"], reading, report),
                                budget.settle_checked(u, reading, report), budget.SETTLE_NOT_DONE)
         if result is None:
             return None
