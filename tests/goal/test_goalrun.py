@@ -521,7 +521,7 @@ class StartRefusalTests(StartCase):
         self.assertEqual(len(self.rows()), 1)
 
     def test_the_second_task_waits_for_the_first_to_be_merged(self):
-        goal = self.approved(2)
+        goal = self.approved(2, shared="umwayi/common.py")  # G-0563: tasks whose plans share no file start side by side, so these two share one
         out = self.run_task(goal, "T-02", self.good_scripts())
         self.assertEqual(out.exit, 2)
         self.assert_no_child()

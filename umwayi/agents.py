@@ -4272,7 +4272,8 @@ class _Run:
         """G-0565: the git seam of `aiderbedrock.revert_outside`: `git checkout -- FILE` in the folder of the file; True when git put it back. Never raises."""
         folder, name = os.path.dirname(path), os.path.basename(path)
         try:
-            done = subprocess.run(["git", "-C", folder, "checkout", "--", name], stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False)
+            done = subprocess.run(["git", "-C", folder, "checkout", "--", name], stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False,
+                                  shell=False, env={"PATH": os.environ.get("PATH", ""), "GIT_TERMINAL_PROMPT": "0"})
             return done.returncode == 0
         except (OSError, subprocess.SubprocessError):
             return False

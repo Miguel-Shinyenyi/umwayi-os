@@ -2315,6 +2315,8 @@ def plan_overlap(mine, theirs):
     shared generated file (such a plan runs alone). Anything that is not a set is an overlap (closed)."""
     if not isinstance(mine, (set, frozenset)) or not isinstance(theirs, (set, frozenset)):
         return True
+    if not mine or not theirs:
+        return True  # a plan that names no file may touch any file: it runs in series
     if any(serial_shared(f) for f in mine) or any(serial_shared(f) for f in theirs):
         return True
     return any(_covers(a, b) for a in mine for b in theirs)
@@ -2324,9 +2326,22 @@ def serial_path(root, goal, task):
     return gs.goal_dir(root, goal) / f"{gs._task_id(task)}{SERIAL_MARK}"
 
 
-def is_serial(root, goal, task):
-    """True when the task was put back to run in series after it changed files outside its plan. Any doubt is True."""
+def one_branch(root):
+    """True when the project publishes one straight branch per goal (`goal_pr: goal` in umwayi.json): each task is one more commit on it,
+    so the tasks run in order, each on the one before. Any doubt is True."""
     try:
+        from umwayi import config
+        return config.load_config(root).goal_pr == "goal"
+    except (UmwayiError, OSError, ValueError):
+        return True
+
+
+def is_serial(root, goal, task):
+    """True when the task was put back to run in series after it changed files outside its plan, or the project is `one_branch`.
+    Any doubt is True."""
+    try:
+        if one_branch(root):
+            return True
         return os.path.lexists(serial_path(root, goal, task))
     except (UmwayiError, OSError, ValueError):
         return True
@@ -2407,7 +2422,7 @@ def start_past(root, goal, task):
         theirs = plan_files(root, goal, earlier)
         if mine is None or theirs is None:
             return False, ("unreadable", earlier, e["state"], e["reason"])
-        if plan_overlap(mine, theirs):
+        if is_serial(root, goal, task) or plan_overlap(mine, theirs):
             return False, ("overlap", earlier, e["state"], e["reason"])
         skipped.append(earlier)
     return True, skipped
@@ -2434,7 +2449,7 @@ def stack_base_task(root, goal, task):
             continue
         if e["state"] == "in review":
             theirs = plan_files(root, goal, earlier)
-            if mine is None or theirs is None or plan_overlap(mine, theirs):
+            if mine is None or theirs is None or one_branch(root) or plan_overlap(mine, theirs):
                 on = earlier
     return on
 

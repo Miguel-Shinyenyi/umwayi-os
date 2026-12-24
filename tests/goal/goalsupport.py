@@ -25,9 +25,9 @@ class GoalCase(FakeRoot):
         return gs.start_goal(self.root, text, "claude-guide", 20, when=self.when, now=self.clock(),
                              plan_hours=plan_hours, wait_hours=wait_hours)
 
-    def planned(self, n=2, **kw):
+    def planned(self, n=2, shared=None, **kw):
         goal = self.started(**kw)
-        gs.record_plan(self.root, goal, gp.parse_plan(plan_bytes(n)), "claude-guide", when=self.when, now=self.clock())
+        gs.record_plan(self.root, goal, gp.parse_plan(plan_bytes(n, shared=shared)), "claude-guide", when=self.when, now=self.clock())
         return goal
 
     def approved(self, n=2, keep=None, goal_budget=100, **kw):

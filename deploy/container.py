@@ -1282,9 +1282,11 @@ def watch_stop(stop_file, verdict, finished, every=None, out=None):
         except Exception:  # noqa: BLE001  a ledger that cannot be read this time is read again at the next turn
             continue
         if line:
-            fd = os.open(stop_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            tmp = f"{stop_file}.{os.getpid()}.tmp"  # whole or not at all: the proxy never reads a half written line
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(str(line)[:300])
+            os.replace(tmp, stop_file)
             if out is not None:
                 out(f"Bedrock credential proxy: stop line written ({line})")
             return line

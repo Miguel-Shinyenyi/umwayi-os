@@ -7,6 +7,7 @@ import hmac
 import http.client
 import http.server
 import json
+import time
 import os
 import stat
 import subprocess
@@ -235,6 +236,10 @@ class CapsAndRecordTests(ProxyBase):
         self.call(f"/model/{GPT_PATH}/converse", body=b'{"messages":[{"text":"SECRET-PROMPT-WORDS"}]}')
         self.call(f"/model/{GPT_PATH}/converse-stream")
         self.assertEqual(stat.S_IMODE(os.stat(self.usage).st_mode), 0o600)
+        for _ in range(200):  # the proxy writes a row after it has sent the reply, so the second row can come a moment later
+            if len(self.usage.read_text(encoding="utf-8").splitlines()) >= 2:
+                break
+            time.sleep(0.01)
         text = self.usage.read_text(encoding="utf-8")
         rows = [json.loads(line) for line in text.splitlines()]
         self.assertEqual([r["op"] for r in rows], ["converse", "converse-stream"])
