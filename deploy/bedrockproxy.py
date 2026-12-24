@@ -60,6 +60,11 @@ BODY_CAP_MAX = 1024 * 1024  # G-0582: the most one call body may be, whatever th
 BYTES_PER_TOKEN = 4  # G-0582: the body cap of a model is its context tokens times this, never above BODY_CAP_MAX
 CALL_OUT_MAX = 16000  # G-0582: the most output tokens one call may ask for, and never above the card's largest output (`aiderbedrock.LIMITS`)
 OUT_FIELDS = ("max_tokens", "max_completion_tokens", "max_gen_len", "max_new_tokens")  # the invoke body fields that are clamped down when present
+# G-0591: the invoke body field of the largest output, by model family (docs/bedrock-harnesses.md, "Fields by operation and family"). A family with None
+# gets no injected field (its name is not settled in the AWS pages), only the clamp of a recognised name. Converse and ConverseStream use
+# `inferenceConfig.maxTokens` for every model.
+INVOKE_OUT_FIELD = {"openai": "max_completion_tokens", "qwen": "max_tokens", "minimax": "max_tokens", "nova": None}
+OPENAI_MIN_OUT = 16  # G-0591: Converse refuses `maxTokens` under 16 for OpenAI models (LiteLLM PR 41870 and 59520), so a smaller value is raised to 16
 ERR_MAX = 200  # G-0586: characters of a Bedrock error type and message kept in the log line of a call that failed (status 400 and up)
 ERR_READ = 8192  # G-0586: the most bytes of an error answer that are read for that line (the rest still goes on to the client)
 PREFIX = "/p/"
@@ -142,6 +147,13 @@ def call_bound_micros(model, price) -> int:
     return round(tokens_in * price[0] + out_cap(model) * price[1])
 
 
+def family(model) -> str:
+    """The model family word: `openai` (gpt-oss), `qwen`, `minimax`, `nova` (`amazon.` and `global.amazon.` ids), else `other`."""
+    name = model.split(".", 1)[1] if isinstance(model, str) and model.startswith(("global.", "us.", "eu.", "apac.")) else model
+    head = name.split(".", 1)[0] if isinstance(name, str) else ""
+    return {"openai": "openai", "qwen": "qwen", "minimax": "minimax", "amazon": "nova"}.get(head, "other")
+
+
 def shape_body(model, op, raw: bytes) -> bytes:
     """The body to sign and send: `raw` itself when nothing changes, else the compact re-serialised JSON. A Converse call gets
     `inferenceConfig.maxTokens` set to the cap when it is absent or larger; an invoke body has any of OUT_FIELDS (top level, and in an
@@ -170,9 +182,15 @@ def shape_body(model, op, raw: bytes) -> bytes:
     config = obj.get("inferenceConfig")
     if op.startswith("converse"):
         if config is None:
-            obj["inferenceConfig"], changed = {"maxTokens": cap}, True
+            obj["inferenceConfig"], changed = {"maxTokens": max(cap, OPENAI_MIN_OUT) if family(model) == "openai" else cap}, True
         elif isinstance(config, dict):
             clamp(config, "maxTokens", inject=True)
+            if family(model) == "openai":
+                if isinstance(config.get("maxTokens"), int) and 0 < config["maxTokens"] < OPENAI_MIN_OUT:
+                    config["maxTokens"], changed = OPENAI_MIN_OUT, True
+                if "stopSequences" in config:  # G-0591: Converse answers 400 "doesn't support the stopSequences field" for gpt-oss (inspect_ai PR 7163)
+                    del config["stopSequences"]
+                    changed = True
         else:
             raise ProxyError(LINES["json"])
     else:
@@ -181,6 +199,9 @@ def shape_body(model, op, raw: bytes) -> bytes:
         if isinstance(config, dict):
             for name in OUT_FIELDS + ("maxTokens",):
                 clamp(config, name)
+        field = INVOKE_OUT_FIELD.get(family(model))
+        if field and not any(isinstance(obj.get(n), int) for n in ("max_tokens", "max_completion_tokens")):
+            obj[field], changed = cap, True
     return json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8") if changed else raw
 
 

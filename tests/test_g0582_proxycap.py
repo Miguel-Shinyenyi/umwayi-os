@@ -68,7 +68,7 @@ class ShapeTests(unittest.TestCase):
         raw = b'{ "max_tokens": 5,  "messages": [] }'
         self.assertIs(bp.shape_body(GPT, "invoke", raw), raw)
 
-    def test_invoke_fields_are_clamped_down_and_never_injected(self):
+    def test_invoke_fields_are_clamped_down_and_never_injected_for_nova(self):
         cap = bp.out_cap(GPT)
         for name in bp.OUT_FIELDS:
             out = json.loads(bp.shape_body(GPT, "invoke", j({name: cap * 9, "prompt": "x"})))
@@ -77,7 +77,7 @@ class ShapeTests(unittest.TestCase):
         out = json.loads(bp.shape_body(GPT, "invoke-with-response-stream", j({"inferenceConfig": {"max_new_tokens": cap * 2, "maxTokens": cap * 3}})))
         self.assertEqual(out["inferenceConfig"], {"max_new_tokens": cap, "maxTokens": cap})
         raw = j({"prompt": "x"})
-        self.assertIs(bp.shape_body(GPT, "invoke", raw), raw)
+        self.assertIs(bp.shape_body("amazon.nova-lite-v1:0", "invoke", raw), raw)  # G-0591: nova has no settled field name, so none is injected
 
     def test_a_body_that_is_not_one_json_object_is_refused(self):
         for raw in (b"x", b"[1]", b'"s"', b"\xff\xfe", j({"inferenceConfig": 5})):
