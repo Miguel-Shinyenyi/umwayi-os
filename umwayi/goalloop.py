@@ -99,8 +99,8 @@ import sys
 import threading
 import time
 
-from umwayi import budget, fsutil, goal as gl, goalci, goalclaim, goalcombine, goalconflict, goaldraw, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, treedraw, treesync
-from umwayi import goalbranch, goalsync, guidance, kill, rolerotation, roleseats, rules, taskqueue, trouble, units
+from umwayi import budget, fsutil, goal as gl, goalci, goalclaim, goalcombine, goalconflict, goaldraw, goalfiles, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, treedraw, treesync
+from umwayi import goalbranch, goalsync, guidance, kill, rolerotation, roleseats, rules, taskqueue, trouble, units, goalwindow
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 OK, NO, ASK = gl.OK, gl.NO, gl.ASK
@@ -220,6 +220,7 @@ class _State:
         self.plan_held = []  # G-0303: what held the last `_keep_ready` that planned nothing, when it has a name
         self.moved = False  # G-0135: main moved since this loop began
         self.fail_open = False  # G-0149: this pass found no hold because GitHub could not be read or an error was met
+        self.window_seen = None  # G-0564: (goal, task) -> state at the last look, to see merges and failures after the loop began
 
     def begin(self):
         self.prev, self.now, self.idle = self.now, [], False
@@ -277,6 +278,88 @@ def _observe(ctx):
             g = gs.read_goal(ctx.root, goal)
             if g["approved"] and not g["stopped"]:
                 gr.observe_merges(env, goal)
+
+
+def _window_events(ctx, st):
+    """G-0564: the window of a goal (umwayi/goalwindow.py) halves on a task that failed and grows on a task that merged,
+    or, for a goal that combines, reached review. Only changes seen after this loop began count, and an event is keyed,
+    so loops that see one event count it once. A said line when the window changes."""
+    try:
+        views = gs.view(ctx.root)
+    except UmwayiError:
+        return
+    seen, now = st.window_seen, {}
+    for goal, view in views.items():
+        for task, tv in view.tasks.items():
+            now[(goal, task)] = tv.state
+    st.window_seen = now
+    if seen is None:
+        return
+    for (goal, task), state in sorted(now.items()):
+        old = seen.get((goal, task))
+        if old is None or old == state:
+            continue
+        word, key = None, None
+        if state == "failed":
+            word, key = goalwindow.FAIL, f"{goalwindow.FAIL}:{task}:{views[goal].tasks[task].seq}"
+        elif state == "merged":
+            word, key = goalwindow.MERGE, f"{goalwindow.MERGE}:{task}"
+        elif state == "in review":
+            try:
+                if goalcombine.is_combined(gs.read_goal(ctx.root, goal)):
+                    word, key = goalwindow.PUBLISH, f"{goalwindow.PUBLISH}:{task}"
+            except UmwayiError:
+                pass
+        if word:
+            _window_note(ctx, goal, word, key)
+
+
+def _window_note(ctx, goal, word, key=None):
+    changed = goalwindow.note(ctx.root, goal, word, key)
+    if changed:
+        ctx.say(goalwindow.line(goal, changed[1], word))
+
+
+def _running_count(ctx, goal):
+    """The tasks of `goal` that are running now (the logbook view)."""
+    try:
+        view = gs.view(ctx.root).get(goal)
+    except UmwayiError:
+        return 0
+    return sum(1 for tv in view.tasks.values() if tv.state == "running") if view else 0
+
+
+def _start_block(ctx, st, goal, task, busy):
+    """G-0564: None when the task may start, else a reason word. `window`: the goal already has as many tasks running as its
+    window allows. `files`: the plan files overlap a running or finished, not yet merged task of another goal (one line,
+    said once). `busy` is the list of goalfiles.busy_files, or None when it could not be read (then no file wait)."""
+    if _running_count(ctx, goal) >= goalwindow.limit(ctx.root, goal):
+        return "window"
+    if busy:
+        hit = goalfiles.conflict(ctx.root, goal, task, busy)
+        if hit:
+            st.note(ctx, goalfiles.skip_line(goal, task, *hit))
+            return "files"
+    return None
+
+
+def _guarded_pick(ctx, st, first, avoid):
+    """The pick of `gl._next_runnable`, with a goal whose next task may not start now passed over (G-0564): the goal waits
+    and the next goal is tried. Reads only."""
+    try:
+        busy = goalfiles.busy_files(ctx.root, None)
+    except UmwayiError:
+        busy = None
+    skip = set(avoid)
+    while True:
+        pick = gl._next_runnable(ctx, first, st.skipped, tuple(sorted(skip)))
+        if pick is None:
+            return None
+        goal, task = pick
+        mine = [b for b in busy if b[1] != goal] if busy else busy
+        if _start_block(ctx, st, goal, task, mine) is None:
+            return pick
+        skip.add(goal)
 
 
 def _unpublished(ctx):
@@ -474,6 +557,8 @@ def _publish_task(ctx, st, repo, goal, task):
         return False
     words = gl.auto_publish(ctx, goal, only=task)
     word = words.get(task) if isinstance(words, dict) else None
+    if word in gl.PUBLISH_CONFLICT_WORDS and head:
+        _window_note(ctx, goal, goalwindow.CONFLICT, f"{goalwindow.CONFLICT}:{task}:{head[:12]}")  # G-0564: a conflict halves the window
     if word not in gl.PUBLISH_CONFLICT_WORDS or not head or _merge_open(ctx, goal, task, head) != []:
         return False
     sleep = ctx.env().sleep
@@ -1809,6 +1894,16 @@ def lane(environ=None):
     return word if word in (PLAN_LANE, BUILD_LANE) else None
 
 
+LOOP_ENV = "UMWAYI_LOOP"  # G-0564: the driver names each loop of a project (build-1, build-2, plan-1)
+
+
+def _loop_name(environ=None):
+    """G-0564: ' (loop build-2)' for the task start line when the driver named this loop, else nothing. Only a short word
+    with a number is taken."""
+    word = (os.environ if environ is None else environ).get(LOOP_ENV) or ""
+    return f" (loop {word})" if re.fullmatch(r"[a-z]{2,8}-[0-9]{1,2}", word) else ""
+
+
 GUIDES_ENV = "UMWAYI_GUIDES"  # agent names with commas between them, from the project's `guides` (deploy/driver.py)
 
 
@@ -2724,6 +2819,7 @@ def _pass_steps(ctx, goal, st):
         st.idle = st.soon = True
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
         return None
+    _window_events(ctx, st)  # G-0564: failures and merges move the window of a goal
     _requeue_stale(ctx, st)  # Auto-7: a stale wait whose root is current goes back to queued
     _clear_leftover(ctx, st)  # G-0518: a leftover that holds no work is cleared by the loop itself
     every = goal == ALL
@@ -2766,12 +2862,13 @@ def _pass_steps(ctx, goal, st):
         st.note(ctx, "Loop: the logbook view cannot be read (LOGBOOK.md or LOGBOOK.record: check it with umwayi logbook verify), so no task starts.")
         _keep_ready(ctx, goal, st)
         return None
+    waiting = _task_pending(ctx, waiting)  # G-0564: a goal that combines never publishes a task alone, so its tasks do not count
     full = {g for g in {g for g, _t in waiting} if sum(1 for w, _t in waiting if w == g) > MAX_WAITING}
     names = ", ".join(f"goal {g} task {t}" for g, t in waiting)
     pick = None
     held = _holder_goals(ctx)  # their next step is the fix try of the task that holds the pull request, not a build
     if len(waiting) <= MAX_WAITING_ALL and (every or goal not in full | held):  # a loop of one goal stays with its goal
-        pick = gl._next_runnable(ctx, None if every else goal, st.skipped, tuple(halted) + tuple(sorted(full | held | ({broken} if broken else set()))))
+        pick = _guarded_pick(ctx, st, None if every else goal, tuple(halted) + tuple(sorted(full | held | ({broken} if broken else set()))))
     if pick is None and (full or len(waiting) > MAX_WAITING_ALL):
         st.idle = not worked
         st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task starts while two "
@@ -2814,7 +2911,7 @@ def _pass_steps(ctx, goal, st):
     if taken.moved:
         st.moved = True
         gl._guard(ctx)  # the update may have changed a file the guard pins
-    ctx.say(f"Loop: goal {picked_goal} task {task} starts next.")
+    ctx.say(f"Loop: goal {picked_goal} task {task} starts next." + _loop_name())
     try:
         o = gl._run_one(ctx, picked_goal)
     except gl.AskFirst:

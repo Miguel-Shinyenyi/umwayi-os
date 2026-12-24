@@ -78,6 +78,7 @@ MERGE_ASK_COUNTS = "merge-ask-counts.json"  # Q-0506: pull request -> the day an
 MAX_MERGE_ASKS_PER_DAY = 3  # Q-0506: at most this many judging asks per pull request and day, however its head moves
 OUTSIDE_ASKED = "outside-asked.json"  # Q-0463: outside pull request -> the head told to the owner (`Owner stop: yes`)
 WARM_ENV = "UMWAYI_WARM_OPENCODE"  # G-0468: "1" from the container: warm each OpenCode agent's database once the seed has placed agents.yaml
+LOOP_ENV = "UMWAYI_LOOP"  # G-0564: the name of one loop of a project (build-1, plan-1); umwayi/goalloop.py names it in its task start line
 LANE_ENV = "UMWAYI_LANE"  # umwayi/goalloop.py: "plan" or "build"; the driver of a project with `lanes` names it
 MAX_PLAN_TRIES = 3  # how often one driver tries again to approve a plan both judges accepted and that still waits
 REVIEW_WAIT_S = 3600  # the longest the steps after a slice wait for the review lane of that slice
@@ -709,11 +710,18 @@ class Driver:
         # (umwayi/goalloop.py reads the lane). Without it no lane is named and each loop does both in turn, as before.
         lanes = getattr(self.p, "lanes", False) is True
         env.pop(LANE_ENV, None)
-        envs = [dict(env, **({LANE_ENV: "build"} if lanes else {})) for _ in range(getattr(self.p, "loops", 1))]
+        env.pop(LOOP_ENV, None)
+        count = getattr(self.p, "loops", 1)
+        # G-0564: each loop has a name, its lane and its number (build-1, build-2, plan-1), said in its start line and in the
+        # task start lines, so the five minute digest tells the loops of one project apart. A word and a number only.
+        word = "build" if lanes else "loop"
+        envs = [dict(env, **({LANE_ENV: "build"} if lanes else {}), **{LOOP_ENV: f"{word}-{i + 1}"}) for i in range(count)]
         if lanes:
-            envs.append(dict(env, **{LANE_ENV: "plan"}))
+            envs.append(dict(env, **{LANE_ENV: "plan", LOOP_ENV: "plan-1"}))
         self._loop_deadline = deadline
         kids = [self._start(e) for e in envs]
+        for e in envs:
+            self.out(f"[{self.p.id}] Loop {e[LOOP_ENV]} started")
         begun = self.mono()  # G-0468: the loop's own time in this slice, for its guaranteed share
         codes, why, tick, plan_asked = [], None, 0, False
         recent = []  # when the loops were started again in this slice (RESTART_WINDOW_S)
