@@ -45,7 +45,7 @@ def _read_line(stream, timeout_s):
 
 
 @contextlib.contextmanager
-def running(login_dir, profile=None, max_calls=bedrockproxy.MAX_CALLS, stop_line=None, popen=subprocess.Popen, make_token=lambda: secrets.token_urlsafe(24),
+def running(login_dir, profile=None, max_calls=bedrockproxy.SLICE_CALLS, run_calls=bedrockproxy.RUN_CALLS, stop_line=None, popen=subprocess.Popen, make_token=lambda: secrets.token_urlsafe(24),
             workdir=None, timeout_s=START_TIMEOUT_S, require_root=False, getuid=os.getuid):
     """Start the proxy, yield `{"env": {URL_ENV, TOKEN_ENV}, "usage_file": path}` and stop it on every way out. Raises ProxyUnavailable (fixed line) when
     `login_dir` is None, the root is required and the launcher is not root, the program does not start, or its first line is not the fixed line.
@@ -63,7 +63,7 @@ def running(login_dir, profile=None, max_calls=bedrockproxy.MAX_CALLS, stop_line
             f.write(str(stop_line)[:300])
     token = make_token()
     argv = [sys.executable, "-B", "-m", "deploy.bedrockproxy", "--credentials-dir", os.fspath(login_dir), "--usage-file", usage,
-            "--stop-file", stop, "--max-calls", str(int(max_calls))] + (["--profile", profile] if profile else [])
+            "--stop-file", stop, "--max-calls", str(int(max_calls)), "--run-calls", str(int(run_calls))] + (["--profile", profile] if profile else [])
     proc = None
     try:
         try:
@@ -76,7 +76,8 @@ def running(login_dir, profile=None, max_calls=bedrockproxy.MAX_CALLS, stop_line
         m = bedrockproxy.LISTEN_RE.fullmatch(line or "")
         if not m:
             raise ProxyUnavailable(PROBLEM)
-        yield {"env": {proxyaccess.URL_ENV: f"http://127.0.0.1:{int(m.group(1))}", proxyaccess.TOKEN_ENV: token}, "usage_file": usage}
+        yield {"env": {proxyaccess.URL_ENV: f"http://127.0.0.1:{int(m.group(1))}", proxyaccess.TOKEN_ENV: token}, "usage_file": usage,
+               "stop_file": stop, "slice_cap": int(max_calls), "run_cap": int(run_calls), "token": token}
     finally:
         if proc is not None:
             try:
@@ -93,6 +94,34 @@ def running(login_dir, profile=None, max_calls=bedrockproxy.MAX_CALLS, stop_line
                     os.remove(name)
             with contextlib.suppress(OSError):
                 os.rmdir(folder)
+
+
+def run_token(info, run_id=None) -> dict:
+    """G-0566: the token of ONE harness run and its call cap. `{"token": "TOKEN~RUN", "run": "RUN", "cap": N}`. No message goes to the proxy: it counts the
+    calls of each run word by itself (`bedrockproxy.reserve_call`), so a new word is a new run with `info["run_cap"]` calls. `run_id` is the run id of
+    umwayi (letters, digits, `_`, `-`; cut to 40); with none, a random word. The harness gets `token` where it got the slice token (the path word), and
+    `agents.py` is the one place that knows where a run starts: it must call this once per harness run and put `token` into the proxy URL path. A harness
+    that makes up its own run words is still held by the slice cap (`info["slice_cap"]`) and by `bedrockproxy.MAX_RUNS`."""
+    word = "".join(c for c in str(run_id or "") if c.isalnum() or c in "_-")[:40] or secrets.token_hex(8)
+    return {"token": info["token"] + bedrockproxy.RUN_SEP + word, "run": word, "cap": info["run_cap"]}
+
+
+def usage_by_model(usage_file) -> dict:
+    """G-0566: `{model: (calls, bytes in, bytes out)}` from the usage file. A missing file or a bad line adds nothing."""
+    import json
+    out = {}
+    try:
+        with open(usage_file, "r", encoding="utf-8") as f:
+            for text in f:
+                try:
+                    row = json.loads(text)
+                    c, i, o = out.get(str(row["model"]), (0, 0, 0))
+                    out[str(row["model"])] = (c + 1, i + int(row["bytes_in"]), o + int(row["bytes_out"]))
+                except (ValueError, KeyError, TypeError):
+                    continue
+    except OSError:
+        return {}
+    return out
 
 
 def usage_totals(usage_file):

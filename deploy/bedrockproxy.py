@@ -13,7 +13,8 @@ What it does, and nothing else:
   * drops every authorization header of the client and signs the request again with SigV4 (hmac, hashlib) using the real key;
   * streams the answer back untouched (chunked, event stream bytes are not parsed), counts calls and bytes, and appends one line per call to a private
     0600 usage file (no body, no key, no token);
-  * has a hard call cap for its own process and refuses at once when the stop file holds a line (the 5 percent stop of umwayi/bedrockgate.py);
+  * has two hard call caps (G-0566): one per slice (its own process, `SLICE_CALLS`) and one per harness run (a run word after the token,
+    `/p/TOKEN~RUN/...`, `RUN_CALLS` each), and refuses at once when the stop file holds a line (the 5 percent stop of umwayi/bedrockgate.py);
   * scrubs a key shape and the token from everything it logs.
 
 What it does NOT do: it does not stop the harness from calling it within the caps. The local token is readable by the harness's shell. What the harness
@@ -46,7 +47,12 @@ HOST = f"bedrock-runtime.{REGION}.amazonaws.com"
 OPERATIONS = ("converse", "converse-stream", "invoke", "invoke-with-response-stream")
 LISTEN_LINE = "bedrockproxy listening 127.0.0.1:%d"
 LISTEN_RE = re.compile(r"bedrockproxy listening 127\.0\.0\.1:([0-9]{1,5})\n?")
-MAX_CALLS = 400  # the hard cap of one proxy process
+RUN_CALLS = 150  # G-0566: the call cap of one harness run (a run word after the token); the arithmetic is in docs/bedrock-harnesses.md
+SLICE_CALLS = 600  # G-0566: the call cap of one slice, which is one proxy process (four runs at the full run cap, the 600 UU of the harness test)
+MAX_CALLS = SLICE_CALLS  # the old name
+MAX_RUNS = 256  # distinct run words one proxy counts; a harness that rotates words meets the slice cap and then this one
+RUN_SEP = "~"  # the path word is `TOKEN` or `TOKEN~RUN`
+_RUN = re.compile(r"[A-Za-z0-9_-]{1,40}")
 MAX_BODY = 4 * 1024 * 1024
 PREFIX = "/p/"
 LINES = {
@@ -58,6 +64,7 @@ LINES = {
     "body": "Bedrock proxy: the body is missing or too big",
     "model": "Bedrock proxy: model ID is not one of the eight of the harness route",
     "cap": "Bedrock proxy: the call cap of this run is reached",
+    "run_cap": "Bedrock proxy: the call cap of this harness run is reached",
     "upstream": "Bedrock proxy: the call to Bedrock failed",
     "credentials": "Bedrock proxy: no usable credential file, nothing started",
 }
@@ -153,13 +160,14 @@ def load_credentials(folder, profile="default"):
 class Proxy:
     """The state and the rules. `upstream` is `(host, port, use_tls)`; the default is the real Bedrock host. The tests pass a local server."""
 
-    def __init__(self, access, secret, local_token, usage_file=None, stop_file=None, max_calls=MAX_CALLS, models=None, upstream=None,
-                 session_token=None, clock=time.time, log=None):
+    def __init__(self, access, secret, local_token, usage_file=None, stop_file=None, max_calls=SLICE_CALLS, models=None, upstream=None,
+                 session_token=None, clock=time.time, log=None, run_calls=RUN_CALLS):
         self.access, self.secret, self.session_token = access, secret, session_token
         self.local_token = local_token
         self.usage_file, self.stop_file = usage_file, stop_file
-        self.max_calls = max_calls
+        self.max_calls, self.run_calls = max_calls, run_calls
         self.calls = 0
+        self.runs = {}
         self.bytes_in = self.bytes_out = 0
         self.lock = threading.Lock()
         self.upstream = upstream or (HOST, 443, True)
@@ -199,10 +207,14 @@ class Proxy:
             return 405, LINES["method"]
         if "?" in rawpath or "#" in rawpath:
             return 400, LINES["query"]
-        head = PREFIX + (self.local_token or "") + "/"
-        if not self.local_token or not rawpath.startswith(PREFIX) or not hmac.compare_digest(rawpath[:len(head)].encode(), head.encode()):
+        if not self.local_token or not rawpath.startswith(PREFIX):
             return 403, LINES["token"]
-        m = _PATH.fullmatch(rawpath[len(head) - 1:])
+        word, slash, _ = rawpath[len(PREFIX):].partition("/")
+        token, sep, run = word.partition(RUN_SEP)
+        # G-0566: the constant time compare (hmac.compare_digest); the run word is a label, not a secret
+        if not slash or not hmac.compare_digest(token.encode(), self.local_token.encode()) or (sep and not _RUN.fullmatch(run)):
+            return 403, LINES["token"]
+        m = _PATH.fullmatch(rawpath[len(PREFIX) + len(word):])
         if not m:
             return 404, LINES["path"]
         model = unquote(m.group(1))
@@ -214,14 +226,23 @@ class Proxy:
             return 403, LINES["model"]
         return model, m.group(2)
 
-    def reserve_call(self):
-        """None when a call may go on (and counts it), else `(status, line)`."""
+    def run_of(self, rawpath):
+        """The run word of an accepted path, or None."""
+        return rawpath[len(PREFIX):].partition("/")[0].partition(RUN_SEP)[2] or None
+
+    def reserve_call(self, run=None):
+        """None when a call may go on (and counts it), else `(status, line)`. The slice cap counts every call; the run cap (G-0566) counts the calls
+        of one run word. A refused call counts nowhere."""
         stop = self.stop_line()
         if stop:
             return 403, stop
         with self.lock:
             if self.calls >= self.max_calls:
                 return 429, LINES["cap"]
+            if run is not None:
+                if self.runs.get(run, 0) >= self.run_calls or (run not in self.runs and len(self.runs) >= MAX_RUNS):
+                    return 429, LINES["run_cap"]
+                self.runs[run] = self.runs.get(run, 0) + 1
             self.calls += 1
         return None
 
@@ -282,10 +303,10 @@ def make_handler(proxy: Proxy):
             if length < 0 or length > MAX_BODY:
                 return self._fail(413, LINES["body"])
             body = self.rfile.read(length)
-            refused = proxy.reserve_call()
+            refused = proxy.reserve_call(proxy.run_of(self.path))
             if refused:
                 return self._fail(*refused)
-            wire = self.path[len(PREFIX) + len(proxy.local_token):]
+            wire = "/" + self.path[len(PREFIX):].partition("/")[2]
             sent = {k.lower(): v for k, v in self.headers.items()}
             status, n_out = 502, 0
             try:
@@ -337,7 +358,8 @@ def main(argv=None, stdin=None, stdout=None) -> int:
     ap.add_argument("--profile", default="default")
     ap.add_argument("--usage-file", required=True)
     ap.add_argument("--stop-file", default=None)
-    ap.add_argument("--max-calls", type=int, default=MAX_CALLS)
+    ap.add_argument("--max-calls", type=int, default=SLICE_CALLS)
+    ap.add_argument("--run-calls", type=int, default=RUN_CALLS)
     args = ap.parse_args(argv)
     stdin, stdout = stdin or sys.stdin, stdout or sys.stdout
     local_token = stdin.readline().strip()  # the local token comes by the pipe, never by argument
@@ -349,7 +371,7 @@ def main(argv=None, stdin=None, stdout=None) -> int:
     except ProxyError as e:
         sys.stderr.write(str(e) + "\n")
         return 2
-    proxy = Proxy(access, secret, local_token, usage_file=args.usage_file, stop_file=args.stop_file, max_calls=max(1, args.max_calls),
+    proxy = Proxy(access, secret, local_token, usage_file=args.usage_file, stop_file=args.stop_file, max_calls=max(1, args.max_calls), run_calls=max(1, args.run_calls),
                   session_token=session)
     server = serve(proxy, 0, ready=lambda port: (stdout.write(LISTEN_LINE % port + "\n"), stdout.flush()))
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown, daemon=True).start())
