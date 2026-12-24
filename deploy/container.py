@@ -149,6 +149,8 @@ def child_environ(project, environ) -> dict:
             env[name] = environ[name]
     env["UMWAYI_ALL_HELPERS"] = "0" if str((environ or {}).get("UMWAYI_ALL_HELPERS", "")).strip() == "0" else "1"  # G-0451a: every helper that is on takes part in the role draws (umwayi/roleseats.py)
     env["UMWAYI_PIN_MODELS"] = "0" if str((environ or {}).get("UMWAYI_PIN_MODELS", "")).strip() == "0" else "1"  # G-0452: Claude Code and Muse runs use the agent's own pin (umwayi/agents.py PIN_ENV)
+    env["FACTORY_DISABLE_KEYRING"] = "1"  # G-0596: Droid keeps its sign in on disk (`~/.factory/auth.v2.file` and `.key`), not in a keyring a container lacks (a Factory CLI user thread, github.com/codeious/orca/issues/7; unverified on Modal)
+    env["VIBE_TOKEN_STORE"] = "file"  # G-0596: Vibe keeps its account sign in in ~/.vibe, not the system keyring a container lacks (docs.mistral.ai config reference: keyring, file, memory)
     env["UMWAYI_CLAIM"] = "1"  # G-0352: a goal is claimed on the remote before it starts (umwayi/goalclaim.py); a word, never a value
     if token_allowed(project, environ):  # G-0402: the admin's project only; a word, never a value (umwayi/agents.py cooperative_container)
         env["UMWAYI_COOPERATIVE_CONTAINER"] = "1"
@@ -702,6 +704,8 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
 
 
 SIGNIN_MARK_LINE = "Sign in check: %s is not signed in: its agents are not drawn until you sign in again"
+SIGNIN_FIX_LINE = ("Sign in needed for: %s. Fix: open `modal shell deploy/modal_projects.py::login_shell` and run `python3 -m deploy.signin_assist`; "
+                  "the next slice reads the sign ins and goes on by itself (docs/modal-deploy.md)")
 
 
 def signin_lines(project, states, by_cli, out) -> None:
@@ -1129,7 +1133,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             if sign_in_problem(again) is not None:
                 out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[NO_SIGN_IN]}. Nothing was started.")
                 return dict(result, exit=3, why=NO_SIGN_IN)
-        signin_marks(project, final_report.get("states") or {}, out, chown=chown)  # G-0578: before the loops start, no model call
+        marked = signin_marks(project, final_report.get("states") or {}, out, chown=chown)  # G-0578: before the loops start, no model call
+        if marked:  # G-0596: one fixed line says how to sign in, and that the next slice goes on by itself
+            out(SIGNIN_FIX_LINE % ", ".join(marked))
         hermes_handoff(project, run, out)  # G-0404: before anything starts as the project user
         mirror_flag(project, store)
         env = child_environ(project, environ)

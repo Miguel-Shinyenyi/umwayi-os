@@ -220,7 +220,7 @@ The Volume is mounted in `deploy/modal_projects.py` only: read only in each proj
 **The first sign-in, by hand (owner steps; the admin's folder).** Each helper's sign-in is typed by its user. Nothing here signs in for anyone.
 
 1. `modal volume create umwayi-cli-logins` (the first deploy creates it too).
-2. `modal shell deploy/modal_projects.py::login_shell`. This container has the Volume and no Secret.
+2. `modal shell deploy/modal_projects.py::login_shell`. This container has the Volume and no Secret. Then run `python3 -m deploy.signin_assist` (G-0596): it finds your folder and checks every CLI by one real tiny call of the CLI itself (never by a login file, owner 2026-12-24), offers each failing CLI in turn with your own keyboard (deleting its stale login files first, on your yes), probes again, closes the folder to the group and prints what is left; `--check` only reports. A slice that finds a CLI signed out prints one line that names this command. Vibe signs in with the device code of its own wizard, and the slice sets `VIBE_TOKEN_STORE=file` so the sign in lives in `~/.vibe`.
 3. In that shell: `export HOME=/logins/<your user id>` (make the folder first with `mkdir -p`), then sign each helper in as its own help says, so each writes into your folder:
    - Codex: `codex login --device-auth` (the option is in its help). No browser callback is needed.
    - Claude Code: no login file. On your own machine run `claude setup-token` and put the printed token in the Secret `umwayi-cli-signin` as `CLAUDE_CODE_OAUTH_TOKEN`.

@@ -103,6 +103,18 @@ Every slice prints `Budget mode: open ...` or `Budget mode: capped ...` as a fix
 
 The owner decides whether to return to `mode: capped` before the next Modal run.
 
+### What still stops a run in open mode
+
+Guide review G-0386 points 1 and 2, built in G-0595. Open mode and test mode lift the day cap and the per task cap. These still stop work, and a test pins each one (`tests/test_g0595_test_mode_proof.py`):
+
+- The Bedrock credit stop: a run is refused when 5 percent of the credits or less is left (`STOP_PERCENT` in `umwayi/bedrockgate.py`, read by `check`). The file does not read the mode or the test word.
+- The proxy call caps: 150 calls per harness run and 600 per slice, the body cap and the output clamp (`deploy/bedrockproxy.py`). None of them reads the mode or the test word. See [bedrock-harnesses.md](bedrock-harnesses.md).
+- The slice length (`SLICE_S`, 5 hours in `deploy/modal_projects.py`) and the kill switch (stopping the driver).
+- An unreadable spend or ledger: the loops end after two reads (`Driver.over_cap` in `deploy/driver.py`).
+- The automatic answer ceiling of 12 a day, unless the test word is on.
+
+`UMWAYI_TEST_MODE` has one writer: `deploy/container.py` sets it in the slice environment only when `once --test-mode` is run by hand. The schedule passes nothing. It is not in `deploy/projects.json`, not in the image, and not in `PASSED_ON`, so a Modal secret cannot carry it into a slice.
+
 ## Decisions log
 
 Newest first. Each row names where it was decided.

@@ -451,7 +451,7 @@ class SliceTests(Base):
                                 environ={}, out=self.out.append, which=lambda name: "/usr/bin/" + name,
                                 version_of=lambda path: "1.0.0", now=lambda: 1000)
         self.assertEqual(r["exit"], 0)
-        self.assertNotIn("sign ins on the private Volume", "\n".join(self.out))
+        self.assertNotIn("login files on the private Volume", "\n".join(self.out))
 
 
 def function_nodes(text):

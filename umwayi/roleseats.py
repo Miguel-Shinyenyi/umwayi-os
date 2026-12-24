@@ -251,7 +251,8 @@ READY_TABLE = {  # platform word -> its own anchored lines, tried before the gen
     "copilot": (("usage_limit", re.compile(_PRE + r"(?:you(?:'|’)?ve (?:reached|exceeded|used) (?:your )?(?:monthly )?(?:premium request|limit|quota)|monthly limit reached|premium requests? (?:limit|quota) (?:reached|exceeded))", re.I)),),
     "claude-code": (("sign_in", re.compile(_PRE + r"(?:please run /login|invalid api key)", re.I)),),
     "opencode": (("usage_limit", re.compile(_PRE + r"free usage exceeded", re.I)),),
-    "vibe": (), "antigravity": (("usage_limit", re.compile(_PRE + r"(?:individual quota reached|resource_exhausted)", re.I)),),
+    "vibe": (("sign_in", re.compile(_PRE + r"missing mistral_api_key environment variable", re.I)),),  # G-0595: read on the Mac and in the Modal shell 2026-12-24 (a container has no keyring; `vibe --setup` kept nothing)
+    "antigravity": (("usage_limit", re.compile(_PRE + r"(?:individual quota reached|resource_exhausted)", re.I)),),
     "hermes": (), "amp": (), "kimi": (),
     "bedrock": (("usage_limit", re.compile(_PRE + r"(?:an error occurred \()?(?:throttlingexception|servicequotaexceeded)", re.I)),
                 ("sign_in", re.compile(_PRE + r"(?:an error occurred \()?(?:expiredtokenexception|accessdeniedexception)|unable to locate credentials", re.I))),
