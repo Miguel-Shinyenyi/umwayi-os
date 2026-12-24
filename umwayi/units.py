@@ -25,6 +25,9 @@ is shown (B.R1.2). units.yaml in the root says how each platform's reading becom
       per_run: 100
       # mode: capped              # the owner's open-budget switch (Muse try 6, step 19): capped (the default)
                                   # enforces every counted limit; open lifts umwayi's own counted limits only
+      # failed_fast_share: 0.1    # Q-1278: a share, not a UU limit: a helper run that exits non-zero in under FAST_FAIL_S
+                                  # seconds with no request settles at this share (more than 0, at most 1) of its declared
+                                  # reading, never below what was measured; left out, the share is 1 (today's charge)
 
 A provider is a source of limits (M4 a, the Muse route). It is optional and does not change any reading above:
 
@@ -99,6 +102,10 @@ LIMIT_NAMES = ("per_run", "per_day", "per_agent_per_day", "per_platform_per_day"
 # own counted limits (never paying routes, never the per-run cap, never a guard or a rule).
 BUDGET_MODES = ("capped", "open")
 CAPPED_MODE, OPEN_MODE = "capped", "open"
+# Q-1278: a run that exits non-zero in under this many seconds and made no request did no work (not signed in, at its usage
+# limit): its declared reading is cut to `limits.failed_fast_share`.
+FAST_FAIL_S = 90
+FAILED_FAST_KEY = "failed_fast_share"
 PLACEHOLDERS = {"per_run": 100, "per_day": 500, "per_agent_per_day": 300, "per_platform_per_day": 400,
                 "unknown_worst_case": 100}
 READINGS = ("usd_micros", "tokens", "credits", "runs")
@@ -197,6 +204,8 @@ class Units:
     public: bool = False  # the owner's mark that this root may go over a free route (G-0046, G-0076); never inferred, never written by code
     mode: str = CAPPED_MODE  # Muse try 6, step 19: limits.mode, capped or open; read only, never written by code
     mode_given: bool = False  # the file named limits.mode (tracked by state, so adding or removing it is a change)
+    failed_fast_share: float = 1  # Q-1278: limits.failed_fast_share, more than 0 and at most 1; 1 is today's charge. Not a UU limit
+    failed_fast_given: bool = False  # the file named it (tracked by state)
 
     def state(self) -> dict:
         """Every rate, limit and reading word the file states, as name -> shown value (for the change entry)."""
@@ -218,6 +227,8 @@ class Units:
                 out[f"limits.{name}"] = str(self.given_limits[name])
         if self.mode_given:
             out["limits.mode"] = self.mode
+        if self.failed_fast_given:
+            out["limits.failed_fast_share"] = str(self.failed_fast_share)
         if self.video is not None:
             out["video.mode"] = self.video.mode
             out["video.per_video"] = str(self.video.per_video)
@@ -453,6 +464,7 @@ def check_text(text: str, today: str, sha256: str | None = None) -> tuple:
     limits = dict(PLACEHOLDERS)
     given: dict = {}
     mode, mode_given = CAPPED_MODE, False
+    fast_share, fast_given = 1, False
     raw = data.get("limits")
     if "limits" in data and not isinstance(raw, dict):
         problem("limits must be a mapping of limits in UU", "limits")
@@ -463,6 +475,12 @@ def check_text(text: str, today: str, sha256: str | None = None) -> tuple:
                 problem(f"limits: mode must be one of: {', '.join(BUDGET_MODES)}", "limits", key)
                 continue
             mode, mode_given = value, True
+            continue
+        if key == FAILED_FAST_KEY:  # Q-1278: a share of the declared reading, never a UU limit
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not (0 < value <= 1):
+                problem(f"limits: {FAILED_FAST_KEY} must be a number more than 0 and at most 1", "limits", key)
+                continue
+            fast_share, fast_given = value, True
             continue
         if key not in LIMIT_NAMES:
             problem(f"limits: {_name(key)} is not a limit, only {', '.join(LIMIT_NAMES)}", "limits", key)
@@ -632,7 +650,7 @@ def check_text(text: str, today: str, sha256: str | None = None) -> tuple:
             problem("public must be true (the owner's mark that this root may go over a free route); leave the key out for a private root", "public")
     if problems:
         return None, sorted(problems, key=lambda p: p.line)
-    return Units(True, sha256, platforms, models, limits, given, providers, video, goals, public, mode, mode_given), []
+    return Units(True, sha256, platforms, models, limits, given, providers, video, goals, public, mode, mode_given, fast_share, fast_given), []
 
 
 def load(root: Path, today: str) -> Units:
@@ -667,6 +685,7 @@ def validate(root: Path, today: str) -> tuple:
     return 0, [f"ok: {UNITS_FILE} is valid: {len(units.platforms)} platform(s), {len(units.models)} model(s); limits "
                + ", ".join(f"{k} {v} UU" for k, v in units.limits.items())
                + (f"; mode {units.mode}" if units.mode_given else "")
+               + (f"; failed_fast_share {units.failed_fast_share}" if units.failed_fast_given else "")
                + (f"; {len(units.providers)} provider(s)" if units.providers else "")
                + (f"; videos {units.video.mode}" if units.video else "")]
 
@@ -862,6 +881,21 @@ def reading(units: Units, platform: str, report: dict | None, started: bool, res
             return Reading(DECLARED, priced, "token counts of the agent's own report at the rates in units.yaml")
         return Reading(UNKNOWN, worst, "token counts arrived for a model or type without a rate")
     return Reading(UNKNOWN, worst, f"umwayi reads no {p.reading} from {platform}")
+
+
+def fast_failure(units: Units, rd: Reading, report: dict | None, code, seconds) -> Reading:
+    """Q-1278: a run that exited non-zero in under FAST_FAIL_S seconds and made no request settles at
+    `limits.failed_fast_share` of its declared reading, never below what was measured (current_micros of the report).
+    A measured or unknown reading is never lowered. Pure: the caller gives the exit code and the seconds."""
+    share = units.failed_fast_share
+    if share >= 1 or rd.tag != DECLARED or code in (None, 0) or seconds is None or seconds >= FAST_FAIL_S:
+        return rd
+    if (report or {}).get("requests", 0):
+        return rd
+    cut = max(current_micros(units, "", report), -(-int(rd.micros * share * 1000) // 1000))
+    if cut >= rd.micros:
+        return rd
+    return Reading(rd.tag, cut, rd.why + f"; fast failure share {share}")
 
 
 def current_micros(units: Units, platform: str, report: dict | None) -> int:

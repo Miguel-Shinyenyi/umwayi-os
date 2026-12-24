@@ -2772,6 +2772,7 @@ class _Run:
         self.out = out  # chat: where the queue summary goes before the agent starts
         self.proc = None
         self.started = None
+        self.fast_end = None  # Q-1278: (exit code, seconds) of a helper that ended on its own
         self.signalled = False
         self.seen = {}  # chat: pid -> start time of every descendant of the agent seen so far
         self.tty = None  # chat: (fd, termios attributes) to put back after the agent
@@ -3391,6 +3392,9 @@ class _Run:
         reading = units.reading(u, lp, report, self.proc is not None, b["micros"])
         if oc_bedrock and report is None and self.proc is not None:
             reading = units.Reading(reading.tag, reading.micros, "no token report of the answer: settled at the unknown worst case, never at 0 or at a run rate")
+        shared = reading
+        if self.fast_end is not None and not oc_bedrock:
+            reading = units.fast_failure(u, reading, report, *self.fast_end)
         why = self._budget_log(budget.settle_text(b["run"], a.name, lp, b["micros"], reading, report),
                                budget.settle_checked(u, reading, report), budget.SETTLE_NOT_DONE)
         if result is None:
@@ -3401,7 +3405,7 @@ class _Run:
                 f"The settle of run {b['run']} could not be logged ({why}); its reservation counts in full until "
                 "umwayi budget settle-lost --by NAME" + ("." if code else " (exit 2).")])
         lines.append(f"Budget: run {b['run']} settled, {reading.tag} {units.uu(reading.micros)} UU "
-                     f"({reading.micros} micros).")
+                     f"({reading.micros} micros)" + (f", fast failure share {u.failed_fast_share}." if reading is not shared else "."))
         if report is not None and report["invalid"] and code == 0:
             lines.append(f"The telemetry of agent {a.name} was not valid ({report['invalid']}), so its run is settled "
                          "at the full reservation (exit 2).")
@@ -4334,6 +4338,7 @@ class _Run:
             return self._login_end(code)
         a = self.agent
         seconds = round(time.monotonic() - self.started)
+        self.fast_end = (code, seconds)  # Q-1278: read by _settle
         leak = self._harness_leak()
         if leak is not None:  # G-0557: a credential shaped string in the run log fails the run, whatever the exit code was
             why = self.log(f"Agent {a.name} ended: credential_in_log after {seconds} s", "the log of the run held a credential shaped string; the value is not logged",

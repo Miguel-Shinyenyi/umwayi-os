@@ -256,6 +256,10 @@
    "seconds": 14.2,
    "shard": 3
   },
+  "tests/budget/test_g0589_fast_failure.py": {
+   "seconds": 7.5,
+   "shard": 4
+  },
   "tests/budget/test_goal_shares.py": {
    "seconds": 0.0,
    "shard": 5
