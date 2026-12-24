@@ -2064,6 +2064,10 @@
    "seconds": 7.5,
    "shard": 5
   },
+  "tests/test_g0576_bedrock_roles.py": {
+   "seconds": 7.5,
+   "shard": 4
+  },
   "tests/test_g0577_parallel_proof.py": {
    "seconds": 7.5,
    "shard": 3
