@@ -929,7 +929,8 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
         testers = roleseats.pool(root, "tester", testers)  # G-0447: every helper that is on and can read takes part
         need = -(-max(p.size for p in packets_now) * 3 // 2) if packets_now else 0  # the same figure `goal approve` checks (umwayi/goal.py)
         builders = _fit_timeout(root, builders, need, out)  # G-0599: skipped before approval is asked, never when all would be
-        testers = _fit_timeout(root, testers, need, out)
+        # G-0606: only the BUILDER's timeout is checked by `goal approve` (umwayi/goal.py), so testers are never skipped on it: e2e28 skipped
+        # every tester and guide whose timeout is 10 minutes and the draw saw a handful of names.
         builders = builders or roleseats.all_eligible(root, "builder")  # G-0504: a project with no list draws from every free helper, not the last builder
         testers = testers or roleseats.all_eligible(root, "tester")
         if builders:

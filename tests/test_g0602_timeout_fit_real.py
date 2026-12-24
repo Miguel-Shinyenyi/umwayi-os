@@ -1,6 +1,7 @@
 """G-0602 (G-0388 point 1): the real `panelstep._approve_as_before` with the timeout fit NOT patched. The tests of
 tests.test_panel_approves patch `_fit_timeout` to keep the old refusal fallback reachable; these two run it for real."""
 
+import unittest
 from unittest import mock
 
 from deploy import panelstep
@@ -41,3 +42,13 @@ class TimeoutFitRealTests(Case):
         ok, _builder = self.approve(("oc-short",))
         self.assertFalse(ok)
         self.assertEqual(self.skips(), [], self.said)
+
+
+class TesterNeverSkippedTests(unittest.TestCase):
+    """G-0606: a tester with a short timeout is not skipped; `goal approve` checks the builder's timeout only."""
+
+    def test_the_draw_calls_the_timeout_fit_for_builders_only(self):
+        import inspect
+        text = inspect.getsource(panelstep._approve_as_before)
+        self.assertIn("builders = _fit_timeout(", text)
+        self.assertNotIn("testers = _fit_timeout(", text)
