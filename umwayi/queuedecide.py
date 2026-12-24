@@ -29,8 +29,8 @@ TOLD = ".umwayi/queue-told.json"  # G-0544: row id -> fingerprint of the row tex
 MAX_RECHECKS = 5
 LINE_BUILT = "Queue row %s closed: pull request %d merged and named it."
 BUILT_REASON = "built_by_pr"
-_CLOSES = re.compile(r"^[ \t]*Closes queue rows:[ \t]*([^\r\n]*)$", re.MULTILINE)
-_ROWID = re.compile(r"Q-[A-Z]?[0-9]{4,}")
+_CLOSES = re.compile(r"^[ \t>*_\-+]*Closes queue rows:?[ \t*_]*([^\r\n]*)", re.MULTILINE)  # Q-1255: a list dash, bold marks or CRLF do not hide the line
+_ROWID = re.compile(r"(?<![A-Za-z0-9-])Q-[A-Z]?[0-9]{4,}(?![A-Za-z0-9])")  # a trailing full stop or bracket does not hide the last id
 MAX_ROWS_PER_TICK = 3  # with no clock given
 MIN_ROWS_PER_SLICE, MAX_ROWS_PER_SLICE = 3, 12  # G-0455: with a clock the step takes rows until its share of the slice is used, at least 3 and at most 12
 MAX_FILE = 16 * 1024
@@ -170,8 +170,8 @@ def named_rows(body) -> list:
     """The row ids of every `Closes queue rows: Q-NNNN, Q-NNNN` line of a pull request body, in order, once each. Pure; ids only."""
     found = []
     for m in _CLOSES.finditer(body if isinstance(body, str) else ""):
-        for x in re.split(r"[ ,]+", m.group(1).strip()):
-            if _ROWID.fullmatch(x) and x not in found:
+        for x in _ROWID.findall(m.group(1)):
+            if x not in found:
                 found.append(x)
     return found
 
@@ -186,7 +186,9 @@ def close_built(root, number, body, when, out) -> list:
         rows = {r.id: r for r in taskqueue.list_rows(Path(root), status="open")}
         for rid in named_rows(body):
             row = rows.get(rid)
-            if row is None or row.kind not in taskqueue.KINDS or never_word(row) is not None:
+            if row is None or row.kind not in taskqueue.KINDS:
+                continue
+            if never_word(row) is not None:
                 continue
             taskqueue.close(Path(root), rid, when, reason=BUILT_REASON)
             out(LINE_BUILT % (rid, number))

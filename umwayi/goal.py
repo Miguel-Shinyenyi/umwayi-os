@@ -59,7 +59,7 @@ from umwayi import agents, anyproject, budget, enforce, fsutil, goalbudget, goal
 from umwayi import goalclaim, goalpacket as gp, goalrun as gr, goalstate as gs
 from umwayi import gapfeed, goalfix, goalpropose as gpr, needsyou, queuedecide, roundloop
 from umwayi import goalwatch as gw, guidance, kill, logbook, rules, taskqueue, units
-from umwayi import goalwhy, goalworktree, roleseats, routeplatform
+from umwayi import goalwhy, goalworktree, refusalnote, roleseats, routeplatform
 from umwayi import scribe
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
@@ -301,6 +301,9 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
         except UmwayiError:
             turns = ""
         ctx.warn(f"No: the plan of goal {goal} was refused ({word}).{turns} {tail}")
+        why = refusalnote.cause_of(ctx.root, goal)  # Q-1256, Q-1257: the agent, the platform and the cause, in one fixed form
+        if why:
+            ctx.warn(f"Refused plan of goal {goal}: {why}")
         try:  # G-0524: an unproven guide whose plan was refused is out as a guide for 4 hours; its round is not used up
             line = roleseats.mark_guide_out(ctx.root, gs.read_goal(ctx.root, goal).get("guide"), o.word or "refused")
             if line:
@@ -514,7 +517,7 @@ def _next_row(ctx):
             continue
         if free and free[-1][0] == goals[-1][0]:  # G-0527: the newest plan was refused by an unproven guide and uses no round: said once, as it is new
             name, g = free[-1]
-            ctx.say(roundloop.free_line(row.id, len(counted) + 1, cap, name, g.get("guide"), g["refused"]))
+            ctx.say(roundloop.free_line(row.id, len(counted) + 1, cap, name, g.get("guide"), g["refused"], refusalnote.cause_of(ctx.root, name)))  # Q-1256
         ctx.say(roundloop.round_line(row.id, len(counted), cap))
         if asks:
             ctx.say(f"{asks} older queue row(s) ask you to decide about a gap and were passed over: nothing is planned from them.")
@@ -2005,7 +2008,7 @@ def report_lines(ctx, goal):
     if _open_mode(ctx):  # Muse try 6, step 19: the spend over the fixed budget, plainly, marked not enforced
         spent_line = _open_spend_line("goal", _spent(ctx, goal), g["goal_budget_uu"])
         plan_line = _open_plan_line(gs.plan_used_uu(g), g["plan_budget_uu"], g["refused"], _refused_words(g, ctx))
-    lines += ["## The goal", "", spent_line, plan_line,
+    lines += ["## The goal", "", spent_line, plan_line, *(refusalnote.report_line(ctx.root, goal) if g["refused"] else []),
               "- Needs you: " + (", ".join(needs) or "nothing"),
               "- Waiting for your merge: " + (", ".join(review) or "nothing")]
     d = _docs_line(ctx)

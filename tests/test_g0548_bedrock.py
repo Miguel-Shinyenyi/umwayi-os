@@ -469,7 +469,7 @@ class SpendTests(unittest.TestCase):
     def test_tokens_are_priced_at_the_rates_of_units(self):
         u = self.load_units()
         reading = units.reading(u, "bedrock", self.report({"input": 1_000_000, "output": 500_000}), True, 10 ** 6)
-        self.assertEqual((reading.tag, reading.micros), (units.DECLARED, 1_000_000 + 1_500_000))
+        self.assertEqual((reading.tag, reading.micros), (units.MEASURED, 1_000_000 + 1_500_000))  # Q-1259
         small = units.reading(u, "bedrock", self.report({"input": 120, "output": 45}), True, 10 ** 6)
         self.assertEqual(small.micros, 120 * 1 + 45 * 3)  # micros per million tokens at 1 and 3 dollars
 

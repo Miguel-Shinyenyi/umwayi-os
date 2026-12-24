@@ -827,8 +827,18 @@ def reading(units: Units, platform: str, report: dict | None, started: bool, res
         so_far = current_micros(units, platform, report) or 0
         return Reading(UNKNOWN, max(reserved, so_far), f"the telemetry was not valid ({report['invalid']}); "
                                                          "settled at the full reservation")
+    if report is not None and "event_micros" not in report and report.get("tokens") and not report.get("metric_seen") \
+            and (p is None or p.reading in ("usd_micros", "tokens")):
+        # Q-1259: a route that prints its own token counts (Bedrock `converse` usage) is measured: the counts are its own reply, the
+        # price is the models rate row of units.yaml. A model or type without a rate row counts at the worst case and says so.
+        priced = price_tokens(units, report["tokens"])
+        if priced is not None:
+            return Reading(MEASURED, priced, "token counts of the route's own reply at the models rates in units.yaml")
+        missing = sorted({m for (m, t), n in report["tokens"].items() if n and units.models.get(m, {}).get(t) is None})
+        return Reading(UNKNOWN, worst, f"token counts arrived for {platform}, but units.yaml has no models rate for: "
+                       + (", ".join(missing[:4]) or "a model") + " (the owner adds it)")
     if report is not None and (p is None or p.reading == "usd_micros"):
-        if report.get("requests"):
+        if report.get("requests") and "event_micros" in report:
             return Reading(MEASURED, report["event_micros"], "the api_request events of the agent's own report")
         if report.get("metric_seen"):
             return Reading(MEASURED, report["metric_micros"], "the claude_code.cost.usage metric of the agent's "
@@ -840,7 +850,7 @@ def reading(units: Units, platform: str, report: dict | None, started: bool, res
             return Reading(UNKNOWN, worst, "token counts arrived for a model or type without a rate")
         return Reading(UNKNOWN, worst, "no report arrived")
     if p is None:
-        return Reading(UNKNOWN, worst, f"units.yaml declares nothing for {platform}")
+        return Reading(UNKNOWN, worst, f"units.yaml declares nothing for {platform}: no platforms.{platform} row, so a run of it counts at the worst case")
     if p.reading == "runs":
         return Reading(DECLARED, p.run_micros.value, "one run at platforms." + platform + ".run_micros")
     if p.reading == "credits":

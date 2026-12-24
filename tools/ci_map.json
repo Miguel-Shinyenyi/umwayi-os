@@ -529,6 +529,7 @@
   "tests/test_g0554_bedrock_opencode.py": ["docs"],
   "tests/test_g0556_gap_waits.py": ["umwayi.json"],
   "tests/test_g0557_harness_gaps.py": [],
+  "tests/test_g0558_logs.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

@@ -1842,13 +1842,27 @@ QUEUE_QUESTION = ("Accept means the recommendation is right and safe for this pr
 
 
 def merged_pulls(root, limit=30) -> list:
-    """(number, body) of the newest merged pull requests, read only through gh. Unreadable: an empty list."""
+    """(number, body) of the newest merged pull requests, read through gh. Q-1255: when gh gives nothing, the merge commits of git
+    (`Merge pull request #N`, subject and body) are read instead. Unreadable: an empty list."""
     try:
         p = subprocess.run(["gh", "pr", "list", "--state", "merged", "--limit", str(limit), "--json", "number,body"], cwd=str(root),
                            capture_output=True, text=True, timeout=120, check=False)
         data = json.loads(p.stdout) if p.returncode == 0 else []
-        return [(d["number"], d.get("body") or "") for d in data if isinstance(d, dict) and isinstance(d.get("number"), int)]
+        got = [(d["number"], d.get("body") or "") for d in data if isinstance(d, dict) and isinstance(d.get("number"), int)]
     except (OSError, ValueError, subprocess.SubprocessError, TypeError):
+        got = []
+    if got:
+        return got
+    try:
+        p = subprocess.run(["git", "log", "--merges", "-n", str(limit), "--format=%x1e%B"], cwd=str(root), capture_output=True, text=True,
+                           timeout=60, check=False)
+        found = []
+        for chunk in (p.stdout.split("\x1e") if p.returncode == 0 else []):
+            m = re.match(r"\s*Merge pull request #([0-9]+)", chunk)
+            if m:
+                found.append((int(m.group(1)), chunk))
+        return found
+    except (OSError, subprocess.SubprocessError):
         return []
 
 

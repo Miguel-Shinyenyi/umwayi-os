@@ -63,7 +63,7 @@ from umwayi import agents, anyproject, budget, fsutil, goalbudget, goaldocs, goa
 from umwayi import diligence, goalci, goalclaim
 from umwayi import goalpacket as gp
 from umwayi import goalstate as gs, goalwatch as gw, goalwhy, goalworktree
-from umwayi import enforce, failurectx, guardask, handover, kill, logbook, panel, routeplatform, rules, runlock, scribe, seats, taskqueue, units, usagepause, watched
+from umwayi import enforce, failurectx, guardask, handover, kill, logbook, panel, refusalnote, routeplatform, rules, runlock, scribe, seats, taskqueue, units, usagepause, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 try:
@@ -6329,6 +6329,7 @@ class _PlanRun(_Run):
         if word is None:
             res, word = self.replan_for_faults(res, nonce, argv, agent, platform, repo, feedback, sizes, places)
         if word is not None:
+            self.note_refusal(res, agent, platform, word)  # Q-1256, Q-1257
             with self.locked():
                 gs.refuse_plan(self.root, self.goal, agent, word, when=e.when(), now=e.now(), plan_spent_uu=res.spent_uu,
                                context=getattr(self, "refused_context", None),
@@ -6344,6 +6345,28 @@ class _PlanRun(_Run):
                 self.drop_plan_worktree()
             raise _Done(Outcome(2, "plan", "", word))
         return res
+
+    def note_refusal(self, res, agent, platform, word):
+        """Q-1256, Q-1257: keep the agent, the platform, a fixed form cause and the redacted head of the reply of a refused plan
+        (`umwayi/refusalnote.py`). Never raises."""
+        try:
+            detail = None
+            for attr, make in (("refused_context", gs.refused_context_words), ("refused_size", gs.refused_size_words),
+                               ("refused_shape", gs.refused_shape_words)):
+                value = getattr(self, attr, None)
+                if value:
+                    detail = make(value)
+                    break
+            try:
+                reply = res.reader.tagged_text()
+            except (AttributeError, ValueError):
+                reply = ""
+            if not reply:
+                reply = " ".join(str(x) for x in (getattr(getattr(res, "reader", None), "tail", None) or [])[-3:])
+            cause = refusalnote.describe(agent, platform, word, getattr(self, "refused_exit", None), getattr(self, "refused_last", None), detail)
+            refusalnote.note(self.root, self.goal, agent, platform, cause, reply)
+        except Exception:  # noqa: BLE001  a note never fails the run
+            pass
 
     def replan_for_size(self, res, nonce, argv, agent, platform, repo, feedback, sizes, places):
         """A plan refused because one task's context is over the size limit goes back to the planner once, with the
