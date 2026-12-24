@@ -27,7 +27,7 @@ from umwayi import routeplatform
 
 TOOL = driver.TOOL
 LABEL = "cooperative"
-# No API key of any kind is passed on to a container, and none is read (G-0304 PR 4, the owner 2026-12-17: every helper
+# No API key of any kind is passed on to a container as an environment variable, and none is read from one (G-0304 PR 4, the owner 2026-12-17: every helper
 # is a signed-in CLI on a subscription). `MUSE_API_KEY` never worked (muse reads `META_API_KEY`, and `child_env` of
 # umwayi/muse.py removes every such name before a Muse start). `CLAUDE_CODE_OAUTH_TOKEN` is not an API key: it is the
 # subscription token that `claude setup-token` prints, set from the Secret umwayi-cli-signin. `child_environ` also drops
@@ -171,6 +171,7 @@ SIGNIN_REPAIR = {
                            ("agy", "agy login"))},
     **{name: f"the owner signs in once with `{name}` in the login container (its help shows no login command; docs/modal-deploy.md)"
        for name in ("droid", "vibe")},
+    "bedrock": "the owner runs `aws configure` in the login container with HOME=/logins; the files in ~/.aws stay on the Volume (docs/bedrock.md)",  # G-0548
 }
 
 
@@ -194,6 +195,7 @@ _EMAIL = re.compile(r"[^\s@:;,<>()\"']+@[^\s@:;,<>()\"']+")
 _BEARER = re.compile(r"(?i)\bbearer\s+\S+")
 _AFTER_WORD = re.compile(r"(?i)(\b(?:\w+[_-])?(?:token|key|secret|password)\b[^:=\n]*)[:=].*$")  # G-0379: api_key=, db-password: too
 _RUN = re.compile(r"[A-Za-z0-9_\-]{20,}")
+_AWS_SECRET = re.compile(r"(?<![A-Za-z0-9/+])(?=[A-Za-z0-9/+]*[A-Z])(?=[A-Za-z0-9/+]*[a-z])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])")  # G-0548: an AWS secret access key, `/` and `+` break the run of 20
 _UUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")  # G-0409: a session or thread id
 _LONGID = re.compile(r"\b(?:[A-Za-z]{2,10}[-_])?[0-9a-fA-F]{32,}\b")  # G-0410: hermes ids (`local-` and 64 hex), thread ids: one kept character, shown as `<id>`
 _ID_MARK = "\x02"
@@ -221,7 +223,7 @@ def scrub_head(text) -> str | None:
     cleaned = _BEARER.sub("", _EMAIL.sub("", cleaned))
     cleaned = _LONGID.sub(_ID_MARK, _UUID.sub(_ID_MARK, cleaned))  # G-0409: an id is shown as `<id>` and counts as kept, so `session <id> not found` is not dropped as mostly a secret
     cleaned = "".join(c for c in cleaned if c in _KEEP)
-    cleaned = _RUN.sub(_MARK, cleaned)
+    cleaned = _RUN.sub(_MARK, _AWS_SECRET.sub(_MARK, cleaned))
     cleaned = re.sub(_MARK + r"(?:\." + _MARK + r")+", _MARK, cleaned)
     cleaned = " ".join(cleaned.split())
     kept = len(cleaned.replace(_MARK, ""))

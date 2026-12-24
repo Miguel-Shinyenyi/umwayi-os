@@ -448,6 +448,10 @@
    "seconds": 7.5,
    "shard": 3
   },
+  "tests/goal/test_g0542_blocked_line.py": {
+   "seconds": 7.5,
+   "shard": 4
+  },
   "tests/goal/test_gen.py": {
    "seconds": 0.6,
    "shard": 4
@@ -1931,6 +1935,42 @@
   "tests/test_g0538_plan_skip.py": {
    "seconds": 7.5,
    "shard": 3
+  },
+  "tests/test_g0541_files_omitted_cap.py": {
+   "seconds": 7.5,
+   "shard": 4
+  },
+  "tests/test_g0543_grok_guide.py": {
+   "seconds": 7.5,
+   "shard": 1
+  },
+  "tests/test_g0544_close_by_merge.py": {
+   "seconds": 7.5,
+   "shard": 2
+  },
+  "tests/test_g0545_stuck_yes.py": {
+   "seconds": 7.5,
+   "shard": 5
+  },
+  "tests/test_g0546_headroom.py": {
+   "seconds": 7.5,
+   "shard": 6
+  },
+  "tests/test_g0548_bedrock.py": {
+   "seconds": 7.5,
+   "shard": 1
+  },
+  "tests/test_g0550_bedrock_bench.py": {
+   "seconds": 7.5,
+   "shard": 2
+  },
+  "tests/test_g0551_bedrock_stop.py": {
+   "seconds": 7.5,
+   "shard": 5
+  },
+  "tests/test_g0552_bedrock_usage.py": {
+   "seconds": 7.5,
+   "shard": 6
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,

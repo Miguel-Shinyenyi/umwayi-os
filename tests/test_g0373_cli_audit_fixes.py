@@ -52,7 +52,7 @@ class SignInCheckTests(unittest.TestCase):
         self.assertNotIn("all", signincheck.COMMANDS["droid"])
         for cli, words in signincheck.COMMANDS.items():
             self.assertFalse({"login", "logout", "exec", "run", "-p", "--print"} & set(words), cli)
-        self.assertEqual(sorted(signincheck.NO_COMMAND), ["copilot", "kimi", "vibe"])
+        self.assertEqual(sorted(signincheck.NO_COMMAND), ["bedrock", "copilot", "kimi", "vibe"])  # G-0548
 
     def test_the_container_step_prints_one_line_per_installed_cli_and_a_fault_is_not_known(self):
         with tempfile.TemporaryDirectory() as tmp:

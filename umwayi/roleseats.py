@@ -19,7 +19,7 @@ import re
 import time
 from pathlib import Path
 
-from umwayi import clienable, fsutil, limitwindows, probecount, rolerotation, routeplatform, routetable, scribe
+from umwayi import clienable, fsutil, headroom, limitwindows, probecount, rolerotation, routeplatform, routetable, scribe
 from umwayi.errors import UmwayiError
 
 KINDS = ("builder", "tester", "guide")
@@ -306,11 +306,23 @@ def all_eligible(root, kind, environ=None) -> tuple:
 
 
 def lru(root, kind, names, helper_of) -> list:
-    """`names` with the agents of the helper that held a seat of `kind` longest ago first, a helper never seated before any that was;
-    the order of `names` breaks a tie. `helper_of`: agent name -> helper word."""
+    """`names` in the draw's order (G-0546, `umwayi/headroom.py`): the helper with the fewest runs per hour of its own usage window first, a
+    tie by the helper that held a seat of `kind` longest ago (a helper never seated first), then the order of `names`. With three or more
+    helpers the one with the most runs goes last while another has less than 70 percent of its count. `helper_of`: agent name -> helper word."""
     ticks = rolerotation.used(root, kind)
     names = list(names)
-    return sorted(names, key=lambda n: (ticks.get(helper_of(n) or "", NEVER), names.index(n)))
+    helpers, kept, _n = headroom.order(root, [helper_of(n) or "" for n in names], ticks)
+    runs = headroom.counts(root, helpers)
+    rank, place, prev = {}, -1, None
+    for h in helpers:  # helpers that tie on rate and last seat share a place, so the order of `names` decides between their agents
+        if h == kept:
+            rank[h] = len(helpers) + 1
+            continue
+        key = (headroom.rate(runs.get(h, 0), h), ticks.get(h, -1))
+        if key != prev:
+            place, prev = place + 1, key
+        rank[h] = place
+    return sorted(names, key=lambda n: (rank.get(helper_of(n) or "", 0), names.index(n)))
 
 
 def mark(root, kind, helper) -> bool:

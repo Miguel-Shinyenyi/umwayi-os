@@ -118,15 +118,26 @@ class BootAndStaleGoals(Stuck):
         gs.change_state(self.root, goal, "T-01", "needs owner", "leftover", when=self.when, now=self.clock())
         self.assertFalse(boot.no_goal_in_play(self.root))
 
-    def test_a_goal_with_no_plan_holds_boot_until_the_driver_stops_it_after_two_days(self):
+    def test_a_goal_with_no_plan_holds_boot_until_the_driver_stops_it_after_one_day(self):
         goal = gs.start_goal(self.root, "Plan the queue task Q-0001: x", "claude-guide", 20, when=self.when, now=int(self.clock()))
         self.assertFalse(boot.no_goal_in_play(self.root))
 
 
 class DriverStopsOldNoPlanGoals(base.Case):
-    def test_only_a_goal_with_no_plan_older_than_two_days_is_stopped_with_one_line(self):
+    def test_the_boundary_a_goal_made_one_day_ago_is_kept_and_one_made_two_days_ago_is_stopped(self):
         from umwayi import goalstate as gs2
-        ages = {"G-0001": 5, "G-0002": 1, "G-0003": 5, "G-0004": 5, "G-0005": 5}
+        ages = {"G-0001": 2, "G-0002": 1, "G-0003": 0}
+        today = datetime.date.fromisoformat(self.driver().today())  # planted by the test driver, no real clock
+        state = rootstate.RootState(False, 0, (), {}, (), {})
+        plain = {"approved": False, "stopped": None, "refused": None, "plan": None}
+        with mock.patch.object(rootstate, "read", lambda root, d: state), \
+                mock.patch.object(rootstate, "created_day", lambda root, n: today - datetime.timedelta(days=ages[n])), \
+                mock.patch.object(gs2, "list_goals", lambda root: sorted(ages)), mock.patch.object(gs2, "read_goal", lambda root, n: dict(plain)):
+            self.assertEqual(self.driver().unplanned_goals(), ["G-0001"])
+
+    def test_only_a_goal_with_no_plan_older_than_one_day_is_stopped_with_one_line(self):
+        from umwayi import goalstate as gs2
+        ages = {"G-0001": 2, "G-0002": 1, "G-0003": 5, "G-0004": 5, "G-0005": 5}
         goals = {"G-0001": {}, "G-0002": {}, "G-0003": {"plan": {"x": 1}}, "G-0004": {"refused": "field"}, "G-0005": {"approved": True}}
         today = datetime.date.fromisoformat(self.driver().today())
 
@@ -141,4 +152,4 @@ class DriverStopsOldNoPlanGoals(base.Case):
             d = self.driver(goal_stop=lambda root, goal: True)
             self.assertEqual(d.unplanned_goals(), ["G-0001"])
             self.assertEqual(d.stop_old_plans(), ["G-0001"])
-        self.assertTrue(any("goal G-0001 had no plan for more than 2 days, so the panel stopped it." in x for x in self.out), self.out)
+        self.assertTrue(any("goal G-0001 had no plan for more than 1 day, so the panel stopped it." in x for x in self.out), self.out)

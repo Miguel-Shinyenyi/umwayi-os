@@ -487,6 +487,23 @@ class AnswerStepTests(Case):
         self.assertEqual(self.vote(goal), "answered_yes", self.out + self.err)
         self.assertEqual(self.task_state(goal), ("queued", "answered"))
 
+    def test_the_not_taken_line_names_the_one_cause_that_applies(self):  # G-0542, G-0545
+        def left():
+            return [x for x in self.out if "is left to the owner:" in x]
+        goal = self.needs_owner("busy")
+        self.terminal = False
+        self.assertEqual(self.vote(goal), "yes")
+        self.assertTrue(left()[-1].endswith("too_few_rows"), left())
+        self.rows("answer")
+        self.assertEqual(self.vote(goal), "yes")
+        self.assertTrue(left()[-1].endswith("no_yes_rule"), left())
+        self.allow("panel_answer")
+        self.terminal = True
+        other = self.needs_owner("config")
+        self.terminal = False
+        self.assertEqual(self.vote(other), "yes")
+        self.assertTrue(left()[-1].endswith("not_a_panel_reason"), left())
+
     def test_any_other_reason_always_goes_to_the_owner(self):
         self.rows("answer")
         self.allow("panel_answer")

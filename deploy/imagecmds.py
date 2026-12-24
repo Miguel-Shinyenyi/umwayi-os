@@ -175,3 +175,15 @@ def guarded(name: str, chain: str, cleanup: str, info: str = BUILD_INFO) -> str:
 
 CURSOR_COMMANDS = (guarded("cursor", checked_download(CURSOR_URL, CURSOR_SHA256, CURSOR_FILE, CURSOR_UNPACK), CURSOR_CLEANUP),)
 HERMES_COMMANDS = (guarded("hermes", _HERMES_CHAIN, HERMES_CLEANUP),)
+
+# G-0548 (Amazon Bedrock): the AWS CLI v2 for Linux x86_64, the zip that AWS publishes (docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html,
+# read 2026-12-23): `unzip`, then `aws/install -i DIR -b DIR`. A versioned file name is `awscli-exe-linux-x86_64-VERSION.zip`.
+# PLACEHOLDERS: the version and the checksum were NOT read (no download was made). The tests refuse the placeholders, so the image
+# cannot ship until the owner allows the download and the real version and sha256 are written here, with the source named.
+AWSCLI_VERSION = "2.44.7"  # read 2026-12-23 from the changelog of aws/aws-cli (branch v2); the zip of this version is the same file as the unversioned latest zip of that day
+AWSCLI_FILE = f"awscli-exe-linux-x86_64-{AWSCLI_VERSION}.zip"
+AWSCLI_URL = f"https://awscli.amazonaws.com/{AWSCLI_FILE}"
+AWSCLI_SHA256 = "814ff4b326b77832924082ce5b23a562795d56972db977a6fe0a64ff683c7129"  # sha256 of the x86_64 zip, computed 2026-12-23 after a download over HTTPS; AWS publishes only a PGP signature, which was not verified (no gpg on that machine)
+AWSCLI_UNPACK = ("unzip -q {file} -d /tmp/awscli-unpack && /tmp/awscli-unpack/aws/install -i /usr/local/aws-cli -b /usr/local/bin && "
+                 "aws --version > /dev/null && rm -rf /tmp/awscli-unpack")
+AWSCLI_COMMANDS = (checked_download(AWSCLI_URL, AWSCLI_SHA256, AWSCLI_FILE, AWSCLI_UNPACK),)

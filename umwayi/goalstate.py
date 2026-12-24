@@ -149,6 +149,13 @@ REFUSED_REQUESTS_KEY = "refused_requests"
 # Muse try 6, fix 3 (Q-0655): the fixed word for a plan refused as `builder` whose requests equal the guide agent's
 # `max_turns` (agents.yaml, claude-code only). True when they are equal, absent otherwise.
 REFUSED_MAX_TURNS_KEY = "refused_max_turns"
+# G-0543: the last printed line of the guide run of a plan refused as `builder`, scrubbed to plain words (`last_line_words`), at most 120
+# characters. It says why a guide that exits at once (no login, no credit, a wrong flag) did so. Optional.
+REFUSED_LAST_KEY = "refused_last"
+LAST_LINE_MAX = 120
+_LAST_URL = re.compile(r"https?://\S+")
+_LAST_BAD = re.compile(r"[^A-Za-z0-9 _.:=,-]+")
+_LAST_OK = re.compile(r"[A-Za-z0-9 _.:=,-]{1,120}")
 # Muse try 6, step 18 (Q-0604): how the goal is published. "task" is one pull request per task, as before; "goal" is
 # one pull request for the whole goal. Optional: a goal approved before this key keeps going as "task".
 PR_MODE_KEY = "pr_mode"
@@ -185,6 +192,27 @@ def _check_refused_requests(v):
     return v
 
 
+def last_line_words(lines):
+    """G-0543: the last non empty line of the printed lines as plain words: secrets, emails and home paths redacted, links and every
+    character outside letters, digits, space and `_.:=,-` dropped, words of 31 or more characters dropped, at most LAST_LINE_MAX
+    characters. None when nothing is left. Never raises."""
+    try:
+        from umwayi import feedback
+        text = next((str(x) for x in reversed(list(lines or [])) if str(x).strip()), "")
+        text = _LAST_URL.sub(" ", feedback.redact(text)[0])
+        words = [w for w in _LAST_BAD.sub(" ", text).split() if len(w) <= 30]
+        out = " ".join(words)[:LAST_LINE_MAX].strip()
+        return out or None
+    except Exception:  # noqa: BLE001  a log line never fails for this
+        return None
+
+
+def _check_refused_last(v):
+    if not (isinstance(v, str) and _LAST_OK.fullmatch(v) and v == v.strip()):
+        raise GoalError("the goal file has the wrong shape")
+    return v
+
+
 def _check_refused_max_turns(v):
     if v is not True:
         raise GoalError("the goal file has the wrong shape")
@@ -203,6 +231,9 @@ def refused_run_words(g):
         parts.append(f"{n} requests")
     if g.get(REFUSED_MAX_TURNS_KEY) is True:
         parts.append("max_turns")
+    last = g.get(REFUSED_LAST_KEY)
+    if isinstance(last, str) and _LAST_OK.fullmatch(last):
+        parts.append(f"last line: {last}")
     return (", " + ", ".join(parts)) if parts else ""
 
 
@@ -274,7 +305,7 @@ def _check_allowances(v):
 
 def _check_goal(obj, goal):
     keys = set(obj) - {PLAN_SPENT_KEY, REFUSED_CONTEXT_KEY, REFUSED_SIZE_KEY, REFUSED_PROTECTED_KEY, REFUSED_SHAPE_KEY, REFUSED_ASK_KEY,
-                       REFUSED_EXIT_KEY, REFUSED_REQUESTS_KEY, REFUSED_MAX_TURNS_KEY, PR_MODE_KEY, ALLOWANCES_KEY, ROUNDS_KEY, REASONS_KEY, PLAN_RECHECKS_KEY}
+                       REFUSED_EXIT_KEY, REFUSED_REQUESTS_KEY, REFUSED_MAX_TURNS_KEY, REFUSED_LAST_KEY, PR_MODE_KEY, ALLOWANCES_KEY, ROUNDS_KEY, REASONS_KEY, PLAN_RECHECKS_KEY}
     if keys != set(GOAL_KEYS) or obj["goal"] != goal or obj["version"] != 1:
         raise GoalError("the goal file has the wrong shape")
     if PR_MODE_KEY in obj and obj[PR_MODE_KEY] not in PR_MODES:
@@ -287,6 +318,8 @@ def _check_goal(obj, goal):
         _check_refused_requests(obj[REFUSED_REQUESTS_KEY])
     if REFUSED_MAX_TURNS_KEY in obj:
         _check_refused_max_turns(obj[REFUSED_MAX_TURNS_KEY])
+    if REFUSED_LAST_KEY in obj:
+        _check_refused_last(obj[REFUSED_LAST_KEY])
     if REFUSED_CONTEXT_KEY in obj:
         _check_refused_context(obj[REFUSED_CONTEXT_KEY])
     if REFUSED_SIZE_KEY in obj:
@@ -311,14 +344,17 @@ def _check_goal(obj, goal):
             raise GoalError("the goal file has the wrong shape")
     if REASONS_KEY in obj:
         r = obj[REASONS_KEY]
-        ok = (isinstance(r, dict) and set(r) in ({"words", "titles"}, {"words", "titles", "files"}) and isinstance(r["words"], dict) and len(r["words"]) <= 12
+        ok = (isinstance(r, dict) and set(r) in ({"words", "titles"}, {"words", "titles", "files"}, {"words", "titles", "files", "suggested_files"}) and isinstance(r["words"], dict) and len(r["words"]) <= 12
               and all(isinstance(k, str) and re.fullmatch(r"[a-z_]{1,24}", k) and isinstance(v, int) and not isinstance(v, bool)
                       and 1 <= v <= 2 for k, v in r["words"].items())
               and isinstance(r["titles"], list) and len(r["titles"]) <= 8
               and all(isinstance(t, str) and len(t) <= 160 for t in r["titles"])
               and (r.get("files") is None or (isinstance(r["files"], list) and len(r["files"]) <= 6
                                               and all(isinstance(t, str) and re.fullmatch(r"[A-Za-z0-9_./ ()-]{1,160}", t)
-                                                      for t in r["files"]))))
+                                                      for t in r["files"])))
+              and (r.get("suggested_files") is None or (isinstance(r["suggested_files"], list) and len(r["suggested_files"]) <= 6
+                                                        and all(isinstance(t, str) and re.fullmatch(r"[A-Za-z0-9_./-]{1,200}", t)
+                                                                for t in r["suggested_files"]))))
         if not ok:
             raise GoalError("the goal file has the wrong shape")
     return obj
@@ -1435,7 +1471,7 @@ def record_plan(root, goal, packets, agent, *, when, now, plan_spent_uu=None):
 
 
 def refuse_plan(root, goal, agent, word, *, when, now, plan_spent_uu=None, context=None, protected=None, ask=None,
-               kept=None, size=None, shape=None, exit_code=None, requests=None, max_turns=None):
+               kept=None, size=None, shape=None, exit_code=None, requests=None, max_turns=None, last=None):
     """A plan that failed a check: the goal stays in `plan` with no packets and the word is recorded (W9.R5.2). For a
     refused context entry, `context` ({"task", "entry", "why"}, W55b) says where and why, never the path. For a plan
     refused as builder, `ask` ({"type"} and maybe "command", G-0095) names the last Ask me first of the guide run,
@@ -1479,6 +1515,10 @@ def refuse_plan(root, goal, agent, word, *, when, now, plan_spent_uu=None, conte
         if word != "builder":
             raise GoalError("only a plan refused as builder names max_turns")
         new[REFUSED_MAX_TURNS_KEY] = _check_refused_max_turns(max_turns)
+    if last is not None:
+        if word != "builder":
+            raise GoalError("only a plan refused as builder names its last line")
+        new[REFUSED_LAST_KEY] = _check_refused_last(last)
     kept_dump = None
     if kept is not None:
         if word != "budget":

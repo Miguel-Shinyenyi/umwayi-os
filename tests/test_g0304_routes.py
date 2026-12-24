@@ -20,7 +20,7 @@ from umwayi import agents, routeprobe, routetable  # noqa: E402
 TODAY = time.strftime("%Y-%m-%d", time.gmtime())  # a fixed date goes stale: a probe older than 30 days no longer counts
 KEY = "sk-" + "planted" + "-" + "z" * 24
 NEW = ("gemini", "antigravity", "codex", "copilot", "vibe", "kimi", "hermes", "amp", "droid", "ollama", "ollama-modal",
-       "cursor", "grok", "auggie", "qwen")
+       "cursor", "grok", "auggie", "qwen", "bedrock")  # G-0548
 
 
 def fake(folder: Path, command: str, body: str) -> None:

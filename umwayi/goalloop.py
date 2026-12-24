@@ -1561,6 +1561,12 @@ def _gate_all(ctx, own_goal_only=False):
                 t = gs.read_task(ctx.root, goal, task)
                 if t["state"] == "needs owner":
                     goals.add(goal)
+                    got = gl.handled_gap(ctx.root, goal, task, t["reason"])
+                    if got is not None:  # G-0547: the panel already handed this task to goal creation; nothing is asked of the owner
+                        lines.append(f"Handled, no action for you: goal {goal} task {task} needs goal creation (reason {t['reason']}): "
+                                     f"gap row {got[0]} is with goal creation (round {got[1]} of {got[2]}). "
+                                     f"Nothing more of goal {goal} starts until that row is built and merged.")
+                        continue
                     what = (f"Nothing more of goal {goal} starts until you answer; the other goals go on."
                             if own_goal_only else "Nothing more starts until you answer.")
                     lines.append(f"Waiting for you: goal {goal} task {task} needs you ({t['reason']}). {what} "

@@ -47,9 +47,9 @@ OWNER, PANEL, MECHANICAL = "owner only", "panel vote", "loop"
 # `test_g0437` pins that, so a new cause cannot wait on the owner without a decision here.
 TABLE = {
     "worktree_leftover": (PANEL, "remove a clean worktree (the branch stays), then yes",
-                          "a clean leftover holds no work the branch lacks; a dirty or unlisted one is the owner's"),
-    "fix_cap": (PANEL, "yes with the next working builder when the last tries ended in a helper fault, else the owner",
-                "a helper fault repeats with the same builder; a failed check is a judgement the panel cannot make from fixed facts"),
+                          "a clean leftover holds no work the branch lacks; one that holds work gets a gap row for goal creation (G-0545); a dirty worktree is the owner's"),
+    "fix_cap": (PANEL, "yes with the next working builder when the last tries ended in a helper fault, else a gap row for goal creation (G-0545)",
+                "a helper fault repeats with the same builder; a failed check is a judgement the panel cannot make from fixed facts, so goal creation plans it"),
     "main_behind_origin": (MECHANICAL, "queued again once the root holds origin/main (Auto-7)", "no decision is left"),
     "run_lock_busy": (PANEL, "yes (a retry, `panel.ANSWER_REASONS`)", "the lock was busy, nothing else"),
     "rules_said_ask": (PANEL, "yes once when the blocked call only reads (`panel.may_answer`)", "the rules stay the owner's"),
@@ -429,21 +429,27 @@ def plan_titles(root, goal) -> list:
         return []
 
 
-def note_refused(root, goal, rounds, words, titles, files=()) -> bool:
+def note_refused(root, goal, rounds, words, titles, files=(), suggested=()) -> bool:
     """Write the round, the reason words and the refused task sentences into the goal record. False when it cannot be written
     or the kill switch is on."""
     try:
         if kill.stopped(kill.state(root)):
             return False
         g = gs.read_goal(root, goal)
-        gs.write_goal(root, goal, dict(g, **{gs.ROUNDS_KEY: int(rounds), gs.REASONS_KEY: dict({"words": dict(words), "titles": list(titles)}, **({"files": list(files)} if files else {}))}))
+        gs.write_goal(root, goal, dict(g, **{gs.ROUNDS_KEY: int(rounds), gs.REASONS_KEY: dict({"words": dict(words), "titles": list(titles)}, **({"files": list(files)} if files else {}), **({"suggested_files": list(suggested)} if files and suggested else {}))}))
         return True
     except (UmwayiError, OSError, KeyError, TypeError, ValueError):
         return False
 
 
 def _omitted_text(files) -> str:
-    return ("Files omitted: " + ", ".join(files) + ". Add them to Files or say in the Goal why the task does not touch them.")[:300]
+    """G-0540: `files` holds `path (name)` entries; the fixed sentence of `planfiles.omitted_line` is made from them."""
+    from umwayi import planfiles
+    pairs = []
+    for e in files:
+        path, _sep, rest = str(e).partition(" (")
+        pairs.append((path, rest.rstrip(")")))
+    return planfiles.omitted_line(pairs)
 
 
 def replan_block(g) -> str:
@@ -462,6 +468,8 @@ def replan_block(g) -> str:
     omitted = r.get("files")
     if omitted:  # G-0500: the pre-vote check names the exact files, after the cap so the line is never cut
         head = head[:400] + " " + _omitted_text(omitted)
+        if r.get("suggested_files"):  # G-0541: from the second refusal, the Files line made by umwayi; the guide's own text stays
+            head += " Suggested Files line: " + ", ".join(r["suggested_files"]) + "."
     return head
 
 

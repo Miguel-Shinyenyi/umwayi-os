@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from deploy import judgelog, notify, projects as pj, rootstate, safety, seed, shadow, testmode
-from umwayi import budget, fsutil, logbook, rolerotation, trouble
+from umwayi import budget, fsutil, headroom, logbook, rolerotation, trouble
 from umwayi.errors import UmwayiError
 
 TOOL = str(Path(__file__).resolve().parent.parent)
@@ -145,7 +145,7 @@ MAX_KEEP_FAILS = 6     # rounds in a row that ended on a failed loop before `kee
 GIVES_UP = ("not_enabled", "deadline_passed")  # only a person changes these: `keep` ends
 ENDED = ("loop_ended", "loop_asked", "loop_failed", "cut", "panel_work", "watchdog")  # how a slice ends when a further one may follow
 MAX_OLD_PLANS = 40  # old plans that were never approved, stopped in one slice
-NO_PLAN_DAYS = 2  # G-0525: a goal that has had no plan for this many days is stopped by the panel (a planning run that was cut leaves one)
+NO_PLAN_DAYS = 1  # G-0525: a goal that has had no plan for this many days is stopped by the panel (a planning run that was cut leaves one)
 ROOT_BEHIND_FILE = "root-behind.json"  # how many slices in a row the root care step left the root behind
 _GOAL_ID = re.compile(r"(?<![\w-])(G-[A-Z]?\d{4,})(?!\d)")
 
@@ -514,12 +514,12 @@ class Driver:
                     continue
                 stopped.append(goal)
                 if goal in unplanned:
-                    self.out(f"Project {self.p.id}: goal {goal} had no plan for more than {NO_PLAN_DAYS} days, so the panel stopped it.")
+                    self.out(f"Project {self.p.id}: goal {goal} had no plan for more than {NO_PLAN_DAYS} day, so the panel stopped it.")
                 try:
                     logbook.append(self.root, logbook.Entry(
                         shadow.log_today(self.root, self.today()), "umwayi deploy",
                         f"Old plan stop of project {self.p.id}: goal {goal} was stopped",
-                        (f"it had no plan for more than {NO_PLAN_DAYS} days; it was stopped with umwayi goal stop" if goal in unplanned else
+                        (f"it had no plan for more than {NO_PLAN_DAYS} day; it was stopped with umwayi goal stop" if goal in unplanned else
                          "its plan still waited for approval and a goal with a higher number was approved since; "
                          "it was stopped with umwayi goal stop"),
                         "Nothing else was changed by this entry."))
@@ -882,6 +882,7 @@ class Driver:
         self.print_role_candidates()  # G-0485
         before = rootstate.read(self.root, self.today())
         shadow.BESIDE = getattr(self.p, "lanes", False) is True  # a judge of the review lane runs beside a build
+        self._slice_from = int(time.time())  # G-0546: the slice start, for the reserve lines
         loop_from = self.mono()
         result = self.slice()
         loop_s = int(self.mono() - loop_from)
@@ -919,6 +920,9 @@ class Driver:
         self.out(judgelog.counts_line())  # G-0499: judge runs of the slice so far, with the slow_start and timeout lines
         self.out(self.phases_line())  # G-0485
         self.out(rolerotation.use_line(self.root))  # G-0504: who held a builder, tester or guide seat today
+        for line in [headroom.use_line(self.root), *headroom.kept_lines(self.root, getattr(self, "_slice_from", 0))]:
+            if line:
+                self.out(line)  # G-0546: runs per helper inside its usage window, and a helper kept in reserve
         self.out(f"Panel turns: answers {self._answer_turns[0]} of {self._answer_turns[1]}")
         skips = getattr(self, "_answer_skips", [])
         if skips:  # G-0525: e2e 16 said `answers 0 of 2` and not why
@@ -1714,6 +1718,10 @@ class Driver:
                 if f"answer:{goal}:{task}" in voted:
                     if auto and self.recheck_due(goal, task, rows.get(f"answer:{goal}:{task}")):
                         later.append(("answer", goal, task, builder))  # G-0453: a vote asked again is a recheck: it goes last
+                        continue
+                    if auto and panelstep.hand_voted(str(self.root), goal, task, rows.get(f"answer:{goal}:{task}"), out=self.out,
+                                                     environ=self.environ):  # G-0545: a kept yes or no ends in the gap row, no new vote
+                        self._answer_skips.append(f"{goal} {task} handed_to_goal_creation")
                         continue
                     if not (auto and self.silent_retry_due(file, goal, task)):  # G-0536: a silent vote is no vote
                         self._answer_skips.append(f"{goal} {task} already_voted")

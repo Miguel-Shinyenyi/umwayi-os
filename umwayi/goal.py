@@ -60,6 +60,7 @@ from umwayi import goalclaim, goalpacket as gp, goalrun as gr, goalstate as gs
 from umwayi import gapfeed, goalfix, goalpropose as gpr, needsyou, queuedecide, roundloop
 from umwayi import goalwatch as gw, guidance, kill, logbook, rules, taskqueue, units
 from umwayi import goalwhy, goalworktree, roleseats, routeplatform
+from umwayi import scribe
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 OK, NO, ASK, USAGE = 0, 2, 3, 64
@@ -2146,6 +2147,18 @@ def _fix_why(head, o):
     return ()
 
 
+def _fix_blocked_line(head, events, n):
+    """G-0542: the line after a fix try that failed with the cause `tool_blocked_by_rule`: WHICH kind of call the rules gate refused and by
+    WHICH rule, so the slice log says it (the owner cannot read the Volume). Only the fixed words the block record keeps: the action type,
+    for a shell call the command word, the rule id or `none`. Never helper text. A tuple of 0 or 1 line."""
+    last = [(c, i) for k, c, i in goalfix.earlier_failures(events, n + 1) if k == n]
+    if not last or last[-1][0] != "tool_blocked_by_rule" or not isinstance(last[-1][1], dict):
+        return ()
+    b = last[-1][1]
+    what = scribe.scrub_message(b["type"] + (f" ({b['command']})" if "command" in b else ""), 80)
+    return (f"{head}: a tool was blocked: {what} by rule {b['rule']}: the builder was told.",)
+
+
 def fix_run(ctx, goal, task):
     """`goal fix G T --run`: one fix try of a failed task (docs/goal-fix-loop-design.md, part 2), by the supervisor's
     `run_fix_try` under the goal lock. The W9 rule changes for fix tries only: nothing retries by itself, and each try
@@ -2181,6 +2194,8 @@ def fix_run(ctx, goal, task):
     failed = after.count("failed")
     head = f"Fix try {len(after)} of task {task} of goal {goal}"
     why = _fix_why(head, o)  # G-0537
+    if counted:
+        why = why + _fix_blocked_line(head, _events(ctx, goal, task)[0], len(after))  # G-0542
     if counted and after[-1] == "passed":
         t = gs.read_task(ctx.root, goal, task)
         ctx.say(f"{head} passed: the task is in review again on branch {t['branch']}, tip {t['tip'][:12]}. Merge it "

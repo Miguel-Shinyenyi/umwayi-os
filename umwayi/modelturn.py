@@ -13,7 +13,7 @@ import os
 import time
 from pathlib import Path
 
-from umwayi import kill, limitwindows
+from umwayi import headroom, kill, limitwindows
 
 MODELS_USED_UP = "models-used-up.json"  # in the root's state folder: which model said its limit is reached, and the epoch it is tried again (G-0456; an old file holds a day)
 
@@ -96,7 +96,10 @@ def mark_helper_limit(root, agent, today: str, now=None) -> bool:
         if until is None:
             return False
         from umwayi import roleseats
-        return bool(roleseats.mark_helper(root, agent.platform, until=until, now=now) and roleseats.mark_out(root, agent.name, until=until, now=now))
+        marked = bool(roleseats.mark_helper(root, agent.platform, until=until, now=now) and roleseats.mark_out(root, agent.name, until=until, now=now))
+        if marked:
+            headroom.reset(root, agent.platform, until=until, now=now)  # G-0546
+        return marked
     except Exception:  # noqa: BLE001  unreadable state never refuses a run
         return False
 
@@ -117,7 +120,10 @@ def mark_helper_after_judge_limit(root, agent_name: str, until, today: str, now=
         if not spent:
             gone = roleseats.out_today_names(root, now=t) | {agent_name}
             spent = all(a.name in gone for a in loaded if a.platform == me.platform)
-        return bool(spent and roleseats.mark_helper(root, me.platform, until=int(until), now=t))
+        marked = bool(spent and roleseats.mark_helper(root, me.platform, until=int(until), now=t))
+        if marked:
+            headroom.reset(root, me.platform, until=int(until), now=t)  # G-0546
+        return marked
     except Exception:  # noqa: BLE001  unreadable state never refuses a run
         return False
 
@@ -129,7 +135,10 @@ def note_usage_limit(root, agent_name: str, today: str, platform=None, text="", 
         from umwayi import roleseats
         t = _now(now)
         roleseats.log_limit_text(root, agent_name, text, t)
-        return bool(roleseats.mark_out(root, agent_name, until=limitwindows.parse_reset(text, t), now=t, window=limitwindows.window_s(platform, t)))
+        marked = bool(roleseats.mark_out(root, agent_name, until=limitwindows.parse_reset(text, t), now=t, window=limitwindows.window_s(platform, t)))
+        if marked and platform:  # G-0546: the window is restored at the return time
+            headroom.reset(root, platform, until=roleseats.read_until(root, roleseats.LIMIT_FILE, "names").get(agent_name), now=t)
+        return marked
     except Exception:  # noqa: BLE001
         return False
 
@@ -140,7 +149,10 @@ def note_helper_limit(root, platform, text="", now=None) -> bool:
     try:
         from umwayi import roleseats
         t = _now(now)
-        return bool(roleseats.mark_helper(root, platform, until=limitwindows.parse_reset(text, t), now=t, window=limitwindows.window_s(platform, t)))
+        marked = bool(roleseats.mark_helper(root, platform, until=limitwindows.parse_reset(text, t), now=t, window=limitwindows.window_s(platform, t)))
+        if marked:
+            headroom.reset(root, platform, until=roleseats.read_until(root, roleseats.HELPER_FILE, "helpers").get(platform), now=t)
+        return marked
     except Exception:  # noqa: BLE001
         return False
 

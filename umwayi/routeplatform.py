@@ -22,7 +22,7 @@ from umwayi import clisession
 from umwayi import routetable
 
 BUILT = ("copilot", "codex", "droid", "vibe", "antigravity")  # G-0388: each passed one real smoke on the Mac (a verdict line through its own reader)
-TRIAL = ("cursor", "grok", "hermes")  # G-0391: a shape and the words of the CLI's own --help, not proven yet (G-0398: amp, gemini, kimi left, see FREE_RULE)
+TRIAL = ("cursor", "grok", "hermes", "bedrock")  # G-0548: Bedrock is a trial route (a failure is logged and shuffled), no session shape: FILE_PROMPT. G-0391: a shape and the words of the CLI's own --help, not proven yet (G-0398: amp, gemini, kimi left, see FREE_RULE)
 # G-0398 (Q-1163): the Mac test of 2026-12-21 showed three CLIs that cannot run on the free rule. They stay declared, a start is refused
 # with the fixed words `not usable on the free rule (REASON)`, and the reason is one fact of that test, never a guess.
 FREE_RULE = {"amp": "needs paid credits", "kimi": "no read only turn", "gemini": "client retired for individuals"}
@@ -44,6 +44,105 @@ NO_SHAPE_WORD = "not built yet (no session shape)"
 WHY_REFUSED = {}  # G-0391: a smoke that failed on the Mac no longer refuses a start; a trial CLI starts and its failure is logged
 SHAPE_OF = {"antigravity": "agy"}  # the route name of a CLI whose session shape has another word (`umwayi/clisession.py`)
 MAX_REPLY = 64 * 1024
+
+# G-0548: Amazon Bedrock through `aws bedrock-runtime converse` (AWS CLI v2). A FILE_PROMPT route has no session (every call is one Converse
+# call, so nothing is resumed) and its prompt never sits on the command line: `agents.py` writes the messages JSON to a private file and the
+# argv holds only `file://PATH`. The model id always comes from the agent row (`models:`), never from this module. Text only: the Converse call
+# has no tools here, so a builder (`writes: true`) is refused.
+FILE_PROMPT = ("bedrock",)
+BEDROCK_REGION = "us-east-1"  # the default; units.yaml `providers.bedrock.region` overrides it (passed as `--region`, never in the environment)
+BEDROCK_MAX_TOKENS = 4096  # `--inference-config maxTokens=N`: the longest reply of one call
+_REGION = re.compile(r"[a-z]{2}(?:-[a-z]+)+-[0-9]{1,2}")
+BEDROCK_ANTHROPIC_LINE = "Bedrock: Anthropic models are not used on this route (Marketplace agreement)"
+BEDROCK_NO_MODEL_LINE = "Bedrock: no model id named; list the ids in `models:` of the agent row"
+BEDROCK_TEXT_ONLY_LINE = "Bedrock: this route is text only (no tools), so it takes no agent that writes"
+BEDROCK_NO_LOGIN_LINE = "Bedrock: no AWS login found, route off"
+
+
+def aws_login_found(home) -> bool:
+    """True when `~/.aws/credentials` or `~/.aws/config` is a regular, non empty file under `home` (`aws configure` wrote it). Only the existence
+    and the size are read: no file is opened and no content is read, so no key is touched."""
+    import os
+    if not isinstance(home, str) or not home:
+        return False
+    for name in ("credentials", "config"):
+        try:
+            path = os.path.join(home, ".aws", name)
+            if os.path.isfile(path) and not os.path.islink(path) and os.stat(path).st_size > 0:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+# G-0549: the owner's list of Bedrock model families (owner order 2026-12-23: only gpt-oss, Qwen, Kimi, GLM, Gemma, MiniMax, Nova and Ergo, and
+# nothing marked Legacy). Source: AWS model cards, read 2026-12-23. Legacy status changes (Kimi K3 went Legacy on 2026-12-16), so recheck before
+# a change, per provider: aws bedrock list-foundation-models --by-provider PROVIDER --region us-east-1
+#   --query "modelSummaries[].[modelId,modelLifecycle.status]" --output text   (a profile only id, such as global.amazon.ergo-1.0, needs the card).
+# An id is compared after one optional `us.`, `global.` or `eu.` profile prefix is cut off, in lower case.
+BEDROCK_PROFILE_PREFIXES = ("us.", "global.", "eu.")
+BEDROCK_FAMILIES = ("openai.gpt-oss", "qwen.", "moonshot.", "moonshotai.", "zai.", "google.gemma", "minimax.", "amazon.nova", "amazon.ergo")
+BEDROCK_LEGACY = frozenset((
+    "qwen.qwen3-coder-480b-a35b-v1:0", "qwen.qwen3-coder-30b-a3b-v1:0", "moonshotai.kimi-k2.5", "moonshot.kimi-k2-thinking", "moonshotai.kimi-k3",
+    "zai.glm-4.7", "zai.glm-4.7-flash", "zai.glm-5", "zai.glm-5.3", "google.gemma-3-4b-it", "google.gemma-3-12b-it", "google.gemma-3-27b-it",
+    "minimax.minimax-m2", "minimax.minimax-m2.1"))
+BEDROCK_NOT_CONVERSE = frozenset(("amazon.nova-canvas", "amazon.nova-reel", "amazon.nova-2-sonic", "amazon.nova-2-5-sonic",
+                                  "amazon.nova-2-multimodal-embeddings"))
+BEDROCK_NOT_TEXT_WORDS = ("embed", "canvas", "reel", "sonic")  # any id with one of these words is no Converse text model
+BEDROCK_NOT_LISTED_LINE = "Bedrock: model ID is not in the owner's list (gpt-oss, Qwen, Kimi, GLM, Gemma, MiniMax, Nova, Ergo)"
+BEDROCK_LEGACY_LINE = "Bedrock: model ID is marked Legacy or is not a text model on its AWS card"
+
+
+def bedrock_refused(model):
+    """The fixed refusal line for a model id the route does not take, or None. In order: an Anthropic model (`anthropic` or `claude` in it,
+    any case; its first call creates an AWS Marketplace agreement that can bill outside the credits, guide G-0376); an id outside the
+    owner's families (BEDROCK_FAMILIES); an id on the Legacy set or a model that is no Converse text model."""
+    low = model.lower() if isinstance(model, str) else ""
+    if "anthropic" in low or "claude" in low:
+        return BEDROCK_ANTHROPIC_LINE
+    bare = low
+    for prefix in BEDROCK_PROFILE_PREFIXES:
+        if low.startswith(prefix):
+            bare = low[len(prefix):]
+            break
+    if not bare.startswith(BEDROCK_FAMILIES):
+        return BEDROCK_NOT_LISTED_LINE
+    if bare in BEDROCK_LEGACY or bare in BEDROCK_NOT_CONVERSE or any(w in bare for w in BEDROCK_NOT_TEXT_WORDS):
+        return BEDROCK_LEGACY_LINE
+    return None
+
+
+def bedrock_argv(command_path, model, messages_file, region=None) -> list:
+    """G-0548: the argument list of one Bedrock Converse call: `aws bedrock-runtime converse --model-id ID --messages file://PATH
+    --inference-config maxTokens=N --region R --output json --no-cli-pager`. No prompt and no key is in it. `messages_file` is the path of
+    the private file that holds `[{"role":"user","content":[{"text":PROMPT}]}]` (`bedrock_messages`). Raises ValueError with a fixed line."""
+    if not isinstance(model, str) or not model_word_ok(model):
+        raise ValueError(BEDROCK_NO_MODEL_LINE)
+    refused = bedrock_refused(model)  # G-0549: the Anthropic line, the owner's families, the Legacy set
+    if refused:
+        raise ValueError(refused)
+    where = region if isinstance(region, str) and _REGION.fullmatch(region) else BEDROCK_REGION
+    return [command_path, "bedrock-runtime", "converse", "--model-id", model, "--messages", "file://" + str(messages_file),
+            "--inference-config", f"maxTokens={BEDROCK_MAX_TOKENS}", "--region", where, "--output", "json", "--no-cli-pager"]
+
+
+def bedrock_messages(prompt) -> str:
+    """The text of the messages file: one user message with the prompt as one text block (the Converse `messages` shape)."""
+    import json
+    return json.dumps([{"role": "user", "content": [{"text": prompt if isinstance(prompt, str) else ""}]}])
+
+
+def bedrock_usage(text):
+    """The token counts of a Bedrock reply as {"input": n, "output": n, ...}, or None (`clisession.converse_usage`)."""
+    return clisession.converse_usage(text)
+
+
+def bedrock_input_total(usage) -> int:
+    """G-0552: the input tokens that count for spend: inputTokens plus cache read plus cache write plus the unsplit rest of totalTokens,
+    all at the input rate (conservative: a cache read is often cheaper, a cache write dearer on some models). 0 for no usage."""
+    if not isinstance(usage, dict):
+        return 0
+    return sum(usage.get(k, 0) for k in ("input", "cache_read", "cache_creation", "unsplit"))
 
 # Words of a copilot run, each one read from `copilot --help` (1.0.128) on 2026-12-21: `--no-ask-user` removes the question form
 # (a headless run cannot answer it), `--deny-tool=KIND` is refused whatever allows it, `--allow-tool=KIND` allows a kind without a
@@ -78,7 +177,7 @@ _VIBE_WRITE = ("--auto-approve",)
 # G-0444 (the owner, 2026-12-22: "use the models as they are until usage limit response and switch between them"): a CLI that has
 # a model flag in the route table may be given further model words in agents.yaml (`models:`). The first candidate is always the
 # CLI's own default (no model flag, as every run is now); a further word is sent only after a usage limit reply of the one before.
-MODEL_PLATFORMS = ("codex", "droid", "vibe", "antigravity", "copilot", "cursor", "grok", "hermes")  # G-0448: every route CLI whose own --help names a model flag (`copilot --model`, `agent --model`, `grok -m/--model`, `hermes chat -m/--model`); `amp --help` names none (only --mode), `kimi` is declared and refused (FREE_RULE)
+MODEL_PLATFORMS = ("codex", "droid", "vibe", "antigravity", "copilot", "cursor", "grok", "hermes", "bedrock")  # G-0448: every route CLI whose own --help names a model flag (`copilot --model`, `agent --model`, `grok -m/--model`, `hermes chat -m/--model`); `amp --help` names none (only --mode), `kimi` is declared and refused (FREE_RULE)
 MODEL_WORD_RULE = "1 to 64 letters, digits, '.', '_', ':', '/' or '-', not starting with '-', and not the word default"
 _MODEL_WORD = re.compile(r"[A-Za-z0-9._/:][A-Za-z0-9._/:-]{0,63}")
 
@@ -123,8 +222,9 @@ def reader_refusal(name):
 
 
 def has_shape(name) -> bool:
-    """True when the CLI has a create and resume shape in `clisession.SHAPES`. A CLI with none (auggie, qwen) is never built."""
-    return isinstance(name, str) and SHAPE_OF.get(name, name) in clisession.SHAPES
+    """True when the CLI has a create and resume shape in `clisession.SHAPES`, or is a FILE_PROMPT route (one call with no session). A CLI
+    with none (auggie, qwen) is never built."""
+    return isinstance(name, str) and (SHAPE_OF.get(name, name) in clisession.SHAPES or name in FILE_PROMPT)
 
 
 def refusal(name) -> str:
@@ -170,7 +270,7 @@ def command_of(name):
     return None if route is None else route.command
 
 
-def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=False, model=None) -> list:
+def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=False, model=None, messages_file=None, region=None) -> list:
     """The argument list of one run of a BUILT CLI, the prompt last (the caller passes `skip=len(argv) - 1` to the flag guard).
     `session_id` is the id the CLI printed in its first turn (never one of ours); `resume` says to continue it. A reader gets the
     deny words, a builder the write words. Raises ValueError for a CLI that is not built."""
@@ -178,6 +278,10 @@ def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=Fa
         raise ValueError(refusal(cli))
     if not write and reader_refusal(cli):
         raise ValueError(f"agent: this route CLI is not built as a platform yet (no read only words). Nothing was started.")
+    if cli == "bedrock":  # G-0548: the prompt is in the file `messages_file`, never in the list; a placeholder shows the shape of a preview
+        if write:
+            raise ValueError(BEDROCK_TEXT_ONLY_LINE)
+        return bedrock_argv(command_path, model, messages_file or "PROMPT-FILE", region)
     usable = resume and isinstance(session_id, str) and clisession.valid_id(session_id, SHAPE_OF.get(cli, cli))
     mwords = model_words(cli, model)  # G-0444: empty for the CLI's own model
     if mwords and cli == "codex":

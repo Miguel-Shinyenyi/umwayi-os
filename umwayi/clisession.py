@@ -234,7 +234,36 @@ def answer_text(cli, text):
                 found = item["item"]["text"]  # G-0388: a `codex exec --json` line; the last agent message is the reply
             elif cli == "droid" and item.get("type") == "result" and isinstance(item.get("result"), str):
                 found = item["result"]  # G-0388: `droid exec -o json` prints one object with `result` and `session_id`
+            elif cli == "bedrock" and isinstance(item.get("output"), dict) and isinstance(item["output"].get("message"), dict):
+                found = _parts_text(item["output"]["message"].get("content"))  # G-0548: `aws bedrock-runtime converse` prints `output.message.content[]`; only blocks with a `text` count (toolUse and reasoningContent have none)
     return found
+
+
+def converse_usage(text):
+    """G-0548: the token counts of a Bedrock Converse reply (`usage` of the one JSON object), as {"input": n, "output": n} plus
+    `cache_read` and `cache_creation` when the reply names them (AWS TokenUsage: `cacheReadInputTokens`, `cacheWriteInputTokens`, both optional,
+    and `inputTokens` may leave them out); when the reply names neither and `totalTokens` is more than input plus output, the difference is
+    `unsplit` (input tokens the reply did not split out). None when there is no usable `usage`. Only whole numbers from 0 to
+    10**9 count. Never raises, returns no text."""
+    if not isinstance(text, str):
+        return None
+    keys = (("inputTokens", "input"), ("outputTokens", "output"), ("cacheReadInputTokens", "cache_read"), ("cacheWriteInputTokens", "cache_creation"))
+    for value in _json_values(text[:ANSWER_MAX]):
+        usage = value.get("usage") if isinstance(value, dict) else None
+        if not isinstance(usage, dict):
+            continue
+        out = {}
+        for key, word in keys:
+            n = usage.get(key)
+            if isinstance(n, int) and not isinstance(n, bool) and 0 <= n <= 10 ** 9:
+                out[word] = n
+        total = usage.get("totalTokens")
+        if "input" in out and "output" in out:
+            if "cache_read" not in out and "cache_creation" not in out and isinstance(total, int) and not isinstance(total, bool) \
+                    and out["input"] + out["output"] < total <= 10 ** 9:
+                out["unsplit"] = total - out["input"] - out["output"]
+            return out
+    return None
 
 
 def earlier_tagged_lines(cli, text):

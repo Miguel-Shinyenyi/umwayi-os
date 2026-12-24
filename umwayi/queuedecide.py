@@ -15,6 +15,7 @@ answer is the library function `taskqueue.answer`, the same one `queue answer` c
 action `queue_answer` (the caller passes that check). The switch word `0` in `UMWAYI_NEEDS_YOU_PANEL` turns this off."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -24,7 +25,12 @@ from umwayi import fsutil, kill, taskqueue
 from umwayi.errors import UmwayiError
 
 FILE = ".umwayi/queue-rechecks.json"
+TOLD = ".umwayi/queue-told.json"  # G-0544: row id -> fingerprint of the row text at the time the owner was told
 MAX_RECHECKS = 5
+LINE_BUILT = "Queue row %s closed: pull request %d merged and named it."
+BUILT_REASON = "built_by_pr"
+_CLOSES = re.compile(r"^[ \t]*Closes queue rows:[ \t]*([^\r\n]*)$", re.MULTILINE)
+_ROWID = re.compile(r"Q-[A-Z]?[0-9]{4,}")
 MAX_ROWS_PER_TICK = 3  # with no clock given
 MIN_ROWS_PER_SLICE, MAX_ROWS_PER_SLICE = 3, 12  # G-0455: with a clock the step takes rows until its share of the slice is used, at least 3 and at most 12
 MAX_FILE = 16 * 1024
@@ -99,29 +105,95 @@ def enabled(environ=None) -> bool:
     return str((os.environ if environ is None else environ).get(ENV, "")).strip() != "0"
 
 
+def _fingerprint(row) -> str:
+    return hashlib.sha256(f"{row.title}\n{row.recommendation}".encode("utf-8")).hexdigest()[:16]
+
+
+def _told(root) -> dict:
+    try:
+        data = json.loads(fsutil.read_regular(Path(root) / TOLD, MAX_FILE + 1).decode("utf-8"))
+    except (OSError, UmwayiError, ValueError):
+        return {}
+    ok = isinstance(data, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in data.items())
+    return dict(data) if ok else {}
+
+
+def _write(path, data) -> bool:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fsutil.atomic_write(path, (json.dumps(data, sort_keys=True) + "\n").encode("utf-8"), mode=0o600)
+        return True
+    except (OSError, UmwayiError):
+        return False
+
+
 def candidates(root, limit=MAX_ROWS_PER_TICK) -> list:
     """The open decision rows the panel votes on now, oldest first, at most `limit`: every row, those of `NEVER` too, except one that
-    used its rechecks or already got its recommendation. Reads only. A queue that cannot be read gives none."""
+    used its rechecks, already got its recommendation, or was told to the owner and has not changed since (G-0544). Reads only. A queue
+    that cannot be read gives none."""
     try:
         rows = taskqueue.list_rows(Path(root), status="open", kind="decision")
     except (UmwayiError, OSError):
         return []
-    used = counts(root)
-    return [r for r in rows if used.get(r.id, 0) < MAX_RECHECKS][:max(0, limit)]
+    used, told = counts(root), _told(root)
+    return [r for r in rows if used.get(r.id, 0) < MAX_RECHECKS and told.get(r.id) != _fingerprint(r)][:max(0, limit)]
 
 
 def owner_lines(root, limit=50) -> list:
-    """Fixed lines for the open decision rows whose rechecks are used (they wait for the owner)."""
+    """Fixed lines for the open decision rows whose rechecks are used (they wait for the owner). G-0544: each row is told ONCE; the
+    fingerprint of its title and recommendation is kept, and the row is not told again and not voted on again until that text changes.
+    A told row whose text changed gets its rechecks back and is voted on in the next slice."""
     out = []
     try:
         rows = taskqueue.list_rows(Path(root), status="open", kind="decision")
     except (UmwayiError, OSError):
         return out
-    used = counts(root)
+    used, told = counts(root), _told(root)
+    changed = False
     for r in rows[:limit]:
-        if used.get(r.id, 0) >= MAX_RECHECKS:
+        fp = _fingerprint(r)
+        if r.id in told and told[r.id] != fp:  # the row changed: it returns
+            del told[r.id]
+            used.pop(r.id, None)
+            changed = True
+            _write(_path(root), used)
+        elif used.get(r.id, 0) >= MAX_RECHECKS and told.get(r.id) != fp:
+            told[r.id] = fp
+            changed = True
             out.append(LINE_OWNER % (r.id, f"{MAX_RECHECKS} rechecks used"))
+    if changed:
+        _write(Path(root) / TOLD, told)
     return out
+
+
+def named_rows(body) -> list:
+    """The row ids of every `Closes queue rows: Q-NNNN, Q-NNNN` line of a pull request body, in order, once each. Pure; ids only."""
+    found = []
+    for m in _CLOSES.finditer(body if isinstance(body, str) else ""):
+        for x in re.split(r"[ ,]+", m.group(1).strip()):
+            if _ROWID.fullmatch(x) and x not in found:
+                found.append(x)
+    return found
+
+
+def close_built(root, number, body, when, out) -> list:
+    """G-0544: close each OPEN row a merged pull request named. Rows that are not open, not found, or that `NEVER` keeps with the owner
+    are left. One fixed line per closed row (ids and the number only). Returns the closed ids. Never raises."""
+    closed = []
+    if not isinstance(number, int) or isinstance(number, bool):
+        return closed
+    try:
+        rows = {r.id: r for r in taskqueue.list_rows(Path(root), status="open")}
+        for rid in named_rows(body):
+            row = rows.get(rid)
+            if row is None or row.kind not in taskqueue.KINDS or never_word(row) is not None:
+                continue
+            taskqueue.close(Path(root), rid, when, reason=BUILT_REASON)
+            out(LINE_BUILT % (rid, number))
+            closed.append(rid)
+    except (UmwayiError, OSError):
+        pass
+    return closed
 
 
 def meaning(first, second):

@@ -1153,7 +1153,7 @@ LINE_NO_REPLAN = ("Panel: the plan of goal {goal} is refused and is not made aga
                   "is reached. The refusal stands; the count starts again at 00:00 UTC.")
 
 
-def _replan_step(root, goal: str, first, second, auto, environ, out, *, words=None, files=(), precheck=False):
+def _replan_step(root, goal: str, first, second, auto, environ, out, *, words=None, files=(), precheck=False, suggested=()):
     """G-0437 (owner, 2026-12-22): both seated judges refused the plan with a reason word. For a goal planned from a queue row, with
     rounds left (`needsyou.MAX_PLAN_ROUNDS`, the first plan is round 1), the reasons and the refused task sentences are written
     into the goal record and the fixed round line is printed: returns `replan` (the driver stops the goal, `goal next` plans the
@@ -1184,7 +1184,7 @@ def _replan_step(root, goal: str, first, second, auto, environ, out, *, words=No
             needsyou.note_refused(root, goal, needsyou.MAX_PLAN_ROUNDS, words, titles)
             out(needsyou.LINE_GIVEN_UP % (needsyou.MAX_PLAN_ROUNDS, goal))
             return None
-        if not needsyou.note_refused(root, goal, n, words, titles, files):
+        if not needsyou.note_refused(root, goal, n, words, titles, files, suggested):
             return None
         _day_gate(root, environ, quiet.append, count_it=True, ref=f"goal {goal}", say=out)  # G-0492: the one count of this replan, after the last way out
         for line in quiet:  # G-0494: the line of a paused limit says the count is not enforced; the owner testing needs it in the log
@@ -1203,8 +1203,9 @@ def _precheck_step(root, goal: str, auto, environ, out):
     """G-0500: the pre-vote check. umwayi reads the tree before the judges are asked (`planfiles.facts`): when it names a file that
     holds a name of a task (`The task's words match the name X, which is defined in F`) and no file of the task covers it, the plan
     goes back to the guide at once with the exact files (`planfiles.omitted`), as a plan round that costs no judge ask. A guide that
-    says in its Goal why the task only reads the file is not blocked for good: after `planfiles.MAX_PRE_ROUNDS` such rounds for the
-    same files the vote goes ahead. Returns `replan` or None (vote as before; also for a tree that cannot be read)."""
+    says in its Goal why the task only reads the file is not blocked for good: G-0541: after `planfiles.MAX_PRE_ROUNDS` such refusals of
+    the row, whatever files they named, the vote goes ahead (a set that changed each round had kept the old same-set rule from ever
+    matching: Modal run e2e18 reached round 4). The second refusal carries `suggested_files`. Returns `replan` or None (vote as before; also for a tree that cannot be read)."""
     if not (auto and needsyou.enabled(environ)):
         return None
     try:
@@ -1217,14 +1218,18 @@ def _precheck_step(root, goal: str, auto, environ, out):
         files = [f"{f} ({name})" for f, name in found]
         ctx = gl.make_ctx(root)
         m = gl._ROW_OF.match(gl.gs.read_goal(Path(root), goal).get("text") or "")
-        before = 0
+        earlier = []  # G-0541: the files of each earlier pre-vote refusal of this row, whatever set it named
         if m is not None:
-            for _n, g in gl._row_goals(ctx).get(m.group(1), []):
-                earlier = (g.get(gl.gs.REASONS_KEY) or {}).get("files") or []
-                before += 1 if {e.split(" (")[0] for e in earlier} == {f for f, _n in found} else 0
-        if before >= planfiles.MAX_PRE_ROUNDS:
+            for name, g in gl._row_goals(ctx).get(m.group(1), []):
+                if name != goal and (g.get(gl.gs.REASONS_KEY) or {}).get("files"):
+                    earlier.append(g[gl.gs.REASONS_KEY]["files"])
+        if len(earlier) >= planfiles.MAX_PRE_ROUNDS:
             return None
-        return _replan_step(root, goal, None, None, auto, environ, out, words={"files_omitted": 1}, files=files, precheck=True)
+        suggested = []
+        if earlier:  # G-0541: from the second refusal umwayi adds the missing paths to the Files line it suggests: ids and paths only
+            suggested = planfiles.suggested_files([f for p in packets for f in p.files], [f for f, _n in found],
+                                                  [e.split(" (")[0] for fs in earlier for e in fs])
+        return _replan_step(root, goal, None, None, auto, environ, out, words={"files_omitted": 1}, files=files, precheck=True, suggested=suggested)
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
         return None
 
@@ -1239,6 +1244,17 @@ def sit_out(root, names, builder, also=()) -> list:
     plats = shadow.platforms_of(root, names)
     kept = [n for n, p in zip(names, plats) if n == builder or p not in drop]
     return kept if shadow.panel_problem(root, kept) is None else names
+
+
+# G-0550: the question of a plan vote, one text for the vote and for the Bedrock bench (deploy/bedrock_bench.py)
+PLAN_QUESTION = (
+    "Accept only when each task is small, has a check that can fail, names its files, and "
+    "no task touches a file only the owner decides. Lines that start with read by umwayi "
+    "in the tree are facts about the files, read by code: reject with the code scope when "
+    "the files a task lists cannot hold the change it names, and name that file in your "
+    "line. Lines that start with proposed budget are the UU limit the panel will set for the "
+    "task, from measured spend: reject with the code scope when one is absurd for the "
+    "task.")
 
 
 def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None, post=None,
@@ -1273,14 +1289,7 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
         return again
 
     def ask(r, note=""):
-        return _vote_text(root, f"the plan of goal {goal}",
-                          "Accept only when each task is small, has a check that can fail, names its files, and "
-                          "no task touches a file only the owner decides. Lines that start with read by umwayi "
-                          "in the tree are facts about the files, read by code: reject with the code scope when "
-                          "the files a task lists cannot hold the change it names, and name that file in your "
-                          "line. Lines that start with proposed budget are the UU limit the panel will set for the "
-                          "task, from measured spend: reject with the code scope when one is absurd for the "
-                          "task.", r, run, data=data, changed=planned, planned=[], out=out, note=note)
+        return _vote_text(root, f"the plan of goal {goal}", PLAN_QUESTION, r, run, data=data, changed=planned, planned=[], out=out, note=note)
     first, second, round_n = ask(roles)
     try:
         roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "plan", out, ask,
@@ -1464,6 +1473,64 @@ def _needs_you_step(root, goal: str, task: str, reason, builders, environ, plain
     return None, None
 
 
+GAP_REASONS = ("fix_cap", "leftover")  # G-0545: the waits whose table row is a gap row for goal creation
+HANDED = "handed_to_goal_creation"
+LINE_LEFT = "Panel: %s %s reason %s is left to the owner: %s"
+LINE_HANDED = "Needs you: goal %s task %s cause %s answered by the panel: gap row %s is with goal creation (round %d of %d)"
+
+
+def _hand_to_goal_creation(root, goal: str, task: str, reason: str, when, out):
+    """G-0545: after a yes or no of both judges on a `fix_cap` or `leftover` wait that no swap or clean up answers: make sure the gap row
+    of the wait is open (`gapfeed`, fed once with the real cause: the same title never twice), then say so. The task stays `needs owner`
+    and shows as handled (`goal.handled_gap`). Returns None when the row is open, else a fixed word that says why not
+    (`gap_row_closed`, `gap_rows_full`, `no_gap_row`, `owner_cause`). Never raises."""
+    try:
+        from umwayi import gapfeed, goal as gl, taskqueue
+        if needsyou.owner_cause(root, goal, task, reason) is not None or not gapfeed.feedable(reason):
+            return "owner_cause"
+        if gl.handled_gap(Path(root), goal, task, reason) is None:
+            if reason == "fix_cap":
+                gapfeed.feed_failed(Path(root), goal, task, reason, True, when)
+            else:
+                gapfeed.feed(Path(root), goal, task, reason, (), when)
+        got = gl.handled_gap(Path(root), goal, task, reason)
+        if got is None:
+            text = gapfeed.title(goal, task, reason)
+            if gapfeed.closed_gap(Path(root), text):
+                return "gap_row_closed"
+            if sum(gapfeed.MARK in r.title for r in taskqueue.open_tasks(Path(root))) >= gapfeed.MAX_OPEN:
+                return "gap_rows_full"
+            return "no_gap_row"
+        out(LINE_HANDED % (goal, task, reason, got[0], got[1], got[2]))
+        try:
+            logbook.append(root, logbook.Entry(shadow.log_today(root, when), "umwayi panel", "handed %s %s %s" % (goal, task, reason),
+                                               "both judges said the same", "nothing"))
+        except Exception:  # noqa: BLE001 the entry is visibility only
+            pass
+        return None
+    except Exception:  # noqa: BLE001  closed: the owner keeps it
+        return "no_gap_row"
+
+
+def hand_voted(root, goal: str, task: str, row, when=None, out=print, environ=None) -> bool:
+    """G-0545: a `fix_cap` or `leftover` wait whose vote row was kept (both judges agreed, nothing was done, as in e2e18) is handed to goal
+    creation in the next slice with no new vote, once its gap row is not open. True when the row is open after this call and it was this
+    call that fed it. A vote that did not agree, a switch word 0, a reason of another kind or an owner cause do nothing."""
+    try:
+        from umwayi import goal as gl, goalstate as gs
+        if not (needsyou.enabled(environ) and isinstance(row, dict) and row.get("panel") in (panel.MERGE, panel.FIX)):
+            return False
+        reason = gs.read_task(Path(root), goal, task).get("reason")
+        if reason not in GAP_REASONS or gl.handled_gap(Path(root), goal, task, reason) is not None:
+            return False
+        if _hand_to_goal_creation(root, goal, task, reason, shadow.log_today(root, when), out) is None:
+            return True
+        out(LINE_LEFT % (goal, task, reason, "gap_row_not_open"))
+    except Exception:  # noqa: BLE001  closed
+        pass
+    return False
+
+
 def _rechecks_used(root, goal: str, task: str, out) -> bool:
     """G-0441: True (and one line said) when this task's reason is one the panel rechecks and it already used all of its
     MAX_RECHECKS. Any other reason, or one with rechecks left, is False. The caller sends it to the owner with no vote."""
@@ -1514,6 +1581,15 @@ def _give_after(root, goal: str, task: str, word: str, out, give, step, when, ju
     except Exception:  # noqa: BLE001 the entry is visibility only
         pass
     return True
+
+
+def _yes_rule(root, action_type, goal, task) -> bool:
+    """True when the owner's rules answer Yes to the action, read only (nothing is logged)."""
+    try:
+        d = rules.check(json.dumps({"type": action_type, "goal": goal, "task": task}), Path(root) / "rules.yaml")
+    except UmwayiError:
+        return False
+    return d.answer == rules.YES
 
 
 def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None,
@@ -1587,20 +1663,34 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
         shut = shut or (("the cause is the owner's (%s)" % c) if (c := needsyou.owner_cause(root, goal, task, reason)) else None)
         shut = shut or (None if logged else "the vote could not be written to the logbook")
         if shut:
-            out(f"Panel: both judges say {word} for goal {goal} task {task}. It waits for the owner ({shut}).")
+            out(LINE_LEFT % (goal, task, reason or "unknown", shut))
             return word
-        if (panel.may_answer(reason, blocked, earlier, plain, tester_ok, swap=step[0] == needsyou.FIX_CAP)
-                and panel.may_turn_on(rows, "answer", needed)[0]
-                and (not needsyou.enabled(environ) or _day_gate(root, environ, out, ids=[goal, task]))  # G-0439
-                and _give_after(root, goal, task, word, out, give, step, when, roles.judges)):
+        word_why = None
+        if not panel.may_answer(reason, blocked, earlier, plain, tester_ok, swap=step[0] == needsyou.FIX_CAP):
+            word_why = "not_a_panel_reason"
+        elif not panel.may_turn_on(rows, "answer", needed)[0]:
+            word_why = "too_few_rows"
+        elif needsyou.enabled(environ) and not _day_gate(root, environ, out, ids=[goal, task]):  # G-0439
+            word_why = "day_gate"
+        elif not _yes_rule(root, "panel_answer", goal, task):  # G-0542: the one cause, named
+            word_why = "no_yes_rule"
+        elif not _give_after(root, goal, task, word, out, give, step, when, roles.judges):
+            word_why = "answer_not_given"
+        if word_why is None:
             _count_recheck(root, goal, task, reason, word, step, out)
             if needsyou.enabled(environ):
                 from deploy import autocount
                 autocount.count_one(root, kind="answer", out=out, ref=f"goal {goal} task {task}")  # G-0459: an automatic answer is an automatic start
             out(f"Panel: both judges say {word} for goal {goal} task {task} ({reason}), and it is answered.")
             return "answered_" + word
-        out(f"Panel: both judges say {word} for goal {goal} task {task}. It waits for the owner ({reason or 'unknown'}: not a "
-            "reason the panel answers, too few matching rows, or no Yes rule for panel_answer).")
+        if word_why == "not_a_panel_reason" and reason in GAP_REASONS:
+            # G-0545: the table (docs/panel.md, Stuck tasks and who answers) says a `fix_cap` or `leftover` wait that no builder swap or
+            # clean up answers goes to goal creation as a gap row. Both judges said so: the panel does it now, in this slice.
+            left = _hand_to_goal_creation(root, goal, task, reason, when, out)
+            if left is None:
+                return HANDED
+            word_why = left
+        out(LINE_LEFT % (goal, task, reason or "unknown", word_why))
         return word
     if what == "approve" and _ask(root, "panel_answer", goal, task, when):
         out(f"Panel: both judges say yes for goal {goal} task {task} and the rules allow it. A person runs: umwayi goal "
@@ -1625,8 +1715,30 @@ QUEUE_QUESTION = ("Accept means the recommendation is right and safe for this pr
                   "your one short sentence.")
 
 
+def merged_pulls(root, limit=30) -> list:
+    """(number, body) of the newest merged pull requests, read only through gh. Unreadable: an empty list."""
+    try:
+        p = subprocess.run(["gh", "pr", "list", "--state", "merged", "--limit", str(limit), "--json", "number,body"], cwd=str(root),
+                           capture_output=True, text=True, timeout=120, check=False)
+        data = json.loads(p.stdout) if p.returncode == 0 else []
+        return [(d["number"], d.get("body") or "") for d in data if isinstance(d, dict) and isinstance(d.get("number"), int)]
+    except (OSError, ValueError, subprocess.SubprocessError, TypeError):
+        return []
+
+
+def close_by_merge(root, when, out, pulls=None) -> list:
+    """G-0544: a merged pull request that carries `Closes queue rows: Q-NNNN` closes those rows that are still open. Never raises."""
+    closed = []
+    try:
+        for number, body in (merged_pulls(root) if pulls is None else pulls):
+            closed += queuedecide.close_built(root, number, body, when, out)
+    except Exception:  # noqa: BLE001
+        pass
+    return closed
+
+
 def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None, seed=None,
-                    auto=False, allowed=None, limit=None, time_ok=None, hard_ok=None, skipped=None) -> list:
+                    auto=False, allowed=None, limit=None, time_ok=None, hard_ok=None, skipped=None, pulls=None) -> list:
     """G-0441 (owner, 2026-12-22): the judges vote on up to `limit` open decision rows of the queue, ALL of them. Each prompt holds the
     row's words and recommendation, and the main goal, the project context and the code map as data (`_vote_text`); two judges, a silent
     judge never counts (a reserve judge sits in), a reply with text and no verdict line is a reject `unclear`. With `auto` and the owner's
@@ -1643,6 +1755,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
     if allowed is None:
         allowed = _queue_allowed(root, when)
     queuedecide.close_allowed_starts(root, shadow.log_today(root, when), out)  # G-0516: a start row the rules now allow is closed before any vote
+    close_by_merge(root, shadow.log_today(root, when), out, pulls=pulls)  # G-0544: a row a merged pull request named is closed before any vote
     for line in queuedecide.owner_lines(root):
         out(line)
     timed = time_ok is not None

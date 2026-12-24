@@ -151,7 +151,7 @@ class OwnerGateTests(AllCase):
         self.assertEqual(self.loop_all(passes=3), 0, self.err)
         self.assertEqual(self.started, [(first, "T-01"), (second, "T-01")])
         self.assertEqual(self.states(first)[1], "queued")  # the second task of the goal that waits is not started
-        self.assertIn(f"Waiting for you: goal {first} task T-01", self.text())
+        self.assertIn(f"Handled, no action for you: goal {first} task T-01 needs goal creation (reason ask): gap row Q-", self.text())  # G-0547: its gap row is open
 
     def test_records_that_cannot_be_read_still_hold_every_start(self):
         first, second = self.g_ready(1), self.g_ready(1)

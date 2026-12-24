@@ -63,7 +63,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from umwayi import __version__, acp, agentflags, budget, clienable, codemap, confine, credits, helpersession, kill, limitwindows, logbook, miniyaml, modelturn, muse, opencodesession, orient, sessionledger, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, usagepause, watched
+from umwayi import __version__, acp, agentflags, bedrockgate, budget, clienable, codemap, confine, credits, headroom, helpersession, kill, limitwindows, logbook, miniyaml, modelturn, muse, opencodesession, orient, sessionledger, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, usagepause, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 AGENTS_FILE = "agents.yaml"
@@ -312,7 +312,7 @@ AGENT_SOCKET_ENV = ("SSH_AUTH_SOCK", "SSH_AGENT_PID")
 # G-0024: credentials of other services (code hosts, package registries, clouds, model providers). No helper start inherits
 # one: claude_env, kiro_env and muse_env drop them, and keep_problem refuses them in `env_keep`. Values are never read.
 OTHER_CREDENTIAL_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GITLAB_TOKEN",
-                        "NPM_TOKEN", "NODE_AUTH_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+                        "NPM_TOKEN", "NODE_AUTH_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_BEARER_TOKEN_BEDROCK",
                         "GOOGLE_APPLICATION_CREDENTIALS", "AZURE_CLIENT_SECRET", "OPENAI_API_KEY", "HF_TOKEN",
                         "HUGGING_FACE_HUB_TOKEN", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET")
 KIRO_SIGNIN_TEXT = "Sign in to Kiro first (kiro-cli login), then try again."
@@ -828,6 +828,8 @@ def check_text(text: str, root: Path) -> tuple:
                         and all(routeplatform.model_word_ok(m) for m in models) and len(set(models)) == len(models)):
                     problem(f"{label}: models must be a list of 1 to {MAX_MODELS} further model words of this CLI "
                             f"({routeplatform.MODEL_WORD_RULE}), each named once", "agents", i, "models")
+                elif pname == "bedrock" and any(routeplatform.bedrock_refused(m) for m in models):  # G-0548/G-0549: only the owner's families, no Legacy, no Anthropic on the Bedrock route
+                    problem(f"{label}: {next(x for x in map(routeplatform.bedrock_refused, models) if x)}", "agents", i, "models")
             elif pname == "muse":  # G-0449: further Muse models, used only on a usage limit, after muse-spark-1.3
                 if not (isinstance(models, list) and 0 < len(models) <= MAX_MODELS and len(set(map(str, models))) == len(models)
                         and all(isinstance(m, str) and _muse_word_ok(m) for m in models) and model not in models and MUSE_FIRST_MODEL not in models):
@@ -843,6 +845,8 @@ def check_text(text: str, root: Path) -> tuple:
             elif any(m.split("/", 1)[0] != provider for m in models):
                 problem(f"{label}: every one of models must start with the same provider as provider, followed by '/'",
                         "agents", i, "models")
+        elif pname == "bedrock":  # G-0548: Bedrock has no default model, so the row names every model id (the first is tried first)
+            problem(f"{label}: models is required for platform bedrock: {routeplatform.BEDROCK_NO_MODEL_LINE}", "agents", i, "models")
         fallbacks = item.get("fallback_models")
         if "fallback_models" in item:
             if pname != "muse":
@@ -1606,8 +1610,11 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
                prompt: str | None = None, src: Path | None = None, model: str | None = None,
                effort: str | None = None, sandbox: bool = False, broker: tuple | None = None, scope: str | None = None,
                task_id: str | None = None,
-               schema: dict | None = None, session=None) -> tuple:
+               schema: dict | None = None, session=None, bedrock: tuple | None = None) -> tuple:
     """(argument list, stdin text or None). The only place an agent's command line is made.
+
+    `bedrock` (G-0548) is `(messages_file, region)` of a Bedrock run: the private file that holds the prompt, and the AWS region. With None a
+    preview shows a placeholder file; the prompt is never in the list.
 
     model and effort (W9.6) are for `agent run` of Claude Code and Kiro, and effort also of Muse; None adds nothing.
     The agent's own `model` (Muse, Claude Code) and `effort` (Muse, Claude Code) are the default when the task names
@@ -1655,9 +1662,13 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
         resume = bool(session is not None and getattr(session, "resume", False) and isinstance(sid, str) and sid)
         try:
             argv = routeplatform.exec_argv(agent.platform, command_path, prompt if prompt is not None else "", sid, resume,
-                                           write=getattr(agent, "writes", False) is True, model=getattr(agent, "model", None))
+                                           write=getattr(agent, "writes", False) is True,
+                                           model=getattr(agent, "model", None) or (agent.models[0] if agent.platform == "bedrock" and agent.models else None),  # G-0548: a preview names the first id of the row
+                                           messages_file=bedrock[0] if bedrock else None, region=bedrock[1] if bedrock else None)
         except ValueError as e:
             raise UsageError(str(e)) from None
+        if agent.platform in routeplatform.FILE_PROMPT:  # G-0548: the prompt is in a file, so no word of the list is a free text
+            return _assert_allowed(argv, platform=agent.platform), None
         return _assert_allowed(argv, skip=len(argv) - 1, platform=agent.platform), None
     if (model is not None or effort is not None) and (mode != RUN or agent.platform not in ("claude-code", "kiro")):
         raise UsageError("agent: --model and --effort are only for agent run of a Claude Code or Kiro agent")
@@ -2248,8 +2259,14 @@ def _route_checks(agent: Agent, plat: Platform, gate: Gate) -> Gate:
     if not ok:
         return gate
     from umwayi import signincheck  # late: a pure module, read only here
-    done("sign in", True, "no read only status command for this CLI: the first run shows it" if agent.platform in signincheck.NO_COMMAND
-         else "not checked here: the container runs its status command and prints the Sign-in check line")
+    if agent.platform == "bedrock":  # G-0548: no AWS login file means the route is off (names of files only, no file is opened)
+        found_login = routeplatform.aws_login_found(os.environ.get("HOME") or os.path.expanduser("~"))
+        if not done("sign in", found_login, "AWS login files found under .aws (names only, never opened)" if found_login
+                    else routeplatform.BEDROCK_NO_LOGIN_LINE):
+            return gate
+    else:
+        done("sign in", True, "no read only status command for this CLI: the first run shows it" if agent.platform in signincheck.NO_COMMAND
+             else "not checked here: the container runs its status command and prints the Sign-in check line")
     done("enforcement", True, ROUTE_COOPERATIVE)
     return gate
 
@@ -2854,12 +2871,21 @@ class _Run:
         if refused is not None:
             return refused
 
+        # 5d. G-0548: a Bedrock run keeps its prompt in a private file (never in the argument list)
+        bedrock = None
+        if a.platform == "bedrock" and self.mode == RUN:
+            bedrock = self._prepare_bedrock(stack)
+            if isinstance(bedrock, str):
+                why = self.log(f"Refused agent {a.name}: {bedrock}", "the gate checks and the budget steps passed, then the private prompt file of the Bedrock run was made",
+                               "Nothing was started.")
+                return self.result(2, [f"Refused: {bedrock}, so agent {a.name} was not started (exit 2)."], why)
+
         # 6. the argument list, from the platform table only
         try:
             argv, stdin_text = build_argv(a, self.mode, gate.command_path, root, python_path(), prompt=self.prompt,
                                           model=self.options.model, effort=self.options.effort, sandbox=self._sandbox(),
                                           broker=self._broker_start(), scope=self.scope_file, task_id=self.task_id,
-                                          session=self.session)
+                                          session=self.session, bedrock=bedrock)
         except BrokerNotStarted:  # W78 step 5: not confined, reason `broker`; never a fallback to cooperative
             why = self.log(f"Refused agent {a.name}: not confined (broker)", "the enforcement broker of the run could not be started",
                            "Nothing was started.")
@@ -2899,6 +2925,41 @@ class _Run:
         # 8. watch, 9. the end; 10. the watched files, read before the start and again after the end (W78 step 3, W41 C1)
         guard_before = watched.snapshot(root)
         return self._guard_check(guard_before, self._muse_gate_seen(self._watch()))
+
+    def _prepare_bedrock(self, stack: ExitStack):
+        """G-0548: for a Bedrock run, a private folder (mode 0700) with the messages file (mode 0600) that holds the prompt; the argument list
+        names it as `file://PATH`, so the prompt and every secret stay off the command line. The folder goes on every way out. Returns
+        `(path, region)`, or a fixed sentence when the file cannot be made (then nothing starts). The region is `providers.bedrock.region`
+        of units.yaml, else us-east-1; it is an argument, never an environment word."""
+        try:
+            folder = _real(_canary_folder())
+        except OSError:
+            return "the private folder of the Bedrock run could not be made"
+        stack.callback(_remove_canary_folder, folder)
+        path = os.path.join(folder, "messages.json")
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(routeplatform.bedrock_messages(self.prompt))
+        except (OSError, ValueError):
+            return "the prompt file of the Bedrock run could not be written"
+        provider = getattr((self.budget or {}).get("units"), "providers", {}).get("bedrock")
+        return path, getattr(provider, "region", None) or routeplatform.BEDROCK_REGION
+
+    def _bedrock_report(self):
+        """G-0548: the usage report of a finished Bedrock run, in the shape `units.reading` takes (token counts by model and type), or None
+        when the reply gave none. Token counts only: never a word of the reply."""
+        usage = getattr(self, "route_usage", None)
+        model = self.agent.model
+        if not usage or not isinstance(model, str):
+            return None
+        # G-0552: spend counts every input token (input, cache read, cache write, the unsplit rest of totalTokens) at the input rate; the
+        # settle line keeps the split (input, cache_read, cache_creation) and shows the unsplit rest under input
+        counts = {(model, "input"): routeplatform.bedrock_input_total(usage), (model, "output"): usage.get("output", 0)}
+        by_type = {t: n for t, n in usage.items() if t in units.TOKEN_TYPES}
+        by_type["input"] = by_type.get("input", 0) + usage.get("unsplit", 0)
+        return {"tokens": counts, "by_type": by_type, "models": [model], "requests": 1,
+                "accepted": 1, "refused": {}, "invalid": None}
 
     def _prepare_muse_hook(self, stack: ExitStack) -> str | None:
         """For a Muse run that writes: a private folder with the empty mark file of this run, and `.muse/hooks.json` in the
@@ -2999,6 +3060,12 @@ class _Run:
                            "owner's public mark before a free route", "Nothing was started.")
             return self.result(2, [f"agent: {PRIVATE_REPO_NAMED}: only a root the owner marked public (public: true in units.yaml) may go over a "
                                    f"free route. {not_started} (exit 2)"], why)
+        if a.platform == "bedrock" and (not u.public or "bedrock" not in u.providers):  # G-0548: public work only (the owner's credit rule), and the owner declares the provider first
+            word = PRIVATE_REPO_NAMED if not u.public else "provider_unknown"
+            why = self.log(f"Refused agent {a.name}: {word}", "the gate checks passed, then the public mark and the bedrock provider of units.yaml were checked",
+                           "Nothing was started.")
+            return self.result(2 if not u.public else 3, [f"agent: {word}: Bedrock runs only in a root marked public: true, with a `bedrock` provider "
+                                                         f"in units.yaml (docs/bedrock.md). {not_started} (exit {2 if not u.public else 3})"], why)
         if a.platform == "muse":  # M2 part 2, step 3: the public mark, the acceptance and the stop line, before anything is reserved or started
             try:
                 readings = credits.read(root)
@@ -3021,6 +3088,17 @@ class _Run:
             led = budget.read_ledger(root)
         except UmwayiError as e:
             return Result(2, [f"{str(e).rstrip('. ')}. {not_started} (exit 2)"])
+        if a.platform == "bedrock":  # G-0551: the stop at 5 percent of the credits, read from credits.yaml and the ledger (local files only, no AWS call)
+            try:
+                readings = credits.read(root)
+            except ConfigError:
+                readings = None  # a broken credits.yaml is no reading
+            stop = bedrockgate.check(readings, led, self.clock())
+            if stop is not None:
+                why = self.log(f"Refused agent {a.name}: {stop}", "the gate checks passed, then the public mark, then the credit reading and the ledger "
+                               "were checked against the 5 percent stop", "Nothing was started.")
+                code = 3 if stop == bedrockgate.NO_READING else 2
+                return self.result(code, [f"agent: {stop}. {not_started} (exit {code})"], why)
         change = budget.pending_change(u, led)
         if change is not None:
             why = self._log_change(u)
@@ -3169,6 +3247,8 @@ class _Run:
             b["receiver"].drain(TELEMETRY_GRACE)  # the agent is stopped: only a report still in flight can arrive
             b["receiver"].stop()
             report = b["receiver"].totals.report()
+        if report is None and a.platform == "bedrock":  # G-0548: the usage of the Converse reply, priced at units.yaml models.NAME.input and output
+            report = self._bedrock_report()
         if self._broker_end() and result is not None:  # W78 step 5: the broker ended before the run did: every later call was No
             why = self.log(f"Enforcement broker lost during the run of agent {self.agent.name}",
                            "the broker had ended before the run did; every later tool call of the run was refused",
@@ -3588,7 +3668,7 @@ class _Run:
         """G-0387: after a route run ended and its pipe is drained: write the reply alone to standard output (so a judge reads its
         verdict line, never the echo of the prompt), keep the session id the CLI printed for the next resume (`self.route_id`, only a
         whole UUID) and whether the output held a limit pattern (`self.route_limit`, a yes or no). Never raises."""
-        self.route_id, self.route_limit = None, False
+        self.route_id, self.route_limit, self.route_usage = None, False, None
         if self.mode == RUN and self.agent.platform == "muse":  # G-0398 (Q-1160): the id Muse made, read from its own event stream
             try:
                 self.route_id = muse.session_id(bytes(self.muse_output).decode("utf-8", "replace"))
@@ -3602,6 +3682,8 @@ class _Run:
             from umwayi import verdictwhy
             text = bytes(self.muse_output).decode("utf-8", "replace")
             self.route_id = routeplatform.session_id(self.agent.platform, text)
+            if self.agent.platform == "bedrock":  # G-0548: the token counts of the Converse reply; a call that printed nothing failed and cost nothing
+                self.route_usage = routeplatform.bedrock_usage(text) or ({"input": 0, "output": 0} if not text.strip() else None)
             self.route_limit = (routeplatform.limit_hit(self.agent.platform, text)
                                 or routeplatform.limit_hit(self.agent.platform, err_text))  # G-0430: a limit message goes to the error stream
             _LAST_ROUTE.clear()
@@ -4222,9 +4304,11 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
             problem = None  # an invalid units.yaml is refused (64, one entry) by the run itself
         if problem is not None:
             raise UsageError(f"agent: {problem}. Nothing was started.")
+    if agent.platform == "bedrock" and agent.model is None and agent.models:  # G-0548: Bedrock has no default model: the first id of the row is the first candidate, the others follow on a usage limit
+        agent = replace(agent, model=agent.models[0], models=tuple(agent.models[1:]))
     route_turn = agent.platform in routeplatform.MODEL_PLATFORMS and bool(agent.models)  # G-0444: a route CLI with further model words
     muse_turn = agent.platform == "muse" and bool(agent.models) and not agent.fallback_models  # G-0449: further Muse models, only on a usage limit
-    turn_base = replace(agent, model=ROUTE_DEFAULT_MODEL) if route_turn else (replace(agent, model=agent.model or MUSE_FIRST_MODEL) if muse_turn else agent)  # its own default model is the first candidate
+    turn_base = replace(agent, model=agent.model or ROUTE_DEFAULT_MODEL) if route_turn else (replace(agent, model=agent.model or MUSE_FIRST_MODEL) if muse_turn else agent)  # its own default model is the first candidate
     if (agent.platform == "opencode" or route_turn or muse_turn) and modelturn.all_used_up(root, turn_base, str(clock())[:10]):
         return Result(2, [f"Agent {agent.name}: every model is used up until {limitwindows.back_text(modelturn.back_at(root, turn_base, str(clock())[:10]) or time.time() + limitwindows.DEFAULT_S)}. Nothing was started. (exit 2)"])
 
@@ -4252,7 +4336,10 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
             run = _Run(root, a, given_text, clock, options=opts or options,
                        worktree=None if workdir is None else os.path.basename(a.workdir), scope_file=scope_file,
                        task_id=task_id, session=sess)
+            began_at = time.time()
             result = run.go()
+            if getattr(run, "started", None) is not None:  # G-0546: one real model run of this helper, for the headroom draw (never a refused start)
+                headroom.note_run(root, a.platform, began_at)
             try:  # G-0450: one fixed fact in the agent's ledger (an exit word and the day), for a helper whose own session is lost; never for a run that was refused
                 if getattr(run, "started", None) is not None:
                     sessionledger.note(root, a.name, "agent", "run exit %d" % int(result.code), day=str(clock())[:10])

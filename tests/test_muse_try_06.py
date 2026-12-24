@@ -1914,8 +1914,8 @@ class Q0553Step2LoopTests(loop_all.AllCase):
         self.assertEqual(self.loop_all(passes=3), 0)
         self.assertEqual(self.started, [])
         self.assertEqual(self.states(goal), ["needs owner", "queued"])
-        self.assertIn(f"Waiting for you: goal {goal} task T-01 needs you (ask). Nothing more of goal {goal} "
-                      "starts until you answer; the other goals go on.", self.text())
+        self.assertIn(f"Handled, no action for you: goal {goal} task T-01 needs goal creation (reason ask): gap row Q-", self.text())
+        self.assertIn(f"Nothing more of goal {goal} starts until that row is built and merged.", self.text())  # G-0547
 
     def test_a_shared_file_keeps_a_system_stopped_goal_halted(self):
         goal = self.g_ready(2)

@@ -123,3 +123,33 @@ class PromptSentence(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GateLine(Base):
+    """G-0547: the gate line of a task the panel handed to goal creation says so; a task that needs the owner keeps the old line."""
+
+    def test_a_handled_task_gets_the_handled_line(self):
+        goal = self.park()
+        row = next(r for r in taskqueue.open_tasks(self.root) if gapfeed.MARK in r.title)
+        for own in (False, True):
+            lines, goals, _bad = goalloop._gate_all(self.qctx(), own_goal_only=own)
+            self.assertEqual(lines, [f"Handled, no action for you: goal {goal} task T-01 needs goal creation (reason fix_cap): "
+                                     f"gap row {row.id} is with goal creation (round 1 of 6). "
+                                     f"Nothing more of goal {goal} starts until that row is built and merged."])
+            self.assertEqual(goals, {goal})  # the goal still waits
+
+    def test_a_task_that_needs_the_owner_keeps_the_old_line(self):
+        goal = self.g_approved()
+        gs.change_state(self.root, goal, "T-01", "needs owner", "dirty", when=self.when, now=self.clock())
+        lines, goals, _bad = goalloop._gate_all(self.qctx(), own_goal_only=True)
+        self.assertEqual(goals, {goal})
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith(f"Waiting for you: goal {goal} task T-01 needs you (dirty). "), lines)
+        self.assertIn(f"Answer with: umwayi goal answer {goal} T-01 yes", lines[0])
+
+    def test_a_task_with_no_open_row_keeps_the_old_line(self):
+        goal = self.park()
+        row = next(r for r in taskqueue.open_tasks(self.root) if gapfeed.MARK in r.title)
+        taskqueue.close(self.root, row.id, self.when, reason="test")
+        lines, _goals, _bad = goalloop._gate_all(self.qctx())
+        self.assertTrue(lines[0].startswith(f"Waiting for you: goal {goal} task T-01 needs you (fix_cap)."), lines)

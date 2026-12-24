@@ -93,15 +93,16 @@ class StaleTests(unittest.TestCase):
 class WiringTests(unittest.TestCase):
     def test_the_status_command_shows_the_lines_and_ignores_a_bad_file_with_a_message(self):
         src = (REPO / "umwayi" / "budget.py").read_text(encoding="utf-8")
-        self.assertIn("credits.lines(u, credits.read(root), today)", src)
+        self.assertIn("credits.lines(u, readings, today)", src)
         self.assertIn("The reading is ignored.", src)
 
-    def test_the_committed_file_is_valid_rounded_and_holds_only_a_number_and_a_date(self):
+    def test_the_committed_file_is_valid_rounded_and_holds_only_numbers_and_dates(self):
         text = (REPO / "credits.yaml").read_text(encoding="utf-8")
         got = credits.parse(text)
-        self.assertEqual(set(got), {"muse"})
+        self.assertEqual(set(got), {"muse", "bedrock"})  # G-0551, owner yes 2026-12-24: the Bedrock entry is a number and a date too
         self.assertEqual(got["muse"].left_uu % 1000, 0)  # rounded, never the exact figure of the page
-        self.assertEqual(len(text.strip().splitlines()), 5)
+        self.assertEqual(got["bedrock"].left_uu % 1000, 0)
+        self.assertEqual(len(text.strip().splitlines()), 9)
 
     def test_nothing_gates_on_the_reading_yet(self):
         for p in (REPO / "umwayi").glob("*.py"):
