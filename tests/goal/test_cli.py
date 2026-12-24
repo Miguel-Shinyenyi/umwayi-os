@@ -384,7 +384,9 @@ class FirstRunFindingsTests(cs.CmdCase):
                 self.setUp()
                 goal = self.g_approved()
                 steps = rs.builder_steps(goal, "T-01", files=files, status=status)
-                self.call("run", goal, scripts=[{"steps": steps, "spend": 1}])
+                # G-0587: umwayi writes a missing part itself, so the cause shows only when that write fails
+                with mock.patch("umwayi.goalcommit.write_status_part", lambda *a: False):
+                    self.call("run", goal, scripts=[{"steps": steps, "spend": 1}])
                 [entry] = [e for e in self.entries() if "running to failed" in e.added]
                 self.assertIn(f"Cause: {want}.", entry.checked)
 

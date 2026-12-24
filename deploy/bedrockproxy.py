@@ -15,6 +15,7 @@ What it does, and nothing else:
     0600 usage file (no body, no key, no token);
   * has two hard call caps (G-0566): one per slice (its own process, `SLICE_CALLS`) and one per harness run (a run word after the token,
     `/p/TOKEN~RUN/...`, `RUN_CALLS` each), and refuses at once when the stop file holds a line (the 5 percent stop of umwayi/bedrockgate.py);
+  * bounds one call (G-0582): a body over `body_cap(model)` gets 413 unread, and `maxTokens` is clamped to `out_cap(model)` before the body is signed;
   * scrubs a key shape and the token from everything it logs.
 
 What it does NOT do: it does not stop the harness from calling it within the caps. The local token is readable by the harness's shell. What the harness
@@ -54,7 +55,13 @@ NO_RUN = "-"  # G-0570: the run word of a call with none ("-" is also a legal wo
 MAX_RUNS = 256  # distinct run words one proxy counts; a harness that rotates words meets the slice cap and then this one
 RUN_SEP = "~"  # the path word is `TOKEN` or `TOKEN~RUN`
 _RUN = re.compile(r"[A-Za-z0-9_-]{1,40}")
-MAX_BODY = 4 * 1024 * 1024
+MAX_BODY = 4 * 1024 * 1024  # the outer limit of any body; the per model cap `body_cap` is lower or equal
+BODY_CAP_MAX = 1024 * 1024  # G-0582: the most one call body may be, whatever the window
+BYTES_PER_TOKEN = 4  # G-0582: the body cap of a model is its context tokens times this, never above BODY_CAP_MAX
+CALL_OUT_MAX = 16000  # G-0582: the most output tokens one call may ask for, and never above the card's largest output (`aiderbedrock.LIMITS`)
+OUT_FIELDS = ("max_tokens", "max_completion_tokens", "max_gen_len", "max_new_tokens")  # the invoke body fields that are clamped down when present
+ERR_MAX = 200  # G-0586: characters of a Bedrock error type and message kept in the log line of a call that failed (status 400 and up)
+ERR_READ = 8192  # G-0586: the most bytes of an error answer that are read for that line (the rest still goes on to the client)
 PREFIX = "/p/"
 LINES = {
     "method": "Bedrock proxy: only POST is accepted",
@@ -63,6 +70,8 @@ LINES = {
     "query": "Bedrock proxy: a query string is not accepted",
     "type": "Bedrock proxy: the body must be application/json",
     "body": "Bedrock proxy: the body is missing or too big",
+    "too_big": "Bedrock proxy: the body is over the size cap of this model",
+    "json": "Bedrock proxy: the body must be one JSON object",
     "model": "Bedrock proxy: model ID is not one of the eight of the harness route",
     "cap": "Bedrock proxy: the call cap of this run is reached",
     "run_cap": "Bedrock proxy: the call cap of this harness run is reached",
@@ -89,6 +98,90 @@ def scrub(text, secrets=()) -> str:
     text = _AUTH.sub(lambda m: m.group(1) + " [removed]", text)
     text = _KEY_ID.sub("[key id]", text)
     return _SECRET.sub("[secret]", text)
+
+
+def error_line(status, body: bytes, header_type=None) -> str:
+    """G-0586: one fixed log line for an upstream answer with status 400 or more: the status, the Bedrock error type and its message. Only the JSON
+    fields `__type` and `message` of the ANSWER are read (never the request body or the prompt); the text is one line, scrubbed of key shapes, and at
+    most ERR_MAX characters. An answer that is not such JSON gives the status and the header type only."""
+    kind = message = ""
+    try:
+        obj = json.loads(body.decode("utf-8"))
+        if isinstance(obj, dict):
+            kind = obj.get("__type") if isinstance(obj.get("__type"), str) else ""
+            raw = obj.get("message", obj.get("Message"))
+            message = raw if isinstance(raw, str) else ""
+    except (ValueError, UnicodeError):
+        pass
+    if not kind and isinstance(header_type, str):
+        kind = header_type
+    kind = kind.rsplit("#", 1)[-1]
+    text = " ".join(f"{kind}: {message}".strip(": ").split())
+    return scrub(f"upstream error {status} {text}" if text else f"upstream error {status}")[:ERR_MAX + 20]
+
+
+# ---- the money bound of one call (G-0582) -------------------------------------------------------------------------------------------------------
+
+def body_cap(model) -> int:
+    """The most bytes of one request body for `model`: its context tokens times 4, never above 1 MiB (`aiderbedrock.limits`)."""
+    from umwayi import aiderbedrock
+    return min(aiderbedrock.limits(model)[0] * BYTES_PER_TOKEN, BODY_CAP_MAX)
+
+
+def out_cap(model) -> int:
+    """The most output tokens of one call for `model`: the card's largest output, never above CALL_OUT_MAX."""
+    from umwayi import aiderbedrock
+    return min(aiderbedrock.limits(model)[1], CALL_OUT_MAX)
+
+
+def call_bound_micros(model, price) -> int:
+    """The worst cost of one call in micros (1e-6 US$): input tokens at the body cap (at most one token a byte, and never above the window) at the
+    input rate plus the output cap at the output rate. `price` is `(input, output)` in US$ per 1M tokens, so a token costs `rate` micros."""
+    from umwayi import aiderbedrock
+    tokens_in = min(body_cap(model), aiderbedrock.limits(model)[0])
+    return round(tokens_in * price[0] + out_cap(model) * price[1])
+
+
+def shape_body(model, op, raw: bytes) -> bytes:
+    """The body to sign and send: `raw` itself when nothing changes, else the compact re-serialised JSON. A Converse call gets
+    `inferenceConfig.maxTokens` set to the cap when it is absent or larger; an invoke body has any of OUT_FIELDS (top level, and in an
+    `inferenceConfig` object) and `maxTokens` clamped down when larger. An invoke body with none of them is sent as it is. Raises
+    ProxyError(LINES["json"]) for a body that is not one JSON object. The body is never logged."""
+    try:
+        obj = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeError):
+        raise ProxyError(LINES["json"]) from None
+    if not isinstance(obj, dict):
+        raise ProxyError(LINES["json"])
+    cap, changed = out_cap(model), False
+
+    def clamp(box, name, inject=False):
+        nonlocal changed
+        value = box.get(name)
+        if name not in box:
+            if inject:
+                box[name], changed = cap, True
+        elif isinstance(value, int) and not isinstance(value, bool):
+            if value > cap:
+                box[name], changed = cap, True
+        elif inject:
+            box[name], changed = cap, True
+
+    config = obj.get("inferenceConfig")
+    if op.startswith("converse"):
+        if config is None:
+            obj["inferenceConfig"], changed = {"maxTokens": cap}, True
+        elif isinstance(config, dict):
+            clamp(config, "maxTokens", inject=True)
+        else:
+            raise ProxyError(LINES["json"])
+    else:
+        for name in OUT_FIELDS:
+            clamp(obj, name)
+        if isinstance(config, dict):
+            for name in OUT_FIELDS + ("maxTokens",):
+                clamp(config, name)
+    return json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8") if changed else raw
 
 
 # ---- SigV4 ------------------------------------------------------------------------------------------------------------------------------------------
@@ -323,14 +416,20 @@ def make_handler(proxy: Proxy):
                 length = -1
             if length < 0 or length > MAX_BODY:
                 return self._fail(413, LINES["body"])
+            if length > body_cap(model):  # G-0582: refused before it is read, so it is never held, forwarded or logged
+                return self._fail(413, LINES["too_big"])
             body = self.rfile.read(length)
+            try:
+                body = shape_body(model, op, body)  # G-0582: the signature below is computed on this final body
+            except ProxyError as e:
+                return self._fail(400, str(e))
             run = proxy.run_of(self.path)
             refused = proxy.reserve_call(run)
             if refused:
                 return self._fail(*refused)
             wire = "/" + self.path[len(PREFIX):].partition("/")[2]
             sent = {k.lower(): v for k, v in self.headers.items()}
-            status, n_out = 502, 0
+            status, n_out, err = 502, 0, b""
             try:
                 host, port, tls = proxy.upstream
                 conn = (http.client.HTTPSConnection if tls else http.client.HTTPConnection)(host, port, timeout=300)
@@ -349,10 +448,14 @@ def make_handler(proxy: Proxy):
                     if not chunk:
                         break
                     n_out += len(chunk)
+                    if status >= 400 and len(err) < ERR_READ:
+                        err += chunk[:ERR_READ - len(err)]
                     self.wfile.write(b"%x\r\n" % len(chunk) + chunk + b"\r\n")
                     self.wfile.flush()
                 self.wfile.write(b"0\r\n\r\n")
                 conn.close()
+                if status >= 400:
+                    proxy.log(f"call {proxy.calls} {error_line(status, err, resp.getheader('x-amzn-ErrorType'))}")
             except (OSError, http.client.HTTPException):
                 if n_out == 0 and status == 502:
                     self._fail(502, LINES["upstream"])

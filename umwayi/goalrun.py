@@ -1589,9 +1589,12 @@ SUPERVISOR_COMMITS_LINE = ("You run confined: you may read git (status, diff, lo
                            "commit: umwayi commits your work after you stop. Leave your files in place and stop.")
 
 
+NO_COMMIT_LAST_MAX = 200  # G-0586: characters of the helper's last line kept in the no commit line
 FAST_S = 60  # G-0517: a builder that ends with no commit in under this many seconds gets the fast no_commit line
 COOL_CAUSES = ("agent_exit_2", "agent_exit_nonzero")  # G-0575: a builder that ended with these is not asked again at once
 COOL_ROLE_CAUSES = ("tester_exit_2", "tester_exit_nonzero", "check_exit_2", "check_exit_nonzero")  # the same for a tester or a check run
+REDRAW_WORDS = ("sign_in", "payment_required", "not_started")  # G-0585: a tester or guide run refused for one of these causes is re-drawn from the agents that are ready (a usage limit has its own limit swap)
+REDRAW_TRIES = 3  # at most this many role re-draws in one run of one role
 HARD_FAULT_S = 4 * 3600  # G-0517: how long a builder that changed nothing in that time stays out of the role draw
 
 
@@ -3566,7 +3569,7 @@ class _Run:
         """One helper run, and again after a pause each time the helper stopped at its usage limit (G-0256,
         `umwayi/usagepause.py`): at most MAX_PAUSES times. Each new start has its own budget step, cap and run id. A run
         with a finding of its own (a stop, a guard file, a lost broker, an unchecked call, over its cap) is not repeated."""
-        n = earlier = races = lock_races = 0
+        n = earlier = races = lock_races = redraws = 0
         if role in ("guide", "check"):  # G-0532: a guide that takes the role over after a usage limit reads the same prompt
             self.__dict__.setdefault("_redo_prompt", {})[role] = lambda text=prompt: text
         while True:
@@ -3608,6 +3611,15 @@ class _Run:
                 argv[argv.index("--cap-uu") + 1] = str(cap)
                 argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
                 continue
+            if (role in ("tester", "guide", "check") and res.code not in (0, 3) and res.why is None and usage is None and redraws < REDRAW_TRIES
+                    and not (res.guard or res.broker_lost or res.unchecked or res.over)):
+                word = refusalnote.exit_word(res.code, list(getattr(res.reader, "tail", None) or []) + list(getattr(res.reader, "err_tail", None) or []))
+                took = self.limit_swap(role, agent, res, redraw=word) if word in REDRAW_WORDS else None  # G-0585: a role re-draw, no try counted
+                if took is not None:
+                    redraws += 1
+                    earlier += res.spent_uu
+                    argv, prompt, cap, before, agent = took
+                    continue
             if (n >= usagepause.MAX_PAUSES or not usagepause.paused(res.code, res.why, usage)
                     or res.guard or res.broker_lost or res.unchecked or res.over):
                 return dataclasses.replace(res, spent_uu=res.spent_uu + earlier) if earlier else res
@@ -3626,7 +3638,7 @@ class _Run:
             argv[argv.index("--cap-uu") + 1] = str(cap)
             argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
 
-    def limit_swap(self, role, agent, res):
+    def limit_swap(self, role, agent, res, redraw=None):
         """G-0531 (owner, 2026-12-23: when one helper reaches its usage limit the others go on with the work from the saved code map
         and notes): a builder or a tester that stopped at its usage limit is replaced at once, in the same worktree, by the next
         helper of the row, and nothing waits for the first one's allowance to return. Only with `UMWAYI_SEATS=1`. Steps:
@@ -3636,10 +3648,10 @@ class _Run:
         and budget step are asked as for any start; its prompt is the same brief (rebuilt for how IT commits) and, for a builder,
         the hand over text (notes, code map slice, the files and diff left in the tree). The run is not ended, no try is counted
         and no round is used. Returns `(argv, prompt, cap, before, agent)` or None (no other helper: the old pause follows)."""
-        if os.environ.get(SEATS_ENV) != "1" or role not in ("builder", "tester", "guide", "check") or self.worktree is None:
+        if (os.environ.get(SEATS_ENV) != "1" and redraw is None) or role not in ("builder", "tester", "guide", "check") or self.worktree is None:
             return None  # G-0532: the planning guide (role guide) and the guide's check run (role check) are swapped like a tester
         try:
-            picked = self.pick_after_limit(role, agent, res)
+            picked = self.pick_after_limit(role, agent, res, redraw=redraw)
         except _Done:
             raise
         except Exception:  # noqa: BLE001  a fault here leaves the old pause
@@ -3653,8 +3665,12 @@ class _Run:
             self.__dict__["_seat_changed"] = True
             self.__dict__["_seat_from"] = agent
             self.__dict__.pop("_seated", None)
-        self.say(f"Limit swap: the {role} helper {agent} of goal {self.goal} task {self.task} reached its usage limit, so {new} takes "
-                 f"the {role} work on in the same worktree. No try is counted.")
+        if redraw is not None:  # G-0585: not a swap of the builder and not a usage limit: the role is drawn again from the agents that are ready
+            self.say(f"Role re-draw: the {role} helper {agent} of goal {self.goal} task {self.task} was refused ({redraw}), so {new} takes the {role} "
+                     "work, drawn from the agents that are ready. No try is counted.")
+        else:
+            self.say(f"Limit swap: the {role} helper {agent} of goal {self.goal} task {self.task} reached its usage limit, so {new} takes "
+                     f"the {role} work on in the same worktree. No try is counted.")
         if role in ("guide", "check"):  # G-0532: what the limited guide printed goes to the next one with the notes and the code map
             printed = self.__dict__.setdefault("_limit_printed", {}).setdefault(role, [])
             lines = [scribe.clean_line(x, str(self.worktree)) for x in list(getattr(res.reader, "recent", ()) or [])[-40:]]
@@ -3675,17 +3691,23 @@ class _Run:
         prompt = self.with_handover(role, new, prompt)
         return argv, prompt, cap, before, new
 
-    def pick_after_limit(self, role, agent, res):
-        """The agent that takes `role` over from `agent` (which stopped at its usage limit), or None. Writes the limit record."""
+    def pick_after_limit(self, role, agent, res, redraw=None):
+        """The agent that takes `role` over from `agent` (which stopped at its usage limit), or None. Writes the limit record.
+        G-0585: with `redraw` (a refusal word: sign_in, payment_required, not_started) the agent got a readiness mark instead of a limit record
+        and the others are drawn the same way."""
         from umwayi import datarule, modelturn, rolerotation, roleseats
         loaded = agents.load(self.root)
         old = agents.find(loaded, agent)
+        if redraw is not None:
+            now = int(self.env.now())
+            roleseats.mark_not_ready(self.root, agent, redraw if redraw != "not_started" else "exit_2", "", now=now, cli=old.platform)
         tail = "\n".join(str(x) for x in list(getattr(res.reader, "tail", []) or [])[-20:])
         named = getattr(res.reader, "usage", None)  # the return time that a `usage limit reached|EPOCH` line named, else 0
         if isinstance(named, int) and 10**9 <= named < 10**10:
             tail += "\nreset at %d" % named
         now = int(self.env.now()) if hasattr(self.env, "now") else int(time.time())
-        modelturn.note_usage_limit(self.root, agent, str(self.env.when())[:10], platform=old.platform, text=tail, now=now)
+        if redraw is None:
+            modelturn.note_usage_limit(self.root, agent, str(self.env.when())[:10], platform=old.platform, text=tail, now=now)
         taken = {self.canon(self.g.get("guide")), self.canon(self.g.get("tester")), self.canon(self.g.get("builder"))}
         taken |= {self.__dict__.get("_limit_agents", {}).get(r) for r in ("builder", "tester")}
         taken |= set(_goal_judge_names(self.root, self.goal))
@@ -3693,9 +3715,13 @@ class _Run:
         if role == "builder":
             keep -= {self.canon(self.g.get("builder"))}  # the goal's own builder is the one that stopped (or an earlier stand in)
         if role in ("guide", "check"):  # G-0532: the guide is drawn from the guide pool: proven guides, or an unproven one once a day
-            roleseats.mark_guide_limited(self.root, agent, until=roleseats.read_until(self.root, roleseats.LIMIT_FILE, "names").get(agent), now=now)
+            if redraw is None:
+                roleseats.mark_guide_limited(self.root, agent, until=roleseats.read_until(self.root, roleseats.LIMIT_FILE, "names").get(agent), now=now)
             keep |= {self.canon(self.g.get("builder")), self.canon(self.g.get("tester"))}
         names = []
+        for line in roleseats.skip_lines(self.root, [a.name for a in loaded], now=now):  # G-0585: a switched off CLI is said once per draw (and never drawn: `eligible`)
+            if line.endswith(roleseats.LINE_OFF_WHY):
+                self.say(line)
         for name in roleseats.eligible(self.root, "guide" if role in ("guide", "check") else role):
             other = agents.find(loaded, name)
             if name == agent or other.platform == old.platform or name in keep:
@@ -3867,8 +3893,13 @@ class _Run:
         tail = stderr_tail(proc)
         reader.err_tail = [x[:TAIL_LINE_CHARS] for x in tail]  # G-0574: the helper's error lines, read as data by `exit_word` and `_exit_class_of`
         if code not in (0, None) and getattr(reader, "usage", None) is None:  # G-0574: Cursor printed its limit on the error stream only: it is a usage limit all the same
-            from umwayi import verdictwhy
-            if tail and verdictwhy.exit_class("\n".join(tail)) == "usage_limit":
+            from umwayi import roleseats
+            try:
+                plat = agents.find(agents.load(self.root), agent).platform
+            except Exception:  # noqa: BLE001
+                plat = None
+            found = roleseats.error_why(plat, tail, code)  # G-0580: anchored lines of that platform, never a loose phrase
+            if found and found[0] == "usage_limit":
                 reader.usage = 0
         if code != 0 and tail and self.task_or_none():  # Q-0189: what the child said on its error output, for the owner only
             self.keep_why([f"{role} error output: {line}" for line in tail])
@@ -4138,15 +4169,21 @@ class _Run:
 
     def cool_builder(self, res, klass, role="builder"):
         """G-0575: a run of `role` ended with an exit code: the agent gets a readiness mark (`roleseats.mark_not_ready`), so no role draw and
-        no fix try takes it again until the mark ends. The reason comes from the exit class and the tail words (`roleseats.why_of`): a usage
-        limit (until the time printed, else the helper's window), not signed in or payment required (until the login file changes, or 24
-        hours), any other exit with a code (10 minutes). The clock is the env's. A swap stays a usage limit only. Never raises."""
+        no fix try takes it again until the mark ends. G-0580: the reason is read from the helper's ERROR tail and umwayi's own fixed lines
+        only, and only for a code that is not 0 (`roleseats.error_why`, anchored lines per platform): a usage limit (until the time printed,
+        else the helper's window), not signed in or payment required (until the login file changes, or 24 hours). Any other exit with a code
+        is 10 minutes. The helper's answer text is never read. The clock is the env's. A swap stays a usage limit only. Never raises."""
         try:
             from umwayi import modelturn, roleseats
             name, now = self.agent_of(role), int(self.env.now())
-            tail = "\n".join(str(x) for x in list(getattr(getattr(res, "reader", None), "tail", []) or [])[-20:])
-            why = roleseats.why_of(klass, tail)
+            reader = getattr(res, "reader", None)
+            code = getattr(res, "code", None)
+            if code == 0:  # G-0580: a run that ended with exit 0 never marks
+                return
             platform = agents.find(agents.load(self.root), name).platform
+            found = roleseats.error_why(platform, list(getattr(reader, "err_tail", None) or []), code,
+                                        own=list(getattr(reader, "tail", None) or [])[-20:])
+            why, tail = found if found else ("exit_2", "")
             if why == "usage_limit":
                 if roleseats.until_of(tail, now):
                     roleseats.mark_out(self.root, name, until=roleseats.until_of(tail, now), now=now)
@@ -4380,6 +4417,10 @@ class _Run:
             limit = klass == "usage_limit"
             line = (f"Builder {name} ended after {int(seconds)} s with exit code {code if code is not None else 'none'} and no commit "
                     f"(exit class {klass}, usage limit words {'yes' if limit else 'no'}).")
+            if code == 0:  # G-0586: an exit 0 with no change names no cause, so the helper's own last line is shown (redacted words, 200 characters)
+                said = gs.last_line_words(list(getattr(res.reader, "tail", None) or []), NO_COMMIT_LAST_MAX)
+                if said:
+                    line = line[:-1] + f"; last line: {said}."
             self.say(f"Goal {self.goal} task {self.task}: {line}")
             self.keep_why([line])
             if not limit and not git.status(root, path):
@@ -4470,10 +4511,14 @@ class _Run:
         else:
             try:
                 part = _read_part(path, self.own[0], goaldocs.read_status_part, name)
+                bad = None
             except goaldocs.PartError as err:
-                self.finish("status_file_invalid", error=_part_error_line(self.own[0], err))
-            if part is None:
-                self.finish("status_file_missing")
+                part, bad = None, err
+            if part is None:  # G-0587: derivable bookkeeping is made by umwayi, not asked of the model
+                if not self.write_status_part(path, root, git, len(changed)):
+                    if bad is not None:
+                        self.finish("status_file_invalid", error=_part_error_line(self.own[0], bad))
+                    self.finish("status_file_missing", error=_part_error_line(self.own[0], "is not there"))
             if len(self.own) < 2:
                 self.limits_found = False
             else:
@@ -4486,6 +4531,22 @@ class _Run:
         self.nfiles = len(changed)
         # G-0043: the builder's own diff, kept before the merge step, so the tester and the check judge only it
         self.own_diff = (self.base, self.resume_tip or self.tip, tuple(changed))
+
+    def write_status_part(self, path, root, git, nfiles):
+        """G-0587: the status part is missing or invalid and every other check of the scope check passed (a commit, a clean tree, files
+        inside the packet). umwayi writes the part from its own facts and commits it, and one fixed line says so. False when it cannot."""
+        try:
+            from umwayi import goalcommit  # late: only this fallback needs it
+            text = goalcommit.status_part_text(self.env.when(), self.goal, self.task, nfiles)
+            if not goalcommit.write_status_part(root, path, self.branch, self.own[0], text):
+                return False
+            if git.status(root, path):
+                return False
+            goaldocs.read_status_part(f"{self.goal}-{self.task}.md", text.encode("utf-8"))
+        except (UmwayiError, gg.GitError, goaldocs.PartError, ValueError, OSError):
+            return False
+        self.say(f"Goal {self.goal} task {self.task}: the status part was missing; umwayi wrote it from its own facts")
+        return True
 
     def merge_retry_ok(self):
         """G-0502: True when the root is not behind the remote main and the task's worktree has no change and is at its tip, so a
@@ -5510,7 +5571,13 @@ class _FixRun(_Run):
         from umwayi import roleseats
         now = int(self.env.now())
         cool = roleseats.cooling(self.root, now) | roleseats.out_today(self.root, now=now)  # G-0575: a builder that just ended with an exit code, or is out, does not take the next try
-        if gf.repeat_cause(events) is None and not cool:
+        try:
+            names_all = [a.name for a in agents.load(self.root)]
+        except UmwayiError:
+            names_all = []
+        off = roleseats.switched_off(self.root, names_all)  # G-0585: an agent whose CLI the owner switched off is never the next builder
+        goal_off = self.g.get("builder") in off
+        if gf.repeat_cause(events) is None and not cool and not goal_off:
             return None
         try:
             all_agents = agents.load(self.root)
@@ -5530,9 +5597,11 @@ class _FixRun(_Run):
         known = [canon(n) for n in known]
         goal_builder = canon(self.g.get("builder"))
         last = seen[-1] if seen else goal_builder
-        if gf.repeat_cause(events) is None and canon(last) not in {canon(n) for n in cool}:
+        if gf.repeat_cause(events) is None and canon(last) not in {canon(n) for n in cool | off}:
             return None
-        avoid = ({canon(n) for n in cool} | {canon(n) for n in seen} | {canon(self.g.get(k)) for k in ("builder", "tester", "guide")}
+        for line in roleseats.skip_lines(self.root, sorted(off)):  # G-0585: said once per draw
+            self.say(line)
+        avoid = ({canon(n) for n in cool | off} | {canon(n) for n in seen} | {canon(self.g.get(k)) for k in ("builder", "tester", "guide")}
                  | {canon(n) for n in _goal_judge_names(self.root, self.goal)})
         return next_fix_builder(all_agents, last, avoid, known)
 

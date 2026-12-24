@@ -1953,7 +1953,7 @@ def _guide_turn(ctx, g, environ=None):
             last, last_words = g["guide"], (g["guide_model"], g["guide_effort"])
         else:
             last, last_words = sg["guide"], (sg.get("guide_model") or "", sg.get("guide_effort") or "")
-        for line in roleseats.skip_lines(ctx.root, names):  # G-0575: the readiness record, said once per draw
+        for line in roleseats.skip_lines(ctx.root, names, environ=environ):  # G-0575: the readiness record, said once per draw
             ctx.say(line)
         none = roleseats.none_line(ctx.root, "guide", names)
         if none:
@@ -2796,6 +2796,9 @@ def _plan_pass(ctx, goal, st):
     return None
 
 
+NONE_QUEUED = "Loop: no task can start now. No approved task is queued, so the plan lane makes the next plan."
+
+
 def _pass(ctx, goal, st):
     try:
         return _pass_steps(ctx, goal, st)
@@ -2880,8 +2883,9 @@ def _pass_steps(ctx, goal, st):
         return None
     if pick is None:
         st.idle = not worked
-        st.note(ctx, "Loop: no task can start now. Waiting for a merge.")
-        for line in _queued_waits(ctx, held, halted, full):
+        waits = _queued_waits(ctx, held, halted, full)
+        st.note(ctx, NONE_QUEUED if not waits else "Loop: no task can start now. Waiting for a merge.")  # G-0583 (Q-1281): with no queued task the wait is for a plan, not a merge
+        for line in waits:
             st.note(ctx, line)
         # Muse try 6, step 3 (Q-0554): the pass starts nothing, so the plan lane starts more goals until enough
         # plans or runnable goals exist.

@@ -256,6 +256,10 @@
    "seconds": 14.2,
    "shard": 3
   },
+  "tests/budget/test_g0589_fast_failure.py": {
+   "seconds": 7.5,
+   "shard": 4
+  },
   "tests/budget/test_goal_shares.py": {
    "seconds": 0.0,
    "shard": 5
@@ -459,6 +463,14 @@
   "tests/goal/test_g0567_exit_cause.py": {
    "seconds": 7.5,
    "shard": 2
+  },
+  "tests/goal/test_g0585_redraw.py": {
+   "seconds": 7.5,
+   "shard": 6
+  },
+  "tests/goal/test_g0587_status_part_fallback.py": {
+   "seconds": 7.5,
+   "shard": 3
   },
   "tests/goal/test_gen.py": {
    "seconds": 0.6,
@@ -2073,6 +2085,22 @@
    "shard": 3
   },
   "tests/test_g0578_signin_marks.py": {
+   "seconds": 7.5,
+   "shard": 6
+  },
+  "tests/test_g0580_readiness.py": {
+   "seconds": 7.5,
+   "shard": 1
+  },
+  "tests/test_g0582_proxycap.py": {
+   "seconds": 7.5,
+   "shard": 2
+  },
+  "tests/test_g0583_bedrock_draw.py": {
+   "seconds": 7.5,
+   "shard": 5
+  },
+  "tests/test_g0586_nochange.py": {
    "seconds": 7.5,
    "shard": 6
   },

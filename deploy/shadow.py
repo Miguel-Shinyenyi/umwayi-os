@@ -305,9 +305,11 @@ def forget_outcome() -> None:
     _LAST.clear()
 
 
-def _note(why: str, code=None, limit: bool = False, klass=None, refusal=None, split=None) -> None:
+def _note(why: str, code=None, limit: bool = False, klass=None, refusal=None, split=None, ready=None) -> None:
     _LAST.clear()
     _LAST.update(why=why, exit=code, limit=bool(limit))
+    if isinstance(ready, str):  # G-0580: the readiness word read from the error stream only (`roleseats.error_why`), for a run with a code that is not 0
+        _LAST["ready"] = ready
     if isinstance(klass, str):  # G-0425: a fixed word of `verdictwhy.EXIT_CLASSES` for a bad exit, never text
         _LAST["klass"] = klass
     if refusal:  # G-0472: what `agent run` itself said when it refused or stopped: fixed words and a return time, never its sentence
@@ -444,7 +446,14 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
     split = {"run": time.monotonic() - began}
     if "s" in primer:
         split["primer"] = primer["s"]
-    _note("ran", p.returncode, any(w in both.lower() for w in LIMIT_WORDS), klass=klass, refusal=refusal, split=split)
+    ready = None
+    try:  # G-0580: only the error stream and umwayi's own lines; the helper's answer on stdout never marks an agent
+        from umwayi import roleseats
+        found = roleseats.error_why(platforms_of(root, [helper])[0], (p.stderr or "").splitlines()[-20:], p.returncode, own=(p.stdout or "").splitlines()[-20:])
+        ready = found[0] if found else None
+    except Exception:  # noqa: BLE001  a note never changes a run
+        pass
+    _note("ran", p.returncode, any(w in both.lower() for w in LIMIT_WORDS), klass=klass, refusal=refusal, split=split, ready=ready)
     from umwayi import muse  # a Muse run prints an event stream: its answer is inside the last event, not on a line
     answer = muse.final_text(p.stdout)
     said = p.stdout if answer is None else answer
