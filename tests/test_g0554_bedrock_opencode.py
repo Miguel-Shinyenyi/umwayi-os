@@ -181,7 +181,7 @@ class SwitchTests(unittest.TestCase):
     def test_login_files_copy_when_either_switch_is_on(self):
         from deploy import container
         off_words = {"UMWAYI_CLI_BEDROCK_OPENCODE": "0", "UMWAYI_CLI_BEDROCK_AIDER": "0"}
-        self.assertEqual(container.logins_off({}), ())  # G-0559: a harness is on by default, so the files copy
+        self.assertEqual(container.logins_off({}), ("bedrock",))  # G-0560: the files copy only for the text route, a harness uses the proxy
         self.assertEqual(container.logins_off(off_words), ("bedrock",))
         self.assertEqual(container.logins_off(dict(off_words, UMWAYI_CLI_BEDROCK="1")), ())
 

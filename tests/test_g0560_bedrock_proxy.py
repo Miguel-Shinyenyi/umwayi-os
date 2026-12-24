@@ -477,7 +477,7 @@ class WiringTests(unittest.TestCase):
             self.assertEqual(env[proxyaccess.TOKEN_ENV], LOCAL)
         self.assertEqual(seen[0][0], "/logins/u/.aws")
         self.assertTrue(seen[0][1]["require_root"])
-        with container.harness_proxy("/logins/u", {}, lines.append, "p1", starter=starter) as env:
+        with container.harness_proxy("/logins/u", {"UMWAYI_CLI_BEDROCK_OPENCODE": "0", "UMWAYI_CLI_BEDROCK_AIDER": "0"}, lines.append, "p1", starter=starter) as env:
             self.assertEqual(env, {})
         with container.harness_proxy(None, on, lines.append, "p1", starter=starter) as env:
             self.assertEqual(env, {})

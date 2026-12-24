@@ -37,12 +37,10 @@ class LoginCopyTests(unittest.TestCase):
 
     def test_a_harness_on_by_default_copies_the_files_and_never_says_bedrock_off(self):
         off = container.logins_off({})
-        self.assertEqual(off, ())
+        self.assertEqual(off, ("bedrock",))  # G-0560: the harnesses reach Bedrock through the proxy, so only the text route copies the .aws files
         report = logins.install(self.mount, self.home, None, self.chown, off=off)
-        self.assertIn("bedrock", report["present"])
-        self.assertNotIn("bedrock off", logins.line("p1", report))
-        only_one = container.logins_off({"UMWAYI_CLI_BEDROCK_OPENCODE": "0"})
-        self.assertEqual(only_one, ())  # the Aider harness is still on by default
+        self.assertNotIn("bedrock", report["present"])
+        self.assertEqual(container.logins_off({"UMWAYI_CLI_BEDROCK": "1"}), ())  # the text route on: the files copy
 
     def test_route_off_copies_nothing_and_says_so(self):
         off = container.logins_off(self.ALL_OFF)
