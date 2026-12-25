@@ -3171,6 +3171,14 @@ def _may_start(ctx, goal, st):
     return True, None, set(halted) | waiting  # `loop all`: a goal that waits for the owner starts nothing; the others go on
 
 
+def no_start_line(ctx, waits, waiting, held):
+    """G-0681a (RB-09): the one line of a pass that started nothing. `Waiting for a merge` is said only when a finished task of `waiting`
+    or a goal in `held` really waits for a pull request; otherwise the real causes are named (`none_queued_line`). G-0583 (Q-1281)."""
+    if waits and (waiting or held):
+        return "Loop: no task can start now. Waiting for a merge."
+    return none_queued_line(ctx)
+
+
 def none_queued_line(ctx):
     """G-0635: NONE_QUEUED, with the real cause when something holds the plan lane or the tasks: plans that wait for the
     panel or the owner, tasks that wait on gap rows or on an answer. Read from the records, not guessed. Reads only."""
@@ -3469,7 +3477,7 @@ def _pass_steps(ctx, goal, st):
         st.idle = not worked
         waits = _queued_waits(ctx, held, halted, full)
         # G-0681a (e2e33: "Waiting for a merge" with no pull request open): the merge is named only when a finished task or a holder waits for one
-        st.note(ctx, none_queued_line(ctx) if not (waits and (waiting or held)) else "Loop: no task can start now. Waiting for a merge.")  # G-0583 (Q-1281): with no queued task the wait is for a plan, not a merge
+        st.note(ctx, no_start_line(ctx, waits, waiting, held))  # G-0583 (Q-1281): with no queued task the wait is for a plan, not a merge
         for line in waits:
             st.note(ctx, line)
         for g, v in sorted(_file_stuck(ctx).items())[:6]:  # G-0677t (RC35, RC21): why nothing can start, once per goal and holder
@@ -3841,7 +3849,7 @@ def soon_wait(wait_s, pid=None):
     return max(1, min(wait_s, SOON_S + pid % SOON_SPREAD))
 
 
-def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shadow=False):
+def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shadow=False, causes=None):
     """G-0615: the one line of a loop that ends having begun no task run: why no pull request can come from it.
     G-0652 (e2e30): the holds come first, with counts (answers, gap rows, plans that wait, halted goals). The clock is named only
     when nothing else holds: 22 minutes of held tasks were blamed on the 900 s floor."""
@@ -3850,7 +3858,11 @@ def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shado
         why.append("a task stopped on its own task budget and nothing else could start: "
                    + ", ".join(f"goal {g} task {t}" for g, t in stops)
                    + (f" ({max(left, 0)} s of the slice were left; the panel's yes gives it a new budget)" if left is not None and left >= MIN_BUILD_START_S else ""))
-    if asks:
+    if causes:  # G-0681a (e2e33: "9 task(s) wait for your answer at ask" when they were leftover and config): each count under its true cause
+        for word, n in sorted(causes.items(), key=lambda kv: (-kv[1], kv[0])):
+            why.append(f"{n} task(s) wait on {word}" + (" (the sweep and the panel clear it, nothing is asked of you)" if shadow and word != "ask" else "")
+                       if word != "ask" else f"{n} task(s) wait for {'the panel' if shadow else 'your answer'} at ask")
+    elif asks:
         why.append(f"{asks} task(s) wait for your answer at ask")
     if gaps:
         why.append(f"{gaps} wait for gap rows")
@@ -3874,6 +3886,28 @@ def late_approval_text(left):
             "The first task starts in the next slice.")
 
 
+def needs_causes(ctx):
+    """G-0681a (RC-01): ({reason word: n} of the tasks of approved goals that need an answer and sit on no gap row, n of tasks on gap rows),
+    read from the task records, not from the printed owner list. None when the records cannot be read."""
+    causes, gap = {}, 0
+    try:
+        for goal in gs.list_goals(ctx.root):
+            g = gs.read_goal(ctx.root, goal)
+            if g["stopped"] or not g["approved"]:
+                continue
+            for task in gs.list_tasks(ctx.root, goal):
+                t = gs.read_task(ctx.root, goal, task)
+                if t["dropped"] or t["state"] != "needs owner":
+                    continue
+                if gl.handled_gap(ctx.root, goal, task, t["reason"]) is not None or gl.waiting_gap(ctx.root, goal, task, t["reason"]) is not None:
+                    gap += 1
+                else:
+                    causes[t["reason"]] = causes.get(t["reason"], 0) + 1
+    except (UmwayiError, OSError, KeyError, TypeError):
+        return None
+    return causes, gap
+
+
 def _slice_end(ctx, st):
     """G-0615: say `slice_end_text` once, when the loop ends and no task run began in it. Reads only."""
     if st.started:
@@ -3884,7 +3918,11 @@ def _slice_end(ctx, st):
         gaps = len(handled_lines(ctx))
         plans = sum(1 for line in every if line.startswith("the plan of goal"))
         halted = sum(1 for line in every if "umwayi goal report" in line)
-        st.note_once(ctx, ("slice_end",), slice_end_text(st.started, _build_left(), asks, gaps, plans, halted, tuple(st.stops), gl._shadow_run(ctx)))  # G-0660: once per run, not once per loop process
+        true = needs_causes(ctx)  # G-0681a: the counts come from the task records, each under its own cause
+        if true is not None:
+            gaps = true[1]
+        st.note_once(ctx, ("slice_end",), slice_end_text(st.started, _build_left(), asks, gaps, plans, halted, tuple(st.stops), gl._shadow_run(ctx),
+                                                         causes=(true[0] if true else None)))  # G-0660: once per run, not once per loop process
     except Exception:  # noqa: BLE001 - a line of text never changes how the loop ends
         pass
 

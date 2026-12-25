@@ -227,5 +227,108 @@ class LoopBackoffTests(unittest.TestCase):
         self.assertTrue(any("starts by itself" in s for s in said), said)
 
 
+class RowsOfCycleEightTests(unittest.TestCase):
+    def test_rb02_a_goal_at_the_fix_cap_gets_no_fix_try(self):
+        # RB-02: halted means a failed task; the fix try is its remedy, so a halted goal with tries left is tried. At the cap it is not.
+        from umwayi import goalfix, goalloop as lp
+        ctx = mock.Mock(root="r")
+        st = mock.Mock(held=set(), busy={}, passes=1, idle=False)
+        task = {"id": "T-01", "state": "failed"}
+        with mock.patch.object(lp, "_tasks_of_open_goal", return_value=[task]), mock.patch.object(lp, "_holds_pull_request", return_value=None), \
+                mock.patch.object(lp.gl, "_events", return_value=([], None)), mock.patch.object(goalfix, "failed_tries", return_value=goalfix.MAX_TRIES), \
+                mock.patch.object(lp.gl, "fix_run") as fix:
+            self.assertFalse(lp._retry_failed(ctx, "G-0001", st))
+        fix.assert_not_called()
+
+    def test_rb03_the_task_lock_names_its_holder_and_a_dead_pid_blocks_nothing(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            with gs.task_lock(d, "G-0001", "T-01"):
+                self.assertEqual(gs.task_holder(d, "G-0001", "T-01"), (os.getpid(), True))
+                with self.assertRaises(gs.GoalLockBusy) as e:
+                    with gs.task_lock(d, "G-0001", "T-01"):
+                        pass
+                self.assertIn(f"(process {os.getpid()})", str(e.exception))
+            self.assertTrue(gs.task_free(d, "G-0001", "T-01"))
+            (Path(d) / gs.task_lock_rel("G-0001", "T-01")).write_text("999999999\n", encoding="ascii")  # a holder that is gone
+            self.assertEqual(gs.task_holder(d, "G-0001", "T-01"), (999999999, False))
+            self.assertTrue(gs.task_free(d, "G-0001", "T-01"), "a dead pid in the file never blocks a start")
+            with gs.task_lock(d, "G-0001", "T-01"):
+                pass
+
+    def test_rc01_the_slice_end_names_each_cause_with_its_count(self):
+        from umwayi import goalloop as lp
+        text = lp.slice_end_text(0, 747, 9, 15, causes={"leftover": 7, "config": 2, "worktree_cap": 3}, shadow=True)
+        self.assertIn("7 task(s) wait on leftover", text)
+        self.assertIn("2 task(s) wait on config", text)
+        self.assertIn("3 task(s) wait on worktree_cap", text)
+        self.assertNotIn("wait for your answer", text)
+        self.assertIn("15 wait for gap rows", text)
+        asked = lp.slice_end_text(0, 747, 0, 0, causes={"ask": 2}, shadow=False)
+        self.assertIn("2 task(s) wait for your answer at ask", asked)
+        self.assertEqual(lp.slice_end_text(0, 747, 3, 2), "Slice end: no PR because: 3 task(s) wait for your answer at ask; 2 wait for gap rows")
+
+    def test_rc01_the_causes_are_read_from_the_task_records(self):
+        from umwayi import goalloop as lp
+        tasks = {"T-01": {"dropped": False, "state": "needs owner", "reason": "leftover"},
+                 "T-02": {"dropped": False, "state": "needs owner", "reason": "leftover"},
+                 "T-03": {"dropped": False, "state": "needs owner", "reason": "ask"},
+                 "T-04": {"dropped": False, "state": "queued", "reason": "x"}}
+        with mock.patch.object(lp.gs, "list_goals", return_value=["G-0001"]), mock.patch.object(lp.gs, "read_goal", return_value={"stopped": False, "approved": True}), \
+                mock.patch.object(lp.gs, "list_tasks", return_value=list(tasks)), mock.patch.object(lp.gs, "read_task", side_effect=lambda r, g, t: tasks[t]), \
+                mock.patch.object(lp.gl, "handled_gap", return_value=None), mock.patch.object(lp.gl, "waiting_gap", return_value=None):
+            self.assertEqual(lp.needs_causes(mock.Mock(root="r")), ({"leftover": 2, "ask": 1}, 0))
+
+    def test_rb09_waiting_for_a_merge_is_said_only_when_a_merge_is_waited_for(self):
+        from umwayi import goalloop as lp
+        with mock.patch.object(lp, "none_queued_line", return_value="NONE"):
+            self.assertEqual(lp.no_start_line(None, ["w"], [], set()), "NONE")  # no pull request open: the real cause
+            self.assertEqual(lp.no_start_line(None, ["w"], [("G-0001", "T-01")], set()), "Loop: no task can start now. Waiting for a merge.")
+            self.assertEqual(lp.no_start_line(None, ["w"], [], {"G-0001"}), "Loop: no task can start now. Waiting for a merge.")
+            self.assertEqual(lp.no_start_line(None, [], [("G-0001", "T-01")], set()), "NONE")
+
+    def test_rb10_unrelated_goals_start_together_and_the_blocked_head_does_not_hold_them(self):
+        from umwayi import goalloop as lp
+        ctx = mock.Mock(root="r")
+        st = mock.Mock(skipped=set())
+        picks = iter([("G-0001", "T-01"), ("G-0002", "T-01"), None])
+        blocked = {"G-0001": "files"}
+        with mock.patch.object(lp.gl, "_next_runnable", side_effect=lambda *a: next(picks)), \
+                mock.patch.object(lp.goalfiles, "busy_files", return_value=[]), \
+                mock.patch.object(lp, "_start_block", side_effect=lambda c, s, g, t, b: blocked.get(g)), mock.patch.object(lp, "_note_parallel"):
+            self.assertEqual(lp._guarded_pick(ctx, st, None, ()), ("G-0002", "T-01"))  # the head waits, the unrelated goal goes
+
+    def test_rb10_goals_with_disjoint_files_do_not_conflict(self):
+        from umwayi import goalfiles
+        busy = [("a.py", "G-0001", "T-01")]
+        with mock.patch.object(goalfiles.gr, "plan_files", return_value={"b.py"}):
+            self.assertIsNone(goalfiles.conflict("r", "G-0002", "T-01", busy))
+        with mock.patch.object(goalfiles.gr, "plan_files", return_value={"a.py"}):
+            self.assertEqual(goalfiles.conflict("r", "G-0002", "T-01", busy)[:2], ("G-0001", "T-01"))
+
+    def test_rb11_one_file_list_and_a_halted_goal_holds_nothing(self):
+        from types import SimpleNamespace as NS
+        from umwayi import goalfiles, goalpacket as gp2
+        views = {"G-0001": NS(approved=True, stopped=None, tasks={"T-01": NS(state="queued")}),
+                 "G-0002": NS(approved=True, stopped=None, tasks={"T-01": NS(state="queued"), "T-02": NS(state="needs owner")})}
+        table = {("G-0001", "T-01"): (["ui/page.py"], ["umwayi/core.py"]), ("G-0002", "T-01"): (["umwayi/core.py"], []), ("G-0002", "T-02"): (["z.py"], [])}
+        with mock.patch.object(goalfiles.gr, "_read_task", lambda root, g, t: {"packet": (g, t)}), \
+                mock.patch.object(gp2, "packet_from_dict", lambda raw: NS(files=table[raw][0], context=table[raw][1])):
+            self.assertEqual(goalfiles.held_files("r", "G-0002", "T-01"), ["umwayi/core.py"])  # the list both rules read
+            self.assertEqual(goalfiles.order_map("r", views), {}, "G-0002 is halted (needs owner): G-0001 does not wait for it")
+            views["G-0002"].tasks["T-02"].state = "queued"
+            self.assertEqual(goalfiles.order_map("r", views), {"G-0001": ("G-0002", ["umwayi/core.py"])})
+
+    def test_rc13_no_fix_try_starts_with_under_the_floor_left(self):
+        from umwayi import goalloop as lp
+        said = []
+        with mock.patch.object(lp, "_build_left", return_value=882), mock.patch.object(lp._DRAIN, "is_set", return_value=False):
+            self.assertFalse(lp.build_may_start(said.append, "fix try"))
+        self.assertEqual(said, ["Loop: no fix try starts, 882 s left, a build needs at least 900 s"])
+        with mock.patch.object(lp, "_build_left", return_value=901), mock.patch.object(lp._DRAIN, "is_set", return_value=False):
+            self.assertTrue(lp.build_may_start(said.append, "fix try"))
+
+
 if __name__ == "__main__":
     unittest.main()

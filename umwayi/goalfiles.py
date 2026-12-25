@@ -51,6 +51,19 @@ def overlap(mine, theirs):
     return sorted(m for m in (mine or ()) if any(_covers(m, t) for t in (theirs or ())))
 
 
+def held_files(root, goal, task):
+    """G-0681a (RB-11, e2e33: the Order line named umwayi/goalstate.py and the overlap line umwayi/gapfeed.py for one wait): the ONE list of
+    files a task holds, its plan files without the files shared by right, as a sorted list ([] when the plan cannot be read).
+    `busy_files`, `earlier_files` and `_reads_and_writes` (so the Order line and the overlap line) all read it."""
+    return sorted(counted(gr.plan_files(root, goal, task)) or ())
+
+
+def goal_halted(view) -> bool:
+    """G-0681a (RB-11): a goal with a failed, stopped or needs owner task is halted. Its queued tasks do not start, so it holds no file
+    for another goal, in the overlap rule and in the order rule alike."""
+    return any(tv.state in HALT_STATES for tv in view.tasks.values())
+
+
 def busy_files(root, goal):
     """[(path, other goal, task)] over the plan files of every running task and every task in review (not merged) of the
     goals other than `goal`. A goal that is stopped is left out. A plan that cannot be read adds nothing. Raises
@@ -63,7 +76,7 @@ def busy_files(root, goal):
         for task, tv in sorted(views[other].tasks.items()):
             if tv.state not in BUSY_STATES:
                 continue
-            for f in sorted(counted(gr.plan_files(root, other, task)) or ()):
+            for f in held_files(root, other, task):
                 found.append((f, other, task))
     return found
 
@@ -96,12 +109,12 @@ def earlier_files(root, goal, views=None):
     for other in sorted(views):
         if other >= goal or views[other].stopped or not views[other].approved or other in held:
             continue
-        if any(tv.state in HALT_STATES for tv in views[other].tasks.values()):
+        if goal_halted(views[other]):
             continue  # a goal with a failed, stopped or waiting task is halted: its queued tasks do not start, so no one waits for them
         for task, tv in sorted(views[other].tasks.items()):
             if tv.state not in WAITING_STATES:
                 continue
-            for f in sorted(counted(gr.plan_files(root, other, task)) or ()):
+            for f in held_files(root, other, task):
                 found.append((f, other, task))
     return found
 
@@ -167,7 +180,7 @@ def _reads_and_writes(root, goal, view):
             p = gp.packet_from_dict(t["packet"])
         except (UmwayiError, ValueError, KeyError, TypeError, AttributeError):
             continue
-        own = counted(set(p.files)) or set()
+        own = set(held_files(root, goal, task))  # RB-11: the one list the overlap rule reads
         writes |= own
         reads |= (counted(set(p.context)) or set()) | (counted(_imports(root, own)) or set())
     return reads - writes, writes
@@ -180,10 +193,11 @@ def order_map(root, views=None) -> dict:
     try:
         views = gs.view(root) if views is None else views
         rw = {g: _reads_and_writes(root, g, v) for g, v in views.items() if v.approved and not v.stopped}
+        halted = {g for g, v in views.items() if goal_halted(v)}  # RB-11: a halted goal, parked or ended with no PR, holds no file: nobody waits for it
         edges = {}
         for g, (reads, _w) in rw.items():
             for o, (_r, o_writes) in rw.items():
-                hit = overlap(sorted(reads), o_writes) if o != g and reads else []
+                hit = overlap(sorted(reads), o_writes) if o != g and reads and o not in halted else []
                 if hit:
                     edges.setdefault(g, {})[o] = hit[:MAX_NAMED]
 

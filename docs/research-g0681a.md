@@ -27,6 +27,13 @@ Causes found in the code, each reproduced in `tests/test_g0681a_jam.py`:
 - 2026-12-25 A planning start checks the cap before it takes a goal id, so a refused start burns no id.
 - 2026-12-25 Owner decision (via the coordinator): a saved patch plus the untracked files is enough. No work is lost and no new git write command is whitelisted. A test applies the saved patch to a fresh tree with `git apply --check` to prove it restores.
 
+- 2026-12-26 RB-02 decision: a goal is halted because it holds a failed task, and the fix try is the remedy (`_retry_failed` skips a task at `goalfix.MAX_TRIES` and a stopped goal, `_tasks_of_open_goal`). So a halted goal with tries left is tried and one at the cap is not; test `test_rb02_a_goal_at_the_fix_cap_gets_no_fix_try`. The repeat of the announcement is the backoff above.
+- 2026-12-26 RB-03: the task lock is a flock, so the kernel frees it when its holder dies and a stale pid never blocks a start. The holder writes its pid into the lock file (`goalstate.task_holder`), and a refusal names it: "another umwayi goal run (process N) works on ...". Same idea as a systemd or Nomad job that names its owner.
+- 2026-12-26 RC-01: the slice-end line counts from the task records (`goalloop.needs_causes`), each under its own cause (`7 task(s) wait on leftover`, `3 ... on worktree_cap`), and says nothing is asked of the owner in shadow mode. Old text stays for a call with no causes.
+- 2026-12-26 RB-09: `no_start_line` says "Waiting for a merge" only when a finished task or a holder waits for one.
+- 2026-12-26 RB-10 and RB-11: the pick already tries the next goal when the head is blocked (`_guarded_pick`). The serial run in e2e33 came from a parked goal that kept holding files in the order rule. `goalfiles.goal_halted` is now one rule for the order and the overlap rule, and `goalfiles.held_files` is the one list of files both read, so the Order line and the overlap line name the same files. Tests: `test_rb10_*`, `test_rb11_*`.
+- 2026-12-26 RC-13: the floor was already in `build_may_start` ("no fix try starts, N s left, a build needs at least 900 s"); the test `test_rc13_*` pins it at 882 s.
+
 ## Open questions
 
 - Jenkins Workspace Cleanup and Bazel reuse a workspace between runs instead of removing it; reusing an idle tree for the next task of the same goal is accepted and not built now: the sweep must free slots at once, and a reused tree would need its own state check and lock rules.

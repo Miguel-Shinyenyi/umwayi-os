@@ -761,8 +761,15 @@ def task_lock(root, goal, task):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as e:
             if e.errno in _BUSY:
-                raise GoalLockBusy(f"another umwayi goal run works on goal {goal} task {task}. Nothing was done.") from None
+                pid, alive = task_holder(root, goal, task)  # G-0681a (RB-03): the refusal names who holds it
+                who = f" (process {pid})" if pid and alive else ""
+                raise GoalLockBusy(f"another umwayi goal run{who} works on goal {goal} task {task}. Nothing was done.") from None
             raise GoalError("the operating system refused the task lock") from None
+        try:
+            os.ftruncate(fd, 0)  # G-0681a: the holder writes its process id, so a refusal can name it; the flock, not the file, is the lock
+            os.pwrite(fd, f"{os.getpid()}\n".encode("ascii"), 0)
+        except OSError:
+            pass
         try:
             yield
         finally:
@@ -772,6 +779,24 @@ def task_lock(root, goal, task):
                 pass
     finally:
         os.close(fd)
+
+
+def task_holder(root, goal, task):
+    """G-0681a (RB-03): (pid, alive) of the process that last took the task lock, read from the lock file; (None, False) when it names none.
+    The flock is the lock and the kernel frees it when its holder dies, so a dead pid in the file never blocks a start (`task_free` reads
+    the flock, not the pid). `alive` is only for the words of a refusal. Reads only."""
+    try:
+        with open(Path(root) / task_lock_rel(goal, task), "rb") as f:
+            pid = int(f.read(32).split()[0])
+    except (OSError, ValueError, IndexError):
+        return None, False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return pid, False
+    except OSError:
+        return pid, True  # not ours to signal, but it exists
+    return pid, True
 
 
 def budget_lock_rel(goal) -> str:
