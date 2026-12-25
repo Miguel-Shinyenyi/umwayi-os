@@ -1424,10 +1424,10 @@ class Driver:
         writes the file. At most two talks a day. (2) A main goal that is in shape: the grow pass runs in a thread beside the
         loops (`maingoal.grow_due(make_tree=True)`), so a module becomes goals with no heading written by a person; one thread
         at a time, and the pass keeps its own day limits. True when a talk or a grow pass was started. Never raises, never
-        stops the slice. UMWAYI_SHADOW_FLOW=0 switches it off."""
+        stops the slice. UMWAYI_STANDIN_FLOW=0 switches it off."""
         try:
             panel, guides = tuple(getattr(self.p, "panel", ()) or ()), tuple(getattr(self.p, "guides", ()) or ())
-            if len(panel) < 3 or not guides or self.environ.get("UMWAYI_SHADOW_FLOW") == "0":
+            if len(panel) < 3 or not guides or self.environ.get("UMWAYI_STANDIN_FLOW") == "0":
                 return False
             from deploy import absorb, maingoal
             say = lambda line: self.out(f"Project {self.p.id}: {line}")  # noqa: E731

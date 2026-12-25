@@ -17,7 +17,7 @@ class Words(unittest.TestCase):
 
     def test_an_unspent_budget_is_not_left_of_itself(self):  # B37
         text = budget.open_pass_text("plan", 20, 20, 600)
-        self.assertIn("the plan budget is 20 UU and none of it is spent", text)
+        self.assertIn("the plan budget is 20 UU and none of it has been used", text)
         self.assertNotIn("left of", text)
 
     def test_a_part_spent_budget_still_says_left_of(self):  # B37 stays as it was

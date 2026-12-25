@@ -55,7 +55,7 @@ class ShadowIsOffByDefault(Base):
         for p in places:
             text = p.read_text(encoding="utf-8", errors="replace")
             self.assertIsNone(re.search(r"SHADOW_MODE|UMWAYI_SHADOW", text), p.name)
-            if p.name not in ("panelbackup.py", "goalgrow.py", "treedraw.py", "goaltree.py", "goalloop.py", "cli.py", "goaldraw.py", "goalback.py", "goal.py", "maingoal.py"):  # these only read or compare the heading
+            if p.name not in ("panelbackup.py", "goalgrow.py", "treedraw.py", "goaltree.py", "goalloop.py", "cli.py", "goaldraw.py", "goalback.py", "goal.py", "maingoal.py", "absorb.py"):  # G-0672q: absorb.py writes a draft (never main-goal.md) whose heading names the current module  # these only read or compare the heading
                 self.assertIsNone(re.search(r"Current module", text), p.name)
 
     def test_the_seed_carries_main_goal_from_the_owner(self):

@@ -172,7 +172,7 @@ class DriverTests(Case):
     def test_the_switch_turns_it_off(self):
         self.draft.write_text(DRAFT, encoding="utf-8")
         d = self.driver()
-        d.environ = dict(d.environ, UMWAYI_SHADOW_FLOW="0")
+        d.environ = dict(d.environ, UMWAYI_STANDIN_FLOW="0")
         self.assertFalse(d.shadow_flow(run=panel_run({"a": "yes", "b": "yes", "c": "yes"})))
 
 

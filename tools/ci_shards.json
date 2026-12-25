@@ -2544,13 +2544,17 @@
    "seconds": 7.0,
    "shard": 3
   },
-  "tests/test_g0674c_store.py": {
-   "seconds": 6.7,
-   "shard": 3
-  },
   "tests/test_g0674a_panel.py": {
    "seconds": 7.0,
    "shard": 4
+  },
+  "tests/test_g0674b_loop.py": {
+   "seconds": 6.7,
+   "shard": 6
+  },
+  "tests/test_g0674c_store.py": {
+   "seconds": 6.7,
+   "shard": 3
   },
   "tests/test_g0674d_pins.py": {
    "seconds": 7.0,
