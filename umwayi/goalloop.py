@@ -2556,7 +2556,7 @@ def _plan_once(ctx, goal, g, st):
                 return "nothing"
             if isinstance(e, gs.GoalLockBusy) and "plan lock" in str(e):  # G-0671 (F12): a busy plan lock is a wait, not a fault: no failure is counted
                 st.note_once(ctx, ("plan_lock", "plan"), "Loop: the plan lane waits: another planning run holds the plan lock "
-                             "(.umwayi/goal.plan.lock). Nothing is wrong and no failure is counted; the lane tries again in its next pass.")
+                             f"(.umwayi/goal.plan.lock{_plan_holder_text(ctx)}). Nothing is wrong and no failure is counted; the lane tries again in its next pass.")
                 st.plan_held.append("plan lock")
                 return "nothing"
             ctx.warn(f"Loop: no plan was made. {_plan_error_text(ctx, e, before, row)}")
@@ -2628,6 +2628,65 @@ def _plan_error_text(ctx, e, before, row):
     if goal is not None:
         gapfeed.feed_plan(ctx.root, goal, "plan_value", ctx.when)
     return text
+
+
+SUMMARY_WORDS = (("queued", "queued"), ("running", "running"), ("in review", "in review"), ("needs owner", "need the owner"),
+                 ("failed", "failed"), ("stopped", "stopped"), ("merged", "merged"))
+
+
+def summary_line(module, rows, order) -> str:
+    """G-0674b (e2e31 F13): one line per slice that shows the modules flow, as the summary Bazel prints at the end of a build and a CI run prints
+    in its header: the current module, each approved goal with its task states and its pull request, and the order (`order` maps a goal to the goal
+    it waits for, from the core up). `rows` is a list of (goal, {state: count}, pull request number or None). Fixed words, ids and numbers only."""
+    parts = []
+    for goal, counts, number in rows:
+        states = ", ".join(f"{counts[k]} {word}" for k, word in SUMMARY_WORDS if counts.get(k))
+        bit = f"{goal} ({states or 'no task'}; " + (f"pull request #{number}" if number else "no pull request") + ")"
+        if goal in order:
+            bit += f" after {order[goal]}"
+        parts.append(bit)
+    head = f"module {module}" if module else "no current module"
+    return f"Loop: slice summary: {head}; {len(rows)} goal{'s' if len(rows) != 1 else ''}, from the core up: " + "; ".join(parts) + "."
+
+
+def _slice_summary(ctx, st):
+    """G-0674b (F13): say `summary_line` once per loop run (`note_once`) when at least one approved goal that is not stopped exists. A record
+    that cannot be read says nothing. Never raises."""
+    if ("summary",) in st.said:
+        return  # said already: the logbook is not read again each pass
+    try:
+        views = gs.view(ctx.root)
+        rows = []
+        for goal in sorted(views):
+            v = views[goal]
+            if not v.approved or v.stopped:
+                continue
+            counts = {}
+            number = None
+            for tid, t in sorted(v.tasks.items()):
+                counts[t.state] = counts.get(t.state, 0) + 1
+                number = number or goalpr.own_number_read(ctx.root, goal, tid)[0]
+            rows.append((goal, counts, number))
+        if not rows:
+            return
+        order = {g: other for g, (other, _files) in goalfiles.order_map(ctx.root, views).items()}
+        rows.sort(key=lambda r: (r[0] in order, r[0]))  # goals that wait for another come after it: the core first
+        st.note_once(ctx, ("summary",), summary_line(gl._main_module(ctx.root), rows, order))
+    except Exception:  # noqa: BLE001  a notice never fails the loop
+        return
+
+
+def _plan_holder_text(ctx) -> str:
+    """G-0674b (e2e31 F12): `, held by process N for S s` (`, held by this process` when it is the loop's own), or nothing when the holder wrote
+    no record. Numbers only, as a Kubernetes Lease shows its holderIdentity and renewTime. Never raises."""
+    try:
+        got = gr.plan_lock_holder(ctx.root)
+        if got is None:
+            return ""
+        pid, age = got
+        return ", held by this process" if pid == os.getpid() else f", held by process {pid} for {age} s"
+    except Exception:  # noqa: BLE001  a notice never fails for this
+        return ""
 
 
 def _plan_lock_busy(ctx) -> bool:
@@ -3007,7 +3066,11 @@ def _may_start(ctx, goal, st):
             st.note(ctx, line)
         return False, None, None
     for line in own:
-        st.note(ctx, line)
+        m = _GAP_WAIT_LINE.search(line)
+        if m:  # G-0674b (B23): a wait for a free gap row is said once per task and loop: its counts and holders change, the wait does not
+            st.note_once(ctx, ("gap_wait", m.group(1), m.group(2)), line)
+        else:
+            st.note(ctx, line)
     return True, None, set(halted) | waiting  # `loop all`: a goal that waits for the owner starts nothing; the others go on
 
 
@@ -3245,6 +3308,7 @@ def _pass_steps(ctx, goal, st):
         st.idle = st.soon = True
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
         return None
+    _slice_summary(ctx, st)  # G-0674b (F13): the modules flow in one line, once per loop run
     _window_events(ctx, st)  # G-0564: failures and merges move the window of a goal
     _requeue_stale(ctx, st)  # Auto-7: a stale wait whose root is current goes back to queued
     _clear_leftover(ctx, st)  # G-0518: a leftover that holds no work is cleared by the loop itself
@@ -3435,6 +3499,8 @@ def waiting_for_owner(ctx):
                                  else f"goal {goal} task {task} is in review and not published yet" if readable
                                  else f"goal {goal} task {task} is in review: its pull request number cannot be read from the logbook now: umwayi goal status {goal}")
                 elif t["state"] in ("failed", "stopped"):
+                    if gl.failed_wait(ctx.root, goal, task, t["state"], t["reason"]) is not None:
+                        continue  # G-0674b (B20): a halted goal whose gap row waits for a free slot is the panel's, `handled_lines` says it
                     word = f"{t['reason']}, {gp.ALREADY_DONE_SENTENCE}" if gl._causes(ctx).get((goal, task)) == "already_done" else t["reason"]  # G-0648
                     lines.append(f"goal {goal} task {task} is {t['state']} ({word}): umwayi goal report {goal}")
             over = _over_budget(ctx, goal)
@@ -3489,6 +3555,9 @@ def handled_lines(ctx):
                 continue
             for task in gs.list_tasks(ctx.root, goal):
                 t = gs.read_task(ctx.root, goal, task)
+                if not t["dropped"] and (wait := gl.failed_wait(ctx.root, goal, task, t["state"], t["reason"])) is not None:
+                    lines.append(f"goal {goal} task {task} ({t['state']} {t['reason']}): {wait}")  # G-0674b (B20): a halted goal waits for a free gap row
+                    continue
                 if t["dropped"] or t["state"] != "needs owner":
                     continue
                 got = gl.handled_gap(ctx.root, goal, task, t["reason"])
@@ -3547,12 +3616,16 @@ def _memo_drop(ctx, key):
     saidmemo.drop(ctx.root, key, ctx.now)
 
 
+_GAP_WAIT_LINE = re.compile(r"goal (\S+) task (\S+) waits for a free gap row")
+_GAP_COUNTS = re.compile(r"\(\d+ of \d+ open, held by [^)]*\)")  # G-0674b (B23): the text of `goal.HANDLED_WAIT[gapfeed.FULL]` between its brackets
+
+
 def _say_block(ctx, st, key, head, items, extra=()):
     """G-0612 (emulates CI log folding and change-only output): say a numbered block when its items changed or an
     hour passed; the first pass after that says one short line that it is unchanged; later passes say nothing.
     G-0655: the digest covers exactly the printed items (sha256, the same in every process) and the memory is shared by
     the loops of the run, which are separate processes, not kept per loop."""
-    digest = saidmemo.digest(sorted(items))  # G-0671 (B21): the order of the lines is not a change
+    digest = saidmemo.digest(sorted(_GAP_COUNTS.sub("(gap rows)", line) for line in items))  # G-0671 (B21): the order of the lines is not a change; G-0674b (B23): nor are the counts and holders of a full gap row
     got = {}
 
     def decide(memo):

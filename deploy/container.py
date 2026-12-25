@@ -758,13 +758,18 @@ SIGNIN_FIX_LINE = ("Sign in needed for: %s. Fix: open `modal shell deploy/modal_
                   "the next slice reads the sign ins and goes on by itself (docs/modal-deploy.md)")
 
 
-def signin_lines(project, states, by_cli, out, refused=None, absent=()) -> None:
+def signin_lines(project, states, by_cli, out, refused=None, absent=(), said=None) -> None:
     """G-0585: one `Sign-in check: NAME signed in|not signed in|not known` line for each CLI the slice looked at: a CLI in `states` (the exit code of its
     own status command, no output read) says signed in or not signed in; a CLI that has agents but no state (no status command, a late or refused
-    answer) says not known. Names and fixed words only."""
+    answer) says not known. Names and fixed words only.
+
+    G-0674b (e2e31 B3): `said` is `{cli: bool}` of the early pass, which already printed those lines in this slice. The late pass prints a CLI
+    only when it adds a name or its answer changed, as a CI log shows a repeated step once."""
     from umwayi import signincheck
     refused = refused or {}
     for cli in sorted(set(states) | set(by_cli) | set(refused)):
+        if said and cli not in refused and cli not in absent and isinstance(said.get(cli), bool) and states.get(cli) is said[cli]:
+            continue
         if cli in refused:  # G-0666c (e2e31 F1): the copy was refused, so no probe can say anything about a sign in
             out(SIGNIN_REFUSED_LINE % (project.id, cli, refused[cli]))
             continue
@@ -872,7 +877,7 @@ def copilot_check(project, environ, which, marked=(), runner=None) -> str:
         return ""
 
 
-def signin_marks(project, states, out, load=None, chown=os.chown, now=None, probe=None, environ=None, direct=False, absent=()) -> list:
+def signin_marks(project, states, out, load=None, chown=os.chown, now=None, probe=None, environ=None, direct=False, absent=(), said=None) -> list:
     """G-0578 (owner: the rotator checks for a missing sign in and does not assign it). `states` is the answer `signin_report` already
     got from each CLI's own status command (exit code only, no model call, no output read): False marks every agent of that CLI
     `sign_in` in the readiness record (`roleseats.mark_not_ready`), True removes a `sign_in` mark of those agents, a CLI that is
@@ -904,7 +909,7 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None, prob
                     states[cli] = seen
         if not absent and "hermes" in by_cli and not os.path.isdir(HERMES_DIR):  # G-0666c: the driver's call names none; the same test as `hermes_handoff`
             absent = ("hermes",)
-        signin_lines(project, states, by_cli, out, refused, absent)  # G-0585: the owner sees one line per checked CLI
+        signin_lines(project, states, by_cli, out, refused, absent, said)  # G-0585: the owner sees one line per checked CLI (G-0674b: not again what the early pass said)
         shown = True
         wrote = False
         for cli, state in states.items():
@@ -934,7 +939,7 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None, prob
                     pass
     except Exception as err:  # noqa: BLE001  no readable agents file or record: no mark, the slice goes on
         if not shown:
-            signin_lines(project, states, {}, out, refused, absent)
+            signin_lines(project, states, {}, out, refused, absent, said)
             if isinstance(err, FileNotFoundError) or type(err).__name__ == "ConfigError":  # G-0666c (e2e31 F2): no agents file yet is a state, not a fault
                 out(SIGNIN_NOT_PLACED_LINE % project.id)
             else:
@@ -1285,7 +1290,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         only_first = snapshot.session_probe_only_asked(store)
     except (TypeError, OSError, ValueError):  # a store that cannot be read shows every switch off
         first, only_first, lim = {}, False, {"until": None, "ended": False}
-    out(switches.first_line(first, lim.get("until").isoformat() if lim.get("until") is not None else None))  # G-0379: the state of the switches is the FIRST line of every slice (G-0399: LIMITS PAUSED until DATE)
+    switch_said = set()  # G-0674b (F8): the switch lines of this pass, each said once
+    switches.say_once(switch_said, out, switches.first_line(first, lim.get("until").isoformat() if lim.get("until") is not None else None))  # G-0379: the state of the switches is the FIRST line of every slice (G-0399: LIMITS PAUSED until DATE)
     if lim.get("ended"):  # G-0399: said once, on the slice where the pause ran out
         out(switches.LINE_LIMITS_ENDED % (switches.LIMITS_DAYS, project.id))
     if only_first:  # G-0379: the owner sees the most an only-this run can spend before it starts
@@ -1391,7 +1397,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         states = switch_states(project, store, environ)  # G-0375: every step that spends requests is off until the owner turns it on
         from umwayi import switches
         for name in switches.NAMES:
-            out(switches.line(name, states[name], project.id, len(session_clis(environ))))
+            switches.say_once(switch_said, out, switches.line(name, states[name], project.id, len(session_clis(environ))))  # G-0674b (F8)
         mode_on = states.get(switches.MODE_NAME) is True  # G-0390 (Q-1146): the session design; per agent is the default, shared_sessions turns the shared one on
         if mode_on:
             out(switches.LINE_MODE_ON % project.id)
