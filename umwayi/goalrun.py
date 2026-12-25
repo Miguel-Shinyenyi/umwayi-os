@@ -1026,7 +1026,8 @@ _STATUS_FORMAT = (
     "The free text is the story of this change, and it becomes the story of its pull request. Write it for a reader who is "
     "not an engineer, in 120 to 250 words, as plain paragraphs with no heading, list or code: what was missing or went "
     "wrong before; what the change does; and what the change does not do. "
-    "No comparisons or metaphors; plain words only.\n"
+    "Use plain words, and include exactly one analogy sentence that compares the change to everyday life, "
+    "starting with a marker such as It is like, Think of or Imagine.\n"
 )
 _LIMITS_FORMAT = (
     "If you found a limit, write {limits} with these lines, then a blank line and the body in Markdown:\n"
@@ -1936,6 +1937,8 @@ def block_since(root, mark, only=None):
         ids = {r.id for r in rules.load_rules(root / "rules.yaml")}
     except UmwayiError:
         ids = set()
+    if found.string.endswith("; owner path"):  # G-0621: no rule matched, but the write names a path the owner decides
+        return gs.block_words("owner-path", found.group("answer"), found.group("type"), ids | {"owner-path"}, found.group("word"))
     return gs.block_words(found.group("rule"), found.group("answer"), found.group("type"), ids, found.group("word"))
 
 
@@ -2797,13 +2800,13 @@ class _Run:
         platform = None  # set before anything can fail, so the fault line always has a seat name (G-0330 point 2)
         try:
             all_agents = agents.load(self.root)
-            platform = agents.find(all_agents, name).platform
+            platform = routeplatform.helper_of(agents.find(all_agents, name))  # G-0632: a Bedrock row's helper is its model family
             skip = {self.g.get("guide"), self.g.get("tester")} | set(_goal_judge_names(self.root, self.goal))
             by_platform = {platform: name}
             for other in _known_builder_names(self.root) or ():
                 if other in skip or other == name:
                     continue
-                by_platform.setdefault(agents.find(all_agents, other).platform, other)
+                by_platform.setdefault(routeplatform.helper_of(agents.find(all_agents, other)), other)
             now = int(self.env.now()) if hasattr(self.env, "now") else int(time.time())
             got = seats.builder_choice(self.root, name, platform, by_platform, now)
         except Exception as exc:  # a fault in the seat code never stops a builder: it runs as named, and says so (G-0327 point 2)
@@ -2845,7 +2848,8 @@ class _Run:
             return prompt
         if not self.__dict__.get("_handover_said"):
             self.__dict__["_handover_said"] = True
-            self.say(handover.LINE_SENT % (came_from, agent, len(text.encode("utf-8", "replace"))))
+            size, waiting = self.__dict__.get("_handover_stats", (0, 0))  # G-0645: the diff part alone, and the files left uncommitted
+            self.say(handover.LINE_SENT % (came_from, agent, len(text.encode("utf-8", "replace"))) + " " + handover.LINE_DIFF % (size, waiting))
         return prompt + "\n\n" + text
 
     def _guide_handover(self, role, agent, prompt):
@@ -2888,6 +2892,7 @@ class _Run:
         if waiting:
             text = ("Not committed yet by the earlier helper (the files are in your folder; finish them and commit):\n" +
                     "".join(f"  {code} {rel}\n" for code, rel in waiting) + text)
+        self.__dict__["_handover_stats"] = (len(text.encode("utf-8", "replace")), len(waiting))
         return text
 
     def seat_limited(self, agent):
@@ -3743,7 +3748,7 @@ class _Run:
                 self.say(line)
         for name in roleseats.eligible(self.root, "guide" if role in ("guide", "check") else role):
             other = agents.find(loaded, name)
-            if name == agent or other.platform == old.platform or name in keep:
+            if name == agent or routeplatform.helper_of(other) == routeplatform.helper_of(old) or name in keep:
                 continue
             if role == "tester" and name == self.agent_of("builder"):
                 continue
@@ -3752,7 +3757,7 @@ class _Run:
             names.append(name)
         if not names:
             return None
-        helper_of = {a.name: a.platform for a in loaded}.get
+        helper_of = {a.name: routeplatform.helper_of(a) for a in loaded}.get
         kind = "guide" if role in ("guide", "check") else role
         ordered = roleseats.lru(self.root, kind, names, helper_of)
         if kind == "guide":  # a proven guide first; the lru order breaks a tie
@@ -4462,6 +4467,29 @@ class _Run:
         except Exception:  # noqa: BLE001  a note never changes a run
             pass
 
+    def note_helper_denied(self):
+        """G-0626: a builder that exited 0, made no commit and printed a denial (words of `gp.DENIAL_PHRASES`) was not allowed to write: the
+        route CLI has no allow flag. That is no 'no change': the task waits on the owner with the plain text, whatever the run's length.
+        A usage limit is not this. Flags are the owner's decision; nothing here adds one."""
+        try:
+            began = self.__dict__.get("_last_run", {}).get("builder")
+            if began is None:
+                return
+            res = began[1]
+            if res.code != 0 or _exit_class_of(res) == "usage_limit":
+                return
+            reader = res.reader
+            seen = [str(x) for x in (list(getattr(reader, "out", None) or []) + list(getattr(reader, "err_tail", None) or [])
+                                     + list(getattr(reader, "tail", None) or []))[-HELPER_TAIL_KEPT:]]
+            if not gp.helper_denied(seen):
+                return
+        except Exception:  # noqa: BLE001  a note never changes a run
+            return
+        line = f"Goal {self.goal} task {self.task}: {gp.HELPER_DENIED_TEXT}."
+        self.say(line)
+        self.keep_why([f"{gp.HELPER_DENIED_TEXT}.  builder {self.builder_now()} exited 0 with no commit"])
+        self.finish("helper_denied")
+
     def note_scope_out(self, bad, diff, head):
         """G-0526 (Q-1237): the scope check refused a commit that holds paths outside the packet. The kept commit stays on the branch, so
         the next fix try takes exactly those paths out again (`_FixRun.take_scope_out`). The memo holds only the commit before this try,
@@ -4514,6 +4542,7 @@ class _Run:
             self.say(f"Goal {self.goal} task {self.task}: the builder could not commit itself, so umwayi committed its work.")
         if git.count_ahead(root, path, self.base) < 1:
             self.note_fast_no_commit(git, path, root)
+            self.note_helper_denied()
             self.finish("no_commit")
         if git.status(root, path):
             self.finish("tree_not_clean")
@@ -5520,9 +5549,9 @@ def next_fix_builder(all_agents, last, avoid=(), known=None):
     turn = [n for n in names[start:] + names[:start] if n not in left_out]
     if not turn:
         return None
-    last_platform = by_name[last].platform if last in by_name else None
+    last_platform = routeplatform.helper_of(by_name[last]) if last in by_name else None
     for n in turn:
-        if last_platform is not None and by_name[n].platform != last_platform:
+        if last_platform is not None and routeplatform.helper_of(by_name[n]) != last_platform:
             return n
     return turn[0]
 

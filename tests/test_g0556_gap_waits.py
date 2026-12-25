@@ -136,13 +136,9 @@ class DeadLetter(RowRounds):
             self.assertEqual(self.call("start", text, "claude-guide", 20, scripts=[{"steps": [cs.plan_line(2, 40)], "spend": 5}]), 0, self.err)
             self.stop(gs.list_goals(self.root)[-1])
         self.assertIsNone(gl.handled_gap(self.root, parked, "T-01", "fix_cap"))
-        for n in range(1, gapfeed.MAX_FULL_PASSES):
-            self.said.clear()
-            self.assertEqual(panelstep._settle_gap(self.root, parked, "T-01", "fix_cap", self.when, self.said.append), "waits", n)
-        self.assertEqual(taskqueue.list_rows(self.root, "closed", "task"), [])
+        # G-0641: the panel frees a row whose rounds are used in its first pass (the sweep), it no longer waits MAX_FULL_PASSES passes
         self.said.clear()
         self.assertEqual(panelstep._settle_gap(self.root, parked, "T-01", "fix_cap", self.when, self.said.append), "handed", self.said)
-        self.assertIn(gl.LINE_EXPIRED % (old.id, "gap_rounds_used", 6), self.said)
         self.assertEqual([r.id for r in taskqueue.list_rows(self.root, "closed", "task")], [old.id])
         self.assertIsNotNone(gl.handled_gap(self.root, parked, "T-01", "fix_cap"))
 

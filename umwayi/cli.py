@@ -530,6 +530,12 @@ def build_parser() -> argparse.ArgumentParser:
     for sp in (sci, scr):
         sp.add_argument("--date", type=_date_arg, help="date YYYY-MM-DD for the logbook entry (default: today)")
 
+    pnl = sub.add_parser("panel", help="the panel's backups (owner commands): list them, or put one back")
+    pnlsub = pnl.add_subparsers(dest="panel_command", parser_class=_Parser)
+    pnlsub.add_parser("backups", help="list the panel's backups (kept 30 days)")
+    pnr = pnlsub.add_parser("revert", help="put the old bytes of a backup back, when the files were not changed again")
+    pnr.add_argument("backup_id", help="the backup id, as `panel backups` prints it")
+
     bg = sub.add_parser("budget", help="the budget governor (units.yaml, the ledger in the logbook); 0, 2, 3 or 64, "
                                        "never 1")
     bgsub = bg.add_subparsers(dest="budget_command", parser_class=_Parser)
@@ -1662,6 +1668,24 @@ def _cmd_agent(args, out) -> int:
         return EXIT_CRASH
 
 
+def _cmd_panel(args, out) -> int:
+    """G-0631: `panel backups` lists, `panel revert ID` puts a backup back. Owner commands; 0, or 2 when a revert is refused."""
+    from umwayi import panelbackup
+    root = Path(args.root)
+    if args.panel_command == "backups":
+        rows = panelbackup.listing(root)
+        out.write("\n".join(f"{r['id']}  {r['time']}  {r['kind']}  {r['ref']}  files {r['files']}  {r['why']}" for r in rows)
+                  + ("\n" if rows else "No panel backups.\n"))
+        return 0
+    try:
+        done = panelbackup.revert(root, args.backup_id)
+    except panelbackup.BackupError as e:
+        sys.stderr.write(f"umwayi: panel revert: {e}\n")
+        return EXIT_CRASH
+    out.write(f"Put back {len(done)} file(s): {', '.join(done) if done else 'none'}.\n")
+    return 0
+
+
 def _cmd_budget(args, out) -> int:
     """The budget governor. Its own error handling: 64 for usage and config, 2 for anything else, never 1."""
     root = Path(args.root)
@@ -2037,6 +2061,8 @@ def main(argv: list[str] | None = None, out=None) -> int:
             return _cmd_up(args, out)
         if args.command == "schedule" and getattr(args, "schedule_command", None):
             return _cmd_schedule(args, out)
+        if args.command == "panel" and getattr(args, "panel_command", None):
+            return _cmd_panel(args, out)
         if args.command == "budget" and getattr(args, "budget_command", None):
             return _cmd_budget(args, out)
         if args.command == "view" and getattr(args, "view_command", None) == "snapshot":

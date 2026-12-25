@@ -76,7 +76,7 @@ def _fix_try_blocked(v):
     from umwayi import goalstate as gs
     if not isinstance(v, dict):
         return False
-    if set(v) not in (gs.BLOCK_KEYS, gs.BLOCK_KEYS | {"command"}):
+    if set(v) not in (gs.BLOCK_KEYS, gs.BLOCK_KEYS | {"command"}, gs.BLOCK_KEYS | {"tool"}):
         return False
     if not (isinstance(v.get("rule"), str) and re.fullmatch(gs.BLOCK_RULE_RX, v["rule"])):
         return False
@@ -84,6 +84,9 @@ def _fix_try_blocked(v):
         return False
     if "command" in v and not (v["type"] in gs.BLOCK_SHELL_TYPES and isinstance(v["command"], str)
                                and re.fullmatch(gs.BLOCK_COMMAND_RX, v["command"])):
+        return False
+    if "tool" in v and not (v["type"] == "tool_other" and isinstance(v["tool"], str)
+                            and re.fullmatch(gs.BLOCK_TOOL_RX, v["tool"])):
         return False
     return True
 
@@ -107,7 +110,7 @@ def _guide_checks(v):
 
 
 CI_KIND = "ci"  # G-0077: what the goal loop did about the CI of a published pull request (umwayi/goalci.py)
-CI_STEPS = ("rerun", "flake", "fix", "unstarted", "no_names")
+CI_STEPS = ("rerun", "flake", "fix", "unstarted", "no_names", "rerun_refused")
 MAX_CI_NAMES = 10
 _CI_NAME = re.compile(r"tests(?:\.[A-Za-z_][A-Za-z0-9_]{0,99}){2,10}")
 _CI_LINE = "CI failed: "

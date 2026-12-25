@@ -71,6 +71,7 @@ TABLE = {
     "agent_cannot_be_gated": (OWNER, "none", "a set up of the owner's"),
     "worktree_not_made": (OWNER, "none", "a set up of the owner's"),
     "agent_exit_64": (OWNER, "none", "a set up of the owner's"),
+    "helper_denied": (OWNER, "none", "an allow flag of a CLI is the owner's decision (G-0626)"),
     "pull_request_closed": (OWNER, "none", "a closed pull request is a decision of the owner's"),
 }
 
@@ -290,10 +291,10 @@ def _providers(root) -> dict:
 
 
 def _platforms(root) -> dict:
-    """agent name -> platform word, from the project's agent list. Empty when it cannot be read."""
+    """agent name -> helper word (its platform, or for a Bedrock row its model family, G-0632), from the project's agent list. Empty when it cannot be read."""
     try:
-        from umwayi import agents
-        return {a.name: a.platform for a in agents.load(root)}
+        from umwayi import agents, routeplatform
+        return {a.name: routeplatform.helper_of(a) for a in agents.load(root)}
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
         return {}
 

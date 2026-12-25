@@ -117,7 +117,9 @@ class FailedCiTests(Gate, repair.TwoTaskCi):
         self.assertEqual(len(self.held_lines()), 1, self.out + self.err)
         del naps[:], self.out[:], self.err[:]
         self.assertEqual(goalloop.run_loop(self.ctx(), self.goal, 1, 4, nap), 0, self.err)
-        self.assertEqual(len(self.held_lines()), 2, self.out + self.err)
+        # G-0634 changed this on purpose: the said memory is one per process and root, so the second loop does not say the
+        # line of the first head again. It says only the new head: once for each head over both loops (1 + 1 = 2).
+        self.assertEqual(len(self.held_lines()), 1, self.out + self.err)
         self.assertTrue(all("pull request #7" in line for line in self.held_lines()))
         self.assertEqual(self.starts, [])
 

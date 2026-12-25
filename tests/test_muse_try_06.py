@@ -2847,6 +2847,9 @@ class Q0595Case(unittest.TestCase):
         home.mkdir()
         import types
         self.p = types.SimpleNamespace(id="toy", user="umwayi-toy", home=str(home), enabled=True)
+        patch = mock.patch.object(slice_container, "PANEL_HELPERS", ("claude", "muse", "opencode"))  # G-0632: these tests are about the CLI sign in paths; the real fallback is the Bedrock families
+        patch.start()
+        self.addCleanup(patch.stop)
         self.calls, self.out, self.usage_envs = [], [], []
         self.usage_exit = 1
         self.usage_raise = None
@@ -5811,8 +5814,8 @@ class Q0641OpenDoomedCapTests(_goalsupport19.GoalCase):
         run, lines = self._run_of(goal)
         cap, _before = run.step_budget("builder", "muse-build", "muse")
         self.assertEqual(cap, 100)
-        self.assertTrue(any("goal budget has 30 UU left" in line and "mode is open" in line
-                           for line in lines), lines)
+        self.assertEqual(lines, ["Goal G-0001 task T-01: the goal budget has 30 UU left of 50 UU, under the per-run cap, and the budget mode is open "
+                                 "(limits.mode is open in units.yaml), so the run starts with the per-run cap of 100 UU"])
         self.assertTrue(any(e.source == _budget19.OPEN_SOURCE for e in self.entries()))
 
     def test_capped_first_build_with_goal_short_refuses_as_before(self):
@@ -5840,8 +5843,8 @@ class Q0641OpenDoomedCapTests(_goalsupport19.GoalCase):
         fix = _gr19._FixRun(env, goal, "T-01")
         cap, _before = fix.step_budget("builder", "muse-build", "muse")
         self.assertEqual(cap, 100)
-        self.assertTrue(any("goal budget has 30 UU left" in line and "mode is open" in line
-                           for line in lines), lines)
+        self.assertEqual(lines, ["Goal G-0001 task T-01: the goal budget has 30 UU left of 80 UU, under the per-run cap, and the budget mode is open "
+                                 "(limits.mode is open in units.yaml), so the run starts with the per-run cap of 100 UU"])
         self.assertTrue(any(e.source == _budget19.OPEN_SOURCE for e in self.entries()))
         self.assertFalse(_gs19.read_goal(self.root, goal)["stopped"])
 

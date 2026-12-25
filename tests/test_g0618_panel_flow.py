@@ -150,8 +150,7 @@ class OwnerOnly(unittest.TestCase):
 
     def test_an_ask_blocked_on_a_read_may_be_answered_so_the_judges_run(self):
         read_block = {"answer": "No", "type": "tool_read"}
-        if not panel.may_answer("ask", read_block, 0):
-            self.skipTest("no read only block word in this tree")
+        self.assertTrue(panel.may_answer("ask", read_block, 0), "tool_read is in panel.READ_TYPES")
         self.assertIsNone(self.only({"reason": "ask", "blocked": read_block}))
 
     def test_unclear_after_a_tester_pass_is_voted(self):

@@ -4,7 +4,7 @@ import json
 import unittest
 from pathlib import Path
 
-from deploy import panelstep, shadow
+from deploy import judgeslice, panelstep, shadow
 from tests.goal import runsupport as rs
 from tests.test_panel import NAMES, SEED, fake_platforms, line
 from umwayi import kill, logbook, panel
@@ -380,6 +380,7 @@ class DrawAndVoteTests(Case):
                                         out=self.said.append, seed=SEED), "approve")
         self.assertIn("A person runs: umwayi goal approve G-0001", self.said[-1])
         self.answers = {"muse-code": "reject", "opencode": "reject"}
+        judgeslice.begin(self.root, "another-slice")  # G-0640: the same input is not asked again in one slice
         self.assertEqual(panelstep.plan(self.root, "G-0001", "claude-code", NAMES, run=self.judge, when=self.when,
                                         out=self.said.append, seed=SEED), "refuse")
         self.assertEqual(self.task_state_or_none(), None)  # no goal was made, approved or changed by any of it
@@ -395,6 +396,7 @@ class DrawAndVoteTests(Case):
         self.assertEqual(got, "yes")
         self.assertIn("A person runs: umwayi goal answer G-0001 T-02 yes", self.said[-1])
         self.answers = {"muse-code": "reject"}
+        judgeslice.begin(self.root, "another-slice")  # G-0640: the same input is not asked again in one slice
         got = panelstep.answer(self.root, "G-0001", "T-02", "claude-code", NAMES, run=self.judge, when=self.when,
                                out=self.said.append, seed=SEED, environ={"NTFY_TOPIC": "t" * 20},
                                post=lambda u, d, h: self.posts.append(d.decode()) or 200)

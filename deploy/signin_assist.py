@@ -172,7 +172,11 @@ def state_of(cli, home, env, runner=subprocess.run, which=None) -> str:
         return UNKNOWN  # not installed in this image: nothing to sign in
     if cli in EXIT_STATUS:
         code, _text, timed = run_status([path, *EXIT_STATUS[cli]], env, runner)
-        return UNKNOWN if timed or code is None else (SIGNED if code == 0 else NOT_SIGNED)
+        if timed or code is None:
+            return UNKNOWN
+        if code != 0 and "usage refresh failed" in (_text or "").lower() and not re.search(r"(?i)not\s+(?:logged|signed)\s*in|login", _text or ""):
+            return UNKNOWN  # G-0647: a failed usage call is not proof of a missing sign in
+        return SIGNED if code == 0 else NOT_SIGNED
     if cli in PROBE:
         code, text, timed = run_status([path, *PROBE[cli]], env, runner, timeout=PROBE_TIMEOUT_S)
         return judge(code, text, timed)

@@ -15,19 +15,25 @@ DUMMY = {"AWS_ACCESS_KEY_ID": "proxy-key", "AWS_SECRET_ACCESS_KEY": "proxy-secre
 _URL = re.compile(r"http://127\.0\.0\.1:([0-9]{2,5})")
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{16,128}")
 RUN_WORD = re.compile(r"[A-Za-z0-9_-]{1,40}")  # G-0565: the run id that follows `~` in the token of one run
-ENDPOINT = re.compile(r"http://127\.0\.0\.1:[0-9]{2,5}/p/[A-Za-z0-9_-]{16,128}(?:~[A-Za-z0-9_-]{1,40})?")  # what `endpoint` returns
+ENDPOINT = re.compile(r"http://127\.0\.0\.1:[0-9]{2,5}/p/[A-Za-z0-9_-]{16,128}(?:~[A-Za-z0-9_-]{0,40}(?:~[A-Za-z0-9_-]{1,40})?)?")  # what `endpoint` returns
 
 
-def found(environ, run=None):
+def found(environ, run=None, label=None):
     """`(base url, token)` when the two words are set and have the shape the launcher writes, else None. G-0565: with a `run` id (only letters, digits, `_` and
     `-`, 40 at most) the token is `TOKEN~RUN`, the word the proxy counts the calls of one run under (`proxylaunch.run_token`); a token that already holds a
-    `~` word is kept as it is. A run id of another shape is no run word: the slice token is returned."""
+    `~` word is kept as it is. A run id of another shape is no run word: the slice token is returned.
+    G-0643: a `label` (the agent name, same shape as a run word) goes after a second `~`: `TOKEN~RUN~LABEL`, or `TOKEN~~LABEL` for a run with no run id.
+    The proxy counts the calls under the run word only (the label never changes a cap); it prints the label on each call line."""
     if not isinstance(environ, (dict, type(None))) and not hasattr(environ, "get"):
         return None
     url, token = (environ or {}).get(URL_ENV), (environ or {}).get(TOKEN_ENV)
     if isinstance(url, str) and isinstance(token, str) and _URL.fullmatch(url) and _TOKEN.fullmatch(token) and 0 < int(url.rsplit(":", 1)[1]) < 65536:
-        if isinstance(run, str) and RUN_WORD.fullmatch(run):
-            token = token + "~" + run
+        has_run = isinstance(run, str) and RUN_WORD.fullmatch(run) is not None
+        has_label = isinstance(label, str) and RUN_WORD.fullmatch(label) is not None
+        if has_run or has_label:
+            token = token + "~" + (run if has_run else "")
+        if has_label:
+            token = token + "~" + label
         return url, token
     return None
 

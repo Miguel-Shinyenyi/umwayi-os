@@ -846,13 +846,13 @@ class GoalWholeSystemTests(unittest.TestCase):
         sentence = "rule w-no-shell gave No for action type tool_execute_bash, command word git"  # W55b: the first word
         self.assertEqual(w.task(goal)["blocked"], {"rule": "w-no-shell", "answer": "No", "type": "tool_execute_bash",
                                                    "command": "git"})
-        self.assertIn(f"Blocked: {sentence}", w.logbook_text())
+        self.assertIn(f"Blocked: {sentence}.", w.logbook_text())  # the logbook line has no helper words
         q = w.u("queue", "list", "--status", "open").stdout
         self.assertIn(f"Goal {goal} task T-01 needs you (ask)", q)
         status = self.goal_cmd("status", code=0).stdout
-        self.assertIn(f"Blocked: {sentence}", status)
+        self.assertIn(f"Blocked: {sentence}, builder kiro-build on kiro.", status)  # G-0619: status names the blocked helper
         report = self.goal_cmd("report", goal, code=0).stdout
-        self.assertIn(f"- Blocked: {sentence}", report)
+        self.assertIn(f"- Blocked: {sentence}, builder kiro-build on kiro", report)
         for text in (r.stdout, r.stderr, q, status, report, (w.root / "queue.md").read_text(encoding="utf-8")):
             self.assertNotIn(gw.SECRET, text)
         self.end_checks()

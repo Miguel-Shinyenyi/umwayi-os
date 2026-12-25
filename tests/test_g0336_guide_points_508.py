@@ -198,7 +198,7 @@ class SeedReasonTests(unittest.TestCase):
         home.mkdir()
         (seed_dir / "queue.md").write_text("q\n")
         seed.apply(store, home, None, None, self.lines.append, "self")
-        self.assertEqual(self.lines[0], "project self: seed staged, 1 files, refused 0.")
+        self.assertEqual(self.lines[0], "project self: seed staged, 1 files, none refused.")
 
     def test_place_names_exists_and_kind(self):
         home, root = self.base / "home", self.base / "root"

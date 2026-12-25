@@ -270,6 +270,10 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
                 raise Refused(f"{str(e).rstrip('.')}. Nothing was made.") from None
         ctx.say(f"Goal {goal} made. The guide {guide} plans it now.")
         o = gr.run_plan(env, goal)
+    if o.exit == OK and _panel_decides_plan(ctx, goal):  # G-0635: the wording follows the panel's state
+        ctx.say(f"Goal {goal} has a plan that waits for the panel, which decides first. Read it with: umwayi goal show {goal}")
+        _print_show(ctx, goal)
+        return OK
     if o.exit == OK:
         ctx.say(f"Goal {goal} has a plan that waits for you. Read it with: umwayi goal show {goal}",
                 f"Approve it with: umwayi goal approve {goal} --builder NAME --tester NAME --model M --effort E "
@@ -444,6 +448,27 @@ def waiting_gap(root, goal, task, reason, environ=None):
         return None
 
 
+def _panel_decides_plan(ctx, goal) -> bool:
+    """G-0635: True when the panel is on and has not sent the plan of `goal` to the owner (`goalloop._panel_decides`, the one rule
+    the loop and its owner list use). Reads only; never raises."""
+    try:
+        from umwayi import goalloop
+        return bool(goalloop._panel_decides(ctx, goal))
+    except Exception:  # noqa: BLE001  a notice never fails for this
+        return False
+
+
+def gap_blocked(root, goal, task, reason, environ=None):
+    """G-0635: True when the panel's own rule calls the wait blocked: the gap rows are full and the panel has passed over it
+    `gapfeed.MAX_FULL_PASSES` times (deploy/panelstep.py says `Blocked, the panel cannot free it` at that count). One rule for
+    the label of the panel step and of the loop. Reads only; never raises."""
+    try:
+        got = gapfeed.panel_wait(root, goal, task, reason, environ)
+        return bool(got) and got[0] == gapfeed.FULL and got[1] >= gapfeed.MAX_FULL_PASSES
+    except Exception:  # noqa: BLE001  a notice never fails for this
+        return False
+
+
 PARKED_WORDS = (("needs owner", "fix_cap"), ("failed", "scope"))  # G-0563: how a task of a goal from a gap row parks (fix_cap, failed_scope)
 
 
@@ -501,7 +526,7 @@ def expire_gap_row(root, when, say=None):
     return None
 
 
-def _next_row(ctx):
+def _next_row(ctx, sweep=False):
     """The open task row `goal next` plans from, or None (the owner, 2026-12-12: no duplicate work, and no row planned
     over and over). Oldest first. A gap row that asks the owner to decide (`taskqueue.asks_the_owner`) goes round goal
     creation like any other row when the ask can be answered from the repo (G-0506, `_ask_answerable`); a row that stays the
@@ -516,12 +541,19 @@ def _next_row(ctx):
       once more; a second such goal keeps the row in work, so no third goal comes from it;
     * goals of it were refused or stopped before any approval (G-0503, `roundloop`): the row is planned again, the reason of the
       earlier plan carried in the goal text, and `Goal creation: row Q round N of 6` is said; after the last round the row is
-      closed and `Goal creation: row Q discarded after N rounds (reason WORD)` is said."""
+      closed and `Goal creation: row Q discarded after N rounds (reason WORD)` is said.
+
+    G-0641 (R9): the gap rows (a task waits for each) are looked at first, so a held slot is planned or freed before any other row. With
+    `sweep` nothing is planned and nothing is said but the closing lines: the rows that are done, already on main or out of rounds are
+    closed, and None is returned (`free_held_rows`)."""
     planned = _row_goals(ctx)
     asks = 0
     module = _main_module(ctx.root)
     off_module = 0
-    for row in taskqueue.open_tasks(ctx.root):
+    rows = sorted(taskqueue.open_tasks(ctx.root), key=lambda r: gapfeed.MARK not in r.title)  # stable: the oldest first within each kind
+    for row in rows:
+        if sweep and gapfeed.MARK not in row.title:
+            continue
         if module is not None and not _row_of_module(row, module):
             off_module += 1  # muse try 6, step 3: not of the module the main goal names: nothing to plan from
             continue
@@ -564,6 +596,8 @@ def _next_row(ctx):
             _discard_row(ctx, row, len(counted), roundloop.OWNER_FILE_WORD,
                          refusalnote.owner_file(refusalnote.cause_of(ctx.root, counted[-1][0])))
             continue
+        if sweep:
+            continue
         if free and free[-1][0] == goals[-1][0]:  # G-0527: the newest plan was refused by an unproven guide and uses no round: said once, as it is new
             name, g = free[-1]
             ctx.say(roundloop.free_line(row.id, len(counted) + 1, cap, name, g.get("guide"), g["refused"], refusalnote.cause_of(ctx.root, name)))  # Q-1256
@@ -572,10 +606,23 @@ def _next_row(ctx):
             ctx.say(f"{asks} older queue row(s) ask you to decide about a gap and were passed over: nothing is planned from them.")
         _say_off_module(ctx, off_module, module)
         return row
+    if sweep:
+        return None
     if asks:
         ctx.say(f"{asks} open queue row(s) ask you to decide about a gap: nothing is planned from them.")
     _say_off_module(ctx, off_module, module)
     return None
+
+
+def free_held_rows(ctx) -> None:
+    """G-0641 (R9, e2e29): close the gap rows that goal creation has finished with, with no plan made: a goal of the row is merged or found
+    it done, the row is already on main, or its rounds are used (the same closing as `_next_row`). The plan lane and the panel call it
+    where planning waits (five plans wait for the owner, a plan waits for the panel), so a row whose plan was made or refused no longer
+    holds a slot for a task that waits. Never raises."""
+    try:
+        _next_row(ctx, sweep=True)
+    except Exception:  # noqa: BLE001  the sweep is a help; planning goes on as before
+        pass
 
 
 def _already_on_main(ctx, row) -> str:
@@ -1043,7 +1090,16 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
     ctx.say(f"Approved goal {goal}: {len(kept)} tasks queued, {len(packets) - len(kept)} dropped. Nothing was started.",
             f"Publish mode: one pull request per {'goal' if mode == 'goal' else 'task'}.",
             f"Run the first task with: umwayi goal run {goal}")
+    late = _late_approval()
+    if late:
+        ctx.say(late)
     return OK
+
+
+def _late_approval():
+    """G-0636: the late approval line of a loop that knows its seconds left (the loop's own process), else nothing."""
+    from umwayi import goalloop  # late: goalloop imports this module
+    return goalloop.late_approval_text(goalloop._build_left())
 
 
 def accept_plan(ctx, goal):
@@ -1141,9 +1197,10 @@ def _run_one(ctx, goal, task=None):
         if t is not None:
             a = t["approval"]
             ctx.say(f"Goal {goal} task {t['id']} needs you ({t['reason']}). "
-                    + (gw.approval_sentence(_approval(goal, t), ctx.now) if a else ""),
+                    + (gw.approval_sentence(_approval(goal, t), max(env.now(), a["asked"])) if a else ""),  # G-0635: `ctx.now` is the time the pass began, before the run wrote `asked`
                     f"Answer with: umwayi goal answer {goal} {t['id']} yes   (or no)")
-    _print_report(ctx, goal, write=True)
+    if not (o.word == "waiting" and o.state != "needs owner"):  # G-0635: a run that began nothing has no report to dump
+        _print_report(ctx, goal, write=True)
     auto_publish(ctx, goal)
     return o
 
@@ -1397,7 +1454,7 @@ def _answer(ctx, goal, task, word):
         except Exception:  # noqa: BLE001 closed: an unreadable task grants by the spent rule alone
             prev_reason = None
         try:
-            gs.answer_approval(ctx.root, goal, task, word, when=ctx.when, now=ctx.now)
+            gs.answer_approval(ctx.root, goal, task, word, when=ctx.when, now=ctx.now, panel=ctx.panel == "panel_answer")  # G-0646
         except gs.RecordFailed:
             raise
         except gs.GoalError as e:
@@ -1777,6 +1834,8 @@ def status_lines(ctx, only=None):
             if ctx.now >= g["plan"]["deadline"]:  # B3: an expired plan is not shown as waiting (G-0010 expired unseen)
                 waiting += [f"  Goal {goal} has a plan that EXPIRED unanswered at {_minute_utc(g['plan']['deadline'])}. It can no "
                             f"longer be approved: plan the goal again with umwayi goal start."]
+            elif _panel_decides_plan(ctx, goal):  # G-0635: one wording for the panel's state; no approve command for a plan the panel decides
+                waiting += [f"  Goal {goal} has a plan that waits for the panel, which decides first. {gw.approval_sentence(a, ctx.now)}"]
             else:
                 waiting += [f"  Goal {goal} has a plan that waits for you. {gw.approval_sentence(a, ctx.now)} "
                             f"Approve before {_minute_utc(g['plan']['deadline'])}.",
@@ -2102,8 +2161,10 @@ def report_lines(ctx, goal):
                   f"- Minutes: {minutes}", _spent_line(runs, int(t.get('spent_uu') or 0), p.budget_uu),
                   *task_budget,
                   *_measured_line(t),
+                  *_unmeasured_line(t),
                   _branch_line(t, runs),
                   *_worktree_line(ctx, goal, t, runs),
+                  *_uncommitted_line(ctx, goal, t, runs),
                   f"- Files changed: {_files_changed(ctx, goal, task, bases.get(task) or t['base'])}",
                   *(["- Flag: status part written by umwayi, not the helper"]
                     if any(e["kind"] == goallog.STATUS_BY_UMWAYI_KIND for e in events) else []),
@@ -2151,6 +2212,17 @@ def _measured_line(t):
                                              for r in gs.MEASURED_ROLES if r in m)]
 
 
+def _unmeasured_line(t):
+    """G-0645: why a role reads `unmeasured`, from the rule that sets it (`goalrun.measured_record`): one of its runs has no
+    `measured` settle in the ledger. Nothing when every kept role is a number."""
+    m = t.get(gs.MEASURED_KEY)
+    gone = [r for r in gs.MEASURED_ROLES if isinstance(m, dict) and r in m and not isinstance(m[r], int)]
+    if not gone:
+        return []
+    return [f"- Unmeasured: {', '.join(gone)}: the ledger holds no measured settle for at least one run of that role "
+            "(a run cut by its usage limit settles later or as declared), so no per role figure is kept; the Spent line is the counted total"]
+
+
 def _branch_line(t, runs):
     """The branch and tip of a task (R1 of F1): kept after a failure, not only after a review. `(none)` says why when a
     builder ran."""
@@ -2172,6 +2244,24 @@ def _worktree_line(ctx, goal, t, runs):
     if not os.path.isdir(path):
         return [f"- Worktree: {path} (removed)"]
     return [f"- Worktree: {path} ({_worktree_rule(t['state'])})"]
+
+
+def _uncommitted_line(ctx, goal, t, runs):
+    """G-0645: a task with no recorded commit whose builder ran: say what the worktree holds. A diff handed over to the next
+    helper is not dropped: its files stay in the worktree, uncommitted, until a helper commits them. Empty when a commit exists."""
+    if (t["branch"] and t["tip"]) or not any(r.get("role") == "builder" for r in runs):
+        return []
+    try:
+        path = gr.GIT.worktree_path(ctx.root, goal, t["id"])
+        if not os.path.isdir(path):
+            return []
+        waiting = [rel for _code, rel in gr.GIT.status(ctx.root, path)]
+    except (UmwayiError, ValueError, OSError):
+        return []
+    if not waiting:
+        return ["- Uncommitted: nothing is left in the worktree, so no change of any helper was kept"]
+    return [f"- Uncommitted: {len(waiting)} file(s) stay in the worktree, not committed ({', '.join(waiting[:5])}"
+            + (", ..." if len(waiting) > 5 else "") + "); a diff handed to the next helper is not dropped, but no helper committed it, so it is in no branch and counts as Files changed 0"]
 
 
 def _worktree_rule(state):
@@ -2335,7 +2425,7 @@ def _fix_blocked_line(head, events, n):
     if not last or last[-1][0] != "tool_blocked_by_rule" or not isinstance(last[-1][1], dict):
         return ()
     b = last[-1][1]
-    what = scribe.scrub_message(b["type"] + (f" ({b['command']})" if "command" in b else ""), 80)
+    what = scribe.scrub_message(b["type"] + (f" ({b['command']})" if "command" in b else f" (tool {b['tool']})" if "tool" in b else ""), 80)
     if b["rule"] in ("none", None, ""):  # G-0616: no rule matched; the default of the rules is to ask
         return (f"{head}: a tool was blocked: {what}: no rule matched, so the default {rules.ASK} applies; the builder was told.",)
     return (f"{head}: a tool was blocked: {what} by rule {b['rule']}: the builder was told.",)

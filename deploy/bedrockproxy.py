@@ -317,10 +317,12 @@ class Proxy:
     def log(self, text):
         self._log(scrub(text, (self.local_token, self.access, self.secret, self.session_token or "")))
 
-    def call_label(self, number, run=None):
+    def call_label(self, number, run=None, label=None):
         """G-0613: `HH:MM:SS call N` (N unique in this process, taken when the call was reserved) and the run word when the caller sent one."""
         stamp = time.strftime("%H:%M:%S", time.gmtime(self.clock()))
         word = f" run {run[:12]}" if run and run != NO_RUN else ""
+        if label:
+            word += f" agent {label[:24]}"  # G-0643: the agent name of the caller, so a call line says who made it
         return f"{stamp} call {number}{word}"
 
     def stop_line(self):
@@ -352,9 +354,11 @@ class Proxy:
         if not self.local_token or not rawpath.startswith(PREFIX):
             return 403, LINES["token"]
         word, slash, _ = rawpath[len(PREFIX):].partition("/")
-        token, sep, run = word.partition(RUN_SEP)
+        token, sep, rest = word.partition(RUN_SEP)
+        run, sep2, label = rest.partition(RUN_SEP)  # G-0643: `TOKEN~RUN~LABEL`, the run word may be empty when a label follows
         # G-0566: the constant time compare (hmac.compare_digest); the run word is a label, not a secret
-        if not slash or not hmac.compare_digest(token.encode(), self.local_token.encode()) or (sep and not _RUN.fullmatch(run)):
+        if (not slash or not hmac.compare_digest(token.encode(), self.local_token.encode()) or (sep and run and not _RUN.fullmatch(run))
+                or (sep2 and not _RUN.fullmatch(label)) or (sep and not rest)):
             return 403, LINES["token"]
         m = _PATH.fullmatch(rawpath[len(PREFIX) + len(word):])
         if not m:
@@ -370,7 +374,11 @@ class Proxy:
 
     def run_of(self, rawpath):
         """The run word of an accepted path; a path with none is the word `NO_RUN` (G-0570: a harness that leaves the word out is a run with the run cap too)."""
-        return rawpath[len(PREFIX):].partition("/")[0].partition(RUN_SEP)[2] or NO_RUN
+        return rawpath[len(PREFIX):].partition("/")[0].partition(RUN_SEP)[2].partition(RUN_SEP)[0] or NO_RUN
+
+    def label_of(self, rawpath):
+        """G-0643: the label (the agent name) after the second `~` of an accepted path, or None."""
+        return rawpath[len(PREFIX):].partition("/")[0].partition(RUN_SEP)[2].partition(RUN_SEP)[2] or None
 
     def reserve_call(self, run=None):
         """None when a call may go on (and counts it), else `(status, line)`. The slice cap counts every call; the run cap (G-0566) counts the calls
@@ -456,7 +464,7 @@ def make_handler(proxy: Proxy):
             refused = proxy.reserve_call(run)
             if refused:
                 return self._fail(*refused)
-            tag = proxy.call_label(getattr(proxy.local, "number", proxy.calls), run)
+            tag = proxy.call_label(getattr(proxy.local, "number", proxy.calls), run, proxy.label_of(self.path))
             wire = "/" + self.path[len(PREFIX):].partition("/")[2]
             sent = {k.lower(): v for k, v in self.headers.items()}
             status, n_out, err = 502, 0, b""

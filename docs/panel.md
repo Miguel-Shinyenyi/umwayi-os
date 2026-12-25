@@ -14,7 +14,7 @@ The owner asked (2026-12-11, plan part B, queue row Q-0080) for a panel of three
 
 ### Who is on the panel
 
-Three agents of the root's `agents.yaml`, one each of Claude Code, Muse Code and OpenCode (the platforms `claude-code`, `muse` and `opencode`), never two of one (owner, 2026-12-12). Three agents of one helper share that helper's blind spots, so two of them agreeing says little. Every step checks this before any judge is asked (`shadow.panel_problem`): with three Claude Code agents, two of one helper, a Kiro agent or a name that `agents.yaml` does not have, nobody votes, nothing merges, and the driver says `the panel does nothing (not_three_platforms)`.
+Two to six agents of the root's `agents.yaml` of at least two different helpers. Since 2026-12-25 every agent is a Bedrock agent and the helper is its model family (gpt-oss, Qwen, MiniMax, Nova; see the decisions log). Before that: one each of Claude Code, Muse Code and OpenCode, never two of one (owner, 2026-12-12). Three agents of one helper share that helper's blind spots, so two of them agreeing says little. Every step checks this before any judge is asked (`shadow.panel_problem`): with three Claude Code agents, two of one helper, a Kiro agent or a name that `agents.yaml` does not have, nobody votes, nothing merges, and the driver says `the panel does nothing (not_three_platforms)`.
 
 To have a panel, `agents.yaml` (the owner's file) needs one agent of each: a `platform: muse` agent (`command: muse`) and a `platform: opencode` agent (`command: opencode`, with its `provider` and `model`) beside a Claude Code one. `agents.example.yaml` shows the OpenCode entry, and `umwayi agent check NAME` says whether each can be gated.
 
@@ -39,6 +39,8 @@ To have a panel, `agents.yaml` (the owner's file) needs one agent of each: a `pl
 - anything that looks like a secret (`.env`, a key file, a name with secret, token or credential);
 - a path that is not a plain relative path;
 - these actions, by name: a budget or spend cap raise, a secret change, the enforced flag, anything that publishes or submits outside the repo.
+
+**In shadow mode this list holds no path (G-0631).** When `main-goal.md` names `Shadow mode` as the current module (`panelbackup.shadow_on`), `never_delegated` returns a word only for the named actions (budget or spend cap raise, secret change, enforced flag, publish or submit outside) and for a path that is not plain. A pull request, a plan or a write answer that names a path of the list is decided by the panel, and the panel saves the original first (`panelbackup.backup`, called by `panelstep.shadow_backup`). A refusal to write the backup stops the change (`backup_failed`). A rule of `rules.yaml` that says No (money, push to main, publish, secrets, guard files) is a rule on the action and still says No.
 
 A file of the owner's employer is not on this list as a path, because its name must not be written here. The push scan's blocklist refuses it.
 
@@ -198,6 +200,8 @@ A rule in `rules.yaml` or a named guard of the code (`umwayi/amend.py`, registry
 - 2026-12-13 (owner, "a lot of unneeded waiting"): the judges vote while the checks run, and a vote is kept for its head and taken once (`panel-votes.jsonl`, [how the driver uses it](modal-deploy.md)). The merge conditions are unchanged.
 - 2026-12-12 (owner): approving a plan and answering a retry should not need the owner's hands at a terminal. `goal approve` and `goal answer` take the panel's way when the owner's rules say Yes to `panel_approve` or `panel_answer`; `goal merged` does not.
 - 2026-12-25 (owner permission in chat, G-0620): the panel may apply its vote on a second `unclear` wait (tester passed, both accept) and once on an `ask` wait where no rule matched a write. The never list is kept as it was.
+- 2026-12-25 (owner decision in chat, G-0631): no never panel in shadow mode; the panel decides and keeps a backup of the original; backups are deleted after 30 days. The owner permits the guarded panel files (`umwayi/panel.py`, `deploy/panelstep.py`, `umwayi/rules.py`, `goalrun.block_since`) for this change.
+- 2026-12-25 (owner decision in chat: Bedrock harness agents only, G-0632): every agent of `agents.yaml` runs on Amazon Bedrock through the credential proxy: OpenCode (umwayi plugin gate; builders and `read_only: true` readers) or Aider (builders only, cooperative, no shell tool). The non-harness agents (Claude Code, Muse, Kiro, Copilot, Codex, Droid, Vibe, Antigravity, Cursor, Grok, Hermes, Kimi, Amp, Gemini and the text only `bedrock` rows) are removed. A panel helper is no longer a platform: the helper of a Bedrock agent is its MODEL FAMILY (`agents.helper_of`: `bedrock-gptoss`, `bedrock-qwen`, `bedrock-minimax`, `bedrock-nova`). New panel rule: a panel is two to six agents of at least two different families; the two judges are of two different families, the reserve is of a third family when one is left, and the author's family never judges its work (`panel.pick` is unchanged, it already drew by helper). The old words `not_three_platforms` stay as the fixed refusal word. A Bedrock agent needs no CLI sign in, so the sign in check counts a family as signed in when the OpenCode program is installed. Roster and prices: `docs/bedrock-harnesses.md` (`The all Bedrock roster`).
 
 ## Silent judges (G-0446)
 
@@ -397,10 +401,48 @@ The block asks for three things. Read the context file and the code map first, a
 
 No code checks the report. The judges decide. `diligence.JUDGE_BLOCK` (under 700 characters) is in the pull request vote (`shadow.judge_prompt`) and in the plan and answer votes (`panelstep._vote_text`), outside the capped context blocks, so the 6 KB cap of the argv helpers still holds. The judge reads the context and the code map, checks the `Read:` and `Research:` lines, looks at how a proven system solves the same problem, and rejects with a reason word a solution that is weaker or a report with no Research line. It never accepts a weak solution because the tests pass. Queue votes do not carry it yet.
 
+## Backups of the panel (G-0631)
+
+Folder `<root>/.umwayi/panel-backups/YYYY-MM-DD/ID/` (git-excluded in `.gitignore`): `manifest.json` (id, time, who, why, kind `file`, `plan`, `pr` or `task`, ref, each file with its sha256 before and after, the revert command) and `old/<path>`. A secret file is never copied: the manifest holds its hash and its revert says `restore by hand`. `python3 -m umwayi panel backups` lists, `python3 -m umwayi panel revert ID` puts the bytes back only when the file still holds what the change left (else it refuses and says why). The driver deletes folders older than 30 days once per slice (`Driver.purge_panel_backups`), inside this folder only. Test: `tests/test_g0631_shadow_backups.py`, `tests/test_g0621_panel_never_list.py`.
+
+What the panel now answers in shadow mode: a pull request that touches owner files, guard modules, workflows, budget or safety files, or the steering folder (a merge, after the vote and the owner's gate); a plan that names such files; an `ask` wait whose write named an owner path with no rule (`credits.yaml`, `jobs.yaml`, `umwayi/panel.py`, `umwayi/rules.py`, `deploy/panelstep.py`, `deploy/safety.py`, `.github/`, the steering folder, `main-goal.md`), once per task.
+
+Risks: a panel vote can now change a guard file. A revert is safe only when a backup exists and the file was not changed again; `panelbackup.seal_changed` records the hash after the change at the next slice start, and a backup not yet sealed is kept for hand restore only. A merge of a pull request is undone with a git revert, not by the backup.
+
+## What still needs the user in shadow mode (G-0646)
+
+The owner, 2026-12-25: shadow mode should not need the user at all. The classes of the e2e29 owner list and what resolves each (`umwayi/shadowresolve.py`, test `tests/test_g0646_shadow_no_user.py`). Every resolver saves a backup first (`panelbackup`) and says who decided in one log line that starts `Panel (shadow mode, no user)`.
+
+| Class on the owner list | Shadow mode resolver | Log text |
+| --- | --- | --- |
+| `ask`, no rule or an Ask me first tool rule (`tool_other` and the like) | answered once when both judges accept; a `No` rule is never answered | `goal G task T, reason ask, was answered yes by the panel` |
+| `ask`, owner path write | as before (G-0631), with a backup | same |
+| `unclear` with a tester that did not pass | answered once when both judges accept | same |
+| `a rule asks the owner` (Ask me first) | the `ask` row above | same |
+| ask nobody answered in 24 h (`stopped (unanswered)`) | the panel has 24 h more (`goalstate.with_panel`), then it is denied as before | `waited 24 h for an answer ... goes to the panel` |
+| halted goal, failed or stopped task, 72 h old | a queue row first (`_feed_stuck`), then the panel closes the goal (`goalstate.stop_goal`, reason `supervisor`) with a backup of its records | `goal G was closed by the panel` |
+| queue decision whose words are only `security`, `rules.yaml`, `guard`, `never-panel` | two matching judges answer, with a backup of queue.md | `queue decision Q was decided by two judges` |
+| plan or pull request naming owner, guard, budget or workflow files | the panel decides with a backup (G-0631) | `backup ID written` |
+| merge of a pull request | the panel merges after the vote and the veto window when the owner's `goal_merge` rule says Yes; a split vote after the rechecks goes to the owner | `was merged at the head that was judged` |
+
+Still needs the user:
+
+| Class | Why |
+| --- | --- |
+| money | money outside the US$120 Bedrock credits: a rule answers No |
+| sign_in | a real account sign in |
+| secret | a secret or a key: a rule answers No, and a secret file is never copied |
+| push_main | a push to main: a rule answers No |
+| publish | publishing outside the repository, and a queue row whose words are secret, key, token, password, money, public, post, publish, delete or destroy |
+| destroy | destroying data or a repository |
+
+Also with the owner: a pull request or plan whose two judges split after the rechecks, a wait with a second wait of the same kind that the judges do not both accept, and the `Yes` to `goal_merge`, `panel_answer` and `queue_answer` in `rules.yaml` (the owner's file).
+
 ## Open questions
 
 - **Q-p1.** Which three agent names form the panel, and which of them may build? Recommendation: decide after each has one recorded read only judge run.
 - **Q-p2.** Is the veto window kept after the first 20 merges of a class? Recommendation: keep it for `code`, drop it for `docs` and `tests`.
+- **Q-p4 (G-0631), resolved in G-0646.** The driver seals at the next slice start (`panelbackup.seal_changed`, called in `Driver.purge_panel_backups`): a backup whose files differ from the old bytes gets the bytes that stand now. A backup whose files are still old stays open, because the change has not landed. Copied from Terraform, which records the state after an apply.
 - **Q-p3 (G-0620).** A yes on a no-rule write wait only restarts the builder; without a Yes rule it is blocked again. Does the owner want the panel to propose that rule (an amendment, shadow only)? Recommendation: yes.
 
 G-0451 (owner, 2026-12-22: "claude and muse have specific models to stick to sonnet 5.5 and spark 1.3 ... change it to per agent"): a run of a Claude Code or Muse agent uses ITS entry's `model` and `effort`; with none named the platform's word applies (`claude-sonnet-5-5` and `muse-spark-1.3`, effort `medium`; `agents.PINNED_MODEL`). A `--model` or `--effort` given at a goal's approval (or to `agent run`) never overrides that pin for these two platforms; an agent that names its own model keeps its own. `agents.example.yaml` carries the pins on its claude-code and muse entries. Hermes stays a builder only: `hermes chat -t TOOLSETS` can leave out `terminal`, `file` and `code_execution`, but `file` holds reads and writes together, so a toolset list that stops writes also stops reading the repo, and a read only effect could not be proven without a real model turn (a temp HOME cannot start hermes, and the real login is not used for a test); the reason is in `umwayi/routeplatform.py`. The driver warms the catalog of each OpenCode agent's own database (`OPENCODE_DB`, `container.warm_opencode_agents`, called by `Driver.warm_opencode` right after its seed step has placed and rewritten agents.yaml, G-0468; the container only sets `UMWAYI_WARM_OPENCODE`), one line each, G-0466: `OpenCode warm up: NAME ok|failed (SECONDS s)`, and one line when no agent is found. Test: `tests/test_g0451_pins_warm.py`.

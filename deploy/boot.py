@@ -68,6 +68,7 @@ ADVICE = {  # G-0619 (1i, 8g): the advice follows the state of the first goal in
     "no plan": "Plan it, or stop it with `goal stop {first}`.",
     "plan": "Its plan waits for approval (the panel decides, or you approve it); or stop it with `goal stop {first}`.",
     "ask": "Task {task} waits for an answer: `umwayi goal answer {first} {task} yes` or `no`; or stop the goal with `goal stop {first}`.",
+    "handled": "Task {task} is with goal creation or the panel, so no answer is needed from you; or stop the goal with `goal stop {first}`.",
     "failed": "Task {task} failed: a fix try runs by itself; or stop the goal with `goal stop {first}`.",
     "run": "It is building and ends by itself; or stop it with `goal stop {first}`.",
 }
@@ -192,15 +193,16 @@ def start_argv(root: str, guide: str) -> list:
 
 
 def pick_guide(root, listed) -> str | None:
-    """The first guide the project names, else the first claude-code agent of the root's agents.yaml."""
+    """The first guide the project names, else the first reader agent of the root's agents.yaml (G-0632: a read only Bedrock row, else the first row)."""
     for name in listed or ():
         if first_goal._NAME.fullmatch(str(name)):
             return str(name)
     from umwayi import agents
-    for a in agents.load(Path(root)):
-        if a.platform == "claude-code" and first_goal._NAME.fullmatch(a.name):
+    found = [a for a in agents.load(Path(root)) if first_goal._NAME.fullmatch(a.name)]
+    for a in found:
+        if getattr(a, "read_only", False) is True or a.platform == "claude-code":
             return a.name
-    return None
+    return found[0].name if found else None
 
 
 def settled_goal(root, name, g=None) -> bool:
@@ -296,9 +298,15 @@ def _play_state(root, name, g):
             return ("plan" if g.get("plan") is not None else "no plan"), ""
         found = {}
         for t in gs.list_tasks(Path(root), name):
-            st = gs.read_task(Path(root), name, t).get("state")
-            found.setdefault({"needs owner": "ask", "failed": "failed"}.get(st, "run"), t)
-        for word in ("ask", "failed"):
+            rec = gs.read_task(Path(root), name, t)
+            st = rec.get("state")
+            word = {"needs owner": "ask", "failed": "failed"}.get(st, "run")
+            if word == "ask":  # G-0635: the loop says `Handled, no action for you` for a task whose gap row is with goal creation
+                from umwayi import goal as gl
+                if gl.handled_gap(Path(root), name, t, rec.get("reason")) is not None or gl.waiting_gap(Path(root), name, t, rec.get("reason")) is not None:
+                    word = "handled"
+            found.setdefault(word, t)
+        for word in ("ask", "handled", "failed"):
             if word in found:
                 return word, found[word]
     except Exception:  # noqa: BLE001  a line about a skip never breaks a skip

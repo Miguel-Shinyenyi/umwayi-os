@@ -58,7 +58,7 @@ class PanelLine(unittest.TestCase):
 
     def test_report_counts_unchecked_panel_helpers(self):
         rep = container.signin_report(P(), {}, which=lambda n: "/bin/" + n if n == "opencode" else None,
-                                      run=lambda *a, **k: 0)
+                                      run=lambda *a, **k: 0, panel_helpers=("claude", "muse", "opencode"))  # G-0632: the CLI path, for a panel of CLI helpers
         self.assertEqual((rep["signed"], rep["unchecked"], rep["deferred"]), (0, 1, False))
 
     def test_report_says_deferred_before_the_user_exists(self):

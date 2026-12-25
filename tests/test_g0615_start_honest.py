@@ -39,7 +39,8 @@ class SliceEndTest(unittest.TestCase):
 class PlanLaneTest(unittest.TestCase):
     def test_no_plan_when_no_build_can_start(self):
         notes = []
-        st = types.SimpleNamespace(plan_held=[], note=lambda ctx, line: notes.append(line))
+        st = types.SimpleNamespace(plan_held=[], note=lambda ctx, line: notes.append(line),
+                                   note_once=lambda ctx, key, line: notes.append(line))
         old = goalloop._BEGUN[:]
         try:
             goalloop._BEGUN[0], goalloop._BEGUN[1] = 747, goalloop._mono()

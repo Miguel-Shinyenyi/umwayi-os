@@ -51,7 +51,7 @@ def find_files(root, tmp=None) -> list:
 def read_rows(path) -> dict:
     """`{model: {calls, ok, client, server, other, bytes_in, bytes_out}}`, `runs` (a count of distinct run words), first and last time of one file.
     A missing file or a bad row adds nothing."""
-    models, runs, times = {}, set(), []
+    models, runs, times, by_run = {}, set(), [], {}
     try:
         with open(path, "r", encoding="utf-8") as f:
             for text in f:
@@ -67,11 +67,14 @@ def read_rows(path) -> dict:
                 m["bytes_out"] += n_out
                 m["ok" if status == 200 else "client" if 400 <= status < 500 else "server" if 500 <= status < 600 else "other"] += 1
                 runs.add(str(row.get("run", "")))
+                r = by_run.setdefault(str(row.get("run", "")), {}).setdefault(model, [0, 0])
+                r[0] += n_in
+                r[1] += n_out
                 if isinstance(row.get("t"), int):
                     times.append(row["t"])
     except OSError:
         pass
-    return {"models": models, "runs": len(runs), "first": min(times) if times else None, "last": max(times) if times else None}
+    return {"models": models, "by_run": by_run, "runs": len(runs), "first": min(times) if times else None, "last": max(times) if times else None}
 
 
 def prices(model, rates=None):
@@ -108,8 +111,29 @@ def merge(slices) -> dict:
     return total
 
 
-def ledger_side(root, today) -> dict:
-    """The Bedrock UU of the ledger and the credits, by the code the stop verdict uses. Never raises: the reason goes in `error`."""
+def run_word(run) -> str:
+    """The word the proxy files a run under: the run id cut like `proxylaunch.run_token` does it."""
+    return "".join(c for c in str(run or "") if c.isalnum() or c in "_-")[:40]
+
+
+def _split(micros, parts) -> list:
+    """`micros` split in proportion to `parts` (weights), the last one takes the remainder, so the sum stays exact."""
+    total, out, left = sum(parts), [], micros
+    for i, w in enumerate(parts):
+        got = left if i == len(parts) - 1 else (micros * w // total if total else 0)
+        out.append(got)
+        left -= got
+    return out
+
+
+def _row(by_model, key, note=""):
+    return by_model.setdefault(key, {"runs": 0, "settled": 0, "micros": 0, "tokens_in": 0, "tokens_out": 0, "list_micros": 0, "note": note})
+
+
+def ledger_side(root, today, by_run=None) -> dict:
+    """The Bedrock UU of the ledger and the credits, by the code the stop verdict uses. Never raises: the reason goes in `error`.
+    `by_run` is `{run word: {model: [bytes in, bytes out]}}` of the proxy files. A settled run with more than one model is split over its models by
+    those rows (tokens are bytes // 4, the money in proportion to the bytes); with no proxy row of that run the row keeps the model list and says so."""
     try:
         reading = credits.read(root).get(bedrockgate.PLATFORM)
         ledger = budget.read_ledger(root)
@@ -126,10 +150,23 @@ def ledger_side(root, today) -> dict:
         if r.date < reading.read or not bedrockgate.spent_uu_since(budget.Ledger({run: r}, {k: v for k, v in ledger.settles.items() if k == run}), reading.read, names):
             continue
         s = ledger.settles.get(run)
+        spent_micros = s.micros if s is not None else r.micros
+        proxy = (by_run or {}).get(run_word(run)) if s is not None and len(s.models) > 1 else None
+        if proxy:  # more than one model: the proxy rows of this run tell what each model took
+            names = sorted(proxy)
+            for name, part in zip(names, _split(spent_micros, [sum(proxy[n]) for n in names])):
+                row = _row(by_model, name, "split by proxy rows")
+                row["runs"] += 1
+                row["settled"] += 1
+                row["micros"] += part
+                row["tokens_in"] += proxy[name][0] // bedrockgate.BYTES_PER_TOKEN
+                row["tokens_out"] += proxy[name][1] // bedrockgate.BYTES_PER_TOKEN
+                row["list_micros"] += list_micros(name, proxy[name][0], proxy[name][1])
+            continue
         key = ", ".join(s.models) if s is not None and s.models else (r.model or "none")
-        row = by_model.setdefault(key, {"runs": 0, "settled": 0, "micros": 0, "tokens_in": 0, "tokens_out": 0, "list_micros": 0})
+        row = _row(by_model, key, "tokens not split: more than one model, no proxy rows of this run" if s is not None and len(s.models) > 1 else "")
         row["runs"] += 1
-        row["micros"] += s.micros if s is not None else r.micros
+        row["micros"] += spent_micros
         if s is not None:
             row["settled"] += 1
             row["tokens_in"] += s.tokens[0]
@@ -147,9 +184,14 @@ def build(root, tmp=None, now=time.time) -> dict:
         unit_models = units.load(root, day).models or {}
     except Exception:  # noqa: BLE001  no usable units.yaml: every model is priced at the worst case, and the report says so
         unit_models = {}
-    slices = []
+    slices, by_run = [], {}
     for path in find_files(root, tmp):
         rows = read_rows(path)
+        for word, models in rows["by_run"].items():
+            for name, (b_in, b_out) in models.items():
+                got = by_run.setdefault(word, {}).setdefault(name, [0, 0])
+                got[0] += b_in
+                got[1] += b_out
         slices.append({"file": path, "runs": rows["runs"], "first": rows["first"], "last": rows["last"], "models": rows["models"]})
     total = merge(slices)
     for s in slices:
@@ -157,7 +199,7 @@ def build(root, tmp=None, now=time.time) -> dict:
     all_models = per_model(total, unit_models)
     proxy_uu = bedrockgate.proxy_uu({n: (m["calls"], m["bytes_in"], m["bytes_out"]) for n, m in total.items()}, unit_models)
     return {"day": day, "uu_in_micros": units.MICROS_PER_UU, "units_models": sorted(unit_models), "slices": slices, "total": all_models, "total_proxy_uu": proxy_uu,
-            "total_usd_list": sum(m["usd_list"] for m in all_models), "ledger": ledger_side(root, day)}
+            "total_usd_list": sum(m["usd_list"] for m in all_models), "ledger": ledger_side(root, day, by_run)}
 
 
 def _t(v):
@@ -193,9 +235,16 @@ def render(r) -> list:
                 f"   left now: {lg['left_uu']} UU = US${lg['left_uu'] / 100:.2f}; the 5 percent stop line is {lg['stop_at_uu']} UU = US${lg['stop_at_uu'] / 100:.2f} (stop when left is at or under it)",
                 "   ledger by model (settled rows hold the model list and the agent's own token report; an open row is its reservation):",
                 f"    {'model(s)':<40} {'runs':>5} {'settled':>8} {'tok_in':>10} {'tok_out':>10} {'UU':>7} {'US$':>8} {'tokens at list US$':>19}"]
+        tot = {"runs": 0, "settled": 0, "micros": 0, "tokens_in": 0, "tokens_out": 0, "list_micros": 0}
         for name, b in sorted(lg["by_model"].items()):
             uu = -(-b["micros"] // units.MICROS_PER_UU)
-            out.append(f"    {name:<40} {b['runs']:>5} {b['settled']:>8} {b['tokens_in']:>10} {b['tokens_out']:>10} {uu:>7} {b['micros'] / MICROS_PER_USD:>8.4f} {b['list_micros'] / MICROS_PER_USD:>19.4f}")
+            for k in tot:
+                tot[k] += b[k]
+            out.append(f"    {name:<40} {b['runs']:>5} {b['settled']:>8} {b['tokens_in']:>10} {b['tokens_out']:>10} {uu:>7} {b['micros'] / MICROS_PER_USD:>8.4f} {b['list_micros'] / MICROS_PER_USD:>19.4f}"
+                       + (f"  ({b['note']})" if b.get("note") else ""))
+        uu = -(-tot["micros"] // units.MICROS_PER_UU)
+        out.append(f"    {'TOTAL':<40} {tot['runs']:>5} {tot['settled']:>8} {tot['tokens_in']:>10} {tot['tokens_out']:>10} {uu:>7} {tot['micros'] / MICROS_PER_USD:>8.4f} {tot['list_micros'] / MICROS_PER_USD:>19.4f}")
+        out.append("   tokens are the agent's own report (settled rows) or bytes // 4 (split rows). Tokens at list US$ counts single model and split rows only: compare it with the US$ column and the AWS bill.")
     return out
 
 

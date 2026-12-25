@@ -372,6 +372,23 @@ class Driver:
         except Exception:  # noqa: BLE001
             return []
 
+    def signin_watch(self, fresh=False, probe_of=None, watch=None) -> dict:
+        """G-0647 (owner, 2026-12-25): the sign in flow after the marks: tell the owner once per helper, read a `done` or `skip` answer, probe
+        a signed out helper again and draw it again when the probe passes (`deploy/signinwatch.py`). `fresh`: the marks just probed, so no
+        probe runs in this step. Cheap, never raises, never blocks the loop."""
+        try:
+            from deploy import container, signinwatch
+            env = dict(self.environ)
+            env[container.PROBE_ENV] = "1" if container.probing_on(self.environ) else env.get(container.PROBE_ENV, "0")
+            probe = (probe_of or container.signin_probe)(self.p, env, shutil.which, direct=True) or (lambda cli: None)
+            by_cli = signinwatch.agents_by_cli(self.root)
+            now = time.time()
+            return (watch or signinwatch.step)(self.root, str(self.home / signinwatch.STATE_FILE), self.environ, now, probe, self.out,
+                                               post=self.post, fetch=getattr(self, "reply_fetch", None), home=self.p.home,
+                                               just_checked=tuple(by_cli) if fresh else ())
+        except Exception:  # noqa: BLE001
+            return {}
+
     def _behind_count(self) -> int:
         """How many slices in a row the root care step left the root behind, from a small file of the home."""
         try:
@@ -938,6 +955,7 @@ class Driver:
         self.print_budget_mode()
         self.warm_opencode()
         self.signin_marks()
+        self.signin_watch(fresh=True)  # G-0647
         self.start_judge_slice()
         self.care_root()
         self.record_merged()
@@ -967,6 +985,7 @@ class Driver:
         again = 0
         self.panel_steps(loop_s, panel_from, again)
         self.tell(before)  # G-0618: after the panel step, so a wait the panel just answered or handed on is not announced as needing the owner
+        self.signin_watch()  # G-0647: a sign in done during the loop is picked up at once
         while again < MAX_LOOP_RESTARTS and self.loop_restart_wanted(result):  # G-0496: the slice is not left idle while work waits
             again += 1
             left = int(self._reserve_start - self.mono())
@@ -2897,6 +2916,7 @@ class Driver:
             self._slice_deadline = start + self.slice_s  # G-0453b: the vote steps after the loops stop at the end of the slice
         shadow.DEADLINE = self._slice_deadline if self.mono is time.monotonic else None  # a judge turn in flight is capped by it
         self.reset_vote_clock()  # G-0453: the vote time of the steps after this slice starts when they start
+        self.purge_panel_backups()
         code, why, restarts = self.once(deadline, drain_at)
         if why == "cut":
             self.out(f"No: project {self.p.id}: the loop did not end in time and was stopped. A task that was running is "
@@ -2907,6 +2927,18 @@ class Driver:
         if code == 0:
             return Result(0, "loop_ended", code, restarts)
         return Result(3 if code == 3 else 2, "loop_asked" if code == 3 else "loop_failed", code, restarts)
+
+    def purge_panel_backups(self) -> None:
+        """G-0631: once per slice, delete the panel's backups older than 30 days, inside `.umwayi/panel-backups` only. It never stops a slice."""
+        try:
+            from umwayi import panelbackup
+            for bid in panelbackup.seal_changed(self.root):  # G-0646: the state after the change, recorded at the pull
+                self.out(f"Project {self.p.id}: panel backup {bid} was sealed (the change is in the files now).")
+            gone = panelbackup.purge(self.root, datetime.datetime.now())
+            if gone:
+                self.out(f"Project {self.p.id}: {gone} panel backup(s) older than {panelbackup.KEEP_DAYS} days were deleted.")
+        except Exception:  # noqa: BLE001  housekeeping never changes a slice
+            pass
 
     def credit_notes(self) -> list:
         """The weekly notice of an old Muse credit reading, and the notice that the credits ended. They inform only."""

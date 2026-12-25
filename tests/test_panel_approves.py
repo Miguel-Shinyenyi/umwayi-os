@@ -7,7 +7,9 @@ import json
 import unittest
 from unittest import mock
 
-from deploy import panelstep, shadow
+from pathlib import Path
+
+from deploy import judgecache, panelstep, shadow
 from tests.goal import cmdsupport as cs
 from tests.goal import runsupport as rs
 from tests.test_panel import NAMES, SEED, fake_platforms, line
@@ -189,6 +191,7 @@ class PlanStepTests(Case):
         self.allow("panel_approve")
         self.answers = {"muse-code": "reject"}
         self.assertEqual(self.vote(goal), "owner")
+        (Path(self.root) / judgecache.FILE).unlink(missing_ok=True)  # G-0640: the answers changed for the same input; a new slice asks again
         self.answers = {"muse-code": "reject", "opencode": "reject"}
         self.assertEqual(self.vote(goal), "refuse")
         self.answers = {}

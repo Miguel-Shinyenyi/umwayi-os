@@ -21,7 +21,7 @@ import os
 import re
 from pathlib import Path
 
-from umwayi import fsutil, kill, taskqueue
+from umwayi import fsutil, kill, shadowresolve, taskqueue
 from umwayi.errors import UmwayiError
 
 FILE = ".umwayi/queue-rechecks.json"
@@ -70,6 +70,16 @@ def never_word(row):
     """The first word of `NEVER` found in the row's title or recommendation, or None. The check reads text only."""
     text = f"{getattr(row, 'title', '')} {getattr(row, 'recommendation', '')}"
     return next((w for w in NEVER if _WORDS[w].search(text)), None)
+
+
+def kept_word(row, shadow=False):
+    """G-0646: the word of `NEVER` that keeps the row with the owner, or None. In shadow mode a row whose only hits are the soft words
+    (`shadowresolve.SOFT_QUEUE_WORDS`: rules about the project, not a named action) is decided by two judges, with a backup."""
+    text = f"{getattr(row, 'title', '')} {getattr(row, 'recommendation', '')}"
+    hits = [w for w in NEVER if _WORDS[w].search(text)]
+    if not hits or (shadow is True and all(shadowresolve.queue_soft(w) for w in hits)):
+        return None
+    return hits[0]
 
 
 def _path(root) -> Path:
@@ -239,7 +249,7 @@ def stale(first, second) -> bool:
     return meaning(first, second) == "reject" and all(STALE in str(getattr(v, "line", "")).lower() for v in (first, second))
 
 
-def settle(root, row, first, second, judges, when, out, allowed=lambda row_id: False) -> str:
+def settle(root, row, first, second, judges, when, out, allowed=lambda row_id: False, shadow=False, backup=None) -> str:
     """Act on one vote: `answered` or `closed` (through `taskqueue.answer` or `taskqueue.close`), `recommended` (a row of `NEVER`: only a
     log line, the row stays open and is not voted on again), `recheck` (a split or a failed vote: counted) or `owner` (fixed line says why).
     `allowed(row_id)` is the owner's Yes to `queue_answer`."""
@@ -252,7 +262,7 @@ def settle(root, row, first, second, judges, when, out, allowed=lambda row_id: F
             return "owner"
         out(LINE_RECHECK % (row.id, used, MAX_RECHECKS))
         return "recheck"
-    word = never_word(row)
+    word = kept_word(row, shadow)  # G-0646
     if word is not None:  # the loop ran; the result is a recommendation only
         for _i in range(MAX_RECHECKS):
             if bump(root, row.id) is None or count(root, row.id) >= MAX_RECHECKS:
@@ -263,6 +273,15 @@ def settle(root, row, first, second, judges, when, out, allowed=lambda row_id: F
     if kill.stopped(kill.state(Path(root))) or not allowed(row.id):
         out(LINE_OWNER % (row.id, "no Yes rule for queue_answer, or the kill switch is on"))
         return "owner"
+    bid = None
+    if shadow is True and never_word(row) is not None:  # G-0646: a soft word row: the queue file is saved first, and nothing is answered without it
+        try:
+            bid = backup(row) if backup is not None else None
+        except Exception:  # noqa: BLE001  fail closed
+            bid = None
+        if bid is None:
+            out(LINE_OWNER % (row.id, "the backup of the queue could not be written"))
+            return "owner"
     try:
         if stale(first, second):
             taskqueue.close(Path(root), row.id, when, reason="the panel judged the row stale")
@@ -275,6 +294,8 @@ def settle(root, row, first, second, judges, when, out, allowed=lambda row_id: F
         return "owner"
     bump(root, row.id)
     out(LINE_ANSWERED % (row.id, ANSWER_ACCEPT if what == "accept" else ANSWER_REJECT, judges[0], judges[1], n))
+    if bid is not None:
+        out(shadowresolve.LINE_QUEUE_BY % (row.id, bid))
     return "answered"
 
 

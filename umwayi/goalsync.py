@@ -180,7 +180,7 @@ def take_main_idle(root):
             return None
         with _publish_lock(root, alone=True), gr.repair_lock(root):
             return take_main(root)
-    except gs.GoalLockBusy:
-        return _kept("a publish or a repair is going")
+    except gs.GoalLockBusy as e:  # G-0635: name the lock that is held, not both: a CI wait holds neither
+        return _kept("a repair is going" if "repair" in str(e) else "a publish is going")
     except (UmwayiError, OSError):
         return _kept("git or a lock could not be used")

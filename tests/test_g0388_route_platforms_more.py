@@ -134,14 +134,15 @@ class SeatingTests(unittest.TestCase):
         self.assertEqual(panel.platforms_problem(["claude-code", "muse", "amp"]), "not_three_platforms")
         self.assertEqual(panel.platforms_problem(["copilot", "copilot", "copilot"]), "not_three_platforms")  # one helper is no panel
 
-    def test_the_project_self_role_lists_name_copilot_in_the_places_of_opencode(self):
+    def test_the_project_self_role_lists_are_the_bedrock_roster(self):  # G-0632 (owner, 2026-12-25): Bedrock harness agents only
         raw = json.loads((REPO / "deploy" / "projects.json").read_text(encoding="utf-8"))
         project = [p for p in raw["projects"] if p.get("id") == "self"][0]
-        self.assertEqual(project["panel"], ["u-guide", "u-opencode", "u-copilot", "u-droid", "u-bedrock-qwen", "u-bedrock-nova"])  # G-0394, Muse benched 2026-12-23; the owner seated two Bedrock agents 2026-12-24 (one helper word, so one judge seat at a time)
-        self.assertEqual(project["guides"], ["u-guide2", "u-copilot", "u-opencode"] + [f"u-{c}" for c in ['droid', 'codex', 'vibe', 'agy', 'cursor', 'grok']] + ["u-bedrock-qwen"] + ["u-bedrock-read-gptoss120b", "u-bedrock-read-qwen-coder", "u-bedrock-read-qwen-next", "u-bedrock-read-minimax"])  # hermes is a builder only: a reader of it cannot start. G-0424: the other CLI agents join  # G-0391: OpenCode is unbenched
-        self.assertEqual(project["builders"], ["u-builder", "u-copilot-build", "u-opencode-build"] + [f"u-{c}-build" for c in ['droid', 'codex', 'vibe', 'agy', 'cursor', 'grok', 'hermes']] + BEDROCK_BUILDERS)  # G-0559: the owner added the 16 Bedrock harness agents 2026-12-24
-        self.assertEqual(project["testers"], ["u-tester", "u-copilot", "u-opencode"] + [f"u-{c}" for c in ['droid', 'codex', 'vibe', 'agy', 'cursor', 'grok']] + ["u-bedrock-read-gptoss120b", "u-bedrock-read-qwen-coder", "u-bedrock-read-qwen-next", "u-bedrock-read-minimax"])  # G-0576: the four Bedrock readers test and guide
-        self.assertIn("u-copilot", project["panel"])  # G-0394: copilot and OpenCode both sit on the five name panel
+        read = lambda ids: [f"u-bedrock-read-{i}" for i in ids]  # noqa: E731
+        self.assertEqual(project["panel"], read(["gptoss120b", "qwen-coder", "minimax", "nova2-lite", "qwen-next", "gptoss20b"]))
+        self.assertEqual(project["guides"], read(["gptoss120b", "qwen-coder", "qwen-next", "minimax", "nova2-lite", "gptoss20b", "nova-lite"]))
+        self.assertEqual(project["builders"], BEDROCK_BUILDERS)
+        self.assertEqual(project["testers"], read(["gptoss20b", "gptoss120b", "qwen-coder", "qwen-next", "minimax", "nova-lite", "nova2-lite"]))
+        self.assertTrue(all(n.startswith("u-bedrock-") for k in ("panel", "guides", "builders", "testers") for n in project[k]))
 
     def test_every_built_platform_shares_one_session_record_for_all_its_agent_names(self):
         for name in routeplatform.BUILT:

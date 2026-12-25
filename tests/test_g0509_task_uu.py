@@ -80,12 +80,21 @@ class PanelTests(Case):
         self.assertIn(f"Panel: task budget {goal} T-01 143 UU (percentile 75 of 5 past tasks of size class 1-3: 133, 143, 149, 140, 130)", self.said)
         self.assertEqual(gs.read_goal(self.root, goal)["goal_budget_uu"], 143 * 2 + gs.read_goal(self.root, goal)["plan_budget_uu"])
 
-    def test_a_short_sample_keeps_the_template_value(self):
+    def test_a_short_sample_uses_the_highest_measured_cost(self):
+        """G-0643: four measured tasks are too few for the percentile, so the highest cost seen (300) is the budget, not the template 30."""
         self.past([300, 300, 300, 300])
         goal, ok = self.approve()
         self.assertTrue(ok, self.said)
+        self.assertEqual(self.budgets(goal), [300])
+        self.assertIn(f"Panel: task budget {goal} T-01 300 UU (the highest of 4 past tasks of any size class; 4 of size class 1-3, 5 are needed)",
+                      self.said)
+
+    def test_no_measured_task_keeps_the_template_value(self):
+        self.past([300], measured=False)  # a declared spend is no sample; it only gives the root an approved goal
+        goal, ok = self.approve()
+        self.assertTrue(ok, self.said)
         self.assertEqual(self.budgets(goal), [30])
-        self.assertIn(f"Panel: task budget {goal} T-01 30 UU (the approval template's value: 4 past tasks of size class 1-3, 5 are needed)",
+        self.assertIn(f"Panel: task budget {goal} T-01 30 UU (the approval template's value: 0 past tasks of size class 1-3, 5 are needed)",
                       self.said)
 
     def test_the_log_line_lists_at_most_five_numbers(self):

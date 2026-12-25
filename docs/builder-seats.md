@@ -86,7 +86,7 @@ takes the task over:
 ```
 Switch: seat 1, helper muse reached its limit, helper opencode takes over
 Seat 1: platform muse is at its limit, so builder u-opencode-build takes over (helper opencode).
-Hand over: u-muse-build reached its usage limit; u-opencode-build gets the notes, the code map slice and the diff (3120 bytes).
+Hand over: u-muse-build reached its usage limit; u-opencode-build gets the notes, the code map slice and the diff (3120 bytes in all).
 ```
 
 The first line is the switch's own (`routeswitch.LINE_LIMIT`, printed when the limit is seen), the second is `seats.LINE_BUILDER_SEATED`, the third is `handover.LINE_SENT`. The byte count in the example is made up. The scribe that

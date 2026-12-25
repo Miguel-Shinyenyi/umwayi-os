@@ -170,7 +170,7 @@ class SetupTests(PluginCase):
     def test_setup_touches_only_options_tool_permission_and_event_of_ctx(self):
         c = self.run_one([{"op": "setup"}, self.tool("read", {"path": "/a"}), {"op": "evaluate", "effect": "allow"},
                           {"op": "event", "type": "session.created"}, {"op": "cleanup"}])
-        self.assertEqual(c["touched"], ["event", "options", "permission", "tool"])
+        self.assertEqual(c["touched"], ["event", "location", "options", "permission", "tool"])
 
     def test_setup_writes_no_canary_and_runs_no_hook(self):
         c = self.run_one([{"op": "setup"}, {"op": "stat", "path": str(self.canary)}])
@@ -844,7 +844,7 @@ class SourceTests(unittest.TestCase):
                          [("tool", "hook"), ("permission", "hook"), ("event", "subscribe")])
         self.assertEqual(re.findall(r"\.hook\(\"([^\"]+)\"", self.src), ["execute.before", "evaluate"])
         self.assertEqual(re.findall(r"types:\s*\[([^\]]*)\]", self.src), ['"session.created"'])
-        self.assertEqual(sorted(set(re.findall(r"\bctx\.(\w+)", self.src))), ["event", "options", "permission", "tool"])
+        self.assertEqual(sorted(set(re.findall(r"\bctx\.(\w+)", self.src))), ["event", "location", "options", "permission", "tool"])
 
     def test_the_two_error_texts_are_fixed_and_hold_no_variable(self):
         self.assertIn(f'const DENIED = "{DENIED}"', self.src)

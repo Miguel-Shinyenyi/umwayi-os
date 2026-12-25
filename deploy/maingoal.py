@@ -972,7 +972,7 @@ def _agents_fallback(root) -> tuple:
     the file cannot be read or no such panel can be seated. Never raises."""
     try:
         from umwayi import agents
-        from umwayi import panel as _panel
+        from umwayi import panel as _panel, routeplatform as _routeplatform
         found = agents.load(Path(root))
     except Exception:  # noqa: BLE001 closed: no readable agents file means no fallback
         return (), ()
@@ -981,7 +981,7 @@ def _agents_fallback(root) -> tuple:
         seen = set()
         for a in found:
             name = getattr(a, "name", None)
-            plat = getattr(a, "platform", None)
+            plat = _routeplatform.helper_of(a)  # G-0632: the helper (a Bedrock row: its model family)
             if not isinstance(name, str) or not name or name in seen:
                 continue
             if plat not in _panel.PANEL_PLATFORMS:
@@ -997,12 +997,12 @@ def _agents_fallback(root) -> tuple:
             return (), ()
         plats_in_order = []
         for a in ordered:
-            if a.platform not in plats_in_order:
-                plats_in_order.append(a.platform)
+            if _routeplatform.helper_of(a) not in plats_in_order:
+                plats_in_order.append(_routeplatform.helper_of(a))
         by_first = {}
         for a in ordered:
-            if a.platform not in by_first:
-                by_first[a.platform] = a
+            if _routeplatform.helper_of(a) not in by_first:
+                by_first[_routeplatform.helper_of(a)] = a
         picked = []
         picked_names = set()
         for plat in plats_in_order:
@@ -1016,13 +1016,13 @@ def _agents_fallback(root) -> tuple:
                 continue
             picked.append(a)
             picked_names.add(a.name)
-        if len({a.platform for a in picked}) < 2:
+        if len({_routeplatform.helper_of(a) for a in picked}) < 2:
             return (), ()
         if not (_panel.MIN_PANEL <= len(picked) <= _panel.MAX_PANEL):
             return (), ()
         names = tuple(a.name for a in picked)
         for a in picked:
-            if a.platform == "claude-code":
+            if _routeplatform.helper_of(a) == "claude-code":
                 return (a.name,), names
         return (picked[0].name,), names
     except Exception:  # noqa: BLE001 closed: an odd record means no fallback

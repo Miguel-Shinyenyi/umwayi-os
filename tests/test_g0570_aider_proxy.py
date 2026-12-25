@@ -152,7 +152,7 @@ class RunTokenWiringTests(unittest.TestCase):
         _url, token = proxyaccess.found(env, "r-1234")
         self.assertEqual(token, proxylaunch.run_token(info, "r-1234")["token"])
         src = (Path(__file__).resolve().parent.parent / "umwayi" / "agents.py").read_text(encoding="utf-8")
-        self.assertEqual(src.count('proxyaccess.found(os.environ, (self.budget or {}).get("run"))'), 2)  # both harness routes
+        self.assertEqual(src.count('proxyaccess.found(os.environ, (self.budget or {}).get("run"), self.agent.name)'), 2)  # both harness routes
 
 
 class OvershootArithmeticTests(unittest.TestCase):

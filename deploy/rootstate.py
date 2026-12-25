@@ -24,6 +24,7 @@ class RootState:
     task_reasons: dict = field(default_factory=dict)  # (goal, task) -> reason word
     plan_reasons: dict = field(default_factory=dict)  # goal -> fixed reason word of a waiting plan
     handled: tuple = ()  # G-0527: (goal, task) of a task that needs the owner whose gap row is open: nobody needs to tell the owner
+    owner_pulls: tuple = ()  # G-0639: numbers of the pull requests of `pulls` that the panel handed to the owner: no `is open` notice for them
 
 
 def spent_today_uu(root, day: str) -> int | None:
@@ -199,4 +200,5 @@ def read(root, day: str) -> RootState:
     except (UmwayiError, OSError, KeyError, TypeError):
         tasks, plans, task_reasons, plan_reasons = None, None, {}, {}
     return RootState(killed, spent_today_uu(root, day), rows, tasks, None if plans is None else tuple(plans), pulls,
-                     task_reasons, plan_reasons, tuple(handled))
+                     task_reasons, plan_reasons, tuple(handled),
+                     owner_pulls=tuple(sorted(n for n in set(pulls.values()) if goalpr.panel_gave_to_owner(root, n))))

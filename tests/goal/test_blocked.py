@@ -97,12 +97,14 @@ class BlockedBuilderTests(rs.RunCase):
         parts += gl.status_lines(self.ctx()) + gl.report_lines(self.ctx(), goal) + self.out
         return "\n".join(parts)
 
-    def assert_blocked(self, goal, out, rule, answer, kind, command=None):
+    def assert_blocked(self, goal, out, rule, answer, kind, command=None, tool=None):
         self.assertEqual((out.exit, out.state, out.reason, out.word), (3, "needs owner", "ask", "tool_blocked_by_rule"))
         self.assertEqual(self.children.started(), 1)  # no tester
         b = {"rule": rule, "answer": answer, "type": kind}
         if command is not None:
             b["command"] = command
+        if tool is not None:
+            b["tool"] = tool  # G-0629
         self.assertEqual(gs.read_task(self.root, goal, "T-01")[gs.BLOCKED_KEY], b)
         sentence = gs.block_sentence(b)
         last = [e for e in logbook.read_checked(self.root) if e.source == gs.SOURCE][-1]
@@ -128,7 +130,7 @@ class BlockedBuilderTests(rs.RunCase):
 
     def test_a_call_no_rule_matches_is_no_rule_and_an_other_type(self):
         goal, out = self.run_builder([{"hook": UNMATCHED, "exit_if_blocked": 3}])
-        self.assert_blocked(goal, out, "none", "Ask me first", "tool_other")
+        self.assert_blocked(goal, out, "none", "Ask me first", "tool_other", tool="use_aws")
 
     def test_the_last_block_is_the_one_named(self):
         goal, out = self.run_builder([{"hook": SHELL}, {"hook": DELETE}, {"exit": 2}])

@@ -551,6 +551,8 @@ def start_block_of(ctx):
         return None
     unreadable = False
     for goal, _task, number, branch in sorted(mine, key=lambda m: m[2]):  # Q-0355: the first that holds a start back
+        if goalpr.panel_gave_to_owner(ctx.root, number):  # G-0639: the panel handed it to the owner; the owner is told once, the goal goes on
+            continue
         answer, head = goalpr.merge_answer(repo, number, branch)
         if head is None:
             if answer == "unreadable":
@@ -702,6 +704,7 @@ def _step(ctx, say, held, repair_s, said, at):
         why("ci_tried", f"CI: this head of pull request #{number} already had its one fix try, so no other starts.")
         return False
     rerun = next((d for d in done if d["step"] == "rerun"), None)
+    refused = rerun is not None and any(d["step"] == "rerun_refused" for d in done)  # G-0639: GitHub took no rerun, none is running
     global RUNS_WHY
     RUNS_WHY = ""
     runs = read_runs(gh, repo, head)
@@ -715,7 +718,7 @@ def _step(ctx, say, held, repair_s, said, at):
         why("ci_going", f"CI waits: a CI run of pull request #{number} is not finished.")
         return False
     again = None  # the run of the rerun, once GitHub shows its new attempt
-    if rerun is not None:
+    if rerun is not None and not refused:
         again = next((r for r in runs if r["databaseId"] == rerun["run"]), None)
         if (again is not None and again["attempt"] <= rerun["attempt"]) or (
                 again is None and runs[0]["databaseId"] < rerun["run"]):
@@ -871,8 +874,20 @@ def _rerun(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run
         _log(ctx, goal, task, "CI rerun attempt ended", f"Reruns asked for: {ran}. Accepted: {done}.")
     if done:
         say(f"CI: {what.format(number=number)} failed. Its failed jobs are rerun once.")
-    else:
-        say(f"CI: the rerun of pull request #{number} was not accepted. It is not tried again; rerun it yourself.")
+        return
+    # G-0639: no rerun is running, so nothing may say "no result yet". The refusal is recorded; the next pass takes the next
+    # step on its own (the one fix try of the failed shard), as a merge queue takes the next step when a retry is refused.
+    if not ran:
+        say(f"CI waits: the kill switch is on or cannot be read, so the rerun of pull request #{number} was not asked for.")
+        return
+    word = goalpr.LAST_WHY or ghwhy.GH_ERROR
+    line = goalpr.LAST_LINE
+    try:
+        _record(ctx, goal, task, "rerun_refused", number, head, run["databaseId"], run["attempt"])
+        nxt = "No rerun is running. The next pass takes the one fix try of the failed shard on its own; nothing is asked of you."
+    except (UmwayiError, OSError):
+        nxt = "It is not tried again."
+    say(f"CI: GitHub did not accept the rerun of pull request #{number} (reason {word}{': ' + line if line else ''}). {nxt}")
 
 
 def _second_goal_failure(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run, names,

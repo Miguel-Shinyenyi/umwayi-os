@@ -203,6 +203,8 @@ def _count_refused(base) -> int:
 def by_reason(counts: dict) -> str:
     """` By reason: a 1, b 2.` for the non zero counts, in a fixed order, or the empty string. Words and numbers only."""
     order = (*REASONS, "exists")
+    if all(not n for word, n in counts.items() if word != "exists"):
+        return ""  # G-0635: `exists` alone repeats the `skipped N that already exist` count before it
     parts = [f"{word} {counts[word]}" for word in order if counts.get(word)]
     return f" By reason: {', '.join(parts)}." if parts else ""
 
@@ -266,7 +268,7 @@ def apply(store, home, owner_ids, chown, out, project_id: str):
     except OSError:
         out(f"project {project_id}: the seed could not be staged. The slice goes on.")
         return None
-    out(f"project {project_id}: seed staged, {staged} files, refused {refused}.{by_reason(reasons)}")
+    out(f"project {project_id}: seed staged, {staged} files, {f'refused {refused}' if refused else 'none refused'}.{by_reason(reasons)}")
     return {"staged": staged, "refused": refused}
 
 

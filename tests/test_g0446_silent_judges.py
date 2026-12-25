@@ -247,9 +247,11 @@ class SplitAnswerTests(Base):
                                out=self.out.append, seed="ab" * 8, shadow_file=self.shadow, auto=True, builders=("old-build",),
                                give=lambda *a: True)
         self.assertEqual(got, "owner", self.out)
-        self.assertEqual(gs.read_task(self.root, goal, "T-01")[gs.RECHECK_KEY][needsyou.SPLIT], 5)
-        for n in range(1, 6):
+        # G-0640: recheck 2 carries the same note as recheck 1 and gets the same verdicts from the slice cache, so the rechecks stop there
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")[gs.RECHECK_KEY][needsyou.SPLIT], 2)
+        for n in range(1, 3):
             self.assertIn("Panel: the answer for goal %s task T-01 split (reason unclear), recheck %d of 5." % (goal, n), self.out)
+        self.assertIn("Panel: the recheck of goal %s task T-01 gave the same verdicts for the same input, so no more rechecks are asked." % goal, self.out)
         self.assertTrue(seen and all(panelstep.ALWAYS_VERDICT in p for p in seen), "every recheck is a fresh vote prompt")
 
 
@@ -465,8 +467,10 @@ class RotationTests(unittest.TestCase):
 
     def test_the_pool_is_every_helper_that_is_on_and_can_read(self):
         every = shadow.judge_pool({})
-        self.assertEqual(set(every), {"claude-code", "muse", "opencode", "copilot", "codex", "droid", "vibe", "antigravity", "cursor", "grok"})
+        self.assertEqual(set(every), {"claude-code", "muse", "opencode", "copilot", "codex", "droid", "vibe", "antigravity", "cursor", "grok", *routeplatform.FAMILY_HELPERS})  # G-0632: the Bedrock model families sit in the pool too
         self.assertNotIn("hermes", every)
+        off_bedrock = shadow.judge_pool({clienable.env_name("bedrock-opencode"): "0"})  # the family helpers follow the bedrock-opencode switch
+        self.assertFalse(set(routeplatform.FAMILY_HELPERS) & set(off_bedrock))
         off = shadow.judge_pool({clienable.env_name("cursor"): "0", clienable.env_name("claude"): "0"})
         self.assertNotIn("cursor", off)
         self.assertNotIn("claude-code", off)

@@ -136,6 +136,8 @@ CAUSES = {
     "agent_cannot_be_gated": ("needs owner", "config"),
     "worktree_not_made": ("needs owner", "config"),
     "agent_exit_64": ("needs owner", "config"),
+    # G-0626: a route CLI exited 0 with no commit and said it was denied the write (no allow flag in its argv): the owner decides the flag
+    "helper_denied": ("needs owner", "config"),
     "fix_cap": ("needs owner", "fix_cap"),  # G-0033: the third failed fix try of a task (docs/goal-fix-loop-design.md)
     "pull_request_closed": ("needs owner", "pr_closed"),  # Q-0646: the task's pull request was closed without a merge
     # the other moves
@@ -148,6 +150,23 @@ CAUSES = {
     "merge_observed": ("merged", "observed"),
     "merge_declared": ("merged", "declared"),
 }
+
+
+# G-0626: the words a helper CLI prints when it was refused a write or a shell call in a mode with no one to approve (Copilot -p:
+# "I couldn't edit or commit a.txt: both the patch and shell write were denied because interactive approval isn't available.").
+# One list for every route CLI. Matched on lower case text with the curly apostrophe made plain.
+DENIAL_PHRASES = ("denied", "not permitted", "approval is not available", "approval isn't available", "approval is unavailable",
+                  "interactive approval", "permission denied", "not allowed to")
+HELPER_DENIED_TEXT = "the CLI was not allowed to write: it needs an allow flag (owner decision)"
+
+
+def helper_denied(lines) -> bool:
+    """True when any printed line holds a word of DENIAL_PHRASES. Used only for a run that exited 0 and made no commit."""
+    for line in lines or ():
+        text = str(line).lower().replace("\u2019", "'")
+        if any(p in text for p in DENIAL_PHRASES):
+            return True
+    return False
 
 
 def reason_for(cause):

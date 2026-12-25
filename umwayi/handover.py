@@ -40,7 +40,8 @@ NO_NOTES = "no notes were kept"
 NO_SLICE = "no code map slice was kept"
 NO_DIFF = "no changes are in the worktree yet"
 LINE_FAILED = "Hand over: it failed, the next helper starts without it."
-LINE_SENT = "Hand over: %s reached its usage limit; %s gets the notes, the code map slice and the diff (%d bytes)."
+LINE_SENT = "Hand over: %s reached its usage limit; %s gets the notes, the code map slice and the diff (%d bytes in all)."
+LINE_DIFF = "The diff part is %d bytes; %d file(s) are not committed and stay in the worktree for the next helper to finish and commit."
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 

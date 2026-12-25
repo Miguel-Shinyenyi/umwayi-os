@@ -10,12 +10,14 @@ from umwayi.errors import UmwayiError
 
 class PanelShortLine(unittest.TestCase):
     def test_some_signed_in_the_panel_goes_on(self):
-        text = container.panel_short_line("self", 2)
-        self.assertNotIn("will do nothing", text)
-        self.assertIn("sits out its seats", text)
+        self.assertEqual(container.panel_short_line("self", 2, platforms=("claude-code", "muse", "opencode")),
+                         "project self: 2 of 3 panel platforms signed in: the panel needs one helper each of claude-code, muse and opencode. "
+                         "It goes on with the platforms that are signed in; a platform that is not signed in sits out its seats.")
 
     def test_none_signed_in_keeps_the_old_words(self):
-        self.assertIn("will do nothing in this container", container.panel_short_line("self", 0))
+        self.assertEqual(container.panel_short_line("self", 0, platforms=("claude-code", "muse", "opencode")),
+                         "project self: 0 of 3 panel platforms signed in: the panel needs one helper each of claude-code, muse and opencode "
+                         "and will do nothing in this container.")
 
 
 class VersionRead(unittest.TestCase):

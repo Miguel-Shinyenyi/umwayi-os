@@ -75,7 +75,7 @@ def main(argv, stdin, stdout, stderr) -> int:
             if refused:
                 return _deny(stdout, stderr, f"umwayi adapter: blocked, {refused}.")
         else:
-            action = gate.generic_action(platform, data.get("tool_name"), data.get("tool_input"))
+            action = gate.generic_action(platform, data.get("tool_name"), data.get("tool_input"), data.get("cwd"))
     except gate.AdapterError as e:
         return _deny(stdout, stderr, f"umwayi adapter: blocked, {e}.")
     umwayi_src = opts["umwayi_src"] or gate.find_umwayi_src(here.parent)
