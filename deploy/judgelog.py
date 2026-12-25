@@ -21,6 +21,7 @@ import time
 from deploy import judgecache, judgelimit, judgeprime, judgeslice, shadow
 from umwayi import failurectx, limitwindows, panel, verdictwhy
 
+NO_ANSWER_PLATFORMS = ("copilot", "codex")  # G-0672: platforms whose bad exit with no reply is labelled `no answer`
 LINE_UNCLEAR = "gave no verdict line, counted as reject (unclear)"
 LINE_FIRST_UNCLEAR = "gave no verdict line on this ask, it is asked again before its vote counts"  # G-0618: counted only after the last ask
 LINE_SLOW_START = "Panel judge %s: no output at all in %s s (slow_start), the run is cut."  # G-0486
@@ -375,10 +376,25 @@ class JudgeLog:
             if fault == verdictwhy.TIMEOUT_FAULT or klass == "timed_out":
                 self.timed.add(agent)  # G-0666b
             refused_limit = klass == "usage_limit" or (klass == "refused" and note.get("words") == "limit")  # G-0618: a limit class or a refusal for the limit: the line says limit words yes
+            seen = [x for x in (note.get("tail") or ()) if isinstance(x, str)] if isinstance(note.get("tail"), (list, tuple)) else []
+            plat = ""
+            try:  # G-0672: a Copilot or Codex run that exits with a code and printed no reply is told as `no answer (exit N)`
+                plat = (shadow.platforms_of(self.root, [agent])[0] or "") if self.root is not None else ""
+            except Exception:  # noqa: BLE001
+                plat = ""
+            no_answer = (plat in NO_ANSWER_PLATFORMS and isinstance(code, int) and not isinstance(code, bool) and code != 0 and not reply.strip()
+                         and klass != "usage_limit" and not limit and not fault and why == "ran" and not note.get("words") and not note.get("ready") and klass != "no_login")
             self.out(f"Panel judge {agent}: no verdict line (reply {len(reply)} chars, took {took} s{_split(note.get('split'))}, "
                      f"exit {code if isinstance(code, int) else 'none'}, run {why}, limit words: {'yes' if limit or refused_limit else 'no'}, "
                      f"error class {fault or 'none'}" + (f", exit class {klass}" if klass else "") + ")"
-                     + (f", why {word}." if word else "."))
+                     + (f", no answer (exit {code})" if no_answer else "")
+                     + (f", why {word}." if word else ".")
+                     + (f" Helper's last lines: {' | '.join(seen)}" if seen else ""))  # G-0672 (Q-1353): redacted in shadow, so the cause shows
+            if no_answer:
+                self.bad[agent] = True
+                self.unavailable.add(agent)  # out for this vote: asking again meets the same exit
+                self._again = None
+                self._not_ready(agent, "exit_2")  # G-0672: the readiness mark draws it out of the roles for the cool time, as a builder that exits 2
             if fault == verdictwhy.TIMEOUT_FAULT:  # G-0481: a timeout, said once with where the seconds went; the judge is not asked again in this vote
                 _bump(self.root, "timeout")  # G-0499
                 sp = note.get("split") if isinstance(note.get("split"), dict) else {}

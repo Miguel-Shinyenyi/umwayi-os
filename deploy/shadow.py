@@ -303,6 +303,21 @@ def last_outcome() -> dict:
     return dict(_LAST)
 
 
+TAIL_LINES = 5  # G-0672: lines of a bad run's output named in the judge log line
+TAIL_CHARS = 160
+
+
+def _tail_lines(text) -> list:
+    """G-0672 (Q-1353): the last printable lines of a run's output, each through the existing redaction (`scribe.scrub_message`)
+    and cut. A line that says nothing after redaction is dropped. Never raises."""
+    try:
+        from umwayi import scribe
+        got = [ln for ln in (scribe.scrub_message(x, TAIL_CHARS) for x in str(text or "").splitlines() if x.strip()) if ln.strip()]
+        return got[-TAIL_LINES:]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def forget_outcome() -> None:
     _LAST.clear()
 
@@ -456,6 +471,8 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
     except Exception:  # noqa: BLE001  a note never changes a run
         pass
     _note("ran", p.returncode, any(w in both.lower() for w in LIMIT_WORDS), klass=klass, refusal=refusal, split=split, ready=ready)
+    if p.returncode not in (0, None):  # G-0672 (Q-1353): a bad exit shows the helper's own last lines, redacted, in the judge log line
+        _LAST["tail"] = _tail_lines(both)
     from umwayi import muse  # a Muse run prints an event stream: its answer is inside the last event, not on a line
     answer = muse.final_text(p.stdout)
     said = p.stdout if answer is None else answer

@@ -3892,6 +3892,10 @@ class _Run:
         run = argv[argv.index("--run-id") + 1]  # this child's run id: its reservation and its entries name it
         if getattr(self, "_side_by_side", False):  # the tester and the check read one worktree together
             environ["UMWAYI_WORK_READER"] = "1"
+        if role == "tester":  # G-0672 (Q-1314): a Copilot tester may run the project's named test command (never write); read by umwayi/agents.py
+            environ["UMWAYI_TESTER_SHELL"] = str(_project_command(self.root) or "")
+        else:
+            environ.pop("UMWAYI_TESTER_SHELL", None)
         if getattr(self, "_final_look", False):
             environ["UMWAYI_FINAL_LOOK"] = "1"  # read by nothing in umwayi: a mark for a log and for a test double
         self.my_runs = getattr(self, "my_runs", frozenset()) | {run}
@@ -4497,7 +4501,9 @@ class _Run:
             if began is None:
                 return
             seconds, res = began
-            if seconds >= FAST_S:
+            # G-0672 (Q-1311, Q-1315): a slow run that exits 0 with no commit also gets the line and the helper's tail; only a
+            # run that ended with another code after FAST_S seconds keeps the old silence.
+            if seconds >= FAST_S and res.code != 0:
                 return
             name = self.builder_now()
             code = res.code if isinstance(res.code, int) else None
@@ -4515,7 +4521,7 @@ class _Run:
                 seen = (list(getattr(res.reader, "out", None) or []) + list(getattr(res.reader, "err_tail", None) or []))[-HELPER_TAIL_KEPT:]
                 extra = [f"helper output: {x}" for x in seen if str(x).strip()]
             self.keep_why([line] + extra)
-            if not limit and not git.status(root, path):
+            if not limit and seconds < FAST_S and not git.status(root, path):
                 from umwayi import roleseats
                 roleseats.mark_out(root, name, until=int(time.time()) + HARD_FAULT_S)
                 self.say(f"Goal {self.goal} task {self.task}: builder {name} made no change at all, so it is out as a builder for the "
