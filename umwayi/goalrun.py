@@ -1269,18 +1269,22 @@ REPLAN_HEAD = ("The plan names a file that is not in the tree or does not list t
                "every other task as it is.")
 
 
-def plan_fault_lines(worktree, packets):
+def plan_fault_lines(worktree, packets, goal_text=""):
     """The data block that sends a plan back to the planner once: the fixed fault lines (`planfiles.faults`) of its
     tasks, or [] when the plan has no hard fault. Only a listed file that is not in the tree and that the task does
     not make (`planfiles.missing_faults`) sends the plan back; an elsewhere line never does so by itself. When a hard
     fault sends the plan back, the elsewhere lines of the same plan ride along as data. Capped in length and
-    printable only; a tree that cannot be read stands as the guide made it."""
+    printable only; a tree that cannot be read stands as the guide made it. Q-1323: with the replan `goal_text`, a task whose sentence is
+    still one the judges asked to change is a hard fault too (`planfiles.repeated_refused`), so the revised plan carries the change."""
     from umwayi import planfiles
     try:
         tasks = [(p.id, " ".join([p.goal, *p.checks]), p.files, p.context) for p in packets or ()]
-        if not planfiles.missing_faults(str(worktree), tasks):
+        again = planfiles.repeated_refused(goal_text, [(p.id, p.goal, p.files, p.context) for p in packets or ()])
+        if not again and not planfiles.missing_faults(str(worktree), tasks):
             return []
         found = planfiles.faults(str(worktree), tasks)
+        for task_id, line in again.items():
+            found.setdefault(task_id, []).insert(0, line)
     except Exception:  # noqa: BLE001  a plan the tree cannot be checked against stands as the guide made it
         return []
     lines = [line for task_id in sorted(found) for line in found[task_id]
@@ -6938,7 +6942,7 @@ class _PlanRun(_Run):
         first, first_res = getattr(self, "packets", None), res
         if not first:
             return res, None
-        lines = plan_fault_lines(self.worktree, self.packets)
+        lines = plan_fault_lines(self.worktree, self.packets, self.g.get("text") or "")
         if not lines:
             return res, None
         cap, before = self.replan_cap(agent, platform, res.spent_uu)

@@ -285,6 +285,13 @@ class Driver:
     CAP_READS = 2  # G-0593: an unreadable spend or mode is read again, CAP_WAIT_S later, before it closes anything
     CAP_WAIT_S = 5
 
+    def cap_meter(self):
+        """E2E 31 (F6, B14): `budget.metered` for today, or None when the ledger cannot be read. Reads only."""
+        try:
+            return budget.metered(budget.read_ledger(self.root), self.today())
+        except (UmwayiError, OSError, AttributeError, ValueError):
+            return None
+
     def over_cap(self) -> bool:
         """True when the day's loops and votes must stop. G-0593: open mode (`limits.mode` in units.yaml) and test mode lift the day CAP: a spend
         over it ends nothing. A spend that cannot be read is another fault (no run can be reserved): it is read twice, `CAP_WAIT_S` apart, and then
@@ -2981,11 +2988,18 @@ class Driver:
         spent = rootstate.spent_today_uu(self.root, self.today())
         if (spent is not None and spent >= self.p.daily_cap_uu
                 and (budget.open_mode(self.root, self.today()) or testmode.on(self.environ))):  # step 19: the cap is lifted, said once per slice
-            line = (f"Project {self.p.id} spent {spent} UU, at or over its cap of {self.p.daily_cap_uu} UU for today, "
+            meter = self.cap_meter()  # E2E 31 (F6, B14): measured and declared apart; open mode judges measured plus in flight work
+            under = bool(meter) and budget.open_mode(self.root, self.today()) and meter["metered"] < self.p.daily_cap_uu
+            head = (budget.cap_split_words(meter, self.p.daily_cap_uu) + (", under the cap" if under else ", at or over its cap")
+                    if meter else f"spent {spent} UU, at or over its cap of {self.p.daily_cap_uu} UU for today")
+            line = (f"Project {self.p.id} {head}, "
                     + ("but test mode is on, so the slice starts." if not budget.open_mode(self.root, self.today()) else
                        "but the budget mode is open (limits.mode is open in units.yaml), so the slice starts."))
+            if under:
+                line = f"Project {self.p.id} {head}, so the slice starts."
             try:
-                logbook.append(self.root, budget.open_pass_entry(self.today(), line))
+                if not under:  # a spend under the metered cap lifts nothing, so no pass is logged
+                    logbook.append(self.root, budget.open_pass_entry(self.today(), line))
             except UmwayiError:
                 self.out(f"Project {self.p.id}: the open-mode pass could not be logged, but the slice starts.")
             self.out(line)

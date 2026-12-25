@@ -162,6 +162,31 @@ def missing_faults(root, tasks, names=None) -> dict:
     return out
 
 
+_REFUSED_TITLES = re.compile(r"change these tasks: (.*?)(?:\. (?:Add these files|Suggested Files)|\.?$)", re.S)
+_TITLE_KEY = 60  # characters of a task sentence that must differ from a refused one: the record cuts titles, so the head decides
+
+
+def _sentence_key(text) -> str:
+    return " ".join(str(text).split()).casefold()[:_TITLE_KEY]
+
+
+def repeated_refused(goal_text, tasks) -> dict:
+    """Q-1323: for a replan, the task ids whose sentence is still one the judges asked to change. `goal_text` is the replan goal text, which
+    holds `change these tasks: A; B.` (`needsyou.replan_block`); `tasks` are `(id, text, files, context)` as in `faults`, `text` leading
+    with the task sentence. Returns {task id: one fixed line}. Empty for a first plan or a text with no such list. Reads nothing."""
+    m = _REFUSED_TITLES.search(goal_text) if isinstance(goal_text, str) else None
+    if not m:
+        return {}
+    refused = {_sentence_key(t) for t in m.group(1).split("; ") if t.strip()}
+    refused.discard("")
+    out = {}
+    for task_id, text, _files, _context in tasks:
+        if isinstance(task_id, str) and task_id.isprintable() and len(task_id) <= 16 and _sentence_key(text) in refused:
+            out[task_id] = (f"{task_id} still has the sentence the judges asked to change: write the change they asked for in this task, "
+                            "not the same task again.")
+    return out
+
+
 def faults(root, tasks, names=None) -> dict:
     """For each task `(id, text, files, context)`: the fixed fault lines, or nothing. The hard missing-file lines
     (`missing_faults`) send the plan back to the planner once; the `elsewhere` line of each name of the task that

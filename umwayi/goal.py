@@ -56,7 +56,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from umwayi import agents, anyproject, budget, enforce, fsutil, goalbudget, goaldocs, goalgit as gg, goallog
-from umwayi import goalclaim, goalpacket as gp, goalrun as gr, goalstate as gs
+from umwayi import goalclaim, goalfiles, goalpacket as gp, goalrun as gr, goalstate as gs
 from umwayi import gapfeed, goalfix, goalpropose as gpr, needsyou, queuedecide, roundloop
 from umwayi import goalwatch as gw, guidance, kill, logbook, rules, taskqueue, units
 from umwayi import goalwhy, goalworktree, refusalnote, roleseats, routeplatform
@@ -1380,6 +1380,7 @@ def _next_runnable(ctx, first, skipped, halted=()):
     None, every goal in order). A goal that is not approved, is stopped or is in `halted` is skipped. A task whose task budget
     or goal budget would be passed is not started: one line names that budget, once, and the search goes on."""
     goals = ([first] if first else []) + [g for g in gs.list_goals(ctx.root) if g != first]
+    order = None
     for goal in goals:
         if goal in halted:
             continue
@@ -1390,6 +1391,13 @@ def _next_runnable(ctx, first, skipped, halted=()):
             candidates = gr.queued_candidates(ctx.root, goal)
         except UmwayiError:
             continue
+        if candidates:  # C3: a goal waits for the unfinished goal whose files it reads, so modules are built from the core up
+            order = goalfiles.order_map(ctx.root) if order is None else order
+            if goal in order:
+                if (goal, "order") not in skipped:
+                    skipped.add((goal, "order"))
+                    ctx.say(goalfiles.order_line(goal, *order[goal]))
+                continue
         for task in candidates:
             # G-0563: the first queued task that is free (no other run holds its task lock) and may start past the
             # earlier ones (`start_past`, already true for each candidate); the later ones of the goal are tried in turn
