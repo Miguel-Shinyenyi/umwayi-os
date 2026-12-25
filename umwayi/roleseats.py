@@ -204,9 +204,10 @@ _WORD = re.compile(r"[a-z0-9_]{1,40}")
 #   sign_in           until the owner's login file of that CLI changes (mtime or size, never its content), or 24 hours
 #   payment_required  as sign_in
 #   exit_2            COOL_S seconds: any other exit with a code is not repeated at once by the same agent
+#   not_installed     COOL_S seconds: the image has no program for the agent's CLI (marked again every slice, so it is never drawn)
 # A later run of the agent that succeeds removes the mark (`mark_ready`). A mark is temporary and no bench; a swap stays a usage limit only.
 READY_FILE = ".umwayi/agents-ready.json"  # {"agents": {name: {"why": word, "until": epoch, "login": [[file, mtime, size], ...]}}}
-READY_WHYS = ("usage_limit", "sign_in", "payment_required", "exit_2")
+READY_WHYS = ("usage_limit", "sign_in", "payment_required", "exit_2", "not_installed")  # G-0679a: not_installed is marked by the slice count of helpers in use
 COOL_S = 600
 COOL_WORD = "builder"  # the refusal word of a plan whose guide run ended with an exit code (`refusalnote`, `goal.py`)
 COOL_LINE = "Agent %s is not drawn again for 10 minutes: its %s run just ended with an exit code."
@@ -217,7 +218,8 @@ LOGIN_FILES = {  # kept in step with `deploy.snapshot.LOGIN_FILES` by tests/test
     "droid": (".factory/auth.v2.file", ".factory/auth.v2.key"), "bedrock": (".aws/credentials", ".aws/config"),
 }
 READY_TEXT = {"usage_limit": "usage limit reached", "sign_in": "not signed in (until you sign in again)",
-              "payment_required": "payment required (until you sign in again)", "exit_2": "its last run ended with an exit code"}
+              "payment_required": "payment required (until you sign in again)", "exit_2": "its last run ended with an exit code",
+              "not_installed": "not installed in this image"}
 SKIP_LINE = "Draw: %s skipped: %s"
 NONE_LINE = "Draw: every agent of the %s role is not ready (%s), so nothing is started."
 _RESETS_IN = re.compile(r"resets? in (\d{1,3}) ?(day|hour|minute|min)s?", re.I)
@@ -333,9 +335,10 @@ def _write_ready(root, rows) -> bool:
         return False
 
 
-def mark_not_ready(root, name, why, text="", now=None, cli=None, home=None) -> bool:
+def mark_not_ready(root, name, why, text="", now=None, cli=None, home=None, code=None) -> bool:
     """Record that `name` should not be drawn: see the reasons above. `text` is the tail of the run (the time is read from it); `cli` is the
-    platform word of the agent, for the login file stamp of a sign_in or payment_required mark. Never raises."""
+    platform word of the agent, for the login file stamp of a sign_in or payment_required mark. `code` is the real exit code of the helper
+    (G-0677u: kept in an `exit_2` mark so the seat line can name it; the word `exit_2` stays the one fixed word). Never raises."""
     try:
         if not isinstance(name, str) or not _NAME.fullmatch(name) or why not in READY_WHYS:
             return False
@@ -346,6 +349,8 @@ def mark_not_ready(root, name, why, text="", now=None, cli=None, home=None) -> b
             row["login"] = _stamp(LOGIN_FILES.get(cli, ()), _home(home))
         else:
             row["until"] = (until_of(text, t) or t + COOL_S) if why == "usage_limit" else t + COOL_S
+        if why == "exit_2" and isinstance(code, int) and not isinstance(code, bool) and 0 < code < 256:
+            row["code"] = code
         rows = _read_ready(root)
         old = rows.get(name)
         if old and old["until"] > row["until"] and old["until"] > t:
@@ -387,6 +392,16 @@ def not_ready(root, now=None, home=None) -> dict:
         return {}
 
 
+def exit_codes(root, now=None) -> dict:
+    """G-0677u: {agent name: the helper's real exit code} of the live `exit_2` marks that kept one. Reads only; never raises."""
+    try:
+        t = time.time() if now is None else now
+        return {n: r["code"] for n, r in _read_ready(root).items()
+                if r["why"] == "exit_2" and r["until"] > t and isinstance(r.get("code"), int) and not isinstance(r.get("code"), bool)}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def mark_cooling(root, name, now=None) -> bool:
     return mark_not_ready(root, name, "exit_2", now=now)
 
@@ -398,13 +413,27 @@ def cooling(root, now=None) -> set:
 LINE_OFF_WHY = "the CLI is switched off"
 
 
-def skip_lines(root, names, now=None, home=None, environ=None) -> list:
-    """One `Draw: NAME skipped: REASON` line for each of `names` that has a live mark, or whose own CLI is switched off (G-0585: the owner's switch is
-    read the same way in every draw). Fixed words only."""
+_SKIP_SAID: set = set()  # G-0677u: (root, line) said in this process with `once`
+
+
+def skip_lines(root, names, now=None, home=None, environ=None, once=False) -> list:
+    """G-0677u (e2e 32 said seven identical lines per draw): ONE line per reason, the names grouped, `Draw: A, B skipped: REASON`. One
+    name gives the old `Draw: NAME skipped: REASON`. A name that has a live readiness mark, or whose own CLI is switched off (G-0585:
+    the owner's switch is read the same way in every draw), is listed. With `once` a line already said in this process is not said again
+    (the way journald says a repeated message once). Fixed words and agent names only."""
     got = not_ready(root, now, home)
-    names = [n for n in names if isinstance(n, str)]
+    names = [n for n in dict.fromkeys(names) if isinstance(n, str)]
     off = switched_off(root, names, environ)
-    return [SKIP_LINE % (n, LINE_OFF_WHY if n in off else READY_TEXT[got[n]]) for n in names if n in off or n in got]
+    groups: dict = {}
+    for n in names:
+        if n in off or n in got:
+            groups.setdefault(LINE_OFF_WHY if n in off else READY_TEXT[got[n]], []).append(n)
+    lines = [SKIP_LINE % (", ".join(who), why) for why, who in groups.items()]
+    if not once:
+        return lines
+    fresh = [x for x in lines if (str(root), x) not in _SKIP_SAID]
+    _SKIP_SAID.update((str(root), x) for x in fresh)
+    return fresh
 
 
 def none_line(root, kind, names, now=None, home=None) -> str | None:
@@ -542,6 +571,27 @@ def all_eligible(root, kind, environ=None) -> tuple:
     return tuple(eligible(root, kind, environ)) if str(env.get(ALL_ENV, "")).strip() == "1" else ()
 
 
+STARVE_TICKS = 6  # G-0677u: a helper last seated this many seats of the kind ago (or more) goes first, whatever its window use
+LINE_AGED = "Draw: %s goes first for the %s seat: it last held one %d seats ago (aging, so no helper waits for ever)."
+
+
+def aged(root, kind, helpers, kept=None) -> list:
+    """G-0677u (e2e 32: the Claude Code builder ran once with success and was never drawn again, because the draw sorts by runs in the window
+    and its guide and judge runs kept its count high). The proven fix of a fair scheduler is aging: a helper that waited long enough runs
+    next. Returns the helpers of `helpers` (words) that held a seat of `kind` before but not for STARVE_TICKS seats, most waiting first. A
+    helper never seated is not here (the rate order and the tie by seat already put it first), nor is `kept` (the reserve rule). Pure but
+    for one read of the rotation record; never raises."""
+    try:
+        ticks = rolerotation.used(root, kind)
+        if not ticks:
+            return []
+        newest = max(ticks.values())
+        lag = {h: newest - ticks[h] for h in dict.fromkeys(helpers) if h in ticks and h != kept}
+        return sorted((h for h, n in lag.items() if n >= STARVE_TICKS), key=lambda h: (-lag[h], h))
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def lru(root, kind, names, helper_of) -> list:
     """`names` in the draw's order (G-0546, `umwayi/headroom.py`): the helper with the fewest runs per hour of its own usage window first, a
     tie by the helper that held a seat of `kind` longest ago (a helper never seated first), then the order of `names`. With three or more
@@ -559,6 +609,9 @@ def lru(root, kind, names, helper_of) -> list:
         if key != prev:
             place, prev = place + 1, key
         rank[h] = place
+    old = aged(root, kind, helpers, kept) if all(h in ticks for h in helpers if h != kept) else []  # G-0680g: a helper never seated goes before any aged one (every helper holds one seat before a repeat)
+    for i, h in enumerate(old):  # G-0677u: aging goes before the rate order, the one that waited longest first
+        rank[h] = i - len(old)
     return sorted(names, key=lambda n: (rank.get(helper_of(n) or "", 0), names.index(n)))
 
 

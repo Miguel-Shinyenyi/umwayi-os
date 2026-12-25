@@ -1618,7 +1618,7 @@ def talk(root, draft, names, when: str, run=None, read_line=input, out=print, tt
                                                          "No task row was added and nothing was started by this entry."))
             except Exception:  # noqa: BLE001  the file is written; a logbook that cannot be written does not undo it
                 pass
-            out(f"{FILE} is written. Verdict: {verdict}. The driver asks the guide about it when the queue runs low.")
+            out(f"{FILE} is written at {Path(root) / FILE}. Verdict: {verdict}. The driver asks the guide about it when the queue runs low.")  # G-0676w: the path, so the owner sees where a stand-in wrote
             _warm_helpers(root, out)
             return True
         said.append(f"the owner (round {round_n}): {line}")

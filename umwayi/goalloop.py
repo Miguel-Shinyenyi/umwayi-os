@@ -99,7 +99,7 @@ import sys
 import threading
 import time
 
-from umwayi import budget, fsutil, goal as gl, goalci, goalclaim, goalcombine, goalconflict, goaldraw, goalfiles, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, treedraw, treesync
+from umwayi import budget, fsutil, goal as gl, goalci, goalclaim, goalcombine, goalconflict, goaldraw, goalfiles, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, rowpass, treedraw, treesync
 from umwayi import needsyou, refusalnote, saidmemo
 from umwayi import goalbranch, goalsync, guidance, kill, rolerotation, roleseats, rules, taskqueue, trouble, units, goalwindow
 from umwayi.errors import ConfigError, UmwayiError, UsageError
@@ -1746,7 +1746,7 @@ def _hand_to_panel(ctx, st):
 
 
 def _close_stale(ctx, st, halted):
-    """G-0646 (R12): in shadow mode a goal halted for 72 hours is closed by the panel, with a backup of its records and a line that says so
+    """G-0646 (R12): in shadow mode a goal halted for 24 hours is closed by the panel, with a backup of its records and a line that says so
     (`shadowresolve.close_stale_goals`). The failed task got its queue row first (`_feed_stuck`, the repair path). Never raises."""
     _hand_to_panel(ctx, st)
     if not halted:
@@ -2110,6 +2110,7 @@ def _runnable_goal_count(ctx):
     except UmwayiError:
         return 0
     n = 0
+    stuck = _file_stuck(ctx)
     for name in names:
         try:
             g = gs.read_goal(ctx.root, name)
@@ -2128,10 +2129,43 @@ def _runnable_goal_count(ctx):
                 continue
             if not gr.start_past(ctx.root, name, task)[0]:
                 continue  # the step 3 repair: behind the owner, or behind a stop it shares files with, it cannot start yet
+            if name in stuck:
+                continue  # G-0677t: waits on files of another goal, so it is no ready work (see `_file_stuck`)
         except UmwayiError:
             continue
         n += 1
     return n
+
+
+def _file_stuck(ctx):
+    """G-0677t (e2e32: `9 of at most 3 ready`, `no plan is made`): {goal: (task, other goal, other task, files)} for the approved goals whose
+    next queued task cannot start because its plan files overlap a busy task of another goal, or an unfinished task of an earlier goal.
+    Such a goal is parked, not ready: it leaves the ready count, as a pod that no node fits leaves the active queue of the Kubernetes
+    scheduler for the unschedulable queue and comes back when the cluster changes (the count is read again each pass, so it returns by
+    itself when the other goal merges). Reads only; a fault reads as nothing stuck."""
+    found = {}
+    try:
+        busy = goalfiles.busy_files(ctx.root, None)
+        for name in gs.list_goals(ctx.root):
+            g = gs.read_goal(ctx.root, name)
+            if not g["approved"] or g["stopped"]:
+                continue
+            task = gr.next_queued(ctx.root, name)
+            if task is None:
+                continue
+            hit = goalfiles.conflict(ctx.root, name, task, [b for b in busy if b[1] != name]) or goalfiles.earlier_conflict(ctx.root, name, task)
+            if hit:
+                found[name] = (task,) + tuple(hit)
+    except (UmwayiError, OSError, KeyError, TypeError):
+        return {}
+    return found
+
+
+def _stuck_line(stuck):
+    """G-0677t: one fixed line that says which goals wait on which goal and that they are not counted ready (RC35, RC21: the reason once)."""
+    parts = [f"goal {g} on goal {v[1]} ({', '.join(v[3][:2])})" for g, v in sorted(stuck.items())[:4]]
+    more = f" and {len(stuck) - 4} more" if len(stuck) > 4 else ""
+    return f"{len(stuck)} ready goal{'s' if len(stuck) != 1 else ''} wait on files, not counted ready so planning goes on: " + "; ".join(parts) + more
 
 
 def _ready_total(ctx):
@@ -2770,19 +2804,67 @@ def _fill_ready(ctx, goal, st, prior):
     if _pr_open(ctx):
         return
     module = gl._main_module(ctx.root)
-    for _ in range(_max_ready_plans()):
-        if _ready_total(ctx) >= _max_ready_plans():
+    skip = _row_batch(ctx, st, module)  # G-0678: rows that share a file with a row taken wait for a later pass
+    gl._BATCH_SKIP[str(ctx.root)] = skip
+    try:
+        for _ in range(_max_ready_plans()):
+            if _ready_total(ctx) >= _max_ready_plans():
+                return
+            g = _wants_extra_plan(ctx, goal)
+            if g is None:
+                return
+            outcome = _plan_once(ctx, goal, g, st)
+            if outcome == "made":
+                continue
+            if outcome == "nothing" and module is not None:
+                st.note(ctx, f"Loop: no open queue task row of module {module} is left to plan. "
+                             f"A row is marked for the module when its title starts with \"{gl._module_mark(module)}\".")
             return
-        g = _wants_extra_plan(ctx, goal)
-        if g is None:
-            return
-        outcome = _plan_once(ctx, goal, g, st)
-        if outcome == "made":
-            continue
-        if outcome == "nothing" and module is not None:
-            st.note(ctx, f"Loop: no open queue task row of module {module} is left to plan. "
-                         f"A row is marked for the module when its title starts with \"{gl._module_mark(module)}\".")
-        return
+    finally:
+        gl._BATCH_SKIP.pop(str(ctx.root), None)
+
+
+def _row_files(ctx, row):
+    """G-0678: the files of a queue row, in the notion of `goalfiles` (`counted`: files that tasks write by right do not count). A gap row
+    (`G-NNNN T-NN` before the mark) names the task whose packet holds them; any other row has no plan yet and so shares nothing."""
+    if gl.gapfeed.MARK not in row.title:
+        return ()
+    parts = row.title.partition(gl.gapfeed.MARK)[0].split()
+    if len(parts) != 2:
+        return ()
+    task = gs.read_task(ctx.root, parts[0], parts[1])
+    return goalfiles.counted(gp.packet_from_dict(task["packet"]).files) or ()
+
+
+def _row_batch(ctx, st, module):
+    """G-0678 (G-0677s `rowpass`, e2e 32 RB5: 2 goals in 9 minutes while 12 gap rows waited): the row ids this fill leaves for a later
+    pass. The waiting rows are taken in the order of `goal._next_row`, then `rowpass.batch` keeps those that share no file with a row
+    taken before them, nor with a task of another goal that is running or in review (the busy files `_file_stuck` reads). The cap is
+    `_max_ready_plans`. The rows are planned one after the other in this one pass: one planning run per root holds the plan lock and the
+    helper lock (see docs/research-g0678.md), so no two guides run at once. One fixed line says how many were taken. Never raises: a fault
+    leaves the old pace (no row is held back)."""
+    try:
+        planned = gl._row_goals(ctx)
+        opened = taskqueue.open_tasks(ctx.root)
+        blocking = {r.id: gl.gapfeed.blocked_by(ctx.root, r.title) for r in opened if gl.gapfeed.MARK in r.title}
+        rows = sorted(opened, key=lambda r: (gl.gapfeed.MARK not in r.title, -blocking.get(r.id, 0)))
+        by_id, ids = {}, []
+        for r in rows:
+            if module is not None and not gl._row_of_module(r, module):
+                continue
+            if taskqueue.asks_the_owner(r.title):
+                continue
+            if any(w not in gl.REPLAN_WORDS for w in gl._row_words(ctx, planned.get(r.id, []))):
+                continue  # a goal of it waits, is approved or runs: the row is in work
+            by_id[r.id] = r
+            ids.append(r.id)
+        busy = {f for f, _o, _t in goalfiles.busy_files(ctx.root, None)}
+        taken, waiting = rowpass.batch(ids, lambda i: _row_files(ctx, by_id[i]), _max_ready_plans(), busy=busy)
+        if ids:
+            st.note_once(ctx, ("rowpass", tuple(taken), tuple(waiting)), rowpass.pass_line(taken, waiting))
+        return set(waiting) if taken else set()
+    except Exception:  # noqa: BLE001  a help: with a fault the rows are planned as before
+        return set()
 
 
 def _is_covered(ctx, goal):
@@ -3231,6 +3313,9 @@ def _lane_line(ctx, prior, held=()):
             did = f"the plan of goal {newest} was refused ({cause})"
     plans = "plan waits" if owner == 1 else "plans wait"
     who = "the panel to try again (shadow mode, no owner)" if gl._shadow_run(ctx) else "the owner"  # G-0660: nobody reads the plans in shadow mode
+    stuck = _file_stuck(ctx)
+    if stuck:  # G-0677t: what was done about ready goals that cannot build: they are parked, so the count holds and planning goes on
+        did += "; " + _stuck_line(stuck)
     return (f"Loop: plan lane: {owner} {plans} for {who}, {ready} of at most {most} ready{where}; {did}.")
 
 
@@ -3371,6 +3456,8 @@ def _pass_steps(ctx, goal, st):
         st.note(ctx, none_queued_line(ctx) if not waits else "Loop: no task can start now. Waiting for a merge.")  # G-0583 (Q-1281): with no queued task the wait is for a plan, not a merge
         for line in waits:
             st.note(ctx, line)
+        for g, v in sorted(_file_stuck(ctx).items())[:6]:  # G-0677t (RC35, RC21): why nothing can start, once per goal and holder
+            st.note_once(ctx, ("idle_why", g, v[1]), f"Loop: goal {g} task {v[0]} cannot start: its files overlap goal {v[1]} task {v[2]} ({', '.join(v[3][:3])}).")
         # Muse try 6, step 3 (Q-0554): the pass starts nothing, so the plan lane starts more goals until enough
         # plans or runnable goals exist.
         _fill_ready(ctx, goal, st, _keep_ready(ctx, goal, st))
@@ -3478,6 +3565,8 @@ def waiting_for_owner(ctx):
             if g["stopped"]:
                 continue
             if g["plan"] is not None and not g["approved"] and not g["refused"]:
+                if gl._shadow_run(ctx):
+                    continue  # G-0680e (N-1): in shadow mode no user reads the list; a plan the panel cannot vote on is a wait, `handled_lines` says it
                 if goal in panel_goals or gs.read_goal(ctx.root, goal)["approved"]:  # G-0619: read again: approved since the first read is not listed
                     continue  # G-0619: the panel can still decide this plan, so `handled_lines` says it; this line is for a plan only a person can approve
                 lines.append(f"the plan of goal {goal}: umwayi goal show {goal}, then {gl.APPROVE_COMMAND % goal} (reason: {_plan_why(ctx, goal)})")  # G-0655: the full command; G-0653: with its reason word
@@ -3499,8 +3588,8 @@ def waiting_for_owner(ctx):
                                  else f"goal {goal} task {task} is in review and not published yet" if readable
                                  else f"goal {goal} task {task} is in review: its pull request number cannot be read from the logbook now: umwayi goal status {goal}")
                 elif t["state"] in ("failed", "stopped"):
-                    if gl.failed_wait(ctx.root, goal, task, t["state"], t["reason"]) is not None:
-                        continue  # G-0674b (B20): a halted goal whose gap row waits for a free slot is the panel's, `handled_lines` says it
+                    if gl.failed_wait(ctx.root, goal, task, t["state"], t["reason"]) is not None or gl.shadow_failed(ctx.root, goal, task, t["state"], t["reason"]) is not None:
+                        continue  # G-0677r (RC9): in shadow mode a failed task is the panel's, `handled_lines` says it  # G-0674b (B20): a halted goal whose gap row waits for a free slot is the panel's, `handled_lines` says it
                     word = f"{t['reason']}, {gp.ALREADY_DONE_SENTENCE}" if gl._causes(ctx).get((goal, task)) == "already_done" else t["reason"]  # G-0648
                     lines.append(f"goal {goal} task {task} is {t['state']} ({word}): umwayi goal report {goal}")
             over = _over_budget(ctx, goal)
@@ -3549,13 +3638,18 @@ def handled_lines(ctx):
     try:
         if _panel_on(ctx):  # G-0612: a plan the panel has not sent to the owner is the panel's to decide
             lines.extend(f"the plan of goal {goal} waits for the panel, which decides first" for goal in _split_waiting(ctx)[0])
+        if gl._shadow_run(ctx):  # G-0680e (N-1): the same rule as a failed task (G-0677r, RC9): no owner item in shadow mode
+            for goal in gs.list_goals(ctx.root):
+                g = gs.read_goal(ctx.root, goal)
+                if not g["stopped"] and g["plan"] is not None and not g["approved"] and not g["refused"] and goal not in _split_waiting(ctx)[0]:
+                    lines.append(f"the plan of goal {goal} waits for the panel, which cannot vote on it yet (shadow mode, no user)")
         for goal in gs.list_goals(ctx.root):
             g = gs.read_goal(ctx.root, goal)
             if g["stopped"] or not g["approved"]:
                 continue
             for task in gs.list_tasks(ctx.root, goal):
                 t = gs.read_task(ctx.root, goal, task)
-                if not t["dropped"] and (wait := gl.failed_wait(ctx.root, goal, task, t["state"], t["reason"])) is not None:
+                if not t["dropped"] and (wait := gl.failed_wait(ctx.root, goal, task, t["state"], t["reason"]) or gl.shadow_failed(ctx.root, goal, task, t["state"], t["reason"])) is not None:
                     lines.append(f"goal {goal} task {task} ({t['state']} {t['reason']}): {wait}")  # G-0674b (B20): a halted goal waits for a free gap row
                     continue
                 if t["dropped"] or t["state"] != "needs owner":

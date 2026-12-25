@@ -58,6 +58,7 @@ _GOAL_ID = re.compile(r"G-[A-Z]?\d{4}")  # G-0497 (guide review G-0368, point 2)
 _TASK_ID = re.compile(r"T-\d{2}")
 PLAN_REASONS = frozenset({"guard file"})  # the fixed reason words a notice may name
 TASK_REASONS = frozenset(gp.REASONS["needs owner"])
+SHADOW_ROUTED = frozenset(("config", "leftover", "unclear", "fix_cap", "ask"))  # G-0677r: in shadow mode these are never a notice to the owner; G-0679a (RC8): `ask` is answered by the panel too
 
 
 def goal_ok(goal) -> bool:
@@ -132,6 +133,8 @@ def events(project: str, day: str, old, new, cap_uu: int, open_mode: bool = Fals
                                ("stopped", "owner", "was stopped")):
         found = {k for k, s in tasks.items() if s == state and (was.get(k) != state or k in old_handled) and k not in handled  # G-0527: handled by goal creation is no notice; once it is not, it is one
                  and isinstance(k, tuple) and len(k) == 2 and pair_ok(*k)}  # an id of another shape is dropped
+        if shadow:  # G-0677r (e2e32): no owner reads it; these waits are gap rows or panel answers (`gapfeed.feed`, `gapfeed.feed_failed`)
+            found = {k for k in found if state == "stopped" or (state == "needs owner" and task_reasons.get(k) not in SHADOW_ROUTED)}
         if not found:
             continue
         by_reason, plain = {}, set()

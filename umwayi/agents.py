@@ -394,6 +394,7 @@ BEDROCK_OPENCODE_DENY = (
 # denies every edit and write of the harness, so a reader cannot change the tree (the tree check of a read only role stays as the second line). The shell stays
 # as the rules of the project allow it: a tester must run its targeted tests. On the real CLI (opencode 2.3.0, G-0581) one `edit` deny alone takes `edit` and `write` out of the tool list; `write` and `patch` stay as the second name of the same kind (docs/bedrock-harnesses.md).
 BEDROCK_OPENCODE_READ_DENY = (("edit", "*"), ("write", "*"), ("patch", "*"))
+READ_RUN_ENV = "UMWAYI_READ_RUN"  # G-0677p: set to 1 by the panel for a judge ask; a run that cannot write then takes the root lock shared
 READ_ONLY_ONLY_LINE = "read_only is only for an OpenCode agent on the provider amazon-bedrock"
 READ_ONLY_BUILDER_LINE = "is a read only agent (read_only: true), so it holds no builder seat"
 FREE_OPENCODE_ROUTES = ("opencode",)  # the signed-out free tier: what is sent over it may be used by the provider (D-93). A local provider is not listed.
@@ -2946,7 +2947,12 @@ class _Run:
         # the lock of its own worktree exclusive: two goal helpers may run at once, never two in one worktree.
         try:
             beside = self.mode == RUN and logbook.supervised_run(root) is not None
-            stack.enter_context(runlock.held(root, shared=beside))
+            # G-0677p (e2e32: u-guide, u-copilot, u-codex, u-vibe ended exit 3 with 0 chars): a read only run of the panel (a judge,
+            # a tester or a guide read: mode RUN, an agent that cannot write, the marked environment of the panel) takes the root lock
+            # shared, like a goal helper. Two judges of one round then run together and beside a builder. Never the worktree lock:
+            # a builder and a writer stay exclusive, and a writer is still refused beside a reader.
+            reading = self.mode == RUN and not beside and self.read_only_run()
+            stack.enter_context(runlock.held(root, shared=beside or reading))
             if beside:
                 # 2026-12-13: the tester and the guide's check of one task run side by side in one worktree. Both only
                 # read, so the supervisor starts them as readers of the worktree's lock (UMWAYI_WORK_READER=1). A builder
@@ -3433,6 +3439,8 @@ class _Run:
             return Result(code or 2, lines + [
                 f"The settle of run {b['run']} could not be logged ({why}); its reservation counts in full until "
                 "umwayi budget settle-lost --by NAME" + ("." if code else " (exit 2).")])
+        if os.environ.get("UMWAYI_SLICE_ID"):  # G-0680f: only inside a driver slice, so the byte pinned goldens of a plain run stay; before the settled line, which stays the last one
+            lines.append(budget.settle_note(b["run"], b["micros"], reading))
         lines.append(f"Budget: run {b['run']} settled, {reading.tag} {units.uu(reading.micros)} UU "
                      f"({reading.micros} micros)" + (f", fast failure share {u.failed_fast_share}." if reading is not shared else "."))
         if report is not None and report["invalid"] and code == 0:
@@ -3556,6 +3564,11 @@ class _Run:
             row = " The queue item could not be added."
         lines.append(f"{len(missing)} tool call(s) ran without a check entry.{row} Nothing was undone. (exit 2)")
         return self.result(2, lines, why)
+
+    def read_only_run(self) -> bool:
+        """G-0677p: True for a run of the panel that only reads (the panel sets READ_RUN_ENV for a judge ask) and of an agent that
+        holds no write seat (`writes` is not true). Only then does the run take the root lock shared."""
+        return os.environ.get(READ_RUN_ENV) == "1" and getattr(self.agent, "writes", False) is not True
 
     def _claude_acp(self) -> bool:
         """A Claude Code ACP chat (the canary, the inline settings, the ACP client). Never the sign-in."""

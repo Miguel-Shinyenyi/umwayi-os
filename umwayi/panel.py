@@ -167,6 +167,18 @@ class PanelError(Exception):
     """A value of the panel is outside its fixed shape. One line, never a helper's text."""
 
 
+class PanelWait(PanelError):
+    """G-0677p (e2e32, ten times): too few helpers are ready to give two judges. A wait, not a fault. `names` are the ready agents."""
+
+    def __init__(self, message, names=()):
+        super().__init__(message)
+        self.names = tuple(names)
+
+    def line(self) -> str:
+        n = len(self.names)
+        return f"the panel waits: only {n} helper{'' if n == 1 else 's'} ready ({', '.join(self.names) or 'none'})"
+
+
 @dataclass(frozen=True)
 class Roles:
     builder: str
@@ -274,7 +286,7 @@ def pick(seed: str, key: str, author: str, author_platform, members, constant=No
         return Roles(author, (others[0], others[1]), False, reserve)
     own = sorted(by_helper.get(author_platform, ()), key=rank)
     if not others or not own:
-        raise PanelError("a helper of the panel has no agent that may judge")
+        raise PanelWait("a helper of the panel has no agent that may judge", sorted(n for ns in by_helper.values() for n in ns))
     judges = sorted((others[0], own[0]), key=rank)
     return Roles(author, (judges[0], judges[1]), True)
 

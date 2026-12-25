@@ -933,6 +933,7 @@ class Driver:
         try:
             from umwayi import goalcost
             line = goalcost.cost_line(self.root, self.today())
+            goalcost.feed_over(self.root, self.today(), self.today())  # G-0677r (RC19): shadow mode, an over cap task gets a gap row (reason cost)
             if line:
                 self.out(f"Project {self.p.id}: {line}")
         except Exception:  # noqa: BLE001
@@ -1012,6 +1013,7 @@ class Driver:
         self.print_spent()
         self.boot_first_goal()
         self.ask_main_goal()
+        self.standin_line()  # G-0676w: the slice start line says whether the stand-in flow is on
         self.shadow_flow()  # G-0672q: no user, so the panel agrees the main goal and its modules, and the grow pass turns them into goals
         self.log_helpers()
         self.print_role_candidates()  # G-0485
@@ -1093,7 +1095,18 @@ class Driver:
             pass
 
     def panel_steps(self, loop_s, panel_from, restarts=0) -> None:
-        """The panel's steps after the loop of a slice (G-0496: also after a loop that was started again)."""
+        """The panel's steps after the loop of a slice (G-0496: also after a loop that was started again).
+        G-0677u (e2e 32): its `Panel` lines carry the project tag like the lines of the loop, and the seat lines the time too."""
+        raw_out, tag = self.out, f"[{self.p.id}] "
+        say = lambda line: raw_out(line if not str(line).startswith("Panel") else tag + str(line))  # noqa: E731
+        seat_say, shadow.SAY = shadow.SAY, lambda line: raw_out(tag + str(line))
+        self.out = say
+        try:
+            self._panel_steps(loop_s, panel_from, restarts)
+        finally:
+            self.out, shadow.SAY = raw_out, seat_say
+
+    def _panel_steps(self, loop_s, panel_from, restarts=0) -> None:
         self.out("Panel steps: after the loop" if not restarts else f"Panel steps: after loop restart {restarts}")  # G-0671m (B40): each pass has a header, the last ones had none
         self.vote_waiting(phase="answers")  # G-0476: the needs you answers first: a builder waits on each
         self._timed("pull requests", lambda: (self.judge_new(), self.merge_judged()))
@@ -1103,6 +1116,10 @@ class Driver:
         self.out(judgelog.counts_line(self.root))  # G-0618: the slice file, not this program only; G-0499: judge runs of the slice so far, with the slow_start and timeout lines
         self.out(self.phases_line())  # G-0485
         self.out(rolerotation.use_line(self.root))  # G-0504: who held a builder, tester or guide seat today
+        if not getattr(self, "_seat_table_said", False):  # G-0676x: the table of seats per helper, once per slice
+            self._seat_table_said = True
+            for line in rolerotation.table_lines(self.root):
+                self.out(line)
         for line in [headroom.use_line(self.root), *headroom.kept_lines(self.root, getattr(self, "_slice_from", 0))]:
             if line:
                 self.out(line)  # G-0546: runs per helper inside its usage window, and a helper kept in reserve
@@ -1323,11 +1340,15 @@ class Driver:
         """G-0510 (guide G-0371 point 1): one fixed line per slice that says the budget mode, so an open mode is not forgotten. The
         per run ceiling is the owner's `limits.per_run`. A report line never stops the slice."""
         try:
-            from umwayi import units
+            from umwayi import gapfeed, needsyou, units
             ceiling = units.load(self.root, self.today()).limits["per_run"]
             if budget.open_mode(self.root, self.today()):
+                # G-0676v (guide G-0393 ask 1, on purpose): the worst case of the panel's renewals, computed from the real constants
+                task_worst = budget.renewal_worst_case_uu(ceiling, needsyou.MAX_RECHECKS)
                 self.out(f"Budget mode: open (limits.mode in units.yaml); a task may end over its limit by up to one run, "
-                         f"the per run ceiling is {ceiling} UU")
+                         f"the per run ceiling is {ceiling} UU; worst case of panel renewals: {task_worst} UU for one task "
+                         f"({needsyou.MAX_RECHECKS} renewals of {ceiling} UU), {task_worst * gapfeed.MAX_OPEN} UU for a slice "
+                         f"with {gapfeed.MAX_OPEN} open gap rows")
             else:
                 self.out(f"Budget mode: capped (limits.mode in units.yaml); every counted limit stops a run, "
                          f"the per run ceiling is {ceiling} UU")
@@ -1419,6 +1440,19 @@ class Driver:
             self.out(f"Project {self.p.id}: the main goal could not be asked about.")
             return False
 
+    def standin_line(self) -> bool:
+        """G-0676w: one line at the slice start for a project that names a panel of three and a guide: whether the stand-in flow (the main
+        goal talk with no user and the grow pass) is on. UMWAYI_STANDIN_FLOW=0 is off, anything else is on. True when the line was printed.
+        Never raises."""
+        try:
+            if len(tuple(getattr(self.p, "panel", ()) or ())) < 3 or not getattr(self.p, "guides", ()):
+                return False
+            word = "off (UMWAYI_STANDIN_FLOW=0)" if self.environ.get("UMWAYI_STANDIN_FLOW") == "0" else "on (UMWAYI_STANDIN_FLOW=0 turns it off)"
+            self.out(f"Project {self.p.id}: the stand-in main goal flow is {word}.")
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
     def shadow_flow(self, run=None) -> bool:
         """G-0672q (Q-1316, Q-1329, Q-1330, Q-1317): the owner's flow with no person in it, for a project in shadow mode (it
         names a panel of three and a guide). (1) No `main-goal.md`: an existing project with a README is taken in
@@ -1436,8 +1470,8 @@ class Driver:
             say = lambda line: self.out(f"Project {self.p.id}: {line}")  # noqa: E731
             if not (self.root / maingoal.FILE).exists():
                 draft, today = self.root / maingoal.DRAFT_FILE, self.today()
-                if not draft.is_file() and (self.root / "README.md").is_file():
-                    absorb.absorb(self.root, today=today, out=say)
+                if not draft.is_file():
+                    absorb.absorb_if_due(self.root, today=today, out=say)  # G-0678: `absorb.due` (a README or code, never over a main goal or a draft)
                 if not draft.is_file():
                     return False
                 path = self.home / "standin-talk.json"
@@ -2117,6 +2151,11 @@ class Driver:
                 else:
                     vote_answer(goal, task, who, self.vote_time_ok)
         except Exception as e:  # noqa: BLE001
+            from umwayi import panel as _panel
+            if isinstance(e, _panel.PanelWait):  # G-0677p: too few helpers ready is a wait, one fixed line and no fault
+                self.out(f"Project {self.p.id}: {e.line()}.")
+                self.step_until(None)
+                return done
             self.out(f"Project {self.p.id}: the panel could not vote on what waits ({_fault_words(e)}).")  # G-0666b: the same words in both lines
             self._panel_fault = _fault_is_fixed(e)  # G-0668 (B12)
         self.step_until(None)

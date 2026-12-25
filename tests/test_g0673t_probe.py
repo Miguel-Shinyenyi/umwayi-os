@@ -30,7 +30,7 @@ class CopilotCheckTests(unittest.TestCase):
 
     def test_the_line_has_only_facts(self):
         line, seen = self.check(3, "Error: not authenticated\nsecretvalue\n")
-        self.assertEqual(line, "Copilot check in this slice: exit 3, 2 output lines, says not authenticated yes, login files copied 2")
+        self.assertEqual(line, "Copilot check in this slice: exit 3, 2 output lines, says not authenticated yes, login files copied 2, first line: Error: not authenticated")  # G-0677r: on purpose, the scrubbed first line ends the line
         self.assertNotIn("secretvalue", line)
         argv, kw = seen[0]
         self.assertEqual(argv[-4:], ["/usr/bin/copilot", "-p", "hi", "--no-auto-update"])
@@ -40,8 +40,12 @@ class CopilotCheckTests(unittest.TestCase):
         line, _ = self.check(3, "", files=0)
         self.assertEqual(line, "Copilot check in this slice: exit 3, 0 output lines, says not authenticated no, login files copied 0")
 
-    def test_skipped_when_off_absent_marked_or_probing_off(self):
-        self.assertNotEqual(self.check(marked=("copilot",))[0], "")  # G-0673: a probe that says not signed in is checked by the real call too, so the line shows whether the probe was right
+    def test_a_probe_marked_not_signed_in_is_still_checked(self):
+        line, seen = self.check(marked=("copilot",))
+        self.assertTrue(line.startswith("Copilot check in this slice: exit 3"))
+        self.assertEqual(len(seen), 1)
+
+    def test_skipped_when_absent_probing_off_or_refused(self):
         self.assertEqual(self.check(which=lambda c: None)[0], "")
         self.assertEqual(self.check(environ={"UMWAYI_PROBE": "0"})[0], "")
         line, seen = self.check(environ={container.REFUSED_ENV: "copilot=symlink"})

@@ -73,7 +73,7 @@ TABLE = {
     "agent_cannot_be_gated": (OWNER, "none", "a set up of the owner's"),
     "worktree_not_made": (OWNER, "none", "a set up of the owner's"),
     "agent_exit_64": (OWNER, "none", "a set up of the owner's"),
-    "helper_denied": (OWNER, "none", "an allow flag of a CLI is the owner's decision (G-0626)"),
+    "helper_denied": (OWNER, "none", "an allow flag of a CLI is the owner's decision (G-0626); the denied builder is benched for 4 hours by itself (G-0679c)"),
     "pull_request_closed": (OWNER, "none", "a closed pull request is a decision of the owner's"),
 }
 

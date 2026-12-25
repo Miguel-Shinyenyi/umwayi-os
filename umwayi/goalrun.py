@@ -1630,6 +1630,11 @@ SUPERVISOR_COMMITS_LINE = ("You run confined: you may read git (status, diff, lo
                            "commit: umwayi commits your work after you stop. Leave your files in place and stop.")
 
 
+# G-0677q: how long a task's own branch with commits main lacks may be left over before it is parked under a kept name. 24 h: a day is long
+# enough for the loop's own retries and the panel's rounds to use the branch, and short enough that a dead branch does not hold a worktree
+# slot for a second day. Jenkins' workspace cleanup and the branch cleanup guides use the same kind of age rule (see docs/research-g0677q.md).
+LEFTOVER_PARK_AFTER_S = 24 * 3600
+AGY_BUILD_RUN_CAP_S = 300  # G-0677q: an agy build run that changed no file is cut after this many seconds
 NO_COMMIT_LAST_MAX = 200  # G-0586: characters of the helper's last line kept in the no commit line
 FAST_S = 60  # G-0517: a builder that ends with no commit in under this many seconds gets the fast no_commit line
 COOL_CAUSES = ("agent_exit_2", "agent_exit_nonzero")  # G-0575: a builder that ended with these is not asked again at once
@@ -2786,6 +2791,18 @@ def _note_result(run, role, outcome, amend=False):
     except Exception:  # noqa: BLE001
         pass
 
+def _helper_last_words(reader):
+    """G-0677q: the last 3 lines the helper printed that are not the budget footer, each redacted to plain words (`gs.last_line_words`),
+    joined by ' / ' and cut at NO_COMMIT_LAST_MAX characters. None when nothing is left. Never raises."""
+    try:
+        lines = [str(x) for x in (list(getattr(reader, "tail", None) or []) or list(getattr(reader, "out", None) or []))
+                 if str(x).strip() and not str(x).lstrip().startswith("Budget:")]
+        parts = [w for w in (gs.last_line_words([x], NO_COMMIT_LAST_MAX) for x in lines[-3:]) if w]
+        return " / ".join(parts)[:NO_COMMIT_LAST_MAX].strip() or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 class _Run:
     """The state of one task through its runs: the builder, the scope check, the tester and the guide's check."""
     ENDS_AT_TASK_CAP = True  # G-0597: the runs of one task end with its cap in open mode; the fix, merge, plan and combined runs have their own budgets
@@ -3401,17 +3418,79 @@ class _Run:
                 self.finish("worktree_not_made")
             self.base = tip
 
-    def check_start(self, reclaimed=False):
+    def agy_builder(self):
+        """G-0677q: True when this task's builder runs on the antigravity platform. Never raises."""
+        try:
+            return agents.find(agents.load(self.root), self.builder_now()).platform == "antigravity"
+        except Exception:  # noqa: BLE001
+            return False
+
+    def leftover_age(self):
+        """G-0677q: seconds since the task's event file was last written (its last move), or None when it cannot be read. The same clock
+        as the file times: the real one, so a test passes the age by replacing this method."""
+        try:
+            return max(0, int(time.time() - os.stat(gs.events_path(self.root, self.goal, self.task)).st_mtime))
+        except (OSError, UmwayiError, ValueError):
+            return None
+
+    def feed_parked_work(self, branch, kept):
+        """G-0677q: a branch with commits main lacks was parked after LEFTOVER_PARK_AFTER_S. One fixed line names the kept branch and the one
+        command that restores it, and one gap row (reason `leftover`, `gapfeed.feed`) lets the panel decide. Never raises."""
+        self.say(f"Goal {self.goal} task {self.task}: its branch {branch} held commits that main does not have for over "
+                 f"{LEFTOVER_PARK_AFTER_S // 3600} h, so it is parked as {kept} and nothing was deleted. Restore it with: "
+                 f"git branch {branch} {kept}. The task starts on a fresh branch and a gap row asks the panel.")
+        try:
+            from umwayi import gapfeed
+            gapfeed.feed(self.root, self.goal, self.task, "leftover", [], self.env.when())
+        except Exception:  # noqa: BLE001  a feed never changes a run
+            pass
+
+    def park_leftover_branch(self, found):
+        """G-0677q (e2e32: G-M0117 and G-M0118 ended after 8 s as `needs owner (leftover)`): the only thing left of this task is its own
+        branch, from an earlier run of umwayi (no worktree, no folder, no registration). The branch is moved to the first free kept name
+        (`goalgit.rename_kept`, plumbing only, as a refused branch is), so the task starts on a fresh branch. No branch is deleted:
+        a branch that holds commits main does not have is left where it is with one line that says so. True
+        when the branch was moved. Only a branch of this task's own name, and only on a run that has a task (not a plan)."""
+        try:
+            branch = getattr(self, "branch", None)
+            if self.task_or_none() is None or not branch or list(found) != [("task-branch", branch)]:
+                return False
+            tip = GIT.branch_tip(self.root, branch)
+            if not tip:
+                return False
+            work = not GIT.is_ancestor(self.root, tip)
+            if work:  # commits main lacks: the loop retries the task until LEFTOVER_PARK_AFTER_S, then the branch is parked and a gap row asks the panel
+                age = self.leftover_age()
+                if age is None or age < LEFTOVER_PARK_AFTER_S:
+                    self.say(f"Goal {self.goal} task {self.task}: its branch {branch} holds commits that main does not have, so it is left "
+                             f"where it is for now (automatic path: the loop retries the task; after {LEFTOVER_PARK_AFTER_S // 3600} h the branch is "
+                             "parked and the panel decides). Nothing was deleted.")
+                    return False
+            kept = gg.first_free_kept(self.root, self.goal, self.task)
+            if not gg.rename_kept(self.root, branch, kept, tip):
+                return False
+        except (UmwayiError, ValueError, OSError):
+            return False
+        if work:
+            self.feed_parked_work(branch, kept)
+            return True
+        self.say(f"Goal {self.goal} task {self.task}: its branch {branch} was left over from an earlier run and holds no commit that main "
+                 f"lacks, so it is parked as {kept}. The task starts on a fresh branch.")
+        return True
+
+    def check_start(self, reclaimed=0, parked=False):
         try:
             return _again_if_unlisted(lambda: gg.start_check(self.root, self.goal, self.task_or_none()))
         except gg.Refused as r:
+            if r.reason == "leftover" and not parked and self.park_leftover_branch(r.found):
+                return self.check_start(reclaimed=reclaimed, parked=True)
             if r.reason == "leftover" and r.found and all(kind == "cap" for kind, _t in r.found):
-                if not reclaimed:  # scan 4: under pressure, give back the trees nobody needs, then look once more
+                if reclaimed < RECLAIM_ROUNDS:  # scan 4: under pressure, give back the trees nobody needs, then look again (G-0677q: up to 3 rounds, the cap was met again at once in e2e32)
                     freed = reclaim_worktrees(self.root)
                     if freed:
                         self.say(f"Worktrees: the cap was met, so {len(freed)} clean worktree(s) of tasks that are not "
                                  "being worked on were given back. Their branches stay.")
-                        return self.check_start(reclaimed=True)
+                        return self.check_start(reclaimed=reclaimed + 1, parked=parked)
                 self.say(str(r))
                 self.finish("worktree_cap")
             self.say(str(r))
@@ -4084,6 +4163,13 @@ class _Run:
                 if why is None and now >= next_poll:
                     w.append("poll", {})
                     next_poll = now + POLL_EVENT_S
+                if why is None and role == "builder" and self.agy_builder() and not any(h[0] == "progress" for h in history):
+                    # G-0677q (e2e32: u-agy-build ran 535 s and 415 s, then said it was denied): an agy build run that changed nothing is cut
+                    # at AGY_BUILD_RUN_CAP_S, and the first line of denial it prints ends it at once (the allow flag stays the owner's)
+                    if gp.helper_denied(list(reader.tail)[-HELPER_TAIL_KEPT:]):
+                        why = "helper_denied"
+                    elif now - start >= AGY_BUILD_RUN_CAP_S:
+                        why = "agy_time_cap"
                 if why is None:
                     verdict = gw.judge(history, now, policy)
                     if isinstance(verdict, gw.Stop):
@@ -4137,6 +4223,19 @@ class _Run:
                                        "was refused. Look at the logbook; nothing was undone. Answer when you have checked it.")
         if res.unchecked:  # W78 step 8: a tool call no hook checked, so the task stops before the next step starts
             self.finish_unchecked(role, res.unchecked)
+        if res.why == "helper_denied":  # G-0677q: the run was stopped at its first denial line
+            seen = [str(x) for x in list(getattr(res.reader, "tail", None) or [])[-HELPER_TAIL_KEPT:]]
+            word = next((p for line in seen for p in gp.DENIAL_PHRASES if p in line.lower().replace("\u2019", "'")), "denied")
+            self.say(f"Goal {self.goal} task {self.task}: {gp.HELPER_DENIED_TEXT} (the run was stopped at its first line with the word '{word}'; "
+                     "no automatic path exists, because an allow flag is the owner's decision).")
+            _note_result(self, "builder", "helper_denied", amend=True)
+            self.keep_why([f"{gp.HELPER_DENIED_TEXT}.  builder {self.builder_now()} was stopped at its first denial line"])
+            self.bench_denied_builder()
+            self.finish("helper_denied")
+        if res.why == "agy_time_cap":
+            self.say(f"Goal {self.goal} task {self.task}: the agy builder changed nothing in {AGY_BUILD_RUN_CAP_S} s, so the run was cut "
+                     "(automatic path: the next fix try draws another builder).")
+            self.finish("no_commit")
         if res.why == "stalled":
             self.finish("no_progress")
         if res.why == "looping":
@@ -4541,9 +4640,20 @@ class _Run:
             line = (f"Builder {name} ended after {int(seconds)} s with exit code {code if code is not None else 'none'} and no commit "
                     f"(exit class {klass}, usage limit words {'yes' if limit else 'no'}).")
             if code == 0:  # G-0586: an exit 0 with no change names no cause, so the helper's own last line is shown (redacted words, 200 characters)
-                said = gs.last_line_words(list(getattr(res.reader, "tail", None) or []), NO_COMMIT_LAST_MAX)
+                said = _helper_last_words(res.reader)  # G-0677q: the budget footer is no helper word, so the last 3 other lines show
                 if said:
                     line = line[:-1] + f"; last line: {said}."
+            try:
+                changed = len(git.status(root, path) or ())
+            except Exception:  # noqa: BLE001  a note never changes a run
+                changed = None
+            try:
+                commits = bool(self.supervisor_commits())
+            except Exception:  # noqa: BLE001
+                commits = False
+            self.say(f"Goal {self.goal} task {self.task}: builder {name} left {'an unreadable number of' if changed is None else changed} "  # G-0677q
+                     f"changed path(s) in the worktree (tree changed {'unknown' if changed is None else 'yes' if changed else 'no'}); "
+                     f"umwayi commits for this platform: {'yes' if commits else 'no'}.")
             self.say(f"Goal {self.goal} task {self.task}: {line}")
             extra = []
             if code == 0:  # G-0598: the helper's own last lines go to the why log too (goalwhy redacts every line)
@@ -4555,6 +4665,18 @@ class _Run:
                 roleseats.mark_out(root, name, until=int(time.time()) + HARD_FAULT_S)
                 self.say(f"Goal {self.goal} task {self.task}: builder {name} made no change at all, so it is out as a builder for the "
                          f"next {HARD_FAULT_S // 3600} hours.")
+        except Exception:  # noqa: BLE001  a note never changes a run
+            pass
+
+    def bench_denied_builder(self):
+        """G-0679c (RC12): a builder that ended `helper_denied` is out for HARD_FAULT_S (4 hours, as a builder that changed nothing) through the readiness mark (`roleseats.mark_out`), so the next fix try draws another builder. One fixed line. The allow flag stays the owner's decision, and
+        nothing waits on it. Never raises."""
+        try:
+            from umwayi import roleseats
+            name = self.builder_now()
+            if roleseats.mark_out(self.root, name, until=int(self.env.now()) + HARD_FAULT_S, now=int(self.env.now())):
+                self.say(f"Goal {self.goal} task {self.task}: builder {name} was denied, so it is out as a builder for the next "
+                         f"{HARD_FAULT_S // 3600} hours. The next fix try draws another builder.")
         except Exception:  # noqa: BLE001  a note never changes a run
             pass
 
@@ -4580,6 +4702,7 @@ class _Run:
         self.say(line)
         _note_result(self, "builder", "helper_denied", amend=True)  # G-0659
         self.keep_why([f"{gp.HELPER_DENIED_TEXT}.  builder {self.builder_now()} exited 0 with no commit"])
+        self.bench_denied_builder()
         self.finish("helper_denied")
 
     def note_scope_out(self, bad, diff, head):
@@ -5762,7 +5885,8 @@ class _FixRun(_Run):
             names_all = []
         off = roleseats.switched_off(self.root, names_all)  # G-0585: an agent whose CLI the owner switched off is never the next builder
         goal_off = self.g.get("builder") in off
-        if gf.repeat_cause(events) is None and not cool and not goal_off:
+        again = gf.last_try_no_commit(events)  # G-0677q: a no_commit try moves the next one to another builder
+        if gf.repeat_cause(events) is None and not cool and not goal_off and not again:
             return None
         try:
             all_agents = agents.load(self.root)
@@ -5782,7 +5906,7 @@ class _FixRun(_Run):
         known = [canon(n) for n in known]
         goal_builder = canon(self.g.get("builder"))
         last = seen[-1] if seen else goal_builder
-        if gf.repeat_cause(events) is None and canon(last) not in {canon(n) for n in cool | off}:
+        if gf.repeat_cause(events) is None and not again and canon(last) not in {canon(n) for n in cool | off}:
             return None
         for line in roleseats.skip_lines(self.root, sorted(off)):  # G-0585: said once per draw
             self.say(line)
@@ -6044,6 +6168,28 @@ class _FixRun(_Run):
             self.finish("worktree_leftover")
         self.take_scope_out()
         self.drop_tracked_noise()
+        self.reuse_outside_patch()
+
+    def reuse_outside_patch(self):
+        """G-0677q (auditor RC13): the changes the failed try left (saved by `set_aside_dirty` as `T-01.outside.patch`, untracked files in the
+        folder of the same name) are put into the fresh tree, so this try starts from them. Only paths the packet allows and no protected
+        path (`goalpatch`: one that is refused, binary, or does not fit refuses all, and nothing is written). One fixed line either way; a
+        refusal changes nothing, the try runs as before. Never raises."""
+        name = getattr(self, "outside_patch", None)
+        if not name or not self.worktree:
+            return
+        try:
+            from umwayi import goalpatch
+            files, own = self.packet.files, tuple(self.own or ())
+            n, why = goalpatch.reuse(gs.goal_dir(self.root, self.goal) / name, self.worktree,
+                                     lambda rel: not gp.scope_violations([rel], files, own=own) and not gp.is_protected(rel))
+        except Exception:  # noqa: BLE001  a reuse never changes a run
+            return
+        line = (f"Goal {self.goal} task {self.task}: {n} file(s) of the saved changes {name} were put into the tree, so this try starts from them."
+                if why is None else
+                f"Goal {self.goal} task {self.task}: the saved changes {name} were not put into the tree ({why}); this try starts from the branch.")
+        self.say(line)
+        self.keep_why([line])
 
     def drop_tracked_noise(self):
         """G-0535 (e2e 17, G-M0044 T-01): the branch tracks files of the loop's own (`goalgit.is_noise`, for example `root/.umwayi/...`). Once
@@ -7377,6 +7523,7 @@ def cleanup_ended(env, goal, task):
 
 
 RECLAIM_STATES = ("failed", "stopped", "needs owner")
+RECLAIM_ROUNDS = 3  # G-0677q: how many times a start gives worktrees back when the cap is still met
 
 
 def reclaim_worktrees(root):
@@ -7583,7 +7730,7 @@ def budget_block(root, goal, task):
             if t["state"] == "running" and tk != task:
                 running.append(tk)
         if task not in budgets:
-            return "task"
+            return None if budget.open_mode(root) else "task"  # G-0677q (RB16): a task with no budget figure does not block the refill in open mode
         # G-0572: a task that has just started holds a reservation before its state reads `running`
         running += [tk for tk in gs.reserved_tasks(root, goal, [k for k in budgets if k != task]) if tk not in running]
         acct = goalbudget.Account(int(g["goal_budget_uu"]), int(g["plan_budget_uu"]), budgets)
@@ -7591,7 +7738,7 @@ def budget_block(root, goal, task):
             if uu:
                 acct.record(tk, "builder", uu)
     except (UmwayiError, ValueError, TypeError, KeyError):
-        return "task"
+        return None if budget.open_mode(root) else "task"  # G-0677q (RB16): an unreadable figure follows the open mode too
     if budget.open_mode(root):
         return None
     if acct.task_left(task) < 1:

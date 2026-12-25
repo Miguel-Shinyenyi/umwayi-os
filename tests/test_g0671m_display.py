@@ -42,7 +42,7 @@ class Words(unittest.TestCase):
                     mock.patch.object(driver.headroom, "use_line", return_value=None), \
                     mock.patch.object(driver.headroom, "kept_lines", return_value=[]), \
                     mock.patch.object(driver.judgelog, "counts_line", return_value="y"):
-                driver.Driver.panel_steps(me, 5, 0, restarts)
+                driver.Driver._panel_steps(me, 5, 0, restarts)  # G-0677u: `panel_steps` now wraps this body with the project tag (tests/test_g0677u_labels.py); the header text is pinned here as it was
             self.assertEqual(said[0], want)
 
 

@@ -57,6 +57,11 @@ AGY_SHA512 = ("213ec4765c6d34a570a65755ab67ffb3f64888be7481e2359873aaaa828a99bda
 
 MUSE_INSTALLER_URL = "https://dev.meta.ai/install.sh"  # the one unpinned installer, named by URL in the test and the docs
 BUILD_INFO = "/opt/umwayi-os/build-info.txt"
+# G-0677u (e2e 32: the Helpers line left out cursor and grok): the helpers whose program has another name than the helper word, or that the
+# image installs beside the ten of `container.HELPER_COMMANDS`. (helper word, command). Cursor installs `agent` (CURSOR_UNPACK links it);
+# Grok is the npm program `grok`; Hermes is the wrapper `hermes`. The helpers of ALWAYS_LISTED are named in the line even when missing.
+EXTRA_VERSION_COMMANDS = (("cursor", "agent"), ("grok", "grok"), ("hermes", "hermes"))
+ALWAYS_LISTED = ("cursor", "grok")  # hermes only when it is installed
 
 
 def checked_download(url: str, checksum: str, filename: str, then: str) -> str:
@@ -129,7 +134,7 @@ CURSOR_UNPACK = ("mkdir -p /opt/cursor-agent && tar --strip-components=1 -xzf {f
 CURSOR_CLEANUP = "rm -rf /opt/cursor-agent /tmp/" + CURSOR_FILE + "; rm -f /usr/local/bin/agent /usr/local/bin/cursor-agent"
 
 HERMES_INSTALLER_URL = "https://hermes-agent.nousresearch.com/install.sh"  # the second unpinned installer, named by URL
-HERMES_INSTALLER_SHA256 = "4ce214a9ab9b862c1c950f2fa7fc5cb7d8da4e62fae82e3f775e82ce8ed0265c"  # install.sh as read 2026-12-21
+HERMES_INSTALLER_SHA256 = "3ed57075cda8a8301b3f39347852db0dbaad6fdd9c2f3c92c8719fd7b93cb084"  # install.sh as read 2026-12-25 (74213 bytes; the 2026-12-21 copy was 4ce214a9...; G-0680 reviewed: no eval, no base64, uv pinned by hash, the flags below still exist)
 # The commit of the git tag v1.0.6 (peeled), the version the owner's Mac runs. `git ls-remote` read 2026-12-21. The pyproject
 # at tag v1.0.8 says 1.0.6 and at v1.0.6 says 0.0.0, so the tag names and the files disagree: the commit is the pin, not the name.
 HERMES_COMMIT = "bfc3c81caa2837c53baa6930c3c9a458b1c0acc0"

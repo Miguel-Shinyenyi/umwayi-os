@@ -64,4 +64,32 @@ def cost_line(root, day: str):
     if not rows:
         return None
     shown = ", ".join(f"{g} {t} {s} of {b} UU" + (" (over)" if s > b else "") for g, t, s, b in rows[:MAX_SHOWN])  # G-0643
-    return f"Goal PR cost: {shown}; total of these tasks {sum(r[2] for r in rows)} UU"
+    line = f"Goal PR cost: {shown}; total of these tasks {sum(r[2] for r in rows)} UU"
+    if any(s > b for _g, _t, s, b in rows[:MAX_SHOWN]) and _open_mode(root, day):
+        line += OPEN_REASON  # G-0677r (e2e32: `440 of 120 UU (over)` said nothing of why runs went on): the reason is the mode, which is the owner's choice and is not changed here
+    return line
+
+
+def feed_over(root, day: str, when) -> list:
+    """G-0677r (RC19): one gap row (`gapfeed.feed_cost`) for each listed task that is over its budget; only in shadow mode. Returns the row ids. Never raises."""
+    ids = []
+    try:
+        from umwayi import gapfeed
+        for goal, task, spent, budget in entries(root, day)[:MAX_SHOWN]:
+            if spent > budget and (rid := gapfeed.feed_cost(root, goal, task, when)) is not None:
+                ids.append(rid)
+    except Exception:  # noqa: BLE001
+        pass
+    return ids
+
+
+OPEN_REASON = "; over because the budget mode is open (a run starts with the per-run cap)"
+
+
+def _open_mode(root, day) -> bool:
+    """True when the owner's units.yaml turns the budget mode open. An unreadable file is not open. Reads only."""
+    try:
+        from umwayi import budget, units
+        return not budget.limited(units.load(root, day))
+    except Exception:  # noqa: BLE001
+        return False

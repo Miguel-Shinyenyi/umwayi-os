@@ -407,10 +407,11 @@ def handled_gap(root, goal, task, reason):
     the panel and goal creation deal with it; None when nobody but the owner can act (no feedable word, an owner only cause, no open row). The round is
     the one the row is in: the plan in work, else the next one. Reads only; never raises."""
     try:
-        if not (isinstance(reason, str) and gapfeed.feedable(reason)):
+        shadowed = isinstance(reason, str) and gapfeed.shadow_cause(root, goal, task, reason)  # G-0677r: config and leftover causes are gap rows in shadow mode
+        if not (isinstance(reason, str) and (shadowed or gapfeed.feedable(reason))):
             return None
         from umwayi import panelbackup
-        if needsyou.owner_cause(root, goal, task, reason, shadow=panelbackup.shadow_on(root)) is not None:
+        if not shadowed and needsyou.owner_cause(root, goal, task, reason, shadow=panelbackup.shadow_on(root)) is not None:
             return None  # G-0533: `ask`, `unclear` and `leftover` are shared reason words; the cause of the task decides, an owner only cause is never hidden
         row = taskqueue.find_open(root, "task", gapfeed.title(goal, task, reason))
         if row is None:
@@ -462,6 +463,25 @@ def failed_wait(root, goal, task, state, reason):
         if got is None or got[0] != gapfeed.FULL:
             return None
         return HANDLED_WAIT[got[0]] % (gapfeed.open_count(root), gapfeed.MAX_OPEN, gapfeed.holders(root))
+    except Exception:  # noqa: BLE001  a notice never fails for this
+        return None
+
+
+SHADOW_FAILED = "the panel holds it (shadow mode, no user): %s"
+
+
+def shadow_failed(root, goal, task, state, reason):
+    """G-0677r (RC9): in shadow mode no failed task sits on the owner list: the sentence of who holds it, else None (not shadow mode, or not failed).
+    Its gap row is open (`gapfeed.feed_failed`), or the row waits for a free slot or the next slice, when the loop feeds it again. Reads only;
+    never raises."""
+    try:
+        if state != "failed" or not gapfeed.shadow_on_root(root):
+            return None
+        for word in ("failed_" + str(reason), "fix_cap"):
+            row = taskqueue.find_open(root, "task", gapfeed.title(goal, task, word))
+            if row is not None:
+                return SHADOW_FAILED % ("gap row %s is with goal creation" % row.id)
+        return SHADOW_FAILED % "its gap row is queued in the next slice, or when a slot frees"
     except Exception:  # noqa: BLE001  a notice never fails for this
         return None
 
@@ -692,7 +712,10 @@ def _next_row(ctx, sweep=False):
     blocking = {r.id: gapfeed.blocked_by(ctx.root, r.title) for r in opened if gapfeed.MARK in r.title}  # G-0652: the row that holds most tasks first
     rows = sorted(opened, key=lambda r: (gapfeed.MARK not in r.title, -blocking.get(r.id, 0)))  # stable: the oldest first within each kind and count
     _say_row_order(ctx, rows, blocking, sweep)  # G-0674a (C7)
+    held = _BATCH_SKIP.get(str(ctx.root), ())  # G-0678: rows the pass batch left for a later pass (they share a file with a row taken)
     for row in rows:
+        if row.id in held and not sweep:
+            continue
         if sweep and gapfeed.MARK not in row.title:
             continue
         if module is not None and not _row_of_module(row, module):
@@ -772,6 +795,7 @@ def _next_row(ctx, sweep=False):
     return None
 
 
+_BATCH_SKIP: dict = {}  # G-0678: root -> row ids that `goalloop._fill_ready` leaves out of `_next_row` for one fill (set and cleared there)
 _PICK_SAID: dict = {}  # (root, row, plans) -> said: the pick line comes once per round
 _TWIN_SAID: dict = {}  # (root, row, twin) -> said: one line per pair
 _ROUND_SAID: dict = {}  # (root, row, plans) -> said: the wait line comes once per round, as a controller logs a state change
@@ -1135,6 +1159,44 @@ def _pair_checked(ctx, guide, builder, tester, model, effort, tester_model, test
     return b, t, model, effort
 
 
+APPROVE_LOCK_S = 10  # G-0677q: how long `goal approve` waits for the goal lock before it refuses (a busy lock is a wait)
+APPROVE_LOCK_POLL_S = 0.5  # the first wait; each next wait doubles up to APPROVE_LOCK_CAP_S, with jitter
+APPROVE_LOCK_CAP_S = 5.0
+
+
+def lock_backoff(attempt, rand=None):
+    """G-0677q (auditor RB-lock): the wait before take number `attempt` + 2 of a busy lock: exponential from APPROVE_LOCK_POLL_S, cap
+    APPROVE_LOCK_CAP_S, with jitter (half fixed, half random) so callers that wait together do not take the lock in step. The idea of
+    the retry schedulers (Buildkite, Kubernetes Jobs): back off, never hammer."""
+    import random
+    base = min(APPROVE_LOCK_CAP_S, APPROVE_LOCK_POLL_S * (2 ** attempt))
+    return base / 2 + (rand() if rand else random.random()) * base / 2
+
+
+def _approve_locked(ctx, sleep=None, rand=None):
+    """The goal lock for `goal approve`, waited for up to APPROVE_LOCK_S seconds with backoff and jitter. The loop and another
+    approval hold the lock for a moment at a time, so a try at once lost to them and the panel counted a candidate
+    as failed (e2e32: seven in one goal). The same fixed Refused line as before when the wait runs out."""
+    if sleep is None:
+        try:
+            sleep = ctx.env().sleep
+        except Exception:  # noqa: BLE001  no environment: plain sleep
+            sleep = time.sleep
+    waited, attempt = 0.0, 0
+    while True:
+        try:
+            lock = gs.lock(ctx.root)
+            lock.__enter__()
+            return lock
+        except gs.GoalLockBusy:
+            if waited >= APPROVE_LOCK_S:
+                raise Refused("Another umwayi goal command holds the goal lock. Nothing changed.") from None
+            step = min(lock_backoff(attempt, rand), APPROVE_LOCK_S - waited)
+            sleep(step)
+            waited += step
+            attempt += 1
+
+
 def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budget_uu, budgets=(), keep=None,
             tester_model="", tester_effort="", plan_hours=None, wait_hours=None, accept_proposed=None, turns=None):
     """The owner's approval of a plan (W9.R5.5, W9.R5.6). Refused (2, nothing changed) unless every check passes.
@@ -1154,11 +1216,7 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
     _owner(ctx, {"type": "panel_approve", "goal": goal})
     _guard(ctx)
     _exists(ctx, goal)
-    try:
-        lock = gs.lock(ctx.root)
-        lock.__enter__()
-    except gs.GoalLockBusy:
-        raise Refused("Another umwayi goal command holds the goal lock. Nothing changed.") from None
+    lock = _approve_locked(ctx)  # G-0677q: a busy lock is a wait, not a failed candidate
     try:
         _tamper_check(ctx)
         _housekeeping(ctx, holding=True)
@@ -2728,6 +2786,10 @@ def fix_run(ctx, goal, task):
                 "--run")
         return OK
     code = o.exit if o.exit in (NO, ASK) else NO
+    if o.word == "worktree_cap":  # G-0679c: one fixed line; the cap check runs before the try starts, so no try was used
+        ctx.warn(f"Fix try of task {task} of goal {goal} was NOT counted (worktree_cap: eight task worktrees exist). It starts again "
+                 f"after the cleanup. Fix tries: {len(after)} ({failed} failed).")
+        return code
     lead = rules.ASK if code == ASK else "No"
     ctx.warn(f"{lead}: no fix try of task {task} of goal {goal} was counted ({o.word or 'refused'}). "
              f"Fix tries: {len(after)} ({failed} failed).")

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import random
 import re
 import os
 import secrets
@@ -335,11 +336,33 @@ def _note(why: str, code=None, limit: bool = False, klass=None, refusal=None, sp
         _LAST["split"] = dict(split)
 
 
+LOCK_WAIT_S = 5  # G-0677p: one short wait, then one more start, when `agent run` was refused for the run lock (a refusal is not an answer)
+LINE_LOCK_RETRY = "Panel judge %s: the run lock was busy, so it is started once more after %s s (no verdict, no mark)."  # G-0677p
+LOCK_WORDS = "holds the run lock"  # the words of umwayi/runlock.py BUSY_REASON, in the refusal of `agent run`
+
+
+def lock_busy(p) -> bool:
+    """G-0677p: True when the process was refused for the run lock (exit 3 and the lock words): nothing was asked of the model."""
+    try:
+        return p.returncode == 3 and LOCK_WORDS in ((p.stdout or "") + "\n" + (p.stderr or ""))
+    except (AttributeError, TypeError):
+        return False
+
+
 def _proc(root: str, helper: str, text: str):
-    """One `umwayi agent run HELPER -` process with `text` on its input."""
-    return subprocess.run(judge_argv(root, helper), input=text, text=True,
-                          capture_output=True, cwd=TOOL, timeout=ask_timeout(), check=False,
-                          env={**os.environ, "PYTHONPATH": TOOL})
+    """One `umwayi agent run HELPER -` process with `text` on its input. A judge ask only reads, so it carries `UMWAYI_READ_RUN`
+    (umwayi/agents.py then takes the root lock shared). A run refused for the run lock is started once more after LOCK_WAIT_S."""
+    def go():
+        return subprocess.run(judge_argv(root, helper), input=text, text=True,
+                              capture_output=True, cwd=TOOL, timeout=ask_timeout(), check=False,
+                              env={**os.environ, "PYTHONPATH": TOOL, "UMWAYI_READ_RUN": "1"})
+    p = go()
+    if lock_busy(p):
+        wait = LOCK_WAIT_S + random.uniform(0, LOCK_WAIT_S)  # jitter: the two judges of a round do not retry at the same moment
+        print(LINE_LOCK_RETRY % (helper, round(wait, 1)))
+        time.sleep(wait)
+        p = go()
+    return p
 
 
 def _quiet(exc) -> bool:
@@ -451,6 +474,11 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
             if seat is not None:
                 seatwire.finish(root, seat, -1, "", user_text=user_text)
             raise
+    if lock_busy(p):  # G-0677p: refused for the run lock twice: not an answer, not a bad exit, no mark; the seat is told nothing ran
+        _note("ran", p.returncode, False, klass="lock_busy", split={"run": time.monotonic() - began, **({"primer": primer["s"]} if "s" in primer else {})})
+        if seat is not None:
+            seatwire.finish(root, seat, -1, "", user_text=user_text)
+        return ""
     if seat is not None:
         seatwire.finish(root, seat, p.returncode, (p.stdout or "") + "\n" + (p.stderr or ""), user_text=user_text)
     both = (p.stdout or "") + "\n" + (p.stderr or "")
@@ -870,8 +898,32 @@ def seats_line(roles) -> str | None:
 
 
 SEAT_LINE = "Panel seat: %s not drawn: %s."
-SEAT_WORDS = ("usage_limit", "sign_in", "payment_required", "exit_2", "off")  # G-0670i (F3, B1, X14): the readiness words of `roleseats.READY_WHYS`, and `off` for a switched off row; one word set for every state
+SEAT_WORDS = ("usage_limit", "slow_start", "sign_in", "payment_required", "exit_2", "not_installed", "off")  # G-0679a: not_installed; G-0670i (F3, B1, X14): the readiness words of `roleseats.READY_WHYS`, and `off` for a switched off row; one word set for every state
 _SEAT_SAID: set = set()  # (root, name, word) said in this process: one line for each state change, as a controller logs it
+SEAT_SAID_FILE = ".umwayi/seat-said.json"  # G-0677u: the same, kept for the whole slice (the loops and the panel are separate programs)
+SAY = print  # G-0677u: the driver sets this in its panel steps so the line carries the time and the project tag like every other line
+
+
+def _said_in_slice(root, key) -> bool:
+    """G-0677u (e2e 32 said the seat block 79 times): True when `key` (name, word) is already said in this slice; else it is recorded and False.
+    The slice stamp is read as data (`agentresults.slice_id`); a new slice starts a new list. Never raises: a file that fails says the line."""
+    try:
+        from umwayi import agentresults, fsutil
+        path = Path(root) / SEAT_SAID_FILE
+        stamp = agentresults.slice_id(root)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        said = data.get("said") if isinstance(data, dict) and data.get("slice") == stamp and isinstance(data.get("said"), list) else []
+        text = "|".join(key)
+        if text in said:
+            return True
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fsutil.atomic_write(path, (json.dumps({"slice": stamp, "said": (said + [text])[-200:]}, sort_keys=True) + "\n").encode("utf-8"), 0o600)
+        return False
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def seat_words(root, names, writers, off, limit, slice_out) -> dict:
@@ -887,6 +939,10 @@ def seat_words(root, names, writers, off, limit, slice_out) -> dict:
                 found[n] = "exit_2"
             if n in limit:
                 found[n] = "usage_limit"
+        from deploy import judgelog
+        for n in judgelog.slow_marked(root):  # G-0677u (e2e 32): a slow start is marked in the usage limit file; its true word is kept
+            if n in names and found.get(n) == "usage_limit":
+                found[n] = "slow_start"
         from umwayi import roleseats
         for n, why in roleseats.not_ready(root).items():
             if n in names and why in SEAT_WORDS:
@@ -900,11 +956,15 @@ def _say_not_drawn(root, names, writers, off, limit, slice_out) -> None:
     """One line `Panel seat: NAME not drawn: WORD.` for each candidate that is left out, once per state (G-0670i, e2e 31: Muse and Claude
     never sat and nothing said why). Never raises."""
     try:
+        from umwayi import roleseats
         for n, w in seat_words(root, names, writers, off, limit, slice_out).items():
             key = (str(root), n, w)
             if key not in _SEAT_SAID:
                 _SEAT_SAID.add(key)
-                print(SEAT_LINE % (n, w))
+                if _said_in_slice(root, (n, w)):
+                    continue
+                code = roleseats.exit_codes(root).get(n) if w == "exit_2" else None  # G-0677u: the helper's real exit code, named once
+                SAY(SEAT_LINE % (n, w + (f" (the helper exited with code {code})" if code else "")))
     except Exception:  # noqa: BLE001
         pass
 
@@ -972,6 +1032,19 @@ def prefer_informed(roles, members, author_platform, informed) -> panel.Roles:
         return roles
 
 
+def _raise_if_no_panel(root, names):
+    """G-0680e (N-3, RB24): `names` are no panel. A name that is unknown, a repeated name, a helper that may not sit or more than ten names
+    is a bad configuration (PanelError). Too few names, or one helper only, among known agents is a wait (PanelWait): the others sit
+    out for now, so the panel waits and no fault is reported."""
+    if not panel_problem(root, names):
+        return
+    names = list(names or ())
+    known = platforms_of(root, names)
+    if len(set(names)) == len(names) and len(names) <= panel.MAX_PANEL and all(p in panel.PANEL_PLATFORMS for p in known):
+        raise panel.PanelWait(PANEL_TEXT, names)
+    raise panel.PanelError(PANEL_TEXT)
+
+
 def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Roles:
     """The roles when the author is already known (a pull request, a plan, a task that waits). With `root` the judges are
     found by helper (`panel.pick`): the author's helper gives none, each other helper gives one of its agents on the
@@ -985,8 +1058,7 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
         drawn = panel.draw(seed, names, key)
         order = [n for n in (drawn.builder, *drawn.judges) if n != builder]
         return panel.Roles(builder, (order[0], order[1]))
-    if panel_problem(root, names):
-        raise panel.PanelError(PANEL_TEXT)
+    _raise_if_no_panel(root, names)
     platforms = platforms_of(root, names)
     mine = platforms[names.index(builder)] if builder in names else platforms_of(root, [builder])[0]
     writers = writers_of(root, names)
@@ -1250,6 +1322,11 @@ def reseat_next(root, builder, names, roles: panel.Roles, silent: str):
         order = list(names)
         plats = platforms_of(root, order)
         writers = writers_of(root, order) | _limit_names(root, order) | switched_off(root, order)  # G-0446: a judge at its limit today does not sit in; G-0557: nor a row whose switch is off
+        try:  # G-0677p (e2e32: u-droid, u-cursor and u-grok sat in while out of usage): a readiness mark or a usage limit of the roles also closes a seat
+            from umwayi import roleseats
+            writers = writers | (set(roleseats.not_ready(root)) | set(roleseats.out_today(root))) & set(order)
+        except Exception:  # noqa: BLE001  a lookup that fails closes nothing more
+            pass
         pool = judge_pool()
         seated = [j for j in roles.judges if j != silent]
         closed = {plats[order.index(j)] for j in seated if j in order}
@@ -1570,8 +1647,7 @@ def judges_for_outside(author, names, seed: str, key: str, root) -> panel.Roles:
     no panel helper, so no panel member is the author and the two judges are drawn of two platforms. The same seed
     draws the same judges, so a kept vote reads back."""
     names = list(names or ())
-    if panel_problem(root, names):
-        raise panel.PanelError(PANEL_TEXT)
+    _raise_if_no_panel(root, names)
     if author in names:
         return judges_for(author, names, seed, key, root=root)
     plats = platforms_of(root, names)
@@ -1581,7 +1657,7 @@ def judges_for_outside(author, names, seed: str, key: str, root) -> panel.Roles:
     for n in ordered[1:]:
         if plats[names.index(n)] != plats[names.index(first)]:
             return panel.Roles(author if isinstance(author, str) and author else OUTSIDE_BUILDER, (first, n))
-    raise panel.PanelError("a panel of one helper judges nothing")
+    raise panel.PanelWait("a panel of one helper judges nothing", names)  # G-0680e: the helpers that sit out leave one; a wait
 
 
 def judge_outside(root, number: int, names, file=RESULTS, seed=None, run=_code_run, gh=_gh, out=print,

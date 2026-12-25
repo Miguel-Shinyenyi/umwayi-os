@@ -94,7 +94,9 @@ The slice summary has one more line since G-0484: `Goal PR cost: G-M0011 T-01 62
 
 Guide review G-0371 point 1, built in G-0510.
 
-Every slice prints `Budget mode: open ...` or `Budget mode: capped ...` as a fixed line. With `limits.mode: open` in the owner's `units.yaml`:
+Every slice prints `Budget mode: open ...` or `Budget mode: capped ...` as a fixed line. The open line also states the worst case of the panel's renewals (`needsyou.MAX_RECHECKS` times `limits.per_run` for one task, times `gapfeed.MAX_OPEN` for a slice with that many open gap rows; 3000 and 15000 UU at 600 UU).
+
+The day cap judges `budget.metered`: measured spend, plus unknown runs (a run with no reading is charged at its declared price, `limits.unknown_worst_case`), plus work in flight. Declared estimates are printed apart and do not count. An unmetered helper therefore reaches the cap after a bounded number of runs. With `limits.mode: open` in the owner's `units.yaml`:
 
 - A task run starts with the per-run cap `limits.per_run` (600 UU in the reviewed run), whatever is left of the task budget. A task may end over its limit by the one run that crosses it, and no later run starts. The per-task limits that umwayi proposes never go above `CEILING_UU = 600` (`umwayi/taskuu.py`).
 - The day limits `per_day`, `per_agent_per_day` and `per_platform_per_day` are lifted. The only day bound left is the project's `daily_cap_uu`, and in open mode a slice starts even when that is passed (the line `Project self spent N UU, at or over its cap ... but the budget mode is open`).

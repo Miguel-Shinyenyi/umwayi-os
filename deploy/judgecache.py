@@ -98,6 +98,26 @@ def get(root, k):
     return None
 
 
+def peek(root, k):
+    """G-0677t: the verdict stored under `k` as a `panel.Verdict`, or None. Counts no reuse (the log reads it before a changed verdict
+    replaces it)."""
+    before = _REUSED[0]
+    got = get(root, k)
+    _REUSED[0] = before
+    return got
+
+
+def changed_line(agent, subject, before, after) -> str:
+    """G-0677t (RA4, e2e32 `reject, docs_missing` then `accept, ok` on one plan): the one fixed line for a judge that gave another verdict on
+    the same plan after a recheck (the recheck note is part of the key, so it is a new ask by design, as a merge queue runs the checks again
+    when the queue entry changes). It names the verdict that counts: the latest one. Empty when nothing changed."""
+    if before is None or after is None or (before.verdict, before.codes) == (after.verdict, after.codes):
+        return ""
+    words = lambda v: v.verdict + (" " + ", ".join(v.codes) if v.codes else "")  # noqa: E731
+    return (f"Panel: judge {agent} changed its verdict on {subject} after the recheck, from {words(before)} to {words(after)}; "
+            f"the {after.verdict} counts, the earlier answer does not.")
+
+
 def put(root, k, verdict) -> bool:
     """Keep a real verdict (an accept or a reject the judge gave in the strict shape) for the rest of the slice."""
     if not _usable(root) or not isinstance(verdict, panel.Verdict) or verdict.verdict not in (panel.ACCEPT, panel.REJECT):

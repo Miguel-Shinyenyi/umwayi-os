@@ -24,7 +24,7 @@ class FitTimeout(unittest.TestCase):
     def test_a_short_agent_is_skipped_with_one_line(self):
         got, said = self.run_fit(("a", "b", "c"), [agent("a", 60), agent("b", 90), agent("c", 68)])
         self.assertEqual(got, ("b", "c"))
-        self.assertEqual(said, ["Draw: skipped 1 builders for timeout (a), need 68 min"])  # G-0614: one summary line
+        self.assertEqual(said, ["Draw: skipped 1 builders: their timeout is under the 68 min this goal needs (a)"])  # G-0614: one summary line; G-0677u: wording changed on purpose
 
     def test_all_short_keeps_today_behaviour(self):
         got, said = self.run_fit(("a", "b"), [agent("a", 60), agent("b", 30)])

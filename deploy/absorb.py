@@ -17,6 +17,9 @@ With `--guide` and `--panel` it then runs the stand-in talk of `deploy/maingoal.
 `main-goal.md` through the talk's one writer). The refactor module is then the first module the grow pass turns into goals.
 The pull requests of a refactor go through the same gates as any other task.
 
+G-0677s: `due` and `absorb_if_due` also take in a project that has code but no README (the file tree and the code map are the
+context) and say why in one line.
+
 Standard library only. It starts no helper without `--guide` and `--panel`.
 """
 from __future__ import annotations
@@ -55,6 +58,70 @@ def _is_test(path: str) -> bool:
     return any(p in ("tests", "test", "__tests__", "spec") for p in parts[:-1]) or re.search(r"(^test_|_test\.|\.test\.|\.spec\.)", parts[-1]) is not None
 
 
+SKIP_DIRS = frozenset((".git", ".umwayi", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".tox"))
+SCAN_LIMIT = 3000  # entries looked at when a project has no README; a bigger tree is cut here
+LINE_WHY = "Absorb: started because %s."
+WHY_README = "a README.md exists and no main-goal.md"
+WHY_CODE = "code files exist but no README.md, so the file tree and the code map are the context, and there is no main-goal.md"
+
+
+def has_code(root) -> bool:
+    """G-0677s (FLOW 8): whether the folder holds a code file, by a bounded walk that skips build and vendor folders. Reads names only."""
+    seen = 0
+    stack = [Path(root)]
+    while stack:
+        try:
+            entries = sorted(stack.pop().iterdir())
+        except OSError:
+            continue
+        for e in entries:
+            seen += 1
+            if seen > SCAN_LIMIT:
+                return False
+            try:
+                if e.is_symlink():
+                    continue
+                if e.is_dir():
+                    if e.name not in SKIP_DIRS:
+                        stack.append(e)
+                elif e.suffix.lstrip(".").lower() in CODE_LANGS:
+                    return True
+            except OSError:
+                continue
+    return False
+
+
+def due(root) -> tuple:
+    """(whether to absorb, the one fixed line that says why). An absorb is due when there is no `main-goal.md` and no draft yet, and the
+    folder has a README.md or code files (G-0677s: a project with code and no README is taken in too, from its file tree and code
+    map). A `main-goal.md` is never overwritten: with one there, nothing is due. Pure but for reading names."""
+    from deploy import maingoal
+    base = Path(root)
+    if (base / maingoal.FILE).exists() or (base / maingoal.DRAFT_FILE).exists():
+        return False, ""
+    if (base / "README.md").is_file():
+        return True, LINE_WHY % WHY_README
+    if has_code(base):
+        return True, LINE_WHY % WHY_CODE
+    return False, ""
+
+
+def absorb_if_due(root, today=None, out=print, **kw) -> dict:
+    """Say why, then `absorb`. With nothing due it returns {"ok": False, "draft": False, "files": 0, "line": ""} and says nothing."""
+    go, why = due(root)
+    if not go:
+        return {"ok": False, "draft": False, "files": 0, "line": ""}
+    out(why)
+    return absorb(root, today=today, out=out, **kw)
+
+
+def _tree_body(record) -> list:
+    """With no README: one line of the areas the code map shows, as the context of the draft."""
+    areas = [a for a in record.get("areas", ()) if isinstance(a, dict)] if isinstance(record, dict) else []
+    named = [f"{a.get('area') or 'area'} ({len(a.get('files', ()))} files)" for a in areas[:8]]
+    return ["No README.md was found. The code map shows these areas: " + ", ".join(named) + "."] if named else []
+
+
 def _readme(root) -> tuple:
     """(title, first lines) of README.md: the first heading and up to 12 more lines that say something."""
     try:
@@ -71,11 +138,13 @@ def draft_text(root, record, today: str) -> str:
     """The draft of the main goal of an existing project: what it is, where the refactor ends, the Refactor module first and
     current, and the context of what the code map shows. Pure but for reading README.md."""
     title, body = _readme(root)
+    readme = bool(body)
+    body = body or _tree_body(record)  # G-0677s: no README, so the file tree and the code map say what the project is
     big, bare = candidates(record)
     files = sum(len(a.get("files", ())) for a in record.get("areas", ()) if isinstance(a, dict))
     lines = ["# Main goal", "",
              f"Bring the existing project {title or 'in this folder'} under umwayi: read it, refactor where the code map shows it is "
-             "needed, then grow it toward what its README says. " + " ".join(body)[:600], "",
+             "needed, then grow it toward what " + ("its README says. " if readme else "the code map shows. ") + " ".join(body)[:600], "",
              "## Where this ends", "",
              "- Every code file named under Refactor is split or covered by a test, and its tests pass.",
              "- No change to what the project does for its users comes with the refactor.",
