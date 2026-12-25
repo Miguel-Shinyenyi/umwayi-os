@@ -1283,6 +1283,10 @@ def _next_runnable(ctx, first, skipped, halted=()):
                     ctx.say(f"Refill: goal {goal} task {task} is passed over: another run holds its task lock.")
                 continue  # (G-0256) another goal run holds this task
             which = gr.budget_block(ctx.root, goal, task)
+            if which is None and gr.task_budget_spent(ctx.root, goal, task):
+                # G-0666a (e2e 31): open mode lets a budget pass, but a task with nothing left stops at once for budget. Every loop of the
+                # slice reads the same record, so none of them picks it: the task waits for the panel's allowance, as a failed unit waits for a reset.
+                which = "task"
             if which is None:
                 return goal, task
             if (goal, task) not in skipped:
@@ -1417,6 +1421,15 @@ def answer(ctx, goal, task, word):
         raise
 
 
+def _panel_renews(ctx) -> bool:
+    """G-0666a (e2e 31: the panel said `yes as a retry` for a task with 500 UU spent of 120 UU that had its one allowance, and the next start
+    stopped at once): a yes the panel gives, in open budget mode, renews the allowance. A supervisor that restarts a service on purpose resets
+    its backoff counter first (systemd `Restart=` with `StartLimitIntervalSec`): the fix landed, so the retry gets a full budget, not the
+    leftovers of the failed tries. A person's yes keeps the one allowance. The goal budget still caps it (`left`), and a goal budget of
+    nothing still refuses."""
+    return ctx.panel == "panel_answer" and budget.open_mode(ctx.root)
+
+
 def _grant_allowance(ctx, goal, task, prev_reason=None):
     """Muse try 7, budget: the one allowance of a task answered yes with its budget spent.
 
@@ -1437,7 +1450,7 @@ def _grant_allowance(ctx, goal, task, prev_reason=None):
         return []
     if spent < budget:
         return []
-    if gs.ALLOWANCE_UU_KEY in t or gs.ALLOWANCE_AT_KEY in t:
+    if (gs.ALLOWANCE_UU_KEY in t or gs.ALLOWANCE_AT_KEY in t) and not _panel_renews(ctx):
         day = t.get(gs.ALLOWANCE_AT_KEY, "")
         return [f"The task already got its one allowance on {day}. Raise its budget in the goal instead."]
     g = gs.read_goal(ctx.root, goal)
@@ -1445,9 +1458,13 @@ def _grant_allowance(ctx, goal, task, prev_reason=None):
         return []
     goal_budget = g.get("goal_budget_uu")
     left = (goal_budget - _spent(ctx, goal)) if (isinstance(goal_budget, int) and not isinstance(goal_budget, bool)) else 0
+    prior = t.get(gs.ALLOWANCE_UU_KEY)
+    base = prior if isinstance(prior, int) and not isinstance(prior, bool) and prior >= 1 else budget  # G-0666a: a renewal is as large as the first allowance, not the raised budget
+    if left <= 0 and _panel_renews(ctx):
+        left = base  # G-0666a: open mode does not hold a run to the goal budget either, so the panel's retry is not refused for it
     if left <= 0:
         return ["The goal budget is spent too."]
-    added = min(budget, left)
+    added = min(base, left)
     packet = dict(t["packet"], budget_uu=spent + added)
     sha = gp.packet_from_dict(packet).sha256()
     gs.write_task(ctx.root, goal, task, dict(t, packet=packet, sha256=sha,

@@ -647,6 +647,7 @@
   "tests/test_g0663_research_parse.py": [],
   "tests/test_g0664_tests_in_mind.py": [],
   "tests/test_g0665_websearch.py": [],
+  "tests/test_g0666a_loop_budget_stop.py": ["*", "autonomy.example.yaml", "docs", "umwayi.json"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

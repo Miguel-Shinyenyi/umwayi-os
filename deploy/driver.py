@@ -1001,13 +1001,15 @@ class Driver:
         before = rootstate.read(self.root, self.today())
         shadow.BESIDE = getattr(self.p, "lanes", False) is True  # a judge of the review lane runs beside a build
         self._slice_from = int(time.time())  # G-0546: the slice start, for the reserve lines
+        # G-0666a (e2e 31): read BEFORE the loop. The review lane queued a task during the loop; read after it, that task was "before" and no restart
+        # followed. As a work queue wakes a worker for a job added after it went idle, a task queued from now on is new work for a restart.
+        self._queued_before = self.queued_tasks()
         loop_from = self.mono()
         result = self.slice()
         loop_s = int(self.mono() - loop_from)
         panel_from = self.mono()
         self._slice_why = result.reason  # G-0468: `queue_turn` reads how the loop ended
-        self._queued_before = self.queued_tasks()  # G-0556: what the panel step makes startable is told from this
-        self.seat_summary()
+        self.seat_summary()  # G-0556: `_queued_before` (read before the loop, G-0666a) is what the restart is told from
         self.review_wait()  # the review lane of this slice ends before the steps after it: never two at once
         self.make_clip()
         again = 0
@@ -1019,6 +1021,7 @@ class Driver:
             left = int(self._reserve_start - self.mono())
             self.out(LINE_LOOP_AGAIN.format(n=left))
             loop_from = self.mono()
+            self._queued_before = self.queued_tasks()  # G-0666a: the next restart is told from what was queued when this one began
             result = self.slice(until=self._reserve_start)
             loop_s = int(self.mono() - loop_from)
             panel_from = self.mono()
@@ -2385,16 +2388,29 @@ class Driver:
     def queued_tasks(self) -> frozenset:
         """G-0556: the (goal, task) pairs in the state `queued`. Read only; unreadable gives no pair."""
         try:
-            return frozenset(k for k, v in (rootstate.read(self.root, self.today()).tasks or {}).items() if v == "queued")
+            found = frozenset(k for k, v in (rootstate.read(self.root, self.today()).tasks or {}).items() if v == "queued")
         except Exception:  # noqa: BLE001
             return frozenset()
+        return self.without_spent(found)
+
+    def without_spent(self, pairs) -> frozenset:
+        """G-0666a: a queued task with nothing left of its task budget (open mode) cannot start, so it is no new work for a restart and no work
+        for the loop to wait on. The panel's yes gives it a new budget and it counts again. Read only; unreadable keeps the pair."""
+        try:
+            from umwayi import goalrun
+            return frozenset(k for k in pairs if not goalrun.task_budget_spent(self.root, k[0], k[1]))
+        except Exception:  # noqa: BLE001
+            return frozenset(pairs)
 
     def build_waits(self) -> bool:
         """G-0468: True when a goal task is queued, that is, a builder has something to start. Read only; unreadable is False."""
         try:
-            return "queued" in (rootstate.read(self.root, self.today()).tasks or {}).values()
+            tasks = rootstate.read(self.root, self.today()).tasks or {}
         except Exception:  # noqa: BLE001
             return False
+        if "queued" not in tasks.values():
+            return False
+        return bool(self.without_spent(k for k, v in tasks.items() if v == "queued"))  # G-0666a: a task with no budget left starts nothing
 
     def loop_interrupted(self, ran_s) -> bool:
         """G-0468: whether the panel ends the loop now. A pull request whose checks ended: always. A plan or an answer that waits: only

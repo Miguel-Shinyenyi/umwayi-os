@@ -218,6 +218,7 @@ class _State:
     def __init__(self, shared=None):
         self.skipped = set()
         self.started = 0  # G-0615: task runs that really began in this loop (the slice end line)
+        self.stops = []  # G-0666a: (goal, task) of runs that stopped on their own task budget, for the slice end line
         self.held = set()  # G-0077, G-0081: reruns and CI fix tries refused and main merges tried, not again in this loop
         # G-0634: loops of one slice pass the same `shared` set, so the second loop does not say what the first said
         self.said = set() if shared is None else shared  # G-0133: (cause, pull request, head) of the CI and main merge lines already said (`goalci.once`)
@@ -1852,10 +1853,25 @@ def _only_this_goal_halted(ctx, goal):
     return kept is None or any(t["state"] in ("failed", "stopped") for t in kept)
 
 
-def _after(ctx, o, every_goal=None):
-    """What a run that started means for the loop: None to go on, or (exit code, line) to end. `every_goal` is the goal that
-    ran under `loop all`: a task that failed there halts that goal only. An error that left no such record still ends the loop."""
+def budget_stop(ctx, o, picked=None) -> bool:
+    """G-0666a (e2e 31: three loops each picked one task with 500 UU spent of 120 UU, each run stopped at once, and the first stop ended the
+    whole loop): True when a run ended because its own task has no budget left. The word is `task_budget_spent`, or `state` when the task
+    was still queued and the move to failed was refused (`goalrun.move`); then the record of the picked task says the budget is spent.
+    Such a stop belongs to one task, not to the loop: as a work queue puts a job that failed on its own limits aside and serves the next one."""
     if o.exit == 0:
+        return False
+    if o.word == "task_budget_spent":
+        return True
+    return o.word == "state" and picked is not None and gr.task_budget_spent(ctx.root, picked[0], picked[1])
+
+
+def _after(ctx, o, every_goal=None, picked=None):
+    """What a run that started means for the loop: None to go on, or (exit code, line) to end. `every_goal` is the goal that
+    ran under `loop all`: a task that failed there halts that goal only. An error that left no such record still ends the loop.
+    G-0666a: a run that stopped on its task's own budget goes on (`budget_stop`); `picked` is the (goal, task) of the run."""
+    if o.exit == 0:
+        return None
+    if budget_stop(ctx, o, picked):
         return None
     if o.exit == NO and every_goal and _only_this_goal_halted(ctx, every_goal):
         return None
@@ -3270,7 +3286,12 @@ def _pass_steps(ctx, goal, st):
                 + ".")
     if st.fail_open:
         trouble.report(ctx.root, "repair_first_fail_open", ctx.when, queue=False)
-    end = _after(ctx, o, picked_goal if every else None)
+    end = _after(ctx, o, picked_goal if every else None, (picked_goal, task))
+    if budget_stop(ctx, o, (picked_goal, task)):  # G-0666a: the pick passes this task over from now on; the loop goes to the next one
+        st.started -= 1 if o.word != "waiting" else 0  # it began no work: the slice end line must not read as a slice that built something
+        st.stops.append((picked_goal, task))
+        ctx.say(f"Loop: goal {picked_goal} task {task} stopped on its own task budget. The loop goes on with the next task."
+                + _loop_name())
     if end:
         ctx.warn(end[1])
         return end[0]
@@ -3515,11 +3536,15 @@ def soon_wait(wait_s, pid=None):
     return max(1, min(wait_s, SOON_S + pid % SOON_SPREAD))
 
 
-def slice_end_text(started, left, asks, gaps, plans=0, halted=0):
+def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=()):
     """G-0615: the one line of a loop that ends having begun no task run: why no pull request can come from it.
     G-0652 (e2e30): the holds come first, with counts (answers, gap rows, plans that wait, halted goals). The clock is named only
     when nothing else holds: 22 minutes of held tasks were blamed on the 900 s floor."""
     why = []
+    if stops:  # G-0666a (e2e 31): a task that stopped on its own budget is the cause, not a wait for the owner
+        why.append("a task stopped on its own task budget and nothing else could start: "
+                   + ", ".join(f"goal {g} task {t}" for g, t in stops)
+                   + (f" ({max(left, 0)} s of the slice were left; the panel's yes gives it a new budget)" if left is not None and left >= MIN_BUILD_START_S else ""))
     if asks:
         why.append(f"{asks} task(s) wait for your answer at ask")
     if gaps:
@@ -3553,7 +3578,7 @@ def _slice_end(ctx, st):
         gaps = len(handled_lines(ctx))
         plans = sum(1 for line in every if line.startswith("the plan of goal"))
         halted = sum(1 for line in every if "umwayi goal report" in line)
-        st.note_once(ctx, ("slice_end",), slice_end_text(st.started, _build_left(), asks, gaps, plans, halted))  # G-0660: once per run, not once per loop process
+        st.note_once(ctx, ("slice_end",), slice_end_text(st.started, _build_left(), asks, gaps, plans, halted, tuple(st.stops)))  # G-0660: once per run, not once per loop process
     except Exception:  # noqa: BLE001 - a line of text never changes how the loop ends
         pass
 

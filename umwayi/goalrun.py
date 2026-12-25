@@ -7469,6 +7469,20 @@ def task_cap_crossed(u, acct, task) -> bool:
         return False
 
 
+def task_budget_spent(root, goal, task) -> bool:
+    """G-0666a (e2e 31: three loops picked one task whose 500 UU were spent of 120 UU, and each run stopped at once): True when the mode is open
+    and the task has a whole-number budget with nothing left. `budget_block` is silent in open mode by design, so the pick asks this too.
+    The panel's yes grants a fresh allowance first (`goal._grant_allowance`), which makes this False again. Reads only; False when unreadable."""
+    try:
+        if not budget.open_mode(root):
+            return False
+        t = gs.read_task(root, goal, task)
+        total, spent = t["packet"].get("budget_uu"), int(t.get("spent_uu") or 0)
+        return isinstance(total, int) and not isinstance(total, bool) and spent >= total
+    except (UmwayiError, ValueError, TypeError, KeyError):
+        return False
+
+
 def open_pass_cap(run, u, cap, why, subject, own, own_left, own_budget, goal_left, goal_budget, day_left,
                   per_run):
     """Muse try 6, step 19 (Q-0616): in open mode a spent counted budget starts the run with the per-run cap instead
