@@ -774,6 +774,31 @@ def _publish_goal(ctx, st, repo, goal, busy):
         st.note(ctx, f"Goal publish: goal {goal} was not published ({word}).")
 
 
+def _parallel_ok(ctx, st, repo, goal, own, busy, views) -> bool:
+    """G-0682d (owner flow step 4): True when every other open pull request is the goal pull request of a goal that shares no file
+    with this goal and neither waits for the other, and fewer than `goalfiles.MAX_PARALLEL_PRS` are open. A pull request that is not
+    a goal branch of ours, or a read that fails, is False: the goal waits as before."""
+    others = [n for n in busy if n not in own]
+    if len(others) >= goalfiles.MAX_PARALLEL_PRS:
+        return False
+    try:
+        heads = dict(goalpr.open_heads(repo) or ())
+    except (UmwayiError, OSError, TypeError, ValueError):
+        return False
+    goals = {}
+    for n in others:
+        og = goalpr.goal_of_head(heads.get(n))
+        if og is None or goalpr.task_of_head(heads.get(n)) is not None:
+            return False
+        goals[n] = og
+    hit = goalfiles.parallel_blocker(ctx.root, goal, set(goals.values()), views)
+    if hit is not None:
+        return False
+    n0 = sorted(goals)[0]
+    goalci.once(ctx.say, st.said, "combine_parallel", goal, "", goalfiles.parallel_line(goal, n0, goals[n0]))
+    return True
+
+
 def _combine(ctx, st):
     """Step 18 (Q-0604): publish each ready combined goal as its one pull request. A goal that is not ready waits
     quietly; a conflict says one line that names the two tasks and the file. Nothing is force pushed and no task
@@ -818,7 +843,7 @@ def _combine(ctx, st):
             own = set()
         if own and all(n in busy for n in own):
             continue  # its one pull request is already open
-        if len([n for n in busy if n not in own]) >= limit:
+        if len([n for n in busy if n not in own]) >= limit and not _parallel_ok(ctx, st, repo, goal, own, busy, views):
             goalci.once(ctx.say, st.said, "combine_slot", goal, "",
                         f"Combine waits: pull request #{busy[0]} is open on {repo}. Goal {goal} is published after it is "
                         "merged or closed.")

@@ -11,8 +11,9 @@ What it does, once per slice:
      `umwayi/goalci.py` (an injected `ask` and `runs`; this module starts no process and imports no network library);
   2. the first commit with a decided answer says whether main is green or red. Runs still going, cancelled runs and a
      commit with no runs are undecided and are passed over;
-  3. when main is red, it walks back over the red commits to the last green one. The oldest red commit of that run is the
-     culprit (the first red commit). Its pull request number comes from the merge message;
+  3. when main is red, it walks back over the red commits to the last green one. The oldest red commit of that run whose own
+     checks failed a workflow that failed on the head is the culprit (the flake guard; the read gives workflow names, not test
+     names). Its pull request number comes from the merge message;
   4. a red head must be seen at two reads in a row before anything is queued (a flake or a run that is only late);
   5. it queues one task row for the culprit (never twice for one commit) and says one fixed line.
 
@@ -72,38 +73,41 @@ def read_commits(gh, repo, ask=None):
 
 
 def judge(runs):
-    """(GREEN | RED | UNDECIDED, name of the first failed workflow or "") for the runs of one commit. Pure."""
+    """(GREEN | RED | UNDECIDED, sorted names of the failed workflows) for the runs of one commit. Pure."""
     if not runs:
-        return UNDECIDED, ""
-    for r in runs:
-        if r.get("conclusion") in goalci._FAILED:
-            return RED, _NAME.sub("", str(r.get("workflowName", "")))[:40].strip() or "ci"
+        return UNDECIDED, ()
+    bad = sorted({_NAME.sub("", str(r.get("workflowName", "")))[:40].strip() or "ci" for r in runs
+                  if r.get("conclusion") in goalci._FAILED})
+    if bad:
+        return RED, tuple(bad)
     if all(r.get("status") == "completed" and r.get("conclusion") == "success" for r in runs):
-        return GREEN, ""
-    return UNDECIDED, ""
+        return GREEN, ()
+    return UNDECIDED, ()
 
 
 def find_culprit(commits, state_of):
     """(verdict, head, culprit, check): `verdict` is GREEN, RED or UNDECIDED for the newest decided commit; `head` is that
     commit; for RED `culprit` is the oldest commit of the red run that reaches back to the last green one and `check` names the
-    failed workflow of the head. `state_of(sha)` gives (verdict, name). Pure."""
+    failed workflow of the head. Flake guard: the culprit's OWN runs must have failed a workflow that failed on the head, so a red
+    commit that failed another check (an older, different failure) ends the walk and is never named. `state_of(sha)` gives
+    (verdict, names). Pure."""
     head = None
     culprit = None
-    check = ""
+    names = ()
     for sha, _msg in commits:
-        verdict, name = state_of(sha)
+        verdict, got = state_of(sha)
         if verdict == UNDECIDED:
             continue
         if head is None:
             if verdict == GREEN:
                 return GREEN, sha, None, ""
-            head, check = sha, name
-        if verdict == GREEN:
+            head, names = sha, got
+        if verdict == GREEN or not set(got) & set(names):
             break
         culprit = sha
     if head is None:
         return UNDECIDED, None, None, ""
-    return RED, head, culprit, check
+    return RED, head, culprit, names[0]
 
 
 def pr_number(message):
