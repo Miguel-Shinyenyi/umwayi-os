@@ -85,6 +85,7 @@ LANE_ENV = "UMWAYI_LANE"  # umwayi/goalloop.py: "plan" or "build"; the driver of
 MAX_PLAN_TRIES = 3  # how often one driver tries again to approve a plan both judges accepted and that still waits
 REVIEW_WAIT_S = 3600  # the longest the steps after a slice wait for the review lane of that slice
 PLAN_END_AFTER_S = 30  # the plan lane is not asked to end in its first seconds: it must have started up to be asked
+PANEL_FIRST_LOOK_S = 1  # G-0672p (Q-1326, e2e28: the review lane began 5 minutes after the build loops, which idled): with lanes, the panel is looked at in the first second too
 PANEL_LOOK_S = 60      # how often, during a slice, the driver looks whether the panel has something to do (120 until 2026-12-13)
 MAIN_GOAL_FILE = "main-goal.md"  # the owner's file in the root (deploy/maingoal.py); like a credit reading, it may wait uncommitted
 VOTE_RESERVE = 0.3  # G-0453c: the end of a slice is kept for the panel steps; the goal loops stop at 70 percent of slice_seconds
@@ -765,6 +766,7 @@ class Driver:
         stop = getattr(self, "_loop_deadline", None)
         if stop is not None:  # G-0501: the loop does not start a build it has no time to finish (MIN_BUILD_START_S there)
             env = dict(env, **{LEFT_ENV: str(max(0, int(stop - self.mono())))})
+        env = dict(env, PYTHONUNBUFFERED="1")  # G-0672p (B36, e2e28: many lines shared one stamp): the child's lines come as it prints them, so `_read` stamps each at its own time
         proc = self.spawn(argv or loop_argv(str(self.root)), env)
         tail = collections.deque(maxlen=KEPT_LINES)
         reader = threading.Thread(target=self._read, args=(proc, tail), daemon=True)
@@ -836,7 +838,7 @@ class Driver:
                                  "built. The loop ends after the work in hand and is started again.")
                     # G-0568: no branch for `fix_wanted` here. A fix try runs on its task's own worktree beside the loops (the shared
                     # run lock and its task lock), so it no longer ends them; `start_wanted_fix` starts it in the review lane and after the slice.
-                    elif lanes and tick % PANEL_LOOK_S == 0:
+                    elif lanes and (tick % PANEL_LOOK_S == 0 or tick == PANEL_FIRST_LOOK_S):
                         if not self.review_going() and self.panel_work():
                             if self.review_beside(env):
                                 self._review_starts = getattr(self, "_review_starts", 0) + 1  # G-0618: each start is its own pass, said as such

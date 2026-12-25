@@ -38,6 +38,7 @@ LINE_SAVED = "Session store: saved %s (%d KB)."  # kept for the record; a pass n
 LINE_SUMMARY = "Session store: saved %d changed, %d unchanged, %d KB."  # G-0613: one line per pass (Buildkite style fold of repeated lines)
 BIG_UNIT = 1024 * 1024  # G-0613: a unit over 1 MB is copied at most once in BIG_EVERY_S unless the slice ends
 BIG_EVERY_S = 300
+LINE_HELD = "Session store: %d small pass(es) before this one saved %d changed, %d KB in total."  # G-0672p (B11): small passes after the first say nothing; the next line carries their total
 LINE_LARGEST = "Session store: largest saved: %s."  # G-0666c: folder or agent names and sizes in KB, never a file name
 LINE_SKIPPED = "Session store: %d file(s) over the %d MB file cap were not saved, in %s: %s."  # G-0666c: the unit, then each file name and its size in KB
 LINE_REFUSED = "Session store: %s not saved (it holds a sign in table with rows)."
@@ -347,7 +348,7 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
     slice end, `force`, never waits). G-0642: `force` still skips a unit whose signature or, for a folder, whose content digest is the one
     last copied (the slice end resaved 189 MB that had not changed), and a folder whose files were only touched is not copied. With a `tag`
     each line gets the time and `[tag]`. Never raises: a unit that cannot be copied is left as the store had it."""
-    saved, unchanged, kb = 0, 0, 0
+    saved, unchanged, kb, saved_quiet = 0, 0, 0, False
     sizes, over, waiting, spent = [], [], [], 0  # G-0666c: (unit name, KB) of what was saved, and (unit name, [(file, bytes)]) of what the file cap left out
     say = lambda line: out(stamped(line, tag, clock))  # noqa: E731
     try:
@@ -394,6 +395,17 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
                 spent += int(got)
                 sizes.append((key, max(1, int(got) // 1024)))
         if saved:
+            held = seen.get("q:held", (0, 0, 0))
+            if seen.get("q:said") and kb < 1024 and not force:
+                seen["q:held"] = (held[0] + 1, held[1] + saved, held[2] + kb)  # G-0672p (e2e28: ten `saved 1 changed` lines): counted, said with the next line
+                saved_quiet = True
+            else:
+                saved_quiet = False
+                if held[0]:
+                    say(LINE_HELD % held)
+                    seen.pop("q:held", None)
+                seen["q:said"] = True
+        if saved and not saved_quiet:
             say(LINE_SUMMARY % (saved, unchanged, kb))
             top = sorted(sizes, key=lambda item: -item[1])[:3]
             if kb >= 1024 and top:  # G-0666c: only a pass that wrote a megabyte or more says where it went
