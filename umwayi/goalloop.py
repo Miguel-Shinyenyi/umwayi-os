@@ -3057,6 +3057,25 @@ def _prune_own(ctx, goal, task, st):
     return pruned
 
 
+def goalbudget_ids(root):
+    """G-0681f: the run ids of the ledger now; empty when it cannot be read. Never raises."""
+    try:
+        return frozenset(budget.read_ledger(root).reserves)
+    except Exception:  # noqa: BLE001
+        return frozenset()
+
+
+def settle_notes(root, before, environ=None):
+    """G-0681f: the `Budget: run R reserved ... released` lines of the runs settled since `before` (at most four), only inside a driver slice
+    (`UMWAYI_SLICE_ID`), so a plain run keeps its bytes. Never raises."""
+    try:
+        if not (environ if environ is not None else os.environ).get("UMWAYI_SLICE_ID"):
+            return []
+        return budget.new_settle_notes(budget.read_ledger(root), before)[:4]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def _clear_leftover_task(ctx, goal, task, t, st=None):
     """G-0518 (e2e 15, G-M0024 T-01): the loop's own answer to a wait whose reason is `leftover` when nothing in the way holds
     work: its clean worktree (or only files of the loop's own) is removed, the branch stays, and the task is queued as the
@@ -3499,6 +3518,7 @@ def _pass_steps(ctx, goal, st):
             real_out(start_line.pop())
         real_out(text)
     began = _mono()
+    ids_before = goalbudget_ids(ctx.root)  # G-0681f: the runs the ledger already held, so the end line can name the new ones
     try:
         o = gl._run_one(dataclasses.replace(ctx, out=_out_after_start_line), picked_goal, task if task != gr.next_queued(ctx.root, picked_goal) else None)  # G-0563: the task the pick named, when it is not the one the supervisor takes first
     except gl.AskFirst:
@@ -3511,6 +3531,8 @@ def _pass_steps(ctx, goal, st):
     if o.word != "waiting":  # G-0655: the run's own lines reach the log together, so the end line says how long the run took
         ctx.say(f"Loop: goal {picked_goal} task {task} run ended after {int(max(0, _mono() - began))} s: {o.state or 'no state'}"
                 + (f" ({o.reason})" if o.reason else "") + "." + _loop_name())
+        for note in settle_notes(ctx.root, ids_before):  # G-0681f (e2e33: 0 settle notes in the log): the goal build's own result lines never reach this log
+            ctx.say(note + _loop_name())
         _flush()
     if o.word == "waiting":  # G-0615: the line above said a start; the supervisor read the state again and started nothing
         why = blocked_by(ctx, picked_goal, task, taken)  # G-0621: one line, each blocking filter, as the Kubernetes scheduler event

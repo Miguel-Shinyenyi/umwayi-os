@@ -438,6 +438,16 @@ def settle_note(run: str, reserved: int, reading: units.Reading) -> str:
             f"released {units.uu(max(0, reserved - reading.micros))} UU ({max(0, reserved - reading.micros)} micros).")
 
 
+def new_settle_notes(led: Ledger, before) -> list:
+    """G-0681f: `settle_note` for each run that the ledger reserved after `before` (a set of run ids) and has settled, oldest first."""
+    out = []
+    for run, r in led.reserves.items():
+        s = led.settles.get(run)
+        if run not in before and s is not None:
+            out.append(settle_note(run, r.micros, units.Reading(s.tag, s.micros, "")))
+    return out
+
+
 def settle_checked(u: units.Units, reading: units.Reading, report: dict | None) -> str:
     sha = u.sha256 if u.present else "none (no units.yaml)"
     if report is None:

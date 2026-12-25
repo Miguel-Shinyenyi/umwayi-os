@@ -7,7 +7,12 @@ from pathlib import Path
 from unittest import mock
 
 from deploy import bedrockproxy as bp, sessionstore, snapshot
-from umwayi import agentresults, budget, goalcost
+import dataclasses
+import types
+
+from umwayi import agentresults, budget, goalcost, goalloop, goalrun, units
+from umwayi import goal as gl, goalstate as gs
+from tests.goal import cmdsupport as cs
 
 
 class ProxyFoldTests(unittest.TestCase):
@@ -81,10 +86,13 @@ class MoneyLineTests(unittest.TestCase):
         self.assertIn("the cap of 300 UU counts measured, unknown and in flight work, 1623 UU", budget.cap_split_words(self.METER, 300))
 
     def test_an_unknown_settle_ends_with_its_day(self):
-        led = budget.Ledger() if hasattr(budget, "Ledger") else None
-        self.assertIsNotNone(led)
-        # day_totals counts only the reservations of the asked day, so an unknown settle of yesterday is not in today's meter
-        self.assertEqual(budget.metered(led, "2026-12-25")["unknown"], 0)
+        led = budget.Ledger()
+        led.reserves["r1"] = budget.Reserve("r1", "u-aider", "bedrock-aider", 5_000_000, "2026-12-24")
+        led.settles["r1"] = budget.Settle("r1", "u-aider", "bedrock-aider", units.UNKNOWN, 5_000_000, (), (0, 0, 0, 0), 0, 0)
+        led.reserves["r2"] = budget.Reserve("r2", "u-aider", "bedrock-aider", 3_000_000, "2026-12-24")  # open: in flight, yesterday
+        self.assertEqual(budget.metered(led, "2026-12-24")["unknown"], 500)  # the non empty earlier day holds the charge
+        today = budget.metered(led, "2026-12-25")
+        self.assertEqual((today["unknown"], today["in_flight"], today["metered"], today["spent"]), (0, 0, 0, 0))
 
     def test_no_cost_gap_row_in_open_mode(self):
         rows = [("G-M0110", "T-01", 440, 120)]
@@ -108,6 +116,94 @@ class AgentResultsTests(unittest.TestCase):
         text = "\n".join(lines)
         self.assertIn("| u-bedrock-opencode-gptoss120b | opencode | builder | 1 | 1 |", text)
         self.assertIn("Did not run: u-x.", text)
+
+
+class SettleNoteInLoopTests(unittest.TestCase):
+    def ledger(self):
+        led = budget.Ledger()
+        led.reserves["old"] = budget.Reserve("old", "u-a", "bedrock", 1_000_000, "2026-12-25")
+        led.reserves["new"] = budget.Reserve("new", "u-b", "bedrock", 6_000_000, "2026-12-25")
+        led.settles["new"] = budget.Settle("new", "u-b", "bedrock", units.MEASURED, 100_000, (), (0, 0, 0, 0), 0, 0)
+        return led
+
+    def test_notes_are_for_runs_settled_since_the_window_opened(self):
+        notes = budget.new_settle_notes(self.ledger(), frozenset({"old"}))
+        self.assertEqual(len(notes), 1)
+        self.assertIn("Budget: run new reserved 600 UU, measured 10 UU", notes[0])
+        self.assertIn("released 590 UU", notes[0])
+
+    def test_the_loop_prints_them_only_inside_a_driver_slice(self):
+        with mock.patch.object(budget, "read_ledger", lambda root: self.ledger()):
+            self.assertEqual(goalloop.settle_notes("r", frozenset({"old"}), environ={}), [])
+            got = goalloop.settle_notes("r", frozenset({"old"}), environ={"UMWAYI_SLICE_ID": "1"})
+        self.assertEqual(len(got), 1)
+
+    def test_a_ledger_that_cannot_be_read_gives_no_note(self):
+        with mock.patch.object(budget, "read_ledger", side_effect=OSError):
+            self.assertEqual(goalloop.settle_notes("r", frozenset(), environ={"UMWAYI_SLICE_ID": "1"}), [])
+
+
+class AllowanceWaitsForAStartTests(cs.CmdCase):
+    def setUp(self):
+        super().setUp()
+        self.goal = self.g_approved()
+        t = gs.read_task(self.root, self.goal, "T-01")
+        gs.write_task(self.root, self.goal, "T-01", dict(t, spent_uu=500))
+        gs.change_state(self.root, self.goal, "T-01", "needs owner", "fix_cap", when=self.when, now=self.clock())
+
+    def grant(self):
+        from tests.test_muse_try_06 import _open_units
+        (self.root / "units.yaml").write_text(_open_units("open"), encoding="utf-8")  # open mode: the goal budget does not refuse a panel yes
+        return gl._grant_allowance(dataclasses.replace(self.ctx(), panel="panel_answer"), self.goal, "T-01", "fix_cap")
+
+    def test_no_allowance_while_the_worktree_cap_is_met(self):
+        with mock.patch.object(gl.gg, "leftover", lambda root, goal, task=None: [("cap", "8")]):
+            lines = self.grant()
+        self.assertIn("not added yet", lines[0])
+        self.assertIn("worktree_cap", lines[0])
+        self.assertNotIn("allowance_uu", gs.read_task(self.root, self.goal, "T-01"))
+
+    def test_no_allowance_for_a_leftover_without_a_resume_point(self):
+        with mock.patch.object(gl.gg, "leftover", lambda root, goal, task=None: [("folder", "/x")]), mock.patch.object(gl.gr, "resume_point", lambda *a: None):
+            self.assertIn("leftover", self.grant()[0])
+
+    def test_the_allowance_is_added_when_the_task_can_start(self):
+        with mock.patch.object(gl.gg, "leftover", lambda root, goal, task=None: []):
+            lines = self.grant()
+        self.assertTrue(lines[0].startswith("Allowance: goal"), lines)
+        self.assertGreaterEqual(gs.read_task(self.root, self.goal, "T-01")["allowance_uu"], 1)
+
+
+class AgentResultsEndTests(unittest.TestCase):
+    def test_a_builder_that_ends_blocked_by_a_rule_is_still_a_run(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(root, ignore_errors=True))
+        (Path(root) / ".umwayi").mkdir()
+        (Path(root) / agentresults.SLICE_FILE).write_text('{"slice": "S1"}')
+        run = types.SimpleNamespace(root=root, agent_of=lambda role: "u-bedrock-opencode-gptoss120b")
+        run._last_run = {"builder": (305.0, None)}  # the run ended; `finish` is called before `after_exit` wrote a line
+        goalrun._note_unrecorded(run, "tool_blocked_by_rule")
+        goalrun._note_unrecorded(run, "tool_blocked_by_rule")  # a second finish adds nothing
+        runs = agentresults.read(root)
+        self.assertEqual([(r["a"], r["r"], r["o"]) for r in runs], [("u-bedrock-opencode-gptoss120b", "builder", "refused")])
+        text = "\n".join(agentresults.slice_lines(root, [("u-bedrock-opencode-gptoss120b", "opencode")]))
+        self.assertNotIn("Did not run", text)
+
+    def test_a_role_that_already_has_its_line_gets_no_second_one(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(root, ignore_errors=True))
+        (Path(root) / ".umwayi").mkdir()
+        run = types.SimpleNamespace(root=root, agent_of=lambda role: "u-x")
+        run._last_run = {"builder": (1.0, None)}
+        goalrun._note_result(run, "builder", agentresults.OK)
+        goalrun._note_unrecorded(run, "check_failed")
+        self.assertEqual(len(agentresults.read(root, agentresults.slice_id(root))), 1)
+
+    def test_a_guide_run_is_recorded_with_the_role_guide(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(root, ignore_errors=True))
+        agentresults.record(root, "u-guide", "guide", agentresults.OK, 30)
+        self.assertEqual(agentresults.read(root)[0]["r"], "guide")
 
 
 if __name__ == "__main__":

@@ -2788,6 +2788,19 @@ def _note_result(run, role, outcome, amend=False):
     try:
         began = getattr(run, "__dict__", {}).get("_last_run", {}).get(role)
         agentresults.record(run.root, run.agent_of(role), role, outcome, began[0] if began else 0, amend=amend)
+        run.__dict__.setdefault("_noted", set()).add(role)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _note_unrecorded(run, cause):
+    """G-0681f (e2e33: the 305 s builder run of G-M0128 ended `tool_blocked_by_rule` before `after_exit` ran, so the agent results table said `Did not run`):
+    a run that ended its role without a result line gets one when the task finishes, `refused` for a rule or a denial, `unclear` for any other end.
+    Never raises."""
+    try:
+        for role in list(getattr(run, "__dict__", {}).get("_last_run", {})):
+            if role not in run.__dict__.setdefault("_noted", set()):
+                _note_result(run, role, "refused" if cause in ("tool_blocked_by_rule", "helper_denied") else "unclear")
     except Exception:  # noqa: BLE001
         pass
 
@@ -3186,6 +3199,7 @@ class _Run:
     def finish(self, cause, **kw):
         """Record the end named by `cause` and stop. `reason_for` chooses state and reason."""
         self.defer("finish", (cause,), kw)
+        _note_unrecorded(self, cause)  # G-0681f
         new, reason = gp.reason_for(cause)
         if new == "failed":  # W55a: the fixed cause word goes into the failed entry (a word, never content)
             kw.setdefault("facts", [("cause", {"word": cause})])

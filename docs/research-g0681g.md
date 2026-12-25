@@ -19,8 +19,10 @@ E2E 33 showed three kinds of noise and one unclear figure: 35 proxy lines `call 
 - Incremental backup: rsync copies a file when size or modification time differs, and says that this misses edits that change neither. We keep the signature check and the content hash, and add a size threshold for big units. Source: [rsync man page](https://man.archlinux.org/man/rsync.1.html), [rsync, Wikipedia](https://en.wikipedia.org/wiki/Rsync).
 - Unknown usage: billing systems charge an estimate and settle against the true figure later. Source: [Oracle estimated usage](https://docs.oracle.com/en/cloud/saas/subscription-management/fasmq/how-can-i-bill-using-estimated-usage.html). We keep the estimate (the worst case) and let the day end close it. A true up for a run whose proxy usage is known is not built: the ledger takes one settle per run.
 
+- Settle note: the loop line `run ended after N s` is now followed by the `Budget: run R reserved ... released` line of each run settled during it (at most four), inside a driver slice only (`umwayi/goalloop.py`, `settle_notes`).
+- Allowance: it is not added while the worktree cap is met or a leftover blocks the start, and the next yes adds it (`umwayi/goal.py`, `_cannot_start_now`).
+- Agent results: a task that finishes before `after_exit` (a rule blocked a tool, a denial, a stop) now leaves a line for each role that ran (`umwayi/goalrun.py`, `_note_unrecorded`). This was the cause for the G-M0128 builder: `after_block` finished the task first.
+
 ## Open questions
 
-- Should a Bedrock aider run with no token report be re-priced from the proxy usage file by run word? It would turn unknown into measured. It needs the settle code in `umwayi/agents.py`.
-- The settle note `Budget: run R reserved ...` prints in the run's result lines. The driver log does not forward a goal build's result lines, so it never shows there.
-- The builder run of G-M0128 was missing from the agent results table. The record code and the table round trip pass in a test; the cause in the Modal run is not found.
+- A Bedrock aider run with no `Tokens:` line settles as unknown (worst case). The proxy usage file would price it, but the launcher runs as root and the project user cannot read that file (`deploy/proxylaunch.py`, `separated`). A usage reply from the proxy would change its guard (POST only), which is an owner decision. Not built.
