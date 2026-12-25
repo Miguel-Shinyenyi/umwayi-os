@@ -1505,7 +1505,7 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
     roles = shadow.judges_for(builder, names, used_seed, f"plan {goal}", root=root)
     if shadow.seats_line(roles):
         out(shadow.seats_line(roles))
-        for text in shadow.rotation_lines(roles):  # G-0437
+        for text in shadow.rotation_lines(roles, once=True):  # G-0437
             if rolerotation.once(("seat", text)):  # G-0614: once per slice
                 out(text)
     try:
@@ -2143,7 +2143,7 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"answer {goal} {task}", root=root)
     if shadow.seats_line(roles):
         out(shadow.seats_line(roles))
-        for text in shadow.rotation_lines(roles):  # G-0437
+        for text in shadow.rotation_lines(roles, once=True):  # G-0437
             if rolerotation.once(("seat", text)):  # G-0614: once per slice
                 out(text)
     try:

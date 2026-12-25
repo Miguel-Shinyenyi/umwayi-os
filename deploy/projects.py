@@ -316,6 +316,13 @@ def main(argv=None, out=print) -> int:
     return 0
 
 
+def exit_code(result) -> int:
+    """G-0668 (B43, e2e 31): the exit code the manual run ends with: the slice's own `exit` when it is a non-zero whole number, else 0.
+    Before this, `modal run` said exit 0 for a slice that ended with exit 2. Pure."""
+    code = result.get("exit") if isinstance(result, dict) else None
+    return code if isinstance(code, int) and not isinstance(code, bool) and 0 < code < 256 else 0
+
+
 def result_text(result, now=None) -> str:
     """G-0655: the end of a manual slice as lines with a time, not the raw dict of the project function. A result that is no dict
     is shown as it is, after the time. Words, ids and numbers only (the dict holds nothing else)."""

@@ -852,11 +852,20 @@ def seats_line(roles) -> str | None:
             f"(vote {roles.vote} of the rotation).")
 
 
-def rotation_lines(roles) -> list:
-    """G-0437: one fixed line for each seat that a helper holds again because no other candidate was left."""
+_ROTATION_SAID = set()  # G-0668 (B19): the repeat lines already said in this process
+
+
+def rotation_lines(roles, once=False) -> list:
+    """G-0437: one fixed line for each seat that a helper holds again because no other candidate was left.
+    G-0668 (B19, e2e 31 said one line four times): with `once` a line already given in this process is not given again."""
     from umwayi import rolerotation
     seats = {"judge1": roles.judges[0], "judge2": roles.judges[1], "reserve": roles.reserve}
-    return [rolerotation.repeat_line(seats[r], r) for r in getattr(roles, "repeats", ()) if seats.get(r)]
+    lines = [rolerotation.repeat_line(seats[r], r) for r in getattr(roles, "repeats", ()) if seats.get(r)]
+    if not once:
+        return lines
+    fresh = [line for line in lines if line not in _ROTATION_SAID]
+    _ROTATION_SAID.update(fresh)
+    return fresh
 
 
 def headroom_ticks(root, helpers, ticks) -> dict:

@@ -1726,6 +1726,7 @@ class Driver:
 
     def start_judge_slice(self) -> None:
         """G-0453: a new slice stamp for `deploy/judgeslice.py`: the judges out for the last slice are in again."""
+        self._panel_fault = False  # G-0668: a new slice tries the panel again
         try:
             from deploy import judgeslice
             judgeslice.begin(self.root, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.now())))
@@ -1842,6 +1843,8 @@ class Driver:
         if why is not None:
             if why and self._something_waits():  # G-0383 (Q-1113): a skip is said once, and only when something waits
                 self.out(LINE_NO_VOTE.format(project=self.p.id, why=why))
+            return 0
+        if getattr(self, "_panel_fault", None):  # G-0668 (B12): a PanelError is the same each time, so the slice does not try it again
             return 0
         taken = phase == "first" and getattr(self, "_answers_taken", False)  # G-0476: the answers of this slice ran before the pull requests
         done = getattr(self, "_done_first", 0) if phase == "late" or taken else 0
@@ -2031,6 +2034,7 @@ class Driver:
                     vote_answer(goal, task, who, self.vote_time_ok)
         except Exception as e:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel could not vote on what waits ({_fault_words(e)}).")  # G-0666b: the same words in both lines
+            self._panel_fault = _fault_is_fixed(e)  # G-0668 (B12)
         self.step_until(None)
         total = self._tally("votes", done) or done  # G-0618: the slice total over every pass and program, as the words say
         self.out(f"Panel: {total} votes this slice" + (f" ({done} in this pass)" if total != done else ""))  # G-0344 point 4: each vote spends helper allowance, so the count is said
@@ -3049,6 +3053,12 @@ class Driver:
             self.out(f"Project {self.p.id}: {sent} message(s) sent, {failed} not sent.")
         except Exception:  # noqa: BLE001  telling the owner never changes how the slice ended
             self.out(f"Project {self.p.id}: the owner could not be told.")
+
+
+def _fault_is_fixed(e) -> bool:
+    """G-0668 (B12): True for a PanelError, a fixed umwayi sentence that a second try in the same slice would repeat. Other faults may pass."""
+    from umwayi import panel
+    return isinstance(e, panel.PanelError)
 
 
 def _fault_words(e) -> str:

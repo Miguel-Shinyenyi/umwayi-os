@@ -181,7 +181,8 @@ def state_of(cli, home, env, runner=subprocess.run, which=None) -> str:
             return UNKNOWN  # G-0647: a failed usage call is not proof of a missing sign in
         return SIGNED if code == 0 else NOT_SIGNED
     if cli in PROBE:
-        code, text, timed = run_status([path, *PROBE[cli]], env, runner, timeout=PROBE_TIMEOUT_S)
+        from umwayi import agents  # G-0668 (Q-1357): the probe runs with the environment of a real run: no GH_TOKEN, GITHUB_TOKEN or other credential name
+        code, text, timed = run_status([path, *PROBE[cli]], agents.route_env(env), runner, timeout=PROBE_TIMEOUT_S)
         if code not in (0, None) and not timed and USAGE_402.search(text or "") and not SIGNIN_WORDS.search(text or ""):
             return OUT_OF_USAGE  # G-0655: a helper that answers 402 is signed in and out of free usage: no sign in notice helps it
         return judge(code, text, timed)

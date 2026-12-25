@@ -253,7 +253,11 @@ def probe():
 def once(project: str, slice_seconds: int = 1800, test_mode: bool = False):
     """One manual slice. G-0534: `--test-mode` lifts the daily rate counters for this slice only (deploy/testmode.py); the argument
     goes to the project function like slice_seconds, and the container turns test mode on in the driver's environment."""
-    print(pj.result_text(FUNCTIONS[pj.find(PROJECTS, project).id].remote(slice_seconds, test_mode)))  # G-0655: lines with a time, not the raw dict
+    result = FUNCTIONS[pj.find(PROJECTS, project).id].remote(slice_seconds, test_mode)
+    print(pj.result_text(result))  # G-0655: lines with a time, not the raw dict
+    code = pj.exit_code(result)  # G-0668 (B43): a slice that failed ends the command with its own exit code, not 0
+    if code:
+        raise SystemExit(code)
 
 
 @app.local_entrypoint()

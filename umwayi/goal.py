@@ -835,6 +835,9 @@ def _discard_row(ctx, row, plans, word, owner_file=""):
         ctx.say(f"Queue row {row.id} went round goal creation {plans} times but could not be closed. It is passed over.")
 
 
+ROW_RULE = " Plan only what this row states. Quote the row's own words in the plan and solve that problem, not a nearby one."  # G-0668 (B33, e2e 31 G-M0124)
+
+
 def _next_text(ctx):
     """The goal text of `goal next`: the row `_next_row` chooses, by its id, its title and its recommendation (the
     guide needs what the row says, not only its title)."""
@@ -845,7 +848,7 @@ def _next_text(ctx):
     text = f"Plan the queue task {row.id}: {row.title}"
     more = " ".join((row.recommendation or "").split())
     if more:
-        text = (text + ". What the row says: " + more)[:gs.MAX_TEXT]
+        text = (text + ". What the row says: " + more)[:gs.MAX_TEXT - len(ROW_RULE)] + ROW_RULE  # G-0668 (B33)
     if taskqueue.asks_the_owner(row.title):  # G-0506: the row is a question; the answer is a plan for the gap
         text = (text[:gs.MAX_TEXT - len(roundloop.ASK_BLOCK)] + roundloop.ASK_BLOCK)[:gs.MAX_TEXT]
     try:  # G-0437: the judges' reasons of the newest refused plan of this row, as data after the row's own words
@@ -978,7 +981,7 @@ def _print_show(ctx, goal, proposal=None, builder=None, tester=None):
         if g["approved"]:
             ctx.say("  The plan is approved: this proposal is information only. Nothing applies it, and no approved "
                     "budget changes.")
-    elif g["plan"] is not None:
+    elif g["plan"] is not None and not _shadow_run(ctx):  # G-0668 (B39): in shadow mode no user adds roles, the panel does
         ctx.say(PROPOSAL_HINT)
 
 

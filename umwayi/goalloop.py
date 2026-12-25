@@ -402,6 +402,11 @@ def _start_block(ctx, st, goal, task, busy):
         if hit:
             st.note(ctx, goalfiles.skip_line(goal, task, *hit))
             return "files"
+    if not gs.task_free(ctx.root, goal, task):  # G-0668 (Q-1355): a sibling loop runs this task, so pick another instead of losing the lock
+        if ("lock", goal, task) not in st.skipped:
+            st.skipped.add(("lock", goal, task))
+            st.note(ctx, f"Loop: goal {goal} task {task} is held by another run, so it is passed over.")
+        return "lock"
     return None
 
 
@@ -2511,6 +2516,7 @@ def _plan_once(ctx, goal, g, st):
                 st.plan_held.append("no row")
                 return "nothing"
             ctx.warn(f"Loop: no plan was made. {_plan_error_text(ctx, e, before, row)}")
+            _note_burned_id(ctx, before)  # G-0668 (B34)
             _note_plan_failure(ctx, st, used, before)
             return "failed"
         new = [name for name in gs.list_goals(ctx.root) if name not in before]
@@ -2524,6 +2530,8 @@ def _plan_once(ctx, goal, g, st):
                     ctx.say(line)
             if row is not None and new:
                 ctx.say(f"Loop: goal {new[-1]} was planned from queue row {row.id} ({row.title}) and no plan came of it.")
+            elif new:
+                _note_burned_id(ctx, before)  # G-0668 (B34): a goal id was taken and no line said so
             ctx.warn(f"Loop: no plan was made. {(warned or said or ['goal next refused.'])[-1]}")
             _note_plan_failure(ctx, st, used, before)
             return "failed"
@@ -2540,6 +2548,17 @@ def _plan_once(ctx, goal, g, st):
         st.plan_fail_hist = []
         return "made"
     return "nothing"
+
+
+def _note_burned_id(ctx, before):
+    """G-0668 (B34, e2e 31: G-M0125): a planning run that fails after it took a goal id leaves a goal with no plan and no line. One line names
+    the id and says no plan came of it. Reads only; says nothing when no id was taken or the records cannot be read."""
+    try:
+        new = [name for name in gs.list_goals(ctx.root) if name not in before]
+    except UmwayiError:
+        return
+    if new:
+        ctx.say(f"Loop: goal {new[-1]} was created and no plan came of it. Its id is not used again.")
 
 
 def _plan_error_text(ctx, e, before, row):
@@ -2567,6 +2586,17 @@ def _plan_error_text(ctx, e, before, row):
     return text
 
 
+def _plan_lock_busy(ctx) -> bool:
+    """G-0668: True when another planning run holds the plan lock now. A probe: the lock is taken and let go. Reads only."""
+    try:
+        with gr.plan_lock(ctx.root):
+            return False
+    except gs.GoalLockBusy:
+        return True
+    except (UmwayiError, OSError):
+        return False
+
+
 def _keep_ready(ctx, goal, st):
     """Step 9 (G-0134): call `goal next` once in a loop run, and never approve its plan. The lines of that command are
     held until it ends: a plan shows them all, a refusal shows one line only. No open task row says nothing.
@@ -2582,6 +2612,9 @@ def _keep_ready(ctx, goal, st):
     if lane() == BUILD_LANE:  # a build lane never plans: the plan lane of its project does, unless a gap row waits (G-0652)
         gap = _gap_row_next(ctx)
         if not gap:
+            return "skipped"
+        if _plan_lock_busy(ctx):  # G-0668 (B15): the plan lane holds the plan lock, so a build lane would only lose it
+            st.note_once(ctx, ("plan_lock", "build"), "Loop: a planning run holds the plan lock, so this build lane leaves the gap row to it.")
             return "skipped"
     gl.free_held_rows(ctx)  # G-0641: where planning waits, a gap row whose plan was made or refused is still freed
     left = _build_left()
@@ -3476,12 +3509,31 @@ def _say_block(ctx, st, key, head, items, extra=()):
         _memo_put(ctx, key, (digest, memo[1], True))
 
 
+def without_handled(lines, handled):
+    """G-0668 (B17, B22): the owner list and the handed list were read apart, so one task could stand on both (a gap row made between
+    the two reads). A task is on one list: an owner line `goal G task T ...` is dropped when a handed or blocked line names the same
+    goal and task. Other lines stay. Pure."""
+    seen = set()
+    for line in handled:
+        m = re.match(r"goal (\S+) task (\S+) ", line)
+        if m:
+            seen.add(m.groups())
+    out = []
+    for line in lines:
+        m = re.match(r"goal (\S+) task (\S+) ", line)
+        if not (m and m.groups() in seen):
+            out.append(line)
+    return tuple(out)
+
+
 def _say_waiting(ctx, st):
     """Before a wait: the list of what waits for the owner, said again only when it changed since the last time. The
     budget mode note is not an item: it follows the list unnumbered and is not counted (G-0612)."""
     every = tuple(waiting_for_owner(ctx))
     notes = tuple(line for line in every if line.startswith(_BUDGET_NOTE))
-    lines = tuple(line for line in every if line not in notes)
+    done = tuple(handled_lines(ctx))
+    blocked = tuple(blocked_lines(ctx))  # G-0635
+    lines = without_handled(tuple(line for line in every if line not in notes), done + blocked)  # G-0668 (B17, B22): one answer per task
     if lines:
         memo = _memo_get(ctx, "budget_note")  # G-0635: the long mode note is said again only when it changed or an hour passed
         again = memo is None or memo[0] != saidmemo.digest(notes) or ctx.now - memo[1] >= OWNER_LIST_AGAIN_S
@@ -3491,13 +3543,11 @@ def _say_waiting(ctx, st):
     else:
         _memo_drop(ctx, "owner")
     st.waiting = lines
-    done = tuple(handled_lines(ctx))
     if done:
         _say_block(ctx, st, "handled", "Handled, no action for you", done)
     else:
         _memo_drop(ctx, "handled")
     st.handled = done
-    blocked = tuple(blocked_lines(ctx))  # G-0635
     if blocked:
         _say_block(ctx, st, "blocked", "Blocked, the panel cannot free it", blocked)
     else:
