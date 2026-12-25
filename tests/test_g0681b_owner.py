@@ -90,7 +90,7 @@ class LoginTests(unittest.TestCase):
 
 
 class SigninGapTests(unittest.TestCase):
-    def run_gap(self, shadow, missing, now, since):
+    def run_gap(self, shadow, missing, now, since, closed=False):
         import json
         import tempfile
         from pathlib import Path
@@ -102,7 +102,7 @@ class SigninGapTests(unittest.TestCase):
                 Path(d, container.SIGNIN_SINCE_FILE).write_text(json.dumps(since))
             fake = types.SimpleNamespace(id="Q-1")
             with mock.patch("umwayi.panelbackup.shadow_on", return_value=shadow), \
-                    mock.patch.object(gapfeed, "closed_gap", return_value=False), mock.patch.object(gapfeed, "is_full", return_value=False), \
+                    mock.patch.object(gapfeed, "closed_gap", return_value=closed), mock.patch.object(gapfeed, "is_full", return_value=False), \
                     mock.patch.object(taskqueue, "add_row", side_effect=lambda *a: (added.append(a), (fake, True))[1]), \
                     mock.patch("deploy.shadow.log_today", return_value="2026-12-25"):
                 got = container.signin_gap(types.SimpleNamespace(), d, missing, now, said.append)
@@ -111,18 +111,29 @@ class SigninGapTests(unittest.TestCase):
 
     def test_a_gap_row_after_24_hours_only(self):
         got, said, added, kept = self.run_gap(True, {"muse"}, 1000, None)
-        self.assertEqual((got, added, kept), ([], [], {"muse": 1000}))  # first sight: the time starts
-        got, said, added, kept = self.run_gap(True, {"muse"}, 1000 + container.SIGNIN_GAP_S, {"muse": 1000})
+        self.assertEqual((got, added, kept["since"]), ([], [], {"muse": 1000}))  # first sight: the time starts
+        got, said, added, kept = self.run_gap(True, {"muse"}, 1000 + container.SIGNIN_GAP_S, {"since": {"muse": 1000}})
         self.assertEqual(got, ["Q-1"])
         self.assertEqual(len(added), 1)
         self.assertIn("helper muse", added[0][2])
         self.assertIn("(reason config)", said[0])
 
     def test_signed_in_loses_its_time_and_no_row_outside_shadow_mode(self):
-        got, _said, added, kept = self.run_gap(True, set(), 5, {"muse": 1})
-        self.assertEqual((got, added, kept), ([], [], {}))
-        got, _said, added, _kept = self.run_gap(False, {"muse"}, 10 ** 9, {"muse": 1})
+        got, _said, added, kept = self.run_gap(True, set(), 5, {"since": {"muse": 1}})
+        self.assertEqual((got, added, kept), ([], [], {"since": {}, "queued": {}}))
+        got, _said, added, _kept = self.run_gap(False, {"muse"}, 10 ** 9, {"since": {"muse": 1}})
         self.assertEqual((got, added), ([], []))
+
+
+    def test_a_closed_row_is_queued_again_after_seven_days(self):
+        t0 = 10 ** 6
+        state = {"since": {"muse": 1}, "queued": {"muse": t0}}
+        got, _said, added, _kept = self.run_gap(True, {"muse"}, t0 + container.SIGNIN_AGAIN_S - 1, state, closed=True)  # fake clock: one second early
+        self.assertEqual((got, added), ([], []))
+        got, said, added, kept = self.run_gap(True, {"muse"}, t0 + container.SIGNIN_AGAIN_S, state, closed=True)
+        self.assertEqual(got, ["Q-1"])
+        self.assertEqual(kept["queued"], {"muse": t0 + container.SIGNIN_AGAIN_S})
+        self.assertIn("helper muse", said[0])
 
 
 class PlanStartTests(unittest.TestCase):

@@ -896,17 +896,18 @@ def copilot_check(project, environ, which, marked=(), runner=None) -> str:
         return ""
 
 
-SIGNIN_SINCE_FILE = ".umwayi/signin-since.json"  # {cli: epoch of the first slice that saw it not signed in}, beside the readiness marks
+SIGNIN_SINCE_FILE = ".umwayi/signin-since.json"  # {"since": {cli: epoch of the first slice that saw it not signed in}, "queued": {cli: epoch of its gap row}}
 SIGNIN_GAP_S = 24 * 3600
+SIGNIN_AGAIN_S = 7 * 24 * 3600  # a gap row closed with no renewed sign in is queued again after this long
 LINE_SIGNIN_GAP = "Gap queued: %s for helper %s (reason config): not signed in for 24 hours (shadow mode, no user)."
 
 
 def signin_gap(project, root, missing, now, out, chown=os.chown, owner=None) -> list:
     """G-0681b (e2e33: `muse login` told a person in a run with no user): in shadow mode a helper that stays not signed in over 24 hours,
-    across slices, becomes one gap row for goal creation (cause word `config`, `gapfeed.SHADOW_CAUSES`), one row per helper at a time (the
-    same title is never queued twice or after it was closed). The helper is already benched by its `sign_in` mark for 24 hours
-    (`roleseats.LOGIN_S`), so nothing is benched here. `missing` is the CLIs that are not signed in now; a CLI that is signed in loses its
-    time. Returns the row ids queued. Never raises."""
+    across slices, becomes one gap row for goal creation (cause word `config`, `gapfeed.SHADOW_CAUSES`), one row per helper at a time. A row
+    that was closed with the helper still not signed in is queued again 7 days after it was queued (`SIGNIN_AGAIN_S`), same title. The
+    helper is already benched by its `sign_in` mark for 24 hours (`roleseats.LOGIN_S`), so nothing is benched here. `missing` is the CLIs
+    that are not signed in now; a CLI that is signed in loses its times. Returns the row ids queued. Never raises."""
     queued = []
     try:
         import json
@@ -916,16 +917,23 @@ def signin_gap(project, root, missing, now, out, chown=os.chown, owner=None) -> 
             return queued
         path = Path(root, SIGNIN_SINCE_FILE)
         try:
-            seen = json.loads(path.read_text(encoding="utf-8"))
+            old = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            seen = {}
-        seen = {k: v for k, v in (seen if isinstance(seen, dict) else {}).items() if k in missing and isinstance(v, (int, float))}
+            old = {}
+        old = old if isinstance(old, dict) else {}
+
+        def clean(key):
+            got = old.get(key)
+            return {k: v for k, v in (got if isinstance(got, dict) else {}).items() if k in missing and isinstance(v, (int, float))}
+        seen, was = clean("since"), clean("queued")
         for cli in sorted(missing):
             seen.setdefault(cli, int(now))
             if now - seen[cli] < SIGNIN_GAP_S:
                 continue
             text = "helper %s sign in%s: sign in again or bench it for good; its sign in stayed missing over 24 hours" % (cli, gapfeed.MARK)
-            if len(text) > taskqueue.MAX_TITLE or "|" in text or gapfeed.closed_gap(root, text):
+            if len(text) > taskqueue.MAX_TITLE or "|" in text:
+                continue
+            if gapfeed.closed_gap(root, text) and now - was.get(cli, 0) < SIGNIN_AGAIN_S:
                 continue
             if gapfeed.is_full(root) and taskqueue.find_open(root, "task", text) is None:
                 continue
@@ -933,11 +941,13 @@ def signin_gap(project, root, missing, now, out, chown=os.chown, owner=None) -> 
             row, added = taskqueue.add_row(Path(root), "task", text, "Plan this gap as a task. Answering this queue item starts nothing.",
                                            shadow.log_today(root, None), True)
             if added:
+                was[cli] = int(now)
                 out(LINE_SIGNIN_GAP % (row.id, cli))
                 queued.append(row.id)
-        if seen != (json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None):
+        new = {"since": seen, "queued": was}
+        if new != old:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(seen, sort_keys=True), encoding="utf-8")
+            path.write_text(json.dumps(new, sort_keys=True), encoding="utf-8")
             if owner:
                 try:
                     chown(str(path), *owner)

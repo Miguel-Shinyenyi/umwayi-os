@@ -20,11 +20,11 @@ Merged and tested in `tests/test_g0681b_owner.py`. `needsyou.owner_cause(..., sh
 - The ledger asked that the `Ask me first` text of the fix try not say `counted` when it was: in shadow mode the line now reads `was NOT counted` with no owner wording; outside shadow it is unchanged.
 - `python3 -m deploy.websearch` returned nothing (no `ddgs`), so the WebSearch tool was used; the Kubernetes page snippet did not show the words `level-triggered`, so only the loop idea is cited.
 
-- 2026-12-25 (G-0681b, follow up): a helper that stays not signed in over 24 hours across slices becomes one gap row (cause word `config`, `container.signin_gap`, the first sight is kept in `.umwayi/signin-since.json` beside the readiness marks, one row per helper, never again after it was closed). The helper is already benched by its `sign_in` readiness mark for 24 hours (`roleseats.LOGIN_S`), so nothing new is benched.
+- 2026-12-25 (G-0681b, follow up): a helper that stays not signed in over 24 hours across slices becomes one gap row (cause word `config`, `container.signin_gap`, the first sight is kept in `.umwayi/signin-since.json` beside the readiness marks, one row per helper; a row closed with the helper still not signed in is queued again 7 days after it was queued, same title, `container.SIGNIN_AGAIN_S`). The helper is already benched by its `sign_in` readiness mark for 24 hours (`roleseats.LOGIN_S`), so nothing new is benched.
 - `Loop: no plan was made. Ask me first: the planning run ... did not start` (N7-B4) comes from `goal.py` (`next_goal`), not from the loop function. In shadow mode it now says the queue row stays and the next plan pass tries again.
 - Named actions (publish, push to main, money) stay owner only in shadow mode. Checked: `rules.yaml` has the No rules `no-money`, `no-money-amount`, `no-push-main`, `no-publish`; `shadowresolve.ask_ok` answers only a block whose answer was `Ask me first` and refuses every No, and `STILL_USER` lists them. A No block is never answered: the panel files its block as a task row (`gapfeed.feed_rule_block`, G-0671), which answers nothing.
 - Fix try wording: the old text `no fix try ... was counted` was read against `goal.fix_run` (`counted` is true only when the try events grew by one). It says not counted exactly when no try was used, so the change is wording only (shadow mode says `was NOT counted`, no `Ask me first`).
 
 ## Open questions
 
-- A sign in cannot be renewed by the panel. If the gap row is closed without a renewed sign in, the helper is not queued again; should a closed row be reopened after a week?
+- The panel cannot renew a sign in. Is a 7 day wait between two gap rows for one helper the right pace?
