@@ -574,16 +574,6 @@ def eligible(root, kind, environ=None, now=None) -> list:
 LINE_INDEPENDENT = "Draw: tester independent: %s (builder helper %s, tester helper %s)."  # G-0681d (RB-25)
 
 
-def independent_first(names, builder, helper_of) -> list:
-    """G-0681d (RB-25, e2e33: builder u-vibe-build and tester u-vibe): `names` (testers, in the draw's order) with the ones whose helper is not the
-    builder's helper first, the order kept inside each part. Never a refusal (W9-Q2: the same helper is only a warning): with no other helper left
-    the order stays. Pure."""
-    names = list(names)
-    mine = helper_of(builder) or ""
-    other = [n for n in names if (helper_of(n) or "") != mine or not mine]
-    return other + [n for n in names if n not in other]
-
-
 def independent_line(builder, tester, helper_of) -> str:
     a, b = helper_of(builder) or "?", helper_of(tester) or "?"
     return LINE_INDEPENDENT % ("yes" if a != b else "no", a, b)

@@ -330,6 +330,9 @@ class RowsOfCycleEightTests(unittest.TestCase):
             raise subprocess.TimeoutExpired("x", 1)
 
         self.log(inner).run(self.root, "u-codex", vote_prompt())
+        self.assertNotIn("u-codex", judgelimit.out_today(self.root))  # the two timeouts rule of G-0481 stays: one is not enough
+        self.log(inner).run(self.root, "u-codex", vote_prompt())
+        self.assertIn("u-codex", judgeslice.out_slice(self.root))
         self.assertIn("u-codex", judgelimit.out_today(self.root))
         self.assertTrue(any("30 minutes" in x for x in self.said), self.said)
 
@@ -343,10 +346,9 @@ class RowsOfCycleEightTests(unittest.TestCase):
         self.assertIn("voted again", driver.revet_line("G-M0129", "approved", 3))
         self.assertIn("voted again", driver.revet_line("G-M0129", "approved", None))
 
-    def test_a_tester_of_another_helper_than_the_builder_goes_first(self):  # RB-25
+    def test_the_tester_independence_is_a_line_and_never_a_reorder(self):  # RB-25
         helper = {"b": "vibe", "t1": "vibe", "t2": "codex"}.get
-        self.assertEqual(roleseats.independent_first(["t1", "t2"], "b", helper), ["t2", "t1"])
-        self.assertEqual(roleseats.independent_first(["t1"], "b", helper), ["t1"])  # never a refusal
+        # only a line: the pinned rotation of the testers (tests.test_g0504_role_draw) keeps its order, so independence is told, never forced
         self.assertEqual(roleseats.independent_line("b", "t1", helper), "Draw: tester independent: no (builder helper vibe, tester helper vibe).")
         self.assertIn("independent: yes", roleseats.independent_line("b", "t2", helper))
 

@@ -174,6 +174,8 @@ class JudgeLog:
                 if self.bad.get(agent) is True:
                     if judgeslice.fail(root, agent, immediate=agent in self.hard):
                         self.out(judgeslice.LINE % agent)
+                        if agent in self.timed and judgelimit.mark(root, agent, until=int(time.time()) + TIMEOUT_OUT_S, now=time.time()):
+                            self.out(LINE_TIMEOUT_OUT % agent)  # G-0681d (N7-C4): out for the slice by the old rule (two in a row); the next slice keeps it out 30 minutes
                 elif self.bad.get(agent) is False:
                     judgeslice.ok(root, agent)
                 self._streak(root, agent)
@@ -200,8 +202,6 @@ class JudgeLog:
         try:
             if self.last.get(agent) is not None and agent not in self.silent and (agent in self.retried or agent in self.one_word):
                 judgeslice.remember_shape(root, agent, "reminder")  # G-0681d (N7-C3): it answered only after a repair
-            if agent in self.timed and agent not in judgelimit.out_today(root) and judgelimit.mark(root, agent, until=int(time.time()) + TIMEOUT_OUT_S, now=time.time()):
-                self.out(LINE_TIMEOUT_OUT % agent)  # G-0681d (N7-C4)
             if agent in self.silent:
                 n = judgeslice.silent(root, agent)
                 if n >= judgeslice.SILENT_LIMIT and judgelimit.mark(root, agent, until=int(time.time()) + SILENT_OUT_S, now=time.time()):

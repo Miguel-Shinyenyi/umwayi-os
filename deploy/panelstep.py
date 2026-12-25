@@ -1140,7 +1140,8 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
         testers = testers or roleseats.all_eligible(root, "tester")
         if builders:
             ordered = roleseats.lru(root, "builder", next_builders(builders, last_roles["builder"], (mine.get("guide"),)), helper_of)
-            aged_first = _aged_first(root, "builder", ordered, helper_of)  # G-0681d (RB-20): aging is the rule that no helper waits for ever, so the Bedrock alternation never moves it back
+            aged_first = _aged_first(root, "builder", ordered, helper_of)
+            aged_first = aged_first if ordered and ordered[0] == aged_first else None  # only when aging really decided the first place (a helper never seated goes before any aged one, G-0680g)  # G-0681d (RB-20): aging is the rule that no helper waits for ever, so the Bedrock alternation never moves it back
             bedrock = roleseats.bedrock_names(root)  # G-0583: the free Bedrock credits are used: one Bedrock builder for each other builder while the stop is clear
             if any(b in bedrock for b in ordered):
                 clear = roleseats.bedrock_clear(root)
@@ -1164,7 +1165,6 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
             turn = [(t, _tester_words(root, t, approved)) for t in roleseats.lru(root, "tester", next_builders(testers, last_roles["tester"], (builder, mine.get("guide"))), helper_of)]
             turn = [(t, w) for t, w in turn if w is not None]
             t_order, tester_repeat = rolerotation.order([t for t, _w in turn], held.get("tester"), helper_of)  # G-0439: the repeat line only when no other candidate was left
-            t_order = roleseats.independent_first(t_order, builder, helper_of)  # G-0681d (RB-25): a tester of another helper than the builder's goes first
             turn = [next(t for t in turn if t[0] == n) for n in t_order][:TESTER_TRIES]  # G-0504: the next testers in the draw's order (a refused one passes to the next), then the last one as the fall back
             why = ""
             bad_testers = set()  # G-0677p: a tester whose agent check did not pass is not tried again for this builder

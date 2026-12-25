@@ -178,18 +178,14 @@ class SplitRecheckTests(RoundCase):
         self.assertTrue(self.said("Plan round 1 of 6 for goal"), self.out)
         self.assertEqual(self.owner_reasons(), [], "the split went back for a new plan, not to the owner")
 
-    def test_a_plan_split_with_no_reason_is_rechecked_twice_and_the_owner_gets_it(self):  # G-0515
+    def test_a_plan_with_a_judge_that_gave_no_verdict_line_and_no_reserve_waits_for_the_next_slice(self):  # G-0515, changed by G-0681d on purpose
+        # a reply with text and no verdict line is an abstention (never a reject), so with no reserve left there is no split to recheck: the vote waits
         self.verdicts = {"muse-code": "prose", "opencode": "accept"}
         goal = self.row_goal()
-        self.assertEqual(self.vote(goal), "owner", self.out)
-        for n in range(1, 3):
-            self.assertTrue(self.said(f"Panel: the plan of goal {goal} split (reason unclear), recheck {n} of 2."), (n, self.out))
-        self.assertFalse(self.said("recheck 3 of"))
-        self.assertEqual(gs.read_goal(self.root, goal)[gs.PLAN_RECHECKS_KEY], 2)
-        self.assertEqual(self.owner_reasons(), ["judges_split"])
-        self.out.clear()
-        self.assertEqual(self.vote(goal), "owner")
-        self.assertFalse(self.said("recheck"), "the two are used: no more votes for a split")
+        self.assertEqual(self.vote(goal), "wait", self.out)
+        self.assertTrue(self.said("counted as an abstention (unclear)"), self.out)
+        self.assertFalse(self.said("recheck"), self.out)
+        self.assertEqual(self.owner_reasons(), [], "an abstention is not a split and never goes to the owner")
 
     def test_a_recheck_prompt_carries_the_reject_word_and_the_files_and_the_first_vote_does_not(self):  # G-0515
         prompts = []
@@ -296,13 +292,15 @@ class NoSilentJudgeTests(RoundCase):
             with self.subTest(cause=cause):
                 self.out.clear()
                 got, jl, _goal = self.run_vote(cause, "reserve-j")
-                reason = "judges_split" if cause in ("no verdict line", "empty reply") else "gate_asks"  # a real reject of unclear, or two real accepts
+                reason = "gate_asks"  # G-0681d on purpose: a reply with no verdict is an abstention too, so the reserve sits in and two real accepts remain
                 self.assertTrue(self.said(f"goes to the owner ({reason})"), (cause, self.out))
                 self.assertFalse(self.said("gave no answer"), (cause, self.out))
                 self.assertFalse(self.said("the vote on the plan of goal"), (cause, self.out))
                 if cause in ("no verdict line", "empty reply"):
-                    self.assertIn(("muse-code", True), self.asked, "the one word ask came before the reject")
-                    self.assertEqual(jl.last["muse-code"].codes, ("unclear",))  # a real reject with the reason unclear
+                    self.assertIn(("muse-code", True), self.asked, "the one word ask came before the abstention")
+                    self.assertIsNone(jl.last["muse-code"])  # G-0681d on purpose: an abstention, not a reject with the reason unclear
+                    self.assertTrue(self.said("sits in for it"), (cause, self.out))
+                    self.assertEqual(jl.last["reserve-j"].verdict, "accept")
                 else:
                     self.assertTrue(self.said("sits in for it") or self.said("rotation seats reserve-j"), (cause, self.out))
                     self.assertEqual(jl.last["reserve-j"].verdict, "accept")

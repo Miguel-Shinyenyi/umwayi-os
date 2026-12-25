@@ -1,4 +1,5 @@
 """G-0670i (e2e31 audit rows B20, F3, B1, X14, F4, B8). Fakes only: planted roots, no network, no subprocess."""
+import re
 import io
 import tempfile
 import unittest
@@ -48,7 +49,7 @@ class SeatWords(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, redirect_stdout(buf):
             for _ in range(3):
                 shadow._say_not_drawn(Path(d), ["muse"], set(), {"muse"}, set(), set())
-        self.assertEqual(buf.getvalue(), "Panel seat: muse not drawn: off.\n")
+        self.assertEqual(re.sub(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ ", "", buf.getvalue()), "Panel seat: muse not drawn: off.\n")  # G-0681d on purpose: the default say puts the time in front
 
 
 class SilentLabel(unittest.TestCase):

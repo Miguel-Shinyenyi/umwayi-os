@@ -1,6 +1,7 @@
 """G-0677u: honest labels and quieter draw lines (Modal run e2e32), and the aging rule of the builder draw. Fakes only, no network."""
 from __future__ import annotations
 
+import re
 import io
 import json
 import tempfile
@@ -52,7 +53,7 @@ class SeatLabels(unittest.TestCase):
             buf = io.StringIO()
             with redirect_stdout(buf):
                 shadow._say_not_drawn(root, ["u-codex"], set(), set(), set(), set())
-            self.assertEqual(buf.getvalue(), "Panel seat: u-codex not drawn: exit_2 (the helper exited with code 3).\n")
+            self.assertEqual(re.sub(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ ", "", buf.getvalue()), "Panel seat: u-codex not drawn: exit_2 (the helper exited with code 3).\n")  # G-0681d on purpose: the default say puts the time in front
 
     def test_a_mark_without_a_code_keeps_the_plain_word(self):
         d, root = _root()
@@ -61,7 +62,7 @@ class SeatLabels(unittest.TestCase):
             buf = io.StringIO()
             with redirect_stdout(buf):
                 shadow._say_not_drawn(root, ["u-codex"], set(), set(), set(), set())
-            self.assertEqual(buf.getvalue(), "Panel seat: u-codex not drawn: exit_2.\n")
+            self.assertEqual(re.sub(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ ", "", buf.getvalue()), "Panel seat: u-codex not drawn: exit_2.\n")  # G-0681d on purpose
 
     def test_the_seat_block_is_said_once_per_slice_unless_the_state_changes(self):
         d, root = _root()
