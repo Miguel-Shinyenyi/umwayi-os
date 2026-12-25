@@ -250,6 +250,9 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
     _guard(ctx)
     if kill.stopped(kill.state(ctx.root)):  # W9.R7.1: before anything is made
         raise AskFirst(f"{rules.ASK}: {kill.reason(kill.state(ctx.root))} Nothing was made or started.")
+    if gr.worktrees_full(ctx.root) and not gr.free_worktrees(ctx.root) and gr.worktrees_full(ctx.root):  # G-0681a: no goal id is taken for a plan that cannot start
+        raise AskFirst(f"{rules.ASK}: the planning run did not start (worktree_cap: eight worktrees exist and none could be given back). "
+                       "No goal was made and no id was used.")
     if goalbudget.plan_budget_problem(plan_budget_uu, _per_run(ctx)):
         raise Refused(f"--plan-budget-uu must be a whole number from 1 to limits.per_run ({_per_run(ctx)} UU). "
                       "Nothing was made.")
@@ -1765,14 +1768,10 @@ def _answer(ctx, goal, task, word):
                     leftover = gg.leftover(ctx.root, goal, task)
                 except (UmwayiError, ValueError, OSError):
                     leftover = None
-                if leftover is not None and len(leftover) == 1 and leftover[0][0] == "task-branch":
-                    ctx.say(queued, *rerun_lines(t), *allowance_note,
-                            f"If the branch {leftover[0][1]} is still there, the next start stops as leftover until "
-                            f"you remove it with git branch -d {leftover[0][1]}.")
-                else:
-                    ctx.say(queued, *rerun_lines(t), *allowance_note,
-                            "If the task's worktree or branch is still there, the next start stops as leftover until you remove it "
-                            "with git worktree remove.")
+                # G-0681a: the start clears its own task's leftover itself (`goalrun.clear_own_leftover`, `park_leftover_branch`); no command for the owner
+                ctx.say(queued, *rerun_lines(t), *allowance_note,
+                        "If the task's worktree or branch is still there, the start clears it by itself first: a clean tree is removed, "
+                        "changes are saved beside the task file, a branch is parked under a kept name. Nothing is deleted.")
     else:
         ctx.say(f"Goal {goal} task {task} is stopped. Its worktree stays until you remove it.")
     return OK
@@ -2786,10 +2785,9 @@ def fix_run(ctx, goal, task):
                 "--run")
         return OK
     code = o.exit if o.exit in (NO, ASK) else NO
-    if o.word == "worktree_cap":  # G-0679c: one fixed line; the cap check runs before the try starts, so no try was used
-        ctx.warn(f"Fix try of task {task} of goal {goal} was NOT counted (worktree_cap: eight task worktrees exist). It starts again "
-                 f"after the cleanup. Fix tries: {len(after)} ({failed} failed).")
-        return code
+    if o.word == "worktree_cap":  # G-0679c, G-0681a: the try swept before it said this, so nothing could be given back: no promise of a cleanup
+        raise AskFirst(f"Fix try of task {task} of goal {goal} was NOT counted (worktree_cap: eight task worktrees exist and none could be "
+                       f"given back, every one is being worked on). Fix tries: {len(after)} ({failed} failed)")
     lead = rules.ASK if code == ASK else "No"
     ctx.warn(f"{lead}: no fix try of task {task} of goal {goal} was counted ({o.word or 'refused'}). "
              f"Fix tries: {len(after)} ({failed} failed).")

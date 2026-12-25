@@ -985,6 +985,52 @@ def leftover(root, goal: str, task: str | None = None) -> list:
     return found
 
 
+def worktree_count(root) -> int:
+    """G-0681a: how many folders count toward `MAX_WORKTREES`: the folders in the worktree root plus the worktrees git lists under it,
+    counted by name, as `leftover` counts them. Reads only."""
+    wt = worktree_root_of(real_root(root))
+    names = set()
+    if os.path.isdir(wt) and not os.path.islink(wt):
+        try:
+            names = set(os.listdir(wt))
+        except OSError:
+            pass
+    return len(names | {posixpath.basename(p) for p in _under(root, listed(root))})
+
+
+def unlisted_folders(root) -> list:
+    """G-0681a: the folders in the worktree root that git does not list and whose name is a task or plan name of umwayi
+    (`g-NNNN-t-NN`, `g-NNNN-plan`). They hold no registered work, yet each counts toward the cap. Sorted full paths. Reads only."""
+    wt = worktree_root_of(real_root(root))
+    if not os.path.isdir(wt) or os.path.islink(wt):
+        return []
+    known = {posixpath.basename(p) for p in _under(root, listed(root))}
+    try:
+        names = os.listdir(wt)
+    except OSError:
+        return []
+    return sorted(wt + "/" + n for n in names if n not in known and _NAME.fullmatch(n))
+
+
+def park_unlisted(root, path: str) -> str:
+    """G-0681a: move one unlisted folder (`unlisted_folders`) out of the worktree root into `<root>-kept/` under a free name. A
+    rename on one filesystem: nothing is deleted and nothing is copied. Returns the new path, or '' when it was not moved."""
+    wt = worktree_root_of(real_root(root))
+    if posixpath.dirname(path) != wt or path not in unlisted_folders(root) or _lstat(path) is None:
+        return ""
+    kept = wt + "-kept"
+    try:
+        os.makedirs(kept, mode=ROOT_MODE, exist_ok=True)
+        for n in range(1, 100):
+            dest = f"{kept}/{posixpath.basename(path)}.{n}"
+            if _lstat(dest) is None:
+                os.rename(path, dest)
+                return dest
+    except OSError:
+        return ""
+    return ""
+
+
 # G-0518: the files the loop's own runs leave in a worktree: a mark folder of umwayi and the caches of the test runs of the
 # builder, the tester and the check. They are untracked, hold no work and are not a change that makes a tree "not clean". One list.
 OWN_NOISE_DIRS = (".umwayi", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache")
@@ -1386,6 +1432,25 @@ def reclaim(root, goal: str, task: str, tip: str) -> Removal:
     if not (isinstance(tip, str) and _SHA.fullmatch(tip)):
         raise ValueError("bad tip")
     return _remove_clean(root, goal, task, tip)
+
+
+def remove_idle(root, goal: str, task: str) -> Removal:
+    """G-0681a: give back the clean worktree of a task nobody works on when its head is already held by the task branch (the tree
+    may be behind the tip, which `reclaim` refuses). Nothing the branch lacks can be lost. No force, the branch stays."""
+    _ids(goal, task)
+    path = worktree_path(real_root(root), goal, task)
+    try:
+        check_path(root, path, must_exist=True)
+        head = run_git("head", root, worktree=path)
+        if not head.ok or not _SHA.fullmatch(head.text()):
+            return Removal(False, "not at base")
+        if not run_git("branch_has_tip", root, BRANCH=task_branch(goal, task, _prefix(root)), TIP=head.text()).ok:
+            return Removal(False, "not at base")
+    except PathRefused:
+        return Removal(False, "gone" if _lstat(path) is None else "git refused")
+    except (GitError, Refused):
+        return Removal(False, "git refused")
+    return _remove_clean(root, goal, task, head.text())
 
 
 def remove_plan(root, goal: str, base: str | None = None) -> Removal:

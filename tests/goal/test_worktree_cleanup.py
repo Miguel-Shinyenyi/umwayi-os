@@ -205,10 +205,12 @@ class ReclaimTests(CleanupCase):
         self.assertIn(self.branch(old), self.branches())
 
     def test_a_cap_that_nothing_can_be_given_back_for_still_asks_the_owner(self):
+        # G-0681a (on purpose): a tree with changes is now saved and given back (tests/test_g0681a_jam.py), so the cap that still holds is
+        # one whose task is being worked on: its task lock is held.
         old = self.idle()
         (self.wt(old) / "left.txt").write_text("not committed\n", encoding="utf-8")
         goal, scripts = self.second()
-        with mock.patch.object(gg, "MAX_WORKTREES", 1):
+        with mock.patch.object(gg, "MAX_WORKTREES", 1), gs.task_lock(self.root, old, "T-01"):
             out = self.run_task(goal, "T-01", scripts)
         self.assertEqual((out.state, out.word), ("needs owner", "worktree_cap"), out)
         self.assertTrue(self.wt(old).exists())

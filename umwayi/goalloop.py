@@ -1552,6 +1552,21 @@ def _retry_failed(ctx, goal, st):
                     st.note(ctx, f"Loop: the fix try of goal {g} task {t['id']} waits: another umwayi goal run works on it."
                                  + (" It is asked for again after a wait." if n <= RETRY_BUSY_MAX else ""))
                     return True
+                if gr.worktrees_full(ctx.root):
+                    # G-0681a (e2e33: "starts again after the cleanup" 13 times, no cleanup ever ran): sweep first, announce the start only
+                    # when a slot is free. A full root that nothing can free backs off (2, 4, 8 passes) and says so once per goal.
+                    freed = gr.free_worktrees(ctx.root)
+                    if freed:
+                        st.note(ctx, gr.WORKTREE_SWEEP_LINE.format(n=len(freed)))
+                    if not freed and gr.worktrees_full(ctx.root):
+                        n = (busy[1] if busy else 0) + 1
+                        st.busy[key] = (st.passes + 2 ** min(n, RETRY_BUSY_MAX), n)
+                        st.idle = True
+                        st.note_once(ctx, ("cap_wait", g, t["id"]), f"Loop: the fix try of goal {g} task {t['id']} waits: eight worktrees exist and none "
+                                     "could be given back, every one is being worked on. It is asked for again after a wait; no try was used.")
+                        if goal == ALL:
+                            continue
+                        return True
                 st.held.add(key)
                 if holder:
                     ctx.say(f"Loop: goal {g} task {t['id']} was answered and its pull request is open. Fix try {failed + 1} of "
@@ -3453,7 +3468,8 @@ def _pass_steps(ctx, goal, st):
     if pick is None:
         st.idle = not worked
         waits = _queued_waits(ctx, held, halted, full)
-        st.note(ctx, none_queued_line(ctx) if not waits else "Loop: no task can start now. Waiting for a merge.")  # G-0583 (Q-1281): with no queued task the wait is for a plan, not a merge
+        # G-0681a (e2e33: "Waiting for a merge" with no pull request open): the merge is named only when a finished task or a holder waits for one
+        st.note(ctx, none_queued_line(ctx) if not (waits and (waiting or held)) else "Loop: no task can start now. Waiting for a merge.")  # G-0583 (Q-1281): with no queued task the wait is for a plan, not a merge
         for line in waits:
             st.note(ctx, line)
         for g, v in sorted(_file_stuck(ctx).items())[:6]:  # G-0677t (RC35, RC21): why nothing can start, once per goal and holder
