@@ -61,6 +61,7 @@ from umwayi import goalproven
 from umwayi import goalsplit
 from umwayi import goalvet
 from umwayi import goalvote
+from umwayi import research
 from umwayi import switches
 
 MAIN_GOAL = "main-goal.md"
@@ -1090,11 +1091,20 @@ def repair_checks(reply):
         return None
 
 
+LINE_RESEARCH = "Grow: research for module %s: %s."
+LINE_NO_ROLE = "Grow: an answer of role %s was not accepted: no research."
+
+
+def module_topic(text, module) -> str:
+    """G-0682b (owner flow step 2): the research topic of one module (umwayi/research.py module_topic)."""
+    return research.module_topic(text, module)
+
+
 def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
          max_per_day=DEFAULT_MAX_PER_DAY, judges=DEFAULT_JUDGES,
          kind=DEFAULT_KIND, limits=None,
          evidence_limit=EVIDENCE_LIMIT, max_proven=DEFAULT_MAX_PROVEN,
-         proven_all=False, guide=None, environ=None) -> dict:
+         proven_all=False, guide=None, environ=None, collect=None) -> dict:
     """Run one pass from the main goal to a vetted tree.
 
     root holds the main goal file; ask(role, prompt) is the panel;
@@ -1108,6 +1118,13 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
     guide agent so the excerpt step knows whose prompt each ask builds:
     the project key rules, every doubt means the map only, and the
     pass line says so.
+
+    G-0682b: with research on (UMWAYI_RESEARCH, default on), collect(topic,
+    today) is called once for the current module before the first ask
+    (deploy/growresearch.py passes it); every prompt then carries the stored
+    research block of that module, and an answer with no `Sources:` line
+    that names stored research is asked once more, then not accepted: it
+    reads as no answer, with the fixed line of the plan check.
 
     An ask that returns nothing readable counts toward max_asks but
     never toward the day bound on readable asks, so a pass of failed
@@ -1278,11 +1295,46 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                                      "The day is at its bound on asks.")
         return found
 
+    env_ = os.environ if environ is None else environ
+    rtopic = module_topic(text, module)
+    research_on = research.enabled(env_) and bool(rtopic)
+    excerpt_notes = list(excerpt_notes)
+    if research_on:
+        got = None
+        if callable(collect):
+            try:
+                got = collect(rtopic, today)
+            except Exception:  # noqa: BLE001  a collection never stops the pass
+                got = None
+        found["research"] = {"topic": rtopic, "collected": got, "refused": 0}
+        excerpt_notes.append(LINE_RESEARCH % (module, "stored research found" if research.matching(base, rtopic)
+                                                else ("none possible" if got is False else "none stored yet")))
+
     def _day_ask():
         """One ask toward the day: only a readable reply counts."""
         calls["day"] += 1
 
     def _panel(role, prompt):
+        """G-0682b: the one ask path. The research block goes into the prompt; an answer with no valid `Sources:` line is re-asked
+        once (it counts as an ask), then read as no answer. The `Sources:` line is cut before a stage parser sees the reply."""
+        if not research_on:
+            return _panel_raw(role, prompt)
+        asked = research.put_in(prompt, research.block(base, rtopic, today))
+        reply = _panel_raw(role, asked)
+        if not reply:
+            return reply
+        ok, line = research.check_reply(base, reply, rtopic, today, env_)
+        if not ok:
+            reply = _panel_raw(role, research.put_in(asked, "Your last answer was refused: " + line))
+            ok, line = research.check_reply(base, reply, rtopic, today, env_) if reply else (False, "")
+        if not ok:
+            found["research"]["refused"] += 1
+            if found["research"]["refused"] == 1:
+                excerpt_notes.append(LINE_NO_ROLE % role)
+            return ""
+        return research.strip_sources(reply)
+
+    def _panel_raw(role, prompt):
         if calls["n"] >= max_asks:
             raise _Stop("bound")
         if paused is None and calls_today + calls["n"] >= MAX_CALLS_PER_DAY:
