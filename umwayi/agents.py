@@ -3314,6 +3314,10 @@ class _Run:
         if late is not None:  # another run reserved the room between the check above and this write
             if receiver is not None:
                 receiver.stop()
+            if isinstance(late, str):  # G-0684b: the Bedrock stop line, the same refusal as the check above
+                why = self.log(f"Refused agent {a.name}: {late}", "the limits fitted, then the 5 percent stop was checked again under the ledger lock", "Nothing was started.")
+                code = 3 if late == bedrockgate.NO_READING else 2
+                return self.result(code, [f"agent: {late}. {not_started} (exit {code})"], why)
             trouble.report(root, "budget_race", self.clock())
             text = budget.refused_text(a.name, late)
             why = self.log(text, "the limits fitted, then another run reserved the room before this one was written",
@@ -3352,6 +3356,9 @@ class _Run:
                 f = budget.fit(led, u, a.name, ledger_platform(a), day, cap_uu)
                 if not f.ok:
                     return None, f, given
+                stop = self._bedrock_stop(led) if is_bedrock_route(a) else None  # G-0684b: the 5 percent stop again under the ledger lock, so two starts side by side cannot both pass before either reserves
+                if stop is not None:
+                    return None, stop, given
                 taken = given is not None and given in led.reserves
                 run = given if given is not None and not taken else secrets.token_hex(8)
                 why = self._budget_log(
@@ -3364,6 +3371,13 @@ class _Run:
             return why, None, run
         except UmwayiError as e:
             return str(e).rstrip(". "), None, given
+
+    def _bedrock_stop(self, led) -> str | None:
+        try:
+            readings = credits.read(self.root)
+        except ConfigError:
+            readings = None
+        return bedrockgate.check(readings, led, self.clock(), budget.harness_names(self.root))
 
     def _ask_budget(self, need_uu: int) -> str:
         title = f"Spend up to {need_uu} UU on agent {self.agent.name}?"
