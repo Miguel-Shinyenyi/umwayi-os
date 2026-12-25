@@ -718,6 +718,10 @@ def _next_row(ctx, sweep=False):
             why = refusalnote.cause_of(ctx.root, counted[-1][0]) or _REFUSED_WORDS.get(counted[-1][1].get("refused"), "")
             if why:
                 ctx.say(f"Goal creation: row {row.id} is planned again because plan {len(counted)} was refused: {why}.")
+        if gapfeed.MARK in row.title and sum(1 for r in opened if gapfeed.MARK in r.title) > 1 and (str(ctx.root), row.id, len(counted)) not in _PICK_SAID:
+            _PICK_SAID[(str(ctx.root), row.id, len(counted))] = True  # C7 (e2e31): why this gap row and not an older one
+            ctx.say(f"Goal creation: row {row.id} is picked first among {sum(1 for r in opened if gapfeed.MARK in r.title)} gap rows: "
+                    f"it holds {blocking.get(row.id, 0)} task(s). The row that holds the most goes first, then the oldest.")
         ctx.say(roundloop.round_line(row.id, len(counted), cap))
         if asks:
             ctx.say(f"{asks} older queue row(s) ask you to decide about a gap and were passed over: nothing is planned from them.")
@@ -731,6 +735,7 @@ def _next_row(ctx, sweep=False):
     return None
 
 
+_PICK_SAID: dict = {}  # (root, row, plans) -> said: the pick line comes once per round
 _TWIN_SAID: dict = {}  # (root, row, twin) -> said: one line per pair
 _ROUND_SAID: dict = {}  # (root, row, plans) -> said: the wait line comes once per round, as a controller logs a state change
 _REFUSED_WORDS = {"builder": "the guide made no plan that could be built", "context": "the guide had too little context",

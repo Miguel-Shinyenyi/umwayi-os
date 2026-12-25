@@ -2492,6 +2492,10 @@
    "seconds": 7.0,
    "shard": 4
   },
+  "tests/test_g0671k_loop.py": {
+   "seconds": 7.0,
+   "shard": 7
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 7

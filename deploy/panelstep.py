@@ -1973,6 +1973,9 @@ def shadow_fix(root, goal: str, task: str, *, voted: bool, auto=False, environ=N
         if not voted and owner_only(root, goal, task, auto=auto, environ=environ, rows=rows, needed=needed) is None:
             return None  # a vote could still answer it: the judges are asked first
         if not shadowresolve.gap_wait_ok(reason, blocked):
+            if isinstance(blocked, dict) and blocked.get("answer") == "No":  # G-0671 (B26): the wait stays as it is; the gap is one queue task row
+                from umwayi import gapfeed
+                gapfeed.feed_rule_block(Path(root), goal, task, shadow.log_today(root, when))
             return "user", panel.owner_why(reason, blocked, 0, tester_all_passed(root, goal, task))
         if gl.handled_gap(Path(root), goal, task, reason) is not None:
             return "handed", "its gap row is open"
