@@ -302,6 +302,22 @@ def repeat_cause(events):
     return None
 
 
+def last_try_no_commit(events):
+    """G-0677q: True when the last failed fix try of the task ended `no_commit` (the builder left nothing to commit). The
+    next try then goes to another builder, as a retry scheduler moves a failing job to another node (e2e32: the same Aider
+    builder failed three tries in a row, each exit 0 with no commit). Only events of the fixed shape count."""
+    last = None
+    for e in events or ():
+        if not isinstance(e, dict) or e.get("kind") != FIX_TRY_KIND or not isinstance(e.get("data"), dict):
+            continue
+        data = e["data"]
+        if not ({"try_n", "result"} <= set(data) <= {"try_n", "result", *FIX_TRY_OPTIONAL}):
+            continue
+        if _whole(data["try_n"]) and data["try_n"] >= 1 and data["result"] == "failed":
+            last = data.get("cause")
+    return last == "no_commit"
+
+
 def failed_tries(events):
     """The number of failed fix tries of a task: its `fix_try` events whose result is `failed`. Only events of the
     fixed shape count; any other event or a bad one is left out."""

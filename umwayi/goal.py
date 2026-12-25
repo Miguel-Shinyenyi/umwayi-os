@@ -1135,6 +1135,44 @@ def _pair_checked(ctx, guide, builder, tester, model, effort, tester_model, test
     return b, t, model, effort
 
 
+APPROVE_LOCK_S = 10  # G-0677q: how long `goal approve` waits for the goal lock before it refuses (a busy lock is a wait)
+APPROVE_LOCK_POLL_S = 0.5  # the first wait; each next wait doubles up to APPROVE_LOCK_CAP_S, with jitter
+APPROVE_LOCK_CAP_S = 5.0
+
+
+def lock_backoff(attempt, rand=None):
+    """G-0677q (auditor RB-lock): the wait before take number `attempt` + 2 of a busy lock: exponential from APPROVE_LOCK_POLL_S, cap
+    APPROVE_LOCK_CAP_S, with jitter (half fixed, half random) so callers that wait together do not take the lock in step. The idea of
+    the retry schedulers (Buildkite, Kubernetes Jobs): back off, never hammer."""
+    import random
+    base = min(APPROVE_LOCK_CAP_S, APPROVE_LOCK_POLL_S * (2 ** attempt))
+    return base / 2 + (rand() if rand else random.random()) * base / 2
+
+
+def _approve_locked(ctx, sleep=None, rand=None):
+    """The goal lock for `goal approve`, waited for up to APPROVE_LOCK_S seconds with backoff and jitter. The loop and another
+    approval hold the lock for a moment at a time, so a try at once lost to them and the panel counted a candidate
+    as failed (e2e32: seven in one goal). The same fixed Refused line as before when the wait runs out."""
+    if sleep is None:
+        try:
+            sleep = ctx.env().sleep
+        except Exception:  # noqa: BLE001  no environment: plain sleep
+            sleep = time.sleep
+    waited, attempt = 0.0, 0
+    while True:
+        try:
+            lock = gs.lock(ctx.root)
+            lock.__enter__()
+            return lock
+        except gs.GoalLockBusy:
+            if waited >= APPROVE_LOCK_S:
+                raise Refused("Another umwayi goal command holds the goal lock. Nothing changed.") from None
+            step = min(lock_backoff(attempt, rand), APPROVE_LOCK_S - waited)
+            sleep(step)
+            waited += step
+            attempt += 1
+
+
 def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budget_uu, budgets=(), keep=None,
             tester_model="", tester_effort="", plan_hours=None, wait_hours=None, accept_proposed=None, turns=None):
     """The owner's approval of a plan (W9.R5.5, W9.R5.6). Refused (2, nothing changed) unless every check passes.
@@ -1154,11 +1192,7 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
     _owner(ctx, {"type": "panel_approve", "goal": goal})
     _guard(ctx)
     _exists(ctx, goal)
-    try:
-        lock = gs.lock(ctx.root)
-        lock.__enter__()
-    except gs.GoalLockBusy:
-        raise Refused("Another umwayi goal command holds the goal lock. Nothing changed.") from None
+    lock = _approve_locked(ctx)  # G-0677q: a busy lock is a wait, not a failed candidate
     try:
         _tamper_check(ctx)
         _housekeeping(ctx, holding=True)
