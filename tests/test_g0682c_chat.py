@@ -224,6 +224,17 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue((work / "main-goal.md").is_file())
 
 
+class Page(unittest.TestCase):
+    def test_the_agree_button_is_in_the_page_and_its_mark_is_the_verdict_line(self):
+        ui = Path(__file__).resolve().parents[1] / "accounts-ui"
+        html = (ui / "project.html").read_text(encoding="utf-8")
+        js = (ui / "app.js").read_text(encoding="utf-8")
+        self.assertIn('id="chat-agree" hidden', html)
+        mark = re.search(r'AGREE_MARK = "([^"]+)"', js).group(1)
+        self.assertIn(mark, chatwire.VERDICT_LINE)  # the page and the reply agree on the words
+        self.assertIn('{ text: "agree" }', js)  # the button sends the word through the same chat send
+
+
 class Source(unittest.TestCase):
     def test_the_new_code_has_no_em_dash_and_no_shadow_word(self):
         for rel in ("deploy/chatwire.py", "tests/test_g0682c_chat.py"):

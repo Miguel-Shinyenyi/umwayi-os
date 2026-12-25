@@ -21,9 +21,10 @@ Show which proven ideas the new chat path copies. Rule: the panel does not save 
 - 2026-12-25: the research topic is a fixed text, not the user's words. Privacy rule: the user's text goes only to the project's own helpers that the data rule allows.
 - 2026-12-25: a chat with fewer than three allowed helpers answers but proposes no goal.
 - 2026-12-25: the chat does not call the warm up turn of the helpers after `agree`. The driver reads `main-goal.md` when the queue runs low.
+- 2026-12-25 (owner, via the coordinator): no helper warm up inside the web request. `agree` writes the file and the driver reads it when the queue runs low.
+- 2026-12-25: `accounts-ui/project.html` has a hidden Agree button. `app.js` shows it only while the panel's last message holds the verdict line, and a click sends the word `agree` through the same chat send.
 - 2026-12-25: three older tests that drive `panel_reply_from_env` set `UMWAYI_RESEARCH=0`, so they stay about the data rule and the wiring. Research has its own tests.
 
 ## Open questions
 
-- Should `agree` also run the warm up turn of every helper (`maingoal._warm_helpers`)? Not done: it is a long helper run inside a web request.
-- Should a web chat also show a button next to the word `agree`? Not done: the page is not part of this task.
+- None open.
