@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from deploy import autocount, driver, panelstep
+from deploy import autocount, driver, judgeslice, panelstep
 from tests.test_g0437_panel_answers_needs_you import Base, RoundCase
 from tests.test_g0441_recheck_loops import LIST
 from umwayi import taskqueue
@@ -200,9 +200,11 @@ class QueueCountTests(RoundCase):
         self.assertEqual(self.slice(), ["recheck"], self.out)
         self.assertEqual(autocount.read_count(self.root, "2026-12-22"), 1)
         self.verdicts = {}
+        judgeslice.begin(self.root, "slice-2")  # G-0640 (a): a verdict is kept for its slice only, so the next slice asks the judges again
         self.assertEqual(self.slice(), ["answered"], self.out)
         self.assertEqual(autocount.read_count(self.root, "2026-12-22"), 2)
         taskqueue.add(self.root, "decision", "Rotate the key", "Do it.", self.when)
+        judgeslice.begin(self.root, "slice-3")
         self.assertEqual(self.slice(), ["recommended"], self.out)
         self.assertEqual(autocount.read_count(self.root, "2026-12-22"), 2)
 

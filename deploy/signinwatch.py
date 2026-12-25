@@ -12,13 +12,12 @@ makes the rest of the flow: tell the owner once, wait without blocking, pick the
      poll=1&since=ID` (docs.ntfy.sh/subscribe/api). A reply is one word of data about the sign in: `done` (probe now) or `skip` (stop
      asking and probing for `SKIP_S`), optionally followed by one helper name. Anything else is ignored. A reply never runs a command.
 
-Names, fixed words and counts only. The network is used only here, through `fetch` and `post`, which a test replaces."""
+Names, fixed words and counts only. The network is used only in `deploy/notify.py` (`poll_get`, `_post`); `fetch` and `post` here are the seams a test replaces."""
 from __future__ import annotations
 
 import json
 import os
 import re
-import urllib.request
 from pathlib import Path
 
 from deploy import notify
@@ -51,12 +50,7 @@ def parse_reply(text, clis) -> tuple | None:
     return word, cli
 
 
-def _get(url: str) -> str:
-    with urllib.request.urlopen(url, timeout=notify.TIMEOUT_S) as r:  # noqa: S310  the scheme and host are checked in `read_replies`
-        return r.read(1 << 18).decode("utf-8", "replace")
-
-
-def read_replies(environ, since, fetch=_get) -> tuple:
+def read_replies(environ, since, fetch=notify.poll_get) -> tuple:
     """([texts], newest id). One poll of the reply topic; nothing when the name is not set or the server is not usable. Never raises, never
     prints the topic or the URL."""
     topic, server = environ.get(REPLY_TOPIC_ENV, ""), environ.get(notify.SERVER_ENV, notify.DEFAULT_SERVER)

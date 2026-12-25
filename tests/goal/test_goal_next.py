@@ -63,7 +63,7 @@ class GoalNextTests(NextCase):
         self.assertFalse(g["stopped"])
         self.assertEqual(gs.list_tasks(self.root, goal), [])  # no task file: none approved, none queued, none started
         self.assertEqual(self.children.started(), 1)  # only the guide's planning run
-        self.assertIn(f"Goal {goal} has a plan that waits for you.", "\n".join(self.out))
+        self.assertIn(f"Goal {goal} has a plan that waits for the panel, which decides first.", "\n".join(self.out))  # G-0635: the panel is on in this test, so the plan waits for the panel, which decides first (the old text is the panel-off wording)
 
     def test_the_task_row_stays_open(self):
         """Only the decision row that every waiting plan adds is new; the task row is neither answered nor closed."""

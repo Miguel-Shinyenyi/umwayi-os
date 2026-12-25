@@ -244,6 +244,13 @@ def _post(url: str, data: bytes, headers: dict) -> int:
         return r.status
 
 
+def poll_get(url: str) -> str:
+    """GET one URL and return up to 256 KiB of text. The only read of the network; the caller checks the scheme and host
+    (`signinwatch.read_replies`)."""
+    with urllib.request.urlopen(url, timeout=TIMEOUT_S) as r:  # noqa: S310  the scheme and host are checked by the caller
+        return r.read(1 << 18).decode("utf-8", "replace")
+
+
 def _print(line: str) -> None:
     print(line, flush=True)
 
