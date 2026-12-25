@@ -22,9 +22,10 @@ The owner's flow steps 2 and 7. The stage that turns a module into goals (`umway
 - 2026-12-25 (G-0682b): `research.builder_line` and `keep_builder_line` read the builder's own `Research:` line and store it as an item (who `builder line`).
 - Off with `UMWAYI_RESEARCH=0`, as for plans. No new env name.
 
+- 2026-12-25 (G-0682b, close): `goalrun._Run.keep_builder_research` stores the builder's `Research:` line (from the last lines it printed) after a build. `orient._research` uses `research.current_topic` (the current module and its section, else the head of the goal), so it ranks by the module. `goaltalk.run_talk` took its ask without research: `research=(root, topic, today)` now routes each ask through the same check (one re-ask, fixed line `not accepted: no research`). `deploy/maingoal.py` `_tree_talk` collects and passes it.
+
 ## Open questions
 
-- Nothing yet calls `research.keep_builder_line`. The builder report is read in `umwayi/goalrun.py`, which another builder owns. One call after a build report would complete it.
-- `orient._research` still matches against the head of the whole main goal. It benefits from the ranking, not from a module topic. It lives in `umwayi/orient.py`, outside this task.
+- None open for this task. A real Modal run of the grow pass and the goal talk has not been done.
 
 Links: [panel.md](panel.md), [goals.md](goals.md).

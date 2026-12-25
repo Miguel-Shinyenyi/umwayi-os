@@ -1093,23 +1093,11 @@ def repair_checks(reply):
 
 LINE_RESEARCH = "Grow: research for module %s: %s."
 LINE_NO_ROLE = "Grow: an answer of role %s was not accepted: no research."
-RESEARCH_AIM_MAX = 200
 
 
 def module_topic(text, module) -> str:
-    """G-0682b (owner flow step 2): the research topic of one module, `MODULE: first words of its own section`. The module name
-    comes first, so the ranking in umwayi/research.py weighs it most. Pure; the aim is empty when the section has no text."""
-    lines, aim, on = (text or "").splitlines(), [], False
-    for line in lines:
-        found = re.match(r"\s*#{2,6}\s+(.*?)\s*$", line)
-        if found:
-            if on:
-                break
-            on = found.group(1).strip().lower() == str(module).lower()
-            continue
-        if on and line.strip():
-            aim.append(line.strip())
-    return (str(module) + ": " + " ".join(" ".join(aim).split()))[:RESEARCH_AIM_MAX].rstrip(": ") if module else ""
+    """G-0682b (owner flow step 2): the research topic of one module (umwayi/research.py module_topic)."""
+    return research.module_topic(text, module)
 
 
 def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,

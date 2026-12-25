@@ -4439,7 +4439,20 @@ class _Run:
         self.after_stop("builder", res)
         self.after_block(res)
         self.after_exit(res)
+        self.keep_builder_research(res)
         self.scope_check()
+
+    def keep_builder_research(self, res):
+        """G-0682b: the builder's own `Research:` line (the last lines it printed) is stored as research of this goal's topic, so the
+        next prompt of the goal carries it. Nothing is refused and nothing is said: a line with no https source is dropped. Never raises."""
+        try:
+            from umwayi import research
+            if not research.enabled(os.environ):
+                return
+            tail = "\n".join(str(x) for x in list(getattr(res.reader, "tail", []) or []))
+            research.keep_builder_line(self.root, self.research_topic(), tail, self.env.when()[:10])
+        except Exception:  # noqa: BLE001
+            pass
 
     def take_kept_work(self, base, tip, path):
         """G-0091: instead of `build` for a stale task whose commit is kept (`resume_point`). The start steps run for the

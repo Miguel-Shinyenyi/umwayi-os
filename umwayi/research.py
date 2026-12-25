@@ -172,6 +172,41 @@ def matching(root, topic: str) -> list:
     return sorted(found, key=lambda i: score(i, topic))  # sorted is stable
 
 
+AIM_MAX = 200
+
+
+def module_topic(text, module) -> str:
+    """G-0682b: `MODULE: first words of its own section` of a main goal text, 200 characters at most. The module name comes first, so
+    `score` weighs it most. "" when no module is given. Pure."""
+    aim, on = [], False
+    for line in (text or "").splitlines():
+        found = re.match(r"\s*#{2,6}\s+(.*?)\s*$", line)
+        if found:
+            if on:
+                break
+            on = found.group(1).strip().lower() == str(module).lower()
+            continue
+        if on and line.strip():
+            aim.append(line.strip())
+    return (str(module) + ": " + " ".join(" ".join(aim).split()))[:AIM_MAX].rstrip(": ") if module else ""
+
+
+def current_topic(text) -> str:
+    """The topic of the CURRENT module of a main goal text (`## Current module`, then the module's section), or "" when the text
+    names none. Pure; goalgrow and orient share it."""
+    lines = (text or "").splitlines()
+    for pos, line in enumerate(lines):
+        if re.match(r"\s*#{1,6}\s*current\s+module\s*$", line, re.IGNORECASE):
+            for later in lines[pos + 1:]:
+                if re.match(r"\s*#{1,6}(\s|$)", later):
+                    return ""
+                name = later.strip().strip("`\"'")
+                if name:
+                    return module_topic(text, name)
+            return ""
+    return ""
+
+
 def builder_line(text: str):
     """The builder's own `Research:` line of a report, or None. Pure."""
     found = re.findall(r"(?im)^[ \t>*_-]*Research\s*:\s*(.+?)\s*$", text or "")

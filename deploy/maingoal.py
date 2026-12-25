@@ -1783,9 +1783,17 @@ def _tree_talk(root, draft, names, when: str, run=None, read_line=input, out=pri
         return False
     agent = run or shadow._agent_run
     ask = lambda prompt: agent(str(root), names[0], prompt)  # noqa: E731  one member answers each round
+    from deploy import researchstep  # G-0682b: the goal talk answers from stored research, like the main goal talk
+    from umwayi import research as _research
+    try:
+        _text = (Path(root) / FILE).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        _text = ""
+    _topic = _research.current_topic(_text) or _research_topic(idea)
+    researchstep.ensure(root, _topic, str(when)[:10], run=run, out=out)
     new_tree, record = goaltalk.run_talk(idea, tree, code_map, ask, read_line, out,
                                          max_rounds=MAX_ROUNDS, slice_folders=folders,
-                                         nonce=nonce, day=when, brief=brief)
+                                         nonce=nonce, day=when, brief=brief, research=(root, _topic, str(when)[:10]))
     if record.get("outcome") != "agreed":
         out(f"The talk ended ({record.get('outcome')}). The tree was not changed.")
         return False
