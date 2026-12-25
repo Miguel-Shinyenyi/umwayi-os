@@ -1096,7 +1096,7 @@ LINE_NO_ROLE = "Grow: an answer of role %s was not accepted: no research."
 
 
 def module_topic(text, module) -> str:
-    """G-0682b (owner flow step 2): the research topic of one module (umwayi/research.py module_topic)."""
+    """G-0682b (owner flow step 2): the research topic of one module (research.module_topic)."""
     return research.module_topic(text, module)
 
 
@@ -1121,7 +1121,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
 
     G-0682b: with research on (UMWAYI_RESEARCH, default on), collect(topic,
     today) is called once for the current module before the first ask
-    (deploy/growresearch.py passes it); every prompt then carries the stored
+    (the grow research helper passes it); every prompt then carries the stored
     research block of that module, and an answer with no `Sources:` line
     that names stored research is asked once more, then not accepted: it
     reads as no answer, with the fixed line of the plan check.

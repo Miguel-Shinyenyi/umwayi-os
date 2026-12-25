@@ -479,7 +479,11 @@ def _advance_hook(base, today, tree, out):
             return None
     except Exception:  # noqa: BLE001 closed: no hook on any doubt
         return None
-    moved = advance_module(base, today, out=lambda line: None if "still has open work" in line else out(line))
+    def _quiet(line):  # a module still open says nothing; with no tree only a move is said (no marker, no tree, no line)
+        if "still has open work" in line or (tree is None and "is done. The current module is now" not in line):
+            return
+        out(line)
+    moved = advance_module(base, today, out=_quiet)
     if moved["word"] != "advanced":
         return None
     return {"ran": False, "word": "advanced", "line": moved["line"], "found": None, "source": ""}

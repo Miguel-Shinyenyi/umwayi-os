@@ -13,7 +13,9 @@ sys.path.insert(0, str(REPO))
 from tests.test_muse_try_07_grow import TODAY, FakePanel, planted_root  # noqa: E402
 from umwayi import goalgrow  # noqa: E402
 
-PAUSED = {"UMWAYI_LIMITS_PAUSED": "1", "UMWAYI_LIMITS_PAUSED_UNTIL": "2026-12-30"}
+# G-0682b: the pass checks a Sources line by default and the fake panel gives none; this test is about the limits pause, so the
+# research check is off here (the research check has its own tests in test_g0682b_growresearch.py).
+PAUSED = {"UMWAYI_LIMITS_PAUSED": "1", "UMWAYI_LIMITS_PAUSED_UNTIL": "2026-12-30", "UMWAYI_RESEARCH": "0"}
 
 
 class LimitsPauseWordTests(unittest.TestCase):
