@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -72,6 +73,10 @@ class CallLineTests(ProxyBase):
             t.start()
         for t in threads:
             t.join()
+        for _ in range(100):  # the handler writes its line just after the client has its answer: wait for all 8
+            if len([x for x in self.logs if " call " in x]) >= 8:
+                break
+            time.sleep(0.05)
         numbers = [re.search(r" call (\d+) ", x).group(1) for x in self.logs if " call " in x]
         self.assertEqual(sorted(map(int, numbers)), list(range(1, 9)))
 

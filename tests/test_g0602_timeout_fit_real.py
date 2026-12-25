@@ -28,7 +28,7 @@ class TimeoutFitRealTests(Case):
         return ok, gs.read_goal(self.root, goal).get("builder")
 
     def skips(self):
-        return [line for line in self.said if line.startswith("Draw: oc-short skipped: its timeout_minutes")]
+        return [line for line in self.said if line.startswith("Draw: skipped") and "oc-short" in line]
 
     def test_a_too_short_builder_in_a_list_is_skipped_and_the_next_one_is_approved(self):
         self.g_approved()
