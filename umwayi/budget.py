@@ -266,9 +266,14 @@ def metered(led: Ledger, day: str) -> dict:
     return out
 
 
-def cap_split_words(m: dict, cap_uu: int) -> str:
+def cap_split_words(m: dict, cap_uu: int, mode: str | None = None) -> str:
     """The cap line's figures, measured and declared apart: `spent 9211 UU (measured 21, declared 9090, unknown 100, in flight 0); the cap
     of 300 UU counts measured, unknown and in flight work, 21 UU`."""
+    if mode:  # G-0681f (e2e33 B18): one line with spent, cap, mode and unknown; in open mode the cap is only a mark, so the line says what it holds
+        held = "does not hold a run" if mode == "open" else "holds the run"
+        return (f"spent {m['spent']} UU (measured {m['measured']}, declared {m['declared']}, unknown {m['unknown']}, in flight {m['in_flight']}); "
+                f"mode {mode}, the cap of {int(cap_uu)} UU {held}; metered {m['metered']} UU (measured, unknown and in flight); "
+                f"unknown work is counted until the day ends")
     return (f"spent {m['spent']} UU (measured {m['measured']}, declared {m['declared']}, unknown {m['unknown']}, in flight "
             f"{m['in_flight']}); the cap of {int(cap_uu)} UU counts measured, unknown and in flight work, {m['metered']} UU")
 

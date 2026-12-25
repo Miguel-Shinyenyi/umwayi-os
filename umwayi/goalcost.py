@@ -73,6 +73,8 @@ def cost_line(root, day: str):
 def feed_over(root, day: str, when) -> list:
     """G-0677r (RC19): one gap row (`gapfeed.feed_cost`) for each listed task that is over its budget; only in shadow mode. Returns the row ids. Never raises."""
     ids = []
+    if _open_mode(root, day):
+        return ids  # G-0681f (e2e33 C18): open mode lifts the cap on purpose, so an over figure is no fault and takes no gap slot; the cost line still says so
     try:
         from umwayi import gapfeed
         for goal, task, spent, budget in entries(root, day)[:MAX_SHOWN]:

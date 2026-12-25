@@ -38,6 +38,8 @@ LINE_SAVED = "Session store: saved %s (%d KB)."  # kept for the record; a pass n
 LINE_SUMMARY = "Session store: saved %d changed, %d unchanged, %d KB."  # G-0613: one line per pass (Buildkite style fold of repeated lines)
 BIG_UNIT = 1024 * 1024  # G-0613: a unit over 1 MB is copied at most once in BIG_EVERY_S unless the slice ends
 BIG_EVERY_S = 300
+QUIET_GROWTH = 2 * 1024 * 1024  # G-0681f (e2e33: u-opencode, 16 MB, re-saved every 3 to 5 minutes for about 100 KB of change): a big unit that grew or shrank by less than this waits QUIET_EVERY_S
+QUIET_EVERY_S = 1800
 LINE_HELD = "Session store: %d small pass(es) before this one saved %d changed, %d KB in total."  # G-0672p (B11): small passes after the first say nothing; the next line carries their total
 LINE_LARGEST = "Session store: largest saved: %s."  # G-0666c: folder or agent names and sizes in KB, never a file name
 LINE_SKIPPED = "Session store: %d file(s) over the %d MB file cap were not saved, in %s: %s."  # G-0666c: the unit, then each file name and its size in KB
@@ -374,6 +376,10 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
             if not force and last is not None and sig[0] > BIG_UNIT and stamp - last < BIG_EVERY_S:
                 unchanged += 1  # changed, but copied a moment ago: the next pass or the slice end takes it
                 continue
+            if (not force and last is not None and sig[0] > BIG_UNIT and stamp - last < QUIET_EVERY_S
+                    and abs(sig[0] - seen.get("z:" + str(rel), sig[0])) < QUIET_GROWTH):
+                unchanged += 1  # G-0681f: changed by a few KB; the slice end (force) still saves it
+                continue
             if not force and saved and spent + sig[0] > PASS_CAP:  # G-0670j: the pass has written its share; the unit stays unseen, so the next pass takes it (a slice end `force` never waits)
                 waiting.append(key)
                 seen.setdefault("q:next", set()).add(str(rel))
@@ -389,6 +395,7 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
                 over.append((key, skipped))
             seen[str(rel)] = sig
             seen["t:" + str(rel)] = stamp
+            seen["z:" + str(rel)] = sig[0]
             seen["d:" + str(rel)] = digest
             if got == "refused":
                 say(LINE_REFUSED % key)

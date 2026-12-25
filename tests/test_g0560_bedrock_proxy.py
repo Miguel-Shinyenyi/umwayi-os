@@ -115,7 +115,7 @@ class ProxyBase(unittest.TestCase):
         self.make()
 
     def make(self, **kw):
-        args = dict(usage_file=self.usage, stop_file=self.stop, upstream=("127.0.0.1", self.up.port, False), log=self.logs.append)
+        args = dict(fold_s=0, usage_file=self.usage, stop_file=self.stop, upstream=("127.0.0.1", self.up.port, False), log=self.logs.append)
         args.update(kw)
         self.proxy = bp.Proxy(REAL_ID, REAL_SECRET, LOCAL, **args)
         self.server = bp.serve(self.proxy)

@@ -3105,7 +3105,7 @@ class Driver:
                 and (budget.open_mode(self.root, self.today()) or testmode.on(self.environ))):  # step 19: the cap is lifted, said once per slice
             meter = self.cap_meter()  # E2E 31 (F6, B14): measured and declared apart; open mode judges measured plus in flight work
             under = bool(meter) and budget.open_mode(self.root, self.today()) and meter["metered"] < self.p.daily_cap_uu
-            head = (budget.cap_split_words(meter, self.p.daily_cap_uu) + (", under the cap" if under else ", at or over its cap")
+            head = (budget.cap_split_words(meter, self.p.daily_cap_uu, "open" if budget.open_mode(self.root, self.today()) else None) + (", under the cap" if under else ", at or over its cap")
                     if meter else f"spent {spent} UU, at or over its cap of {self.p.daily_cap_uu} UU for today")
             line = (f"Project {self.p.id} {head}, "
                     + ("but test mode is on, so the slice starts." if not budget.open_mode(self.root, self.today()) else
