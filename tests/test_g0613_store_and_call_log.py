@@ -59,9 +59,17 @@ class StoreSummaryTests(unittest.TestCase):
 
 
 class CallLineTests(ProxyBase):
+    def wait_for_calls(self, n):
+        """The handler writes its line just after the client has its answer: wait for n lines."""
+        for _ in range(100):
+            if len([x for x in self.logs if " call " in x]) >= n:
+                break
+            time.sleep(0.05)
+
     def test_a_line_has_a_time_a_unique_number_the_model_and_the_run_word(self):
         for i in range(3):
             self.call(f"/model/{GPT_PATH}/converse-stream", token=f"{LOCAL}~runA")
+        self.wait_for_calls(3)
         calls = [x for x in self.logs if " call " in x]
         self.assertEqual(len(calls), 3)
         for n, line in enumerate(calls, 1):
@@ -73,10 +81,7 @@ class CallLineTests(ProxyBase):
             t.start()
         for t in threads:
             t.join()
-        for _ in range(100):  # the handler writes its line just after the client has its answer: wait for all 8
-            if len([x for x in self.logs if " call " in x]) >= 8:
-                break
-            time.sleep(0.05)
+        self.wait_for_calls(8)
         numbers = [re.search(r" call (\d+) ", x).group(1) for x in self.logs if " call " in x]
         self.assertEqual(sorted(map(int, numbers)), list(range(1, 9)))
 
