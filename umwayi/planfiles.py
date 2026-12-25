@@ -191,6 +191,21 @@ def faults(root, tasks, names=None) -> dict:
     return out
 
 
+NEAR_MAX = 5
+
+
+def _near_names(defined, text) -> str:
+    """G-0671 (B38): a big file told the planner nothing but a count. Add the few names of the file that the task's words match (a name
+    written as code, or a part of the name the words use), so the planner has a place to start. "" when none match. Pure."""
+    text = text if isinstance(text, str) else ""
+    written = mentioned(text)
+    words = {w for w in re.findall(r"[a-z][a-z0-9]{4,}", text.lower())}
+    near = [n for n in defined
+            if n.lower() in written or any(part in words for part in n.lower().split("_") if len(part) >= 5)]
+    near = [n for n in near if isinstance(n, str) and n.isprintable()][:NEAR_MAX]
+    return f" The task's words match: {', '.join(near)}." if near else ""
+
+
 def facts(root, tasks, names=None) -> dict:
     """For each task `(id, text, files, context)`: the lines a judge is given, or none. A listed Python file that is
     there: the names it defines. A listed file that is not there: that it is new. Then the names of the task that are
@@ -208,7 +223,7 @@ def facts(root, tasks, names=None) -> dict:
                 continue
             defined = names_in(body)
             if len(defined) > MAX_NAMES:  # Q-1301: a cut list of a big file told nothing; the count says the file is large
-                lines.append(f"{f} defines {len(defined)} names: too many to list.")
+                lines.append(f"{f} defines {len(defined)} names: too many to list." + _near_names(defined, text))
                 continue
             lines.append(f"{f} defines: {', '.join(defined) or 'nothing'}.")
         for name, homes in elsewhere(text, list(files or ()) + list(context or ()), names):

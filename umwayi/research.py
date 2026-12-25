@@ -385,7 +385,7 @@ def collect(root, topic: str, today: str, run, agents, out=print, environ=None, 
                     continue
             if stored:
                 set_state(root, topic, True, "", today)
-                out(f"Research: {stored} items stored for the topic (web search tool).")
+                out(f"Research: {stored} item{'s' if stored != 1 else ''} stored for the topic (web search tool).")
                 return True
         for name in agents:
             try:
@@ -401,7 +401,7 @@ def collect(root, topic: str, today: str, run, agents, out=print, environ=None, 
                     continue
             if stored:
                 set_state(root, topic, True, "", today)
-                out(f"Research: {stored} items stored for the topic (helper {name}).")
+                out(f"Research: {stored} item{'s' if stored != 1 else ''} stored for the topic (helper {name}).")
                 return True
         if matching(root, topic):
             return True  # an old item still matches: stale is better than none

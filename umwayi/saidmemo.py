@@ -77,6 +77,29 @@ def put(root, key, value, now, run=None) -> bool:
     return True
 
 
+def exchange(root, key, decide, now, run=None):
+    """G-0671 (B21): read `key`, call `decide(old)` and write what it returns, under ONE lock, so two loops that meet at the same
+    second cannot both read the old value (one said "unchanged", the other the full list). As a CI cache key is claimed with one
+    atomic write, the first process to arrive claims the print. Returns (True, old) when the file was used, else (False, None);
+    the caller then uses its own dict. `decide` returns the new value, or None to write nothing."""
+    folder = _folder(root)
+    if folder is None:
+        return False, None
+    run = run or run_id()
+    try:
+        with fsutil.file_lock(folder / LOCK, wait_s=LOCK_WAIT_S):
+            memo = {k: v for k, v in _read(folder / FILE, run).items()
+                    if isinstance(v, list) and len(v) > 1 and isinstance(v[1], (int, float)) and now - v[1] < KEEP_S}
+            old = memo.get(key)
+            new = decide(old)
+            if new is not None:
+                memo[key] = list(new)
+                fsutil.atomic_write(folder / FILE, json.dumps({"run": run, "memo": memo}).encode("utf-8"))
+    except Exception:  # noqa: BLE001  a memory that fails is no memory
+        return False, None
+    return True, old
+
+
 def drop(root, key, now, run=None) -> None:
     """Forget `key` (the block it names is empty now, so the next one is said in full)."""
     if get(root, key, run) is not None:
