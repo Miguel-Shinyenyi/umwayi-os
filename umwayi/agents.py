@@ -1784,6 +1784,7 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
         try:
             argv = routeplatform.exec_argv(agent.platform, command_path, prompt if prompt is not None else "", sid, resume,
                                            write=getattr(agent, "writes", False) is True,
+                                           shell_allow=os.environ.get("UMWAYI_TESTER_SHELL") if getattr(agent, "writes", False) is not True else None,  # G-0672: the tester's named test command
                                            model=getattr(agent, "model", None) or (agent.models[0] if agent.platform in BEDROCK_PLATFORMS and agent.models else None),  # G-0548: a preview names the first id of the row
                                            messages_file=bedrock[0] if bedrock else None, region=bedrock[1] if bedrock else None,
                                            profile=bedrock[2] if bedrock and len(bedrock) > 2 else None)

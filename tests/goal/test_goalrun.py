@@ -2274,8 +2274,11 @@ class OrderTests(StartCase):
         self.make_env(self.good_scripts(), spawn=spawn, environ={"PATH": "/usr/bin", "KEEP": "1"})
         gr.run_task(self.env, goal, "T-01")
         builder, tester, check = seen
-        for env in (builder, tester, check):
+        for env in (builder, check):
             self.assertEqual(env, {"PATH": "/usr/bin", "KEEP": "1", "PYTHONDONTWRITEBYTECODE": "1"})
+        # G-0672 (Q-1314): the tester alone also carries its named test command (UMWAYI_TESTER_SHELL), the one shell command a Copilot tester may run
+        self.assertEqual({k: v for k, v in tester.items() if k != "UMWAYI_TESTER_SHELL"}, {"PATH": "/usr/bin", "KEEP": "1", "PYTHONDONTWRITEBYTECODE": "1"})
+        self.assertIn("UMWAYI_TESTER_SHELL", tester)
         for env in seen:
             self.assertIsNot(env, self.env.environ)
         self.assertEqual(self.env.environ, {"PATH": "/usr/bin", "KEEP": "1"})  # the supervisor's own is untouched
