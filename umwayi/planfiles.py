@@ -207,8 +207,10 @@ def facts(root, tasks, names=None) -> dict:
                 lines.append(f"{f} is not in the tree: the task makes it.")
                 continue
             defined = names_in(body)
-            shown = ", ".join(defined[:MAX_NAMES]) + (f" and {len(defined) - MAX_NAMES} more" if len(defined) > MAX_NAMES else "")
-            lines.append(f"{f} defines: {shown or 'nothing'}.")
+            if len(defined) > MAX_NAMES:  # Q-1301: a cut list of a big file told nothing; the count says the file is large
+                lines.append(f"{f} defines {len(defined)} names: too many to list.")
+                continue
+            lines.append(f"{f} defines: {', '.join(defined) or 'nothing'}.")
         for name, homes in elsewhere(text, list(files or ()) + list(context or ()), names):
             lines.append(f"The task's words match the name {name}, which is defined in {', '.join(homes)}: a file the "
                          "task does not list.")
@@ -254,3 +256,26 @@ def suggested_files(listed, missing, earlier=()) -> list:
         if isinstance(path, str) and _PATH.fullmatch(path) and path not in out:
             out.append(path)
     return out[:MAX_SUGGESTED]
+
+
+_TEST_PATH = re.compile(r"\btests/[A-Za-z0-9_/.-]{1,160}\.py\b")
+_NAMED = re.compile(r"`([A-Za-z_][A-Za-z0-9_]{5,})`|\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+){1,})\b")
+
+
+def already_done(root, text, names=None) -> str:
+    """Q-1301: a fixed reason when the work a queue row names is already in the tree, else an empty string. The row must name at least
+    one test file and one symbol (a name in backticks or a constant in capitals with an underscore); it counts as done only when EVERY
+    named test file exists and EVERY named symbol is defined in the tree. A row that names no test file or no symbol is never judged
+    here, and a name that is missing means the work is still to do. Reads only."""
+    text = text if isinstance(text, str) else ""
+    tests = sorted(set(_TEST_PATH.findall(text)))
+    symbols = sorted({(m.group(1) or m.group(2)) for m in _NAMED.finditer(text)} - {"README", "TODO"})
+    if not tests or not symbols:
+        return ""
+    for rel in tests:
+        if _read(root, rel) is None:
+            return ""
+    names = index(root) if names is None else names
+    if any(sym.lower().strip("_") not in names for sym in symbols):
+        return ""
+    return f"the tree already has {', '.join(tests[:2])} and {len(symbols)} named name(s)"

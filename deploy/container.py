@@ -465,6 +465,7 @@ def warm_opencode_catalog(project, out, which=None, runner=None, clock=time.mono
 
 
 LINE_WARM_AGENT = "OpenCode warm up: %s %s (%d s)"  # G-0466 (e2e nine): one fixed line per OpenCode agent, ok or failed, with the seconds it took
+LINE_WARM_ALL = "OpenCode warm up: %d agents ok (%d s)"  # G-0613: the ok agents of one pass in one line; a failed agent keeps its own line
 LINE_WARM_NONE = "OpenCode warm up: no OpenCode agent found (%s)"
 
 
@@ -539,6 +540,7 @@ def warm_opencode_agents(project, out, which=None, runner=None, agents_of=None, 
         return 0
     found = (which or shutil.which)("opencode") or "opencode"
     done = 0
+    oks = []  # G-0613: (name, seconds) of each ok agent; printed as one line when there is more than one
     for name in names:
         begun = clock()
         db = opencodesession.db_path(root, name)
@@ -563,8 +565,12 @@ def warm_opencode_agents(project, out, which=None, runner=None, agents_of=None, 
         if code != 0:
             out(LINE_WARM_AGENT % (name, "failed", max(0, int(clock() - begun))))
             continue
-        out(LINE_WARM_AGENT % (name, "ok", max(0, int(clock() - begun))))
+        oks.append((name, max(0, int(clock() - begun))))
         done += 1
+    if len(oks) == 1:
+        out(LINE_WARM_AGENT % (oks[0][0], "ok", oks[0][1]))
+    elif oks:
+        out(LINE_WARM_ALL % (len(oks), sum(sec for _n, sec in oks)))
     return done
 
 
@@ -848,6 +854,9 @@ def panel_short_line(project_id, signed: int, unchecked: int = 0, platforms=None
     if unchecked:
         return (f"project {project_id}: {signed} of {len(platforms)} panel platforms signed in, {unchecked} not checkable (no status "
                 f"command, so it is judged by its login files and by use): {need}.")
+    if signed > 0:  # G-0619: e2e 28 said `will do nothing` and the panel then voted with the platforms that were signed in
+        return (f"project {project_id}: {signed} of {len(platforms)} panel platforms signed in: {need}. It goes on with the platforms "
+                "that are signed in; a platform that is not signed in sits out its seats.")
     return f"project {project_id}: {signed} of {len(platforms)} panel platforms signed in: {need} and will do nothing in this container."
 
 
@@ -877,7 +886,8 @@ def helper_problem(environ, which=None, project=None, run=None) -> str | None:
 UNPINNED, CHANGED = "helper_unpinned", "helper_version_changed"
 PIN_ENV, VERSIONS_ENV = "UMWAYI_HELPER_PIN", "UMWAYI_HELPER_VERSIONS"
 # Amp's third number has ten digits. No \b: OpenCode prints "v2.3.0", and a word edge does not sit between "v" and "2".
-_VERSION = re.compile(r"(?<![\d.])(\d{1,6}\.\d{1,6}\.\d{1,12})(?![\d.])")
+# G-0619: a full stop after the number ends a sentence (`GitHub Copilot CLI 1.0.128.`), so it is not part of the number; only a dot and a digit is.
+_VERSION = re.compile(r"(?<![\d.])(\d{1,6}\.\d{1,6}\.\d{1,12})(?!\d|\.\d)")
 
 
 def _version_of(path: str) -> str:

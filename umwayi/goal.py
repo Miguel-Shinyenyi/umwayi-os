@@ -424,7 +424,7 @@ HANDLED = "handled: gap row %s (round %d of %d)"
 EXPIRED_WORD = "gap_rounds_used"
 LINE_EXPIRED = "Gap row %s closed by the panel (%s): all %d rounds of goal creation are used. A waiting task may take its place."
 HANDLED_WAIT = {
-    gapfeed.FULL: "waits for a free gap row (%d of %d open)",
+    gapfeed.FULL: "waits for a free gap row (%d of %d open, held by %s)",
     gapfeed.CLOSED: "waits for the panel to retry it on a new main tip (%d of %d rechecks used)",
     gapfeed.NO_ROW: "waits for the panel to write its gap row again (%d of %d rechecks used)",
 }
@@ -438,7 +438,7 @@ def waiting_gap(root, goal, task, reason, environ=None):
         if got is None:
             return None
         if got[0] == gapfeed.FULL:
-            return HANDLED_WAIT[got[0]] % (gapfeed.open_count(root), gapfeed.MAX_OPEN)
+            return HANDLED_WAIT[got[0]] % (gapfeed.open_count(root), gapfeed.MAX_OPEN, gapfeed.holders(root))
         return HANDLED_WAIT[got[0]] % (needsyou.recheck_count(root, goal, task, reason) or 0, needsyou.MAX_RECHECKS)
     except Exception:  # noqa: BLE001  a notice never fails for this
         return None
@@ -540,6 +540,14 @@ def _next_row(ctx):
             except (UmwayiError, OSError):
                 ctx.say(f"Queue row {row.id} is done (goal {done}) but could not be closed. It is passed over.")
             continue
+        met = _already_on_main(ctx, row)  # Q-1301: the tests and names the row asks for are already in the tree: no plan, no model run
+        if met:
+            try:
+                taskqueue.close(ctx.root, row.id, ctx.when, reason=f"already on main: {met}")
+                ctx.say(f"Queue row {row.id} is closed: already on main ({met}). No plan was made.")
+            except (UmwayiError, OSError):
+                ctx.say(f"Queue row {row.id} looks already on main ({met}) but could not be closed. It is passed over.")
+            continue
         words = _row_words(ctx, goals)  # G-0563: a goal that ran and parked (fix_cap, failed_scope) is planned again once
         if any(w not in REPLAN_WORDS for w in words):
             continue  # a goal of this row waits for approval, is approved or runs: the row is in work
@@ -552,22 +560,54 @@ def _next_row(ctx):
         if _same_refusal_twice(ctx, counted):  # Q-1294: no existing park store, so the row is closed after 2 identical refusals, not 6
             _discard_row(ctx, row, len(counted), roundloop.SAME_WORD)
             continue
+        if _owner_file_twice(ctx, counted):  # Q-1301: two protected or ruled refusals in a row, whatever the files
+            _discard_row(ctx, row, len(counted), roundloop.OWNER_FILE_WORD,
+                         refusalnote.owner_file(refusalnote.cause_of(ctx.root, counted[-1][0])))
+            continue
         if free and free[-1][0] == goals[-1][0]:  # G-0527: the newest plan was refused by an unproven guide and uses no round: said once, as it is new
             name, g = free[-1]
             ctx.say(roundloop.free_line(row.id, len(counted) + 1, cap, name, g.get("guide"), g["refused"], refusalnote.cause_of(ctx.root, name)))  # Q-1256
         ctx.say(roundloop.round_line(row.id, len(counted), cap))
         if asks:
             ctx.say(f"{asks} older queue row(s) ask you to decide about a gap and were passed over: nothing is planned from them.")
-        if off_module:
-            ctx.say(f"{off_module} open queue row(s) are not of module {module}: nothing is planned from them. "
-                    f"A row is marked for the module when its title starts with \"{_module_mark(module)}\".")
+        _say_off_module(ctx, off_module, module)
         return row
     if asks:
         ctx.say(f"{asks} open queue row(s) ask you to decide about a gap: nothing is planned from them.")
-    if off_module:
-        ctx.say(f"{off_module} open queue row(s) are not of module {module}: nothing is planned from them. "
-                f"A row is marked for the module when its title starts with \"{_module_mark(module)}\".")
+    _say_off_module(ctx, off_module, module)
     return None
+
+
+def _already_on_main(ctx, row) -> str:
+    """Q-1301: `planfiles.already_done` for the text of a row; a tree that cannot be read gives no answer (the row is planned as before)."""
+    from umwayi import planfiles
+    try:
+        return planfiles.already_done(ctx.root, f"{row.title} {row.recommendation or ''}")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+_OFF_SAID: dict = {}  # (root, module) -> the count last said; Q-1301: a pass that finds the same count says nothing more (one line per change, as a controller logs a state change)
+
+
+def _say_off_module(ctx, off_module, module):
+    """The off-module line, said again only when the count changed since it was last said in this process."""
+    if not off_module:
+        return
+    key = (str(ctx.root), module)
+    if _OFF_SAID.get(key) == off_module:
+        return
+    _OFF_SAID[key] = off_module
+    ctx.say(f"{off_module} open queue row(s) are not of module {module}: nothing is planned from them. "
+            f"A row is marked for the module when its title starts with \"{_module_mark(module)}\".")
+
+
+def _owner_file_twice(ctx, counted) -> bool:
+    """Q-1301: True when the last two counted plans of a row were both refused as `protected` or `ruled`, for ANY file or entry. The plan
+    names a new owner file each round (`.github/`, then `tools/pr_open.py`), so the same-cause test never meets; the row needs an owner file."""
+    if len(counted) < 2:
+        return False
+    return all(g.get("refused") in refusalnote.PARK_WORDS for _n, g in counted[-2:])
 
 
 def _same_refusal_twice(ctx, counted) -> bool:
@@ -593,11 +633,14 @@ def _ask_answerable(row) -> bool:
     return not (m and m.group(1) in needsyou.TABLE and needsyou.never_panel(m.group(1)))
 
 
-def _discard_row(ctx, row, plans, word):
-    """G-0503: the row went round goal creation `plans` times and no plan was accepted: close it with a fixed reason and say so."""
+def _discard_row(ctx, row, plans, word, owner_file=""):
+    """G-0503: the row went round goal creation `plans` times and no plan was accepted: close it with a fixed reason and say so.
+    Q-1301: `owner_file` is the file or entry the newest refusal named; the row then says it needs that owner file."""
     try:
         taskqueue.close(ctx.root, row.id, ctx.when, reason=roundloop.close_line(row.id, plans, word))  # G-0511: this is the one logbook line
         ctx.say(roundloop.discard_line(row.id, plans, word))
+        if owner_file:
+            ctx.say(roundloop.owner_file_line(row.id, owner_file))
     except (UmwayiError, OSError):
         ctx.say(f"Queue row {row.id} went round goal creation {plans} times but could not be closed. It is passed over.")
 
@@ -1145,6 +1188,9 @@ def _next_runnable(ctx, first, skipped, halted=()):
             # G-0563: the first queued task that is free (no other run holds its task lock) and may start past the
             # earlier ones (`start_past`, already true for each candidate); the later ones of the goal are tried in turn
             if not gs.task_free(ctx.root, goal, task):
+                if (goal, task, "lock") not in skipped:  # G-0615: say why the pick passed it, once per loop run
+                    skipped.add((goal, task, "lock"))
+                    ctx.say(f"Refill: goal {goal} task {task} is passed over: another run holds its task lock.")
                 continue  # (G-0256) another goal run holds this task
             which = gr.budget_block(ctx.root, goal, task)
             if which is None:
@@ -1741,7 +1787,7 @@ def status_lines(ctx, only=None):
                 waiting += [f"  Goal {goal} task {task} needs you ({t['reason']}). "
                             f"{gw.approval_sentence(_approval(goal, t), ctx.now)}"]
                 if t.get(gs.BLOCKED_KEY):  # W56: what the builder asked and which rule answered
-                    waiting.append(f"  Blocked: {gs.block_sentence(t[gs.BLOCKED_KEY])}. Add a Yes rule for it, or answer no.")
+                    waiting.append(f"  Blocked: {gs.block_sentence(t[gs.BLOCKED_KEY], *_builder_words(ctx, g))}. Add a Yes rule for it, or answer no.")
                 waiting.append(f"  Answer with: umwayi goal answer {goal} {task} yes   (or no)")
     if waiting:
         lines += ["Waiting for you"] + waiting
@@ -1880,7 +1926,7 @@ def _task_lines(ctx, goal, g, t, supervisor_alive):
         head += f" ({t['reason']}: {shown})" if shown else f" ({t['reason']})"
     out = [head]
     if t["state"] == "needs owner" and t.get(gs.BLOCKED_KEY):
-        out.append(f"  Blocked: {gs.block_sentence(t[gs.BLOCKED_KEY])}.")
+        out.append(f"  Blocked: {gs.block_sentence(t[gs.BLOCKED_KEY], *_builder_words(ctx, gs.read_goal(ctx.root, goal)))}.")
     unclear = _unclear_line(cause, events)
     if unclear:
         out.append("  " + unclear)
@@ -2011,6 +2057,7 @@ def report_lines(ctx, goal):
     needs, review, causes = [], [], _causes(ctx)
     bases = _start_bases(ctx, goal)
     is_open = _open_mode(ctx)  # G-0484: read once; the overrun line below is for open mode only
+    any_run = False  # G-0619: true once a task of the goal has a started run
     over = []  # G-0497: the spend of each finished task that ended over its budget
     for task in gs.list_tasks(ctx.root, goal):
         t = gs.read_task(ctx.root, goal, task)
@@ -2020,6 +2067,7 @@ def report_lines(ctx, goal):
             continue
         events, skipped = _events(ctx, goal, task)
         runs = [e["data"] for e in events if e["kind"] == "started"]
+        any_run = any_run or bool(runs)
         times = [x for x in (_at(e) for e in events) if x is not None]
         minutes = (max(times) - min(times)) // 60 if times else 0
         verdicts = [(e["data"]["n"], e["data"]["verdict"]) for e in events if e["kind"] == "check_result"]
@@ -2042,7 +2090,7 @@ def report_lines(ctx, goal):
         if goalwhy.there(ctx.root, goal, task):
             lines.append(f"- Why, in the helper's words (yours only): {goalwhy.shown(goal, task)}")
         if t["state"] == "needs owner" and t.get(gs.BLOCKED_KEY):
-            lines.append(f"- Blocked: {gs.block_sentence(t[gs.BLOCKED_KEY])}")
+            lines.append(f"- Blocked: {gs.block_sentence(t[gs.BLOCKED_KEY], *_builder_words(ctx, gs.read_goal(ctx.root, goal)))}")
         lines += [f"- Check {i}: {c}" for i, c in enumerate(p.checks, 1)]
         spent_now = int(t.get("spent_uu") or 0)
         task_budget = []
@@ -2051,7 +2099,7 @@ def report_lines(ctx, goal):
             if spent_now > p.budget_uu:
                 over.append(spent_now)
         lines += [f"- Runs: " + (", ".join(f"{r['role']} {r['agent']} (cap {r['cap_uu']} UU)" for r in runs) or "none"),
-                  f"- Minutes: {minutes}", f"- Spent: {int(t.get('spent_uu') or 0)} of {p.budget_uu} UU",
+                  f"- Minutes: {minutes}", _spent_line(runs, int(t.get('spent_uu') or 0), p.budget_uu),
                   *task_budget,
                   *_measured_line(t),
                   _branch_line(t, runs),
@@ -2078,10 +2126,18 @@ def report_lines(ctx, goal):
               "- Needs you: " + (", ".join(needs) or "nothing"),
               "- Waiting for your merge: " + (", ".join(review) or "nothing")]
     d = _docs_line(ctx)
-    lines.append("- " + (d or "Docs: current"))
+    lines.append("- " + (d or ("Docs: current" if any_run else "Docs: not checked, no task of this goal has run")))  # G-0619 4h
     lines += [*budget_advice(over)]
-    lines += ["", "This is a draft for you. It holds no diff, no file content and no output of a helper."]
+    lines += ["", "This is a draft for you. It holds no diff, no file content and no output of a helper."
+              + ("" if any_run else " No task has run yet, so it holds no run either.")]
     return lines
+
+
+def _spent_line(runs, spent_uu, budget_uu):
+    """G-0615: a task with no builder run says so. The planning run is not a builder run: its spend is on the goal lines."""
+    if any(r.get("role") == "builder" for r in runs):
+        return f"- Spent: {spent_uu} of {budget_uu} UU"
+    return f"- Spent: no builder run yet ({spent_uu} of {budget_uu} UU counted on this task; the planning run is under The goal)"
 
 
 def _measured_line(t):
@@ -2262,6 +2318,15 @@ def _fix_why(head, o):
     return ()
 
 
+def _builder_words(ctx, g):
+    """G-0619: (builder name, platform) of goal record `g` for a Blocked line; (None, None) when they cannot be read."""
+    try:
+        name = g["builder"]
+        return name, agents.find(agents.load(ctx.root), name).platform
+    except (UmwayiError, OSError, AttributeError, KeyError, TypeError, ValueError):
+        return None, None
+
+
 def _fix_blocked_line(head, events, n):
     """G-0542: the line after a fix try that failed with the cause `tool_blocked_by_rule`: WHICH kind of call the rules gate refused and by
     WHICH rule, so the slice log says it (the owner cannot read the Volume). Only the fixed words the block record keeps: the action type,
@@ -2271,6 +2336,8 @@ def _fix_blocked_line(head, events, n):
         return ()
     b = last[-1][1]
     what = scribe.scrub_message(b["type"] + (f" ({b['command']})" if "command" in b else ""), 80)
+    if b["rule"] in ("none", None, ""):  # G-0616: no rule matched; the default of the rules is to ask
+        return (f"{head}: a tool was blocked: {what}: no rule matched, so the default {rules.ASK} applies; the builder was told.",)
     return (f"{head}: a tool was blocked: {what} by rule {b['rule']}: the builder was told.",)
 
 

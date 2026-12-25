@@ -73,7 +73,8 @@ class PlansOnceTests(ReadyCase):
         self.assertEqual(self.children.started(), 1)
         self.assertEqual(len(self.goals()), 2)
 
-    def test_a_row_the_guide_finds_already_done_is_closed_and_the_next_row_is_planned_in_the_same_run(self):
+    @mock.patch.object(goalloop.needsyou, "enabled", return_value=False)  # G-0619: with the panel on the line says the panel decides first
+    def test_a_row_the_guide_finds_already_done_is_closed_and_the_next_row_is_planned_in_the_same_run(self, _panel_off):
         """The owner, 2026-12-12: a task that is already done is recognised, so nothing is built twice."""
         goal = self.g_ready(1)
         self.task_row("Work that is done")
@@ -89,7 +90,8 @@ class PlansOnceTests(ReadyCase):
         self.assertIn(f"Loop: the guide of goal {first} found its queue task already done.", self.text())
         self.assertIn(f"Loop: the plan of goal {second} waits for your approval.", self.text())
 
-    def test_the_plan_waits_for_approval_and_stays_unapproved(self):
+    @mock.patch.object(goalloop.needsyou, "enabled", return_value=False)  # G-0619: with the panel on the line says the panel decides first
+    def test_the_plan_waits_for_approval_and_stays_unapproved(self, _panel_off):
         goal = self.g_ready(1)
         self.task_row()
         self.run_loop(goal)

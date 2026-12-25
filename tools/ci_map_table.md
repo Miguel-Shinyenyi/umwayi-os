@@ -321,6 +321,12 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0602_timeout_fit_real.py` | `umwayi.json` |
 | `tests/test_g0604_ruled_record.py` | `umwayi.json` |
 | `tests/test_g0607_start_ask.py` | `umwayi.json` |
+| `tests/test_g0612_owner_list_quiet.py` | `umwayi.json` |
+| `tests/test_g0616_gap_rows_fix_try.py` | `umwayi.json` |
+| `tests/test_g0617_planner_waste.py` | `umwayi.json` |
+| `tests/test_g0619_audit_gaps.py` | `umwayi.json` |
+| `tests/test_g0619_owner_state.py` | `umwayi.json` |
+| `tests/test_g0620_builder_write_rules.py` | `rules.yaml` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |

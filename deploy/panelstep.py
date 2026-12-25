@@ -204,7 +204,12 @@ def split_may_fix(root, goal: str, task: str) -> bool:
 
 
 def _tell(kind_word: str, text: str, environ, post) -> None:
-    notify.send(notify.Message(f"panel:{kind_word}", "owner", text), environ, **({} if post is None else {"post": post}))
+    message = notify.Message(f"panel:{kind_word}", "owner", text)
+    if kind_word.startswith("plan:") and kind_word.count(":") == 1:
+        # G-0619: a plan that goes to the owner is told once, in the store `notify.tell` also reads (it then drops its own `plans:` message)
+        notify.tell_once(kind_word, message, environ, post)
+        return
+    notify.send(message, environ, **({} if post is None else {"post": post}))
 
 
 NUMBER_TAKEN = "limit_number_taken"  # the word of a merge step refused because main already has a limit of that number
@@ -978,7 +983,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                     only_left = {"builder": builder_repeat, "tester": tester_repeat if turn and turn[0][0] == tester else not turn}
                     for role, who in (("builder", builder), ("tester", tester)):  # G-0437
                         if only_left[role] and held.get(role) is not None and helper_of(who) == held[role]:
-                            out(rolerotation.repeat_line(who, role))
+                            rolerotation.say_repeat(out, who, role, len(tries) if role == "builder" and builders else (len(turn) if role == "tester" else 1))
                         rolerotation.save(root, role, who, helper_of(who) or "")
                         roleseats.mark(root, role, helper_of(who) or "")  # G-0447
                     out(rolerotation.draw_line(goal, builder, len(tries) if builders else 1, tester))  # G-0504
@@ -1009,20 +1014,34 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
         return False
 
 
+_ROLES_WORDS = "the roles drawn for it"  # G-0614: with a list of builders or testers the approval just drew the roles; without, it keeps the last goal's
+
+
+def roles_words(builders, testers) -> str:
+    """G-0619 3e: `the roles drawn for it` when the approval drew builders or testers, `the roles` (of the last approved goal) when it did not."""
+    return _ROLES_WORDS if (builders or testers) else "the roles"
+
+_FIT_SAID = set()  # G-0614: one skip line per slice for an identical result
+
+
 def _fit_timeout(root, names, need, out):
     """G-0599: the names whose timeout_minutes in agents.yaml is at least `need` (1.5 times the largest task), one
     `Draw: NAME skipped: ...` line for each other one. When every name would go, or nothing can be read, the list is
     returned as it is: the approval refuses as before. Never raises."""
     try:
         from umwayi import agents
-        names = tuple(names or ())
+        names = tuple(dict.fromkeys(names or ()))  # G-0614: a name listed twice counts once
         by = {a.name: a for a in agents.load(root)}
         by.update({old: a for a in by.copy().values() for old in a.aliases if old not in by})
-        low = [n for n in names if n in by and by[n].timeout_minutes < need]
+        # G-0614: only a builder candidate is named (a reader or a guide row is no builder, so it is no skip)
+        low = [n for n in names if n in by and by[n].timeout_minutes < need and roleseats.fits(by[n], "builder")]
         if not low or len(low) == len(names):
             return names
-        for n in low:
-            out(roleseats.SKIP_LINE % (n, f"its timeout_minutes {by[n].timeout_minutes} is under the {need} the largest task needs"))
+        key = (tuple(low), need)
+        if key not in _FIT_SAID:
+            _FIT_SAID.add(key)
+            shown = ", ".join(low[:6]) + (f" and {len(low) - 6} more" if len(low) > 6 else "")
+            out(f"Draw: skipped {len(low)} builders for timeout ({shown}), need {need} min")
         return tuple(n for n in names if n not in low)
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
         return names
@@ -1062,6 +1081,13 @@ def _revote_line(root, old, seat, what) -> str:
 
 
 LINE_WAITS = "Panel: vote of the %s waits for the next slice (the slice time is used up)"  # G-0481
+LINE_WAITS_LATER = "Panel: vote of the %s waits for the rechecks of this slice (a revote goes after the first votes)"  # G-0618
+
+
+def _waits_line(what, time_ok) -> str:
+    """G-0618 (e2e 28: said `the slice time is used up` 40 s into a slice): the first pass hands `_revote` a gate that is False by design
+    (`hold`, rechecks last). That gate says so with `later`, and the line then names the real cause, not a used up slice."""
+    return (LINE_WAITS_LATER if getattr(time_ok, "later", False) else LINE_WAITS) % what
 
 
 class Waits(Exception):
@@ -1087,7 +1113,7 @@ def _revote(root, builder, names, roles, first, second, round_n, what, out, ask,
         out(REVOTE_NONE)
         return roles, first, second, round_n
     if time_ok is not None and not time_ok():  # G-0481: checked before EACH round, not once
-        out(LINE_WAITS % what)
+        out(_waits_line(what, time_ok))
         raise Waits()
     for old, seat in moved:
         out(_revote_line(root, old, seat, what))
@@ -1104,7 +1130,7 @@ def _revote(root, builder, names, roles, first, second, round_n, what, out, ask,
         if not moved:
             break
         if time_ok is not None and not time_ok():  # G-0481
-            out(LINE_WAITS % what)
+            out(_waits_line(what, time_ok))
             raise Waits()
         for old, seat in moved:
             out(_revote_line(root, old, seat, what))
@@ -1312,7 +1338,8 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
     if shadow.seats_line(roles):
         out(shadow.seats_line(roles))
         for text in shadow.rotation_lines(roles):  # G-0437
-            out(text)
+            if rolerotation.once(("seat", text)):  # G-0614: once per slice
+                out(text)
     try:
         data = _plan_text(root, goal)
     except (UmwayiError, OSError, KeyError, TypeError, AttributeError):
@@ -1375,8 +1402,8 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
                     **({"testers": tuple(testers)} if testers else {}))):
             keep("agree")
             shadow.log_vote(root, f"the plan of goal {goal}", roles, first, second, round_n, what, when)
-            out(f"Panel: both judges accept the plan of goal {goal}, and it is approved with the roles and budget of the "
-                "last approved goal.")
+            out(f"Panel: both judges accept the plan of goal {goal}, and it is approved with {roles_words(builders, testers)}"
+                " and budget of the last approved goal.")
             return "approved"
         keep("approve_refused")
         return _plan_owner(root, goal, roles, first, second, round_n, "approve_refused",
@@ -1438,7 +1465,7 @@ def approve_voted(root, goal: str, *, shadow_file, out=print, approve=_approve_a
                           environ, post)
     if approve(root, goal, out, **({"builders": tuple(builders)} if builders else {}),
                **({"testers": tuple(testers)} if testers else {})):
-        out(f"Panel: the plan of goal {goal}, which both judges accepted before, is approved now with the roles and "
+        out(f"Panel: the plan of goal {goal}, which both judges accepted before, is approved now with {roles_words(builders, testers)} and "
             "budget of the last approved goal. No new vote was taken.")
         return "approved"
     return _plan_wait(root, goal, "approve_refused",
@@ -1514,7 +1541,9 @@ GAP_REASONS = ("fix_cap", "leftover")  # G-0545: the waits whose table row is a 
 HANDED = "handed_to_goal_creation"
 LINE_LEFT = "Panel: %s %s reason %s is left to the owner: %s"
 LINE_HANDED = "Needs you: goal %s task %s cause %s answered by the panel: gap row %s is with goal creation (round %d of %d)"
-LINE_FULL = "Handled, no action for you: goal %s task %s waits for a free gap row (%d of %d open)"
+LINE_FULL = "Handled, no action for you: goal %s task %s waits for a free gap row (%d of %d open, held by %s)"
+LINE_BLOCKED = ("Blocked, the panel cannot free it: goal %s task %s waits for a gap row held by %s (%d of %d open, %d passes, no held row has used "
+                "its rounds of goal creation yet)")
 LINE_NEW_TIP = "Handled, no action for you: goal %s task %s waits for a new main tip before the panel retries it (%d of %d rechecks used)"
 LINE_ROW_AGAIN = "Handled, no action for you: goal %s task %s: its gap row was not written, the panel tries again next slice (%d of %d rechecks used)"
 LINE_RETRY = "Needs you: goal %s task %s cause %s answered by the panel: yes as a retry, its gap row was closed (main tip %s)"
@@ -1626,7 +1655,10 @@ def _settle_gap(root, goal: str, task: str, reason: str, when, out, give=_answer
                 gapfeed.drop(r, goal, task, reason)
                 return "handed"
         if left == gapfeed.FULL:
-            out(LINE_FULL % (goal, task, gapfeed.open_count(r), gapfeed.MAX_OPEN))
+            if n >= gapfeed.MAX_FULL_PASSES:  # G-0616: the dead letter found no row to close: say plainly who holds the slots
+                out(LINE_BLOCKED % (goal, task, gapfeed.holders(r), gapfeed.open_count(r), gapfeed.MAX_OPEN, n))
+            else:
+                out(LINE_FULL % (goal, task, gapfeed.open_count(r), gapfeed.MAX_OPEN, gapfeed.holders(r)))
             return "waits"
     if left not in (gapfeed.CLOSED, gapfeed.NO_ROW) or not needsyou.recheckable(reason):
         return left
@@ -1655,6 +1687,32 @@ def owner_why_of(root, goal: str, task: str) -> str:
         return panel.owner_why(rec.get("reason"), rec.get("blocked"), 0, tester_all_passed(root, goal, task))
     except Exception:  # noqa: BLE001  a line about a skip never breaks a slice
         return "the owner decides"
+
+
+LINE_NO_JUDGE = "Panel: goal %s task %s reason %s stays with the owner: %s. No judge was asked, a vote cannot change that."
+
+
+def owner_only(root, goal: str, task: str, *, auto=False, environ=None, rows=(), needed=panel.SHADOW_NEEDED) -> tuple:
+    """G-0618 (e2e 28: both judges said accept on `ask` waits and the panel then said `left to the owner: not_a_panel_reason`, five times):
+    (reason, why) when the panel can never answer this wait, so a judge run on it is spent for nothing, else None. It reads the same fields
+    as `panel.may_answer` and takes the most open case (`plain`, `swap`, first vote), so a wait that any vote could still answer is not
+    skipped. It skips only for the automatic panel, and only once the shadow rows for turning it on are enough (`rows`): before that the
+    vote is evidence, so it is asked. `fix_cap` and `leftover` go to goal creation after a vote and are never skipped. Never raises."""
+    try:
+        if not auto or not needsyou.enabled(environ):
+            return None
+        from umwayi import goalstate as gs
+        rec = gs.read_task(Path(root), goal, task)
+        reason, blocked = rec.get("reason"), rec.get("blocked")
+        if reason in GAP_REASONS or not isinstance(reason, str):
+            return None
+        if panel.may_answer(reason, blocked, 0, True, tester_all_passed(root, goal, task), swap=True):
+            return None
+        if not panel.may_turn_on(panel.settled(list(rows)), "answer", needed)[0]:
+            return None
+        return reason, panel.owner_why(reason, blocked, 0, tester_all_passed(root, goal, task))
+    except Exception:  # noqa: BLE001  closed: the judges are asked as before
+        return None
 
 
 def hand_voted(root, goal: str, task: str, row, when=None, out=print, environ=None, give=_answer_for) -> bool:
@@ -1785,7 +1843,8 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     if shadow.seats_line(roles):
         out(shadow.seats_line(roles))
         for text in shadow.rotation_lines(roles):  # G-0437
-            out(text)
+            if rolerotation.once(("seat", text)):  # G-0614: once per slice
+                out(text)
     try:
         data = _task_text(root, goal, task)
     except (UmwayiError, OSError, KeyError, TypeError, AttributeError):
@@ -1837,7 +1896,8 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
             out(LINE_LEFT % (goal, task, reason or "unknown", shut))
             return word
         word_why = None
-        if not panel.may_answer(reason, blocked, earlier, plain, tester_ok, swap=step[0] == needsyou.FIX_CAP):
+        if not panel.may_answer(reason, blocked, earlier, plain, tester_ok, swap=step[0] == needsyou.FIX_CAP,
+                                unanimous=getattr(first, "verdict", None) == panel.ACCEPT == getattr(second, "verdict", None)):  # G-0620
             word_why = "not_a_panel_reason"
         elif not panel.may_turn_on(rows, "answer", needed)[0]:
             word_why = "too_few_rows"

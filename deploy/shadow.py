@@ -887,7 +887,7 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
     writers = writers_of(root, names)
     from umwayi import rolerotation
     from deploy import judgelimit, judgeslice
-    gone = judgelimit.out_today(root) | judgeslice.out_slice(root)  # G-0446: a judge at its usage limit today is not drawn; G-0453: nor one that is out for the slice
+    gone = judgelimit.out_today(root) | judgeslice.out_slice(root) | judgeprime.hold_due(root, names)  # G-0446: a judge at its usage limit today is not drawn; G-0453: nor one that is out for the slice; G-0618: nor one held out after a refusal
     off = switched_off(root, names)  # G-0557: a row whose own switch is off is not drawn
     members = [(n, p) for n, p in zip(names, platforms) if n not in writers and n not in gone and n not in off]
     roles = panel.pick(seed, key, builder, mine, members, pool=judge_pool(), vote=next_vote(root, seed),
@@ -1123,9 +1123,10 @@ def judge_pool(environ=None) -> tuple:
 JUDGE_RESUME_PLATFORMS = ("claude-code", "muse", "opencode", "copilot", "droid", "codex", "antigravity", "vibe")  # G-0398: the Mac test of 2026-12-21 resumed codex, agy and vibe too; hermes has no read only word, amp, kimi and gemini are off the free rule
 
 
-def _limit_names(root) -> set:
+def _limit_names(root, names=()) -> set:
     from deploy import judgelimit, judgeslice
-    return judgelimit.out_today(root) | judgeslice.out_slice(root)  # G-0453: a judge out for the slice never sits in as a reserve
+    # G-0453: a judge out for the slice never sits in as a reserve; G-0618: nor one that is held out after a refusal (`judgeprime.hold_due`)
+    return judgelimit.out_today(root) | judgeslice.out_slice(root) | judgeprime.hold_due(root, names)
 
 
 def reseat_next(root, builder, names, roles: panel.Roles, silent: str):
@@ -1136,7 +1137,7 @@ def reseat_next(root, builder, names, roles: panel.Roles, silent: str):
     try:
         order = list(names)
         plats = platforms_of(root, order)
-        writers = writers_of(root, order) | _limit_names(root) | switched_off(root, order)  # G-0446: a judge at its limit today does not sit in; G-0557: nor a row whose switch is off
+        writers = writers_of(root, order) | _limit_names(root, order) | switched_off(root, order)  # G-0446: a judge at its limit today does not sit in; G-0557: nor a row whose switch is off
         pool = judge_pool()
         seated = [j for j in roles.judges if j != silent]
         closed = {plats[order.index(j)] for j in seated if j in order}

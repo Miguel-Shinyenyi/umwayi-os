@@ -75,13 +75,13 @@ class CapFull(Waits):
         goal = self.parked(self.cap_goal, "exit_code", "exit_code")
         fill(self.root, self.when)
         self.assertTrue(self.hand(goal))
-        self.assertEqual(self.out, ["Handled, no action for you: goal %s task T-01 waits for a free gap row (5 of 5 open)" % goal])
+        self.assertEqual(self.out, ["Handled, no action for you: goal %s task T-01 waits for a free gap row (5 of 5 open, held by %s)" % (goal, gapfeed.holders(self.root))])
         self.assertEqual(self.given, [])
         self.assertEqual(self.owner_list(), [])
-        self.assertEqual(self.handled(), ["goal %s task T-01 (fix_cap): waits for a free gap row (5 of 5 open)" % goal])
+        self.assertEqual(self.handled(), ["goal %s task T-01 (fix_cap): waits for a free gap row (5 of 5 open, held by %s)" % (goal, gapfeed.holders(self.root))])
         self.assertTrue(rootstate._handled(Path(self.root), goal, "T-01", "fix_cap"), "the Needs you notice does not count it")
         gate = goalloop._gate_all(gl.make_ctx(self.root, out=lambda line: None))[0]
-        self.assertTrue(gate[0].startswith("Handled, no action for you: goal %s task T-01 waits for a free gap row (5 of 5 open)" % goal), gate)
+        self.assertTrue(gate[0].startswith("Handled, no action for you: goal %s task T-01 waits for a free gap row (5 of 5 open, held by %s)" % (goal, gapfeed.holders(self.root))), gate)
 
     def test_the_vote_in_the_same_slice_does_the_same(self):
         goal = self.parked(self.cap_goal, "exit_code", "exit_code")
@@ -89,7 +89,7 @@ class CapFull(Waits):
         got, given = self.run_vote(goal)
         self.assertEqual((got, given), (panelstep.HANDED, []), self.out)
         self.assertEqual(self.left(), [])
-        self.assertIn("Handled, no action for you: goal %s task T-01 waits for a free gap row (5 of 5 open)" % goal, self.out)
+        self.assertIn("Handled, no action for you: goal %s task T-01 waits for a free gap row (5 of 5 open, held by %s)" % (goal, gapfeed.holders(self.root)), self.out)
 
     def test_it_is_fed_as_soon_as_a_row_frees(self):
         goal = self.parked(self.cap_goal, "exit_code", "exit_code")

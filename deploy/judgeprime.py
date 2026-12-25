@@ -166,6 +166,20 @@ def precheck(root, names, out=print, now=None):
         return None
 
 
+def hold_due(root, names, out=print, now=None) -> set:
+    """G-0618 (e2e 28: u-droid was drawn, then held out at its own primer, and its empty reply took a seat): the names among `names` that
+    `precheck` holds out now. The draw leaves them out before any primer or ask, so a held judge is never primed and the next one is drawn.
+    A hold is written once (the note is used up), as the primer would have written it. Never raises."""
+    found = set()
+    try:
+        for n in names or ():
+            if isinstance(n, str) and precheck(root, [n], out, now) is not None:
+                found.add(n)
+    except Exception:  # noqa: BLE001  closed: nobody is left out
+        return set()
+    return found
+
+
 def before_vote(root, name: str, helper: str, prompt: str, turn, resume_platforms, out=print, ended=None, now=None) -> str:
     """The prompt to send for this vote. May run the primer turn first through `turn(text)` (exit code, or an exception). Never raises.
     G-0476: `ended()` (optional) names the class word of the primer run after a bad exit; one of OUT_CLASSES returns an `Out` prompt."""

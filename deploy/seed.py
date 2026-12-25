@@ -392,6 +392,17 @@ def _same(a, b) -> bool:
         return False
 
 
+def _backup_name(home, today) -> str:
+    """G-0613: the backup folder name for this seed: `today`, or `today-2`, `today-3` ... when that folder already holds an earlier seed's copies.
+    Nothing older is touched."""
+    base = Path(home) / BACKUP_DIR
+    name, n = today, 1
+    while (base / name).exists():
+        n += 1
+        name = f"{today}-{n}"
+    return name
+
+
 def _keep_copy(home, target, rel, today) -> bool:
     """G-0351 (the guide's point on PR 517): before a staged file replaces a different one, the old file is copied to
     `<home>/.seed-backup/<today>/<rel>`. A fault leaves the replace to go on without the copy. True when a copy was made."""
@@ -531,6 +542,7 @@ def place(home, root, out, project_id: str, git=None, today=None):
     placed = skipped = replaced = workdirs = prefixes = hidden = 0
     rewrites: list = []  # G-0363: the agent name of each rewritten workdir line
     today = today or __import__("datetime").date.today().isoformat()
+    today = _backup_name(home, today)  # G-0613: a second seed of the same day gets its own backup folder
     changed = []  # the files that replaced a different file, named in one line
     goal_written = False  # G-0364: main-goal.md was written by this seed (the main goal hook did not run)
     queue_written = False  # G-0368: the queue file was placed by this seed
@@ -610,8 +622,9 @@ def place(home, root, out, project_id: str, git=None, today=None):
         pass
     said = ((f", replaced {replaced}" if replaced else "") + (f", workdirs rewritten {workdirs}" if workdirs else "")
             + (f", rule paths rewritten {prefixes}" if prefixes else "") + (f", hidden from git {hidden}" if hidden else ""))
-    for name in rewrites:  # one line per rewrite: the key and the agent, never the path value
-        out(f"project {project_id}: agents.yaml key workdir was rewritten for agent {name}.")
+    if rewrites:  # G-0613: one line for all the rewrites: the key and the agent names (first five), never a path value
+        shown = ", ".join(rewrites[:5]) + (f" and {len(rewrites) - 5} more" if len(rewrites) > 5 else "")
+        out(f"project {project_id}: agents.yaml key workdir was rewritten for {len(rewrites)} agents: {shown}.")
     if changed:  # before the counts line, which stays the last line of the seed report
         out(f"project {project_id}: the seed replaced {', '.join(changed)}; the old copies are in {BACKUP_DIR}/{today}/ of the home.")
     if goal_written:  # G-0367: the seed writes the file itself, so it is pushed through main goal creation by the next slice

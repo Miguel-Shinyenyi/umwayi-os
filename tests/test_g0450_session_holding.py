@@ -96,7 +96,7 @@ class StoreTests(Base):
         opencodesession.save_id(self.home / "root", "oc-a", SID, "/w")
         seen = {}
         self.assertGreaterEqual(sessionstore.save_changed(self.store, self.home, seen, self.lines.append), 2)
-        self.assertTrue(any(x.startswith("Session store: saved oc-a (") and x.endswith(" KB).") for x in self.lines))
+        self.assertTrue(any(x.startswith("Session store: saved ") and x.endswith(" KB.") for x in self.lines))
         self.assertEqual(sessionstore.save_changed(self.store, self.home, seen, self.lines.append), 0, "nothing changed, nothing copied")
         db_con = sqlite3.connect(db)
         db_con.execute("INSERT INTO session VALUES ('after the second run')")

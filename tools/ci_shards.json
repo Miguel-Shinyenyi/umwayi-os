@@ -2188,6 +2188,50 @@
    "seconds": 7.0,
    "shard": 1
   },
+  "tests/test_g0612_owner_list_quiet.py": {
+   "seconds": 7.0,
+   "shard": 2
+  },
+  "tests/test_g0613_store_and_call_log.py": {
+   "seconds": 7.0,
+   "shard": 6
+  },
+  "tests/test_g0614_draw_lines.py": {
+   "seconds": 7.0,
+   "shard": 3
+  },
+  "tests/test_g0615_start_honest.py": {
+   "seconds": 7.0,
+   "shard": 5
+  },
+  "tests/test_g0616_gap_rows_fix_try.py": {
+   "seconds": 7.0,
+   "shard": 4
+  },
+  "tests/test_g0617_planner_waste.py": {
+   "seconds": 7.0,
+   "shard": 7
+  },
+  "tests/test_g0618_panel_flow.py": {
+   "seconds": 7.0,
+   "shard": 1
+  },
+  "tests/test_g0619_audit_gaps.py": {
+   "seconds": 7.0,
+   "shard": 2
+  },
+  "tests/test_g0619_boot_sig_block.py": {
+   "seconds": 7.0,
+   "shard": 6
+  },
+  "tests/test_g0619_owner_state.py": {
+   "seconds": 7.0,
+   "shard": 3
+  },
+  "tests/test_g0620_builder_write_rules.py": {
+   "seconds": 7.0,
+   "shard": 5
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 7

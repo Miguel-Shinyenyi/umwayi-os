@@ -120,6 +120,15 @@ def same_cause(a, b) -> bool:
     return bool(x) and x == y and any(x.startswith(w + ": ") for w in PARK_WORDS)
 
 
+_OWNER_FILE = re.compile(r"protected entry ([A-Za-z0-9_./-]{1,120})|, file ([A-Za-z0-9_./-]{1,120}), rule ")
+
+
+def owner_file(cause) -> str:
+    """Q-1301: the protected entry or the ruled file a cause line (`protected_words`, `ruled_words`) names, or an empty string."""
+    m = _OWNER_FILE.search(cause) if isinstance(cause, str) else None
+    return (m.group(1) or m.group(2)) if m else ""
+
+
 def head_of(text) -> str:
     """The first HEAD characters of a model reply: one line, redacted. Never raises."""
     try:

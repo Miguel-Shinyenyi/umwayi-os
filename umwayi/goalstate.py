@@ -390,6 +390,8 @@ BLOCK_TYPES = tuple("tool_" + n for n in (
     "agent",
     # the shell tool of rules.SHELL_TYPES that is in neither list above (W55b)
     "shell",
+    # G-0620: the write tools of OpenCode and Muse that were shown as tool_other (a patch is a write)
+    "apply_patch", "patch", "write_file", "edit_file",
     # the fixed words of umwayi_gate.type_for, and the word for every other tool
     "mcp", "unknown", "long_name", "other"))
 BLOCK_RULE_RX = r"[a-z0-9][a-z0-9_-]{0,99}"
@@ -436,11 +438,15 @@ def _command_part(b):
     return f", command word {b['command']}" if "command" in b else ""
 
 
-def block_sentence(b):
+def block_sentence(b, agent=None, platform=None):
     """`rule kiro-ask-shell gave Ask me first for action type tool_execute_bash` (or `no rule gave ...`), and for a shell
-    call `..., command word git` (W55b)."""
+    call `..., command word git` (W55b). G-0619: with `agent` and `platform` (names from agents.yaml, checked) it ends
+    `, builder NAME on PLATFORM`, so the owner sees which helper was blocked. The stored block record is unchanged."""
     who = "no rule" if b["rule"] == "none" else f"rule {b['rule']}"
-    return f"{who} gave {b['answer']} for action type {b['type']}{_command_part(b)}"
+    tail = ""
+    if isinstance(agent, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", agent):
+        tail = f", builder {agent}" + (f" on {platform}" if isinstance(platform, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", platform) else "")
+    return f"{who} gave {b['answer']} for action type {b['type']}{_command_part(b)}{tail}"
 
 
 # W54: the measured spend of each role of a task, in UU, kept when every run of that role was settled with a measured

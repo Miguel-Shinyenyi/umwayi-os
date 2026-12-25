@@ -8,10 +8,13 @@ from deploy import panelstep
 
 
 def agent(name, minutes, aliases=()):
-    return SimpleNamespace(name=name, timeout_minutes=minutes, aliases=tuple(aliases))
+    return SimpleNamespace(name=name, timeout_minutes=minutes, aliases=tuple(aliases), platform="claude-code", writes=True)
 
 
 class FitTimeout(unittest.TestCase):
+    def setUp(self):
+        panelstep._FIT_SAID.clear()
+
     def run_fit(self, names, agents, need=68):
         said = []
         with mock.patch("umwayi.agents.load", return_value=agents):
@@ -21,7 +24,7 @@ class FitTimeout(unittest.TestCase):
     def test_a_short_agent_is_skipped_with_one_line(self):
         got, said = self.run_fit(("a", "b", "c"), [agent("a", 60), agent("b", 90), agent("c", 68)])
         self.assertEqual(got, ("b", "c"))
-        self.assertEqual(said, ["Draw: a skipped: its timeout_minutes 60 is under the 68 the largest task needs"])
+        self.assertEqual(said, ["Draw: skipped 1 builders for timeout (a), need 68 min"])  # G-0614: one summary line
 
     def test_all_short_keeps_today_behaviour(self):
         got, said = self.run_fit(("a", "b"), [agent("a", 60), agent("b", 30)])

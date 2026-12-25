@@ -162,6 +162,25 @@ def repeat_line(agent, role) -> str:
     return LINE_REPEAT % (agent, role)
 
 
+LINE_ONE = "Role rotation: one candidate for %s: %s."
+_SAID = set()  # G-0614: the keys said in this process (one slice), the way journald rate limits a repeated message to one
+
+
+def once(key) -> bool:
+    """True the first time `key` is asked in this process, False after: a line that repeats is said once per slice."""
+    if key in _SAID:
+        return False
+    _SAID.add(key)
+    return True
+
+
+def say_repeat(say, agent, role, pool=None) -> None:
+    """G-0614: the repeat line, once per slice for each (role, agent). A pool of exactly one member is no rotation fault, so it
+    reads `one candidate for ROLE: NAME`; `pool` is the number of candidates, or None when it is not known."""
+    if once(("repeat", role, agent)):
+        say(LINE_ONE % (role, agent) if pool == 1 else repeat_line(agent, role))
+
+
 # G-0485 (guide G-0366 point 4): how many agents can take each role, counted from the project's agents file.
 MIN_CANDIDATES = 3
 CANDIDATE_ROLES = ("builder", "tester", "guide", "judge")
