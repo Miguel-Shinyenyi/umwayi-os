@@ -21,7 +21,7 @@ import os
 import re
 from pathlib import Path
 
-from umwayi import fsutil, kill, taskqueue
+from umwayi import fsutil, kill, shadowresolve, taskqueue
 from umwayi.errors import UmwayiError
 
 FILE = ".umwayi/queue-rechecks.json"
@@ -55,7 +55,7 @@ ANSWER_ACCEPT = "accept the recommendation"
 ANSWER_REJECT = "reject"
 LINE_ANSWERED = "Queue decision %s: the panel answered %s (judges %s and %s, recheck %d)."
 LINE_OWNER = "Queue decision %s: goes to the owner (%s)."
-LINE_RECOMMENDS = ("Queue decision %s: panel recommends %s after %d rechecks (judges %s and %s); the answer stays with the owner "
+LINE_RECOMMENDS = ("Queue decision %s: panel recommends %s after %d %s (judges %s and %s); the answer stays with the owner "
                    "(never-panel: %s).")
 LINE_CLOSED = "Queue decision %s: the panel closed it as stale (judges %s and %s, recheck %d)."
 STALE = "stale"
@@ -63,6 +63,8 @@ LINE_RULE_CLOSED = "Queue decision %s: closed, a rule now allows agent_run of %s
 CLOSE_REASON = "a rule in rules.yaml now says Yes to agent_run of this agent"
 _START_TITLE = re.compile(r"Start agent ([A-Za-z0-9][A-Za-z0-9_.-]{0,63}) \((run|chat)\)\?")
 LINE_RECHECK = "Queue decision %s: the judges did not agree or did not answer, recheck %d of %d."
+LINE_RECHECK_SPLIT = "Queue decision %s: the judges did not agree (one accept, one reject), recheck %d of %d."  # G-0654
+LINE_RECHECK_SILENT = "Queue decision %s: a judge gave no verdict, recheck %d of %d."  # G-0654
 ENV = "UMWAYI_NEEDS_YOU_PANEL"
 
 
@@ -70,6 +72,16 @@ def never_word(row):
     """The first word of `NEVER` found in the row's title or recommendation, or None. The check reads text only."""
     text = f"{getattr(row, 'title', '')} {getattr(row, 'recommendation', '')}"
     return next((w for w in NEVER if _WORDS[w].search(text)), None)
+
+
+def kept_word(row, shadow=False):
+    """G-0646: the word of `NEVER` that keeps the row with the owner, or None. In shadow mode a row whose only hits are the soft words
+    (`shadowresolve.SOFT_QUEUE_WORDS`: rules about the project, not a named action) is decided by two judges, with a backup."""
+    text = f"{getattr(row, 'title', '')} {getattr(row, 'recommendation', '')}"
+    hits = [w for w in NEVER if _WORDS[w].search(text)]
+    if not hits or (shadow is True and all(shadowresolve.queue_soft(w) for w in hits)):
+        return None
+    return hits[0]
 
 
 def _path(root) -> Path:
@@ -162,7 +174,8 @@ def owner_lines(root, limit=50) -> list:
         elif used.get(r.id, 0) >= MAX_RECHECKS and told.get(r.id) != fp:
             told[r.id] = fp
             changed = True
-            out.append(LINE_OWNER % (r.id, f"{MAX_RECHECKS} rechecks used"))
+            word = never_word(r)  # the recommendation path fills the count itself: say the real cause, not a count that was never voted
+            out.append(LINE_OWNER % (r.id, f"never-panel: {word}, {NEVER[word]}; the panel only recommends" if word else f"{MAX_RECHECKS} rechecks used"))
     if changed:
         _write(Path(root) / TOLD, told)
     return out
@@ -238,7 +251,7 @@ def stale(first, second) -> bool:
     return meaning(first, second) == "reject" and all(STALE in str(getattr(v, "line", "")).lower() for v in (first, second))
 
 
-def settle(root, row, first, second, judges, when, out, allowed=lambda row_id: False) -> str:
+def settle(root, row, first, second, judges, when, out, allowed=lambda row_id: False, shadow=False, backup=None) -> str:
     """Act on one vote: `answered` or `closed` (through `taskqueue.answer` or `taskqueue.close`), `recommended` (a row of `NEVER`: only a
     log line, the row stays open and is not voted on again), `recheck` (a split or a failed vote: counted) or `owner` (fixed line says why).
     `allowed(row_id)` is the owner's Yes to `queue_answer`."""
@@ -249,19 +262,28 @@ def settle(root, row, first, second, judges, when, out, allowed=lambda row_id: F
         if used is None or used >= MAX_RECHECKS:
             out(LINE_OWNER % (row.id, f"the judges did not agree in {MAX_RECHECKS} rechecks"))
             return "owner"
-        out(LINE_RECHECK % (row.id, used, MAX_RECHECKS))
+        out((LINE_RECHECK_SILENT if first is None or second is None else LINE_RECHECK_SPLIT) % (row.id, used, MAX_RECHECKS))  # G-0654: the cause
         return "recheck"
-    word = never_word(row)
+    word = kept_word(row, shadow)  # G-0646
     if word is not None:  # the loop ran; the result is a recommendation only
         for _i in range(MAX_RECHECKS):
             if bump(root, row.id) is None or count(root, row.id) >= MAX_RECHECKS:
                 break
-        out(LINE_RECOMMENDS % (row.id, ANSWER_ACCEPT if what == "accept" else ANSWER_REJECT, n, judges[0], judges[1],
+        out(LINE_RECOMMENDS % (row.id, ANSWER_ACCEPT if what == "accept" else ANSWER_REJECT, n, "recheck" if n == 1 else "rechecks", judges[0], judges[1],
                                f"{word}, {NEVER[word]}"))
         return "recommended"
     if kill.stopped(kill.state(Path(root))) or not allowed(row.id):
         out(LINE_OWNER % (row.id, "no Yes rule for queue_answer, or the kill switch is on"))
         return "owner"
+    bid = None
+    if shadow is True and never_word(row) is not None:  # G-0646: a soft word row: the queue file is saved first, and nothing is answered without it
+        try:
+            bid = backup(row) if backup is not None else None
+        except Exception:  # noqa: BLE001  fail closed
+            bid = None
+        if bid is None:
+            out(LINE_OWNER % (row.id, "the backup of the queue could not be written"))
+            return "owner"
     try:
         if stale(first, second):
             taskqueue.close(Path(root), row.id, when, reason="the panel judged the row stale")
@@ -274,6 +296,8 @@ def settle(root, row, first, second, judges, when, out, allowed=lambda row_id: F
         return "owner"
     bump(root, row.id)
     out(LINE_ANSWERED % (row.id, ANSWER_ACCEPT if what == "accept" else ANSWER_REJECT, judges[0], judges[1], n))
+    if bid is not None:
+        out(shadowresolve.LINE_QUEUE_BY % (row.id, bid))
     return "answered"
 
 

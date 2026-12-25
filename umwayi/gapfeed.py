@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import time
 from pathlib import Path
 
 from umwayi import fsutil, needsyou, taskqueue
@@ -43,6 +44,7 @@ FIX = {
     "check_unclear": "make its checks decisive so a tester can say pass or fail",
     "guide_unclear": "make its packet and checks plain so the guide can judge the result",
     "unclear": "name the cause of the wait and make the step decisive",
+    "config": "plan how the task runs with a helper that needs no allow flag, or with another helper, without the owner",
     "result_unparsed": "make the helper result parse, or the result format forgiving",
     "result_incomplete": "make the helper result complete, or ask for the missing part itself",
     "packet_changed": "keep the packet fixed during a run, or plan the change as a new task",
@@ -65,6 +67,34 @@ FIX = {
 }
 # the failed reasons that become a gap; `budget` and `readonly` are the owner's (money, the rules) and are not fed back
 FAILED_REASONS = tuple(w[len("failed_"):] for w in FIX if w.startswith("failed_"))
+
+
+# G-0677r (e2e32: shadow mode, no owner, yet `Needs you` notices for config, leftover and unclear waits): in shadow mode a wait whose cause is
+# one of these is a gap in umwayi, not the owner's. The row is titled with the REASON word of the task (`config`, `leftover`), so the owner list
+# (`goal.handled_gap`) finds it. It allows nothing: no allow flag is set, no worktree is removed by it. Money, keys, guard files, security
+# controls and a closed pull request are not in this table: they stay the owner's (`needsyou.TABLE`).
+SHADOW_CAUSES = {"helper_denied": "config", "agent_exit_64": "config", "worktree_cap": "leftover"}
+
+
+def shadow_on_root(root) -> bool:
+    """True when the root's current module is shadow mode and the panel is on. Never raises."""
+    try:
+        from umwayi import panelbackup
+        return needsyou.enabled() and bool(panelbackup.shadow_on(root))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def shadow_cause(root, goal, task, reason) -> bool:
+    """True in shadow mode for a wait whose reason is `config` or `leftover` and whose recorded cause is in SHADOW_CAUSES for that reason.
+    Reads only; never raises."""
+    try:
+        if reason not in SHADOW_CAUSES.values() or not shadow_on_root(root):
+            return False
+        from umwayi import goalstate as gs
+        return SHADOW_CAUSES.get(gs.view(root)[goal].tasks[task].cause) == reason
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def feedable(cause) -> bool:
@@ -191,14 +221,19 @@ def feed(root, goal, task, reason, facts, when):
     Never raises: a failure is one line and the loop goes on."""
     try:
         word = cause_word(reason, facts)
-        if word is None or not feedable(word):
+        shadowed = False
+        if SHADOW_CAUSES.get(word) == reason and shadow_on_root(root):
+            word, shadowed = reason, True  # G-0677r: a config or leftover cause in shadow mode is fed under its reason word
+        elif word is None and reason == "unclear" and shadow_on_root(root):
+            word = reason  # G-0677r: an unclear wait with no named cause is a gap in shadow mode
+        if word is None or not (shadowed or feedable(word)):
             return None
         if settle_gap_of_gap(root, goal, word, when):
             return None
         text = title(goal, task, word)
         if closed_gap(root, text):
             return None  # G-0503: this gap went round goal creation and the row is closed (done or discarded): it is not fed again
-        if sum(MARK in r.title for r in taskqueue.open_tasks(root)) >= MAX_OPEN and taskqueue.find_open(root, "task", text) is None:
+        if (is_full(root) or older_waiter(root, goal, task, word)) and taskqueue.find_open(root, "task", text) is None:
             return None
         row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
         if added:
@@ -211,6 +246,19 @@ def feed(root, goal, task, reason, facts, when):
         except Exception:  # noqa: BLE001
             pass
         return None
+
+
+LINE_FULL_ONCE = ("Gap not queued for goal %s task %s (reason %s): %d of %d gap rows are open (held by %s). "
+                  "It is queued when a slot frees; a row with no change for %d rounds is parked.")
+_FULL_SAID: set = set()  # (root, goal, task, word) said in this process: one line, as a controller logs a state change
+
+
+def _say_full_once(root, goal, task, word) -> None:
+    key = (str(root), goal, task, word)
+    if key in _FULL_SAID:
+        return
+    _FULL_SAID.add(key)
+    say(LINE_FULL_ONCE % (goal, task, word, open_count(root), MAX_OPEN, holders(root), ROUNDS_BEFORE_PARK))
 
 
 def feed_failed(root, goal, task, reason, capped, when):
@@ -230,10 +278,14 @@ def feed_failed(root, goal, task, reason, capped, when):
         text = title(goal, task, word)
         if closed_gap(root, text):
             return None  # G-0506: this failed task went round goal creation and its row is closed (done or discarded): not fed again
-        if sum(MARK in r.title for r in taskqueue.open_tasks(root)) >= MAX_OPEN and taskqueue.find_open(root, "task", text) is None:
+        if (is_full(root) or older_waiter(root, goal, task, word)) and taskqueue.find_open(root, "task", text) is None:
+            _say_full_once(root, goal, task, word)  # G-0666d (B20): a halted goal that gets no row says why, once
+            if word != "fix_cap":  # a capped goal is taken by the hand over (panelstep) that calls this, which counts the pass once
+                take(root, goal, task, word, FULL)  # G-0670i (B20): and it is a recorded wait for a free row (a Pending pod of a full quota), not a task for the owner
             return None
         row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
         if added:
+            drop(root, goal, task, word)
             say_row(root, row.id, goal, task, word)
             return row.id
         return None
@@ -245,12 +297,192 @@ def feed_failed(root, goal, task, reason, capped, when):
         return None
 
 
-def open_count(root) -> int:
-    """How many open task rows are gap rows. An unreadable queue counts as full (nothing is fed into it)."""
+PLAN_FIX = {"plan_value": "make the plan value fit its record pattern, or fix the pattern, so a plan can be written"}
+
+
+def feed_plan(root, goal, word, when):
+    """G-0638 (R6): a plan that could not be made because a record value is outside its pattern becomes one queue row, the same
+    way as a wait (`feed`). The title holds the goal id and a fixed word only: the field and value are in the loop's line.
+    Returns the row id or None (a bad id, a row already open or closed, the cap of open rows). Never raises."""
     try:
-        return sum(MARK in r.title for r in taskqueue.open_tasks(root))
+        if not (isinstance(goal, str) and _ID[0].match(goal) and word in PLAN_FIX):
+            return None
+        text = "%s plan%s%s: %s" % (goal, MARK, word, PLAN_FIX[word])
+        if len(text) > taskqueue.MAX_TITLE or "|" in text or closed_gap(root, text):
+            return None
+        if is_full(root) and taskqueue.find_open(root, "task", text) is None:
+            return None
+        row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
+        if added:
+            say("Gap queued: %s for goal %s plan (reason %s)" % (row.id, goal, word))
+            return row.id
+        return None
+    except Exception:  # noqa: BLE001  the loop never stops for a feed back
+        return None
+
+
+def plan_waiting_rows(root) -> set:
+    """G-0641 (R9, e2e29): the ids of the open gap rows whose goal of goal creation has a plan that waits (not approved, not refused, not
+    stopped) and that no approved goal of the row works on. Such a row holds no slot: its plan waits for the owner, the plan lane or the
+    panel, so its rounds cannot advance, and a slot held by it would hold the waiting tasks for ever (a parked job holds no worker slot).
+    The goals that wait are bounded by the plan lane (`goalloop.MAX_OWNER_PLANS`). Reads only; never raises."""
+    try:
+        from umwayi import goalstate as gs
+        rows = {r.id for r in taskqueue.open_tasks(root) if MARK in r.title}
+        waiting, working = set(), set()
+        if not rows:
+            return set()
+        for name in gs.list_goals(root):
+            try:
+                g = gs.read_goal(root, name)
+            except UmwayiError:
+                continue
+            m = _ROW_OF.match(g["text"] if isinstance(g.get("text"), str) else "")
+            if m is None or m.group(1) not in rows or g.get("stopped"):
+                continue
+            if g.get("approved"):
+                working.add(m.group(1))
+            elif not g.get("refused") and g.get("plan") is not None:  # G-0681c: a start that made no plan is no plan that waits
+                waiting.add(m.group(1))
+        return waiting - working
+    except Exception:  # noqa: BLE001  no answer holds every row, as before
+        return set()
+
+
+def _held_all(root) -> list:
+    free = plan_waiting_rows(root)
+    return [r for r in taskqueue.open_tasks(root) if MARK in r.title and r.id not in free]
+
+
+def held_rows(root) -> list:
+    """The open gap rows that hold a slot of MAX_OPEN: a row whose plan waits holds none (`plan_waiting_rows`). G-0681c (e2e33: `7 of 5 gap rows
+    are open`): rows whose waiting plan was approved or refused later come back to holding, so more than MAX_OPEN can be open; the OLDEST
+    MAX_OPEN hold the slots and the others wait in line (bounded concurrency with a pending queue), so the count, the holders and the cap
+    always agree. Raises what the queue raises."""
+    return _held_all(root)[:MAX_OPEN]
+
+
+MAX_WAITING = 5  # G-0677r: rows whose plan waits hold no slot, but they return to it when the plan is approved; at most this many exist besides the MAX_OPEN held ones
+
+
+def is_full(root) -> bool:
+    """G-0677r (e2e32: `8 of 5 gap rows are open`). True when MAX_OPEN rows hold a slot, or when the rows whose plan waits (they hold none, so
+    a new gap still fits) have filled their own bound: five waiting rows that are approved later would otherwise hold ten slots. Raises what
+    the queue raises."""
+    held = _held_all(root)
+    if len(held) >= MAX_OPEN:
+        return True
+    total = sum(1 for r in taskqueue.open_tasks(root) if MARK in r.title)
+    return total >= MAX_OPEN + MAX_WAITING
+
+
+def blocked_by(root, row_title) -> int:
+    """G-0652 (C1): how many tasks wait behind the gap row of this title: the unfinished tasks of the goal it names (nothing more of a
+    halted goal starts until the row is built). At least 1 for a row of a goal, 0 for a title with no goal. Reads only; never raises."""
+    try:
+        from umwayi import goalstate as gs
+        goal = str(row_title).split(" ", 1)[0]
+        if not _ID[0].match(goal):
+            return 0
+        n = 0
+        for task in gs.list_tasks(root, goal):
+            t = gs.read_task(root, goal, task)
+            if not t["dropped"] and t["state"] != "merged":
+                n += 1
+        return max(1, n)
+    except Exception:  # noqa: BLE001  no answer keeps the old order
+        return 0
+
+
+BLOCKED_WORD = "gap_rows_blocked"
+LINE_BLOCKED_MERGED = "Gap not queued for goal %s task %s (reason gap_rows_blocked): row %s already asks for the held rows to be freed."
+
+
+def feed_blocked(root, goal, task, when):
+    """G-0641 (R9): `Blocked, the panel cannot free it` is a gap in umwayi, so it is one queue task row (every gap becomes a queue task):
+    the held rows could not be freed and the task still waits. The title holds ids and a fixed word, and has no `MARK`, so it holds no gap
+    slot. One row per task, never fed again once it was closed. Returns the row id or None. Never raises."""
+    try:
+        if not (isinstance(goal, str) and _ID[0].match(goal) and isinstance(task, str) and _ID[1].match(task)):
+            return None
+        text = "%s %s %s: free a held gap row, or plan the wait as a task, so this task no longer waits" % (goal, task, BLOCKED_WORD)
+        if len(text) > taskqueue.MAX_TITLE or "|" in text or MARK in text or closed_gap(root, text):
+            return None
+        if taskqueue.find_open(root, "task", text) is None:
+            same = next((r for r in taskqueue.open_tasks(root) if BLOCKED_WORD in r.title), None)
+            if same is not None:  # G-0681c (e2e33: Q-M0258 to Q-M0261 for four tasks of one jam): one open row per jam, not one per task
+                say(LINE_BLOCKED_MERGED % (goal, task, same.id))
+                return same.id
+        row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
+        if added:
+            say("Gap queued: %s for goal %s task %s (reason %s)" % (row.id, goal, task, BLOCKED_WORD))
+            return row.id
+        return None
+    except Exception:  # noqa: BLE001  the loop never stops for a feed back
+        return None
+
+
+COST_WORD = "cost"
+
+
+def feed_cost(root, goal, task, when):
+    """G-0677r (RC19): in shadow mode a task whose spend passed its budget is a gap in umwayi, so it is one queue task row (reason `cost`), as
+    `feed_blocked` is. The row asks goal creation to plan the task smaller or its budget exact; it changes no budget and not the budget mode.
+    Ids and a fixed word; no `MARK`, so it holds no gap slot. One row per task, never fed again once it was closed. Returns the row id or
+    None (not shadow mode, a bad id). Never raises."""
+    try:
+        if not (isinstance(goal, str) and _ID[0].match(goal) and isinstance(task, str) and _ID[1].match(task) and shadow_on_root(root)):
+            return None
+        text = "%s %s %s: plan the task smaller, or its budget exact, so its spend stays inside it" % (goal, task, COST_WORD)
+        if len(text) > taskqueue.MAX_TITLE or "|" in text or MARK in text or closed_gap(root, text):
+            return None
+        row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
+        if added:
+            say("Gap queued: %s for goal %s task %s (reason %s)" % (row.id, goal, task, COST_WORD))
+            return row.id
+        return None
+    except Exception:  # noqa: BLE001  the loop never stops for a feed back
+        return None
+
+
+RULE_BLOCK_WORD = "rule_blocks_tool"
+
+
+def feed_rule_block(root, goal, task, when):
+    """G-0671 (B26): a wait that stays with the user because a rule says No to a tool that is not a read is a gap in umwayi too, so it
+    is one queue task row, as `feed_blocked` is (every gap becomes a queue task). It allows nothing: the rule and the wait stay as they
+    were, and the row only asks goal creation to plan how this task gets its tool. Ids and a fixed word; no `MARK`, so it holds no gap
+    slot. One row per task, never fed again once it was closed. Returns the row id or None. Never raises."""
+    try:
+        if not (isinstance(goal, str) and _ID[0].match(goal) and isinstance(task, str) and _ID[1].match(task)):
+            return None
+        text = "%s %s %s: plan how this task gets the tool a rule blocks, without changing the rule" % (goal, task, RULE_BLOCK_WORD)
+        if len(text) > taskqueue.MAX_TITLE or "|" in text or MARK in text or closed_gap(root, text):
+            return None
+        row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
+        if added:
+            say("Gap queued: %s for goal %s task %s (reason %s)" % (row.id, goal, task, RULE_BLOCK_WORD))
+            return row.id
+        return None
+    except Exception:  # noqa: BLE001  the loop never stops for a feed back
+        return None
+
+
+def open_count(root) -> int:
+    """How many open gap rows hold a slot. An unreadable queue counts as full (nothing is fed into it)."""
+    try:
+        return len(held_rows(root))
     except (OSError, UmwayiError):
         return MAX_OPEN
+
+
+def holders(root) -> str:
+    """G-0616: the ids of the open gap rows that hold the slots, as `Q-0603, Q-0615`, so a wait for a free row names who holds it
+    (method of a merge queue that shows which entry blocks the train). Reads only; never raises."""
+    try:
+        return ", ".join(r.id for r in held_rows(root)) or "none"
+    except Exception:  # noqa: BLE001
+        return "unknown"
 
 
 def diagnose(root, goal, task, reason) -> str | None:
@@ -261,11 +493,74 @@ def diagnose(root, goal, task, reason) -> str | None:
         return None
     if closed_gap(root, text):
         return CLOSED
-    return FULL if open_count(root) >= MAX_OPEN else NO_ROW
+    try:
+        return FULL if is_full(root) or older_waiter(root, goal, task, reason) else NO_ROW
+    except (OSError, UmwayiError):
+        return FULL
+
+
+GAP_VOTE_REASONS = ("fix_cap", "leftover")  # the waits whose answer is a gap row (the same two words as `panelstep.GAP_REASONS`)
+WORD_CANNOT_MOVE = "gap_slots_full"
+LINE_CANNOT_MOVE = "Vote skipped: goal %s task %s waits for a free gap row (%d of %d open, held by %s). It is voted when a slot frees."
+
+
+def cannot_move(root, goal, task) -> str | None:
+    """G-0681c (RC-15, e2e33: G-M0065 was voted accept by two judges, then `waits for a free gap row`; `gap_slots_full` x4 in one slice): the word
+    `gap_slots_full` when a vote on this wait could change nothing yet: the task waits for a gap row (`fix_cap`, `leftover`), the panel may
+    answer it, its row is not open and every slot is held. Checked BEFORE the vote, so no judge run is spent. None for anything else. Reads only;
+    never raises."""
+    try:
+        from umwayi import goalstate as gs
+        reason = gs.read_task(Path(root), goal, task).get("reason")
+        if reason not in GAP_VOTE_REASONS or not (feedable(reason) or shadow_cause(root, goal, task, reason)):
+            return None
+        if needsyou.owner_cause(root, goal, task, reason, shadow=shadow_on_root(root)) is not None and not shadow_cause(root, goal, task, reason):
+            return None
+        return WORD_CANNOT_MOVE if diagnose(root, goal, task, reason) == FULL else None
+    except Exception:  # noqa: BLE001  a help: with a fault the vote is taken as before
+        return None
+
+
+def panel_holds(root, goal, task, reason) -> bool:
+    """G-0681c (RB-06, e2e33: ten tasks `waited 24 h ... 24 h more, then it is denied` while the cap of gap rows was full, so no panel answer
+    could be written): True when the panel works on the wait, so the timer must not deny it: its gap row is open (goal creation has it, and a
+    row ends in at most 6 rounds or by the lease), or the panel recorded the wait for a free row and has used no more than MAX_FULL_PASSES
+    passes. Both are bounded, so a wait is never held for ever. Reads only; never raises."""
+    try:
+        if feedable(reason) or reason in SHADOW_CAUSES.values():
+            if taskqueue.find_open(Path(root), "task", title(goal, task, reason)) is not None:
+                return True
+            got = waits(root).get(_key(goal, task, reason))
+            return bool(got and got["word"] == FULL and got["passes"] <= MAX_FULL_PASSES)
+    except Exception:  # noqa: BLE001
+        pass
+    return False
 
 
 def _key(goal, task, reason) -> str:
     return "%s %s %s" % (goal, task, reason)
+
+
+def older_waiter(root, goal, task, reason) -> bool:
+    """G-0681c (RB-26): True when another task has waited longer for a free gap row (`take` stamps `since`, the first pass of its wait) and still
+    waits (its task needs the owner or failed). A freed slot goes to the OLDEST waiting task first, as a ticket queue serves its oldest ticket
+    and as a work queue ages its items so none starves. A task that has no record yet is the newest. Reads only; never raises."""
+    try:
+        from umwayi import goalstate as gs
+        data = waits(root)
+        mine = data.get(_key(goal, task, reason), {})
+        mine_since = mine.get("since") if isinstance(mine.get("since"), int) else None
+        for key, got in data.items():
+            parts = key.split(" ", 2)
+            if key == _key(goal, task, reason) or len(parts) != 3 or got.get("word") != FULL or not isinstance(got.get("since"), int):
+                continue
+            if mine_since is not None and (got["since"], key) >= (mine_since, _key(goal, task, reason)):
+                continue
+            if gs.read_task(Path(root), parts[0], parts[1])["state"] in ("needs owner", "failed"):
+                return True
+    except Exception:  # noqa: BLE001  no answer: the old order
+        pass
+    return False
 
 
 def waits(root) -> dict:
@@ -297,8 +592,77 @@ def take(root, goal, task, reason, word, tip=None) -> int | None:
     data = waits(root)
     old = data.get(_key(goal, task, reason), {})
     passes = old.get("passes", 0) + 1 if old.get("word") == word else 1
-    data[_key(goal, task, reason)] = {"word": word, "passes": min(passes, 10000), "tip": tip if tip is not None else old.get("tip", "")}
+    since = old.get("since") if old.get("word") == word and isinstance(old.get("since"), int) and not isinstance(old.get("since"), bool) else int(time.time())
+    data[_key(goal, task, reason)] = {"word": word, "passes": min(passes, 10000), "tip": tip if tip is not None else old.get("tip", ""), "since": since}
     return passes if _save(root, data) else None
+
+
+# G-0666d (e2e31): five gap rows held every slot, 20 goals waited for a free row, each row waited for goal creation and goal creation waited
+# for a vote that had one judge. A row with no progress held its slot for ever. Method copied from a work queue with a dead letter queue
+# (Amazon SQS `maxReceiveCount`, Sidekiq retries): an item that is taken again and again with no change is parked after a fixed number of
+# tries, visibly, and it holds no worker slot. Nothing is deleted: the row is closed with a fixed word, stays in the closed list and is
+# never fed again (`closed_gap`). A round is ROUND_S seconds; a row that shows the same state for ROUNDS_BEFORE_PARK rounds (3: half of the
+# 6 rounds a live row gets, so at least 30 minutes) is parked. The number is an owner choice and may be replaced.
+STALE_FILE = ".umwayi/gap-stale.json"
+ROUNDS_BEFORE_PARK = 3
+ROUND_S = 600  # the same number as `roundloop.ROUND_WAIT_S` (a test pins it); this module imports no roundloop
+OLD_ROW_S = 86400  # G-0677r (e2e32): a row first seen a day ago that still shows no work is parked at once, not after three rounds of this slice
+PARK_WORDS = ("gap_goal_missing", "gap_goal_halted", "gap_no_progress")
+LINE_PARKED = "Gap row %s parked (%s): no change for %d rounds, so its slot is free. The row stays listed as closed and is not fed again."
+
+
+def stale_rounds(root, row_id, sig, now) -> int:
+    """Count one more round of no change for an open gap row and return the rounds so far (0 when the state changed or the
+    first time it is seen). `sig` is the fixed text of the state of the row. Never raises; an unwritable record counts 0."""
+    try:
+        path = Path(root) / STALE_FILE
+        try:
+            data = json.loads(fsutil.read_regular(path, MAX_FILE + 1).decode("utf-8"))
+        except (OSError, UmwayiError, ValueError):
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        old = data.get(row_id) if isinstance(data.get(row_id), dict) else {}
+        born = old.get("born") if isinstance(old.get("born"), int) and not isinstance(old.get("born"), bool) else int(now)
+        if old.get("sig") != sig or not isinstance(old.get("rounds"), int) or not isinstance(old.get("last"), int):
+            data[row_id] = {"sig": sig, "rounds": 0, "last": int(now), "born": born}
+        elif int(now) - old["last"] >= ROUND_S:
+            data[row_id] = {"sig": sig, "rounds": min(old["rounds"] + 1, 1000), "last": int(now), "born": born}
+        else:
+            data[row_id] = dict(old, born=born)
+        if int(now) - born >= min(OLD_ROW_S, LEASE_S):  # G-0681c: the lease
+            data[row_id]["rounds"] = max(data[row_id]["rounds"], ROUNDS_BEFORE_PARK)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fsutil.atomic_write(path, (json.dumps(data, sort_keys=True) + "\n").encode("utf-8"), mode=0o600)
+        return data[row_id]["rounds"]
+    except Exception:  # noqa: BLE001  no record is no round
+        return 0
+
+
+LEASE_S = 2 * ROUNDS_BEFORE_PARK * ROUND_S  # G-0681c: a row that shows no work for this long is parked whatever else changed (a lease: the holder must renew it)
+
+
+def stale_clear(root, row_id) -> None:
+    """G-0681c: forget the record of a row that works (a goal of it waits, runs or is merged), so its lease starts again when it stalls. Never raises."""
+    try:
+        path = Path(root) / STALE_FILE
+        data = json.loads(fsutil.read_regular(path, MAX_FILE + 1).decode("utf-8"))
+        if isinstance(data, dict) and row_id in data:
+            data.pop(row_id)
+            fsutil.atomic_write(path, (json.dumps(data, sort_keys=True) + "\n").encode("utf-8"), mode=0o600)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def stale_forget(root, keep) -> None:
+    """Drop the records of rows that are not in `keep` (closed or gone). Never raises."""
+    try:
+        path = Path(root) / STALE_FILE
+        data = json.loads(fsutil.read_regular(path, MAX_FILE + 1).decode("utf-8"))
+        if isinstance(data, dict) and any(k not in keep for k in data):
+            fsutil.atomic_write(path, (json.dumps({k: v for k, v in data.items() if k in keep}, sort_keys=True) + "\n").encode("utf-8"), mode=0o600)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def tip_of(root, goal, task, reason) -> str:
@@ -311,6 +675,19 @@ def drop(root, goal, task, reason) -> None:
     data = waits(root)
     if data.pop(_key(goal, task, reason), None) is not None:
         _save(root, data)
+
+
+def failed_wait(root, goal, task, word):
+    """G-0674b (e2e31 B20): (word, passes) of the wait that `feed_failed` recorded for a failed task (`word` is `failed_REASON`) while no gap row was
+    free, or None. `panel_wait` does not serve it: a `failed_` word is not one the panel answers, so its `feedable` gate refuses it, and
+    this wait is the loop's own record, not a panel answer. The diagnosis must still be the recorded word. Reads only; never raises."""
+    try:
+        got = waits(root).get(_key(goal, task, word))
+        if not got or diagnose(root, goal, task, word) != got["word"]:
+            return None
+        return got["word"], got["passes"]
+    except Exception:  # noqa: BLE001  a notice never fails for this
+        return None
 
 
 def panel_wait(root, goal, task, reason, environ=None):

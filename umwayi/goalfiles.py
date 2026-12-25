@@ -10,14 +10,18 @@ comparison, because they never conflict as text:
   - lock files of package managers: regenerated too.
 Read only. Standard library only."""
 
+import os
+import re
+
 from umwayi import goalpacket as gp
 from umwayi import goalrun as gr
 from umwayi import goalstate as gs
+from umwayi.errors import UmwayiError
 
-# The paths of tools/generated_files.json (tests/test_g0564_cross_goal.py keeps this list equal to it).
-GENERATED = ("docs/status-log.md", "docs/status-log-archive.md", "docs/KNOWN-LIMITS.md", "tools/ci_map.json",
-             "tools/ci_shards.json", "tools/ci_map_table.md", "ui/src/data/cli-map.json", "ui/dist/build.json")
-LOCK_FILES = ("package-lock.json", "yarn.lock", "poetry.lock", "uv.lock", "Pipfile.lock")
+# G-0656: ONE list for both checks. goalrun owns it (goalrun.SERIAL_SHARED is the paths of tools/generated_files.json, pinned by
+# tests/test_g0564_cross_goal.py); goalfiles reads it, because goalfiles imports goalrun and not the other way round.
+GENERATED = gr.SERIAL_SHARED
+LOCK_FILES = gr.SERIAL_LOCK_NAMES
 BUSY_STATES = ("running", "in review")  # a task of another goal that has not merged: its files are still in use
 MAX_NAMED = 3  # the most files a skip line names
 
@@ -27,7 +31,7 @@ def shared(path) -> bool:
     if not isinstance(path, str):
         return False
     norm = path.replace("\\", "/").lstrip("/")
-    if norm in GENERATED or norm.rsplit("/", 1)[-1] in LOCK_FILES:
+    if norm in GENERATED or norm.endswith(".lock") or norm.rsplit("/", 1)[-1] in LOCK_FILES:
         return True
     return gp.protected_entry(norm) is not None
 
@@ -39,15 +43,25 @@ def counted(files):
     return {f for f in files if isinstance(f, str) and not shared(f)}
 
 
-def _covers(a, b) -> bool:
-    if a == b:
-        return True
-    return (a.endswith("/") and b.startswith(a)) or (b.endswith("/") and a.startswith(b))
+_covers = gr._covers  # Q-1319: ONE rule for "this entry names that path", beside the one list of shared files
 
 
 def overlap(mine, theirs):
     """The sorted paths of `mine` that the set `theirs` also covers (a folder entry covers what is under it)."""
     return sorted(m for m in (mine or ()) if any(_covers(m, t) for t in (theirs or ())))
+
+
+def held_files(root, goal, task):
+    """G-0681a (RB-11, e2e33: the Order line named umwayi/goalstate.py and the overlap line umwayi/gapfeed.py for one wait): the ONE list of
+    files a task holds, its plan files without the files shared by right, as a sorted list ([] when the plan cannot be read).
+    `busy_files`, `earlier_files` and `_reads_and_writes` (so the Order line and the overlap line) all read it."""
+    return sorted(counted(gr.plan_files(root, goal, task)) or ())
+
+
+def goal_halted(view) -> bool:
+    """G-0681a (RB-11): a goal with a failed, stopped or needs owner task is halted. Its queued tasks do not start, so it holds no file
+    for another goal, in the overlap rule and in the order rule alike."""
+    return any(tv.state in HALT_STATES for tv in view.tasks.values())
 
 
 def busy_files(root, goal):
@@ -62,7 +76,7 @@ def busy_files(root, goal):
         for task, tv in sorted(views[other].tasks.items()):
             if tv.state not in BUSY_STATES:
                 continue
-            for f in sorted(counted(gr.plan_files(root, other, task)) or ()):
+            for f in held_files(root, other, task):
                 found.append((f, other, task))
     return found
 
@@ -83,6 +97,179 @@ def conflict(root, goal, task, busy=None):
     return None
 
 
+def earlier_files(root, goal, views=None):
+    """Q-1325 (owner 2026-12-25): [(path, other goal, task)] over the plan files of every queued, running or in review task of the goals
+    EARLIER than `goal` (a lower goal id). One stable total order of the goals, as a build system orders its locks, so two goals that
+    share files wait one way only and a cycle cannot form. A goal that is stopped or not approved is left out, and so is an earlier goal
+    that itself waits for another goal by `order_map` (it cannot go first, so waiting for it could hold both). Raises UmwayiError when the
+    logbook view cannot be read. A halted goal (a failed, stopped or needs owner task) is left out too."""
+    views = gs.view(root) if views is None else views
+    held = order_map(root, views)
+    found = []
+    for other in sorted(views):
+        if other >= goal or views[other].stopped or not views[other].approved or other in held:
+            continue
+        if goal_halted(views[other]):
+            continue  # a goal with a failed, stopped or waiting task is halted: its queued tasks do not start, so no one waits for them
+        for task, tv in sorted(views[other].tasks.items()):
+            if tv.state not in WAITING_STATES:
+                continue
+            for f in held_files(root, other, task):
+                found.append((f, other, task))
+    return found
+
+
+def earlier_conflict(root, goal, task):
+    """(other goal, other task, files) when this task shares plan files with an unfinished task of an earlier goal, else None."""
+    mine = counted(gr.plan_files(root, goal, task))
+    if not mine:
+        return None
+    return conflict(root, goal, task, earlier_files(root, goal))
+
+
+MAX_PARALLEL_PRS = 4  # G-0682d: the most pull requests open at once when goals share no file (the same ceiling as `goalpr.open_limit`)
+
+
+def goal_files(root, goal):
+    """G-0682d: the plan files that count (not shared by right) over every kept task of `goal`, or None when a plan cannot be read
+    (an unknown file set is never taken as disjoint). A goal with no kept task has an empty set. Raises UmwayiError when the goal
+    cannot be read."""
+    found = set()
+    for task in gs.list_tasks(root, goal):
+        if gs.read_task(root, goal, task)["dropped"]:
+            continue
+        files = counted(gr.plan_files(root, goal, task))
+        if files is None:
+            return None
+        found |= files
+    return found
+
+
+def parallel_blocker(root, goal, open_goals, views=None):
+    """G-0682d (owner flow step 4): None when the goal pull request of `goal` may be published beside the open pull requests of
+    `open_goals`, because the file sets are disjoint (a folder entry covers what is under it, as for tasks) and neither goal waits for
+    the other by `order_map`. Else (other goal, [files up to MAX_NAMED]), with an empty list when the file set is unknown or the
+    two goals are ordered. Never raises: any fault holds the goal back."""
+    try:
+        views = gs.view(root) if views is None else views
+        mine = goal_files(root, goal)
+        held = order_map(root, views)
+        for other in sorted(open_goals):
+            if other == goal:
+                continue
+            theirs = goal_files(root, other)
+            if mine is None or theirs is None or not mine or not theirs:
+                return other, []
+            if held.get(goal, (None,))[0] == other or held.get(other, (None,))[0] == goal:
+                return other, []
+            hit = overlap(sorted(mine), theirs) or overlap(sorted(theirs), mine)
+            if hit:
+                return other, hit[:MAX_NAMED]
+        return None
+    except Exception:  # noqa: BLE001  a fault is a wait, never a start
+        return sorted(open_goals)[0] if open_goals else goal, []
+
+
+def parallel_line(goal, number, other) -> str:
+    return (f"Combine parallel: goal {goal} is published beside pull request #{number} of goal {other}: the two goals share no file "
+            "and neither waits for the other")
+
+
 def skip_line(goal, task, other, otask, files) -> str:
+    # Q-1325: the rule is part of the line, so near duplicate goals that share files are seen as ordered, not lost
     return (f"Loop: goal {goal} task {task} waits: its files overlap goal {other} task {otask} "
-            f"({', '.join(files)})")
+            f"({', '.join(files)}); rule: goals that share files build one after the other, the one already building first")
+
+
+# C3 (e2e 31): modules are built from the core up, in dependency order, as a build system builds a target after its prerequisites
+# (Bazel, make). The data is what exists: each task's packet names the files it changes (`files`) and the files it reads (`context`).
+# A goal that reads or imports a file another unfinished goal changes depends on that goal. Two goals that each depend on the other
+# have no order, so neither waits (a cycle never holds work). An unfinished goal is one with a task still queued, running or in review.
+WAITING_STATES = ("queued", "running", "in review")
+HALT_STATES = ("failed", "stopped", "needs owner")  # Q-1325: a goal with such a task is halted by the loop
+_IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([A-Za-z_][\w.]*)[ \t]+import[ \t]+([^\n#]+)|import[ \t]+([A-Za-z_][\w., \t]*))", re.M)
+
+
+def _imports(root, files) -> set:
+    """The repo paths the existing Python files of `files` import: `from umwayi import a, b` gives umwayi/a.py and umwayi/b.py; `import
+    umwayi.x` gives umwayi/x.py; `from umwayi.x import y` gives umwayi/x.py. Reads only; a file that cannot be read gives nothing."""
+    out = set()
+    for f in files:
+        if not (isinstance(f, str) and f.endswith(".py")):
+            continue
+        try:
+            with open(os.path.join(str(root), f), encoding="utf-8") as fh:
+                body = fh.read(400_000)
+        except (OSError, UnicodeDecodeError, ValueError):
+            continue
+        for m in _IMPORT.finditer(body):
+            if m.group(1):
+                base = m.group(1).replace(".", "/")
+                out.add(base + ".py")
+                for name in re.findall(r"[A-Za-z_]\w*", re.sub(r"\bas\s+\w+", " ", m.group(2))):
+                    out.add(f"{base}/{name}.py")
+            else:
+                for mod in m.group(3).split(","):
+                    mod = mod.strip().split(" as ")[0].strip()
+                    if mod:
+                        out.add(mod.replace(".", "/") + ".py")
+    return out
+
+
+def _reads_and_writes(root, goal, view):
+    """(reads, writes) over the unfinished tasks of one goal: `reads` the context files and the files its plan files import, `writes` the
+    plan files, both without the files shared by right. A task whose packet cannot be read adds nothing."""
+    reads, writes = set(), set()
+    for task, tv in sorted(view.tasks.items()):
+        if tv.state not in WAITING_STATES:
+            continue
+        t = gr._read_task(root, goal, task)
+        try:
+            p = gp.packet_from_dict(t["packet"])
+        except (UmwayiError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+        own = set(held_files(root, goal, task))  # RB-11: the one list the overlap rule reads
+        writes |= own
+        reads |= (counted(set(p.context)) or set()) | (counted(_imports(root, own)) or set())
+    return reads - writes, writes
+
+
+def order_map(root, views=None) -> dict:
+    """{goal: (other goal, [files up to MAX_NAMED])} for each goal that must wait for an unfinished goal: it reads or imports a file that
+    goal changes (a prerequisite, as in a build graph). A prerequisite that depends on the goal again, directly or through others, is a
+    cycle: a cycle has no order, so it holds nothing. Read only; a goal or file that cannot be read adds nothing; never raises."""
+    try:
+        views = gs.view(root) if views is None else views
+        rw = {g: _reads_and_writes(root, g, v) for g, v in views.items() if v.approved and not v.stopped}
+        halted = {g for g, v in views.items() if goal_halted(v)}  # RB-11: a halted goal, parked or ended with no PR, holds no file: nobody waits for it
+        edges = {}
+        for g, (reads, _w) in rw.items():
+            for o, (_r, o_writes) in rw.items():
+                hit = overlap(sorted(reads), o_writes) if o != g and reads and o not in halted else []
+                if hit:
+                    edges.setdefault(g, {})[o] = hit[:MAX_NAMED]
+
+        def reaches(start, target, seen):
+            for nxt in edges.get(start, ()):
+                if nxt == target:
+                    return True
+                if nxt not in seen:
+                    seen.add(nxt)
+                    if reaches(nxt, target, seen):
+                        return True
+            return False
+
+        out = {}
+        for g in sorted(edges):
+            for o in sorted(edges[g]):
+                if not reaches(o, g, {o}):
+                    out[g] = (o, edges[g][o])
+                    break
+        return out
+    except (UmwayiError, OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return {}
+
+
+def order_line(goal, other, files) -> str:
+    return (f"Order: goal {goal} waits for goal {other}: it reads {', '.join(files)}, which goal {other} changes; "
+            "modules are built from the core up, a goal after the goals it depends on")

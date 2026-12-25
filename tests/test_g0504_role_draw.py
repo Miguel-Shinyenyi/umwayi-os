@@ -115,7 +115,7 @@ class RealNames(Case):
         line = next(x for x in self.said if x.startswith("Role draw:"))
         self.assertRegex(line, r"^Role draw: goal G-\d+ builder " + g["builder"] + r" \(least recently used of \d+ free\), tester " + g["tester"] + "$")
         use = rolerotation.use_line(self.root)
-        self.assertTrue(use.startswith("Role use today: builder "), use)
+        self.assertTrue(use.startswith("Role seats drawn today: builder "), use)  # G-0671m (B42): on purpose, a seat counts when drawn, not when its run starts
         self.assertIn("tester ", use)
         self.assertEqual(rolerotation.used_today(self.root, "builder", "1999-01-01"), {})
 

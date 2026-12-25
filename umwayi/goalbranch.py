@@ -102,7 +102,8 @@ def pr_text(root, goal: str, tasks) -> tuple:
     parts, first = [], None
     for task in tasks:
         title, body = goalpr.pr_text(goal, task, gs.read_task(root, goal, task), g, (), 0,
-                                     story=goalpr.builder_story(root, goal, task))
+                                     story=goalpr.builder_story(root, goal, task),
+                                     status_umwayi=goalpr.status_by_umwayi(root, goal, task))
         first = first or title
         parts.append(f"# {goal} {task}\n\n{body}")
     title = f"Goal {goal}: {len(tasks)} task(s), each one commit" if len(tasks) != 1 else (first or f"Goal {goal}")

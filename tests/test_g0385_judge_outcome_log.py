@@ -81,7 +81,7 @@ class JudgeLogTests(unittest.TestCase):
         self.log.run("/r", "u-guide", prompt())
         self.log.run("/r", "u-opencode", prompt())
         self.log.summary("goal G-M0006")
-        self.assertEqual(self.lines[-1], "Panel vote of goal G-M0006: u-guide accept (ok), u-opencode reject (unclear); 3 asks.")  # G-0446: an empty reply is asked for one word, then it is a real reject
+        self.assertEqual(self.lines[-1], "Panel vote of goal G-M0006: u-guide accept (ok), u-opencode silent; 3 asks.")  # G-0681d on purpose: an empty reply is asked for one word, then it is an abstention (the reserve sits in), never a reject
 
     def test_no_vote_line_when_no_judge_was_asked(self):
         self.log.summary("goal G-M0006")
@@ -93,7 +93,7 @@ class JudgeLogTests(unittest.TestCase):
         log = judgelog.JudgeLog(bad, inner=lambda r, a, p: verdict())
         self.assertEqual(log.run("/r", "u-guide", prompt()), verdict())
         silent = judgelog.JudgeLog(bad, inner=lambda r, a, p: "kept")  # G-0446: a broken out never breaks the one word ask either
-        self.assertEqual(silent.run("/r", "u-guide", prompt()), judgelog.GAVE_NOTHING)
+        self.assertEqual(silent.run("/r", "u-guide", prompt()), "")  # G-0681d on purpose: an abstention, not a reject
         log.summary("goal G-1")
 
 
@@ -107,7 +107,7 @@ class AgentRunOutcomeTests(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.assertEqual(shadow._agent_run("/r", "u-opencode", "p"), "")
-        self.assertEqual({k: v for k, v in shadow.last_outcome().items() if k != "split"}, {"why": "ran", "exit": 1, "limit": True, "klass": "usage_limit"})  # G-0425: a bad exit also names its class; G-0430: a limit word is the class usage_limit
+        self.assertEqual({k: v for k, v in shadow.last_outcome().items() if k not in ("split", "tail")}, {"why": "ran", "exit": 1, "limit": True, "klass": "usage_limit"})  # G-0672: a bad exit also keeps the redacted last lines under `tail` (own test: test_g0672r_helpers)  # G-0425: a bad exit also names its class; G-0430: a limit word is the class usage_limit
 
     def test_a_run_that_cannot_finish_notes_it_and_raises(self):
         patches = [mock.patch.object(shadow.subprocess, "run", side_effect=OSError("x")),
@@ -146,7 +146,7 @@ class DriverWiringTests(base.Case):
         self.assertIn("run", seen)
         self.assertIn("Panel judge a: answered with a verdict (accept, ok).", self.out)
         self.assertTrue(any(line.startswith("Panel judge b: no verdict line") for line in self.out))
-        self.assertIn("Panel vote of goal G-0007: a accept (ok), b reject (unclear); 3 asks.", self.out)
+        self.assertIn("Panel vote of goal G-0007: a accept (ok), b silent; 3 asks.", self.out)  # G-0681d on purpose: an abstention
 
     def test_a_fake_plan_is_given_no_run_and_no_summary_line_is_made(self):
         seen = {}

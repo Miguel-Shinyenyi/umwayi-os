@@ -116,7 +116,7 @@ ROUTES = {
     # G-0373: `agent --help`: -p has ALL tools (write and shell); `--mode ask` is read only, `--trust` trusts the folder, `--force`
     # allows commands, `--model` chooses a model. `grok --help`: `--always-approve` auto approves every tool, `--permission-mode plan`
     # is read only, `-m` is the model, `--reasoning-effort` the effort; `grok models` lists grok-4.7 (read on Modal, 2026-12-21).
-    "cursor": _r("cursor", "Cursor CLI", "agent", ("-p",), _ALL, _RATE + (r"(?i)usage limit",), "unverified", lock_group="agent-host",
+    "cursor": _r("cursor", "Cursor CLI", "agent", ("-p",), _ALL, _RATE + (r"(?i)usage limit", r"(?i)model unavailable on free"), "unverified", lock_group="agent-host",
                  signin="agent login", model_flag="--model", base=("--trust", "--output-format", "text"),
                  readonly=("--mode", "ask"), write=("--force",)),
     "grok": _r("grok", "Grok CLI", "grok", ("--output-format", "json", "-p"), _ALL, _RATE + _GROK_NO_CREDIT, "unverified",

@@ -58,6 +58,7 @@ _GOAL_ID = re.compile(r"G-[A-Z]?\d{4}")  # G-0497 (guide review G-0368, point 2)
 _TASK_ID = re.compile(r"T-\d{2}")
 PLAN_REASONS = frozenset({"guard file"})  # the fixed reason words a notice may name
 TASK_REASONS = frozenset(gp.REASONS["needs owner"])
+SHADOW_ROUTED = frozenset(("config", "leftover", "unclear", "fix_cap", "ask"))  # G-0677r: in shadow mode these are never a notice to the owner; G-0679a (RC8): `ask` is answered by the panel too
 
 
 def goal_ok(goal) -> bool:
@@ -117,7 +118,8 @@ def events(project: str, day: str, old, new, cap_uu: int, open_mode: bool = Fals
     p = f"Project {project}"
     if new.kill:
         out.append(Message(f"kill:{day}", "kill", f"{p}: the kill switch is on. Nothing runs."))
-    rows = set(new.owner_rows or ())
+    shadow = getattr(new, "shadow", False) is True  # G-0666b: no user in shadow mode; the panel and goal creation hold plans and queue decisions
+    rows = set(new.owner_rows or ()) if not shadow else set()
     if rows:
         out.append(Message("rows:" + ",".join(sorted(rows)), "owner",
                            f"{p}: {len(rows)} queue decision(s) wait for you ({', '.join(sorted(rows)[:5])})."))
@@ -131,6 +133,8 @@ def events(project: str, day: str, old, new, cap_uu: int, open_mode: bool = Fals
                                ("stopped", "owner", "was stopped")):
         found = {k for k, s in tasks.items() if s == state and (was.get(k) != state or k in old_handled) and k not in handled  # G-0527: handled by goal creation is no notice; once it is not, it is one
                  and isinstance(k, tuple) and len(k) == 2 and pair_ok(*k)}  # an id of another shape is dropped
+        if shadow:  # G-0677r (e2e32): no owner reads it; these waits are gap rows or panel answers (`gapfeed.feed`, `gapfeed.feed_failed`)
+            found = {k for k in found if state == "stopped" or (state == "needs owner" and task_reasons.get(k) not in SHADOW_ROUTED)}
         if not found:
             continue
         by_reason, plain = {}, set()
@@ -155,7 +159,7 @@ def events(project: str, day: str, old, new, cap_uu: int, open_mode: bool = Fals
             if reason is not None:
                 key += f":{reason}"
             out.append(Message(key, kind, text))
-    plans = {g for g in set(new.plans or ()) - set((old.plans or ()) if old is not None else ()) if goal_ok(g)}
+    plans = {g for g in set(new.plans or ()) - set((old.plans or ()) if old is not None else ()) if goal_ok(g)} if not shadow else set()
     plan_reasons = getattr(new, "plan_reasons", None)
     if not isinstance(plan_reasons, dict):
         plan_reasons = {}
@@ -177,8 +181,10 @@ def events(project: str, day: str, old, new, cap_uu: int, open_mode: bool = Fals
             key = "plans:" + ",".join(sorted(group)) + (f":{reason}" if reason is not None else "")
             out.append(Message(key, "owner",
                                with_lines(head + ".", [line for goal in sorted(group) for line in plan_lines(goal)])))
+    owned = set(getattr(new, "owner_pulls", ()) or ())  # G-0639: the panel told the owner; "is open" would follow the "goes to you" notice
     for (goal, task), number in sorted((k, v) for k, v in new.pulls.items()
-                                       if isinstance(k, tuple) and len(k) == 2 and pair_ok(*k) and type(v) is int):
+                                       if isinstance(k, tuple) and len(k) == 2 and pair_ok(*k) and type(v) is int
+                                       and v not in owned):
         out.append(Message(f"pull:{number}", "done", f"{p}: pull request #{number} is open for {goal} {task}."))
     if tasks and all(s == "merged" for s in tasks.values()) and not all(s == "merged" for s in was.values() or ("",)):
         out.append(Message(f"merged:{len(tasks)}:{day}", "done", f"{p}: every task is merged ({len(tasks)})."))
@@ -240,6 +246,13 @@ def _post(url: str, data: bytes, headers: dict) -> int:
     req = urllib.request.Request(url, data=data, headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:  # noqa: S310  the scheme and host are checked in `send`
         return r.status
+
+
+def poll_get(url: str) -> str:
+    """GET one URL and return up to 256 KiB of text. The only read of the network; the caller checks the scheme and host
+    (`signinwatch.read_replies`)."""
+    with urllib.request.urlopen(url, timeout=TIMEOUT_S) as r:  # noqa: S310  the scheme and host are checked by the caller
+        return r.read(1 << 18).decode("utf-8", "replace")
 
 
 def _print(line: str) -> None:
@@ -369,6 +382,65 @@ def credit_notes(project: str, day: str, provider: str, age_days, none_day) -> l
     return [m for m in out if safe(m.text)]
 
 
+ROWS_KEY = "rows:"
+
+
+def rows_once(todo, sent, project: str) -> list:
+    """G-0618 (e2e 28: 15 queue decisions announced in one message, then a longer list at the next look): the `rows:` message is keyed by the
+    whole set of rows, so one more row sent all of them again. Here a row that an earlier message named (`row:ID` in `sent`) is left out of
+    it, and a message with no new row is dropped. Pure."""
+    out, known = [], set(sent)
+    for m in todo:
+        if not m.key.startswith(ROWS_KEY):
+            out.append(m)
+            continue
+        ids = [i for i in m.key[len(ROWS_KEY):].split(",") if i and f"row:{i}" not in known]
+        if ids:
+            out.append(Message(ROWS_KEY + ",".join(ids), m.kind,
+                               f"Project {project}: {len(ids)} queue decision(s) wait for you ({', '.join(ids[:5])})."))
+    return out
+
+
+PLANS_KEY = "plans:"
+STATE_ENV = "UMWAYI_NOTIFY_STATE"  # G-0619: the path of the sent store; the driver sets it so the panel step shares the store of `tell`
+
+
+def _plan_goals(m) -> list:
+    """The goals a `plans:` message names (its key is `plans:G-1,G-2` or `plans:G-1:reason`)."""
+    if not m.key.startswith(PLANS_KEY):
+        return []
+    return [g for g in m.key[len(PLANS_KEY):].split(":")[0].split(",") if g]
+
+
+def plans_once(todo, sent) -> list:
+    """G-0619 (e2e 28: the plan of G-M0111 was told twice, by the panel step and by `tell`; emulates a merge queue that notifies once per
+    state): a `plans:` message whose goals all have a `plan:ID` key in `sent` (the panel told the owner, or an earlier `plans:` message did)
+    is dropped. Pure."""
+    known = set(sent)
+    return [m for m in todo if not (_plan_goals(m) and all(f"plan:{g}" in known for g in _plan_goals(m)))]
+
+
+def tell_once(key, message, environ=None, post=None, log=_print, clock=_now) -> bool:
+    """G-0619: send `message` unless `key` is already in the sent store named by `STATE_ENV`; then remember the key. With no store named
+    the message is sent as before. True when it was sent now."""
+    env = os.environ if environ is None else environ
+    path = env.get(STATE_ENV, "")
+    state = load_sent(path) if path else None
+    if state is not None and key in state["sent"]:
+        return False
+    ok = send(message, environ, **({} if post is None else {"post": post}), log=log, clock=clock)
+    if ok and state is not None:
+        state["sent"].append(key)
+        save_sent(path, state)
+    return ok
+
+
+def _row_keys(m) -> list:
+    if m.key.startswith(PLANS_KEY):
+        return [f"plan:{g}" for g in _plan_goals(m)]
+    return [f"row:{i}" for i in m.key[len(ROWS_KEY):].split(",") if i] if m.key.startswith(ROWS_KEY) else []
+
+
 def tell(project: str, day: str, old, new, cap_uu: int, state_path, environ=None, post=_post, show=None, extra=(),
          open_mode: bool = False, log=_print, clock=_now) -> tuple:
     """Send what is new and the day's digest when it has not gone yet. (sent, failed) counts. A message that failed is not
@@ -383,7 +455,7 @@ def tell(project: str, day: str, old, new, cap_uu: int, state_path, environ=None
     if not isinstance(topic_value, str):
         topic_value = ""
     if show is not None and not has_topic(environ):
-        todo = fresh(events(project, day, old, new, cap_uu, open_mode=open_mode) + list(extra), state["sent"])
+        todo = plans_once(rows_once(fresh(events(project, day, old, new, cap_uu, open_mode=open_mode) + list(extra), state["sent"]), state["sent"], project), state["sent"])
         if state["digest"] != day:
             todo.append(digest(project, day, new, cap_uu, open_mode=open_mode))
         for m in todo:
@@ -394,11 +466,12 @@ def tell(project: str, day: str, old, new, cap_uu: int, state_path, environ=None
                 state["digest"] = day
             else:
                 state["sent"].append(m.key)
+                state["sent"].extend(_row_keys(m))
         if todo:
             state["records"] = _clean_records(state.get("records", []))
             save_sent(state_path, state)
         return 0, 0
-    todo = fresh(events(project, day, old, new, cap_uu, open_mode=open_mode) + list(extra), state["sent"])
+    todo = plans_once(rows_once(fresh(events(project, day, old, new, cap_uu, open_mode=open_mode) + list(extra), state["sent"]), state["sent"], project), state["sent"])
     if state["digest"] != day:
         todo.append(digest(project, day, new, cap_uu, open_mode=open_mode))
     no_topic = not has_topic(environ)
@@ -417,6 +490,7 @@ def tell(project: str, day: str, old, new, cap_uu: int, state_path, environ=None
                 state["digest"] = day
             else:
                 state["sent"].append(m.key)
+                state["sent"].extend(_row_keys(m))
         else:
             bad += 1
             state.setdefault("records", []).append(

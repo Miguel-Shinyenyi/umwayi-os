@@ -157,6 +157,11 @@ def bedrock_input_total(usage) -> int:
 # prompt. A reader may not write or run a command; a builder may write and run commands but not push.
 _COPILOT_BASE = ("--no-auto-update", "--no-color", "--no-ask-user")
 _COPILOT_READ = ("--deny-tool=write", "--deny-tool=shell")
+# G-0672 (Q-1314): a tester is a reader that may run the project's named test command and nothing else. `shell_allow` is that one command
+# (`UMWAYI_TESTER_SHELL`, set by the goal supervisor for the tester role only). It replaces `--deny-tool=shell` with `--allow-tool=shell(CMD)`;
+# `--deny-tool=write` stays, so the tester still writes no file. A command with any other character than the plain ones below is ignored,
+# and the reader keeps `--deny-tool=shell`.
+_SHELL_ALLOW = re.compile(r"[A-Za-z0-9_./=-]+(?: [A-Za-z0-9_./=-]+){0,5}")
 _COPILOT_WRITE = ("--allow-tool=write", "--allow-tool=shell", "--deny-tool=shell(git push)")
 # G-0388 (the owner, 2026-12-21: "the other CLIs as well"): the words of the other built CLIs, each from the CLI's own `--help` on this Mac.
 #   codex `exec -s read-only|workspace-write`, `--json` prints JSONL (`thread_id`, an `agent_message` item). `exec resume` has no `-s`: a
@@ -278,7 +283,15 @@ def command_of(name):
     return None if route is None else route.command
 
 
-def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=False, model=None, messages_file=None, region=None, profile=None) -> list:
+def copilot_reader_words(shell_allow=None) -> list:
+    """G-0672: the deny words of a Copilot reader; with a plain `shell_allow` command the shell kind is allowed for that command only."""
+    if isinstance(shell_allow, str) and _SHELL_ALLOW.fullmatch(shell_allow.strip()):
+        return ["--deny-tool=write", f"--allow-tool=shell({shell_allow.strip()})"]
+    return list(_COPILOT_READ)
+
+
+def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=False, model=None, messages_file=None, region=None, profile=None,
+              shell_allow=None) -> list:
     """The argument list of one run of a BUILT CLI, the prompt last (the caller passes `skip=len(argv) - 1` to the flag guard).
     `session_id` is the id the CLI printed in its first turn (never one of ours); `resume` says to continue it. A reader gets the
     deny words, a builder the write words. Raises ValueError for a CLI that is not built."""
@@ -298,7 +311,7 @@ def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=Fa
     if mwords and cli == "codex":
         usable = False  # `exec resume` has no model word in the help read so far: a run with a named model starts a fresh thread
     if cli == "copilot":
-        words = list(_COPILOT_BASE) + list(_COPILOT_WRITE if write else _COPILOT_READ)
+        words = list(_COPILOT_BASE) + (list(_COPILOT_WRITE) if write else copilot_reader_words(shell_allow))
         words += ["--output-format", "json"]
         if usable:
             words += ["--resume", session_id]

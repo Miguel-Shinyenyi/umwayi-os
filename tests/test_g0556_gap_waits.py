@@ -63,7 +63,7 @@ class RealWord(Waits):
 
     def test_the_owners_causes_stay_the_owners(self):  # 5)
         goal = self.parked(self.cap_goal, "exit_code", "exit_code")
-        with mock.patch.object(needsyou, "owner_cause", lambda *a: "budget_said_ask"):
+        with mock.patch.object(needsyou, "owner_cause", lambda *a, **k: "budget_said_ask"):  # G-0653: owner_cause takes shadow=, the mock must accept it
             self.assertFalse(self.hand(goal))
             self.assertEqual(self.out, ["Panel: %s T-01 reason fix_cap is left to the owner: owner_cause" % goal])
         self.assertEqual((self.given, self.gaps(), gapfeed.waits(Path(self.root))), ([], [], {}))
@@ -75,21 +75,21 @@ class CapFull(Waits):
         goal = self.parked(self.cap_goal, "exit_code", "exit_code")
         fill(self.root, self.when)
         self.assertTrue(self.hand(goal))
-        self.assertEqual(self.out, ["Handled, no action for you: goal %s task T-01 waits for a free gap row (5 of 5 open)" % goal])
+        self.assertEqual(self.out, ["Handled, no action for you: goal %s task T-01 waits for a free gap row (5 of 5 open, held by %s)" % (goal, gapfeed.holders(self.root))])
         self.assertEqual(self.given, [])
         self.assertEqual(self.owner_list(), [])
-        self.assertEqual(self.handled(), ["goal %s task T-01 (fix_cap): waits for a free gap row (5 of 5 open)" % goal])
+        self.assertEqual(self.handled(), ["goal %s task T-01 (fix_cap): waits for a free gap row (5 of 5 open, held by %s)" % (goal, gapfeed.holders(self.root))])
         self.assertTrue(rootstate._handled(Path(self.root), goal, "T-01", "fix_cap"), "the Needs you notice does not count it")
         gate = goalloop._gate_all(gl.make_ctx(self.root, out=lambda line: None))[0]
-        self.assertTrue(gate[0].startswith("Handled, no action for you: goal %s task T-01 waits for a free gap row (5 of 5 open)" % goal), gate)
+        self.assertTrue(gate[0].startswith("Handled, no action for you: goal %s task T-01 waits for a free gap row (5 of 5 open, held by %s)" % (goal, gapfeed.holders(self.root))), gate)
 
     def test_the_vote_in_the_same_slice_does_the_same(self):
         goal = self.parked(self.cap_goal, "exit_code", "exit_code")
         fill(self.root, self.when)
         got, given = self.run_vote(goal)
-        self.assertEqual((got, given), (panelstep.HANDED, []), self.out)
+        self.assertEqual((got, given), (panelstep.WAITING, []), self.out)  # G-0666d: no gap row is open, so not `handed_to_goal_creation`
         self.assertEqual(self.left(), [])
-        self.assertIn("Handled, no action for you: goal %s task T-01 waits for a free gap row (5 of 5 open)" % goal, self.out)
+        self.assertIn("Handled, no action for you: goal %s task T-01 waits for a free gap row (5 of 5 open, held by %s)" % (goal, gapfeed.holders(self.root)), self.out)
 
     def test_it_is_fed_as_soon_as_a_row_frees(self):
         goal = self.parked(self.cap_goal, "exit_code", "exit_code")
@@ -136,13 +136,9 @@ class DeadLetter(RowRounds):
             self.assertEqual(self.call("start", text, "claude-guide", 20, scripts=[{"steps": [cs.plan_line(2, 40)], "spend": 5}]), 0, self.err)
             self.stop(gs.list_goals(self.root)[-1])
         self.assertIsNone(gl.handled_gap(self.root, parked, "T-01", "fix_cap"))
-        for n in range(1, gapfeed.MAX_FULL_PASSES):
-            self.said.clear()
-            self.assertEqual(panelstep._settle_gap(self.root, parked, "T-01", "fix_cap", self.when, self.said.append), "waits", n)
-        self.assertEqual(taskqueue.list_rows(self.root, "closed", "task"), [])
+        # G-0641: the panel frees a row whose rounds are used in its first pass (the sweep), it no longer waits MAX_FULL_PASSES passes
         self.said.clear()
         self.assertEqual(panelstep._settle_gap(self.root, parked, "T-01", "fix_cap", self.when, self.said.append), "handed", self.said)
-        self.assertIn(gl.LINE_EXPIRED % (old.id, "gap_rounds_used", 6), self.said)
         self.assertEqual([r.id for r in taskqueue.list_rows(self.root, "closed", "task")], [old.id])
         self.assertIsNotNone(gl.handled_gap(self.root, parked, "T-01", "fix_cap"))
 

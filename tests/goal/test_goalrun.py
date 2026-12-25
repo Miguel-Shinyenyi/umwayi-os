@@ -699,7 +699,10 @@ class WorktreePreconditionTests(StartCase):
 
     def test_a_leftover_branch_only(self):
         goal = self.approved(1)
-        rs.git(self.root, "branch", "umwayi/g-0001-t-01")
+        # G-0677q (on purpose): a leftover branch that holds no commit main lacks is parked by the start, so this pin uses a branch
+        # with a commit main does not have: it is still left where it is and the task still asks.
+        sha = rs.git(self.root, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "work")
+        rs.git(self.root, "branch", "umwayi/g-0001-t-01", sha)
         self.refused(goal, "leftover")
 
     def test_a_registration_whose_folder_was_deleted(self):
@@ -977,14 +980,16 @@ class BuilderTests(StartCase):
                 self.test_the_shared_docs_files_are_scope_violations_even_when_a_packet_lists_them()
 
     def test_a_missing_status_file_is_failed_outcome(self):
-        self.ends(self.steps(status=None), "failed", "outcome", 2)
+        with mock.patch("umwayi.goalcommit.write_status_part", lambda *a: False):  # G-0587: umwayi's own fallback is off here: the write itself failing is the case
+            self.ends(self.steps(status=None), "failed", "outcome", 2)
 
     def test_a_status_file_that_does_not_parse_is_failed_outcome(self):
         for bad in ("date: 2026-11-13\npr: none\nwhat: Did it \u2014 and more.\ntests: none\n", "not a part\n", "",
                     "date: 2026-13-45\npr: none\nwhat: x\ntests: none\n"):
             with self.subTest(bad=bad[:20]):
                 self.setUp()
-                self.ends(self.steps(status=bad), "failed", "outcome", 2)
+                with mock.patch("umwayi.goalcommit.write_status_part", lambda *a: False):  # G-0587: as above
+                    self.ends(self.steps(status=bad), "failed", "outcome", 2)
 
     def test_a_limits_file_is_read_the_same_way(self):
         good = "section: Goal orchestration (W9)\ntitle: A limit that was found\n\nThe body of the limit.\n"
@@ -2272,8 +2277,11 @@ class OrderTests(StartCase):
         self.make_env(self.good_scripts(), spawn=spawn, environ={"PATH": "/usr/bin", "KEEP": "1"})
         gr.run_task(self.env, goal, "T-01")
         builder, tester, check = seen
-        for env in (builder, tester, check):
+        for env in (builder, check):
             self.assertEqual(env, {"PATH": "/usr/bin", "KEEP": "1", "PYTHONDONTWRITEBYTECODE": "1"})
+        # G-0672 (Q-1314): the tester alone also carries its named test command (UMWAYI_TESTER_SHELL), the one shell command a Copilot tester may run
+        self.assertEqual({k: v for k, v in tester.items() if k != "UMWAYI_TESTER_SHELL"}, {"PATH": "/usr/bin", "KEEP": "1", "PYTHONDONTWRITEBYTECODE": "1"})
+        self.assertIn("UMWAYI_TESTER_SHELL", tester)
         for env in seen:
             self.assertIsNot(env, self.env.environ)
         self.assertEqual(self.env.environ, {"PATH": "/usr/bin", "KEEP": "1"})  # the supervisor's own is untouched

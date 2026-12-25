@@ -19,7 +19,8 @@ from umwayi.errors import UmwayiError
 FILE = ".umwayi/role-rotation.json"
 ROLES = ("judge1", "judge2", "reserve", "builder", "tester", "guide")
 MAX_BYTES = 8192
-LINE_REPEAT = "Role rotation: %s held %s last time and is the only candidate left."
+LINE_REPEAT = ("Role rotation: %s held %s last time and is the only candidate left "
+               "(every other helper is the author's, at its usage limit, switched off, not signed in, or has no agent for this seat).")  # G-0654: the why
 
 
 KINDS = ("judge", "reserve", "builder", "tester", "guide")  # G-0446: a kind is a pool of seats; judge1, judge2 and reserve count as one `judge` pool
@@ -126,13 +127,31 @@ def used_today(root, kind, day=None) -> dict:
 
 
 def use_line(root, kind_names=("builder", "tester", "guide")) -> str:
-    """G-0504: `Role use today: builder opencode 3, copilot 1; tester ...`, most seats first, or `Role use today: none.`"""
+    """G-0504: `Role seats drawn today: builder opencode 3, copilot 1; tester ...`, most seats first. G-0671m (B42): a seat counts when it is drawn
+    at approval, not when its run starts, so a drawn seat may not have run; the line says drawn."""
     parts = []
     for kind in kind_names:
         got = sorted(used_today(root, kind).items(), key=lambda kv: (-kv[1], kv[0]))
         if got:
             parts.append(kind + " " + ", ".join(f"{h} {n}" for h, n in got))
-    return "Role use today: " + ("; ".join(parts) if parts else "no seat drawn yet")
+    return "Role seats drawn today: " + ("; ".join(parts) if parts else "no seat drawn yet")
+
+
+TABLE_KINDS = ("judge", "reserve", "builder", "tester", "guide")
+TABLE_ROWS = 10
+
+
+def table_lines(root, rows=TABLE_ROWS) -> list:
+    """G-0676x (guide row G-0393 ask 8, owed): a small table of the seats drawn per helper today, one row per helper (at most `rows`,
+    most seats first, then name), one column per kind of seat. The columns are our reading of the guide's "10 rotation run table":
+    the guide named no columns. Same counts as `use_line`. Empty list when no seat was drawn."""
+    counts = {kind: used_today(root, kind) for kind in TABLE_KINDS}
+    names = sorted({h for c in counts.values() for h in c}, key=lambda h: (-sum(c.get(h, 0) for c in counts.values()), h))[:rows]
+    if not names:
+        return []
+    width = max(len("helper"), *(len(h) for h in names))
+    head = "Role seat table (drawn today): " + "helper".ljust(width) + " " + " ".join(k.rjust(8) for k in TABLE_KINDS)
+    return [head] + ["  " + h.ljust(width) + " " + " ".join(str(counts[k].get(h, 0)).rjust(8) for k in TABLE_KINDS) for h in names]
 
 
 def draw_line(goal, builder, free, tester) -> str:
@@ -160,6 +179,25 @@ def order(candidates, last_helper, helper_of):
 
 def repeat_line(agent, role) -> str:
     return LINE_REPEAT % (agent, role)
+
+
+LINE_ONE = "Role rotation: one candidate for %s: %s."
+_SAID = set()  # G-0614: the keys said in this process (one slice), the way journald rate limits a repeated message to one
+
+
+def once(key) -> bool:
+    """True the first time `key` is asked in this process, False after: a line that repeats is said once per slice."""
+    if key in _SAID:
+        return False
+    _SAID.add(key)
+    return True
+
+
+def say_repeat(say, agent, role, pool=None) -> None:
+    """G-0614: the repeat line, once per slice for each (role, agent). A pool of exactly one member is no rotation fault, so it
+    reads `one candidate for ROLE: NAME`; `pool` is the number of candidates, or None when it is not known."""
+    if once(("repeat", role, agent)):
+        say(LINE_ONE % (role, agent) if pool == 1 else repeat_line(agent, role))
 
 
 # G-0485 (guide G-0366 point 4): how many agents can take each role, counted from the project's agents file.

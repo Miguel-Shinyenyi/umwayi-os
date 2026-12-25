@@ -392,8 +392,9 @@ BEDROCK_OPENCODE_DENY = (
 )
 # G-0576 (owner, 2026-12-24: the Bedrock builders may take the other roles too): a row with `read_only: true` is a reader (tester, guide, judge). Its config
 # denies every edit and write of the harness, so a reader cannot change the tree (the tree check of a read only role stays as the second line). The shell stays
-# as the rules of the project allow it: a tester must run its targeted tests. The action words are the ones of OpenCode's permission names (not proven on the real CLI).
+# as the rules of the project allow it: a tester must run its targeted tests. On the real CLI (opencode 2.3.0, G-0581) one `edit` deny alone takes `edit` and `write` out of the tool list; `write` and `patch` stay as the second name of the same kind (docs/bedrock-harnesses.md).
 BEDROCK_OPENCODE_READ_DENY = (("edit", "*"), ("write", "*"), ("patch", "*"))
+READ_RUN_ENV = "UMWAYI_READ_RUN"  # G-0677p: set to 1 by the panel for a judge ask; a run that cannot write then takes the root lock shared
 READ_ONLY_ONLY_LINE = "read_only is only for an OpenCode agent on the provider amazon-bedrock"
 READ_ONLY_BUILDER_LINE = "is a read only agent (read_only: true), so it holds no builder seat"
 FREE_OPENCODE_ROUTES = ("opencode",)  # the signed-out free tier: what is sent over it may be used by the provider (D-93). A local provider is not listed.
@@ -1228,6 +1229,29 @@ def route_env(environ) -> dict:
             and k not in OTHER_CREDENTIAL_ENV}
 
 
+def with_cwd_pwd(env: dict, cwd) -> dict:
+    """G-0662: `Popen(cwd=...)` changes the folder but not `PWD`, so a helper started in a task worktree still read the `PWD` of the
+    process that started umwayi (on Modal the empty `agentwork` folder) and a CLI that trusts `PWD` said the repository had no files.
+    The child's `PWD` is the real folder it starts in. It only replaces a `PWD` that the env already holds: the allow lists decide which
+    names a child gets, so this never adds one. A path that is not absolute leaves `env` as it was."""
+    folder = os.fspath(cwd) if isinstance(cwd, (str, os.PathLike)) else ""
+    if os.path.isabs(folder) and "PWD" in env:
+        env["PWD"] = folder
+    return env
+
+
+PWD_FACT_LINE = "Agent %s: helper folder %s, PWD it was given %s, PWD it would have inherited %s."  # G-0670j (Q-1345): paths only, never a value of the environment other than PWD
+
+
+def pwd_fact_line(name: str, before, env: dict, cwd):
+    """G-0670j (Q-1345): the line that proves the G-0662 fix in a run: the folder the helper started in, the `PWD` it was given and the
+    `PWD` the env held before `with_cwd_pwd`. None when `with_cwd_pwd` changed nothing (no `PWD` in the env, or the same folder)."""
+    now = env.get("PWD")
+    if before is None or now is None or before == now:
+        return None
+    return PWD_FACT_LINE % (name, os.fspath(cwd), now, before)
+
+
 def can_login(agent: Agent) -> bool:
     """`umwayi agent login` is for a Claude Code agent with transport acp, or any Kiro agent."""
     return (agent.platform == "claude-code" and agent.transport == ACP) or agent.platform == "kiro"
@@ -1761,6 +1785,7 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
         try:
             argv = routeplatform.exec_argv(agent.platform, command_path, prompt if prompt is not None else "", sid, resume,
                                            write=getattr(agent, "writes", False) is True,
+                                           shell_allow=os.environ.get("UMWAYI_TESTER_SHELL") if getattr(agent, "writes", False) is not True else None,  # G-0672: the tester's named test command
                                            model=getattr(agent, "model", None) or (agent.models[0] if agent.platform in BEDROCK_PLATFORMS and agent.models else None),  # G-0548: a preview names the first id of the row
                                            messages_file=bedrock[0] if bedrock else None, region=bedrock[1] if bedrock else None,
                                            profile=bedrock[2] if bedrock and len(bedrock) > 2 else None)
@@ -1799,7 +1824,7 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
         if agent.platform == "kiro":
             return _assert_allowed([command_path, "login"], platform=agent.platform), None
         raise UsageError(LOGIN_ONLY)
-    if agent.platform == "opencode":  # the chat and (W9.13) a run: always `opencode acp`, never `opencode run`, never a shell
+    if agent.platform == "opencode":  # the chat and (W9.13) a run: always `opencode acp`, never `opencode run`, never a shell  # G-0674a (F11, Q-1339): so `opencode run --session` is never started; the session is `session/load` over ACP (`_acp_run`, `opencodesession`)
         return _assert_allowed([command_path, "acp"], platform=agent.platform), None
     if is_claude_acp(agent, mode):
         # command_path is node here; the adapter is the fixed path, never looked up through PATH or npx
@@ -2772,6 +2797,7 @@ class _Run:
         self.out = out  # chat: where the queue summary goes before the agent starts
         self.proc = None
         self.started = None
+        self.fast_end = None  # Q-1278: (exit code, seconds) of a helper that ended on its own
         self.signalled = False
         self.seen = {}  # chat: pid -> start time of every descendant of the agent seen so far
         self.tty = None  # chat: (fd, termios attributes) to put back after the agent
@@ -2921,7 +2947,12 @@ class _Run:
         # the lock of its own worktree exclusive: two goal helpers may run at once, never two in one worktree.
         try:
             beside = self.mode == RUN and logbook.supervised_run(root) is not None
-            stack.enter_context(runlock.held(root, shared=beside))
+            # G-0677p (e2e32: u-guide, u-copilot, u-codex, u-vibe ended exit 3 with 0 chars): a read only run of the panel (a judge,
+            # a tester or a guide read: mode RUN, an agent that cannot write, the marked environment of the panel) takes the root lock
+            # shared, like a goal helper. Two judges of one round then run together and beside a builder. Never the worktree lock:
+            # a builder and a writer stay exclusive, and a writer is still refused beside a reader.
+            reading = self.mode == RUN and not beside and self.read_only_run()
+            stack.enter_context(runlock.held(root, shared=beside or reading))
             if beside:
                 # 2026-12-13: the tester and the guide's check of one task run side by side in one worktree. Both only
                 # read, so the supervisor starts them as readers of the worktree's lock (UMWAYI_WORK_READER=1). A builder
@@ -2931,6 +2962,8 @@ class _Run:
         except (runlock.RunLockBusy, runlock.RunLockUnavailable) as e:
             busy = isinstance(e, runlock.RunLockBusy)
             reason = runlock.BUSY_REASON if busy else runlock.unavailable_reason(e)
+            if busy and getattr(e, "holder", ""):  # G-0681d: the refusal names who holds the lock (a short note: a pid and the first words)
+                reason += f" Held by: {e.holder}."
             short = "another umwayi run holds the run lock" if busy else "the run lock could not be taken"
             why = self.log(f"Agent {a.name} did not start: {short}", "the kill switch, the rules, then the run lock",
                            "Nothing was started.")
@@ -3391,6 +3424,14 @@ class _Run:
         reading = units.reading(u, lp, report, self.proc is not None, b["micros"])
         if oc_bedrock and report is None and self.proc is not None:
             reading = units.Reading(reading.tag, reading.micros, "no token report of the answer: settled at the unknown worst case, never at 0 or at a run rate")
+        if lp == bedrockgate.PLATFORM and reading.tag == units.UNKNOWN and report is not None and not report.get("invalid"):
+            listed = bedrockgate.list_micros(report.get("tokens"))  # Q-1297: tokens known but no units.yaml rate row: the list price of the model, not the flat worst case
+            if listed is not None:
+                reading = units.Reading(units.DECLARED, listed, "token counts of the agent's own report at the list price of the model (no models rate row in units.yaml)")
+        shared = reading
+        fast = getattr(self, "fast_end", None)  # Q-1278: a test builds a _Run without go(), so the word may be missing
+        if fast is not None and not oc_bedrock:
+            reading = units.fast_failure(u, reading, report, *fast)
         why = self._budget_log(budget.settle_text(b["run"], a.name, lp, b["micros"], reading, report),
                                budget.settle_checked(u, reading, report), budget.SETTLE_NOT_DONE)
         if result is None:
@@ -3400,8 +3441,10 @@ class _Run:
             return Result(code or 2, lines + [
                 f"The settle of run {b['run']} could not be logged ({why}); its reservation counts in full until "
                 "umwayi budget settle-lost --by NAME" + ("." if code else " (exit 2).")])
+        if os.environ.get("UMWAYI_SLICE_ID"):  # G-0680f: only inside a driver slice, so the byte pinned goldens of a plain run stay; before the settled line, which stays the last one
+            lines.append(budget.settle_note(b["run"], b["micros"], reading))
         lines.append(f"Budget: run {b['run']} settled, {reading.tag} {units.uu(reading.micros)} UU "
-                     f"({reading.micros} micros).")
+                     f"({reading.micros} micros)" + (f", fast failure share {u.failed_fast_share}." if reading is not shared else "."))
         if report is not None and report["invalid"] and code == 0:
             lines.append(f"The telemetry of agent {a.name} was not valid ({report['invalid']}), so its run is settled "
                          "at the full reservation (exit 2).")
@@ -3523,6 +3566,11 @@ class _Run:
             row = " The queue item could not be added."
         lines.append(f"{len(missing)} tool call(s) ran without a check entry.{row} Nothing was undone. (exit 2)")
         return self.result(2, lines, why)
+
+    def read_only_run(self) -> bool:
+        """G-0677p: True for a run of the panel that only reads (the panel sets READ_RUN_ENV for a judge ask) and of an agent that
+        holds no write seat (`writes` is not true). Only then does the run take the root lock shared."""
+        return os.environ.get(READ_RUN_ENV) == "1" and getattr(self.agent, "writes", False) is not True
 
     def _claude_acp(self) -> bool:
         """A Claude Code ACP chat (the canary, the inline settings, the ACP client). Never the sign-in."""
@@ -3752,6 +3800,15 @@ class _Run:
                 err_target = self._err_spool
             except OSError:
                 self._err_spool = None
+        pwd_before = env.get("PWD")
+        with_cwd_pwd(env, cwd)  # G-0662: changes the dict in place, so the env source line test (test_agent_socket_env) sees only the builders
+        fact = pwd_fact_line(self.agent.name, pwd_before, env, cwd) if self.mode == RUN and os.environ.get("UMWAYI_SLICE_ID") else None  # G-0672: only inside a driver slice (it sets the id), so a bare run's output stays as the golden files pin it
+        if fact:  # G-0670j (Q-1345): on stderr, once per start, so the log shows the cwd the child saw
+            try:
+                sys.stderr.write(fact + "\n")
+                sys.stderr.flush()
+            except (OSError, ValueError):
+                pass
         self.proc = subprocess.Popen(argv, cwd=cwd, shell=False, start_new_session=new_session, stdin=stdin,
                                      stdout=stdout, stderr=err_target, env=env, close_fds=True, pass_fds=())  # F1c: no inherited file descriptor above 2
         self.started = time.monotonic()
@@ -4334,6 +4391,7 @@ class _Run:
             return self._login_end(code)
         a = self.agent
         seconds = round(time.monotonic() - self.started)
+        self.fast_end = (code, seconds)  # Q-1278: read by _settle
         leak = self._harness_leak()
         if leak is not None:  # G-0557: a credential shaped string in the run log fails the run, whatever the exit code was
             why = self.log(f"Agent {a.name} ended: credential_in_log after {seconds} s", "the log of the run held a credential shaped string; the value is not logged",

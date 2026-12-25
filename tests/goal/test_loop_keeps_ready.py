@@ -11,7 +11,7 @@ from unittest import mock
 from tests.goal import cmdsupport as cs
 from tests.goal import test_goal_loop as tl
 from umwayi import goal as gl
-from umwayi import goalbudget, goalloop
+from umwayi import goalbudget, goalloop, roundloop
 from umwayi import goalstate as gs
 from umwayi import kill, taskqueue
 
@@ -55,7 +55,7 @@ class PlansOnceTests(ReadyCase):
         goal = self.g_ready(1)
         self.task_row()
         refuse = {"steps": [], "spend": 1, "exit": 2}
-        with mock.patch.object(goalloop, "PLAN_AGAIN_PASSES", 2):
+        with mock.patch.object(goalloop, "PLAN_AGAIN_PASSES", 2), mock.patch.object(roundloop, "ROUND_WAIT_S", 0):  # G-0652: a row's next round waits ROUND_WAIT_S after a refusal; this test is about the pass wait
             self.run_loop(goal, passes=12, scripts=[refuse] * 12)
         # pass 1 calls; the wait is then 4 passes (one miss), then 8 (two misses)
         self.assertEqual(len(self.calls), 2, self.calls)
@@ -73,7 +73,8 @@ class PlansOnceTests(ReadyCase):
         self.assertEqual(self.children.started(), 1)
         self.assertEqual(len(self.goals()), 2)
 
-    def test_a_row_the_guide_finds_already_done_is_closed_and_the_next_row_is_planned_in_the_same_run(self):
+    @mock.patch.object(goalloop.needsyou, "enabled", return_value=False)  # G-0619: with the panel on the line says the panel decides first
+    def test_a_row_the_guide_finds_already_done_is_closed_and_the_next_row_is_planned_in_the_same_run(self, _panel_off):
         """The owner, 2026-12-12: a task that is already done is recognised, so nothing is built twice."""
         goal = self.g_ready(1)
         self.task_row("Work that is done")
@@ -89,7 +90,8 @@ class PlansOnceTests(ReadyCase):
         self.assertIn(f"Loop: the guide of goal {first} found its queue task already done.", self.text())
         self.assertIn(f"Loop: the plan of goal {second} waits for your approval.", self.text())
 
-    def test_the_plan_waits_for_approval_and_stays_unapproved(self):
+    @mock.patch.object(goalloop.needsyou, "enabled", return_value=False)  # G-0619: with the panel on the line says the panel decides first
+    def test_the_plan_waits_for_approval_and_stays_unapproved(self, _panel_off):
         goal = self.g_ready(1)
         self.task_row()
         self.run_loop(goal)

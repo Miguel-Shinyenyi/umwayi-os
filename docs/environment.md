@@ -13,6 +13,7 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 - `UMWAYI_BOOT`: `0` stops the container from starting a first goal by itself. The owner sets it. Default on.
 - `UMWAYI_BOOT_PER_DAY`: lowers the starts a day that Boot may make, to a whole number from 0 up to the built in ceiling. The owner sets it. Anything else is ignored.
 - `UMWAYI_TEST_MODE`: exactly `1` lifts the daily rate counters only (automatic starts a day, Boot starts a day and its hard stop, main goal asks a day, merge asks per pull request and day, silent vote asks per head and day) to a ceiling of a million, still counts them, and prints one `TEST MODE:` line first in the slice log. Only the manual run sets it (`modal run deploy/modal_projects.py::once --test-mode`); the schedule and the deploy never do. Fix try cap, goal creation rounds, plan cap, scope and guard rules, never-panel table, kill switch, secrets rules and usage-limit marks are unchanged.
+- `UMWAYI_READ_RUN`: `1` marks a read only judge run. A run that cannot write then takes the root run lock shared, not exclusive. `deploy/shadow.py` sets it for every judge ask. Default off.
 - `UMWAYI_LIMITS_PAUSED`: `1` counts and prints the Boot daily ceiling and does not enforce it. The container sets it from the owner's `limits_paused` switch. Default on while the owner tests.
 - `UMWAYI_LIMITS_PAUSED_UNTIL`: the last day of that pause as a date, never more than 14 days after it was set. The container sets it from the switch file. Default none.
 - `UMWAYI_SESSION_PROBE`: `1` lets the slice ask each helper for a session probe; `0` or no word is off. The container sets it from the owner's switch.
@@ -40,6 +41,9 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 - `UMWAYI_QUEUE_SIDE`: the side letter for new queue rows and goals; `M` on Modal. The container and the driver set it. Unset on the Mac.
 - `UMWAYI_SEATS`: `1` seats the builders and lets a busy role redirect to another helper. The driver and the container set it. Unset: a builder starts as it always did.
 - `UMWAYI_COOPERATIVE_CONTAINER`: `1` marks a slice of the admin's project that runs cooperatively on Linux. The container sets it for that project only.
+- `UMWAYI_SIGNIN_STATES`: names and booleans only (for example `claude=1,codex=0`, or `-`). The container sets it, only when probing is on, to hand the early sign in states to the driver; the driver then checks every working CLI by one real probe after the seed step and marks a CLI that is not signed in.
+- `UMWAYI_NOTIFY_REPLY_TOPIC`: the ntfy topic the owner answers a sign in notice on (`done` or `skip`, optional helper name). The value is a secret and is never printed. Unset: no reply is read. The owner sets it; it may equal `NTFY_TOPIC`.
+- `UMWAYI_NOTIFY_STATE`: a file path. The driver sets it so the panel step and the needs-you notice share one store of what was already sent, so a plan or queue row is named once per state.
 - `UMWAYI_WARM_OPENCODE`: `1` makes the driver warm each OpenCode agent's database after the seed step. The container sets it unless `UMWAYI_OPENCODE_OWN_DB` is `0`.
 - `UMWAYI_OPENCODE_OWN_DB`: `0` turns off each OpenCode agent's own database and its warm up. The owner sets it. Default on.
 - `UMWAYI_HELPER_VERSIONS`: the installed helper versions as one plain line. The container sets it and the driver writes it to the logbook.
@@ -67,6 +71,13 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 - `UMWAYI_REVIEW_BESIDE`: `0` runs the guide's check after the tester, not beside it. The owner sets it. Default beside.
 - `UMWAYI_ORIENT`: `0` adds nothing to any helper prompt. Tests use it. Default on.
 - `UMWAYI_PRIOR_ART`: `0` turns off the plan check of prior art. Tests use it. Default on.
+- `UMWAYI_STANDIN_FLOW`: `0` turns off the driver's shadow flow (the stand-in main goal talk and the grow pass in a thread; G-0672q). Default on, for a project that names a panel of three and a guide.
+- `UMWAYI_RESEARCH`: `0` turns off the research check (`Sources:` line, research step, research block). Tests use it. Default on.
+- `UMWAYI_LOGIN_REFUSED`: a list such as `agy=symlink,grok=too_many`. The container sets it after the login copy so the driver child knows which helpers had their login files refused, and says a copy fault instead of `not signed in`.
+- `UMWAYI_SLICE_ID`: one id the driver sets in the environment of its children (the loops and the review lane). `umwayi/saidmemo.py` keys its shared memory by it, so every lane reads the same memory. Unset: the parent process id.
+- `UMWAYI_COPILOT_CHECK`: `ok` or `fail`. The container sets it after the one `copilot -p hi --no-auto-update` check of the slice (`fail` for any exit but 0, a timeout included). The container sign in probe and the driver probe read it, so the check line and the sign in verdict agree. Unset: the probe runs by itself.
+- `UMWAYI_SIGNIN_SAID`: `1` when the container's early sign in pass said its lines, `0` when it waited for the seed step. The driver reads it so the lines are said once. Unset: the driver says them.
+- `UMWAYI_TESTER_SHELL`: the project's test command, set by `umwayi/goalrun.py` in the environment of a tester child only (removed for every other role). `umwayi/routeplatform.py` lets a read-only Copilot tester run exactly that command (`--allow-tool=shell(CMD)`) and keeps writes denied. A value with `; | & $ ( ) ' "` or an empty value is ignored and the tester keeps its shell denied.
 
 ### Secrets, paths and the web part
 

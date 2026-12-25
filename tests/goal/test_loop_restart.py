@@ -87,10 +87,10 @@ class BusyTests(RestartCase):
         self.assert_held(gr.run_lock(self.root), "a goal run is going")
 
     def test_a_running_publish_holds_the_update(self):
-        self.assert_held(goalsync.publishing(self.root), "a publish or a repair is going")
+        self.assert_held(goalsync.publishing(self.root), "a publish is going")
 
     def test_a_running_repair_publish_holds_the_update(self):
-        self.assert_held(gr.repair_lock(self.root), "a publish or a repair is going")
+        self.assert_held(gr.repair_lock(self.root), "a repair is going")
 
     def test_goal_publish_holds_the_update_for_as_long_as_it_pushes(self):
         self.ready_and_behind()

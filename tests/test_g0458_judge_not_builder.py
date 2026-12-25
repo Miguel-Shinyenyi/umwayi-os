@@ -13,7 +13,7 @@ from umwayi import rolerotation
 
 SEED = "ef" * 16
 PANEL = [("g-claude", "claude-code"), ("g-muse", "muse"), ("g-opencode", "opencode"), ("g-copilot", "copilot"),
-         ("g-codex", "codex"), ("g-droid", "droid")]  # six: the panel holds two to six agents
+         ("g-codex", "codex"), ("g-droid", "droid")]  # six: the panel holds two to ten agents
 BUILDERS = [(f"{n}-builder", p) for n, p in PANEL] + PANEL  # a builder outside the panel list, and each member as builder
 PLAT = dict(PANEL + [(f"{n}-builder", p) for n, p in PANEL])
 KEYS = ("plan G-0001", "answer G-0001 T-01", "queue Q-0001", "pr 7")

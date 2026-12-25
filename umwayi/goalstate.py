@@ -192,16 +192,16 @@ def _check_refused_requests(v):
     return v
 
 
-def last_line_words(lines):
+def last_line_words(lines, limit=LAST_LINE_MAX):
     """G-0543: the last non empty line of the printed lines as plain words: secrets, emails and home paths redacted, links and every
     character outside letters, digits, space and `_.:=,-` dropped, words of 31 or more characters dropped, at most LAST_LINE_MAX
-    characters. None when nothing is left. Never raises."""
+    characters (`limit`, G-0586: 200 for the no commit line). None when nothing is left. Never raises."""
     try:
         from umwayi import feedback
         text = next((str(x) for x in reversed(list(lines or [])) if str(x).strip()), "")
         text = _LAST_URL.sub(" ", feedback.redact(text)[0])
         words = [w for w in _LAST_BAD.sub(" ", text).split() if len(w) <= 30]
-        out = " ".join(words)[:LAST_LINE_MAX].strip()
+        out = " ".join(words)[:limit].strip()
         return out or None
     except Exception:  # noqa: BLE001  a log line never fails for this
         return None
@@ -390,11 +390,16 @@ BLOCK_TYPES = tuple("tool_" + n for n in (
     "agent",
     # the shell tool of rules.SHELL_TYPES that is in neither list above (W55b)
     "shell",
+    # G-0620: the write tools of OpenCode and Muse that were shown as tool_other (a patch is a write)
+    "apply_patch", "patch", "write_file", "edit_file",
     # the fixed words of umwayi_gate.type_for, and the word for every other tool
     "mcp", "unknown", "long_name", "other"))
 BLOCK_RULE_RX = r"[a-z0-9][a-z0-9_-]{0,99}"
 # W55b: the first word of a blocked shell command, in the shape of rules.command_word (`other` for any other word)
 BLOCK_COMMAND_RX = r"[a-z][a-z_.+-]{0,21}[0-9]{0,2}"
+# G-0629: the plain tool name of a `tool_other` block (the lowercase name behind `tool_`), so the owner sees which tool it was
+BLOCK_TOOL_RX = r"[a-z0-9_]{1,24}"
+BLOCK_EXTRA_RX = rf"(?:, command word {BLOCK_COMMAND_RX}| \(tool {BLOCK_TOOL_RX}\))?"
 BLOCK_SHELL_TYPES = ("tool_bash", "tool_powershell", "tool_execute_bash", "tool_execute_pwsh", "tool_shell")  # rules.SHELL_TYPES
 BLOCK_KEYS = {"rule", "answer", "type"}
 
@@ -419,28 +424,40 @@ def block_words(rule_id, answer, action_type, rule_ids, command=None):
     out = {"rule": rule, "answer": answer, "type": kind}
     if command is not None and kind in BLOCK_SHELL_TYPES:
         out["command"] = command if isinstance(command, str) and re.fullmatch(BLOCK_COMMAND_RX, command) else "other"
+    if kind == "tool_other" and isinstance(action_type, str) and action_type.startswith("tool_"):
+        name = action_type[len("tool_"):]  # G-0629: only a plain lowercase name; never a path or an input
+        if re.fullmatch(BLOCK_TOOL_RX, name):
+            out["tool"] = name
     return out
 
 
 def _check_blocked(b):
-    if not (isinstance(b, dict) and set(b) in (BLOCK_KEYS, BLOCK_KEYS | {"command"}) and b["answer"] in BLOCK_ANSWERS
+    if not (isinstance(b, dict) and set(b) in (BLOCK_KEYS, BLOCK_KEYS | {"command"}, BLOCK_KEYS | {"tool"}) and b["answer"] in BLOCK_ANSWERS
             and b["type"] in BLOCK_TYPES and isinstance(b["rule"], str) and re.fullmatch(BLOCK_RULE_RX, b["rule"])):
         raise GoalError("the task file has the wrong shape")
     if "command" in b and not (b["type"] in BLOCK_SHELL_TYPES and isinstance(b["command"], str)
                                and re.fullmatch(BLOCK_COMMAND_RX, b["command"])):
         raise GoalError("the task file has the wrong shape")
+    if "tool" in b and not (b["type"] == "tool_other" and isinstance(b["tool"], str) and re.fullmatch(BLOCK_TOOL_RX, b["tool"])):
+        raise GoalError("the task file has the wrong shape")
     return b
 
 
 def _command_part(b):
+    if "tool" in b:
+        return f" (tool {b['tool']})"  # G-0629
     return f", command word {b['command']}" if "command" in b else ""
 
 
-def block_sentence(b):
+def block_sentence(b, agent=None, platform=None):
     """`rule kiro-ask-shell gave Ask me first for action type tool_execute_bash` (or `no rule gave ...`), and for a shell
-    call `..., command word git` (W55b)."""
+    call `..., command word git` (W55b). G-0619: with `agent` and `platform` (names from agents.yaml, checked) it ends
+    `, builder NAME on PLATFORM`, so the owner sees which helper was blocked. The stored block record is unchanged."""
     who = "no rule" if b["rule"] == "none" else f"rule {b['rule']}"
-    return f"{who} gave {b['answer']} for action type {b['type']}{_command_part(b)}"
+    tail = ""
+    if isinstance(agent, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", agent):
+        tail = f", builder {agent}" + (f" on {platform}" if isinstance(platform, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", platform) else "")
+    return f"{who} gave {b['answer']} for action type {b['type']}{_command_part(b)}{tail}"
 
 
 # W54: the measured spend of each role of a task, in UU, kept when every run of that role was settled with a measured
@@ -744,8 +761,15 @@ def task_lock(root, goal, task):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as e:
             if e.errno in _BUSY:
-                raise GoalLockBusy(f"another umwayi goal run works on goal {goal} task {task}. Nothing was done.") from None
+                pid, alive = task_holder(root, goal, task)  # G-0681a (RB-03): the refusal names who holds it
+                who = f" (process {pid})" if pid and alive else ""
+                raise GoalLockBusy(f"another umwayi goal run{who} works on goal {goal} task {task}. Nothing was done.") from None
             raise GoalError("the operating system refused the task lock") from None
+        try:
+            os.ftruncate(fd, 0)  # G-0681a: the holder writes its process id, so a refusal can name it; the flock, not the file, is the lock
+            os.pwrite(fd, f"{os.getpid()}\n".encode("ascii"), 0)
+        except OSError:
+            pass
         try:
             yield
         finally:
@@ -755,6 +779,24 @@ def task_lock(root, goal, task):
                 pass
     finally:
         os.close(fd)
+
+
+def task_holder(root, goal, task):
+    """G-0681a (RB-03): (pid, alive) of the process that last took the task lock, read from the lock file; (None, False) when it names none.
+    The flock is the lock and the kernel frees it when its holder dies, so a dead pid in the file never blocks a start (`task_free` reads
+    the flock, not the pid). `alive` is only for the words of a refusal. Reads only."""
+    try:
+        with open(Path(root) / task_lock_rel(goal, task), "rb") as f:
+            pid = int(f.read(32).split()[0])
+    except (OSError, ValueError, IndexError):
+        return None, False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return pid, False
+    except OSError:
+        return pid, True  # not ours to signal, but it exists
+    return pid, True
 
 
 def budget_lock_rel(goal) -> str:
@@ -891,7 +933,7 @@ FACTS = {
                        {"task": r"\d{1,3}", "entry": "|".join(re.escape(x) for x in gp.PROTECTED)}),
     # G-0095: the last Ask me first of the guide run of a plan refused as builder, fixed words only
     "plan_ask": ("Last Ask me first of the guide run: action type {type}{cmd}.",
-                 {"type": "|".join(BLOCK_TYPES), "cmd": rf"(?:, command word {BLOCK_COMMAND_RX})?"}),
+                 {"type": "|".join(BLOCK_TYPES), "cmd": BLOCK_EXTRA_RX}),
     # W78 5(g): counts only, per task: the rules' refusals and Ask me first answers the umwayi checks wrote while the task ran, and
     # the watched-file findings
     "counted": ("Counted from the logbook since the task started: {no} No, {ask} Ask me first, {guard} guard findings.",
@@ -916,7 +958,7 @@ FACTS = {
     # W56: the rule and the action type of the call that blocked the builder, fixed words only (block_words)
     "blocked": ("Blocked: {who} gave {answer} for action type {type}{cmd}.",
                 {"who": rf"no rule|rule {BLOCK_RULE_RX}", "answer": "|".join(BLOCK_ANSWERS),
-                 "type": "|".join(BLOCK_TYPES), "cmd": rf"(?:, command word {BLOCK_COMMAND_RX})?"}),
+                 "type": "|".join(BLOCK_TYPES), "cmd": BLOCK_EXTRA_RX}),
 }
 
 
@@ -931,7 +973,10 @@ def _blocked_of_fact(d):
     who = d["who"]
     out = {"rule": "none" if who == "no rule" else who[len("rule "):], "answer": d["answer"], "type": d["type"]}
     if d.get("cmd"):
-        out["command"] = d["cmd"][len(", command word "):]
+        if d["cmd"].startswith(" (tool "):
+            out["tool"] = d["cmd"][len(" (tool "):-1]
+        else:
+            out["command"] = d["cmd"][len(", command word "):]
     return out
 NOT_DONE = {
     "text": "The goal text, the prompt and the helper's output were not recorded.",
@@ -968,7 +1013,7 @@ def _checked(facts):
             raise ValueError("unknown fact") from None
         text = template.format(**args)
         if not _FACT_RX[name].fullmatch(text):
-            raise ValueError("fact value outside its pattern")
+            raise ValueError(f"fact {name} value '{_shown(text)}' is outside its pattern")
         out.append(text)
     if not out:
         raise ValueError("a checked line needs a fact")
@@ -992,10 +1037,36 @@ def _entry(when, added, facts, not_done):
     return logbook.Entry(when, SOURCE, added, _checked(facts), NOT_DONE[not_done])
 
 
-def _need(rx, value):
+def _rx_field(rx):
+    """G-0638: the name of the pattern constant (`_NAME_RX` -> `name`), so an error says which field failed."""
+    for key, val in globals().items():
+        if key.startswith("_") and isinstance(val, str) and val is rx and key != "_rx":
+            name = key.strip("_").removesuffix("_RX").lower()
+            return "number" if name == "n" else (name or "value")
+    for kind, val in _ID.items():
+        if val is rx:
+            return kind + " id"
+    return "value"
+
+
+def _shown(value):
+    """The value in an error: short, printable, and never more than 40 characters."""
+    text = value if isinstance(value, str) else repr(value)
+    text = "".join(ch if ch.isprintable() else "?" for ch in text)
+    return text if len(text) <= 40 else text[:37] + "..."
+
+
+def _need(rx, value, field=None):
     if not (isinstance(value, str) and re.fullmatch(rx, value)):
-        raise ValueError("value outside its pattern")
+        raise ValueError(f"{field or _rx_field(rx)} '{_shown(value)}' is outside its pattern")
     return value
+
+
+def pattern_error(e, goal, task=None):
+    """G-0638 (R6): the GoalError for a ValueError of a record pattern. It names the goal (and task) and the field, as an
+    API validation error names the field and the value, so the loop's line `no plan was made` says what to fix."""
+    where = f"goal {goal}" + (f" task {task}" if task else "")
+    return GoalError(f"a value of the change is outside its pattern ({where}): {e}")
 
 
 def _gid(g):
@@ -1624,16 +1695,16 @@ def refuse_plan(root, goal, agent, word, *, when, now, plan_spent_uu=None, conte
             raise GoalError("only a plan refused for its spend keeps its plan")
         try:
             kept_dump = _dump({"tasks": [p.to_dict() for p in kept]}, MAX_TASK_FILE)
-        except (AttributeError, ValueError):
-            raise GoalError("a value of the change is outside its pattern") from None
+        except (AttributeError, ValueError) as e:
+            raise pattern_error(f"the kept plan does not fit its file ({type(e).__name__})", goal) from None
     spent = None
     if word == "budget" and isinstance(plan_spent_uu, int) and not isinstance(plan_spent_uu, bool) \
             and isinstance(g["plan_budget_uu"], int):
         spent = (plan_spent_uu, g["plan_budget_uu"])
     try:
         entry = plan_refused_entry(when, goal, agent, word, context, protected, ask, spent, size)
-    except ValueError:
-        raise GoalError("a value of the change is outside its pattern") from None
+    except ValueError as e:
+        raise pattern_error(e, goal) from None
 
     def files(ctx):
         out = [(goal_dir(root, goal) / "goal.json", _dump(new, MAX_GOAL_FILE))]
@@ -1781,7 +1852,7 @@ def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=N
     if fix_try is not True and fix_try is not False:
         raise GoalError("the fix try mark must be True or False")
     if error is not None and not goallog.state_error(error):
-        raise GoalError("a value of the change is outside its pattern")
+        raise pattern_error("error line is not a checker line of the fixed shape", goal, task)
     g = read_goal(root, goal)
     t = read_task(root, goal, task)
     old = t["state"]
@@ -1794,12 +1865,12 @@ def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=N
         _check_blocked(blocked)
     if recommendation is not None and not (new == "needs owner" and isinstance(recommendation, str)
                                            and 1 <= len(recommendation) <= 400 and recommendation.isprintable()):
-        raise GoalError("a value of the change is outside its pattern")
+        raise pattern_error("recommendation must be one printable line of 1 to 400 characters", goal, task)
     try:
         state = state_entry(when, goal, task, old, new, reason, role=role, agent=agent, cap_uu=cap_uu, branch=branch, tip=tip,
                             base=base, commit=commit, facts=facts, not_done=not_done, fix_try=fix_try, by=by, words=words)
-    except ValueError:
-        raise GoalError("a value of the change is outside its pattern") from None
+    except ValueError as e:
+        raise pattern_error(e, goal, task) from None
     entries = list(pre)
     approval = None
     queue = None
@@ -1821,8 +1892,8 @@ def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=N
     if measured_uu is not None:  # W54: a file fact like spent_uu, not in the entry
         try:
             obj[MEASURED_KEY] = dict(_check_measured(measured_uu))
-        except GoalError:
-            raise GoalError("a value of the change is outside its pattern") from None
+        except GoalError as e:
+            raise pattern_error(f"measured_uu: {e}", goal, task) from None
 
     def files(ctx):
         if approval is not None:
@@ -1845,7 +1916,33 @@ def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=N
     return obj
 
 
-def answer_approval(root, goal, task, answer, *, when, now):
+PANEL_GRACE_S = 24 * 3600  # G-0646: in shadow mode an ask nobody answered in 24 h goes to the panel for 24 h more before it is denied
+
+
+def grace_s(root) -> int:
+    """G-0646 (R12): the extra seconds a task that needs an answer keeps after its deadline: the panel's day in shadow mode, else 0."""
+    try:
+        from umwayi import panelbackup
+        return PANEL_GRACE_S if panelbackup.shadow_on(root) else 0
+    except Exception:  # noqa: BLE001  closed: no grace
+        return 0
+
+
+def with_panel(root, now):
+    """G-0646: [(goal, task)] of the tasks that need an answer, are past their 24 h and are in the panel's day. Reads only."""
+    out = []
+    if not grace_s(root):
+        return out
+    for goal in list_goals(root):
+        for task in list_tasks(root, goal):
+            t = read_task(root, goal, task)
+            a = t["approval"]
+            if t["state"] == "needs owner" and a and a["deadline"] <= now < a["deadline"] + PANEL_GRACE_S:
+                out.append((goal, task))
+    return out
+
+
+def answer_approval(root, goal, task, answer, *, when, now, panel=False):
     """The owner's answer to a task that needs them (or `no` to a plan). Refused once the deadline has passed; the denial
     is then logged, once, and the answer is not accepted."""
     if answer not in ("yes", "no"):
@@ -1871,8 +1968,10 @@ def answer_approval(root, goal, task, answer, *, when, now):
         raise _timed_out()  # already denied and logged once
     if t["state"] != "needs owner" or not a:
         raise GoalError("nothing waits for the owner here")
-    if now >= a["deadline"]:
-        _deny_task(root, goal, task, a, when, now)
+    held = now >= a["deadline"] and _panel_holds(root, goal, task, t)  # G-0681c (RB-06): a wait the panel works on is not timed out
+    if now >= a["deadline"] + (grace_s(root) if panel else 0) and not (held and panel):
+        if now >= a["deadline"] + grace_s(root) and not held:  # G-0646: a person's late answer in the panel's day denies nothing
+            _deny_task(root, goal, task, a, when, now)
         raise _timed_out()
     new, reason = ("queued", "answered") if answer == "yes" else ("stopped", "owner")
     change_state(root, goal, task, new, reason, when=when, now=now, pre=[approval_answered_entry(when, goal, task, answer)],
@@ -1898,6 +1997,17 @@ def _deny_task(root, goal, task, a, when, now):
                  pre=[approval_denied_entry(when, goal, task, _dt(a["deadline"]))], close_row=(a["row"], "No: timed out"))
 
 
+def _panel_holds(root, goal, task, t) -> bool:
+    """G-0681c (RB-06): in shadow mode a task whose wait the panel works on (its gap row is open, or it waits for a free row) is not denied by
+    the 24 h timer: a denial would end work that only waits for a slot. Bounded by the rows' own rounds and passes (`gapfeed.panel_holds`).
+    Never raises."""
+    try:
+        from umwayi import gapfeed
+        return bool(grace_s(root)) and gapfeed.panel_holds(root, goal, task, t.get("reason"))
+    except Exception:  # noqa: BLE001  closed: the old denial
+        return False
+
+
 def deny_expired(root, *, when, now):
     """Every writing command begins here (W9.R9.5): each approval past its deadline is denied and logged, once, even if no
     process ran in between. Returns [(goal, task or "")]."""
@@ -1911,7 +2021,7 @@ def deny_expired(root, *, when, now):
         for task in list_tasks(root, goal):
             t = read_task(root, goal, task)
             a = t["approval"]
-            if t["state"] == "needs owner" and a and now >= a["deadline"]:
+            if t["state"] == "needs owner" and a and now >= a["deadline"] + grace_s(root) and not _panel_holds(root, goal, task, t):  # G-0646, G-0681c
                 _deny_task(root, goal, task, a, when, now)
                 done.append((goal, task))
     return done

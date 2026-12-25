@@ -7,7 +7,9 @@ import json
 import unittest
 from unittest import mock
 
-from deploy import panelstep, shadow
+from pathlib import Path
+
+from deploy import judgecache, panelstep, shadow
 from tests.goal import cmdsupport as cs
 from tests.goal import runsupport as rs
 from tests.test_panel import NAMES, SEED, fake_platforms, line
@@ -189,6 +191,7 @@ class PlanStepTests(Case):
         self.allow("panel_approve")
         self.answers = {"muse-code": "reject"}
         self.assertEqual(self.vote(goal), "owner")
+        (Path(self.root) / judgecache.FILE).unlink(missing_ok=True)  # G-0640: the answers changed for the same input; a new slice asks again
         self.answers = {"muse-code": "reject", "opencode": "reject"}
         self.assertEqual(self.vote(goal), "refuse")
         self.answers = {}
@@ -250,6 +253,9 @@ class BuilderTurnTests(Case):
         patch = mock.patch.object(roleseats, "pool", lambda root, kind, listed, environ=None: tuple(listed))
         patch.start()
         self.addCleanup(patch.stop)
+        fit = mock.patch.object(panelstep, "_fit_timeout", lambda root, names, need, out: names)  # G-0599: these tests pin the approval's own refusal and fall back, so a short builder must reach it
+        fit.start()
+        self.addCleanup(fit.stop)
         path = self.root / "agents.yaml"
         path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + MORE_AGENTS.replace("{work}", str(self.work)),
                         encoding="utf-8")
@@ -379,6 +385,9 @@ class TaskTurnTests(Case):
         _p = _mock.patch.object(_rs, "pool", lambda root, kind, listed, environ=None: tuple(listed))  # G-0447: the turn over the given list
         _p.start()
         self.addCleanup(_p.stop)
+        _f = _mock.patch.object(panelstep, "_fit_timeout", lambda root, names, need, out: names)  # G-0599: the test pins the approval's own refusal
+        _f.start()
+        self.addCleanup(_f.stop)
         path = self.root / "agents.yaml"
         path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + MORE_AGENTS.replace("{work}", str(self.work)),
                         encoding="utf-8")

@@ -67,6 +67,7 @@ class ConfigTests(Base):
         self.assertEqual(len(reader["permissions"]), len(builder["permissions"]) + len(agents.BEDROCK_OPENCODE_READ_DENY))
         self.assertEqual(reader["permissions"][0], {"action": "*", "resource": "*", "effect": "ask"})  # the credential denies stay for the reader too
         self.assertIn(("read", "~/.aws/**"), denies(reader))
+        self.assertIn(("edit", "*"), denies(reader))  # G-0581: the one name the real OpenCode 2.3.0 needs; edit and write left its tool list with it
 
 
 class SeatTests(Base):
@@ -116,7 +117,7 @@ class ListTests(unittest.TestCase):
         proj["guides"] = [n for n in proj["guides"] if n not in readers] + readers
         got = projects.parse(json.dumps({"version": raw["version"], "projects": [proj]}))[0]
         self.assertTrue(set(readers) <= set(got.testers) and set(readers) <= set(got.guides))
-        self.assertEqual((len(got.testers), len(got.guides)), (13, 14))
+        self.assertEqual((len(got.testers), len(got.guides)), (13, 14))  # G-0669: u-guide is a guide now, so the guides are 14 again (the testers stay 13)
         self.assertLessEqual(len(got.testers), projects.MAX_BUILDERS)
         self.assertLessEqual(len(got.guides), projects.MAX_BUILDERS)
 

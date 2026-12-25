@@ -97,6 +97,38 @@ def describe(agent, platform, word, exit_code=None, last=None, detail=None, why=
     return scribe.scrub_message(f"agent {who}, platform {plat}, cause: " + ", ".join(cause), LINE_MAX)
 
 
+def protected_words(c) -> str:
+    """Q-1294: `task 1, a file of the plan is under the protected entry docs-parts/` (the protected list's own entry, never the plan's path)."""
+    return f"task {c['task']}, a file of the plan is under the protected entry {c['entry']}"
+
+
+def ruled_words(c) -> str:
+    """Q-1294: `task 1, file tools/x.py, rule R-4: the owner's rules refuse every builder to write it`."""
+    return f"task {c['task']}, file {c['file']}, rule {c['rule']}: the owner's rules refuse every builder to write it"
+
+
+_WHO = re.compile(r"^agent \S+, platform \S+, cause: ")
+PARK_WORDS = ("protected", "ruled")  # the refusals that name a file or an entry: the same one twice in a row parks the row
+
+
+def same_cause(a, b) -> bool:
+    """Q-1294: True when two cause lines are the same refusal of a file or entry (the agent and platform are left out, so another guide
+    that makes the same mistake counts). A cause that names no file or entry is never the same."""
+    if not (isinstance(a, str) and isinstance(b, str)):
+        return False
+    x, y = _WHO.sub("", a), _WHO.sub("", b)
+    return bool(x) and x == y and any(x.startswith(w + ": ") for w in PARK_WORDS)
+
+
+_OWNER_FILE = re.compile(r"protected entry ([A-Za-z0-9_./-]{1,120})|, file ([A-Za-z0-9_./-]{1,120}), rule ")
+
+
+def owner_file(cause) -> str:
+    """Q-1301: the protected entry or the ruled file a cause line (`protected_words`, `ruled_words`) names, or an empty string."""
+    m = _OWNER_FILE.search(cause) if isinstance(cause, str) else None
+    return (m.group(1) or m.group(2)) if m else ""
+
+
 def head_of(text) -> str:
     """The first HEAD characters of a model reply: one line, redacted. Never raises."""
     try:

@@ -61,11 +61,12 @@ class TaskBudgetModeTests(_Case):
     def test_open_mode_runs_past_the_task_budget_with_the_per_run_cap(self):
         goal = self.approved(n=1)
         self.units("open")
-        self.move(goal, "T-01", "running", "start", role="builder", agent="claude-build", spent_uu=30)
+        self.move(goal, "T-01", "running", "start", role="builder", agent="claude-build", spent_uu=10)
         run, lines = self.run_of(goal)
         cap, _ = run.step_budget("builder", "claude-build", "claude-code")
-        self.assertEqual(cap, 100)  # the per-run cap, not the 0 UU left
-        self.assertTrue(any("task budget is spent (0 UU left of 30 UU)" in x and "mode is open" in x for x in lines), lines)
+        self.assertEqual(cap, 100)  # G-0597: the per-run cap, not the 20 UU left; at 0 left the task ends (tests.test_muse_try_06)
+        self.assertEqual(lines, ["Goal G-0001 task T-01: the task budget has 20 UU left of 30 UU, less than the per-run cap of 100 UU, and the budget mode is open "  # G-0655: the line says 'less than the per-run cap', it never said 'under' it and then started with the cap
+                                 "(limits.mode is open in units.yaml), so the budget does not hold the run to what is left"])
 
     def test_open_mode_logs_the_overrun_as_the_last_line_of_the_task_report(self):
         goal = self.approved(n=2)
@@ -166,7 +167,7 @@ class CostLineTests(_Case):
         self.edit_task(a, "T-01", packet=dict(gs.read_task(self.root, a, "T-01")["packet"], budget_uu=772))
         self.edit_task(b, "T-01", packet=dict(gs.read_task(self.root, b, "T-01")["packet"], budget_uu=120))
         line = goalcost.cost_line(self.root, self.day())
-        self.assertEqual(line, f"Goal PR cost: {a} T-01 624 of 772 UU, {b} T-01 137 of 120 UU; day total 761 UU")
+        self.assertEqual(line, f"Goal PR cost: {a} T-01 624 of 772 UU, {b} T-01 137 of 120 UU (over); total of these tasks 761 UU")  # G-0671m (B41): on purpose, the total is of the listed tasks
 
     def test_a_task_not_in_review_or_another_day_or_without_events_is_left_out(self):
         a = self.approved(n=3)
@@ -176,7 +177,7 @@ class CostLineTests(_Case):
         self.event(a, "T-03")
         self.assertEqual(goalcost.cost_line(self.root, "2000-01-01"), None)
         line = goalcost.cost_line(self.root, self.day())
-        self.assertEqual(line, f"Goal PR cost: {a} T-03 9 of 30 UU; day total 9 UU")
+        self.assertEqual(line, f"Goal PR cost: {a} T-03 9 of 30 UU; total of these tasks 9 UU")  # G-0671m (B41): on purpose, the total is of the listed tasks
 
     def test_no_goals_gives_none(self):
         self.assertIsNone(goalcost.cost_line(self.root, self.day()))

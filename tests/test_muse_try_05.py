@@ -258,8 +258,14 @@ class Step10ResumeTests(RunCmdCase):
         path = Path(gg.worktree_path(gg.real_root(self.root), goal, T1))
         (path / "dirty.txt").write_text("uncommitted\n", encoding="utf-8")
         self.assertIsNone(gr.answered_cap_point(self.root, goal, T1))
-        self.assertEqual(self.start(goal, []), 3, self.warned)
-        self.assertEqual(self.task_state(goal), ("needs owner", "leftover"), self.warned)
+        # G-0681a (on purpose): the start clears its own leftover by itself. The change is saved whole beside the task file (never lost),
+        # the tree is removed and the task starts again; it no longer stops as leftover for an owner step.
+        self.start(goal, [])
+        self.assertNotEqual(self.task_state(goal), ("needs owner", "leftover"), self.warned)
+        from umwayi import goalstate as gs2
+        folder = gs2.goal_dir(self.root, goal)
+        saved = next(folder.glob("T-01.outside*"))
+        self.assertEqual((folder / saved.name.replace(".patch", "") / "dirty.txt").read_text(encoding="utf-8"), "uncommitted\n")
 
     def test_another_branch_still_asks(self):
         goal = self.capped_answered()
@@ -278,8 +284,11 @@ class Step10ResumeTests(RunCmdCase):
         self.assertEqual((out.state, out.reason), ("needs owner", "unclear"))
         self.assertEqual(self.answer(goal, "yes"), 0)
         self.assertIsNone(gr.answered_cap_point(self.root, goal, T1), "tries are left")
-        self.assertEqual(self.start(goal, []), 3, self.warned)
-        self.assertEqual(self.task_state(goal), ("needs owner", "leftover"), self.warned)
+        # G-0681a (on purpose): a yes means run it again from the packet. The start removes the task's own clean tree and parks the branch
+        # that holds work under a kept name (nothing deleted), so the rerun is no longer stopped as leftover.
+        self.start(goal, [])
+        self.assertNotEqual(self.task_state(goal), ("needs owner", "leftover"), self.warned)
+        self.assertTrue([b for b in rs.git(self.root, "branch", "--list").splitlines() if "kept" in b])
 
     def test_answer_yes_after_the_cap_says_go_on_not_rerun(self):
         goal = self.capped_answered()

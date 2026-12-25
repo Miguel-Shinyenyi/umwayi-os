@@ -299,11 +299,23 @@ def find_umwayi_src(start: Path) -> Path | None:
 # --------------------------------------------- shared by Kiro and generic
 
 
+PATH_ALIASES = ("filePath", "file_path", "filepath", "file")  # the other names a CLI gives the file of a write or an edit
 _KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,39}$")
 _NAME = re.compile(r"^[a-z][a-z0-9-]{0,19}$")
 
 
-def generic_action(platform: str, tool_name, tool_input) -> dict:
+def resolve_path(cwd, path):
+    """G-0625: `path` made absolute against `cwd`, `..` and links followed (normalise, then realpath), or None when it cannot
+    be done: no usable cwd, or a path that is empty, not printable or too long. The rule then sees the path unchanged.
+    The prefix test itself stays in umwayi.rules (a whole folder with its trailing slash), so `<folder>-evil/` is outside."""
+    import os
+    folder = clean_cwd(cwd)
+    if folder is None or not isinstance(path, str) or not path or "\x00" in path or not path.isprintable() or len(path) > MAX_CWD:
+        return None
+    return os.path.realpath(posixpath.join(folder, path))
+
+
+def generic_action(platform: str, tool_name, tool_input, cwd=None) -> dict:
     """The action for a platform whose tool_input fields are not documented (Kiro) or not known (generic).
 
     Every top level string field of tool_input with a plain key is sent as input_<key>,
@@ -320,6 +332,22 @@ def generic_action(platform: str, tool_name, tool_input) -> dict:
     for key, value in tool_input.items():
         if isinstance(key, str) and _KEY.match(key) and isinstance(value, str):
             action[f"input_{key}"] = value
+    # G-0624: one canonical path field. OpenCode 2.3.0 sends `path` (a relative one for a write, an absolute one for a later edit);
+    # its permission ask has been seen with `filePath`. Both stay, so a rule on either name still matches; `path` is filled from
+    # the first alias only when the call has no `path` of its own (an explicit `path` is never replaced).
+    if "input_path" not in action:
+        for alias in PATH_ALIASES:
+            if f"input_{alias}" in action:
+                action["input_path"] = action[f"input_{alias}"]
+                break
+    # G-0625: a path the CLI gave relative to its folder is made absolute against the `cwd` the hook gave (the original stays in
+    # input_<key>_given). Without a usable cwd nothing changes, and a rule on the absolute folder asks, as before.
+    for key in ("path",) + PATH_ALIASES:
+        given = action.get(f"input_{key}")
+        resolved = resolve_path(cwd, given) if cwd is not None and given is not None else None
+        if resolved is not None and resolved != given:
+            action[f"input_{key}_given"] = given
+            action[f"input_{key}"] = resolved
     return action
 
 

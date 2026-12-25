@@ -21,6 +21,7 @@ Flags are the platforms' own, read from their `--help` on 2026-12-18: Claude Cod
 `chat --resume` ("Resume the most recent conversation from this directory"). Every helper is ASSUMED to resume until a real
 run shows it cannot (the owner, 2026-12-18): `NO_RESUME` lists the platforms a recorded fact shows cannot. That list has no entry yet.
 OpenCode runs as `opencode acp`, whose help shows no session flag; the other CLIs have no run path here yet.
+G-0674a: an OpenCode agent keeps its session another way: over ACP `session/load` of the id in `umwayi/opencodesession.py` (no `opencode run --session` is started anywhere), so it is not in PLATFORMS and `deploy/judgeprime.session_state` reads that id.
 """
 from __future__ import annotations
 
@@ -292,7 +293,7 @@ def claude_session_exists(session_id: str, home) -> bool:
         return False
 
 
-FOLDER_PLATFORMS = ("claude-code", "muse")  # G-0454, G-0466: a resumed session is bound to the folder it was made in: one session per agent per folder
+FOLDER_PLATFORMS = ("claude-code", "muse", "copilot")  # G-0670j (Q-1344): copilot resumes only in the folder its session was made in. G-0454, G-0466: a resumed session is bound to the folder it was made in: one session per agent per folder
 OWN_ID_PLATFORMS = ("claude-code", "muse")  # G-0398 (Q-1160): the CLI makes these ids too; umwayi grabs them from the CLI (they were derived by a hash before)
 LINE_NO_ID = "Session: %s printed no id, the next start creates a session again."
 _UUID_RE = re.compile(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}")

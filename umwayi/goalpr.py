@@ -85,32 +85,36 @@ STORY_MAX_CHARS = 3000
 STORY_MAX_PARAGRAPHS = 8
 
 
-# G-0489 (guide G-0367 point 3): the comparison and metaphor markers a story may not use. The list is fixed; a word that only
-# contains one (likely, unlike) is not a marker, and a noun such as a slip is not checked.
+# G-0489 (guide G-0367 point 3) refused these markers; the owner withdrew that on 2026-12-25 (analogies back in PR stories). The list now
+# only finds the story's one analogy sentence. A story with no marker is still used; `story_advice` asks for one. A word that only
+# contains a marker (likely, unlike) is not a marker.
 STORY_MARKERS = ("like a", "like an", "as if", "think of", "imagine", "is a bit like", "just as", "similar to a", "compared to",
-                 "in the same way as", "a kind of")
+                 "in the same way as", "a kind of", "it is like", "it's like", "it works like", "picture a")
 _STORY_MARKER_RX = re.compile(r"(?i)(?<![A-Za-z0-9])(" + "|".join(r"\s+".join(map(re.escape, m.split())) for m in STORY_MARKERS)
                               + r")(?![A-Za-z0-9])")
 
 
 def story_marker(text) -> str | None:
-    """The first comparison marker of STORY_MARKERS in a story (lower case, one space between words), or None. Pure."""
+    """The first analogy marker of STORY_MARKERS in a story (lower case, one space between words), or None. Pure."""
     m = _STORY_MARKER_RX.search(text) if isinstance(text, str) else None
     return " ".join(m.group(1).lower().split()) if m else None
 
 
-def story_problem(text) -> str | None:
-    """One plain sentence naming the refused marker word, or None when the story has no comparison. Pure."""
-    word = story_marker(text)
-    return None if word is None else f'The builder\'s story was not used: it uses a comparison ("{word}"). A story uses plain words only.'
+STORY_ADVICE = ("The builder's story has no analogy: add one sentence that compares the change to everyday life "
+                "(for example: It is like ..., Think of ..., Imagine ...).")
+
+
+def story_advice(text) -> str | None:
+    """One plain line asking for an analogy when a usable story has none, else None. Soft: it never refuses a story. Pure."""
+    return STORY_ADVICE if story_of(text) is not None and story_marker(text) is None else None
 
 
 def story_of(text) -> list | None:
     """The builder's own story as lines of a pull request body, or None when it is not usable. The text is a helper's:
     each paragraph is put on one line, a pipe, a backquote, an angle bracket and an at sign are taken out (no table, no
     code, no tag, nobody is notified), a heading mark at the start is dropped (a heading would end the story section),
-    and an em dash becomes a comma. Too short (under STORY_MIN_WORDS words), too long, or with a comparison marker (`story_marker`) is not usable. Pure."""
-    if not isinstance(text, str) or len(text) > STORY_MAX_CHARS or story_marker(text) is not None:
+    and an em dash becomes a comma. Too short (under STORY_MIN_WORDS words) or too long is not usable. An analogy is wanted but not required (`story_advice`). Pure."""
+    if not isinstance(text, str) or len(text) > STORY_MAX_CHARS:
         return None
     paragraphs = []
     for block in re.split(r"\n\s*\n", text.strip()):
@@ -252,7 +256,7 @@ def closes_line(g, t) -> str | None:
 
 
 def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int, story=None, video=False,
-            builder=None, tester=None, project="umwayi-os", header=None, branch=None) -> tuple:
+            builder=None, tester=None, project="umwayi-os", header=None, branch=None, status_umwayi=False) -> tuple:
     """(title, body) of the draft pull request of one task. Pure. `t` is the task file, `g` the goal file, `verdicts` the tester's
     (number, word) pairs and `files` the number of files changed. Fixed words, ids, counts and the packet's own sentences;
     and, the owner, 2026-12-12, the builder's own story of the change when it wrote a usable one (`story`, the free
@@ -282,7 +286,6 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
     spent, budget = int(t.get("spent_uu") or 0), p.get("budget_uu")
     title = _clean(f"{goal} {task}: {sentence}", 120)
     told = story_of(story)
-    refused_story = story_problem(story) if told is None else None  # G-0489: a comparison is refused like a short story
     say = anyproject.say  # say(project, text): another project's name takes the place of umwayi-os
     fixed = [
         say(project, f"umwayi-os built this change itself, as task {task} of goal {goal}. The goal was planned by the guide {guide} and approved "
@@ -299,7 +302,7 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
         "What the owner checks by hand: the diff, the checks below, and whether the change is what the goal asked for.",
     ]
     if told is None:
-        story = [*fixed, "", refused_story] if refused_story else fixed
+        story = fixed
     else:
         story = [f"Told by the builder {builder}, an AI helper, about its own change:", "", *told, "",
                  f"How it was made: task {task} of goal {goal}, planned by the guide {guide}. The tester {tester}, which did not "
@@ -322,12 +325,22 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
             "branch. The derived files a goal cannot make (generated maps, the pull request number) may still need a person."), "",
             "## Record", "",
             f"- Branch `{branch if branch is not None else gp.branch_name(goal, task)}`, reviewed tip `{tip}`, {files} files changed.",
+            *(["- Flag: the status part was written by umwayi, not the helper."] if status_umwayi else []),
             f"- Spent: {spent} of {budget} UU on this task.",
             f"- The tester's verdicts: {passed} of {len(checks)} pass.",
             *[f"- Check {i}: {c}" for i, c in enumerate(checks, 1)],
             "", "- [ ] The owner read the diff (umwayi cannot tick this)", "",
             say(project, f"Built-by: umwayi-os goal {goal} task {task}")]
     return title, "\n".join(body) + "\n"
+
+
+def status_by_umwayi(root, goal: str, task: str) -> bool:
+    """G-0592: True when the task's event log holds the flag that umwayi wrote its status part. Reads only; any doubt is False."""
+    try:
+        events, _skipped = goallog.read(fsutil.read_regular(gs.events_path(root, goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1))
+        return any(isinstance(e, dict) and e.get("kind") == goallog.STATUS_BY_UMWAYI_KIND for e in events)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, UmwayiError):
+        return False
 
 
 def _branch_re(prefix="umwayi/"):
@@ -357,8 +370,8 @@ def create_argv(gh: str, repo: str, branch: str, title: str, body_file: str, bas
 def _gh(argv: list) -> tuple:
     """The one way this module starts gh: no shell, an allow list of environment names, 60 seconds. A test replaces it."""
     env = {k: os.environ[k] for k in _GH_ENV if k in os.environ}
-    global LAST_WHY
-    LAST_WHY = ""
+    global LAST_WHY, LAST_LINE
+    LAST_WHY = LAST_LINE = ""
     try:
         p = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=GH_TIMEOUT, check=False)
     except subprocess.TimeoutExpired:
@@ -369,9 +382,11 @@ def _gh(argv: list) -> tuple:
         return 1, b""
     if p.returncode != 0:
         LAST_WHY = why_word(p.stderr)
+        LAST_LINE = ghwhy.last_line(p.stderr)
     return p.returncode, p.stdout
 
 
+LAST_LINE = ""  # G-0593: the redacted last line of stderr of the last failed `_gh` call
 LAST_WHY = ""  # G-0508: the fixed word for why the last `_gh` call failed ("" when it did not)
 
 
@@ -559,22 +574,48 @@ def _outside(head, prefix="umwayi/") -> bool:
     return isinstance(head, str) and bool(head) and not head.startswith(prefix)
 
 
+_OWNER_VOTE = re.compile(r"; result owner( \(|$)")
+
+
+def panel_gave_to_owner(root, number) -> bool:
+    """G-0639: True when the newest panel vote on pull request `number` in the logbook has the result owner: the panel handed the
+    pull request to the owner, who is told once. A start is not held back for it (a merge queue takes an entry that waits for a
+    person out of the line and lets the rest go on), and no `pull request is open` notice follows the owner notice. A logbook
+    that cannot be read says False."""
+    try:
+        entries = logbook.read_checked(root)
+    except (UmwayiError, OSError):
+        return False
+    head = f"Panel vote on pull request #{number}:"
+    newest = None
+    for e in entries:
+        if e.added.startswith(head):
+            newest = e
+    return newest is not None and _OWNER_VOTE.search(newest.added) is not None
+
+
 def own_number(root, goal: str, task: str):
     """The number of the pull request that the logbook records for this task (the latest one), or None. Reads only. It was opened
     by `open_draft`, or found open by the goal loop (`record_found`, "asked for: 0").
     A task that has one is published again only after a fix, so its new tip goes to that same pull request (G-0056)."""
+    return own_number_read(root, goal, task)[0]
+
+
+def own_number_read(root, goal: str, task: str):
+    """G-0635: (the number as `own_number`, whether the logbook could be read). A number of None with False means the
+    logbook was busy or broken, not that no pull request was opened."""
     want = f"Goal {goal} task {task}: draft pull request attempt ended"
     try:
         entries = logbook.read_checked(root)
     except (UmwayiError, OSError):
-        return None
+        return None, False
     found = None
     for e in entries:
         if e.source == SOURCE and e.added == want:
             m = re.fullmatch(r"Pull requests asked for: [01]\. Opened as a draft: 1, number ([0-9]{1,7})\.", e.checked)
             if m:
                 found = int(m.group(1))
-    return found
+    return found, True
 
 
 def view_argv(gh: str, repo: str, number: int) -> list:
@@ -969,9 +1010,13 @@ def open_draft(root, goal: str, task: str, repo: str, *, when: str, verdicts=(),
         title, body = pr_text(goal, task, gs.read_task(root, goal, task), gs.read_goal(root, goal), tuple(verdicts), int(files),
                               story=builder_story(root, goal, task), video=video_word(root, when) == "within_cap",
                               builder=made[0], tester=made[1],
-                              project=mark["name"], header=mark["header"], branch=branch)
+                              project=mark["name"], header=mark["header"], branch=branch,
+                              status_umwayi=status_by_umwayi(root, goal, task))
     except (UmwayiError, KeyError, TypeError, ValueError):
         return "state", None
+    advice = story_advice(builder_story(root, goal, task))
+    if advice:
+        print(advice)  # soft: the pull request is opened all the same
     if not _log(root, when, goal, task, "draft pull request attempt starts", "Pull requests to open: 1.", "None was opened yet."):
         return "unlogged", None
     number, ran = None, 0

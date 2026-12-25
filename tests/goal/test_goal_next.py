@@ -63,7 +63,7 @@ class GoalNextTests(NextCase):
         self.assertFalse(g["stopped"])
         self.assertEqual(gs.list_tasks(self.root, goal), [])  # no task file: none approved, none queued, none started
         self.assertEqual(self.children.started(), 1)  # only the guide's planning run
-        self.assertIn(f"Goal {goal} has a plan that waits for you.", "\n".join(self.out))
+        self.assertIn(f"Goal {goal} has a plan that waits for the panel, which decides first.", "\n".join(self.out))  # G-0635: the panel is on in this test, so the plan waits for the panel, which decides first (the old text is the panel-off wording)
 
     def test_the_task_row_stays_open(self):
         """Only the decision row that every waiting plan adds is new; the task row is neither answered nor closed."""
@@ -153,6 +153,12 @@ class GoalNextChecksTests(NextCase):
 class NoDuplicateWorkTests(NextCase):
     """The owner, 2026-12-12: a task that is already done is recognised, and no row is planned over and over."""
 
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(roundloop, "ROUND_WAIT_S", 0)  # G-0652: these rounds follow each other in one second
+        p.start()
+        self.addCleanup(p.stop)
+
     def covered(self):
         return [{"steps": [{"result": "UMWAYI-PLAN", "body": {"covered": True}}], "spend": 5}]
 
@@ -215,9 +221,11 @@ class NoDuplicateWorkTests(NextCase):
     def test_a_gap_row_that_asks_the_owner_to_decide_is_passed_over_and_stays_open(self):
         """Seen 2026-12-12 in a real slice: 31 of 72 open rows were of this kind and the oldest, the loop planned a fix
         from one twice, and both judges refused each plan as not the goal."""
-        self.queue(row("Q-0001", title=taskqueue.gap_title("G-0063", "T-01", "known_limit"), rec="Cause: worktree_cap."),
-                   row("Q-0002", title=taskqueue.gap_title("G-0064", "T-02", "fix_cap"), rec="Cause: worktree_cap."),
-                   row("Q-0003", title=taskqueue.gap_title("G-0065", "T-01", "failed"), rec="Cause: worktree_cap."),
+        # G-0681a (on purpose): worktree_cap is now an automatic cause (the sweep and the panel handle it, `needsyou.TABLE`), so it is no
+        # longer a never-panel cause. These rows name a cause that still stays with the owner: worktree_not_clean.
+        self.queue(row("Q-0001", title=taskqueue.gap_title("G-0063", "T-01", "known_limit"), rec="Cause: worktree_not_clean."),
+                   row("Q-0002", title=taskqueue.gap_title("G-0064", "T-02", "fix_cap"), rec="Cause: worktree_not_clean."),
+                   row("Q-0003", title=taskqueue.gap_title("G-0065", "T-01", "failed"), rec="Cause: worktree_not_clean."),
                    row("Q-0004", title="Real work to build"))
         self.assertEqual(self.call_next(scripts=self.plan_scripts()), 0, self.err)
         self.assertIn("Q-0004", gs.read_goal(self.root, gs.list_goals(self.root)[-1])["text"])
@@ -227,7 +235,7 @@ class NoDuplicateWorkTests(NextCase):
         self.assertIn("3 older queue row(s) ask you to decide about a gap and were passed over", "\n".join(self.out))
 
     def test_a_lost_task_row_is_still_planned_and_only_decision_rows_left_make_no_goal(self):
-        self.queue(row("Q-0001", title=taskqueue.gap_title("G-0063", "T-01", "known_limit"), rec="Cause: worktree_cap."),
+        self.queue(row("Q-0001", title=taskqueue.gap_title("G-0063", "T-01", "known_limit"), rec="Cause: worktree_not_clean."),  # G-0681a: worktree_cap is automatic now
                    row("Q-0002", title=taskqueue.gap_title("G-0070", "T-01", "lost")))
         self.assertEqual(self.call_next(scripts=self.plan_scripts()), 0, self.err)
         self.assertIn("Q-0002", gs.read_goal(self.root, gs.list_goals(self.root)[-1])["text"])

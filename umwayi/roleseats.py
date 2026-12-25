@@ -204,9 +204,10 @@ _WORD = re.compile(r"[a-z0-9_]{1,40}")
 #   sign_in           until the owner's login file of that CLI changes (mtime or size, never its content), or 24 hours
 #   payment_required  as sign_in
 #   exit_2            COOL_S seconds: any other exit with a code is not repeated at once by the same agent
+#   not_installed     COOL_S seconds: the image has no program for the agent's CLI (marked again every slice, so it is never drawn)
 # A later run of the agent that succeeds removes the mark (`mark_ready`). A mark is temporary and no bench; a swap stays a usage limit only.
 READY_FILE = ".umwayi/agents-ready.json"  # {"agents": {name: {"why": word, "until": epoch, "login": [[file, mtime, size], ...]}}}
-READY_WHYS = ("usage_limit", "sign_in", "payment_required", "exit_2")
+READY_WHYS = ("usage_limit", "sign_in", "payment_required", "exit_2", "not_installed")  # G-0679a: not_installed is marked by the slice count of helpers in use
 COOL_S = 600
 COOL_WORD = "builder"  # the refusal word of a plan whose guide run ended with an exit code (`refusalnote`, `goal.py`)
 COOL_LINE = "Agent %s is not drawn again for 10 minutes: its %s run just ended with an exit code."
@@ -217,25 +218,73 @@ LOGIN_FILES = {  # kept in step with `deploy.snapshot.LOGIN_FILES` by tests/test
     "droid": (".factory/auth.v2.file", ".factory/auth.v2.key"), "bedrock": (".aws/credentials", ".aws/config"),
 }
 READY_TEXT = {"usage_limit": "usage limit reached", "sign_in": "not signed in (until you sign in again)",
-              "payment_required": "payment required (until you sign in again)", "exit_2": "its last run ended with an exit code"}
+              "payment_required": "payment required (until you sign in again)", "exit_2": "its last run ended with an exit code",
+              "not_installed": "not installed in this image"}
 SKIP_LINE = "Draw: %s skipped: %s"
 NONE_LINE = "Draw: every agent of the %s role is not ready (%s), so nothing is started."
 _RESETS_IN = re.compile(r"resets? in (\d{1,3}) ?(day|hour|minute|min)s?", re.I)
 _UNIT_S = {"day": 86400, "hour": 3600, "minute": 60, "min": 60}
 
 
-def why_of(klass, text="") -> str:
-    """The readiness word for an exit class (`verdictwhy.EXIT_CLASSES`) and the tail text of a run that ended with a bad exit: `payment
-    required` or `payment method` words say payment_required, the class usage_limit says usage_limit, no_login says sign_in, anything else
-    exit_2. Pure; one place to align with the fixed cause words of `refusalnote` (G-0574: usage_limit, sign_in, payment_required)."""
-    low = text.lower() if isinstance(text, str) else ""
-    if "payment required" in low or "payment method" in low:
-        return "payment_required"
-    if "used up until" in low or klass == "usage_limit":
-        return "usage_limit"
-    if klass == "no_login" or "not signed in" in low:
-        return "sign_in"
-    return "exit_2"
+# G-0580 (guide review G-0383 points 2 and 3): a readiness mark can bench a working agent for 24 hours, so it is read from the ERROR TAIL only
+# (the helper's error stream, plus umwayi's own fixed lines about the run) and only for a run that ended with a code that is not 0. A line
+# must START with its words (after an optional `Error:` prefix): the helper's normal answer, or code it wrote that says `sign in` or
+# `resets in`, is never read. The real lines are those seen in the Modal logs (e2e21): Cursor `Weekly usage limit reached ... resets in`,
+# Droid's own `every model is used up until` and `no further model is left`, Grok `Error: Not signed in` and `grok login`, Muse
+# `requires a payment method` and `allowance unavailable`. The other platforms keep the generic usage limit words of `usagepause`.
+_PRE = r"^\s*(?:\[?error\]?:?\s*)?"
+_OWN_LINES = (  # umwayi's own sentences (agents.py): anchored on the `Agent NAME:` prefix, so a helper line that copies one needs the same prefix
+    ("usage_limit", re.compile(r"^Agent \S{1,60}: every model is used up until \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC")),
+    ("usage_limit", re.compile(r"^Agent \S{1,60}: no further model is left")),
+)
+_GENERIC = (
+    ("payment_required", re.compile(_PRE + r"payment required", re.I)),
+    ("usage_limit", re.compile(_PRE + r"(?:(?:weekly |monthly |daily )?usage limit reached|you(?:'|’)?ve hit your (?:usage |session |weekly )?limit"
+                                      r"|(?:5-hour|five-hour|session|weekly) limit reached|you(?:'|’)?re out of (?:extra )?usage)", re.I)),
+    ("sign_in", re.compile(_PRE + r"(?:not signed in|not logged in)", re.I)),
+)
+READY_TABLE = {  # platform word -> its own anchored lines, tried before the generic ones
+    "cursor": (("usage_limit", re.compile(_PRE + r"weekly usage limit reached", re.I)),),
+    "droid": (),
+    "grok": (("sign_in", re.compile(_PRE + r"not signed in", re.I)), ("sign_in", re.compile(r"^\s*(?:run )?`?grok login`?", re.I))),
+    "muse": (("payment_required", re.compile(_PRE + r"(?:[a-z ]{0,30})?requires a payment method", re.I)),
+             ("usage_limit", re.compile(_PRE + r"(?:[a-z ]{0,30})?allowance unavailable", re.I))),
+    "codex": (("sign_in", re.compile(_PRE + r"(?:please )?log ?in again|token (?:expired|revoked)", re.I)),),
+    "copilot": (("usage_limit", re.compile(_PRE + r"(?:you(?:'|’)?ve (?:reached|exceeded|used) (?:your )?(?:monthly )?(?:premium request|limit|quota)|monthly limit reached|premium requests? (?:limit|quota) (?:reached|exceeded))", re.I)),),
+    "claude-code": (("sign_in", re.compile(_PRE + r"(?:please run /login|invalid api key)", re.I)),),
+    "opencode": (("usage_limit", re.compile(_PRE + r"free usage exceeded", re.I)),),
+    "vibe": (("sign_in", re.compile(_PRE + r"missing mistral_api_key environment variable", re.I)),),  # G-0595: read on the Mac and in the Modal shell 2026-12-24 (a container has no keyring; `vibe --setup` kept nothing)
+    "antigravity": (("usage_limit", re.compile(_PRE + r"(?:individual quota reached|resource_exhausted)", re.I)),),
+    "hermes": (), "amp": (), "kimi": (),
+    "bedrock": (("usage_limit", re.compile(_PRE + r"(?:an error occurred \()?(?:throttlingexception|servicequotaexceeded)", re.I)),
+                ("sign_in", re.compile(_PRE + r"(?:an error occurred \()?(?:expiredtokenexception|accessdeniedexception)|unable to locate credentials", re.I))),
+}
+_WHY_ORDER = ("payment_required", "usage_limit", "sign_in")
+
+
+def own_lines(lines) -> list:
+    """The lines of `lines` that are umwayi's own fixed sentences about a run (never a helper's normal text)."""
+    return [x for x in (lines or ()) if isinstance(x, str) and any(rx.match(x) for _w, rx in _OWN_LINES)]
+
+
+def error_why(cli, err_lines, code, own=()) -> tuple | None:
+    """G-0580: (readiness word, the matched lines) for a run that ended with a code that is not 0, read from `err_lines` (the error stream
+    tail) and `own` (lines of stdout that are umwayi's own sentences, filtered here); else None. Exit 0, a code of None, or lines that do
+    not start with the anchored words of `cli` (`READY_TABLE`, then the generic ones) give None. Pure; never returns text beyond the matched lines."""
+    if not isinstance(code, int) or isinstance(code, bool) or code == 0:
+        return None
+    lines = [x.strip() for x in (err_lines or ()) if isinstance(x, str)] + [x.strip() for x in own_lines(own)]
+    rules = _OWN_LINES + tuple(READY_TABLE.get(cli, ())) + _GENERIC
+    found = {}
+    for line in lines:
+        for word, rx in rules:
+            if rx.match(line):
+                found.setdefault(word, []).append(line)
+                break
+    for word in _WHY_ORDER:
+        if word in found:
+            return word, "\n".join(found[word])
+    return None
 
 
 def until_of(text, now) -> int | None:
@@ -286,9 +335,10 @@ def _write_ready(root, rows) -> bool:
         return False
 
 
-def mark_not_ready(root, name, why, text="", now=None, cli=None, home=None) -> bool:
+def mark_not_ready(root, name, why, text="", now=None, cli=None, home=None, code=None) -> bool:
     """Record that `name` should not be drawn: see the reasons above. `text` is the tail of the run (the time is read from it); `cli` is the
-    platform word of the agent, for the login file stamp of a sign_in or payment_required mark. Never raises."""
+    platform word of the agent, for the login file stamp of a sign_in or payment_required mark. `code` is the real exit code of the helper
+    (G-0677u: kept in an `exit_2` mark so the seat line can name it; the word `exit_2` stays the one fixed word). Never raises."""
     try:
         if not isinstance(name, str) or not _NAME.fullmatch(name) or why not in READY_WHYS:
             return False
@@ -299,6 +349,8 @@ def mark_not_ready(root, name, why, text="", now=None, cli=None, home=None) -> b
             row["login"] = _stamp(LOGIN_FILES.get(cli, ()), _home(home))
         else:
             row["until"] = (until_of(text, t) or t + COOL_S) if why == "usage_limit" else t + COOL_S
+        if why == "exit_2" and isinstance(code, int) and not isinstance(code, bool) and 0 < code < 256:
+            row["code"] = code
         rows = _read_ready(root)
         old = rows.get(name)
         if old and old["until"] > row["until"] and old["until"] > t:
@@ -340,6 +392,16 @@ def not_ready(root, now=None, home=None) -> dict:
         return {}
 
 
+def exit_codes(root, now=None) -> dict:
+    """G-0677u: {agent name: the helper's real exit code} of the live `exit_2` marks that kept one. Reads only; never raises."""
+    try:
+        t = time.time() if now is None else now
+        return {n: r["code"] for n, r in _read_ready(root).items()
+                if r["why"] == "exit_2" and r["until"] > t and isinstance(r.get("code"), int) and not isinstance(r.get("code"), bool)}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def mark_cooling(root, name, now=None) -> bool:
     return mark_not_ready(root, name, "exit_2", now=now)
 
@@ -348,10 +410,67 @@ def cooling(root, now=None) -> set:
     return set(not_ready(root, now))
 
 
-def skip_lines(root, names, now=None, home=None) -> list:
-    """One `Draw: NAME skipped: REASON` line for each of `names` that has a live mark. Fixed words only."""
+LINE_OFF_WHY = "the CLI is switched off"
+
+
+_SKIP_SAID: set = set()  # G-0677u: (root, line) said in this process with `once`
+
+
+SKIP_SAID_FILE = ".umwayi/skip-said.json"  # G-0681d: the skip lines said in this slice (the loops and the panel are separate programs)
+SLICE_FILE = ".umwayi/judges-out-slice.json"  # the slice stamp is kept by deploy/judgeslice.py; read here as data (as umwayi/agentresults.py does)
+MAX_SKIP_SAID = 60
+
+
+def _slice_stamp(root) -> str:
+    try:
+        return str(json.loads(fsutil.read_regular(Path(root) / SLICE_FILE, 65536).decode("utf-8")).get("slice") or "")
+    except (OSError, UmwayiError, ValueError, AttributeError):
+        return ""
+
+
+def _said_in_slice(root, lines) -> list:
+    """G-0681d (e2e33: `Draw: u-muse, u-muse-build, u-muse2 skipped` six times in a slice): the lines of `lines` not said yet in this slice,
+    and they are recorded. The slice stamp is the one of `deploy/judgeslice.py`; with none (a run by hand, a test) nothing is held back."""
+    stamp = _slice_stamp(root)
+    if not stamp:
+        return list(lines)
+    path = Path(root) / SKIP_SAID_FILE
+    try:
+        rec = json.loads(fsutil.read_regular(path, 65536).decode("utf-8"))
+        known = [x for x in rec.get("lines", []) if isinstance(x, str)] if rec.get("slice") == stamp else []
+    except (OSError, UmwayiError, ValueError, AttributeError):
+        known = []
+    fresh = [x for x in lines if x not in known]
+    if fresh:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fsutil.atomic_write(path, (json.dumps({"slice": stamp, "lines": (known + fresh)[-MAX_SKIP_SAID:]}, sort_keys=True) + "\n").encode("utf-8"), 0o600)
+        except (OSError, UmwayiError, ValueError):
+            pass
+    return fresh
+
+
+def skip_lines(root, names, now=None, home=None, environ=None, once=None) -> list:
+    """G-0677u (e2e 32 said seven identical lines per draw): ONE line per reason, the names grouped, `Draw: A, B skipped: REASON`. One
+    name gives the old `Draw: NAME skipped: REASON`. A name that has a live readiness mark, or whose own CLI is switched off (G-0585:
+    the owner's switch is read the same way in every draw), is listed. With `once` True a line already said in this process is not said again
+    (the way journald says a repeated message once). G-0681d: with `once` None (the default) a line is said once per slice when a slice is
+    running (a slice stamp exists), as every caller wants; with `once` False every line is returned. Fixed words and agent names only."""
     got = not_ready(root, now, home)
-    return [SKIP_LINE % (n, READY_TEXT[got[n]]) for n in names if n in got]
+    names = [n for n in dict.fromkeys(names) if isinstance(n, str)]
+    off = switched_off(root, names, environ)
+    groups: dict = {}
+    for n in names:
+        if n in off or n in got:
+            groups.setdefault(LINE_OFF_WHY if n in off else READY_TEXT[got[n]], []).append(n)
+    lines = [SKIP_LINE % (", ".join(who), why) for why, who in groups.items()]
+    if once is False:
+        return lines
+    if once is None:
+        return _said_in_slice(root, lines)
+    fresh = [x for x in lines if (str(root), x) not in _SKIP_SAID]
+    _SKIP_SAID.update((str(root), x) for x in fresh)
+    return _said_in_slice(root, fresh)
 
 
 def none_line(root, kind, names, now=None, home=None) -> str | None:
@@ -452,6 +571,64 @@ def eligible(root, kind, environ=None, now=None) -> list:
     return out
 
 
+LINE_INDEPENDENT = "Draw: tester independent: %s (builder helper %s, tester helper %s)."  # G-0681d (RB-25)
+
+
+def independent_line(builder, tester, helper_of) -> str:
+    a, b = helper_of(builder) or "?", helper_of(tester) or "?"
+    return LINE_INDEPENDENT % ("yes" if a != b else "no", a, b)
+
+
+LINE_POOL = "Draw: %s seat: %d of %d agents can be drawn (%s)."  # G-0681d (e2e33: `u-guide is the only candidate left` from `Role candidates: guide 31`)
+POOL_WORDS = ("no_role", "out_today", "unproven_today", "cooling", "off", "not_working")  # the fixed reasons, in the order they are counted
+
+
+def pool_counts(root, kind, environ=None, now=None) -> tuple:
+    """G-0681d: (drawn, total, {reason: n}) for the seat `kind`: how many agents of agents.yaml can be drawn now and why the others cannot
+    (the first reason that applies: the agent holds no such role, it is out of usage today, it is an unproven guide platform that took its seat
+    today or is marked out as a guide, it is cooling after a failed check, its CLI is switched off, its CLI is not working). Reads only; never raises."""
+    try:
+        from umwayi import agents
+        loaded = agents.load(Path(root))
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
+        return 0, 0, {}
+    out, cool = out_today(root), cooling(root, now)
+    blocked = guides_blocked(root) if kind == "guide" else set()
+    why, drawn = {}, 0
+    for a in loaded:
+        word = None
+        if not fits(a, kind):
+            word = "no_role"
+        elif a.name in out:
+            word = "out_today"
+        elif a.name in blocked:
+            word = "unproven_today"
+        elif a.name in cool:
+            word = "cooling"
+        elif not clienable.agent_is_on(a.platform, environ, getattr(a, "provider", None)):
+            word = "off"
+        else:
+            cli = clienable.cli_of(a.platform)
+            route = next((w for w in (a.platform, cli) if routetable.get(w) is not None), None)
+            if probecount.not_working(root, cli, route):
+                word = "not_working"
+        if word is None:
+            drawn += 1
+        else:
+            why[word] = why.get(word, 0) + 1
+    return drawn, len(loaded), why
+
+
+def pool_line(root, kind, environ=None, now=None) -> str:
+    """G-0681d: the one fixed line of `pool_counts` ("Draw: guide seat: 1 of 31 agents can be drawn (no_role 12, out_today 3)"), or "" when
+    the agents file cannot be read."""
+    drawn, total, why = pool_counts(root, kind, environ, now)
+    if not total:
+        return ""
+    parts = ", ".join(f"{w} {why[w]}" for w in POOL_WORDS if why.get(w)) or "none left out"
+    return LINE_POOL % (kind, drawn, total, parts)
+
+
 ALL_ENV = "UMWAYI_ALL_HELPERS"  # `1`: the pools take every eligible helper; the container sets it for the driver, so a test or a run by hand keeps the owner's list as it is
 
 
@@ -489,6 +666,27 @@ def all_eligible(root, kind, environ=None) -> tuple:
     return tuple(eligible(root, kind, environ)) if str(env.get(ALL_ENV, "")).strip() == "1" else ()
 
 
+STARVE_TICKS = 6  # G-0677u: a helper last seated this many seats of the kind ago (or more) goes first, whatever its window use
+LINE_AGED = "Draw: %s goes first for the %s seat: it last held one %d seats ago (aging, so no helper waits for ever)."
+
+
+def aged(root, kind, helpers, kept=None) -> list:
+    """G-0677u (e2e 32: the Claude Code builder ran once with success and was never drawn again, because the draw sorts by runs in the window
+    and its guide and judge runs kept its count high). The proven fix of a fair scheduler is aging: a helper that waited long enough runs
+    next. Returns the helpers of `helpers` (words) that held a seat of `kind` before but not for STARVE_TICKS seats, most waiting first. A
+    helper never seated is not here (the rate order and the tie by seat already put it first), nor is `kept` (the reserve rule). Pure but
+    for one read of the rotation record; never raises."""
+    try:
+        ticks = rolerotation.used(root, kind)
+        if not ticks:
+            return []
+        newest = max(ticks.values())
+        lag = {h: newest - ticks[h] for h in dict.fromkeys(helpers) if h in ticks and h != kept}
+        return sorted((h for h, n in lag.items() if n >= STARVE_TICKS), key=lambda h: (-lag[h], h))
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def lru(root, kind, names, helper_of) -> list:
     """`names` in the draw's order (G-0546, `umwayi/headroom.py`): the helper with the fewest runs per hour of its own usage window first, a
     tie by the helper that held a seat of `kind` longest ago (a helper never seated first), then the order of `names`. With three or more
@@ -506,7 +704,67 @@ def lru(root, kind, names, helper_of) -> list:
         if key != prev:
             place, prev = place + 1, key
         rank[h] = place
+    old = aged(root, kind, helpers, kept) if all(h in ticks for h in helpers if h != kept) else []  # G-0680g: a helper never seated goes before any aged one (every helper holds one seat before a repeat)
+    for i, h in enumerate(old):  # G-0677u: aging goes before the rate order, the one that waited longest first
+        rank[h] = i - len(old)
     return sorted(names, key=lambda n: (rank.get(helper_of(n) or "", 0), names.index(n)))
+
+
+# G-0583 (guide G-0383 point 7, owner: the free Bedrock credits of US$120 are to be used): the builder draw prefers an agent that spends them.
+# The rule is a weighted round robin of 1 to 1, the way a fair share scheduler gives two queues a weight and takes from each in turn: while the
+# credit stop is clear, the drawn builders alternate between the Bedrock agents and every other agent. The first builder of a slice is a Bedrock
+# one. Each side keeps the order `lru` gave it. The turn comes from the rotation record (the builder drawn last): after a Bedrock builder the
+# next is another one, after another one the next is a Bedrock one. No randomness, no clock: the same record gives the same order.
+BEDROCK_WEIGHT = 1  # Bedrock builders drawn for each builder of any other kind while the credit stop is clear
+LINE_BEDROCK = "Draw: builder order: Bedrock agents and the others alternate while the Bedrock credits are not at their stop; %s comes first."
+LINE_NO_BEDROCK = "Draw: builder order: the Bedrock credits are at their stop or unread, so no Bedrock preference."
+
+
+def bedrock_names(root) -> frozenset:
+    """The agent names of the project that spend the Bedrock credits: the Bedrock and Aider on Bedrock platforms, and an OpenCode row on the
+    provider `amazon-bedrock` (the same rule as `bedrockgate.spent_uu_since`). Empty when the agents file cannot be read."""
+    try:
+        from umwayi import agents, bedrockgate
+        return frozenset(a.name for a in agents.load(Path(root))
+                         if a.platform in bedrockgate.PLATFORMS or (a.platform == bedrockgate.HARNESS_PLATFORM
+                                                                    and getattr(a, "provider", None) == bedrockgate.HARNESS_PROVIDER))
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
+        return frozenset()
+
+
+def bedrock_clear(root, today=None) -> bool:
+    """True only when a credit reading exists and the Bedrock credits are above the 5 percent stop (`bedrockgate.check` says None). No reading,
+    a broken file or a stop gives False: nothing is preferred then. Reads files of the root; no network, no AWS call."""
+    try:
+        from umwayi import bedrockgate, budget, credits
+        day = today or time.strftime("%Y-%m-%d", time.gmtime())
+        return bedrockgate.check(credits.read(Path(root)), budget.read_ledger(Path(root)), day, budget.harness_names(Path(root))) is None
+    except Exception:  # noqa: BLE001  a reading that cannot be made means no preference
+        return False
+
+
+def prefer_bedrock(names, last_agent, bedrock, clear) -> list:
+    """`names` (the builders, already in the `lru` order) in the weighted round robin order: Bedrock agents and the others alternate, the side
+    whose turn it is first. The turn is the opposite of the side of `last_agent`, the builder drawn last (none: Bedrock first). Within a side
+    the order stays, except that the Bedrock agents rotate to start after `last_agent`, so the same Bedrock agent is not drawn again and again.
+    When `clear` is False, or there is no Bedrock agent or no other agent, `names` is returned as it is. `bedrock`: a set of names; `clear`: a
+    bool, both injected, so the same record gives the same order."""
+    names = list(names)
+    mine = [n for n in names if n in bedrock]
+    rest = [n for n in names if n not in bedrock]
+    if not clear or not mine or not rest:
+        return names
+    if last_agent in mine:  # the next Bedrock agent after the one drawn last, in the order of the list
+        at = mine.index(last_agent)
+        mine = mine[at + 1:] + mine[:at + 1]
+    first, second = (mine, rest) if last_agent not in bedrock else (rest, mine)
+    weights = (BEDROCK_WEIGHT, 1) if first is mine else (1, BEDROCK_WEIGHT)
+    out = []
+    while first or second:
+        for side, w in ((first, weights[0]), (second, weights[1])):
+            out.extend(side[:w])
+            del side[:w]
+    return out
 
 
 def mark(root, kind, helper) -> bool:

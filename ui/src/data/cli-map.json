@@ -881,6 +881,36 @@
       ]
     },
     {
+      "name": "panel",
+      "path": [
+        "panel"
+      ],
+      "help": "the panel's backups (owner commands): list them, or put one back",
+      "line": "the panel's backups (owner commands): list them, or put one back",
+      "children": [
+        {
+          "name": "backups",
+          "path": [
+            "panel",
+            "backups"
+          ],
+          "help": "list the panel's backups (kept 30 days)",
+          "line": "list the panel's backups (kept 30 days)",
+          "children": []
+        },
+        {
+          "name": "revert",
+          "path": [
+            "panel",
+            "revert"
+          ],
+          "help": "put the old bytes of a backup back, when the files were not changed again",
+          "line": "put the old bytes of a backup back, when the files were not changed again",
+          "children": []
+        }
+      ]
+    },
+    {
       "name": "budget",
       "path": [
         "budget"

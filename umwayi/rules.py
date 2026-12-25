@@ -107,6 +107,9 @@ class Decision:
     # folder of its path, never a file name), for the Matcher fields line of a no-rule entry. Never in the JSON answer.
     platform: str | None = None
     folders: list = field(default_factory=list)
+    # G-0621: True when the action names a path the owner alone decides (`panel.never_delegated`). Only the fact goes in the entry
+    # (the words `owner path`), never the path, so the panel never answers a block of such a write.
+    owner_path: bool = False
 
     @property
     def exit_code(self) -> int:
@@ -602,6 +605,29 @@ def action_folders(action: dict) -> list:
     return folders
 
 
+# G-0621: two more paths no helper write may be answered by the panel: the logbook (the ledger of every check) and the panel step itself.
+_OWNER_EXTRA = re.compile(r"(?i)(^|/)(logbook\.md|deploy/panelstep\.py)$")
+
+
+def names_owner_path(action: dict) -> bool:
+    """G-0621: True when a path field of the action (path, or input_ and a name with path or file in it) ends in a path of the
+    panel's never list, tried from every folder level because the path is absolute. Over matching is safe: it only keeps the panel out."""
+    from umwayi import panel  # here, not at the top: panel imports this module
+    for key, value in action.items():
+        low = str(key).lower()
+        if not (low == "path" or (low.startswith("input_") and ("path" in low or "file" in low))):
+            continue
+        for v in (value if isinstance(value, list) else [value]):
+            if not isinstance(v, str) or not v:
+                continue
+            parts = [x for x in v.replace("\\", "/").split("/") if x and x != "."]
+            if ".." in parts or any(panel.never_delegated(["/".join(parts[i:])]) for i in range(len(parts))):
+                return True
+            if _OWNER_EXTRA.search("/".join(parts)):
+                return True
+    return False
+
+
 def matcher_fields(decision: Decision) -> str:
     """The fixed Matcher fields line of a no-rule entry: the platform, the type and the folder a rule row is written
     from, and the command word as named today."""
@@ -646,12 +672,14 @@ def _check(action_text: str | None, rules_path: Path, today: str | Callable[[], 
     action_type = safe_action_type(action)
     platform = safe_platform(action)
     folders = action_folders(action)
+    owner_path = names_owner_path(action)
     try:
         rules = load_rules(rules_path)
     except UmwayiError as e:
         decision = Decision(ASK, None, f"Rules could not be loaded ({e}).", action_ok=True, action_type=action_type)
         decision.platform = platform
         decision.folders = folders
+        decision.owner_path = owner_path
         return decision
     decision = decide(rules, action, today)
     decision.action_ok = True
@@ -662,6 +690,7 @@ def _check(action_text: str | None, rules_path: Path, today: str | Callable[[], 
     decision.command_word = command_word(action)
     decision.platform = platform
     decision.folders = folders
+    decision.owner_path = owner_path
     return decision
 
 
@@ -730,6 +759,8 @@ def log_entry(decision: Decision, when: str, run: str | None = None) -> logbook.
     if decision.rule_id is None and decision.stopped_by is None and not (
             decision.autonomy and decision.autonomy.get("moved")):
         added += f"; {matcher_fields(decision)}"  # Fix 4b Q-0682: a no-rule entry names the matcher fields
+        if decision.owner_path:
+            added += "; owner path"  # G-0621: the path is never named, only that it is one the owner decides
     matched = ", ".join(decision.matched) if decision.matched else "none"
     return logbook.Entry(
         date=when,

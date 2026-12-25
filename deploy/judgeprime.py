@@ -34,8 +34,8 @@ SHAPE = (
     "Always end with one verdict line, even when unsure."
 )
 LINE_NEW = "Panel: judge %s session primed (new session)."
-LINE_NEW_DAY = "Panel: judge %s session primed (resumed, not primed today)."
-LINE_HELD = "Panel: judge %s session primed (resumed, already primed)."
+LINE_NEW_DAY = "Panel: judge %s session primed (resumed, first vote of the day)."  # G-0681d: one meaning, a primer that ran
+LINE_HELD = "Panel: judge %s session primed (resumed, already primed)."  # G-0681d: kept for tests of old text; no longer said (a line only when priming did work, as a CI log folds a step that did nothing)
 LINE_FAILED = "Panel: judge %s session primer failed, the vote goes on."
 LINE_OUT = "Panel: judge %s primer ended in %s, the vote is not asked."  # G-0476: a fixed class word, never the run's text
 OUT_CLASSES = ("usage_limit", "refused", "no_login")  # G-0476: a primer that ends so makes the ask fail at once too: it is not sent
@@ -45,7 +45,7 @@ PRIMER_SLOW_S = 45  # G-0507 (e2e twelve: droid spent 60.6 s on a primer that en
 HOLD_S = 6 * 3600  # G-0507: an agent that refused with `used up` words and no return time, asked again after its first mark, is held out this long
 REFUSED_FILE = ".umwayi/judges-refused.json"  # G-0507: per agent, the epoch until which a refusal with no return time counts (24 hours)
 REFUSED_WINDOW_S = 24 * 3600
-LINE_HOLD = "Panel judge %s: held out for 6 hours after a refusal without a return time"
+LINE_HOLD = "Panel judge %s: held out for 6 hours after a refusal without a return time"  # G-0681d: the time and the tag come from the said line (`shadow.SAY`), not from the text
 LINE_SKIP = "Panel judge %s: primer skipped, it is out until %s."
 
 
@@ -110,6 +110,21 @@ def _session(root, helper):
         return None
 
 
+def _opencode_state(root, helper, platform) -> str:
+    """G-0674a (F11, Q-1334, Q-1339; e2e 31 said `u-opencode none (judge run)` after every verdict): an OpenCode agent has no session record of
+    `helpersession` (its CLI is started only as `opencode acp`, never as `opencode run --session`, `agents.py:1826`), but a run over ACP loads
+    the id of its last session from its own database (`agents._acp_run` calls `opencodesession.saved_id`, G-0450). So a judge of that platform
+    is `resumed` when that id is kept for its folder, `new` when the agent has its own database and no id yet, `none` otherwise. Never raises."""
+    try:
+        if platform != "opencode" or os.environ.get("UMWAYI_OPENCODE_OWN_DB") == "0":
+            return "none"
+        from umwayi import agents, opencodesession
+        a = agents.find(agents.load(root), helper)
+        return "resumed" if opencodesession.saved_id(root, helper, a.workdir) else "new"
+    except Exception:  # noqa: BLE001
+        return "none"
+
+
 def session_state(root, helper):
     """G-0449: `new`, `resumed` or `none` for the session a judge run of `helper` uses, read from the session record (counts and keys,
     never text), or None when agents.yaml cannot say. Never raises."""
@@ -119,7 +134,7 @@ def session_state(root, helper):
             return None
         key = found[1]
         if key is None:
-            return "none"
+            return _opencode_state(root, helper, found[0])  # G-0674a (F11, Q-1334, Q-1339)
         record = helpersession.read_record(root, key)
         return "resumed" if record and record.get("count", 0) > 0 else "new"
     except Exception:  # noqa: BLE001
@@ -166,6 +181,20 @@ def precheck(root, names, out=print, now=None):
         return None
 
 
+def hold_due(root, names, out=print, now=None) -> set:
+    """G-0618 (e2e 28: u-droid was drawn, then held out at its own primer, and its empty reply took a seat): the names among `names` that
+    `precheck` holds out now. The draw leaves them out before any primer or ask, so a held judge is never primed and the next one is drawn.
+    A hold is written once (the note is used up), as the primer would have written it. Never raises."""
+    found = set()
+    try:
+        for n in names or ():
+            if isinstance(n, str) and precheck(root, [n], out, now) is not None:
+                found.add(n)
+    except Exception:  # noqa: BLE001  closed: nobody is left out
+        return set()
+    return found
+
+
 def before_vote(root, name: str, helper: str, prompt: str, turn, resume_platforms, out=print, ended=None, now=None) -> str:
     """The prompt to send for this vote. May run the primer turn first through `turn(text)` (exit code, or an exception). Never raises.
     G-0476: `ended()` (optional) names the class word of the primer run after a bad exit; one of OUT_CLASSES returns an `Out` prompt."""
@@ -189,8 +218,7 @@ def before_vote(root, name: str, helper: str, prompt: str, turn, resume_platform
         day = today()
         resumed = bool(record and record.get("count", 0) > 0)
         if resumed and record.get(helpersession.PRIMED_KEY) == day:
-            out(LINE_HELD % name)
-            return prompt
+            return prompt  # G-0681d: priming did no work, so no line (the two lines "not primed today" and "already primed" disagreed in e2e33)
         try:
             ok = turn(primer_text()) == 0
         except Exception:  # noqa: BLE001  a primer that fails never fails the vote

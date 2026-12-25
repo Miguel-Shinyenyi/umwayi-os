@@ -42,7 +42,9 @@ LIMITS_LINE = f"{LIMITS_REL}: {message(goaldocs.read_limits_part, BAD_LIMITS)}"
 class Case(FixCase):
     def invalid(self, status=rs.STATUS_PART, extra=()):
         goal = self.approved(n=1)
-        out = self.run_task(goal, T1, [{"steps": rs.builder_steps(status=status, extra=extra), "spend": 2}])
+        # G-0587: umwayi writes a missing or invalid status part itself, so these tests stop that write to reach the failure
+        with mock.patch("umwayi.goalcommit.write_status_part", lambda *a: False):
+            out = self.run_task(goal, T1, [{"steps": rs.builder_steps(status=status, extra=extra), "spend": 2}])
         return goal, out
 
     def bad_status_task(self):
@@ -99,6 +101,15 @@ class RecordTests(Case):
         goal = self.bad_limits_task()
         self.assertEqual(self.errors(goal), [LIMITS_LINE])
         self.assertIn("has no body", LIMITS_LINE)
+
+
+class MissingTests(Case):
+    def test_a_missing_status_part_records_a_line_and_the_fix_prompt_shows_it(self):
+        goal, out = self.invalid(status=None)
+        self.assertEqual(out.word, "status_file_missing")
+        line = f"{STATUS_REL}: is not there"
+        self.assertEqual(self.errors(goal), [line])
+        self.assertEqual(failure_lines(self.run_cmd(goal).splitlines()), [f"Failure: {line}"])
 
 
 class ShowTests(Case):

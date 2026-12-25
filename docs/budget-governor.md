@@ -18,6 +18,7 @@ umwayi budget settle-lost --by YOU        settle the reservations a killed umway
 ```
 
 - **Limits** (in UU, placeholders until you calibrate): `per_run` 100, `per_day` 500, `per_agent_per_day` 300, `per_platform_per_day` 400, and `unknown_worst_case` 100. A day is the logbook date.
+- **Fast failure share** (Q-1278, optional, `limits.failed_fast_share`, a number above 0 and at most 1; it is a share, not a UU limit): a helper run that exits non-zero in under 90 seconds and made no request did no work (not signed in, at its usage limit). Its declared reading is multiplied by the share (the owner chose 0.1), never below what was measured, and a measured reading is never lowered. The line `Budget: run X settled` then ends with `, fast failure share 0.1`. Left out, the share is 1 and nothing changes. A units.yaml that names it is invalid on code from before Q-1278, so the owner adds the line only after that code is deployed.
 - **Before a start**, after the gate checks: `units.yaml` is validated (64), any change to it is logged first (2 if it cannot be), the reservation of `per_run` must fit the three day limits (otherwise exit 3, one entry, nothing started), then the rules are asked for `budget_check`. Yes goes on, No is exit 2, and Ask me first is exit 3 with one queue item "Spend up to N UU on agent NAME?". The kill switch and a broken logbook are checked first and still win. A start then writes one reserve entry before its start entry.
 - **A lower cap for one run** (W9.6): `umwayi agent run NAME --cap-uu N` (N from 1 to `per_run`) reserves N UU instead of `per_run`, checks the three day limits against N, shows N in the `budget_check` action (`reserve_uu`) and the queue item, and stops a Claude Code run that passes N UU like the `per_run` stop (exit 3). N above `per_run` is exit 64 and starts nothing. For a platform whose cost is not read while it runs (Kiro) a reading above N (declared, or `unknown_worst_case`) is refused at the start (exit 3, nothing reserved). Without the flag nothing changes.
 - **The rules.** No rule for `budget_check` means Ask me first, so add one next to your `agent_run` rule, for example:
@@ -81,7 +82,7 @@ Tasks that wait only because a budget was spent are not restarted by this step. 
 
 ### Why a task can end over its UU (guide review G-0365, G-0484)
 
-In open mode a task runs past its task budget by design. It is the owner's setting (`limits.mode: open` in `units.yaml`; the other word is `capped`, and capped is the default when the key is absent). When a task has nothing left, each further run starts with the per-run cap (`limits.per_run`; 600 UU in the reviewed run) and umwayi logs one line that names the limit. A run settles after it ends, so a task can finish over its budget by up to one run's cost. The review of PR 543 saw this: 137 of 120 UU, 17 UU over. In capped mode the same task stops at its UU (`task_budget_spent`, the task fails).
+In open mode a task runs past its task budget by design. It is the owner's setting (`limits.mode: open` in `units.yaml`; the other word is `capped`, and capped is the default when the key is absent). While a task has any of its budget left, a run starts with the per-run cap (`limits.per_run`; 600 UU in the reviewed run) and umwayi logs one line that names the limit. A run settles after it ends, so the run that crosses the cap finishes over it, and then no further run starts: the task ends as `task_budget_spent` (G-0597, `task_cap_crossed` in `umwayi/goalrun.py`; before it, every later run started and PR 558 spent 500 UU of 120, the review of PR 543 saw 137 of 120). A task whose runs cost a flat 100 UU against a 120 UU budget therefore gets two runs. In capped mode the same task stops at its UU (`task_budget_spent`, the task fails).
 
 The guide's check runs beside the tester, not after it, and has its own cap from the same task budget. Its spend is part of the task's total. Where the 17 UU went is told by the line `Spent per role: builder N UU, tester N UU, check N UU` of the goal report, when the task file has the measured figures. The event log keeps the cap of each run, not its spend, so a spend per run is not known.
 
@@ -93,14 +94,28 @@ The slice summary has one more line since G-0484: `Goal PR cost: G-M0011 T-01 62
 
 Guide review G-0371 point 1, built in G-0510.
 
-Every slice prints `Budget mode: open ...` or `Budget mode: capped ...` as a fixed line. With `limits.mode: open` in the owner's `units.yaml`:
+Every slice prints `Budget mode: open ...` or `Budget mode: capped ...` as a fixed line. The open line also states the worst case of the panel's renewals (`needsyou.MAX_RECHECKS` times `limits.per_run` for one task, times `gapfeed.MAX_OPEN` for a slice with that many open gap rows; 3000 and 15000 UU at 600 UU).
 
-- A task run starts with the per-run cap `limits.per_run` (600 UU in the reviewed run), whatever is left of the task budget. A task may end over its limit by up to one run. The per-task limits that umwayi proposes never go above `CEILING_UU = 600` (`umwayi/taskuu.py`).
+The day cap judges `budget.metered`: measured spend, plus unknown runs (a run with no reading is charged at its declared price, `limits.unknown_worst_case`), plus work in flight. Declared estimates are printed apart and do not count. An unmetered helper therefore reaches the cap after a bounded number of runs. With `limits.mode: open` in the owner's `units.yaml`:
+
+- A task run starts with the per-run cap `limits.per_run` (600 UU in the reviewed run), whatever is left of the task budget. A task may end over its limit by the one run that crosses it, and no later run starts. The per-task limits that umwayi proposes never go above `CEILING_UU = 600` (`umwayi/taskuu.py`).
 - The day limits `per_day`, `per_agent_per_day` and `per_platform_per_day` are lifted. The only day bound left is the project's `daily_cap_uu`, and in open mode a slice starts even when that is passed (the line `Project self spent N UU, at or over its cap ... but the budget mode is open`).
 - Automatic answers stop at 12 a day (`HARD_PER_DAY` in `deploy/autocount.py`), also in open mode.
 - The schedule `0 */6 * * *` of `deploy/projects.json` starts at most 4 slices a day.
 
 The owner decides whether to return to `mode: capped` before the next Modal run.
+
+### What still stops a run in open mode
+
+Guide review G-0386 points 1 and 2, built in G-0595. Open mode and test mode lift the day cap and the per task cap. These still stop work, and a test pins each one (`tests/test_g0595_test_mode_proof.py`):
+
+- The Bedrock credit stop: a run is refused when 5 percent of the credits or less is left (`STOP_PERCENT` in `umwayi/bedrockgate.py`, read by `check`). The file does not read the mode or the test word.
+- The proxy call caps: 150 calls per harness run and 600 per slice, the body cap and the output clamp (`deploy/bedrockproxy.py`). None of them reads the mode or the test word. See [bedrock-harnesses.md](bedrock-harnesses.md).
+- The slice length (`SLICE_S`, 5 hours in `deploy/modal_projects.py`) and the kill switch (stopping the driver).
+- An unreadable spend or ledger: the loops end after two reads (`Driver.over_cap` in `deploy/driver.py`).
+- The automatic answer ceiling of 12 a day, unless the test word is on.
+
+`UMWAYI_TEST_MODE` has one writer: `deploy/container.py` sets it in the slice environment only when `once --test-mode` is run by hand. The schedule passes nothing. It is not in `deploy/projects.json`, not in the image, and not in `PASSED_ON`, so a Modal secret cannot carry it into a slice.
 
 ## Decisions log
 

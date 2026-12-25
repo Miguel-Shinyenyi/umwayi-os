@@ -62,7 +62,8 @@ class PrimerTests(unittest.TestCase):
         self.assertEqual(helpersession.read_record(self.root, "copilot-a")[helpersession.PRIMED_KEY], judgeprime.today())
         self.assertEqual(self.go(), vote_prompt())
         self.assertEqual(len(self.turns), 1, "no model request when the session already carries the primer")
-        self.assertEqual(self.out[-1], "Panel: judge copilot-a session primed (resumed, already primed).")
+        # G-0681d on purpose: a primer that did no work says nothing (the old line disagreed with "not primed today")
+        self.assertEqual(self.out, ["Panel: judge copilot-a session primed (new session)."])
 
     def test_another_day_primes_again_in_the_resumed_session(self):
         self.go()
@@ -70,7 +71,7 @@ class PrimerTests(unittest.TestCase):
         helpersession._write_record(self.root, "copilot-a", dict(record, **{helpersession.PRIMED_KEY: "2026-12-01"}))
         self.go()
         self.assertEqual(len(self.turns), 2)
-        self.assertEqual(self.out[-1], "Panel: judge copilot-a session primed (resumed, not primed today).")
+        self.assertEqual(self.out[-1], "Panel: judge copilot-a session primed (resumed, first vote of the day).")
 
     def test_a_failing_primer_still_lets_the_vote_go_and_is_tried_again(self):
         self.assertEqual(self.go(ok=False), vote_prompt())
@@ -177,18 +178,14 @@ class SplitRecheckTests(RoundCase):
         self.assertTrue(self.said("Plan round 1 of 6 for goal"), self.out)
         self.assertEqual(self.owner_reasons(), [], "the split went back for a new plan, not to the owner")
 
-    def test_a_plan_split_with_no_reason_is_rechecked_twice_and_the_owner_gets_it(self):  # G-0515
+    def test_a_plan_with_a_judge_that_gave_no_verdict_line_and_no_reserve_waits_for_the_next_slice(self):  # G-0515, changed by G-0681d on purpose
+        # a reply with text and no verdict line is an abstention (never a reject), so with no reserve left there is no split to recheck: the vote waits
         self.verdicts = {"muse-code": "prose", "opencode": "accept"}
         goal = self.row_goal()
-        self.assertEqual(self.vote(goal), "owner", self.out)
-        for n in range(1, 3):
-            self.assertTrue(self.said(f"Panel: the plan of goal {goal} split (reason unclear), recheck {n} of 2."), (n, self.out))
-        self.assertFalse(self.said("recheck 3 of"))
-        self.assertEqual(gs.read_goal(self.root, goal)[gs.PLAN_RECHECKS_KEY], 2)
-        self.assertEqual(self.owner_reasons(), ["judges_split"])
-        self.out.clear()
-        self.assertEqual(self.vote(goal), "owner")
-        self.assertFalse(self.said("recheck"), "the two are used: no more votes for a split")
+        self.assertEqual(self.vote(goal), "wait", self.out)
+        self.assertTrue(self.said("counted as an abstention (unclear)"), self.out)
+        self.assertFalse(self.said("recheck"), self.out)
+        self.assertEqual(self.owner_reasons(), [], "an abstention is not a split and never goes to the owner")
 
     def test_a_recheck_prompt_carries_the_reject_word_and_the_files_and_the_first_vote_does_not(self):  # G-0515
         prompts = []
@@ -247,9 +244,11 @@ class SplitAnswerTests(Base):
                                out=self.out.append, seed="ab" * 8, shadow_file=self.shadow, auto=True, builders=("old-build",),
                                give=lambda *a: True)
         self.assertEqual(got, "owner", self.out)
-        self.assertEqual(gs.read_task(self.root, goal, "T-01")[gs.RECHECK_KEY][needsyou.SPLIT], 5)
-        for n in range(1, 6):
+        # G-0640: recheck 2 carries the same note as recheck 1 and gets the same verdicts from the slice cache, so the rechecks stop there
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")[gs.RECHECK_KEY][needsyou.SPLIT], 2)
+        for n in range(1, 3):
             self.assertIn("Panel: the answer for goal %s task T-01 split (reason unclear), recheck %d of 5." % (goal, n), self.out)
+        self.assertIn("Panel: the recheck of goal %s task T-01 gave the same verdicts for the same input, so no more rechecks are asked." % goal, self.out)
         self.assertTrue(seen and all(panelstep.ALWAYS_VERDICT in p for p in seen), "every recheck is a fresh vote prompt")
 
 
@@ -293,13 +292,15 @@ class NoSilentJudgeTests(RoundCase):
             with self.subTest(cause=cause):
                 self.out.clear()
                 got, jl, _goal = self.run_vote(cause, "reserve-j")
-                reason = "judges_split" if cause in ("no verdict line", "empty reply") else "gate_asks"  # a real reject of unclear, or two real accepts
+                reason = "gate_asks"  # G-0681d on purpose: a reply with no verdict is an abstention too, so the reserve sits in and two real accepts remain
                 self.assertTrue(self.said(f"goes to the owner ({reason})"), (cause, self.out))
                 self.assertFalse(self.said("gave no answer"), (cause, self.out))
                 self.assertFalse(self.said("the vote on the plan of goal"), (cause, self.out))
                 if cause in ("no verdict line", "empty reply"):
-                    self.assertIn(("muse-code", True), self.asked, "the one word ask came before the reject")
-                    self.assertEqual(jl.last["muse-code"].codes, ("unclear",))  # a real reject with the reason unclear
+                    self.assertIn(("muse-code", True), self.asked, "the one word ask came before the abstention")
+                    self.assertIsNone(jl.last["muse-code"])  # G-0681d on purpose: an abstention, not a reject with the reason unclear
+                    self.assertTrue(self.said("sits in for it"), (cause, self.out))
+                    self.assertEqual(jl.last["reserve-j"].verdict, "accept")
                 else:
                     self.assertTrue(self.said("sits in for it") or self.said("rotation seats reserve-j"), (cause, self.out))
                     self.assertEqual(jl.last["reserve-j"].verdict, "accept")

@@ -2,10 +2,12 @@
 
 The real supervisor with fake helpers as real child processes, in a real git root; the loop is the real one."""
 import unittest
+from unittest import mock
 
 from tests.goal import cmdsupport as cs
 from tests.goal import runsupport as rs
-from umwayi import goalfix, goallog, goalloop
+from umwayi import goal as gl
+from umwayi import goalfix, goallog, goalloop, needsyou
 from umwayi import goalstate as gs
 
 T1 = "T-01"
@@ -80,9 +82,10 @@ class WaitingListTests(cs.CmdCase):
         gs.change_state(self.root, goal, "T-01", "in review", "checked", when=self.when, now=self.clock(),
                         branch=f"umwayi/{goal.lower()}-t-01", tip="b" * 40)
         gs.change_state(self.root, goal, "T-02", "needs owner", "dirty", when=self.when, now=self.clock())
-        lines = goalloop.waiting_for_owner(self.ctx())
+        with mock.patch.object(needsyou, "enabled", lambda environ=None: False):  # G-0619: with the panel on, a plan no vote has read is the panel's
+            lines = goalloop.waiting_for_owner(self.ctx())
         self.assertEqual(lines, [
-            f"the plan of goal {waiting}: umwayi goal show {waiting}, then umwayi goal approve {waiting} ...",
+            f"the plan of goal {waiting}: umwayi goal show {waiting}, then {gl.APPROVE_COMMAND % waiting} (reason: no_panel_line)",  # G-0653
             f"goal {goal} task T-01 is in review and not published yet",
             f"goal {goal} task T-02 needs you (dirty): umwayi goal answer {goal} T-02 yes|no"])
 
@@ -90,7 +93,7 @@ class WaitingListTests(cs.CmdCase):
         goal = self.g_approved(1)
         gs.change_state(self.root, goal, "T-01", "needs owner", "dirty", when=self.when, now=self.clock())
         goalloop.run_loop(self.ctx(), goal, 1, 3, lambda s: None)
-        heads = [line for line in self.out if line.startswith("Owner list")]
+        heads = [line for line in self.out if line.startswith("Owner list (")]  # G-0612: a pass with no change says one short `unchanged` line
         self.assertEqual(heads, ["Owner list (1):"], self.out)
         self.assertIn(f"  1. goal {goal} task T-01 needs you (dirty): umwayi goal answer {goal} T-01 yes|no", self.out)
 
@@ -101,9 +104,9 @@ class WaitingListTests(cs.CmdCase):
         st, ctx = goalloop._State(), self.ctx()
         goalloop._say_waiting(ctx, st)
         goalloop._say_waiting(dataclasses.replace(ctx, now=ctx.now + 1800), st)
-        self.assertEqual(len([line for line in self.out if line.startswith("Owner list")]), 1)
+        self.assertEqual(len([line for line in self.out if line.startswith("Owner list (")]), 1)
         goalloop._say_waiting(dataclasses.replace(ctx, now=ctx.now + goalloop.OWNER_LIST_AGAIN_S), st)
-        self.assertEqual(len([line for line in self.out if line.startswith("Owner list")]), 2)
+        self.assertEqual(len([line for line in self.out if line.startswith("Owner list (")]), 2)
 
     def test_nothing_waiting_is_no_list(self):
         self.g_approved(1)

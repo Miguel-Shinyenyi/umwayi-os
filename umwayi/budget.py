@@ -51,9 +51,9 @@ _SETTLE = re.compile(
     rf"cache_creation {_N}; requests {_N}; released {_N} micros$")
 _CHANGE = re.compile(r"^units\.yaml changed \((sha256 [0-9a-f]{64}|removed)\): (.+)$")
 # A value of a units.yaml change item, exactly the shapes `units.Units.state` writes: none; a word (a cost kind, a mode, a provider name with digits or a
-# hyphen); a date (`until`); a number, with ` UU` and the owner's `(date, source)` for an acceptance (the shape `state` writes: `10000 UU (2026-11-23, owner)`).
+# hyphen); a date (`until`); a number (G-0589: it may have decimals, `failed_fast_share 0.1`; its change entry was refused before, so every start was refused), with ` UU` and the owner's `(date, source)` for an acceptance (the shape `state` writes: `10000 UU (2026-11-23, owner)`).
 _VAL = (r"(none|[a-z][a-z0-9_-]{0,31}|[0-9]{4}-[0-9]{2}-[0-9]{2}"
-        r"|[0-9]{1,13}(?: UU)?(?: \([0-9]{4}-[0-9]{2}-[0-9]{2}, [^\s;,()]{1,210}\))?)")
+        r"|[0-9]{1,13}(?:\.[0-9]{1,6})?(?: UU)?(?: \([0-9]{4}-[0-9]{2}-[0-9]{2}, [^\s;,()]{1,210}\))?)")
 _ITEM = re.compile(rf"^([A-Za-z0-9._:/-]{{1,200}}) {_VAL} to {_VAL}$")
 NO_CHANGE = "no rate or limit changed"
 
@@ -251,6 +251,39 @@ def day_totals(led: Ledger, day: str) -> Day:
     return out
 
 
+def metered(led: Ledger, day: str) -> dict:
+    """E2E 31 (F6, B14): the day's spend as a billing meter reads it. `measured` is what a usage reading proved; `declared` and
+    `unknown` are settled runs counted at an estimate; `in_flight` is the open reservations (work not yet settled, at the per run cap).
+    `metered` = measured + unknown + in_flight: the figure the cap judges, because 98 percent of a day's spend can be a declared
+    estimate that says nothing about cost. G-0676v (guide G-0393 ask 2): a run with no reading at all (unknown) is settled at its declared
+    worst case price (`unknown_worst_case`) and that price is charged here, so a helper that cannot be metered never runs without bound.
+    `spent` is the old figure (used + reserved). All in whole UU, rounded up."""
+    d = day_totals(led, day)
+    up = lambda m: -(-m // units.MICROS_PER_UU)  # noqa: E731
+    out = {"measured": up(d.by_tag["measured"]), "declared": up(d.by_tag["declared"]), "unknown": up(d.by_tag["unknown"]),
+           "in_flight": up(d.reserved), "spent": up(d.used + d.reserved)}
+    out["metered"] = up(d.by_tag["measured"] + d.by_tag["unknown"] + d.reserved)
+    return out
+
+
+def cap_split_words(m: dict, cap_uu: int, mode: str | None = None) -> str:
+    """The cap line's figures, measured and declared apart: `spent 9211 UU (measured 21, declared 9090, unknown 100, in flight 0); the cap
+    of 300 UU counts measured, unknown and in flight work, 21 UU`."""
+    if mode:  # G-0681f (e2e33 B18): one line with spent, cap, mode and unknown; in open mode the cap is only a mark, so the line says what it holds
+        held = "does not hold a run" if mode == "open" else "holds the run"
+        return (f"spent {m['spent']} UU (measured {m['measured']}, declared {m['declared']}, unknown {m['unknown']}, in flight {m['in_flight']}); "
+                f"mode {mode}, the cap of {int(cap_uu)} UU {held}; metered {m['metered']} UU (measured, unknown and in flight); "
+                f"unknown work is counted until the day ends")
+    return (f"spent {m['spent']} UU (measured {m['measured']}, declared {m['declared']}, unknown {m['unknown']}, in flight "
+            f"{m['in_flight']}); the cap of {int(cap_uu)} UU counts measured, unknown and in flight work, {m['metered']} UU")
+
+
+def renewal_worst_case_uu(per_run_uu: int, renewals: int) -> int:
+    """G-0676v (guide G-0393 ask 1): the most one task can spend on panel renewals in open mode: each renewal lets one more run of at most
+    `per_run_uu` start, and there are at most `renewals` renewals (`needsyou.MAX_RECHECKS`). Whole UU."""
+    return max(0, int(per_run_uu)) * max(0, int(renewals))
+
+
 @dataclass(frozen=True)
 class Fit:
     ok: bool
@@ -272,14 +305,20 @@ def limited(u) -> bool:
     return getattr(u, "mode", units.CAPPED_MODE) != units.OPEN_MODE
 
 
-def open_mode(root, day=None) -> bool:
-    """True when this root's units.yaml turns open mode on. An unreadable or invalid file is not open: closed.
-    Reads only; takes no lock. `day` defaults to today (UTC); the mode does not depend on it."""
+def open_mode_read(root, day=None):
+    """True or False for the mode of this root's units.yaml, None when the file cannot be read or is invalid (G-0593: the
+    caller may then keep what it last read). Reads only; takes no lock. `day` defaults to today (UTC)."""
     try:
         u = units.load(Path(root), day or time.strftime("%Y-%m-%d", time.gmtime()))
     except ConfigError:
-        return False
+        return None
     return not limited(u)
+
+
+def open_mode(root, day=None) -> bool:
+    """True when this root's units.yaml turns open mode on. An unreadable or invalid file is not open: closed.
+    Reads only, takes no lock. `day` defaults to today (UTC); the mode does not depend on it."""
+    return open_mode_read(root, day) is True
 
 
 def open_pass_text(limit: str, have_uu, budget_uu, cap_uu: int) -> str:
@@ -288,6 +327,12 @@ def open_pass_text(limit: str, have_uu, budget_uu, cap_uu: int) -> str:
     the figure has no single budget (the day's left, the smallest of three limits)."""
     have = max(0, int(have_uu))
     of = f" of {int(budget_uu)} UU" if budget_uu is not None else ""
+    if have > 0 and budget_uu is not None and have == int(budget_uu):  # G-0671m (B37): none of it spent, so not "left of" itself
+        return (f"the {limit} budget is {have} UU and none of it has been used, less than the per-run cap of {int(cap_uu)} UU, and the budget mode is open "
+                "(limits.mode is open in units.yaml), so the budget does not hold the run to what is left")
+    if have > 0:  # Q-0623 review: some of it is left, so it is not spent; G-0655: say that it is less than the cap, once, and not "under" it
+        return (f"the {limit} budget has {have} UU left{of}, less than the per-run cap of {int(cap_uu)} UU, and the budget mode is open "
+                "(limits.mode is open in units.yaml), so the budget does not hold the run to what is left")
     return (f"the {limit} budget is spent ({have} UU left{of}), and the budget mode is open (limits.mode is open in "
             f"units.yaml), so the run starts with the per-run cap of {int(cap_uu)} UU")
 
@@ -384,6 +429,23 @@ def settle_text(run: str, agent: str, platform: str, reserved: int, reading: uni
     return (f"Settled run {run} for agent {agent} ({platform}): {reading.tag} {reading.micros} micros "
             f"({units.uu(reading.micros)} UU); models {models}; tokens {tok}; requests {report.get('requests', 0)}; "
             f"released {max(0, reserved - reading.micros)} micros")
+
+
+def settle_note(run: str, reserved: int, reading: units.Reading) -> str:
+    """G-0680f: one readable line for the three figures of a run: what was reserved, what was measured, what was given back (a partial capture
+    releases the rest, the way a card hold does). Only this run: the goal budget drops by the measured figure, never by the reservation."""
+    return (f"Budget: run {run} reserved {units.uu(reserved)} UU, {reading.tag} {units.uu(reading.micros)} UU ({reading.micros} micros), "
+            f"released {units.uu(max(0, reserved - reading.micros))} UU ({max(0, reserved - reading.micros)} micros).")
+
+
+def new_settle_notes(led: Ledger, before) -> list:
+    """G-0681f: `settle_note` for each run that the ledger reserved after `before` (a set of run ids) and has settled, oldest first."""
+    out = []
+    for run, r in led.reserves.items():
+        s = led.settles.get(run)
+        if run not in before and s is not None:
+            out.append(settle_note(run, r.micros, units.Reading(s.tag, s.micros, "")))
+    return out
 
 
 def settle_checked(u: units.Units, reading: units.Reading, report: dict | None) -> str:

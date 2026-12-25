@@ -18,10 +18,12 @@ from __future__ import annotations
 import re
 import time
 
-from deploy import judgelimit, judgeprime, judgeslice, shadow
+from deploy import judgecache, judgelimit, judgeprime, judgeslice, shadow
 from umwayi import failurectx, limitwindows, panel, verdictwhy
 
-LINE_UNCLEAR = "gave no verdict line, counted as reject (unclear)"
+NO_ANSWER_PLATFORMS = ("copilot", "codex")  # G-0672: platforms whose bad exit with no reply is labelled `no answer`
+LINE_UNCLEAR = "gave no verdict line, counted as an abstention (unclear), another helper is asked in its place"  # G-0681d (e2e33: u-codex counted as reject four times): a silent judge is an abstention, never a reject
+LINE_FIRST_UNCLEAR = "gave no verdict line on this ask, it is asked again before its vote counts"  # G-0618: counted only after the last ask
 LINE_SLOW_START = "Panel judge %s: no output at all in %s s (slow_start), the run is cut."  # G-0486
 LINE_SLOW_OUT = "Panel judge %s: slow_start, marked out for one hour."  # G-0499
 LINE_SLOW_KEPT = "Panel judge %s: slow_start, not marked out (%s)"  # G-0499: the reason is one of the two fixed words below
@@ -42,8 +44,26 @@ def reset_counts() -> None:
         COUNTS[k] = 0
 
 
-def counts_line() -> str:
-    return f"Judge runs: {COUNTS['runs']}, slow_start: {COUNTS['slow_start']}, timeout: {COUNTS['timeout']}"
+def _bump(root, key) -> None:
+    """G-0618: one more of `key` in this program's count and in the slice file (every program of the slice adds to it)."""
+    COUNTS[key] += 1
+    try:
+        if isinstance(root, (str, bytes)) or hasattr(root, "__fspath__"):
+            judgeslice.tally(root, key)
+    except Exception:  # noqa: BLE001  a count never breaks a vote
+        pass
+
+
+def counts_line(root=None) -> str:
+    """The slice line. With `root` the counts are the slice file's (all programs of the slice: the build loop, the review lane and the
+    panel step), never fewer than this program's own (G-0618: e2e 28 said 5 runs after ten answered votes)."""
+    got = dict(COUNTS)
+    if root is not None:
+        try:
+            got = {k: max(v, judgeslice.tallies(root).get(k, 0)) for k, v in COUNTS.items()}
+        except Exception:  # noqa: BLE001
+            pass
+    return f"Judge runs: {got['runs']}, slow_start: {got['slow_start']}, timeout: {got['timeout']}"
 
 
 def slow_marked(root, now=None) -> set:
@@ -67,6 +87,7 @@ def slow_refusal(root, agent, now=None):
         return KEPT_FEW
 LINE_SLICE_OVER = "Panel judge %s: no ask was run, the slice time is used up (this is not a timeout of the judge)."  # G-0481
 LINE_SLOW_PRIMER = "Panel judge %s: its primer took %s s and ended in a refusal, the judge is out for this slice."  # G-0507
+LINE_SLOW_PRIMER_LIMIT = "Panel judge %s: its primer took %s s and ended in a usage limit, the judge is out for this slice."  # G-0647 (e2e29)
 LINE_REFUSED = "Panel judge %s: its run was refused by agent run (%s)."  # G-0472: a fixed word of `verdictwhy.REFUSAL_WORDS`, never the sentence
 
 
@@ -85,6 +106,12 @@ LINE_READ = "gave no verdict line, read as %s from its words"
 # answer at all (these exit classes, or a run that timed out) is OUT FOR THIS VOTE: its seat is silent, so `panelstep._revote` seats the next
 # helper of the rotation and asks again; it never counts as a reject. Every other bad turn is repaired in order: the session primer
 # (`deploy/judgeprime.py`), one more ask with the line shape, one more ask for one word, and then a real reject with the reason `unclear`.
+LINE_SILENT_OUT = "Panel: judge %s gave no usable answer %s times in a row, it is out for one hour."  # G-0681d: the bench of a judge that keeps answering nothing
+SILENT_OUT_S = 3600
+LINE_TIMEOUT_OUT = "Panel: judge %s ran into its time limit, it is out for 30 minutes."  # G-0681d (N7-C4): a timeout benches the judge, as a limit does
+TIMEOUT_OUT_S = 1800
+LINE_LOCK_QUEUED = "Panel judge %s: its ask is queued for the next vote (the run lock refused it, %s time(s) this slice)."  # G-0681d (RC-07)
+LINE_LOCK_BUSY = "Panel judge %s: the run lock was busy twice (%s s), so it was not asked. This is no verdict and no fault, and no mark is written."  # G-0677p
 UNAVAILABLE = ("usage_limit", "refused", "catalog_not_ready", "no_login", "no_model", "bad_args", "timed_out")
 ONE_WORD = "Answer with exactly one word: accept or reject, then a reason word."
 GAVE_NOTHING = "Judge gave nothing usable."  # `panel.parse_lenient` reads it as a reject with the code unclear
@@ -97,6 +124,20 @@ SAME_VOTE = ("This is a repair of the vote you were asked in your last turn of t
              "were given there. ")
 
 
+_SUBJECT = re.compile(r"Subject: ([^\n]{1,120}?)\.\s*(?:\n|$)")
+_PR_SUBJECT = re.compile(r"You are a judge of (pull request #\d{1,7})")
+
+
+def _subject_of(prompt) -> str:
+    """G-0640 (c): what a verdict is a verdict on, from the fixed first lines of the prompt (`the plan of goal G-M0114`, `pull request #563`).
+    Empty when the prompt names none (a repair prompt, a probe)."""
+    try:
+        m = _SUBJECT.search(prompt) or _PR_SUBJECT.search(prompt)
+        return m.group(1) if m else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _codes(v) -> str:
     return ", ".join(c for c in getattr(v, "codes", ()) if c in panel.CODES)
 
@@ -107,28 +148,102 @@ class JudgeLog:
     def __init__(self, out, inner=None, clock=time.monotonic, retry=True):
         self.out, self.inner, self.clock = out, inner, clock
         self.asks, self.last, self.root = 0, {}, None
+        self.order = []  # G-0654: the order the judges of a round are named in, so two judges that run at once are still said in that order
+        self.per, self.mark = {}, judgecache.reused()  # G-0640 (f): asks per judge in this vote; the cache reuses at its start
         self.retry, self.retried, self._again = retry, set(), None  # G-0415: one more ask per silent judge per vote
         self.unavailable, self.one_word = set(), set()  # G-0446: judges out for this vote; judges asked for one word
+        self.subject = ""  # G-0681d (N7-C6): what the vote is on, from the first fixed lines of the prompt, said at the end of the lines that name no verdict
+        self.silent = set()  # G-0681d: judges that gave no usable answer in this vote: an abstention, re-asked on another helper
+        self.slow = set()  # G-0681d: judges whose run ended with the exit class slow_start (the results table says so, never usage_limit)
         self.noted = set()  # G-0449: one failure row per silent judge and vote, whatever the number of asks
         self.hard = set()  # G-0471: judges whose last bad run was a sign in or plan fault (exit class no_login): out for the slice after one run
         self.bad = {}  # G-0453: judge -> True when its last call ended with a non-zero exit and no verdict, False when it answered
+        self.timed = set()  # G-0666b: judges whose last run ended in a timeout (the error class or the exit class), the only runs the results table calls `timeout`
 
     def run(self, root, agent, prompt, *args, **kw):
         """G-0453: one judge run. A judge whose runs end with no verdict and a non-zero exit twice in a row is out for the slice
         (`deploy/judgeslice.py`); one that answered starts its count again."""
         self.bad.pop(agent, None)
         self.hard.discard(agent)
+        self.timed.discard(agent)
+        asks_before, began = self.per.get(agent, 0), time.monotonic()  # G-0659: not self.clock(): a test clock is a fixed list that a second read would run out
         text = self._run(root, agent, prompt, *args, **kw)
+        self._record_result(root, agent, asks_before, began)
         try:
             if isinstance(root, (str, bytes)) or hasattr(root, "__fspath__"):
                 if self.bad.get(agent) is True:
                     if judgeslice.fail(root, agent, immediate=agent in self.hard):
                         self.out(judgeslice.LINE % agent)
+                        if agent in self.timed and judgelimit.mark(root, agent, until=int(time.time()) + TIMEOUT_OUT_S, now=time.time()):
+                            self.out(LINE_TIMEOUT_OUT % agent)  # G-0681d (N7-C4): out for the slice by the old rule (two in a row); the next slice keeps it out 30 minutes
                 elif self.bad.get(agent) is False:
                     judgeslice.ok(root, agent)
+                self._streak(root, agent)
         except Exception:  # noqa: BLE001  the count never breaks a vote
             pass
         return text
+
+    def _on(self) -> str:
+        return f" Subject: {self.subject}." if self.subject else ""
+
+    def _with_shape(self, root, agent, prompt):
+        """G-0681d (N7-C3): a judge that needed the shape reminder to answer last time gets it with its first ask now."""
+        try:
+            found = _NONCE.findall(prompt) if isinstance(prompt, str) else []
+            if found and agent not in self.per and judgeslice.shape_of(root, agent) == "reminder":
+                return prompt + "\n\n" + verdictwhy.reminder(found[-1])
+        except Exception:  # noqa: BLE001
+            pass
+        return prompt
+
+    def _streak(self, root, agent) -> None:
+        """G-0681d (e2e33: u-codex silent seven times and drawn again each time): a judge that gave no usable answer three votes in a row
+        is out for one hour (a circuit breaker with a cool down); a real verdict starts the count again. Never raises."""
+        try:
+            if self.last.get(agent) is not None and agent not in self.silent and (agent in self.retried or agent in self.one_word):
+                judgeslice.remember_shape(root, agent, "reminder")  # G-0681d (N7-C3): it answered only after a repair
+            if agent in self.silent:
+                n = judgeslice.silent(root, agent)
+                if n >= judgeslice.SILENT_LIMIT and judgelimit.mark(root, agent, until=int(time.time()) + SILENT_OUT_S, now=time.time()):
+                    self.out(LINE_SILENT_OUT % (agent, n))
+                    judgeslice.answered(root, agent)
+            elif self.last.get(agent) is not None:
+                judgeslice.answered(root, agent)
+        except Exception:  # noqa: BLE001  a count never breaks a vote
+            pass
+
+    def _abstain(self, agent) -> str:
+        """G-0681d: no usable answer is an abstention: no verdict is kept, the judge is out for this vote and the reserve sits in."""
+        self.last[agent] = None
+        self.bad.pop(agent, None)
+        self.unavailable.add(agent)
+        self.silent.add(agent)
+        self._again = None
+        return ""
+
+    def _record_result(self, root, agent, asks_before, began) -> None:
+        """G-0659: one record line of this judge run for the slice's agent results table. A seat that was not asked leaves none."""
+        try:
+            if self.per.get(agent, 0) <= asks_before or not (isinstance(root, (str, bytes)) or hasattr(root, "__fspath__")):
+                return
+            from umwayi import agentresults
+            if self.last.get(agent) is not None and self.bad.get(agent) is not True:
+                word = agentresults.OK
+            elif agent in self.slow:
+                word = "slow_start"  # G-0681d (e2e33 said usage_limit for a slow start): the run's own exit class, before the mark file is read
+            elif agent in self.silent:
+                word = "unclear"
+            elif agent in judgelimit.out_today(root):
+                word = "usage_limit"
+            elif agent in self.hard:
+                word = "sign_in"
+            elif self.bad.get(agent) is True:
+                word = "timeout" if agent in self.timed else "exit_nonzero"  # G-0666b: e2e 31 said `timeout` for an empty reply that left no verdict (exit 3): one cause word per run, from the exit class
+            else:
+                word = "unclear"
+            agentresults.record(root, agent, "judge", word, time.monotonic() - began)
+        except Exception:  # noqa: BLE001  a record never breaks a vote
+            pass
 
     def _run(self, root, agent, prompt, *args, **kw):
         self._again = None
@@ -152,13 +267,15 @@ class JudgeLog:
             self.last[agent] = None
             return ""
         try:
-            text = self._call(root, agent, prompt, *args, **kw)
+            text = self._call(root, agent, self._with_shape(root, agent, prompt) if isinstance(root, (str, bytes)) or hasattr(root, "__fspath__") else prompt, *args, **kw)
         except Exception as exc:  # noqa: BLE001
             if type(exc).__name__ != "TimeoutExpired":
                 raise
             self.bad[agent] = True  # G-0453: a run that timed out gave no answer
             self.unavailable.add(agent)  # G-0446: a run that timed out is out for this vote, not an error of the whole vote
             return ""
+        if agent in self.silent:
+            return ""  # G-0681d: an abstention carries no text for the vote to read as a reject
         if agent in self.unavailable:
             self.last[agent] = None
             return text if isinstance(text, str) else ""
@@ -172,6 +289,8 @@ class JudgeLog:
                 text = self._call(root, agent, self._short(root, agent, found[-1], tail) or prompt + "\n\n" + tail, *args, **kw)
             except Exception:  # noqa: BLE001  the extra ask never loses the first answer: it was a silent one, kept as it was
                 pass
+        if agent in self.silent:
+            return ""
         if agent in self.unavailable:
             self.last[agent] = None
             return text if isinstance(text, str) else ""
@@ -201,9 +320,8 @@ class JudgeLog:
             return text
         if self.bad.get(agent) is True and agent in self.retried:  # G-0453: a run with a non-zero exit was asked once more already (the shape ask): no one word ask, the seat stays silent
             return text
-        if agent in self.one_word:  # asked for one word already in this vote: no third ask, the vote is a real reject
-            self.last[agent] = panel.Verdict(panel.REJECT, ("unclear",), panel.UNCLEAR_LINE)
-            return GAVE_NOTHING
+        if agent in self.one_word:  # G-0681d: asked for one word already in this vote: no third ask, an abstention
+            return self._abstain(agent)
         self.one_word.add(agent)
         try:
             self.out(f"Panel judge {agent}: asking once more for one word (accept or reject).")
@@ -213,19 +331,20 @@ class JudgeLog:
             said = self._call(root, agent, self._short(root, agent, found[-1], ONE_WORD) or prompt + "\n\n" + ONE_WORD, *args, **kw)
         except Exception:  # noqa: BLE001
             said = ""
+        if agent in self.silent:
+            return ""  # G-0681d: the one word ask gave nothing usable either: an abstention
         if agent in self.unavailable:
             self.last[agent] = None
             return said if isinstance(said, str) else ""
         if panel.parse_lenient(said, found[-1])[1] in ("strict", "read"):
             return said
-        self.last[agent] = panel.Verdict(panel.REJECT, ("unclear",), panel.UNCLEAR_LINE)
-        return GAVE_NOTHING
+        return self._abstain(agent)
 
-    def _not_ready(self, agent, why, reply="") -> bool:
+    def _not_ready(self, agent, why, reply="", code=None) -> bool:
         """G-0575: the readiness record (`roleseats.mark_not_ready`) of a judge whose run showed a fact the same ask will meet again. A fault here never changes the vote."""
         try:
             from umwayi import roleseats
-            return roleseats.mark_not_ready(self.root, agent, why, reply, now=time.time(), cli=shadow.platforms_of(self.root, [agent])[0])
+            return roleseats.mark_not_ready(self.root, agent, why, reply, now=time.time(), cli=shadow.platforms_of(self.root, [agent])[0], code=code)
         except Exception:  # noqa: BLE001
             return False
 
@@ -249,8 +368,10 @@ class JudgeLog:
     def _call(self, root, agent, prompt, *args, **kw):
         inner = self.inner or shadow._agent_run
         self.asks += 1
-        COUNTS["runs"] += 1  # G-0499
+        self.per[agent] = self.per.get(agent, 0) + 1
+        _bump(root, "runs")  # G-0499
         self.root = root
+        self.subject = _subject_of(prompt) or self.subject  # G-0681d (N7-C6)
         shadow.forget_outcome()  # a fixed fact of an earlier run is never read for this one
         start, text, fault = self.clock(), None, None
         state = judgeprime.session_state(root, agent) if isinstance(root, (str, bytes)) or hasattr(root, "__fspath__") else None  # G-0449: before the run
@@ -281,17 +402,36 @@ class JudgeLog:
                 codes = _codes(v)
                 if v.reason and self.root is not None:
                     judgeprime.keep_reason(self.root, agent, v)  # G-0471: the judge's own reason, in the private note only
-                self.out(f"Panel judge {agent}: answered with a verdict ({v.verdict}{', ' + codes if codes else ''}).")
+                on = _subject_of(prompt)  # G-0640 (c): what the verdict is on
+                self.out(f"Panel judge {agent}: answered with a verdict ({v.verdict}{', ' + codes if codes else ''})" + (f" on {on}." if on else "."))
                 return
             limit_text = isinstance(text, str) and any(w in text.lower() for w in shadow.LIMIT_WORDS)
+            if how == "unclear" and v is not None and not limit_text and not (self.retry and bool(found) and agent not in self.one_word and agent not in self.unavailable):
+                self.out(f"Panel judge {agent}: " + LINE_UNCLEAR + self._on())  # G-0681d: the last ask gave no verdict line: an abstention, not a reject
+                self._abstain(agent)
+                return
             if v is not None and v.verdict in ("accept", "reject") and not (how == "unclear" and limit_text):
                 # G-0441: text with no verdict line is a verdict, not a silent judge; limit words with no verdict stay a LIMIT (below)
                 self.last[agent] = v
                 self.bad[agent] = False  # G-0453: text with a reading is an answer of the model
-                self.out(f"Panel judge {agent}: " + (LINE_UNCLEAR if how == "unclear" else LINE_READ % v.verdict))
+                more = how == "unclear" and self.retry and bool(found) and agent not in self.one_word and agent not in self.unavailable
+                self.out(f"Panel judge {agent}: " + ((LINE_FIRST_UNCLEAR if more else LINE_UNCLEAR) if how == "unclear" else LINE_READ % v.verdict))  # G-0618: no count before the asks that follow
                 if how == "unclear" and self.retry and agent not in self.retried and (note := shadow.last_outcome()) \
                         and note.get("why") == "ran" and note.get("exit") in (0, None) and not fault:
                     self._again = verdictwhy.why_not(text, found[-1]) or "unclear"  # the fixed word of why, as G-0415
+                return
+            if (shadow.last_outcome() or {}).get("klass") == "lock_busy" and not fault:
+                # G-0677p: the run lock refused the ask twice. Nothing was asked of the model: no verdict is lost (an earlier real
+                # verdict of this judge stays in `last`), no bad run is counted and no readiness mark is written.
+                self.bad.pop(agent, None)
+                self.unavailable.add(agent)
+                self._again = None
+                self.out((LINE_LOCK_BUSY % (agent, took)) + self._on())
+                try:  # G-0681d (RC-07): the lost ask is queued for the next vote, with one fixed line and a count of the slice
+                    n = judgeslice.tally(self.root, "lock_retry") if isinstance(self.root, (str, bytes)) or hasattr(self.root, "__fspath__") else 0
+                    self.out(LINE_LOCK_QUEUED % (agent, n or 1))
+                except Exception:  # noqa: BLE001
+                    pass
                 return
             self.last[agent] = None
             note = shadow.last_outcome()
@@ -305,15 +445,34 @@ class JudgeLog:
                 self.bad[agent] = True  # G-0453
                 if klass == "no_login" and isinstance(code, int):
                     self.hard.add(agent)  # G-0471
-                    self._not_ready(agent, "sign_in", reply)  # G-0575: no role draw takes it until it signs in again
+                    if note.get("ready") == "sign_in":  # G-0580: a sign in line of the error stream, not a word in the reply
+                        self._not_ready(agent, "sign_in", reply)  # G-0575: no role draw takes it until it signs in again
             else:
                 self.bad.pop(agent, None)  # no answer, but not a failed run either: it neither counts nor resets
+            if fault == verdictwhy.TIMEOUT_FAULT or klass == "timed_out":
+                self.timed.add(agent)  # G-0666b
+            refused_limit = klass == "usage_limit" or (klass == "refused" and note.get("words") == "limit")  # G-0618: a limit class or a refusal for the limit: the line says limit words yes
+            seen = [x for x in (note.get("tail") or ()) if isinstance(x, str)] if isinstance(note.get("tail"), (list, tuple)) else []
+            plat = ""
+            try:  # G-0672: a Copilot or Codex run that exits with a code and printed no reply is told as `no answer (exit N)`
+                plat = (shadow.platforms_of(self.root, [agent])[0] or "") if self.root is not None else ""
+            except Exception:  # noqa: BLE001
+                plat = ""
+            no_answer = (plat in NO_ANSWER_PLATFORMS and isinstance(code, int) and not isinstance(code, bool) and code != 0 and not reply.strip()
+                         and klass != "usage_limit" and not limit and not fault and why == "ran" and not note.get("words") and not note.get("ready") and klass != "no_login")
             self.out(f"Panel judge {agent}: no verdict line (reply {len(reply)} chars, took {took} s{_split(note.get('split'))}, "
-                     f"exit {code if isinstance(code, int) else 'none'}, run {why}, limit words: {'yes' if limit else 'no'}, "
+                     f"exit {code if isinstance(code, int) else 'none'}, run {why}, limit words: {'yes' if limit or refused_limit else 'no'}, "
                      f"error class {fault or 'none'}" + (f", exit class {klass}" if klass else "") + ")"
-                     + (f", why {word}." if word else "."))
+                     + (f", no answer (exit {code})" if no_answer else "")
+                     + (f", why {word}." if word else ".")
+                     + (f" Helper's last lines: {' | '.join(seen)}" if seen else "") + self._on())  # G-0672 (Q-1353): redacted in shadow, so the cause shows
+            if no_answer:
+                self.bad[agent] = True
+                self.unavailable.add(agent)  # out for this vote: asking again meets the same exit
+                self._again = None
+                self._not_ready(agent, "exit_2", code=code if isinstance(code, int) else None)  # G-0677u: the real exit code is kept for the seat line; G-0672: the readiness mark draws it out of the roles for the cool time, as a builder that exits 2
             if fault == verdictwhy.TIMEOUT_FAULT:  # G-0481: a timeout, said once with where the seconds went; the judge is not asked again in this vote
-                COUNTS["timeout"] += 1  # G-0499
+                _bump(self.root, "timeout")  # G-0499
                 sp = note.get("split") if isinstance(note.get("split"), dict) else {}
                 self.out(verdictwhy.LINE_TIMEOUT % (agent, took, f" (primer {round(float(sp.get('primer') or 0), 1)} s, ask {round(float(sp.get('run') or 0), 1)} s)"))
             if klass == "refused" and code == 2 and note.get("words") and not fault:
@@ -341,11 +500,13 @@ class JudgeLog:
                 self.hard.add(agent)
                 self.unavailable.add(agent)
                 self._again = None
-                self.out(LINE_SLOW_PRIMER % (agent, round(float(sp0.get("primer") or 0), 1)))
+                self.out((LINE_SLOW_PRIMER_LIMIT if klass == "usage_limit" else LINE_SLOW_PRIMER) % (agent, round(float(sp0.get("primer") or 0), 1)))  # G-0647: a usage limit is not told as a refusal
+            if klass == "slow_start":
+                self.slow.add(agent)
             if klass == "slow_start" and not fault:  # G-0486: unavailable at once; it never counted as a timeout above (no exit code, no fault)
                 self.unavailable.add(agent)
                 self._again = None
-                COUNTS["slow_start"] += 1  # G-0499: counted for this vote even when no mark is written
+                _bump(self.root, "slow_start")  # G-0499: counted for this vote even when no mark is written
                 self.out(LINE_SLOW_START % (agent, took))
                 if self.root is not None:
                     why_not = slow_refusal(self.root, agent)  # G-0499: timing alone never leaves fewer than two judges
@@ -374,14 +535,36 @@ class JudgeLog:
         except Exception:  # noqa: BLE001  a line about a judge never breaks a vote
             pass
 
+    def expect(self, *agents) -> None:
+        """G-0654: name the judges of a round before they run, in the order the vote says them. Never raises."""
+        for a in agents:
+            if a not in self.order:
+                self.order.append(a)
+
+    def counts_none(self, agent) -> None:
+        """G-0677p: the verdict of `agent` was refused after the ask (an accept with no research): it counts as none, and the vote line says so
+        instead of the accept that was read first."""
+        self.last[agent] = None
+        self.__dict__.setdefault("none_for", set()).add(agent)
+
     def summary(self, subject: str) -> None:
         """One line with every judge asked and what each said; nothing when no judge was asked through this wrapper."""
         try:
             if not self.asks:
                 return
             parts = []
-            for agent, v in self.last.items():
-                parts.append(f"{agent} silent" if v is None else f"{agent} {v.verdict} ({_codes(v) or 'no code'})")
-            self.out(f"Panel vote of {subject}: {', '.join(parts)}; {self.asks} ask{'s' if self.asks != 1 else ''}.")
+            rank = {a: i for i, a in enumerate(self.order)}
+            for agent, v in sorted(self.last.items(), key=lambda kv: rank.get(kv[0], len(rank))):
+                parts.append((f"{agent} none (no research, counted as none)" if agent in self.__dict__.get("none_for", ()) else f"{agent} silent") if v is None else f"{agent} {v.verdict} ({_codes(v) or 'no code'})")
+            more = []  # G-0640 (f): why the number is what it is
+            if self.asks > 3 and len(self.per) > 1:
+                more.append("asks by judge: " + ", ".join(f"{a} {n}" for a, n in sorted(self.per.items(), key=lambda kv: rank.get(kv[0], len(rank)))))  # G-0670: the same judge order as the vote line, whichever judge ran first
+            total = judgecache.add_runs(self.root, subject, self.asks) if self.root is not None else self.asks
+            if total > self.asks:
+                more.append(f"{total} judge runs on it in this slice, over all its votes and rechecks")
+            if (reused := judgecache.take_reused(self.mark)) > 0:
+                more.append(f"{reused} answer{'s' if reused != 1 else ''} reused from this slice, not asked again")
+            self.out(f"Panel vote of {subject}: {', '.join(parts)}; {self.asks} ask{'s' if self.asks != 1 else ''}"
+                     + (f" ({'; '.join(more)})." if more else "."))
         except Exception:  # noqa: BLE001
             pass

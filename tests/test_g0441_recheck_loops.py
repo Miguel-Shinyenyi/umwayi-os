@@ -27,7 +27,7 @@ class RecheckLoopTests(Base):
             got, given = self.run_vote(goal)
             self.assertEqual((got, given), ("answered_yes", ["yes"]), (n, self.out))
             self.assertEqual(gs.read_task(self.root, goal, "T-01")[gs.RECHECK_KEY], {"fix_cap": n})
-            self.assertTrue(any(l.startswith("Needs you: recheck %d of 5 for goal %s task T-01 cause fix_cap: builder " % (n, goal)) for l in self.out), self.out)
+            self.assertTrue(any(l.startswith("Panel answer: recheck %d of 5 for goal %s task T-01 cause fix_cap: builder " % (n, goal)) for l in self.out), self.out)
         self.wait_again(goal)
         got, given = self.run_vote(goal)
         self.assertEqual((got, given), ("owner", []))
@@ -106,7 +106,7 @@ class QueueDecisionTests(RoundCase):
         row = self.row("Rotate the key of the deploy", "Do it.")
         self.assertEqual(self.run_rows(), ["recommended"], self.out)
         self.assertEqual([r.status for r in taskqueue.list_rows(self.root) if r.id == row.id], ["open"])
-        self.assertTrue(any(l.startswith("Queue decision %s: panel recommends accept the recommendation after 1 rechecks (judges " % row.id)
+        self.assertTrue(any(l.startswith("Queue decision %s: panel recommends accept the recommendation after 1 recheck (judges " % row.id)
                             and l.endswith("the answer stays with the owner (never-panel: key, a key).") for l in self.out), self.out)
         self.assertEqual(self.run_rows(), [], "the recommendation is given once")
 
@@ -117,7 +117,7 @@ class QueueDecisionTests(RoundCase):
         row = self.row("Rotate the key of the deploy", "Do it.")
         self.assertEqual(self.run_rows(), ["recommended"], self.out)
         self.assertEqual(len(asked), 1, asked)
-        self.assertTrue(any(l.startswith("Queue decision %s: panel recommends accept the recommendation after 1 rechecks (judges " % row.id)
+        self.assertTrue(any(l.startswith("Queue decision %s: panel recommends accept the recommendation after 1 recheck (judges " % row.id)
                             and l.endswith("the answer stays with the owner (never-panel: key, a key).") for l in self.out), self.out)
         asked.clear()
         self.judge = lambda root, agent, prompt: (asked.append(agent), "")[1]  # silent: one ask, no seat change, a counted recheck
@@ -133,9 +133,12 @@ class QueueDecisionTests(RoundCase):
     def test_a_split_is_a_recheck_and_five_leave_it_to_the_owner(self):
         self.verdicts = {"muse-code": "accept", "opencode": "reject"}
         row = self.row("Rename the helper file")
+        cache = Path(self.root) / ".umwayi" / "judge-cache.json"
         for n in range(1, 5):
+            cache.unlink(missing_ok=True)  # G-0654: a recheck needs a new slice (another input); inside one slice a replay counts no round
             self.assertEqual(self.run_rows(), ["recheck"], (n, self.out))
             self.assertEqual(queuedecide.count(self.root, row.id), n)
+        cache.unlink(missing_ok=True)
         self.assertEqual(self.run_rows(), ["owner"])
         self.assertTrue(any(l == "Queue decision %s: goes to the owner (the judges did not agree in 5 rechecks)." % row.id for l in self.out))
         self.assertEqual(self.run_rows(), [])
@@ -195,7 +198,7 @@ class PullRequestVoteTests(unittest.TestCase):
         jl = judgelog.JudgeLog(out.append, inner=lambda root, agent, prompt: "just some prose here", retry=False)
         with mock.patch.object(judgelog.failurectx, "note") as note:
             jl.run("/tmp", "a", "Prompt\nNonce: " + self.NONCE)
-        self.assertTrue(any("Panel judge a: gave no verdict line, counted as reject (unclear)" in l for l in out), out)
+        self.assertTrue(any("Panel judge a: gave no verdict line, counted as an abstention (unclear)" in l for l in out), out)  # G-0681d on purpose: an abstention, not a reject
         self.assertFalse(any("no verdict line (reply" in l for l in out))
         note.assert_not_called()
 

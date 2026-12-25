@@ -124,7 +124,8 @@ def proven_prompt(area, files_slice, nonce, fields=None, test_command=None, exce
         "Copy the proven systems that solve the same problems: for each family below, name the",
         "problem in this area, the proven system that solves it, the exact mechanism it uses,",
         "what the project does today, and the gap as a goal.",
-        "Answer from your own knowledge. Nothing here leaves this project.",
+        "Answer from the stored research block and the slice, never from memory. Nothing here leaves this project.",
+        "End with one line `Sources: R-0001, R-0003` naming the research ids you used. An answer with no such line is not accepted.",
         "The families and their fixed mechanisms:",
     ]
     for name in fams:

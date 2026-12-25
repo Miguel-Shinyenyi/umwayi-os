@@ -63,20 +63,19 @@ class TextTests(unittest.TestCase):
         self.assertIn("or by the panel under the owner's rule", fixed)   # true also when the panel approved the plan
         self.assertNotIn("only the owner merges it", fixed)              # the panel may merge under the owner's rule
 
-    def test_a_story_with_a_comparison_marker_is_refused_and_names_the_word(self):
-        # G-0489 (guide G-0367 point 3): the check is in code, not only in the prompt
+    def test_a_story_with_a_comparison_marker_is_accepted(self):
+        # the owner, 2026-12-25: analogies are back in PR stories; G-0489 refused them, that is withdrawn
         self.assertIsNotNone(goalpr.story_of(self.STORY))
         self.assertIsNone(goalpr.story_marker(self.STORY))
         for marker in goalpr.STORY_MARKERS:
             for text in (marker, marker.upper(), marker.capitalize()):
-                bad = self.STORY.replace("The riders", f"The riders, {text} a thing, ", 1)
+                ok = self.STORY.replace("The riders", f"The riders, {text} a thing, ", 1)
                 with self.subTest(marker=text):
-                    self.assertEqual(goalpr.story_marker(bad), marker)
-                    self.assertIsNone(goalpr.story_of(bad))
-                    body = goalpr.pr_text(GOAL, TASK, TASKFILE, GOALFILE, VERDICTS, 5, story=bad)[1]
-                    self.assertIn(f'uses a comparison ("{marker}")', body)
-                    self.assertIn("only measured what the checks name", body)  # the fixed story stands
-        self.assertNotIn("uses a comparison", self.text()[1])
+                    self.assertEqual(goalpr.story_marker(ok), marker)
+                    self.assertIsNotNone(goalpr.story_of(ok))
+                    body = goalpr.pr_text(GOAL, TASK, TASKFILE, GOALFILE, VERDICTS, 5, story=ok)[1]
+                    self.assertNotIn("uses a comparison", body)
+                    self.assertNotIn("only measured what the checks name", body)  # the builder's story stands
 
     def test_words_that_only_contain_a_marker_do_not_trip_it(self):
         for ok in ("It is likely that this stops. Unlike before, nothing waits.", "A slip of paper, a slipway.",
@@ -163,7 +162,9 @@ class TextTests(unittest.TestCase):
 
     def test_the_story_prompt_has_the_plain_words_rule(self):
         from umwayi import goalrun
-        self.assertIn("No comparisons or metaphors; plain words only", goalrun._STATUS_FORMAT)
+        self.assertIn("plain words", goalrun._STATUS_FORMAT)
+        self.assertIn("exactly one analogy sentence", goalrun._STATUS_FORMAT)
+        self.assertNotIn("No comparisons or metaphors", goalrun._STATUS_FORMAT)
 
     def test_a_check_with_a_rules_line_before_it_renders_without_that_line(self):
         rules = "Layer 13 rules: a decision records what would change my mind."

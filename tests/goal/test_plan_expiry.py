@@ -15,9 +15,9 @@ class PlanExpiryTests(cs.CmdCase):
     def test_a_waiting_plan_names_its_deadline(self):
         goal = self.g_start()
         text = self.status(goal)
-        self.assertIn("has a plan that waits for you", text)
-        self.assertRegex(text, r"Approve before \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC\.")
-        self.assertIn(f"Approve with: umwayi goal approve {goal}", text)
+        self.assertIn("has a plan that waits for the panel, which decides first", text)  # G-0635: the panel is on in this test, so the plan waits for the panel, which decides first (the old text is the panel-off wording)
+        self.assertIn("Asked 0 s ago, denied in 168 h.", text)  # G-0635: the deadline is named as the time left; no approve command for a plan the panel decides
+        self.assertNotIn("Approve with:", text)
 
     def test_an_expired_plan_is_shown_as_expired_with_no_approve_line(self):
         goal = self.g_start()

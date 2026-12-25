@@ -21,11 +21,12 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import re
 import secrets
 from datetime import date as _date
 
-from umwayi import codeslice, goaledit, goalvet
+from umwayi import codeslice, goaledit, goalvet, research
 from umwayi import goaltree as _tree
 
 TAG = "UMWAYI-GOAL-TALK"
@@ -520,6 +521,20 @@ def _agree_existing(fresh, current, rounds, owner_lines, out, day=None):
                   "agreement_id": agreement_id_for(_agree_text(made), day)}
 
 
+def _research_ask(ask, prompt, rs, out):
+    """G-0682b: one panel ask. With rs = (root, topic, today) and research on, the prompt carries the stored research block and
+    the answer must carry a valid `Sources:` line (one re-ask, then the fixed line of the plan check and no answer, as `research.ask_checked`).
+    The `Sources:` line is cut before the answer is parsed. Without rs it is `ask(prompt)` as before."""
+    if not rs or not research.enabled(os.environ):
+        return ask(prompt)
+    root, topic, today = rs
+    reply, ok, line = research.ask_checked(ask, research.put_in(prompt, research.block(root, topic, today)), root, topic, today, os.environ)
+    if not ok:
+        out(line)
+        return ""
+    return research.strip_sources(reply)
+
+
 def run_talk(idea, tree, *args, max_rounds=6, judge=None, code_map=None,
              slice_folders=(), nonce=None, existing=False, brief=None, **kw):
     """Talk the idea over: ((new tree, record)).
@@ -541,6 +556,8 @@ def run_talk(idea, tree, *args, max_rounds=6, judge=None, code_map=None,
     ride in waiting. The agree-time vetting loop is skipped, so a changed leaf
     stays in draft for a later vet. The default False keeps the old build of
     new children with the vetting loop.
+
+    research=(root, topic, today) (G-0682b) makes every panel ask carry the stored research and refuse an answer with no `Sources:` line.
     """
     pos_map = args[0] if args and not callable(args[0]) else None
     ask, read_line, out = _parties(args, kw)
@@ -606,7 +623,7 @@ def run_talk(idea, tree, *args, max_rounds=6, judge=None, code_map=None,
                                          "open_questions": [],
                                          "named": _named_ids(current, round_lines)}
         try:
-            answer = parse_answer(ask(prompt), mark, code_map)
+            answer = parse_answer(_research_ask(ask, prompt, kw.get("research"), out), mark, code_map)
         except Exception:  # noqa: BLE001  closed: a panel that fails says nothing this round
             answer = None
         if answer is None:

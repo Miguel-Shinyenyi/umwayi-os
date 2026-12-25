@@ -87,6 +87,8 @@ CAUSES = {
     # was not there, and the run still paid for a tester and three fix tries that could not pass. The scope check ends
     # such a build at once, and the next try has the rights of a first build (goalrun.FixRun.scope_check).
     "nothing_built": ("failed", "empty"),
+    # G-M0110: a build changed no file of the task and every listed file is already there: ended before the tester
+    "already_done": ("failed", "empty"),
     "file_outside_packet": ("failed", "scope"),
     "protected_file_changed": ("failed", "scope"),
     "check_failed": ("failed", "tests"),
@@ -136,6 +138,8 @@ CAUSES = {
     "agent_cannot_be_gated": ("needs owner", "config"),
     "worktree_not_made": ("needs owner", "config"),
     "agent_exit_64": ("needs owner", "config"),
+    # G-0626: a route CLI exited 0 with no commit and said it was denied the write (no allow flag in its argv): the owner decides the flag
+    "helper_denied": ("needs owner", "config"),
     "fix_cap": ("needs owner", "fix_cap"),  # G-0033: the third failed fix try of a task (docs/goal-fix-loop-design.md)
     "pull_request_closed": ("needs owner", "pr_closed"),  # Q-0646: the task's pull request was closed without a merge
     # the other moves
@@ -148,6 +152,27 @@ CAUSES = {
     "merge_observed": ("merged", "observed"),
     "merge_declared": ("merged", "declared"),
 }
+
+
+# G-0626: the words a helper CLI prints when it was refused a write or a shell call in a mode with no one to approve (Copilot -p:
+# "I couldn't edit or commit a.txt: both the patch and shell write were denied because interactive approval isn't available.").
+# One list for every route CLI. Matched on lower case text with the curly apostrophe made plain.
+DENIAL_PHRASES = ("denied", "not permitted", "approval is not available", "approval isn't available", "approval is unavailable",
+                  "interactive approval", "permission denied", "not allowed to")
+HELPER_DENIED_TEXT = "the CLI was not allowed to write: it needs an allow flag (owner decision)"
+
+
+def helper_denied(lines) -> bool:
+    """True when any printed line holds a word of DENIAL_PHRASES. Used only for a run that exited 0 and made no commit."""
+    for line in lines or ():
+        text = str(line).lower().replace("\u2019", "'")
+        if any(p in text for p in DENIAL_PHRASES):
+            return True
+    return False
+
+
+ALREADY_DONE_SENTENCE = ("already_done: the builder changed no file of the task and every file the task lists was already there, "
+                         "so nothing was built; umwayi did not check that those files are right")
 
 
 def reason_for(cause):
@@ -330,6 +355,29 @@ def unrunnable_check(check):
     return _LIVE_RUN.match(check) is not None
 
 
+# G-0611: a check of the form `python3 -m unittest tests.X passes` runs a module. A module that neither exists nor is created by
+# the plan can only fail with ModuleNotFoundError (run e2e28, G-M0094 T-01), so the plan check refuses it up front.
+CHECK_MODULE = "check_module_missing"
+_CHECK_MODULE = re.compile(r"python3?\s+-m\s+unittest\s+(?:-\w+\s+)*(tests?(?:\.\w+)+)")
+
+
+def check_module_problem(checks, files, earlier, file_size):
+    """None, or the first module (`tests.x.y`) that a check of `checks` runs with `python3 -m unittest` and that is not
+    found: `tests/x/y.py` (or a package `tests/x/y/__init__.py`) is not a regular file of the repo (`file_size(path)` is
+    None) and not in `files` (the task's own) or `earlier` (files of earlier tasks of the same plan, built first).
+    With no `file_size` nothing can be looked up and None is returned. Pure."""
+    if file_size is None:
+        return None
+    listed = set(f for f in files if isinstance(f, str)) | set(earlier)
+    for check in checks:
+        for m in _CHECK_MODULE.finditer(check):
+            base = m.group(1).replace(".", "/")
+            paths = (base + ".py", base + "/__init__.py")
+            if not any(p in listed or file_size(p) is not None for p in paths):
+                return m.group(1)
+    return None
+
+
 # G-M0004 T-01: the shape rules of one guide task, by the fixed word of the refusal. A refused plan keeps the task number and
 # this word (never the plan's text); `goal show` and `goal status` print both with the rule in plain words. `size` (the
 # minutes of a task) is left out on purpose: its plain word `refused (size)` is pinned by tests/goal/test_goal_words.py.
@@ -339,12 +387,14 @@ SHAPE_RULES = {
     "goal": f"the goal is one sentence of {TEXT_MIN} to {TEXT_MAX} characters",
     "checks": f"1 to {MAX_CHECKS} checks, each one sentence of {TEXT_MIN} to {TEXT_MAX} characters",
     "files": f"1 to {MAX_FILES} files",
+    CHECK_MODULE: "a check runs python3 -m unittest on a test module that does not exist and that the task does not list in its files",
     # G-0395 (Q-1147, owner 2026-12-21: every plan names an existing efficient system to copy from, so the guide does not plan lazily)
     "prior_art_missing": "each task has a prior_art line: NAME -- WHERE -- WHAT TO COPY",
-    "prior_art_name": "the prior art NAME is 2 to 80 characters naming a system, library or pattern, not none or n/a",
+    "prior_art_name": "the prior art NAME is 2 to 80 characters naming an outside system, library or pattern, not none, n/a or a file of this repo",
     "prior_art_where": "the prior art WHERE is a path that exists in the repo or an https address with a dot in its host",
     "prior_art_copy": "the prior art WHAT TO COPY is at least 4 words",
     "prior_art_repeated": "two tasks carry the same prior_art line",
+    "no_research": "the plan has a sources line (Sources: R-0001, R-0003) naming stored research whose topic matches the goal",  # G-0657
 }
 
 
@@ -354,8 +404,11 @@ class PlanError(ValueError):
     of CONTEXT_WHYS; otherwise 0 and None. For a context over MAX_CONTEXT_BYTES, `total` is its size in bytes;
     otherwise 0. Never the path text."""
 
-    def __init__(self, word, index=0, entry=0, why=None, protected=None, total=0):
-        super().__init__(f"plan refused: {word}" + (f" (packet {index})" if index else ""))
+    def __init__(self, word, index=0, entry=0, why=None, protected=None, total=0, module=None):
+        super().__init__(f"plan refused: {word}" + (f" (packet {index})" if index else "")
+                         + (f": a check of task {index} runs {module}, which does not exist and is not in the files of the task"
+                            if module else ""))
+        self.module = module  # for CHECK_MODULE: the module the check names (a name the plan made, shown on purpose)
         self.word = word
         self.index = index
         self.entry = entry
@@ -394,6 +447,7 @@ PRIOR_ART_KEY = "prior_art"
 PRIOR_ART_SEP = " -- "
 _PRIOR_ART_NOT_A_NAME = frozenset({"none", "n/a", "na", "nothing", "tbd", "new", "unknown"})
 _PRIOR_ART_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ./-]{1,79}")
+_PRIOR_ART_REPO_DOC = re.compile(r"\.(md|py|json|ya?ml|txt|toml|sh|cfg|ini)$", re.I)  # Q-1322: a name that is a file name cites a repo file
 _PRIOR_ART_URL = re.compile(r"https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:\d+)?(/\S*)?")
 PRIOR_ART_ENV = "UMWAYI_PRIOR_ART"
 
@@ -431,6 +485,8 @@ def prior_art_problem(raw, exists):
             return PlanError("prior_art_missing", i)
         name, where, copy = got
         if not _PRIOR_ART_NAME.fullmatch(name) or name.casefold() in _PRIOR_ART_NOT_A_NAME:
+            return PlanError("prior_art_name", i)
+        if _PRIOR_ART_REPO_DOC.search(name) or ("/" in name and bool(exists(name))):  # Q-1322: the system is an outside one, not a file of this repo
             return PlanError("prior_art_name", i)
         if where.startswith("https://"):
             ok = bool(_PRIOR_ART_URL.fullmatch(where))
@@ -605,16 +661,20 @@ def parse_plan(data, file_size=None, is_private=None, kind=None, allow=(), trimm
         # the guide found that the repository already does what the goal text asks for: no plan, and nothing to build.
         # `goal next` then closes the queue row the goal was planned from (the owner, 2026-12-12: no duplicate work).
         raise PlanError(COVERED)
-    if set(obj) != {"tasks"}:
+    if set(obj) not in ({"tasks"}, {"tasks", "sources"}) or not isinstance(obj.get("sources", ""), str):  # G-0657: `sources` is the plan's `Sources:` line
         raise PlanError("field")
     tasks = obj["tasks"]
     if not isinstance(tasks, list):
         raise PlanError("type")
     if not 1 <= len(tasks) <= MAX_TASKS:
         raise PlanError("count")
-    packets, total = [], 0
+    packets, total, built = [], 0, set()
     for i, t in enumerate(tasks, 1):
         packets.append(_guide_task(t, i, file_size, is_private, allow, trimmed))
+        missing = check_module_problem(packets[-1].checks, packets[-1].files, built, file_size)
+        if missing:
+            raise PlanError(CHECK_MODULE, i, module=missing)
+        built.update(packets[-1].files)
         total += packets[-1].size
         word = layout_problem(packets[-1].files, packets[-1].context, kind, packets[-1].goal) if kind is not None else None
         if word:

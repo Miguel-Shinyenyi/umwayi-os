@@ -103,7 +103,8 @@ class GateTests(Case):
         got = self.budget_line("open")
         self.assertEqual(len(got), 1, self.out)
         self.assertEqual(got[0], "Budget mode: open (limits.mode in units.yaml); a task may end over its limit by up to one run, "
-                                 "the per run ceiling is 600 UU")
+                                 "the per run ceiling is 600 UU; worst case of panel renewals: 3000 UU for one task "
+                                 "(5 renewals of 600 UU), 15000 UU for a slice with 5 open gap rows")  # G-0676v: on purpose
         self.out.clear()
         got = self.budget_line("capped")
         self.assertEqual(len(got), 1, self.out)
@@ -424,6 +425,7 @@ class LaneTests(Case):
         # in this program the steps run only after a slice: during it they are the review program's, never a thread's
         self.assertEqual(steps, ["vote", "judge", "merge", "vote", "vote"] * 2)  # G-0476: the answers, the pull requests, the plans and queue, the rechecks
         self.assertEqual(len([line for line in self.out if "in the review lane, while the loops go on" in line]), 1)
+        self.assertTrue(any("(review pass 1 of this slice)" in line for line in self.out), self.out)  # G-0618 7h: each start says its own pass
 
     @needs_usr1
     def test_with_no_projects_file_the_review_lane_cannot_start_and_the_loops_end_as_without_lanes(self):

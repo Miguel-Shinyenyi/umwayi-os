@@ -35,6 +35,12 @@ from deploy import snapshot
 USER_ID = re.compile(r"[0-9a-f]{16}")  # the id format of umwayi/accounts.py (_ID_RE); a test keeps the two equal
 MAX_FILE = 8 << 20  # bytes in one file (owner, 2026-12-18: was 1 MiB; a CLI folder holds more than its login)
 MAX_FILES = 256  # files in one login folder (was 64)
+# G-0666c (e2e31: agy refused `symlink`, grok refused `too_many`, then both read "not signed in" and the owner was told to sign in): the folders of
+# Antigravity (`.gemini`) and Grok (`.grok`) hold caches and conversations beside the login, so they get a higher file count, 1024 (a count over it
+# is still refused, MAX_FILE and MAX_TOTAL still apply), and a link whose target is inside the same folder is skipped (not followed, not copied: its
+# target is copied under its own name). A link that points out of the folder, or one that is the login path itself, is still refused `symlink`.
+FILES_CAP = {".gemini": 1024, ".grok": 1024}
+LINK_INSIDE_OK = (".gemini", ".grok")
 MAX_TOTAL = 64 << 20  # bytes in all the files of one folder: the copy goes into a home and through one Modal call
 REFUSED = "login_refused"  # the one fixed word of every refusal here
 REASONS = ("symlink", "too_big", "too_many", "kind", "missing_file")  # why a CLI was refused: a closed set of fixed words
@@ -159,6 +165,7 @@ def _files_of(base: str, path: str) -> list:
         raise LoginRefused(REFUSED, "kind")
     found = []
     total = 0
+    cap = FILES_CAP.get(path, MAX_FILES)
     for folder, dirs, files in os.walk(top, followlinks=False):
         # G-0364: a session path is not a sign in. It is not read, copied or counted here.
         dirs[:] = [d for d in dirs if not snapshot.is_session_path(os.path.relpath(os.path.join(folder, d), base))]
@@ -166,6 +173,8 @@ def _files_of(base: str, path: str) -> list:
         for name in list(dirs) + list(files):
             full = os.path.join(folder, name)
             info = _lstat(full)
+            if info is not None and stat.S_ISLNK(info.st_mode) and path in LINK_INSIDE_OK and _link_stays_inside(top, full):
+                continue
             if info is None or stat.S_ISLNK(info.st_mode):
                 raise LoginRefused(REFUSED, "symlink")
             if stat.S_ISDIR(info.st_mode):
@@ -179,9 +188,19 @@ def _files_of(base: str, path: str) -> list:
             if not safe_rel(rel):
                 raise LoginRefused(REFUSED, "kind")
             found.append(rel)
-            if len(found) > MAX_FILES:
+            if len(found) > cap:
                 raise LoginRefused(REFUSED, "too_many")
     return found
+
+
+def _link_stays_inside(top: str, link: str) -> bool:
+    """True when the symlink `link` points at something that exists inside the folder `top`. Only the path is resolved; the target is not read."""
+    try:
+        real_top = os.path.realpath(top)
+        real = os.path.realpath(link)
+    except OSError:
+        return False
+    return real != real_top and real.startswith(real_top + os.sep) and os.path.exists(real)
 
 
 def _plan(base: str, cli: str, paths) -> list:
@@ -195,6 +214,20 @@ def _plan(base: str, cli: str, paths) -> list:
             raise LoginRefused(REFUSED, "missing_file")
         return found
     return [rel for path in paths for rel in _files_of(base, path)]
+
+
+def precheck(mount) -> dict:
+    """G-0666c: `{cli: reason word}` for each CLI whose login files `install` would refuse (nothing is read or copied). The first login line
+    of a slice uses it, so a file is not said to be `present` before the copy that refuses it."""
+    found = {}
+    if mount is None:
+        return found
+    for cli, paths in snapshot.LOGIN_PATHS.items():
+        try:
+            _plan(str(mount), cli, paths)
+        except LoginRefused as e:
+            found[cli] = e.reason
+    return found
 
 
 def _read(path: str) -> bytes:
@@ -371,7 +404,7 @@ def _refusal(mount, rel, data, per_top) -> str | None:
         return "kind"
     if len(data) > MAX_FILE:
         return "too_big"
-    if per_top.get(top, 0) >= MAX_FILES:
+    if per_top.get(top, 0) >= FILES_CAP.get(top, MAX_FILES):
         return "too_many"
     if not _no_link_on_the_way(mount, rel):
         return "symlink"
@@ -521,7 +554,7 @@ def line(project_id, report) -> str:
     reasons = report.get("reasons") or {}
     parts = [f"{cli} {state}" + (f" ({reasons[cli]})" if state == "refused" and reasons.get(cli) in REASONS else "")
              for state in ("present", "absent", "refused", "off") for cli in report.get(state, ())]
-    return f"project {project_id}: sign ins on the private Volume: {', '.join(parts) or 'none'}."
+    return f"project {project_id}: login files on the private Volume (a file is not proof that a sign in works; the probe is): {', '.join(parts) or 'none'}."
 
 
 def owner_for_project(projects, project_id) -> str | None:

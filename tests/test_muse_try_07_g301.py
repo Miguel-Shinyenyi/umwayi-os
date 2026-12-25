@@ -76,7 +76,7 @@ class FallbackTests(unittest.TestCase):
             work.mkdir()
             write_agents_9(root, work)
             guides, panel = maingoal._agents_fallback(root)
-            self.assertLessEqual(len(panel), 6)
+            self.assertLessEqual(len(panel), 10)  # G-0672n (owner, 2026-12-25): the cap is ten (panel.MAX_PANEL), was six
             self.assertGreaterEqual(len(panel), 2)
             plats = shadow.platforms_of(str(root), list(panel))
             self.assertGreaterEqual(len(set(plats)), 2)
@@ -96,7 +96,7 @@ class FallbackTests(unittest.TestCase):
             work.mkdir()
             write_agents_3(root, work)
             guides, panel = maingoal._agents_fallback(root)
-            self.assertLessEqual(len(panel), 6)
+            self.assertLessEqual(len(panel), 10)  # G-0672n (owner, 2026-12-25): the cap is ten (panel.MAX_PANEL), was six
             plats = shadow.platforms_of(str(root), list(panel))
             self.assertGreaterEqual(len(set(plats)), 2)
             roles = shadow.judges_for(guides[0], list(panel), "cd" * 16, "grow", root=str(root))

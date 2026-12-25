@@ -164,19 +164,28 @@ class ExistingPathTests(StaleCase):
         self.assertEqual(self.started_roles(), ["builder", "tester", "check", "check"])
         self.assertEqual(self.children.started(), 4)
 
+    def assert_cleared(self, goal):
+        # G-0681a (on purpose): the start clears the task's own leftover tree by itself (clean: removed; changes: saved beside the task
+        # file first), so the run no longer stops as leftover for an owner step. No helper starts: the checks-only scripts have no builder.
+        self.run_goal(goal, self.checks_only())
+        self.assertNotEqual(self.task_state(goal), ("needs owner", "leftover"), self.err)
+        self.assertTrue(any("its own worktree left over" in line for line in self.out), self.out)
+
     def test_a_branch_with_no_commit_of_its_own_takes_the_existing_path(self):
         goal = self.stale_task()
         rs.git(self.worktree(goal), "reset", "-q", "--hard", gs.read_task(self.root, goal, "T-01")["base"])
         self.assertIn("starts the task over", self.yes(goal))
-        self.assert_leftover(goal)
+        self.assert_cleared(goal)
 
     def test_a_dirty_worktree_takes_the_existing_path_and_the_file_is_unchanged(self):
         goal = self.stale_task()
         dirty = self.worktree(goal) / "umwayi" / "piece1.py"
         dirty.write_text("x = 2  # not committed\n", encoding="utf-8")
         self.assertIn("leftover", self.yes(goal))
-        self.assert_leftover(goal)
-        self.assertEqual(dirty.read_text(encoding="utf-8"), "x = 2  # not committed\n")
+        self.assert_cleared(goal)
+        # the file is not lost: it is saved whole beside the task file
+        folder = gs.goal_dir(self.root, goal)
+        self.assertIn("x = 2  # not committed", next(folder.glob("T-01.outside*.patch")).read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

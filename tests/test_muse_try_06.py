@@ -2597,6 +2597,13 @@ class Q0554RepairOwnerWaitTests(loop_all.AllCase):
     MAX_OWNER_PLANS owner-waiting plans may exist; only rows of the current module are planned; with a pull request
     open the keep still makes its one plan and the fill still stops."""
 
+    def setUp(self):
+        super().setUp()
+        from umwayi import roundloop  # G-0652: a row's next round waits ROUND_WAIT_S after a refusal; these tests refuse at once on purpose
+        wait = mock.patch.object(roundloop, "ROUND_WAIT_S", 0)
+        wait.start()
+        self.addCleanup(wait.stop)
+
     def run_plans(self, goal, passes, scripts, lane=None):
         c = self.ctx(scripts)
         with contextlib.ExitStack() as stack:
@@ -2656,7 +2663,8 @@ class Q0554RepairOwnerWaitTests(loop_all.AllCase):
         self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(1), lane="plan"), 0, self.err)
         self.assertEqual([g for g in gs.list_goals(self.root) if g not in (goal, waiting)], [])
         self.assertNotIn(waiting, goalloop._owner_waiting_goals(self.ctx()))
-        self.assertIn("Loop: plan lane: 0 plans wait for the owner", self.text())
+        # G-0660: in shadow mode (this test sets it) nobody reads the plans, so the lane line says the panel, not the owner
+        self.assertIn("Loop: plan lane: 0 plans wait for the panel to try again (shadow mode, no owner)", self.text())
         self.assertIn("nothing was planned, held by a waiting plan.", self.text())
 
     def test_queued_tasks_that_may_start_count_and_tasks_behind_the_owner_do_not(self):
@@ -2667,6 +2675,9 @@ class Q0554RepairOwnerWaitTests(loop_all.AllCase):
         c = self.ctx()
         self.assertEqual(goalloop._queued_count(c), 2)
         self.assertEqual(goalloop._runnable_goal_count(c), 0)
+        for row in taskqueue.open_tasks(self.root):  # G-0652: the `ask` wait now queues a gap row, which is planned past every cap by design; this test is about plain rows
+            if "parked as" in row.title:
+                taskqueue.close(self.root, row.id, self.when, reason="test")
         for i in range(4):
             self.add_row(f"Small piece of work number {i}", "in deploy/driver.py")
         self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(3), lane="plan"), 0, self.err)
@@ -4492,13 +4503,26 @@ class OpenModeLiftTests(_goalsupport19.GoalCase):
                          (3, "needs owner", "budget_said_ask"))
 
     def test_step_budget_task_spent_open_starts_with_per_run(self):
+        """G-0597: while some of the task budget is left, open mode starts the run with the per-run cap."""
+        goal = self.approved(n=1)
+        self._write_units("open")
+        self.move(goal, "T-01", "running", "start", role="builder", agent="claude-build", spent_uu=10)
+        run, lines = self._run_of(goal)
+        cap, _before = run.step_budget("builder", "claude-build", "claude-code")
+        self.assertEqual(cap, 100)
+        self.assertEqual(lines, ["Goal G-0001 task T-01: the task budget has 20 UU left of 30 UU, less than the per-run cap of 100 UU, and the budget mode is open "  # G-0655: the line says 'less than the per-run cap', it never said 'under' it and then started with the cap
+                                 "(limits.mode is open in units.yaml), so the budget does not hold the run to what is left"])
+
+    def test_step_budget_task_fully_spent_open_ends_the_task(self):
+        """G-0597 (Q-1291): nothing left in open mode: no further run starts, the task ends as task_budget_spent."""
         goal = self.approved(n=1)
         self._write_units("open")
         self.move(goal, "T-01", "running", "start", role="builder", agent="claude-build", spent_uu=30)
         run, lines = self._run_of(goal)
-        cap, _before = run.step_budget("builder", "claude-build", "claude-code")
-        self.assertEqual(cap, 100)
-        self.assertTrue(any("task budget is spent (0 UU left of 30 UU)" in line for line in lines), lines)
+        with self.assertRaises(_gr19._Done) as got:
+            run.step_budget("builder", "claude-build", "claude-code")
+        self.assertEqual((got.exception.outcome.exit, got.exception.outcome.word), (2, "task_budget_spent"))
+        self.assertTrue(any("no further run starts" in line for line in lines), lines)
 
     def test_step_budget_task_spent_capped_fails(self):
         goal = self.approved(n=1)
@@ -5798,8 +5822,8 @@ class Q0641OpenDoomedCapTests(_goalsupport19.GoalCase):
         run, lines = self._run_of(goal)
         cap, _before = run.step_budget("builder", "muse-build", "muse")
         self.assertEqual(cap, 100)
-        self.assertTrue(any("goal budget is spent (30 UU left" in line and "mode is open" in line
-                           for line in lines), lines)
+        self.assertEqual(lines, ["Goal G-0001 task T-01: the goal budget has 30 UU left of 50 UU, less than the per-run cap of 100 UU, and the budget mode is open "  # G-0655: the line says 'less than the per-run cap', it never said 'under' it and then started with the cap
+                                 "(limits.mode is open in units.yaml), so the budget does not hold the run to what is left"])
         self.assertTrue(any(e.source == _budget19.OPEN_SOURCE for e in self.entries()))
 
     def test_capped_first_build_with_goal_short_refuses_as_before(self):
@@ -5827,8 +5851,8 @@ class Q0641OpenDoomedCapTests(_goalsupport19.GoalCase):
         fix = _gr19._FixRun(env, goal, "T-01")
         cap, _before = fix.step_budget("builder", "muse-build", "muse")
         self.assertEqual(cap, 100)
-        self.assertTrue(any("goal budget is spent (30 UU left" in line and "mode is open" in line
-                           for line in lines), lines)
+        self.assertEqual(lines, ["Goal G-0001 task T-01: the goal budget has 30 UU left of 80 UU, less than the per-run cap of 100 UU, and the budget mode is open "  # G-0655: the line says 'less than the per-run cap', it never said 'under' it and then started with the cap
+                                 "(limits.mode is open in units.yaml), so the budget does not hold the run to what is left"])
         self.assertTrue(any(e.source == _budget19.OPEN_SOURCE for e in self.entries()))
         self.assertFalse(_gs19.read_goal(self.root, goal)["stopped"])
 
@@ -6092,12 +6116,18 @@ class Q0639RefusedOrphanTests(RunCmdCase):
         self.assertNotIn("git worktree remove", text)
 
     def test_a_branch_only_leftover_names_the_branch(self):
+        """G-0677q: a branch at the tip of main (no work in it) is parked by umwayi at once and the task starts on a fresh branch, so it is no
+        longer a refusal for the owner. A branch that holds commits main lacks is tested in tests/test_g0677q_builds.py."""
         goal = self.approved(n=1)
         rs.git(self.root, "branch", self.BRANCH)
-        self.assertEqual(self.start(goal, []), 3, self.warned)
-        self.assertEqual(self.task_state(goal), ("needs owner", "leftover"), self.warned)
-        self.assertTrue(any(f"git branch -d {self.BRANCH}" in line for line in self.said), self.said)
-        self.assertFalse(any("git worktree remove" in line for line in self.said), self.said)
+        self.said = []
+        self.start(goal, [])
+        self.assertNotEqual(self.task_state(goal), ("needs owner", "leftover"), self.warned)
+        self.assertTrue(any("is parked as" in line for line in self.said), self.said)
+        # G-0683 (guide G-0394 ask 5): the behavior, not only the words: the empty branch is renamed aside at the tip of main, kept and not deleted
+        main = rs.git(self.root, "rev-parse", "refs/heads/main").strip()
+        self.assertEqual(rs.git(self.root, "rev-parse", "refs/heads/" + self.KEPT_1).strip(), main)
+        self.assertTrue(any(self.KEPT_1 in line and self.BRANCH in line for line in self.said), self.said)
 
 
 from tests.goal import goalsupport as _goalsupport  # noqa: E402
@@ -6171,6 +6201,10 @@ class Q0654LoopTurnTests(_keeps.ReadyCase):
 
     def setUp(self):
         super().setUp()
+        from umwayi import roundloop  # G-0652: a row's next round waits ROUND_WAIT_S after a refusal; these tests refuse at once on purpose
+        wait = mock.patch.object(roundloop, "ROUND_WAIT_S", 0)
+        wait.start()
+        self.addCleanup(wait.stop)
         path = self.root / "agents.yaml"
         path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + self.GUIDE2.replace("{work}", str(self.work)),
                         encoding="utf-8")
@@ -6191,13 +6225,21 @@ class Q0656PlanGiveUpTests(loop_all.AllCase):
     way 3 times in a row, with every guide of the list failed since the last plan that was made, the plan lane plans
     nothing more in this run and says one line."""
 
-    def run_plans(self, goal, passes, scripts):
+    def setUp(self):
+        super().setUp()
+        from umwayi import roundloop  # G-0652: a row's next round waits ROUND_WAIT_S after a refusal; these tests refuse at once on purpose
+        wait = mock.patch.object(roundloop, "ROUND_WAIT_S", 0)
+        wait.start()
+        self.addCleanup(wait.stop)
+
+    def run_plans(self, goal, passes, scripts, ready=False):
         c = self.ctx(scripts)
         with contextlib.ExitStack() as stack:
             for p in self.patches():
                 stack.enter_context(p)
             stack.enter_context(mock.patch.dict(os.environ, {goalloop.LANE_ENV: "plan"}))
-            stack.enter_context(mock.patch("umwayi.roleseats.mark_not_ready", return_value=False))  # G-0575: these tests count refusals of one guide; a mark would stop the draw first
+            if not ready:  # G-0580 tests the readiness mark itself with `ready=True`
+                stack.enter_context(mock.patch("umwayi.roleseats.mark_not_ready", return_value=False))  # G-0575: these tests count refusals of one guide; a mark would stop the draw first
             return goalloop.run_loop(c, goal, 1, passes, self.nap)
 
     def add_row(self, title, rec=""):
@@ -6228,6 +6270,21 @@ class Q0656PlanGiveUpTests(loop_all.AllCase):
         self.assertIn(f"umwayi goal show {last}", lines[0])
         self.assertIn("and the logbook", lines[0])
         self.assertIn("planning stopped after repeated failures", self.text())
+
+    def test_a_guide_refused_once_is_out_of_the_draw_until_the_mark_ends(self):
+        """G-0580 (review G-0383 point 3): with the readiness mark ON, one refusal takes the guide out of the draw; it is drawn again after the mark."""
+        import time
+        from umwayi import roleseats
+        goal = self.idle()
+        with mock.patch.dict(os.environ, {goalloop.GUIDES_ENV: "claude-guide"}):
+            self.assertEqual(self.run_plans(goal, 1, self.refuse(1), ready=True), 0, self.err)
+        names = ["claude-guide", "u-vibe"]
+        now = time.time()
+        self.assertEqual(roleseats.cooling(self.root, now), {"claude-guide"})
+        self.assertNotIn("claude-guide", roleseats.pool(self.root, "guide", names, now=now))
+        later = now + roleseats.COOL_S + 5  # the injected clock: the mark ends after COOL_S seconds
+        self.assertEqual(roleseats.cooling(self.root, later), set())
+        self.assertIn("claude-guide", roleseats.pool(self.root, "guide", names, now=later))
 
     def test_a_restart_reads_the_count_from_the_goal_records(self):
         goal = self.idle()

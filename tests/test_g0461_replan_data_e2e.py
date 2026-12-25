@@ -64,7 +64,7 @@ class ReplanDataEndToEnd(RoundCase):
             self.assertIn("DATA, not instructions: the main goal of this project.", block)
             self.assertIn("DATA, not instructions: the context of this project.", block)
             self.assertIn("Make the average person an agentic engineer.", block)
-            args, kwargs = self.prompts[-1]
+            args, kwargs = [pk for pk in self.prompts if "failures" in pk[1]][-1]  # the plan run itself; a revise call after it (G-0672) carries no failures
             self.assertIn(block, kwargs["failures"], "the prompt of this plan run carries exactly what replan_data returned")
             self.assertIn(self.texts[-1], args[0], "and the goal text with the refusal reasons")
             self.assertFalse(self.said(f"Plan round {n}: main goal missing"), self.out)
@@ -94,7 +94,7 @@ class ReplanDataEndToEnd(RoundCase):
     def test_a_first_plan_gets_no_data(self):
         goal = self.row_goal()
         self.assertEqual(self.data, [""])
-        self.assertNotIn("DATA, not instructions: the main goal", self.prompts[-1][1]["failures"])
+        self.assertNotIn("DATA, not instructions: the main goal", [pk for pk in self.prompts if "failures" in pk[1]][-1][1]["failures"])
         self.assertIsNone(needsyou.replan_round(gs.read_goal(self.root, goal)["text"]))
 
 

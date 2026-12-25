@@ -174,7 +174,7 @@ def _blocked_words(b):
     command word. Never the text of the call."""
     if not isinstance(b, dict):
         return False
-    if set(b) not in (gs.BLOCK_KEYS, gs.BLOCK_KEYS | {"command"}):
+    if set(b) not in (gs.BLOCK_KEYS, gs.BLOCK_KEYS | {"command"}, gs.BLOCK_KEYS | {"tool"}):
         return False
     if not (isinstance(b.get("rule"), str) and re.fullmatch(gs.BLOCK_RULE_RX, b["rule"])):
         return False
@@ -182,6 +182,9 @@ def _blocked_words(b):
         return False
     if "command" in b and not (b["type"] in gs.BLOCK_SHELL_TYPES and isinstance(b["command"], str)
                                and re.fullmatch(gs.BLOCK_COMMAND_RX, b["command"])):
+        return False
+    if "tool" in b and not (b["type"] == "tool_other" and isinstance(b["tool"], str)
+                            and re.fullmatch(gs.BLOCK_TOOL_RX, b["tool"])):
         return False
     return True
 
@@ -297,6 +300,22 @@ def repeat_cause(events):
         cause, detail = pairs[-1]
         return {"cause": cause, ("path" if cause == "fix_scope" else "blocked"): detail}
     return None
+
+
+def last_try_no_commit(events):
+    """G-0677q: True when the last failed fix try of the task ended `no_commit` (the builder left nothing to commit). The
+    next try then goes to another builder, as a retry scheduler moves a failing job to another node (e2e32: the same Aider
+    builder failed three tries in a row, each exit 0 with no commit). Only events of the fixed shape count."""
+    last = None
+    for e in events or ():
+        if not isinstance(e, dict) or e.get("kind") != FIX_TRY_KIND or not isinstance(e.get("data"), dict):
+            continue
+        data = e["data"]
+        if not ({"try_n", "result"} <= set(data) <= {"try_n", "result", *FIX_TRY_OPTIONAL}):
+            continue
+        if _whole(data["try_n"]) and data["try_n"] >= 1 and data["result"] == "failed":
+            last = data.get("cause")
+    return last == "no_commit"
 
 
 def failed_tries(events):

@@ -43,7 +43,8 @@ _BUSY = {errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES}
 
 
 class RunLockBusy(UmwayiError):
-    """Another run holds the lock."""
+    """Another run holds the lock. `holder` is the short note the exclusive holder left in the lock file ("" when none)."""
+    holder = ""
 
 
 class RunLockUnavailable(UmwayiError):
@@ -58,6 +59,25 @@ BUSY_REASON = (
 
 def unavailable_reason(e: Exception) -> str:
     return f"The run lock {LOCK_REL} could not be taken ({e}), so nothing runs."
+
+
+HOLDER_MAX = 120  # G-0681d: the holder note is a short line, never longer
+
+
+def _holder_note() -> str:
+    """G-0681d (emulates `lslocks`: who holds which lock): pid and the first words of the command of an exclusive holder, one line."""
+    import sys
+    words = " ".join(str(a) for a in sys.argv[1:5]).replace("\n", " ").replace("\r", " ")
+    return f"pid {os.getpid()} {words}"[:HOLDER_MAX]
+
+
+def read_holder(fd) -> str:
+    """The note of the exclusive holder, or "" (a shared holder leaves none; a read that fails says nothing)."""
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        return os.read(fd, HOLDER_MAX + 8).decode("utf-8", "replace").split("\n")[0].strip()[:HOLDER_MAX]
+    except OSError:
+        return ""
 
 
 def work_lock_name(workdir) -> str:
@@ -87,11 +107,26 @@ def held(root: Path, name: str = LOCK_NAME, shared: bool = False):
             fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
         except OSError as e:
             if e.errno in _BUSY:
-                raise RunLockBusy(BUSY_REASON) from None
+                busy = RunLockBusy(BUSY_REASON)
+                busy.holder = read_holder(fd)  # G-0681d: a refused run names the holder of the lock
+                raise busy from None
             raise RunLockUnavailable("the operating system refused the lock") from None
+        noted = False
+        if not shared:  # G-0681d: an exclusive holder is the only one that can refuse a reader, so it is the only one that leaves a note
+            try:
+                os.ftruncate(fd, 0)
+                os.write(fd, (_holder_note() + "\n").encode("utf-8", "replace"))
+                noted = True
+            except OSError:
+                pass
         try:
             yield
         finally:
+            if noted:
+                try:
+                    os.ftruncate(fd, 0)
+                except OSError:
+                    pass
             try:
                 fcntl.flock(fd, fcntl.LOCK_UN)
             except OSError:

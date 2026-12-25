@@ -21,7 +21,7 @@ def plan(context, files, checks=("python3 -m unittest tests.test_a passes",)):
 
 
 def sizer(sizes):
-    return lambda path: sizes.get(path)
+    return lambda path: {"tests/test_a.py": 1, **sizes}.get(path)  # G-0611: the test module the checks name exists
 
 
 class TrimTests(unittest.TestCase):

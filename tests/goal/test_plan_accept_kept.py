@@ -45,7 +45,7 @@ class PlanAcceptKeptTests(cs.CmdCase):
         self.assertIsNone(g["refused"])
         del self.out[:]
         self.assertEqual(self.call("status", goal), 0)
-        self.assertTrue(any("has a plan that waits for you" in line for line in self.out))
+        self.assertTrue(any("has a plan that waits for the panel, which decides first" in line for line in self.out))
 
     def test_one_new_logbook_entry_names_goal_cost_and_old_budget_and_budget_equals_cost(self):
         goal = self.over_start()

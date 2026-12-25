@@ -124,7 +124,7 @@ class SettingsTests(PlantedGrowCase):
         self.assertEqual(maingoal._project_panel("/home/umwayi-self/root", path),
                          ("g-guide", "j-one", "j-two"))
         self.assertEqual(maingoal._project_panel("/home/umwayi-self/root"),
-                         ("u-guide", "u-opencode", "u-copilot", "u-droid", "u-bedrock-qwen", "u-bedrock-nova"))  # the shipped file: the self panel (Muse is benched by the owner's word of 2026-12-23; two Bedrock names seated by the owner's word of 2026-12-24)
+                         ("u-guide", "u-opencode", "u-copilot", "u-droid", "u-codex", "u-vibe", "u-agy", "u-cursor", "u-grok"))  # G-0669: u-codex and u-vibe stand in as read only judges. The shipped file: the self panel (Muse is benched by the owner's word of 2026-12-23; the two text only Bedrock names seated on 2026-12-24 were taken out again by the owner's revert)
 
     def test_a_named_file_seats_from_projects(self):
         from deploy import maingoal

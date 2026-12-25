@@ -73,7 +73,12 @@ class GapRowsAreRounds(Stuck):
         row = self.gaps()[0]
         gs.start_goal(self.root, gl._next_text(self.qctx()), "claude-guide", 20, when=self.when, now=int(self.clock()))  # no plan came of it
         cut = gs.list_goals(self.root)[-1]
-        self.assertIsNone(gl._next_row(self.qctx()), "the row is in work while the goal is alive")
+        # G-0681c (on purpose): a goal with no plan is in work only while its planning run can still be running (under gl.GHOST_AGE_S);
+        # older, it is a ghost and uses no round. The context here is the minute the goal was made.
+        young = gl.make_ctx(self.root, out=self.said.append, now=int(self.clock()))
+        self.assertIsNone(gl._next_row(young), "the row is in work while the goal is alive")
+        old = gl.make_ctx(self.root, out=self.said.append, now=int(self.clock()) + gl.GHOST_AGE_S)
+        self.assertEqual(gl._next_row(old).id, row.id, "a start that made no plan for 5 minutes is a ghost: the row is planned again")
         gs.stop_goal(self.root, cut, "owner", when=self.when, now=int(self.clock()))
         self.assertEqual(gl._next_row(self.qctx()).id, row.id)  # the stop frees the row for round 2
 

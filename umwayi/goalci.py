@@ -91,6 +91,25 @@ def runs_argv(gh, repo, sha):
                  "databaseId,headSha,status,conclusion,attempt,workflowName")
 
 
+def runs_api_argv(gh, repo, sha):
+    """G-0593: the same runs through the REST endpoint, for a gh that does not know `run list --commit` (the image installs gh
+    from apt; the flag is newer than the oldest apt gh). Needs the Actions: read permission, as `run list` does."""
+    if not (isinstance(gh, str) and gh.startswith("/")):
+        raise ValueError("bad gh")
+    if not (isinstance(repo, str) and _REPO.fullmatch(repo) and isinstance(sha, str) and _SHA.fullmatch(sha)):
+        raise ValueError("bad repo or commit")
+    return [gh, "api", f"repos/{repo}/actions/runs?head_sha={sha}&per_page=30"]
+
+
+def _api_rows(d):
+    """The rows of `read_runs_why` from a REST answer ({"workflow_runs": [...]}), or None when it is not that shape."""
+    rows = d.get("workflow_runs") if isinstance(d, dict) else None
+    if not isinstance(rows, list):
+        return None
+    return [{"databaseId": r.get("id"), "headSha": r.get("head_sha"), "status": r.get("status"), "conclusion": r.get("conclusion"),
+             "attempt": r.get("run_attempt"), "workflowName": r.get("name")} if isinstance(r, dict) else r for r in rows]
+
+
 def jobs_argv(gh, repo, run):
     """Reads the jobs of one workflow run (its latest attempt)."""
     if not _id(run):
@@ -143,12 +162,18 @@ def read_runs(gh, repo, sha):
     return runs
 
 
+RUNS_LINE = ""  # G-0593: the redacted last line of gh's stderr for the last `read_runs` that failed ("" otherwise)
 RUNS_WHY = ""  # G-0508: the word of the last `read_runs` ("" when it read them); a caller clears it before it asks
 
 
 def runs_word():
     """The word for a `read_runs` that gave None, "unknown" when none was kept."""
     return ghwhy.kept_word(RUNS_WHY, ghwhy.UNKNOWN)
+
+
+def runs_said():
+    """`; gh said: LAST LINE` for the log line of a `read_runs` that failed, "" when gh said nothing."""
+    return f"; gh said: {RUNS_LINE}" if RUNS_LINE else ""
 
 
 def read_runs_why(gh, repo, sha):
@@ -160,14 +185,25 @@ def read_runs_why(gh, repo, sha):
         argv = runs_argv(gh, repo, sha)
     except ValueError:
         return None, ghwhy.BAD_CALL
+    global RUNS_LINE
     goalpr.LAST_WHY = ""
+    RUNS_LINE = ""
     out = _ask(argv)
+    api = False
+    if out is None and goalpr.LAST_WHY in (ghwhy.FLAG, ghwhy.FIELD):  # G-0593: an old gh; the REST endpoint gives the same rows
+        first = goalpr.LAST_LINE
+        out, api = _ask(runs_api_argv(gh, repo, sha)), True
+        if out is None:
+            RUNS_LINE = first or goalpr.LAST_LINE
     if out is None:
+        RUNS_LINE = RUNS_LINE or goalpr.LAST_LINE
         return None, ghwhy.kept_word(goalpr.LAST_WHY, ghwhy.GH_ERROR)
     try:
         d = json.loads(out.decode("utf-8"))
     except (ValueError, UnicodeDecodeError, RecursionError):
         return None, ghwhy.NOT_JSON
+    if api:
+        d = _api_rows(d)
     if not isinstance(d, list):
         return None, ghwhy.NOT_LIST
     for r in d:
@@ -515,6 +551,8 @@ def start_block_of(ctx):
         return None
     unreadable = False
     for goal, _task, number, branch in sorted(mine, key=lambda m: m[2]):  # Q-0355: the first that holds a start back
+        if goalpr.panel_gave_to_owner(ctx.root, number):  # G-0639: the panel handed it to the owner; the owner is told once, the goal goes on
+            continue
         answer, head = goalpr.merge_answer(repo, number, branch)
         if head is None:
             if answer == "unreadable":
@@ -666,11 +704,12 @@ def _step(ctx, say, held, repair_s, said, at):
         why("ci_tried", f"CI: this head of pull request #{number} already had its one fix try, so no other starts.")
         return False
     rerun = next((d for d in done if d["step"] == "rerun"), None)
+    refused = rerun is not None and any(d["step"] == "rerun_refused" for d in done)  # G-0639: GitHub took no rerun, none is running
     global RUNS_WHY
     RUNS_WHY = ""
     runs = read_runs(gh, repo, head)
     if runs is None:
-        why("ci_runs", f"CI waits: the CI runs of pull request #{number} could not be read (reason {runs_word()}).")
+        why("ci_runs", f"CI waits: the CI runs of pull request #{number} could not be read (reason {runs_word()}{runs_said()}).")
         return False
     if not runs:
         why("ci_no_run", f"CI waits: pull request #{number} has no CI run for its head, apart from skipped ones.")
@@ -679,7 +718,7 @@ def _step(ctx, say, held, repair_s, said, at):
         why("ci_going", f"CI waits: a CI run of pull request #{number} is not finished.")
         return False
     again = None  # the run of the rerun, once GitHub shows its new attempt
-    if rerun is not None:
+    if rerun is not None and not refused:
         again = next((r for r in runs if r["databaseId"] == rerun["run"]), None)
         if (again is not None and again["attempt"] <= rerun["attempt"]) or (
                 again is None and runs[0]["databaseId"] < rerun["run"]):
@@ -835,8 +874,20 @@ def _rerun(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run
         _log(ctx, goal, task, "CI rerun attempt ended", f"Reruns asked for: {ran}. Accepted: {done}.")
     if done:
         say(f"CI: {what.format(number=number)} failed. Its failed jobs are rerun once.")
-    else:
-        say(f"CI: the rerun of pull request #{number} was not accepted. It is not tried again; rerun it yourself.")
+        return
+    # G-0639: no rerun is running, so nothing may say "no result yet". The refusal is recorded; the next pass takes the next
+    # step on its own (the one fix try of the failed shard), as a merge queue takes the next step when a retry is refused.
+    if not ran:
+        say(f"CI waits: the kill switch is on or cannot be read, so the rerun of pull request #{number} was not asked for.")
+        return
+    word = goalpr.LAST_WHY or ghwhy.GH_ERROR
+    line = goalpr.LAST_LINE
+    try:
+        _record(ctx, goal, task, "rerun_refused", number, head, run["databaseId"], run["attempt"])
+        nxt = "No rerun is running. The next pass takes the one fix try of the failed shard on its own; nothing is asked of you."
+    except (UmwayiError, OSError):
+        nxt = "It is not tried again."
+    say(f"CI: GitHub did not accept the rerun of pull request #{number} (reason {word}{': ' + line if line else ''}). {nxt}")
 
 
 def _second_goal_failure(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run, names,

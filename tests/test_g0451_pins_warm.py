@@ -122,7 +122,7 @@ class WarmTests(unittest.TestCase):
             n = container.warm_opencode_agents(self.PROJECT, lines.append, which=lambda name: "/usr/bin/opencode", runner=fake,
                                                agents_of=lambda root: ["oc-a", "oc-b"])
         self.assertEqual(n, 2)
-        self.assertEqual(lines, ["OpenCode warm up: oc-a ok (0 s)", "OpenCode warm up: oc-b ok (0 s)"])
+        self.assertEqual(lines, ["OpenCode warm up: 2 agents ok (0 s)"])  # G-0613
         for (argv, env), name in zip(calls, ("oc-a", "oc-b")):
             self.assertIn(f"OPENCODE_DB={self.PROJECT.home}/root/.umwayi/opencode/{name}.db".replace("/private", ""), " ".join(argv).replace("/private", ""))
             self.assertEqual(argv[-2:], ["/usr/bin/opencode", "models"])

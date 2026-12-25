@@ -134,7 +134,7 @@ def groups(root, clis, route_of, signed, now=None) -> tuple:
     return tuple(working), tuple(unprobed), tuple(out_)
 
 
-def line(project_id, working, unprobed, not_signed, off=(), missing=()) -> str:
+def line(project_id, working, unprobed, not_signed, off=(), missing=(), pending=False) -> str:
     def part(names):
         return "(" + (", ".join(names) if names else "none") + ")"
     extra = ""
@@ -142,5 +142,8 @@ def line(project_id, working, unprobed, not_signed, off=(), missing=()) -> str:
         extra += f", {len(off)} switched off {part(off)}"
     if missing:
         extra += f", {len(missing)} not installed {part(missing)}"
+    # G-0655: before the seed step the agents file cannot be read, so no sign in mark exists yet: "0 not signed in" would count nothing
+    signed_out = ("not signed in: not checked yet, the sign in probes run after the seed step" if pending and not not_signed
+                  else f"{len(not_signed)} not signed in {part(not_signed)}")
     return (f"project {project_id}: helpers in use: {len(working)} working {part(working)}, {len(unprobed)} signed in and "
-            f"not probed {part(unprobed)}, {len(not_signed)} not signed in {part(not_signed)}{extra}.")
+            f"not probed {part(unprobed)}, {signed_out}{extra}.")

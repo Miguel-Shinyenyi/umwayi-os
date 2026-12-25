@@ -127,7 +127,8 @@ class RestartBudgetTests(restart.LoopRestartTests):
 
     def test_open_mode_restarts_over_the_cap(self):
         d = self.spent_after_first_panel(self.interrupt(), 60)
-        with mock.patch.object(driver.budget, "open_mode", lambda root, day: True):
+        with mock.patch.object(driver.budget, "open_mode", lambda root, day: True), \
+                mock.patch.object(driver.budget, "open_mode_read", lambda root, day: True):  # G-0593: over_cap reads the mode with open_mode_read
             d.run()
         self.assertEqual(len(self.again()), 1, self.out)
 

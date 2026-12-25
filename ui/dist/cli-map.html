@@ -165,6 +165,12 @@
           <li data-path="schedule remove"><span class="row"><span class="name">remove</span><span class="what">remove the two unit files umwayi wrote for one entry (asks the rules)</span></span></li>
         </ul>
       </details></li>
+      <li data-path="panel"><details><summary class="row"><span class="name">panel</span><span class="what">the panel's backups (owner commands): list them, or put one back</span></summary>
+        <ul>
+          <li data-path="panel backups"><span class="row"><span class="name">backups</span><span class="what">list the panel's backups (kept 30 days)</span></span></li>
+          <li data-path="panel revert"><span class="row"><span class="name">revert</span><span class="what">put the old bytes of a backup back, when the files were not changed again</span></span></li>
+        </ul>
+      </details></li>
       <li data-path="budget"><details><summary class="row"><span class="name">budget</span><span class="what">the budget governor (units.yaml, the ledger in the logbook)</span></summary>
         <ul>
           <li data-path="budget validate"><span class="row"><span class="name">validate</span><span class="what">check units.yaml, every problem with a line number (writes nothing)</span></span></li>
@@ -264,7 +270,7 @@
     </ul>
   </nav>
   <footer>
-    <p>33 groups and 112 commands.</p>
+    <p>34 groups and 114 commands.</p>
     <p>Made from the command line when the page was built. To refresh it, run <code>python ui/tools/cli_map.py</code> and then <code>node build.mjs</code> in <code>ui</code>.</p>
   </footer>
 </main>

@@ -137,3 +137,31 @@ class BuilderCardTests(unittest.TestCase):
         text = self.prompt(False)
         self.assertIn("Commit your work on this branch", text)
         self.assertNotIn(gr.SUPERVISOR_COMMITS_LINE, text)
+
+
+class FastNoCommitLastLineTests(StartCase):
+    """G-0586: an exit 0 with no commit shows the last line the helper printed, as redacted plain words."""
+
+    def line_for(self, printed):
+        goal = self.approved(1)
+        with mock.patch.object(gr._Run, "supervisor_commits", lambda self: False):
+            seen = []
+            with mock.patch.object(gr._Run, "say", lambda self, text: seen.append(text)):
+                self.run_task(goal, "T-01", [{"steps": [{"print": printed}, {"exit": 0}], "spend": 5}])
+        lines = [t for t in seen if "and no commit (exit class " in t]
+        self.assertEqual(len(lines), 1, seen)
+        return lines[0]
+
+    def test_the_last_line_is_added(self):
+        line = self.line_for("I could not find the file named in the task")
+        self.assertIn("; last line: I could not find the file named in the task.", line)
+
+    def test_a_secret_and_an_email_are_redacted(self):
+        line = self.line_for("sk-" + "a1b2c3d4e5f6g7h8i9j0k1l2m3n4 mail me at someone@example.com")
+        self.assertNotIn("a1b2c3d4e5f6g7h8i9j0", line)
+        self.assertNotIn("someone@example.com", line)
+
+    def test_it_is_cut_at_200_characters(self):
+        line = self.line_for(" ".join(["word"] * 100))
+        said = line.split("last line: ", 1)[1]
+        self.assertLessEqual(len(said), 201)

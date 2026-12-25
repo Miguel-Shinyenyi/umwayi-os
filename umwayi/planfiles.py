@@ -162,6 +162,31 @@ def missing_faults(root, tasks, names=None) -> dict:
     return out
 
 
+_REFUSED_TITLES = re.compile(r"change these tasks: (.*?)(?:\. (?:Add these files|Suggested Files)|\.?$)", re.S)
+_TITLE_KEY = 60  # characters of a task sentence that must differ from a refused one: the record cuts titles, so the head decides
+
+
+def _sentence_key(text) -> str:
+    return " ".join(str(text).split()).casefold()[:_TITLE_KEY]
+
+
+def repeated_refused(goal_text, tasks) -> dict:
+    """Q-1323: for a replan, the task ids whose sentence is still one the judges asked to change. `goal_text` is the replan goal text, which
+    holds `change these tasks: A; B.` (`needsyou.replan_block`); `tasks` are `(id, text, files, context)` as in `faults`, `text` leading
+    with the task sentence. Returns {task id: one fixed line}. Empty for a first plan or a text with no such list. Reads nothing."""
+    m = _REFUSED_TITLES.search(goal_text) if isinstance(goal_text, str) else None
+    if not m:
+        return {}
+    refused = {_sentence_key(t) for t in m.group(1).split("; ") if t.strip()}
+    refused.discard("")
+    out = {}
+    for task_id, text, _files, _context in tasks:
+        if isinstance(task_id, str) and task_id.isprintable() and len(task_id) <= 16 and _sentence_key(text) in refused:
+            out[task_id] = (f"{task_id} still has the sentence the judges asked to change: write the change they asked for in this task, "
+                            "not the same task again.")
+    return out
+
+
 def faults(root, tasks, names=None) -> dict:
     """For each task `(id, text, files, context)`: the fixed fault lines, or nothing. The hard missing-file lines
     (`missing_faults`) send the plan back to the planner once; the `elsewhere` line of each name of the task that
@@ -191,6 +216,21 @@ def faults(root, tasks, names=None) -> dict:
     return out
 
 
+NEAR_MAX = 5
+
+
+def _near_names(defined, text) -> str:
+    """G-0671 (B38): a big file told the planner nothing but a count. Add the few names of the file that the task's words match (a name
+    written as code, or a part of the name the words use), so the planner has a place to start. "" when none match. Pure."""
+    text = text if isinstance(text, str) else ""
+    written = mentioned(text)
+    words = {w for w in re.findall(r"[a-z][a-z0-9]{4,}", text.lower())}
+    near = [n for n in defined
+            if n.lower() in written or any(part in words for part in n.lower().split("_") if len(part) >= 5)]
+    near = [n for n in near if isinstance(n, str) and n.isprintable()][:NEAR_MAX]
+    return f" The task's words match: {', '.join(near)}." if near else ""
+
+
 def facts(root, tasks, names=None) -> dict:
     """For each task `(id, text, files, context)`: the lines a judge is given, or none. A listed Python file that is
     there: the names it defines. A listed file that is not there: that it is new. Then the names of the task that are
@@ -207,8 +247,10 @@ def facts(root, tasks, names=None) -> dict:
                 lines.append(f"{f} is not in the tree: the task makes it.")
                 continue
             defined = names_in(body)
-            shown = ", ".join(defined[:MAX_NAMES]) + (f" and {len(defined) - MAX_NAMES} more" if len(defined) > MAX_NAMES else "")
-            lines.append(f"{f} defines: {shown or 'nothing'}.")
+            if len(defined) > MAX_NAMES:  # Q-1301: a cut list of a big file told nothing; the count says the file is large
+                lines.append(f"{f} defines {len(defined)} names: too many to list." + _near_names(defined, text))
+                continue
+            lines.append(f"{f} defines: {', '.join(defined) or 'nothing'}.")
         for name, homes in elsewhere(text, list(files or ()) + list(context or ()), names):
             lines.append(f"The task's words match the name {name}, which is defined in {', '.join(homes)}: a file the "
                          "task does not list.")
@@ -254,3 +296,26 @@ def suggested_files(listed, missing, earlier=()) -> list:
         if isinstance(path, str) and _PATH.fullmatch(path) and path not in out:
             out.append(path)
     return out[:MAX_SUGGESTED]
+
+
+_TEST_PATH = re.compile(r"\btests/[A-Za-z0-9_/.-]{1,160}\.py\b")
+_NAMED = re.compile(r"`([A-Za-z_][A-Za-z0-9_]{5,})`|\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+){1,})\b")
+
+
+def already_done(root, text, names=None) -> str:
+    """Q-1301: a fixed reason when the work a queue row names is already in the tree, else an empty string. The row must name at least
+    one test file and one symbol (a name in backticks or a constant in capitals with an underscore); it counts as done only when EVERY
+    named test file exists and EVERY named symbol is defined in the tree. A row that names no test file or no symbol is never judged
+    here, and a name that is missing means the work is still to do. Reads only."""
+    text = text if isinstance(text, str) else ""
+    tests = sorted(set(_TEST_PATH.findall(text)))
+    symbols = sorted({(m.group(1) or m.group(2)) for m in _NAMED.finditer(text)} - {"README", "TODO"})
+    if not tests or not symbols:
+        return ""
+    for rel in tests:
+        if _read(root, rel) is None:
+            return ""
+    names = index(root) if names is None else names
+    if any(sym.lower().strip("_") not in names for sym in symbols):
+        return ""
+    return f"the tree already has {', '.join(tests[:2])} and {len(symbols)} named name(s)"

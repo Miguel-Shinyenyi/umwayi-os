@@ -115,7 +115,7 @@ class ProxyBase(unittest.TestCase):
         self.make()
 
     def make(self, **kw):
-        args = dict(usage_file=self.usage, stop_file=self.stop, upstream=("127.0.0.1", self.up.port, False), log=self.logs.append)
+        args = dict(fold_s=0, usage_file=self.usage, stop_file=self.stop, upstream=("127.0.0.1", self.up.port, False), log=self.logs.append)
         args.update(kw)
         self.proxy = bp.Proxy(REAL_ID, REAL_SECRET, LOCAL, **args)
         self.server = bp.serve(self.proxy)
@@ -142,7 +142,7 @@ class RoutingTests(ProxyBase):
         self.assertEqual(data, STREAM_BYTES)
         got = self.up.seen[0]
         self.assertEqual(got["path"], f"/model/{GPT_PATH}/converse")
-        self.assertEqual(got["body"], b'{"messages":[]}')
+        self.assertEqual(json.loads(got["body"]), {"messages": [], "inferenceConfig": {"maxTokens": bp.out_cap(GPT)}})  # G-0582: the output cap is injected
         auth = got["headers"]["authorization"]
         self.assertIn("Credential=" + REAL_ID + "/", auth)
         self.assertIn("/us-east-1/bedrock/aws4_request", auth)

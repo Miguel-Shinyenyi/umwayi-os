@@ -23,7 +23,7 @@ class StartTests(cs.CmdCase):
         g = gs.read_goal(self.root, goal)
         self.assertIsNotNone(g["plan"])
         self.assertFalse(g["approved"])
-        self.assertIn(f"Goal {goal} has a plan that waits for you.", "\n".join(self.out))
+        self.assertIn(f"Goal {goal} has a plan that waits for the panel, which decides first.", "\n".join(self.out))  # G-0635: the panel is on in this test, so the plan waits for the panel, which decides first (the old text is the panel-off wording)
         self.assertIn("T-02", "\n".join(self.out))
 
     def test_a_refused_plan_is_exit_2(self):
@@ -384,7 +384,9 @@ class FirstRunFindingsTests(cs.CmdCase):
                 self.setUp()
                 goal = self.g_approved()
                 steps = rs.builder_steps(goal, "T-01", files=files, status=status)
-                self.call("run", goal, scripts=[{"steps": steps, "spend": 1}])
+                # G-0587: umwayi writes a missing part itself, so the cause shows only when that write fails
+                with mock.patch("umwayi.goalcommit.write_status_part", lambda *a: False):
+                    self.call("run", goal, scripts=[{"steps": steps, "spend": 1}])
                 [entry] = [e for e in self.entries() if "running to failed" in e.added]
                 self.assertIn(f"Cause: {want}.", entry.checked)
 

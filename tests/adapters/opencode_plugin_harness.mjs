@@ -42,6 +42,7 @@ const describe = (e) => ({ threw: true, name: e && e.name, message: e && e.messa
 function makeCtx(spec, record) {
   const real = {
     options: spec.options,
+    location: spec.location,
     tool: {
       hook(name, callback) {
         if (name !== "execute.before") throw new Error("fake ctx: the plugin asked for the tool hook " + name)

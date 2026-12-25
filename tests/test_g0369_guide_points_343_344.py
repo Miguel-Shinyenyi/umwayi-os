@@ -193,7 +193,7 @@ class TrimNamedFileTests(unittest.TestCase):  # G-0344 point 2
         sizes = {"a.py": 150 * KB, "b.py": 100 * KB}
         trimmed = []
         packets = gp.parse_plan(self.plan("Change a.py so it says more.", ["a.py", "b.py"], ["a.py", "b.py"]),
-                                file_size=sizes.get, trimmed=trimmed)
+                                file_size={"tests/test_a.py": 1, "tests/test_b.py": 1, **sizes}.get, trimmed=trimmed)
         self.assertEqual(packets[0].context, ("a.py",))  # b.py went, a.py is named and stays
         self.assertEqual(trimmed[0]["dropped"], 1)
 
@@ -202,13 +202,13 @@ class TrimNamedFileTests(unittest.TestCase):  # G-0344 point 2
         trimmed = []
         packets = gp.parse_plan(self.plan("Do the change.", ["a.py", "b.py"], ["a.py", "b.py"],
                                           checks=("python3 -m unittest tests.test_b passes and b.py is the one that changes",)),
-                                file_size=sizes.get, trimmed=trimmed)
+                                file_size={"tests/test_a.py": 1, "tests/test_b.py": 1, **sizes}.get, trimmed=trimmed)
         self.assertEqual(packets[0].context, ("b.py",))  # a.py went (largest unnamed), b.py is named in a check and stays
 
     def test_when_only_named_files_could_go_the_plan_is_refused_as_before(self):
         sizes = {"a.py": 150 * KB, "b.py": 100 * KB}
         with self.assertRaises(gp.PlanError):
-            gp.parse_plan(self.plan("Change a.py and b.py.", ["a.py", "b.py"], ["a.py", "b.py"]), file_size=sizes.get, trimmed=[])
+            gp.parse_plan(self.plan("Change a.py and b.py.", ["a.py", "b.py"], ["a.py", "b.py"]), file_size={"tests/test_a.py": 1, "tests/test_b.py": 1, **sizes}.get, trimmed=[])
 
 
 class DocTests(unittest.TestCase):

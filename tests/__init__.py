@@ -4,3 +4,4 @@ import os
 
 os.environ.setdefault("UMWAYI_ORIENT", "0")
 os.environ.setdefault("UMWAYI_PRIOR_ART", "0")  # G-0395: the tests that make plans carry no prior_art line; the tests of the check turn it on by name
+os.environ.setdefault("UMWAYI_RESEARCH", "0")  # G-0657: answers need a Sources line only where the tests of the check turn it on by name

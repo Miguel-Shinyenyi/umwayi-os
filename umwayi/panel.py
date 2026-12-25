@@ -28,7 +28,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from umwayi import kill, logbook, routeplatform, rules, watched
+from umwayi import kill, logbook, routeplatform, rules, shadowresolve, watched
 from umwayi.rolerotation import take
 
 SOURCE = "umwayi panel"
@@ -60,10 +60,44 @@ def read_only_block(blocked) -> bool:
     return kind in READ_TYPES or (kind in SHELL_TYPES and blocked.get("command") in READ_COMMANDS)
 
 
+NO_RULE_WRITE_TYPES = ("tool_write", "tool_edit", "tool_multiedit")
+
+
+def no_rule_write(blocked) -> bool:
+    """G-0620 (the owner in chat, 2026-12-25): True for the fixed words of a block where NO rule matched (`rule` is `none`) and the
+    answer was Ask me first, on a write or edit. A guard file, a secret file and an owner command each have a No rule, so a block with
+    a rule id never reaches here: `none` means no guard rule matched either. Anything else is False."""
+    return (isinstance(blocked, dict) and blocked.get("rule") == "none" and blocked.get("answer") == "Ask me first"
+            and blocked.get("type") in NO_RULE_WRITE_TYPES)
+
+
+def owner_why(reason, blocked=None, earlier=0, tester_passed=False) -> str:
+    """G-0610: one fixed plain phrase of why `may_answer` left a wait to the owner, from the same fields it reads. Names only."""
+    if reason == "ask":
+        if earlier:
+            return "a second wait of this kind"
+        if isinstance(blocked, dict) and blocked.get("answer") == "No":
+            return "a rule blocks a tool that is not a read"
+        return "a rule asks the owner"
+    if reason == "unclear":
+        return "a second wait of this kind" if earlier else ("the tester did not pass" if not tester_passed else "the owner decides")
+    if reason == "fix_cap":
+        return "the fix cap is reached"
+    if reason == "leftover":
+        return "work is left over"
+    return "the owner decides"
+
+
 PLAIN_REASON = "leftover"  # the owner, 2026-12-14 (fewer asks): a leftover wait with nothing in the way is a retry too
 
 
-def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False, swap=False) -> bool:
+def owner_path_block(blocked) -> bool:
+    """G-0631: the fixed words of a block where no rule matched but the write named a path of the never list (`rules.names_owner_path`)."""
+    return (isinstance(blocked, dict) and blocked.get("rule") == "owner-path" and blocked.get("answer") == "Ask me first"
+            and blocked.get("type") in NO_RULE_WRITE_TYPES)
+
+
+def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False, swap=False, unanimous=False, shadow=False, retest=False) -> bool:
     """May the panel answer a task that needs the owner? A retry (busy, stale) as before; once for a task, an
     `ask` whose block is `read_only_block`; and, once for a task, a `leftover` wait that is `plain`: the caller looked
     and nothing is left over but the task's own branch (`panelstep.plain_leftover`), so a yes only starts the task again
@@ -71,14 +105,23 @@ def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False
     (`panelstep.tester_all_passed`), so a yes only answers a result the tester already passed. `earlier`: how many
     votes on an answer this task already had. A second such wait goes to the owner: a task that stops the same way
     twice needs a person. G-0437: and, once for a task, a `fix_cap` wait when `swap` is True: the caller found that the last tries
-    ended in a helper fault and that another builder can go on (`needsyou.infra_failure`, `needsyou.next_builder`)."""
+    ended in a helper fault and that another builder can go on (`needsyou.infra_failure`, `needsyou.next_builder`).
+    G-0620 (the owner in chat, 2026-12-25): an `unclear` wait with a passed tester is also answered on a later wait when
+    `unanimous` (both judges said accept), and, once for a task, an `ask` wait is answered when `no_rule_write(blocked)`.
+    G-0631 (the owner in chat, 2026-12-25): in shadow mode (`shadow` True) an owner path block is answered too, after a backup
+    (`panelbackup`). A block with the answer No (a rule) is never answered here, in shadow mode or not.
+    G-0653: in shadow mode an `unclear` wait is also answered once (`earlier` 0) when `retest`: the caller found every recorded check unclear and
+    another tester on another route (`needsyou.next_tester`); the yes starts the task again with that tester."""
     if reason == "fix_cap":
         return swap is True and earlier == 0
     if reason == PLAIN_REASON:
         return plain is True and earlier == 0
     if reason == "unclear":
-        return tester_passed is True and earlier == 0
-    return reason in ANSWER_REASONS or (reason == "ask" and earlier == 0 and read_only_block(blocked))
+        return ((tester_passed is True and (earlier == 0 or unanimous is True)) or (shadow is True and shadowresolve.unclear_ok(earlier, unanimous))  # G-0646
+                or (shadow is True and retest is True and earlier == 0))  # G-0653
+    return reason in ANSWER_REASONS or (reason == "ask" and earlier == 0 and (read_only_block(blocked) or no_rule_write(blocked)
+                                                                      or (shadow is True and (owner_path_block(blocked)
+                                                                                              or shadowresolve.ask_ok(blocked)))))  # G-0646
 # The helpers that may sit on a panel. A panel is the agents the owner names: of two or more of these helpers (the owner,
 # 2026-12-12: "switch the panel number dynamically, in case later on I add other helpers, it is easy to add and remove
 # helpers from the panel list"). To let a new helper sit, add its platform word here; to seat or unseat one, change the
@@ -124,6 +167,18 @@ class PanelError(Exception):
     """A value of the panel is outside its fixed shape. One line, never a helper's text."""
 
 
+class PanelWait(PanelError):
+    """G-0677p (e2e32, ten times): too few helpers are ready to give two judges. A wait, not a fault. `names` are the ready agents."""
+
+    def __init__(self, message, names=()):
+        super().__init__(message)
+        self.names = tuple(names)
+
+    def line(self) -> str:
+        n = len(self.names)
+        return f"the panel waits: only {n} helper{'' if n == 1 else 's'} ready ({', '.join(self.names) or 'none'})"
+
+
 @dataclass(frozen=True)
 class Roles:
     builder: str
@@ -155,7 +210,7 @@ def draw(seed: str, names, key: str = "") -> Roles:
     return Roles(order[0], (order[1], order[2]))
 
 
-MAX_PANEL = 6
+MAX_PANEL = 10  # G-0672n (owner, 2026-12-25): ten, the nine readers of project self (Claude Code, OpenCode, Copilot, Droid, Codex, Vibe, Antigravity, Cursor, Grok) and one spare; was six
 
 
 def platforms_problem(platforms) -> str | None:
@@ -231,7 +286,7 @@ def pick(seed: str, key: str, author: str, author_platform, members, constant=No
         return Roles(author, (others[0], others[1]), False, reserve)
     own = sorted(by_helper.get(author_platform, ()), key=rank)
     if not others or not own:
-        raise PanelError("a helper of the panel has no agent that may judge")
+        raise PanelWait("a helper of the panel has no agent that may judge", sorted(n for ns in by_helper.values() for n in ns))
     judges = sorted((others[0], own[0]), key=rank)
     return Roles(author, (judges[0], judges[1]), True)
 
@@ -383,16 +438,19 @@ def decide_plan(first: Verdict | None, second: Verdict | None, round_n: int = 1)
     return {MERGE: "approve", FIX: "refuse"}.get(what, what)
 
 
-def never_delegated(paths, actions=()) -> str | None:
+def never_delegated(paths, actions=(), shadow=False) -> str | None:
     """The fixed word of why this change is the owner's alone, or None. `paths` are the changed files of the pull request
     (or the files a plan names); `actions` are words of NEVER_ACTIONS that the change does. A path that cannot be read as
-    a plain relative path is the owner's: closed."""
+    a plain relative path is the owner's: closed. G-0631 (the owner in chat, 2026-12-25): with `shadow` True no path is on the
+    list: the panel decides and `panelbackup` saves the original first. The named actions (money, secrets, publish) are rules and stay."""
     for a in actions or ():
         if a in NEVER_ACTIONS:
             return a
     for p in paths or ():
         if not isinstance(p, str) or not p or p.startswith("/") or ".." in p.split("/") or len(p) > 400:
             return "path_unclear"
+        if shadow is True:
+            continue
         if p in CI_LISTS:
             continue
         if p in watched.FILES or any(p == t or p.startswith(t + "/") for t in watched.TREES):
@@ -448,10 +506,10 @@ def ask_merge_full(root, goal: str, task: str, number: int, cls: str, when: str)
     return decision.answer, logged, decision.reason
 
 
-def panel_result(paths, first, second, round_n, conditions: dict, roles: Roles | None, actions=()) -> tuple:
+def panel_result(paths, first, second, round_n, conditions: dict, roles: Roles | None, actions=(), shadow=False) -> tuple:
     """What the panel would do with one pull request, before the gate is asked: (`merge` | `fix` | `again` | `owner`, word).
     The never list and the conditions come before the vote, so no pair of accepts gets past them."""
-    never = never_delegated(paths, actions)
+    never = never_delegated(paths, actions, shadow)
     if never:
         return OWNER, never
     what, codes = decide(first, second, round_n)
@@ -480,7 +538,7 @@ def shadow_row(number: int, cls: str, result: str, owner_merged: bool, fixed_lat
 
 
 def vote_row(kind: str, goal: str, task: str | None, result: str, owner_yes: bool | None, roles: Roles | None = None,
-             first=None, second=None, round_n: int = 1) -> dict:
+             first=None, second=None, round_n: int = 1, fixed_later: bool = False) -> dict:
     """One shadow line for a vote on a plan or on an answer. `result` is `merge` for two accepts, `fix` for two rejects,
     else `owner`. `owner_yes` is what the owner really did (approved, or answered yes), or None while that is not known:
     such a row is pending and counts for nothing. With `roles` it also keeps the round and both judges with their
@@ -488,7 +546,7 @@ def vote_row(kind: str, goal: str, task: str | None, result: str, owner_yes: boo
     if kind not in ("plan", "answer") or result not in (MERGE, FIX, AGAIN, OWNER):
         raise PanelError("a vote row is for a plan or an answer")
     key = f"{kind}:{goal}" + (f":{task}" if task else "")
-    row = {"id": key, "class": kind, "panel": result, "owner_merged": owner_yes, "fixed_later": False,
+    row = {"id": key, "class": kind, "panel": result, "owner_merged": owner_yes, "fixed_later": bool(fixed_later),  # G-0674a (Q-1312): set from the outcome by `shadow.settle`
            "match": None if owner_yes is None else (result == MERGE) == bool(owner_yes)}
     if roles is not None:
         if roles_problem(roles) or round_n not in (1, 2):
@@ -537,6 +595,21 @@ def may_turn_on(rows, cls: str, needed: int = SHADOW_NEEDED) -> tuple:
     newest = mine[-needed:]
     fixed = any(r.get("panel") == MERGE and r.get("fixed_later") for r in mine)  # G-0418: a merge that needed a fix stays a block
     return (len(mine) >= needed and not fixed and all(r.get("match") is True for r in newest)), len(good)
+
+
+def shadow_gate_open(rows, cls: str, needed: int = SHADOW_NEEDED, shadow: bool = False) -> bool:
+    """G-0651 (the owner, 2026-12-25: shadow mode should iterate and solve, not wait for rows): the one test of the track
+    record gate. In shadow mode no owner decision ever arrives, so the rows never settle and the gate would hold for ever:
+    it is open there, and every other condition of the act (two accepts, backup, veto window, CI, Yes rule, kill switch)
+    still holds. Outside shadow mode it is `may_turn_on`."""
+    return True if shadow else may_turn_on(rows, cls, needed)[0]
+
+
+def gate_words(rows, cls: str, needed: int = SHADOW_NEEDED) -> str:
+    """The plain words of a closed track record gate (G-0651): how many agreeing rows there are and when the panel acts alone."""
+    if not needed_ok(needed):
+        needed = SHADOW_NEEDED
+    return f"the panel has {may_turn_on(rows, cls, needed)[1]} of {needed} agreeing {cls} rows, it acts alone after {needed}"  # G-0658: a comma, not a semicolon: `notify.safe` refuses a semicolon and the notice was never sent
 
 
 def votes_of(roles: Roles, first, second) -> list:

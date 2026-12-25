@@ -48,14 +48,15 @@ class RoundsAndJudges(RoundCase):
         self.assertEqual(gs.MAX_PLAN_ROUNDS, 6)
         self.assertEqual(needsyou.MAX_PLAN_ROUNDS, 6)
 
-    def test_a_reply_with_text_and_no_line_counts_as_a_real_reject_unclear_and_seats_no_reserve(self):
+    def test_a_reply_with_text_and_no_line_is_an_abstention_and_a_reserve_sits_in(self):
+        # G-0681d (RC-09) on purpose: the plan vote path counted this as a reject `unclear`; it is an abstention like the queue vote path
         self.reserve = "spare-judge"
-        self.verdicts = {"muse-code": "reject", "opencode": "prose"}
+        self.verdicts = {"muse-code": "reject", "opencode": "prose", "spare-judge": "reject"}
         goal = self.row_goal()
-        self.assertEqual(self.vote(goal), "replan", self.out)
-        self.assertTrue(self.said("Panel: judge opencode gave no verdict line, counted as reject (unclear)."), self.out)
-        self.assertFalse(self.said("sits in for"), self.out)
-        self.assertEqual(gs.read_goal(self.root, goal)[gs.REASONS_KEY]["words"], {"tests_missing": 1, "unclear": 1})
+        self.vote(goal)
+        self.assertTrue(self.said("Panel: judge opencode gave no verdict line, counted as an abstention (unclear), another helper is asked in its place."), self.out)
+        self.assertFalse(self.said("counted as reject"), self.out)
+        self.assertNotIn("unclear", gs.read_goal(self.root, goal).get(gs.REASONS_KEY, {}).get("words", {}))
 
     def test_one_accept_and_one_unclear_reject_does_not_loop_the_plan(self):
         self.verdicts = {"muse-code": "accept", "opencode": "prose"}

@@ -85,11 +85,11 @@ class DeployFolderTests(unittest.TestCase):
                 continue
             self.assertIsNone(re.search(r"(?i)devpost|linkedin|twitter|x\.com|pypi\.org/legacy|npm publish|gh release", code), name)
 
-    def test_processes_are_started_by_eleven_files_with_fixed_argument_lists(self):
+    def test_processes_are_started_by_twelve_files_with_fixed_argument_lists(self):
         # storyclip.py (the owner, 2026-12-12) starts vhs, ffmpeg, ffprobe and gh, each with a fixed argument list
         starters = sorted(name for name, code in self.sources().items() if "subprocess" in code)
         self.assertEqual(starters, ["accountwire.py", "bedrock_bench.py", "container.py", "driver.py", "first_goal.py", "modal_app.py", "panelstep.py",
-                                    "proof.py", "proxylaunch.py", "safety.py", "shadow.py", "storyclip.py"])  # proxylaunch.py (G-0560, owner stop): starts the credential proxy with a fixed argument list; accountwire.py: one fixed list argv, the queue add; bedrock_bench.py (G-0550): the owner's bench, one fixed `aws bedrock-runtime converse` argv list
+                                    "proof.py", "proxylaunch.py", "safety.py", "shadow.py", "signin_assist.py", "storyclip.py"])  # signin_assist.py (G-0596, owner stop): the sign in probes and logins, each a program name and fixed words, no shell. proxylaunch.py (G-0560, owner stop): starts the credential proxy with a fixed argument list; accountwire.py: one fixed list argv, the queue add; bedrock_bench.py (G-0550): the owner's bench, one fixed `aws bedrock-runtime converse` argv list
         for name, code in self.sources().items():
             self.assertNotIn("shell=True", code, name)
             self.assertNotIn("os.system", code, name)

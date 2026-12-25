@@ -58,7 +58,7 @@ class TemplateTests(Case):
         self.assertTrue(g["approved"])
         self.assertEqual((g["builder"], g["tester"]), ("claude-build", "kiro-test"))
         packet = gs.read_task(self.root, goal, "T-01")["packet"]
-        self.assertEqual((packet["model"], packet["effort"], packet["budget_uu"]), ("sonnet", "high", 30))
+        self.assertEqual((packet["model"], packet["effort"], packet["budget_uu"]), ("sonnet", "high", 150))  # G-0681f: no past task, so the size class table (150 UU for 1-3 files) replaces the floor of 30
 
     def test_the_builders_take_their_turn_after_the_last_builder_of_the_template(self):
         self.put(last_builder="claude-build")

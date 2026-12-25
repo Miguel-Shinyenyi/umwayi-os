@@ -76,7 +76,7 @@ def _fix_try_blocked(v):
     from umwayi import goalstate as gs
     if not isinstance(v, dict):
         return False
-    if set(v) not in (gs.BLOCK_KEYS, gs.BLOCK_KEYS | {"command"}):
+    if set(v) not in (gs.BLOCK_KEYS, gs.BLOCK_KEYS | {"command"}, gs.BLOCK_KEYS | {"tool"}):
         return False
     if not (isinstance(v.get("rule"), str) and re.fullmatch(gs.BLOCK_RULE_RX, v["rule"])):
         return False
@@ -84,6 +84,9 @@ def _fix_try_blocked(v):
         return False
     if "command" in v and not (v["type"] in gs.BLOCK_SHELL_TYPES and isinstance(v["command"], str)
                                and re.fullmatch(gs.BLOCK_COMMAND_RX, v["command"])):
+        return False
+    if "tool" in v and not (v["type"] == "tool_other" and isinstance(v["tool"], str)
+                            and re.fullmatch(gs.BLOCK_TOOL_RX, v["tool"])):
         return False
     return True
 
@@ -107,7 +110,7 @@ def _guide_checks(v):
 
 
 CI_KIND = "ci"  # G-0077: what the goal loop did about the CI of a published pull request (umwayi/goalci.py)
-CI_STEPS = ("rerun", "flake", "fix", "unstarted", "no_names")
+CI_STEPS = ("rerun", "flake", "fix", "unstarted", "no_names", "rerun_refused")
 MAX_CI_NAMES = 10
 _CI_NAME = re.compile(r"tests(?:\.[A-Za-z_][A-Za-z0-9_]{0,99}){2,10}")
 _CI_LINE = "CI failed: "
@@ -157,6 +160,7 @@ MAIN_MERGE_KIND = "main_merge"  # G-0081: how the goal loop ended the merge of m
 # (Q-0543: also into the branch of a task in review whose publish said the merge conflicts, before any pull request is open)
 MAIN_MERGE_RESULTS = ("pushed", "asked", "try")  # `try` (G-0127): written before the one fix try of a conflict
 PR_CLOSED_KIND = "pr_closed"  # Q-0646: the loop found the task's pull request CLOSED on GitHub without a merge
+STATUS_BY_UMWAYI_KIND = "status_by_umwayi"  # G-0592: umwayi, not the helper, wrote the task's status part
 FIX_PUBLISH_KIND = "fix_publish"  # G-0090: the goal loop ran `goal publish` for this tip of a passed fix try
 AMEND_KIND = "amend"  # muse try 6, step 1: one step of an amendment (proposed, evidence, vote, accepted, refused,
 # vetoed, applied, repealed, floor_harm, stopped): the amendment id and the step only, never rule text
@@ -202,6 +206,8 @@ ADDED_KINDS = {
                   "rejects": lambda v: _int(v) and v in (1, 2)}, True),
     # G-0090: written before the publish, so a later pass or a restarted loop never publishes the same tip again
     FIX_PUBLISH_KIND: ({"pr": _big, "tip": lambda v: isinstance(v, str) and bool(_HEX40.fullmatch(v))}, True),
+    # G-0592: the flag of a status part that umwayi wrote at the scope check: the fixed word `umwayi` only
+    STATUS_BY_UMWAYI_KIND: ({"by": lambda v: v == "umwayi"}, True),
     # Q-0646: the task's pull request was closed on GitHub without a merge: its number only, never other text
     PR_CLOSED_KIND: ({"pr": _big}, True),
     # muse try 6, step 1: one step of an amendment: its id and the fixed step word only, never rule text

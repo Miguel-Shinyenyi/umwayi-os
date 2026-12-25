@@ -24,25 +24,31 @@ from umwayi.errors import UmwayiError
 ENV = "UMWAYI_NEEDS_YOU_PANEL"
 LEFTOVER = "worktree_leftover"
 FIX_CAP = "fix_cap"
+TESTER_RETRY = "tester_retry"  # G-0653: shadow mode, an `unclear` wait whose checks were all unclear: one more tester, on another route
 # The exit classes (`verdictwhy.EXIT_CLASSES`) that are a fault of the helper's own set up, not of the task: the same builder
 # fails the same way again, so only another builder can go on. `other` and `exit_code` are not here: they may be the task.
 INFRA = ("no_model", "no_login", "acp_session", "acp_prompt", "acp_closed", "usage_limit", "timed_out", "network", "refused",
          "bad_args")
 CLASS_LINE = "%s helper exit class %s"
 _CLASS_RX = re.compile(r"^\S+ (?:builder|tester|check) helper exit class ([a-z_]{1,24})$")
-LINE_ANSWERED = "Needs you: goal %s task %s cause %s answered by the panel: %s"
+LINE_ANSWERED = "Answered by the panel, nothing for you: goal %s task %s cause %s: %s"  # G-0655: not "Needs you:", the panel answered it
 ACT_REMOVE = "worktree removed (clean, branch kept), yes"
 ACT_SWAP = "builder %s in place of %s, yes"
+ACT_TESTER = "tester %s in place of %s (another route), yes"
 # G-0441 (owner, 2026-12-22: "avoid needs you with loops that recheck 5 times ... the agents should use context from docs and main
 # goal and the code map to make decisions"): a wait whose reason is one of these is answered by the panel up to MAX_RECHECKS times
 # for a task and reason, each time by a fresh vote whose prompt carries the main goal, the context and the code map as data
 # (`panelstep._judge_data`). The count is `goalstate.RECHECK_KEY`. After the last one the owner gets it.
 MAX_RECHECKS = gs.MAX_RECHECKS
 RECHECK_REASONS = ("fix_cap", "leftover", "unclear", "ask")  # `panel.PLAIN_REASON` is `leftover`; the other words are the task's own reasons
-LINE_RECHECK = "Needs you: recheck %d of %d for goal %s task %s cause %s: %s"
+LINE_RECHECK = "Panel answer: recheck %d of %d for goal %s task %s cause %s: %s"  # G-0666b: the panel answered, it is not a wait for the owner (LINE_RECHECKED below still is)
 LINE_RECHECKED = "Needs you: goal %s task %s cause %s went through %d rechecks, it goes to the owner."
 
 OWNER, PANEL, MECHANICAL = "owner only", "panel vote", "loop"
+# G-0681b: in shadow mode (no user) these OWNER causes are a gap row, not a wait for a person: a config fault of a helper or a route (the gap row
+# allows nothing: no allow flag is set by it) and a worktree left over. The rest of OWNER stays: money, a key, a security control, a guard file,
+# a closed pull request. `gapfeed.SHADOW_CAUSES` is a subset (a test pins it).
+SHADOW_ROUTED = ("helper_denied", "agent_exit_64", "worktree_cap")
 # cause word -> (who answers, what the answer is, why that who). Every cause that moves a task to `needs owner` has a row:
 # `test_g0437` pins that, so a new cause cannot wait on the owner without a decision here.
 TABLE = {
@@ -63,7 +69,10 @@ TABLE = {
     "budget_said_ask": (OWNER, "none", "money is the owner's"),
     "agent_exit_3": (OWNER, "none", "an Ask me first of the helper"),
     "worktree_not_clean": (OWNER, "none", "uncommitted work may exist only there"),
-    "worktree_cap": (OWNER, "none", "eight worktrees: the owner chooses which to remove"),
+    # G-0681b (e2e33: `leftover` and `worktree_cap` waits sat on the owner list in shadow mode): the loop gives back clean worktrees of idle tasks
+    # itself (`goalrun` reclaim, its line says so); what it cannot give back goes to a gap row. No person chooses.
+    "worktree_cap": (PANEL, "a gap row for goal creation (`gapfeed.SHADOW_CAUSES` files it under `leftover`); the loop reclaims clean worktrees itself",
+                     "the loop reclaims clean worktrees of idle tasks; a tree that holds work needs a plan, not a person to choose"),
     "broker_lost": (OWNER, "none", "a security control ended"),
     "provenance_not_recorded": (OWNER, "none", "the owner's own setting"),
     "unchecked_tool_call": (OWNER, "none", "a security control saw something it could not check"),
@@ -71,6 +80,7 @@ TABLE = {
     "agent_cannot_be_gated": (OWNER, "none", "a set up of the owner's"),
     "worktree_not_made": (OWNER, "none", "a set up of the owner's"),
     "agent_exit_64": (OWNER, "none", "a set up of the owner's"),
+    "helper_denied": (OWNER, "none", "an allow flag of a CLI is the owner's decision (G-0626); the denied builder is benched for 4 hours by itself (G-0679c)"),
     "pull_request_closed": (OWNER, "none", "a closed pull request is a decision of the owner's"),
 }
 
@@ -246,17 +256,21 @@ def recheckable(reason) -> bool:
     return reason in RECHECK_REASONS and not never_panel(reason)
 
 
-def owner_cause(root, goal, task, reason) -> str | None:
+def owner_cause(root, goal, task, reason, shadow=False) -> str | None:
     """G-0463: the word of why the panel may not answer this wait by itself, or None. The reason word of a task is shared (`unclear` is also the
     reason of `guard_file_changed`, `unchecked_tool_call` and `broker_lost`), so the cause of the task's last state entry is read from the
     logbook (`goalstate.view`) and looked up in `TABLE`: a cause that is the owner's, or has no row, is the owner's. An unreadable cause, and a
-    wait with the reason `unclear` that names no cause at all, are closed: `unreadable`. A wait of another reason with no cause named is open."""
+    wait with the reason `unclear` that names no cause at all, are closed: `unreadable`. A wait of another reason with no cause named is open.
+    G-0653: in shadow mode (`shadow` True) an `unclear` wait that names no cause is open too (the panel sends it to goal creation); a record that
+    cannot be read stays closed."""
     try:
         cause = gs.view(root)[goal].tasks[task].cause
     except Exception:  # noqa: BLE001  closed: what cannot be read is not safe
         return "unreadable"
     if cause is None:
-        return "unreadable" if reason == "unclear" else None
+        return "unreadable" if reason == "unclear" and shadow is not True else None
+    if shadow is True and cause in SHADOW_ROUTED:
+        return None  # G-0681b: in shadow mode these go to a gap row (gapfeed.feed / panelstep.shadow_fix), never to a person
     return cause if who(cause) == OWNER else None
 
 
@@ -385,6 +399,48 @@ def swap_builder(root, goal, task, name) -> bool:
         gs.write_task(root, goal, task, dict(t, **{gs.ROLES_KEY: new}))
         rolerotation.save(root, "builder", name, _platforms(root).get(name, ""))
         roleseats.mark(root, "builder", _platforms(root).get(name, ""))  # G-0447
+        return True
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+        return False
+
+
+def next_tester(root, goal, task, names, environ=None):
+    """G-0653: a tester on another route than the task's own, for one retry of an `unclear` wait. It is not the guide, the builder or the
+    tester now, runs on another platform than that tester, its CLI is switched on and it may see the user's text. The first fit name of
+    `names` in their order, or None. Reads only."""
+    try:
+        g = gs.read_goal(root, goal)
+        roles = gs.task_roles(g, gs.read_task(root, goal, task))
+        builder, tester, guide = roles.get("builder"), roles.get("tester"), g.get("guide")
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
+        return None
+    from umwayi import datarule
+    listed, providers = _platforms(root), _providers(root)
+    for name in names:
+        plat = listed.get(name)
+        if not isinstance(name, str) or name in (builder, tester, guide) or plat is None or plat == listed.get(tester):
+            continue
+        if not gp.roles_ok(guide, builder, name) or not clienable.agent_is_on(plat, environ, providers.get(name)):
+            continue
+        if datarule.reads_user_text(root, name):
+            return name
+    return None
+
+
+def swap_tester(root, goal, task, name) -> bool:
+    """G-0653: give the task its own tester (`goalstate.ROLES_KEY`), with the builder it has. False when the record could not be written or
+    the roles are not allowed."""
+    try:
+        if kill.stopped(kill.state(root)):
+            return False
+        g = gs.read_goal(root, goal)
+        t = gs.read_task(root, goal, task)
+        roles = gs.task_roles(g, t)
+        if not gp.roles_ok(g.get("guide"), roles.get("builder"), name):
+            return False
+        new = {k: roles.get(k, "") or "" for k in gs.ROLE_FIELDS}
+        new["tester"] = name
+        gs.write_task(root, goal, task, dict(t, **{gs.ROLES_KEY: new}))
         return True
     except (UmwayiError, OSError, KeyError, TypeError, ValueError):
         return False
