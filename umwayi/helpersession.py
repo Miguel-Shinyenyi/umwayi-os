@@ -292,7 +292,7 @@ def claude_session_exists(session_id: str, home) -> bool:
         return False
 
 
-FOLDER_PLATFORMS = ("claude-code", "muse")  # G-0454, G-0466: a resumed session is bound to the folder it was made in: one session per agent per folder
+FOLDER_PLATFORMS = ("claude-code", "muse", "copilot")  # G-0670j (Q-1344): copilot resumes only in the folder its session was made in. G-0454, G-0466: a resumed session is bound to the folder it was made in: one session per agent per folder
 OWN_ID_PLATFORMS = ("claude-code", "muse")  # G-0398 (Q-1160): the CLI makes these ids too; umwayi grabs them from the CLI (they were derived by a hash before)
 LINE_NO_ID = "Session: %s printed no id, the next start creates a session again."
 _UUID_RE = re.compile(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}")

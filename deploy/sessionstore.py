@@ -31,6 +31,8 @@ DB_CAP = 20 * 1024 * 1024
 FILE_CAP = 20 * 1024 * 1024  # G-0666c (e2e31, Q-1352: the store grew from 24 MB to 81 MB): one file of a folder unit over this is not saved; the pass says which
 UNIT_CAP = 50 * 1024 * 1024
 TOTAL_CAP = 400 * 1024 * 1024
+PASS_CAP = 40 * 1024 * 1024  # G-0670j (Q-1352: one save wrote 81 MB with every file under FILE_CAP): one pass copies at most this many bytes; the rest waits for the next pass
+LINE_PASS_CAP = "Session store: pass cap %d MB reached, %d unit(s) wait for the next pass: %s."  # G-0670j
 LINE_RESTORED = "Session store: restored %d agents (%d KB)."
 LINE_SAVED = "Session store: saved %s (%d KB)."  # kept for the record; a pass now prints LINE_SUMMARY
 LINE_SUMMARY = "Session store: saved %d changed, %d unchanged, %d KB."  # G-0613: one line per pass (Buildkite style fold of repeated lines)
@@ -346,7 +348,7 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
     last copied (the slice end resaved 189 MB that had not changed), and a folder whose files were only touched is not copied. With a `tag`
     each line gets the time and `[tag]`. Never raises: a unit that cannot be copied is left as the store had it."""
     saved, unchanged, kb = 0, 0, 0
-    sizes, over = [], []  # G-0666c: (unit name, KB) of what was saved, and (unit name, [(file, bytes)]) of what the file cap left out
+    sizes, over, waiting, spent = [], [], [], 0  # G-0666c: (unit name, KB) of what was saved, and (unit name, [(file, bytes)]) of what the file cap left out
     say = lambda line: out(stamped(line, tag, clock))  # noqa: E731
     try:
         stamp = now()
@@ -369,6 +371,9 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
             if not force and last is not None and sig[0] > BIG_UNIT and stamp - last < BIG_EVERY_S:
                 unchanged += 1  # changed, but copied a moment ago: the next pass or the slice end takes it
                 continue
+            if not force and saved and spent + sig[0] > PASS_CAP:  # G-0670j: the pass has written its share; the unit stays unseen, so the next pass takes it (a slice end `force` never waits)
+                waiting.append(key)
+                continue
             if digest is None:
                 digest = tree_digest(src) if kind == "tree" else file_digest(src)  # G-0655: read before the copy, so a change during it is saved next pass
             skipped = []
@@ -386,12 +391,15 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
             elif got is not None:
                 saved += 1
                 kb += max(1, int(got) // 1024)
+                spent += int(got)
                 sizes.append((key, max(1, int(got) // 1024)))
         if saved:
             say(LINE_SUMMARY % (saved, unchanged, kb))
             top = sorted(sizes, key=lambda item: -item[1])[:3]
             if kb >= 1024 and top:  # G-0666c: only a pass that wrote a megabyte or more says where it went
                 say(LINE_LARGEST % ", ".join(f"{name} {size} KB" for name, size in top))
+        if waiting:
+            say(LINE_PASS_CAP % (PASS_CAP >> 20, len(waiting), ", ".join(waiting[:5]) + (f" and {len(waiting) - 5} more" if len(waiting) > 5 else "")))
         for name, files in over:
             say(LINE_SKIPPED % (len(files), FILE_CAP >> 20, name, ", ".join(f"{n} {size // 1024} KB" for n, size in files[:5])
                                 + (f" and {len(files) - 5} more" if len(files) > 5 else "")))
