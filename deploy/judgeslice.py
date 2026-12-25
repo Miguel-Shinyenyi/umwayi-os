@@ -21,6 +21,7 @@ MAX_NAMES = 32
 # G-0618 (e2e 28: `Judge runs: 5` after ten answered votes, `4 votes` and `2 votes` for one slice): the review lane is a program of its own, so a
 # counter in memory counts one program. These counts live in the slice file, the one place every program of the slice reads and writes.
 TALLY_KEYS = ("runs", "slow_start", "timeout", "votes", "turns")
+MAX_SAID = 400  # G-0666b: keys of lines said once in the slice
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
@@ -32,16 +33,16 @@ def _read(root) -> dict:
         names = [n for n in (data.get("out") or []) if isinstance(n, str) and _NAME.fullmatch(n)]
         tally = {k: v for k, v in (data.get("tally") or {}).items()
                  if k in TALLY_KEYS and isinstance(v, int) and not isinstance(v, bool) and 0 < v < 10 ** 6}
-        return {"slice": str(data.get("slice") or ""), "count": count, "out": sorted(set(names))[:MAX_NAMES], "tally": tally}
+        said = [k for k in (data.get("said") or []) if isinstance(k, str) and len(k) <= 120][:MAX_SAID]
+        return {"slice": str(data.get("slice") or ""), "count": count, "out": sorted(set(names))[:MAX_NAMES], "tally": tally, "said": said}
     except (OSError, ValueError, AttributeError, TypeError):
-        return {"slice": "", "count": {}, "out": [], "tally": {}}
+        return {"slice": "", "count": {}, "out": [], "tally": {}, "said": []}
 
 
 def _write(root, record: dict) -> bool:
     try:
         path = Path(root) / FILE
-        if not record.get("tally"):  # G-0618: the file keeps its old shape until a count is in it
-            record = {k: v for k, v in record.items() if k != "tally"}
+        record = {k: v for k, v in record.items() if not (k in ("tally", "said") and not v)}  # G-0618: the file keeps its old shape until a count or a said key is in it
         path.parent.mkdir(parents=True, exist_ok=True)
         fsutil.atomic_write(path, (json.dumps(record, sort_keys=True) + "\n").encode("utf-8"), 0o600)
         return True
@@ -53,7 +54,23 @@ def begin(root, stamp) -> bool:
     """A new slice: with another stamp than the file holds, the counts and the out names start again. The same stamp changes nothing."""
     if _read(root)["slice"] == str(stamp):
         return False
-    return _write(root, {"slice": str(stamp), "count": {}, "out": [], "tally": {}})
+    return _write(root, {"slice": str(stamp), "count": {}, "out": [], "tally": {}, "said": []})
+
+
+def said_once(root, key) -> bool:
+    """G-0666b (e2e 31: one line said five times in 12 minutes because the review lane is a program of its own, and a set in memory is
+    one program's; emulates journald's rate limit, one state per unit): True the first time `key` is asked in this slice, False after.
+    The keys live in the slice file, so every program of the slice shares them. A file that cannot be written says True."""
+    if not isinstance(key, str) or not key:
+        return True
+    record = _read(root)
+    key = key[:120]
+    if key in record["said"]:
+        return False
+    if len(record["said"]) < MAX_SAID:
+        record["said"].append(key)
+        _write(root, record)
+    return True
 
 
 def out_slice(root) -> set:

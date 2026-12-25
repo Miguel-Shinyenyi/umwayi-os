@@ -95,6 +95,9 @@ PLAN_OWNER_REASONS = ("shadow_not_enough", "approve_refused", "needs_person", "g
                       "judge_silent", "judges_refuse")
 
 
+SHADOW_NO_NOTICE = ("shadow_not_enough", "judge_silent", "judges_split")  # G-0666b: reasons the panel itself settles later; no message in shadow mode
+
+
 def _plan_owner(root, goal, roles, first, second, round_n, why, sentence, when, out, environ, post, result, stopped=False) -> str:
     """One path that sends a plan to the owner (Q-0590): the driver's log, the logbook entry and the message the owner
     sees all name the fixed reason word and the plain sentence. `result` is the vote's word (`owner` for a plan the
@@ -108,6 +111,8 @@ def _plan_owner(root, goal, roles, first, second, round_n, why, sentence, when, 
         return result
     out(f"Panel: the plan of goal {goal} goes to the owner ({why}). {sentence}")
     shadow.log_vote(root, f"the plan of goal {goal}", roles, first, second, round_n, f"{result} ({why})", when)
+    if _no_user(root) and why in SHADOW_NO_NOTICE:  # G-0666b: no user to tell; the panel tries again next slice
+        return result
     _tell(f"plan:{goal}", f"Panel: the plan of goal {goal} goes to you ({why}). {sentence}", environ, post)
     return result
 
@@ -124,7 +129,8 @@ def _plan_wait(root, goal, why, sentence, when, out, environ, post) -> str:
                                                  "Nothing was approved by this entry."))
     except Exception:  # noqa: BLE001
         pass
-    _tell(f"plan:{goal}", f"Panel: the plan of goal {goal} waits for you ({why}). {sentence}", environ, post)
+    if not (_no_user(root) and why in SHADOW_NO_NOTICE):  # G-0666b
+        _tell(f"plan:{goal}", f"Panel: the plan of goal {goal} waits for you ({why}). {sentence}", environ, post)
     return "approve"
 
 
@@ -1209,6 +1215,16 @@ class _Args:
 
 REVOTE_LINE = "Panel revote: judge {silent} was silent; {seat} sits in for it (round 2 of the {what} vote)."
 REVOTE_NONE = "Panel revote: no judge of another platform can sit in; the owner decides."
+REVOTE_NONE_SHADOW = "Panel revote: no judge of another platform can sit in; the vote waits for the next slice and the panel keeps trying (shadow mode, no user)."  # G-0666b
+
+
+def _no_user(root) -> bool:
+    """G-0666b (owner, 2026-12-25: in shadow mode there is no user): True when the root's current module is Shadow mode. Closed: an unreadable file is False."""
+    try:
+        from umwayi import panelbackup
+        return panelbackup.shadow_on(root) is True
+    except Exception:  # noqa: BLE001
+        return False
 
 
 LINE_LIMIT_SEAT = "Panel: judge {old} is at its usage limit, back at {back}, rotation seats {seat} and the vote is asked again."
@@ -1256,7 +1272,7 @@ def _revote(root, builder, names, roles, first, second, round_n, what, out, ask,
         new = roles
     moved = [(old, seat) for old, seat in zip(roles.judges, new.judges) if old != seat]
     if not moved:
-        out(REVOTE_NONE)
+        out(REVOTE_NONE_SHADOW if _no_user(root) else REVOTE_NONE)  # G-0666b
         return roles, first, second, round_n
     if time_ok is not None and not time_ok():  # G-0481: checked before EACH round, not once
         out(_waits_line(what, time_ok))
@@ -1900,6 +1916,18 @@ def owner_why_of(root, goal: str, task: str) -> str:
         return panel.owner_why(rec.get("reason"), rec.get("blocked"), 0, tester_all_passed(root, goal, task))
     except Exception:  # noqa: BLE001  a line about a skip never breaks a slice
         return "the owner decides"
+
+
+def with_goal_creation(root, goal: str, task: str) -> bool:
+    """G-0666b (e2e 31: `left to the owner: the fix cap is reached` for goals that the same slice said were with goal creation): True when the
+    gap row of this wait is open or the panel took the wait and holds it (`goal.handled_gap`, `goal.waiting_gap`). Then it is not left to
+    the owner. Closed: any fault says False (the wait is listed as before). Reads only."""
+    try:
+        from umwayi import goal as gl, goalstate as gs
+        reason = gs.read_task(Path(root), goal, task).get("reason")
+        return gl.handled_gap(Path(root), goal, task, reason) is not None or gl.waiting_gap(Path(root), goal, task, reason) is not None
+    except Exception:  # noqa: BLE001
+        return False
 
 
 LINE_NO_JUDGE = "Panel: goal %s task %s reason %s stays with the owner: %s. No judge was asked, a vote cannot change that."

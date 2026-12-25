@@ -148,12 +148,14 @@ class JudgeLog:
         self.noted = set()  # G-0449: one failure row per silent judge and vote, whatever the number of asks
         self.hard = set()  # G-0471: judges whose last bad run was a sign in or plan fault (exit class no_login): out for the slice after one run
         self.bad = {}  # G-0453: judge -> True when its last call ended with a non-zero exit and no verdict, False when it answered
+        self.timed = set()  # G-0666b: judges whose last run ended in a timeout (the error class or the exit class), the only runs the results table calls `timeout`
 
     def run(self, root, agent, prompt, *args, **kw):
         """G-0453: one judge run. A judge whose runs end with no verdict and a non-zero exit twice in a row is out for the slice
         (`deploy/judgeslice.py`); one that answered starts its count again."""
         self.bad.pop(agent, None)
         self.hard.discard(agent)
+        self.timed.discard(agent)
         asks_before, began = self.per.get(agent, 0), time.monotonic()  # G-0659: not self.clock(): a test clock is a fixed list that a second read would run out
         text = self._run(root, agent, prompt, *args, **kw)
         self._record_result(root, agent, asks_before, began)
@@ -181,7 +183,7 @@ class JudgeLog:
             elif agent in self.hard:
                 word = "sign_in"
             elif self.bad.get(agent) is True:
-                word = "timeout" if agent in self.unavailable else "exit_nonzero"
+                word = "timeout" if agent in self.timed else "exit_nonzero"  # G-0666b: e2e 31 said `timeout` for an empty reply that left no verdict (exit 3): one cause word per run, from the exit class
             else:
                 word = "unclear"
             agentresults.record(root, agent, "judge", word, time.monotonic() - began)
@@ -370,6 +372,8 @@ class JudgeLog:
                         self._not_ready(agent, "sign_in", reply)  # G-0575: no role draw takes it until it signs in again
             else:
                 self.bad.pop(agent, None)  # no answer, but not a failed run either: it neither counts nor resets
+            if fault == verdictwhy.TIMEOUT_FAULT or klass == "timed_out":
+                self.timed.add(agent)  # G-0666b
             refused_limit = klass == "usage_limit" or (klass == "refused" and note.get("words") == "limit")  # G-0618: a limit class or a refusal for the limit: the line says limit words yes
             self.out(f"Panel judge {agent}: no verdict line (reply {len(reply)} chars, took {took} s{_split(note.get('split'))}, "
                      f"exit {code if isinstance(code, int) else 'none'}, run {why}, limit words: {'yes' if limit or refused_limit else 'no'}, "
