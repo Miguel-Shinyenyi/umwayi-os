@@ -688,6 +688,7 @@
   "tests/test_g0679c_close.py": [],
   "tests/test_g0680e_close.py": [],
   "tests/test_g0680f_close.py": [],
+  "tests/test_g0681b_owner.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

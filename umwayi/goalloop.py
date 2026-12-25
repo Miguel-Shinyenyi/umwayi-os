@@ -1722,6 +1722,23 @@ def _feed_stuck(ctx, goal, t):
 
 
 PANEL_DAY_WORDS = "with the panel for its day (shadow mode, no user): no action for you"
+SHADOW_GAP_WORDS = "goes to the gap path (shadow mode, no user): the panel files its gap row or answers it; no action for you"  # G-0681b
+
+
+def _shadow_panel(ctx, goal, task, reason):
+    """G-0681b (e2e33: 18 `Waiting for you ... umwayi goal answer` lines in shadow mode, no user): True in shadow mode for a wait whose cause the
+    panel routes (`needsyou.owner_cause` with `shadow=True` is None: leftover, config, worktree_cap, fix_cap, ask, unclear). Only a decision
+    that is the owner's alone (money, a key, a security control, a guard file, a closed pull request) is False. Reads only; never raises."""
+    try:
+        if not gl._shadow_run(ctx) or needsyou.owner_cause(ctx.root, goal, task, reason, shadow=True) is not None:
+            return False
+        if reason == "ask":  # a named action (publish, money, push) stays with the user (`shadowresolve.STILL_USER`); a rule that says No is a queued task row
+            from umwayi import shadowresolve
+            blocked = gs.read_task(ctx.root, goal, task).get("blocked")
+            return blocked is None or shadowresolve.gap_wait_ok(reason, blocked) or (isinstance(blocked, dict) and blocked.get("answer") == "No")
+        return True
+    except Exception:  # noqa: BLE001  closed: the wait stays on the list
+        return False
 
 
 def _panel_day(ctx):
@@ -1861,21 +1878,28 @@ def _gate_all(ctx, own_goal_only=False):
                 t = gs.read_task(ctx.root, goal, task)
                 if t["state"] == "needs owner":
                     goals.add(goal)
+                    shadow_quiet = gl._shadow_run(ctx)  # G-0681b: in shadow mode the block of `_say_waiting` says every handled wait once; no line per pass
                     got = gl.handled_gap(ctx.root, goal, task, t["reason"])
                     if got is not None:  # G-0547: the panel already handed this task to goal creation; nothing is asked of the owner
+                        if shadow_quiet:
+                            continue
                         lines.append(f"Handled, no action for you: goal {goal} task {task} needs goal creation (reason {t['reason']}): "
                                      f"gap row {got[0]} is with goal creation (round {got[1]} of {got[2]}). "
                                      f"Nothing more of goal {goal} starts until that row is built and merged.")
                         continue
                     if (wait := gl.waiting_gap(ctx.root, goal, task, t["reason"])) is not None:  # G-0556: the panel took this wait, it is no owner step
                         blocked = gl.gap_blocked(ctx.root, goal, task, t["reason"])
+                        if shadow_quiet:
+                            continue
                         label = "Blocked, the panel cannot free it" if blocked else "Handled, no action for you"  # G-0635: the panel's rule, one label
                         # G-0655: a blocked wait is queued as a task row (`gapfeed.feed_blocked`), so the line says what ends it
                         until = ("a held gap row is built and merged; the block is queued as a task row" if blocked
                                  else "the panel has handed it to goal creation or answered it")
                         lines.append(f"{label}: goal {goal} task {task} {wait}. Nothing more of goal {goal} starts until {until}.")
                         continue
-                    if (goal, task) in panel_day:  # G-0671 (B16): the panel has it, so it is not also "waiting for you"
+                    if (goal, task) in panel_day or _shadow_panel(ctx, goal, task, t["reason"]):  # G-0671 (B16): the panel has it, so it is not also "waiting for you"; G-0681b: in shadow mode so is every routed cause
+                        if shadow_quiet:
+                            continue
                         lines.append(f"Handled, no action for you: goal {goal} task {task} ({t['reason']}) is {PANEL_DAY_WORDS}.")
                         continue
                     what = (f"Nothing more of goal {goal} starts until you answer; the other goals go on."
@@ -3579,8 +3603,8 @@ def waiting_for_owner(ctx):
                 if t["state"] == "needs owner":
                     if gl.handled_gap(ctx.root, goal, task, t["reason"]) is not None or gl.waiting_gap(ctx.root, goal, task, t["reason"]) is not None:
                         continue  # G-0527: the gap row is with goal creation, `handled_lines` says it (G-0556: or the panel holds the wait)
-                    if (goal, task) in panel_day:
-                        continue  # G-0671 (B16): the panel's day, `handled_lines` says it
+                    if (goal, task) in panel_day or _shadow_panel(ctx, goal, task, t["reason"]):
+                        continue  # G-0671 (B16): the panel's day, `handled_lines` says it; G-0681b: in shadow mode so is every routed cause
                     lines.append(f"goal {goal} task {task} needs you ({t['reason']}): umwayi goal answer {goal} {task} yes|no")
                 elif t["state"] == "in review":
                     number, readable = goalpr.own_number_read(ctx.root, goal, task)  # G-0635: an unreadable logbook is not "not published"
@@ -3663,6 +3687,8 @@ def handled_lines(ctx):
                     lines.append(f"goal {goal} task {task} ({t['reason']}): {wait}")
                 elif (goal, task) in panel_day:  # G-0671 (B16)
                     lines.append(f"goal {goal} task {task} ({t['reason']}): {PANEL_DAY_WORDS}")
+                elif _shadow_panel(ctx, goal, task, t["reason"]):  # G-0681b: one fixed phrase, never "Waiting for you"
+                    lines.append(f"goal {goal} task {task} ({t['reason']}): {SHADOW_GAP_WORDS}")
     except (UmwayiError, OSError, KeyError, TypeError):
         pass
     return lines
@@ -3714,7 +3740,19 @@ _GAP_WAIT_LINE = re.compile(r"goal (\S+) task (\S+) waits for a free gap row")
 _GAP_COUNTS = re.compile(r"\(\d+ of \d+ open, held by [^)]*\)")  # G-0674b (B23): the text of `goal.HANDLED_WAIT[gapfeed.FULL]` between its brackets
 
 
-def _say_block(ctx, st, key, head, items, extra=()):
+_ITEM_ID = re.compile(r"goal (\S+) task (\S+) (?:needs you )?\(?(\w+)?")
+
+
+def _short_items(items, limit=12):
+    """G-0681b: one line for a block in shadow mode: `G-M0117 T-01 (leftover), ...`, at most `limit` items, then `and N more`."""
+    out = []
+    for line in items[:limit]:
+        m = _ITEM_ID.match(line)
+        out.append(f"{m.group(1)} {m.group(2)}" + (f" ({m.group(3)})" if m.group(3) else "") if m else line[:60])
+    return ", ".join(out) + (f", and {len(items) - limit} more" if len(items) > limit else "")
+
+
+def _say_block(ctx, st, key, head, items, extra=(), short=False):
     """G-0612 (emulates CI log folding and change-only output): say a numbered block when its items changed or an
     hour passed; the first pass after that says one short line that it is unchanged; later passes say nothing.
     G-0655: the digest covers exactly the printed items (sha256, the same in every process) and the memory is shared by
@@ -3737,7 +3775,9 @@ def _say_block(ctx, st, key, head, items, extra=()):
     used, _old = saidmemo.exchange(ctx.root, key, decide, ctx.now)  # G-0671 (B21): decide and write under one lock
     if not used:
         decide(None)
-    if got["what"] == "full":
+    if got["what"] == "full" and short:  # G-0681b: shadow mode prints one short line, not the list of 7, 9 or 15 items again
+        ctx.say(f"{head} ({len(items)}): {_short_items(items)}.", *extra)
+    elif got["what"] == "full":
         ctx.say(f"{head} ({len(items)}):", *[f"  {n}. {line}" for n, line in enumerate(items, 1)], *extra)
     elif got["what"] == "unchanged":
         ctx.say(f"{head}: unchanged ({len(items)} items)")
@@ -3773,14 +3813,17 @@ def _say_waiting(ctx, st):
     if lines:
         memo = _memo_get(ctx, "budget_note")  # G-0635: the long mode note is said again only when it changed or an hour passed
         again = memo is None or memo[0] != saidmemo.digest(notes) or ctx.now - memo[1] >= OWNER_LIST_AGAIN_S
-        _say_block(ctx, st, "owner", "Owner list", lines, extra=notes if again else ())
+        _say_block(ctx, st, "owner", "Owner list", lines, extra=notes if again else (), short=gl._shadow_run(ctx))
         if notes and again:
             _memo_put(ctx, "budget_note", (saidmemo.digest(notes), ctx.now, False))
     else:
         _memo_drop(ctx, "owner")
     st.waiting = lines
     if done:
-        _say_block(ctx, st, "handled", "Handled, no action for you", done)
+        if gl._shadow_run(ctx):  # G-0681b: the panel's waits are said as one short line per change, with a name that says who has them
+            _say_block(ctx, st, "handled", "Handled by the panel (shadow mode, no user), no action for you", done, short=True)
+        else:
+            _say_block(ctx, st, "handled", "Handled, no action for you", done)
     else:
         _memo_drop(ctx, "handled")
     st.handled = done

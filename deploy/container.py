@@ -184,6 +184,21 @@ SIGNIN_REPAIR = {
 }
 
 
+SIGNIN_AUTO = "shadow mode, no user: the sign in check runs again next slice by itself; a sign in that stays missing is one gap row for goal creation"
+
+
+def signin_repair(project, name) -> str:
+    """G-0681b (e2e33: `muse login` and `aws configure` told a person in a run with no user): in shadow mode the repair sentence is the fixed
+    cause line `SIGNIN_AUTO` (an automatic retry of the check, then a gap row); elsewhere it is the owner's step in `SIGNIN_REPAIR`."""
+    try:
+        from umwayi import panelbackup
+        if panelbackup.shadow_on(project.root):
+            return SIGNIN_AUTO
+    except Exception:  # noqa: BLE001  closed: the owner's step as before
+        pass
+    return SIGNIN_REPAIR[name]
+
+
 CLAUDE_FALLBACK = ("-p", "reply ok", "--no-session-persistence")  # flags read from `claude --help` (2026-12-18); --max-turns is
 # NOT in that help text, so it is not used. One short call, as the project user, bounded by FALLBACK_S.
 FALLBACK_S = 90
@@ -714,10 +729,10 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
                 states.pop(name, None)  # G-0655: so it is not marked, not told to the owner and not said "not signed in": it is not known
                 seen = re.sub(r"\s*\(<redacted>\)", "", seen)  # G-0674a (F3): the scrubbed rest of the usage text says nothing; the state word below does
                 lines.append(f"project {project.id}: helper {name}: usage check failed ({seen}), state {STATE_NOT_KNOWN}; a sign in problem is not proven "
-                             f"(repair if it is: {SIGNIN_REPAIR[name]}).")
+                             f"(repair if it is: {signin_repair(project, name)}).")
             else:
                 lines.append(f"project {project.id}: helper {name}: not signed in" + (f" ({seen})" if seen else "")
-                             + f" (repair: {SIGNIN_REPAIR[name]}).")
+                             + f" (repair: {signin_repair(project, name)}).")
     return {"lines": lines, "signed": signed, "installed": installed, "unchecked": unchecked, "deferred": deferred,
             "panel": tuple(panel_helpers), "states": states}
 
@@ -781,7 +796,7 @@ def signin_lines(project, states, by_cli, out, refused=None, absent=(), said=Non
             continue
         if cli.startswith("bedrock") and cli not in states:  # G-0671 (e2e31 Q-1321): a Bedrock route is never probed, so say why and what to do
             out(f"project {project.id}: Sign-in check: {cli} not known (never probed: a probe is a paid call; the first real call shows it); "
-                + SIGNIN_REPAIR["bedrock"])
+                + signin_repair(project, "bedrock"))
             continue
         word = signincheck.UNKNOWN if cli not in states else (signincheck.SIGNED if states[cli] else signincheck.NOT_SIGNED)
         out(f"project {project.id}: " + (signincheck.UNKNOWN_LINE % cli if word == signincheck.UNKNOWN else f"Sign-in check: {cli} {word}"))

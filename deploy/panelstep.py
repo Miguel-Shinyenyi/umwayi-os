@@ -1862,6 +1862,18 @@ def hand_word(root, goal: str, task: str) -> str:
     except Exception:  # noqa: BLE001  no answer is the weaker word
         return WAITING
 LINE_LEFT = "Panel: %s %s reason %s is left to the owner: %s"
+LINE_LEFT_SHADOW = "Panel (shadow mode, no user): goal %s task %s reason %s waits for the panel's next pass: %s"  # G-0681b: no user to leave it to
+
+
+def left_line(root, goal, task, reason, why) -> str:
+    """G-0681b (e2e33: `left to the owner: owner_cause` in a run with no user): the line for a wait the panel did not answer in this pass. In shadow
+    mode nobody is left to; the wait stays with the panel (its gap row or its next vote). Elsewhere the line is as it was."""
+    try:
+        if panelbackup.shadow_on(root):
+            return LINE_LEFT_SHADOW % (goal, task, reason, why)
+    except Exception:  # noqa: BLE001  closed: the old line
+        pass
+    return LINE_LEFT % (goal, task, reason, why)
 LINE_HANDED = "Answered by the panel, nothing for you: goal %s task %s cause %s: gap row %s is with goal creation (round %d of %d)"
 LINE_FULL = "Handled, no action for you: goal %s task %s waits for a free gap row (%d of %d open, held by %s)"
 LINE_BLOCKED = ("Blocked, the panel cannot free it: goal %s task %s waits for a gap row held by %s (%d of %d open, %d passes, no held row has used "
@@ -2042,6 +2054,25 @@ def reason_of(root, goal: str, task: str) -> str:
         return "unknown"
 
 
+def _shadow_cause_gap(root, goal: str, task: str, reason, when, out):
+    """G-0681b (e2e33: `config` waits G-M0120 and G-M0122 stayed with the owner, `No judge was asked`): in shadow mode a wait of the reason
+    `config` or `leftover` whose cause is in `needsyou.SHADOW_ROUTED` is a gap row for goal creation (`gapfeed.feed`, the same title never
+    twice). The row allows nothing: no allow flag is set and no worktree is removed by it. Returns None when this does not apply, else
+    `(handed|waits, why)`. Never raises."""
+    try:
+        from umwayi import gapfeed, goal as gl, goalstate as gs
+        if not gapfeed.shadow_cause(root, goal, task, reason):
+            return None
+        if gl.handled_gap(Path(root), goal, task, reason) is None:
+            cause = gs.view(root)[goal].tasks[task].cause
+            gapfeed.feed(Path(root), goal, task, reason, (("cause", {"word": cause}),), shadow.log_today(root, when))
+        if (row := gl.handled_gap(Path(root), goal, task, reason)) is not None:
+            return "handed", "its gap row %s is open (round %d of %d)" % row
+        return "waits", "its gap row waits for a free slot"
+    except Exception:  # noqa: BLE001  closed: the old path decides
+        return None
+
+
 def shadow_fix(root, goal: str, task: str, *, voted: bool, auto=False, environ=None, when=None, out=print, give=_answer_for, rows=(),
                needed=panel.SHADOW_NEEDED):
     """G-0653 (the owner, 2026-12-25: shadow mode needs no user): in shadow mode an `ask` or `unclear` wait that the panel can not answer by a
@@ -2056,13 +2087,14 @@ def shadow_fix(root, goal: str, task: str, *, voted: bool, auto=False, environ=N
         rec = gs.read_task(Path(root), goal, task)
         reason, blocked = rec.get("reason"), rec.get("blocked")
         if reason not in shadowresolve.GAP_WAITS:
-            return None
+            return _shadow_cause_gap(root, goal, task, reason, when, out)
         if not voted and owner_only(root, goal, task, auto=auto, environ=environ, rows=rows, needed=needed) is None:
             return None  # a vote could still answer it: the judges are asked first
         if not shadowresolve.gap_wait_ok(reason, blocked):
             if isinstance(blocked, dict) and blocked.get("answer") == "No":  # G-0671 (B26): the wait stays as it is; the gap is one queue task row
                 from umwayi import gapfeed
                 gapfeed.feed_rule_block(Path(root), goal, task, shadow.log_today(root, when))
+                return "waits", "a rule says No to a tool that is not a read; the block is queued as a task row (G-0681b)"
             return "user", panel.owner_why(reason, blocked, 0, tester_all_passed(root, goal, task))
         if gl.handled_gap(Path(root), goal, task, reason) is not None:
             return "handed", "its gap row is open"
@@ -2116,7 +2148,7 @@ def hand_voted(root, goal: str, task: str, row, when=None, out=print, environ=No
         got = _settle_gap(root, goal, task, reason, shadow.log_today(root, when), out, give, environ)
         if got in ("handed", "waits", "answered_yes", "answered_no"):
             return True
-        out(LINE_LEFT % (goal, task, reason, got))
+        out(left_line(root, goal, task, reason, got))
     except Exception:  # noqa: BLE001  closed
         pass
     return False
@@ -2137,7 +2169,7 @@ def _gap_used_up(root, goal: str, task: str, when, out, give, environ):
         got = _settle_gap(root, goal, task, reason, when, out, give, environ)
         if got == "answered_no":
             return got
-        out(LINE_LEFT % (goal, task, reason, got))
+        out(left_line(root, goal, task, reason, got))
         return "owner"
     except Exception:  # noqa: BLE001  closed: the old path decides
         return None
@@ -2284,7 +2316,7 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
         shut = shut or (("the cause is the owner's (%s)" % c) if (c := needsyou.owner_cause(root, goal, task, reason, shadow=panelbackup.shadow_on(root))) else None)  # G-0658: the same shadow reading as the hand over, or the retest of G-0653 is shut here
         shut = shut or (None if logged else "the vote could not be written to the logbook")
         if shut:
-            out(LINE_LEFT % (goal, task, reason or "unknown", shut))
+            out(left_line(root, goal, task, reason or "unknown", shut))
             return word
         word_why = None
         if not panel.may_answer(reason, blocked, earlier, plain, tester_ok, swap=step[0] == needsyou.FIX_CAP,
@@ -2325,7 +2357,7 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
             word_why = left
         if word_why == "not_a_panel_reason":  # G-0610: the plain why, on its own line so the fixed line stays as it was
             out(f"Panel: goal {goal} task {task} stays with the owner: {panel.owner_why(reason, blocked, earlier, tester_ok)}.")
-        out(LINE_LEFT % (goal, task, reason or "unknown", word_why))
+        out(left_line(root, goal, task, reason or "unknown", word_why))
         return word
     if what == "approve" and _ask(root, "panel_answer", goal, task, when):
         out(f"Panel: both judges say yes for goal {goal} task {task} and the rules allow it. A person runs: umwayi goal "

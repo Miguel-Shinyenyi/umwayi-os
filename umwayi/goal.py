@@ -1734,6 +1734,8 @@ def _answer(ctx, goal, task, word):
         lock.__exit__(None, None, None)
     if word == "yes":
         queued = f"Goal {goal} task {task} is queued again. Answering starts nothing: run it with umwayi goal run {goal}."
+        if _shadow_run(ctx):  # G-0681b: no user runs a command; the loop starts the queued task by itself
+            queued = f"Goal {goal} task {task} is queued again (shadow mode, no user): the loop starts it by itself."
         t = gs.read_task(ctx.root, goal, task)
         if gr.resume_point(ctx.root, goal, task) is not None:  # G-0091
             ctx.say(queued, *resume_lines(t), *allowance_note)
@@ -1767,12 +1769,12 @@ def _answer(ctx, goal, task, word):
                     leftover = None
                 if leftover is not None and len(leftover) == 1 and leftover[0][0] == "task-branch":
                     ctx.say(queued, *rerun_lines(t), *allowance_note,
-                            f"If the branch {leftover[0][1]} is still there, the next start stops as leftover until "
-                            f"you remove it with git branch -d {leftover[0][1]}.")
+                            *(() if _shadow_run(ctx) else (f"If the branch {leftover[0][1]} is still there, the next start stops as leftover until "
+                                                          f"you remove it with git branch -d {leftover[0][1]}.",)))
                 else:
                     ctx.say(queued, *rerun_lines(t), *allowance_note,
-                            "If the task's worktree or branch is still there, the next start stops as leftover until you remove it "
-                            "with git worktree remove.")
+                            *(() if _shadow_run(ctx) else ("If the task's worktree or branch is still there, the next start stops as leftover until you remove it "
+                                                           "with git worktree remove.",)))  # G-0681b: shadow mode: a leftover is a gap row, no command for a person
     else:
         ctx.say(f"Goal {goal} task {task} is stopped. Its worktree stays until you remove it.")
     return OK
@@ -2791,6 +2793,9 @@ def fix_run(ctx, goal, task):
                  f"after the cleanup. Fix tries: {len(after)} ({failed} failed).")
         return code
     lead = rules.ASK if code == ASK else "No"
+    if _shadow_run(ctx):  # G-0681b: no user to ask; and say plainly that no try was used
+        ctx.warn(f"Fix try of task {task} of goal {goal} was NOT counted ({o.word or 'refused'}). It starts again by itself. Fix tries: {len(after)} ({failed} failed).")
+        return code
     ctx.warn(f"{lead}: no fix try of task {task} of goal {goal} was counted ({o.word or 'refused'}). "
              f"Fix tries: {len(after)} ({failed} failed).")
     return code
