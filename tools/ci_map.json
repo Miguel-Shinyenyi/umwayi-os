@@ -686,6 +686,7 @@
   "tests/test_g0679a_close.py": ["umwayi.json"],
   "tests/test_g0679b_close.py": [],
   "tests/test_g0679c_close.py": [],
+  "tests/test_g0680e_close.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

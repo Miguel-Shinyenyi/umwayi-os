@@ -1032,6 +1032,19 @@ def prefer_informed(roles, members, author_platform, informed) -> panel.Roles:
         return roles
 
 
+def _raise_if_no_panel(root, names):
+    """G-0680e (N-3, RB24): `names` are no panel. A name that is unknown, a repeated name, a helper that may not sit or more than ten names
+    is a bad configuration (PanelError). Too few names, or one helper only, among known agents is a wait (PanelWait): the others sit
+    out for now, so the panel waits and no fault is reported."""
+    if not panel_problem(root, names):
+        return
+    names = list(names or ())
+    known = platforms_of(root, names)
+    if len(set(names)) == len(names) and len(names) <= panel.MAX_PANEL and all(p in panel.PANEL_PLATFORMS for p in known):
+        raise panel.PanelWait(PANEL_TEXT, names)
+    raise panel.PanelError(PANEL_TEXT)
+
+
 def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Roles:
     """The roles when the author is already known (a pull request, a plan, a task that waits). With `root` the judges are
     found by helper (`panel.pick`): the author's helper gives none, each other helper gives one of its agents on the
@@ -1045,8 +1058,7 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
         drawn = panel.draw(seed, names, key)
         order = [n for n in (drawn.builder, *drawn.judges) if n != builder]
         return panel.Roles(builder, (order[0], order[1]))
-    if panel_problem(root, names):
-        raise panel.PanelError(PANEL_TEXT)
+    _raise_if_no_panel(root, names)
     platforms = platforms_of(root, names)
     mine = platforms[names.index(builder)] if builder in names else platforms_of(root, [builder])[0]
     writers = writers_of(root, names)
@@ -1635,8 +1647,7 @@ def judges_for_outside(author, names, seed: str, key: str, root) -> panel.Roles:
     no panel helper, so no panel member is the author and the two judges are drawn of two platforms. The same seed
     draws the same judges, so a kept vote reads back."""
     names = list(names or ())
-    if panel_problem(root, names):
-        raise panel.PanelError(PANEL_TEXT)
+    _raise_if_no_panel(root, names)
     if author in names:
         return judges_for(author, names, seed, key, root=root)
     plats = platforms_of(root, names)
@@ -1646,7 +1657,7 @@ def judges_for_outside(author, names, seed: str, key: str, root) -> panel.Roles:
     for n in ordered[1:]:
         if plats[names.index(n)] != plats[names.index(first)]:
             return panel.Roles(author if isinstance(author, str) and author else OUTSIDE_BUILDER, (first, n))
-    raise panel.PanelError("a panel of one helper judges nothing")
+    raise panel.PanelWait("a panel of one helper judges nothing", names)  # G-0680e: the helpers that sit out leave one; a wait
 
 
 def judge_outside(root, number: int, names, file=RESULTS, seed=None, run=_code_run, gh=_gh, out=print,
