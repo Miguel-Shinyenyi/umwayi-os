@@ -99,7 +99,7 @@ import sys
 import threading
 import time
 
-from umwayi import budget, fsutil, goal as gl, goalci, goalclaim, goalcombine, goalconflict, goaldraw, goalfiles, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, treedraw, treesync
+from umwayi import budget, fsutil, goal as gl, goalci, goalclaim, goalcombine, goalconflict, goaldraw, goalfiles, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, rowpass, treedraw, treesync
 from umwayi import needsyou, refusalnote, saidmemo
 from umwayi import goalbranch, goalsync, guidance, kill, rolerotation, roleseats, rules, taskqueue, trouble, units, goalwindow
 from umwayi.errors import ConfigError, UmwayiError, UsageError
@@ -2804,19 +2804,67 @@ def _fill_ready(ctx, goal, st, prior):
     if _pr_open(ctx):
         return
     module = gl._main_module(ctx.root)
-    for _ in range(_max_ready_plans()):
-        if _ready_total(ctx) >= _max_ready_plans():
+    skip = _row_batch(ctx, st, module)  # G-0678: rows that share a file with a row taken wait for a later pass
+    gl._BATCH_SKIP[str(ctx.root)] = skip
+    try:
+        for _ in range(_max_ready_plans()):
+            if _ready_total(ctx) >= _max_ready_plans():
+                return
+            g = _wants_extra_plan(ctx, goal)
+            if g is None:
+                return
+            outcome = _plan_once(ctx, goal, g, st)
+            if outcome == "made":
+                continue
+            if outcome == "nothing" and module is not None:
+                st.note(ctx, f"Loop: no open queue task row of module {module} is left to plan. "
+                             f"A row is marked for the module when its title starts with \"{gl._module_mark(module)}\".")
             return
-        g = _wants_extra_plan(ctx, goal)
-        if g is None:
-            return
-        outcome = _plan_once(ctx, goal, g, st)
-        if outcome == "made":
-            continue
-        if outcome == "nothing" and module is not None:
-            st.note(ctx, f"Loop: no open queue task row of module {module} is left to plan. "
-                         f"A row is marked for the module when its title starts with \"{gl._module_mark(module)}\".")
-        return
+    finally:
+        gl._BATCH_SKIP.pop(str(ctx.root), None)
+
+
+def _row_files(ctx, row):
+    """G-0678: the files of a queue row, in the notion of `goalfiles` (`counted`: files that tasks write by right do not count). A gap row
+    (`G-NNNN T-NN` before the mark) names the task whose packet holds them; any other row has no plan yet and so shares nothing."""
+    if gl.gapfeed.MARK not in row.title:
+        return ()
+    parts = row.title.partition(gl.gapfeed.MARK)[0].split()
+    if len(parts) != 2:
+        return ()
+    task = gs.read_task(ctx.root, parts[0], parts[1])
+    return goalfiles.counted(gp.packet_from_dict(task["packet"]).files) or ()
+
+
+def _row_batch(ctx, st, module):
+    """G-0678 (G-0677s `rowpass`, e2e 32 RB5: 2 goals in 9 minutes while 12 gap rows waited): the row ids this fill leaves for a later
+    pass. The waiting rows are taken in the order of `goal._next_row`, then `rowpass.batch` keeps those that share no file with a row
+    taken before them, nor with a task of another goal that is running or in review (the busy files `_file_stuck` reads). The cap is
+    `_max_ready_plans`. The rows are planned one after the other in this one pass: one planning run per root holds the plan lock and the
+    helper lock (see docs/research-g0678.md), so no two guides run at once. One fixed line says how many were taken. Never raises: a fault
+    leaves the old pace (no row is held back)."""
+    try:
+        planned = gl._row_goals(ctx)
+        opened = taskqueue.open_tasks(ctx.root)
+        blocking = {r.id: gl.gapfeed.blocked_by(ctx.root, r.title) for r in opened if gl.gapfeed.MARK in r.title}
+        rows = sorted(opened, key=lambda r: (gl.gapfeed.MARK not in r.title, -blocking.get(r.id, 0)))
+        by_id, ids = {}, []
+        for r in rows:
+            if module is not None and not gl._row_of_module(r, module):
+                continue
+            if taskqueue.asks_the_owner(r.title):
+                continue
+            if any(w not in gl.REPLAN_WORDS for w in gl._row_words(ctx, planned.get(r.id, []))):
+                continue  # a goal of it waits, is approved or runs: the row is in work
+            by_id[r.id] = r
+            ids.append(r.id)
+        busy = {f for f, _o, _t in goalfiles.busy_files(ctx.root, None)}
+        taken, waiting = rowpass.batch(ids, lambda i: _row_files(ctx, by_id[i]), _max_ready_plans(), busy=busy)
+        if ids:
+            st.note_once(ctx, ("rowpass", tuple(taken), tuple(waiting)), rowpass.pass_line(taken, waiting))
+        return set(waiting) if taken else set()
+    except Exception:  # noqa: BLE001  a help: with a fault the rows are planned as before
+        return set()
 
 
 def _is_covered(ctx, goal):

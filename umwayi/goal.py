@@ -712,7 +712,10 @@ def _next_row(ctx, sweep=False):
     blocking = {r.id: gapfeed.blocked_by(ctx.root, r.title) for r in opened if gapfeed.MARK in r.title}  # G-0652: the row that holds most tasks first
     rows = sorted(opened, key=lambda r: (gapfeed.MARK not in r.title, -blocking.get(r.id, 0)))  # stable: the oldest first within each kind and count
     _say_row_order(ctx, rows, blocking, sweep)  # G-0674a (C7)
+    held = _BATCH_SKIP.get(str(ctx.root), ())  # G-0678: rows the pass batch left for a later pass (they share a file with a row taken)
     for row in rows:
+        if row.id in held and not sweep:
+            continue
         if sweep and gapfeed.MARK not in row.title:
             continue
         if module is not None and not _row_of_module(row, module):
@@ -792,6 +795,7 @@ def _next_row(ctx, sweep=False):
     return None
 
 
+_BATCH_SKIP: dict = {}  # G-0678: root -> row ids that `goalloop._fill_ready` leaves out of `_next_row` for one fill (set and cleared there)
 _PICK_SAID: dict = {}  # (root, row, plans) -> said: the pick line comes once per round
 _TWIN_SAID: dict = {}  # (root, row, twin) -> said: one line per pair
 _ROUND_SAID: dict = {}  # (root, row, plans) -> said: the wait line comes once per round, as a controller logs a state change

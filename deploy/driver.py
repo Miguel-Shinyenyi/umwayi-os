@@ -1470,8 +1470,8 @@ class Driver:
             say = lambda line: self.out(f"Project {self.p.id}: {line}")  # noqa: E731
             if not (self.root / maingoal.FILE).exists():
                 draft, today = self.root / maingoal.DRAFT_FILE, self.today()
-                if not draft.is_file() and (self.root / "README.md").is_file():
-                    absorb.absorb(self.root, today=today, out=say)
+                if not draft.is_file():
+                    absorb.absorb_if_due(self.root, today=today, out=say)  # G-0678: `absorb.due` (a README or code, never over a main goal or a draft)
                 if not draft.is_file():
                     return False
                 path = self.home / "standin-talk.json"
