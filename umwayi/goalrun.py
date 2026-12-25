@@ -1630,6 +1630,10 @@ SUPERVISOR_COMMITS_LINE = ("You run confined: you may read git (status, diff, lo
                            "commit: umwayi commits your work after you stop. Leave your files in place and stop.")
 
 
+# G-0677q: how long a task's own branch with commits main lacks may be left over before it is parked under a kept name. 24 h: a day is long
+# enough for the loop's own retries and the panel's rounds to use the branch, and short enough that a dead branch does not hold a worktree
+# slot for a second day. Jenkins' workspace cleanup and the branch cleanup guides use the same kind of age rule (see docs/research-g0677q.md).
+LEFTOVER_PARK_AFTER_S = 24 * 3600
 AGY_BUILD_RUN_CAP_S = 300  # G-0677q: an agy build run that changed no file is cut after this many seconds
 NO_COMMIT_LAST_MAX = 200  # G-0586: characters of the helper's last line kept in the no commit line
 FAST_S = 60  # G-0517: a builder that ends with no commit in under this many seconds gets the fast no_commit line
@@ -3421,6 +3425,26 @@ class _Run:
         except Exception:  # noqa: BLE001
             return False
 
+    def leftover_age(self):
+        """G-0677q: seconds since the task's event file was last written (its last move), or None when it cannot be read. The same clock
+        as the file times: the real one, so a test passes the age by replacing this method."""
+        try:
+            return max(0, int(time.time() - os.stat(gs.events_path(self.root, self.goal, self.task)).st_mtime))
+        except (OSError, UmwayiError, ValueError):
+            return None
+
+    def feed_parked_work(self, branch, kept):
+        """G-0677q: a branch with commits main lacks was parked after LEFTOVER_PARK_AFTER_S. One fixed line names the kept branch and the one
+        command that restores it, and one gap row (reason `leftover`, `gapfeed.feed`) lets the panel decide. Never raises."""
+        self.say(f"Goal {self.goal} task {self.task}: its branch {branch} held commits that main does not have for over "
+                 f"{LEFTOVER_PARK_AFTER_S // 3600} h, so it is parked as {kept} and nothing was deleted. Restore it with: "
+                 f"git branch {branch} {kept}. The task starts on a fresh branch and a gap row asks the panel.")
+        try:
+            from umwayi import gapfeed
+            gapfeed.feed(self.root, self.goal, self.task, "leftover", [], self.env.when())
+        except Exception:  # noqa: BLE001  a feed never changes a run
+            pass
+
     def park_leftover_branch(self, found):
         """G-0677q (e2e32: G-M0117 and G-M0118 ended after 8 s as `needs owner (leftover)`): the only thing left of this task is its own
         branch, from an earlier run of umwayi (no worktree, no folder, no registration). The branch is moved to the first free kept name
@@ -3434,15 +3458,22 @@ class _Run:
             tip = GIT.branch_tip(self.root, branch)
             if not tip:
                 return False
-            if not GIT.is_ancestor(self.root, tip):  # commits main lacks: never moved here, the task still asks (its work may be wanted)
-                self.say(f"Goal {self.goal} task {self.task}: its branch {branch} holds commits that main does not have, so it is left "
-                         "where it is and nothing was deleted (no automatic path exists for work that main lacks: the owner decides).")
-                return False
+            work = not GIT.is_ancestor(self.root, tip)
+            if work:  # commits main lacks: the loop retries the task until LEFTOVER_PARK_AFTER_S, then the branch is parked and a gap row asks the panel
+                age = self.leftover_age()
+                if age is None or age < LEFTOVER_PARK_AFTER_S:
+                    self.say(f"Goal {self.goal} task {self.task}: its branch {branch} holds commits that main does not have, so it is left "
+                             f"where it is for now (automatic path: the loop retries the task; after {LEFTOVER_PARK_AFTER_S // 3600} h the branch is "
+                             "parked and the panel decides). Nothing was deleted.")
+                    return False
             kept = gg.first_free_kept(self.root, self.goal, self.task)
             if not gg.rename_kept(self.root, branch, kept, tip):
                 return False
         except (UmwayiError, ValueError, OSError):
             return False
+        if work:
+            self.feed_parked_work(branch, kept)
+            return True
         self.say(f"Goal {self.goal} task {self.task}: its branch {branch} was left over from an earlier run and holds no commit that main "
                  f"lacks, so it is parked as {kept}. The task starts on a fresh branch.")
         return True

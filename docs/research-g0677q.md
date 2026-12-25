@@ -29,3 +29,13 @@ automatic path exists, and the log line then says which path was tried.
 - Should a branch with unmerged commits of a failed task be parked too after a fixed age (for example 24 h)? Jenkins workspace cleanup and
   branch cleanup guides use an age rule. Not done: the age would be a new rule.
 - The 300 s cap of an agy run is a constant (`AGY_BUILD_RUN_CAP_S`), not a unit or agents.yaml value.
+
+## Age rule for a leftover branch with unmerged work (added)
+
+- `LEFTOVER_PARK_AFTER_S = 24 h`. Jenkins' workspace cleanup (https://plugins.jenkins.io/ws-cleanup/) and the branch cleanup guides
+  (https://how2.sh/posts/how-to-git-version-control-clean-stale-branches/, https://stackoverflow.com/questions/3184555/cleaning-up-old-remote-git-branches)
+  clean by an age rule and check unmerged work first. Here the work is not deleted: after 24 h the branch is moved to `umwayi/kept/...`,
+  one line names it with `git branch BRANCH KEPT` to restore it, and a gap row (reason `leftover`, `gapfeed.feed`) asks the panel.
+- Why 24 h: a day lets the loop's own retries and the panel rounds use the branch, and a dead branch does not hold a slot a second day.
+- Until 24 h: the loop's own leftover recheck (G-0518, up to its MAX_RECHECKS) retries the task. Starting a fresh worktree on the branch tip
+  as the base, after a scope check of tip against main, is not built: it would change the start path of a first build. Open.

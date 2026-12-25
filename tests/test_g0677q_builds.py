@@ -110,7 +110,7 @@ class ParkLeftoverTests(unittest.TestCase):
     def fake(self, tip="a" * 40, ancestor=True, task="T-01"):
         said = []
         git = NS(branch_tip=lambda root, b: tip, is_ancestor=lambda root, t: ancestor)
-        return NS(root="r", goal="G-0001", task=task, branch="umwayi/g-0001-t-01", say=said.append, task_or_none=lambda: task), said, git
+        return NS(root="r", goal="G-0001", task=task, branch="umwayi/g-0001-t-01", say=said.append, task_or_none=lambda: task, leftover_age=lambda: None), said, git
 
     def park(self, fake, git, found, renamed=True):
         with mock.patch.object(gr, "GIT", git), mock.patch.object(gr.gg, "first_free_kept", lambda *a: "umwayi/kept/g-0001-t-01-1"), \
@@ -129,7 +129,7 @@ class ParkLeftoverTests(unittest.TestCase):
         ok, rn = self.park(fake, git, [("task-branch", "umwayi/g-0001-t-01")])
         self.assertFalse(ok)
         rn.assert_not_called()
-        self.assertIn("nothing was deleted", said[0])
+        self.assertIn("Nothing was deleted", said[0])
 
     def test_a_folder_or_other_found_is_not_touched(self):
         fake, said, git = self.fake()
