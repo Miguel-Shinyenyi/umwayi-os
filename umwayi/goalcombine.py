@@ -80,6 +80,8 @@ COMBINED = "combined"
 AUTONOMY_NAME = "autonomy.yaml"
 AUTONOMY_MAX_BYTES = 64 * 1024
 _PR_PER_GOAL = re.compile(r"(?m)^[ \t]*pr_per_goal:[ \t]*true[ \t]*(?:#.*)?$")
+_PR_PER_GOAL_OFF = re.compile(r"(?m)^[ \t]*pr_per_goal:[ \t]*false[ \t]*(?:#.*)?$")
+DEFAULT_ON_FILE = "main-goal.md"  # G-0682d: a project with a main goal combines each goal into one pull request unless it says false
 
 
 def branch(goal: str) -> str:
@@ -95,20 +97,27 @@ def is_combined(g) -> bool:
 
 
 def pr_per_goal(root) -> bool:
-    """True when the owner's autonomy.yaml holds `pr_per_goal: true`. Read only:
-    a missing, unreadable or out-of-shape file means False (per task stays)."""
+    """Whether new goals of this project combine into one pull request.
+
+    An explicit `pr_per_goal: true` or `pr_per_goal: false` in the owner's autonomy.yaml always wins. With no setting
+    (a missing or unreadable file, or a file without the key) a project that holds a `main-goal.md` combines by
+    default (G-0682d: goals form pull requests), and any other root stays per task. Read only."""
     try:
         with open(os.path.join(str(root), AUTONOMY_NAME), "rb") as f:
             data = f.read(AUTONOMY_MAX_BYTES + 1)
     except OSError:
+        data = b""
+    text = ""
+    if len(data) <= AUTONOMY_MAX_BYTES:
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            text = ""
+    if _PR_PER_GOAL.search(text) is not None:
+        return True
+    if _PR_PER_GOAL_OFF.search(text) is not None:
         return False
-    if len(data) > AUTONOMY_MAX_BYTES:
-        return False
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        return False
-    return _PR_PER_GOAL.search(text) is not None
+    return os.path.isfile(os.path.join(str(root), DEFAULT_ON_FILE))
 
 
 def want_combined(kept_count: int, root) -> bool:

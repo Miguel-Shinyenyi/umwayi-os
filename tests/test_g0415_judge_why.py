@@ -109,8 +109,8 @@ class RetryTests(unittest.TestCase):
         log = self.log(fake)
         log.run("/r", "u-copilot", prompt())
         log.run("/r", "u-copilot", prompt())
-        self.assertEqual(len(fake.prompts), 4)  # 3 for the first call (G-0446: and one for one word), 1 for the second (no second retry)
-        self.assertEqual(log.asks, 4)
+        self.assertEqual(len(fake.prompts), 3)  # G-0681d on purpose: 3 for the first call (shape, one word); it then abstains and is out for this vote, so the second call asks nothing
+        self.assertEqual(log.asks, 3)
 
     def test_no_second_ask_after_a_usage_limit_a_fault_or_a_failed_run(self):
         for fake in (Fake([""], limit=True), Fake([""], why="no_finish", code=None), Fake([""], why="seat_fault")):
@@ -140,7 +140,7 @@ class RetryTests(unittest.TestCase):
             if len(calls) == 2:
                 raise OSError("down")
             return "prose"
-        self.assertEqual(self.log(inner).run("/r", "u-muse", prompt()), judgelog.GAVE_NOTHING)  # G-0446: "prose" has no verdict word: a real reject, unclear
+        self.assertEqual(self.log(inner).run("/r", "u-muse", prompt()), "")  # G-0681d on purpose: "prose" has no verdict word: an abstention (no text for the vote to read as a reject), not a reject
 
     def test_retry_can_be_turned_off(self):
         fake = Fake(["prose", line(GOOD)])

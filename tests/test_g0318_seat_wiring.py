@@ -235,7 +235,7 @@ class CallerTests(unittest.TestCase):
             seen.append((agent, user_text))
             return "x"
 
-        env = {accountwire.PANEL_AGENT_ENV: "opencode", "UMWAYI_PANEL_ROOT": "."}
+        env = {accountwire.PANEL_AGENT_ENV: "opencode", "UMWAYI_PANEL_ROOT": ".", "UMWAYI_RESEARCH": "0"}  # G-0682c: research has its own tests
         with mock.patch.object(shadow, "_agent_run", fake), \
                 mock.patch.object(accountwire, "reads_user_text", return_value=True), \
                 mock.patch.object(accountwire, "panel_prompt", return_value="p"), \

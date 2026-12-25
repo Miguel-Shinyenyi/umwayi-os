@@ -102,8 +102,10 @@ class FixPathTests(Wait):
         self.shadow_on()
         n = len(self.gaps())
         got = self.fix(goal)
-        self.assertEqual(got[0], "user")
-        self.assertTrue(got[1])
+        # G-0681b (on purpose): in shadow mode no wait stays with a user. A rule that said No is one queue task row and the wait waits
+        # (`panelstep.shadow_fix`), and the reason says so.
+        self.assertEqual(got[0], "waits")
+        self.assertIn("task row", got[1])
         self.assertLessEqual(len(self.gaps()), n + 1)  # G-0671 (B26): the blocked tool is one queue task row (no gap slot, nothing allowed); nothing else was queued
 
 

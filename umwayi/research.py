@@ -141,8 +141,92 @@ def topic_match(a: str, b: str) -> bool:
     return bool(words(a) & words(b))
 
 
+HEAD_WEIGHT = 3   # G-0682b: a topic word before the first colon (the module name of `MODULE: aim`) counts three times
+TOPIC_WEIGHT = 2  # a shared word with the item's topic counts twice, one with its excerpt once
+
+
+def _head_words(topic: str) -> frozenset:
+    head, sep, _rest = str(topic).partition(":")
+    return words(head) if sep and len(head) <= 60 else frozenset()
+
+
+def score(item, topic: str) -> int:
+    """G-0682b (step 7): how well one stored item fits a topic. Shared words weigh: the topic's head (the module) first, then the
+    item's topic, then its excerpt. Pure. One shared four letter word still matches (topic_match), but it ranks below a real fit."""
+    want, head = words(topic), _head_words(topic)
+    total = 0
+    for w in want:
+        w_ = HEAD_WEIGHT if w in head else 1
+        if w in words(item["topic"]):
+            total += TOPIC_WEIGHT * w_
+        if w in words(item["excerpt"]):
+            total += w_
+    return total
+
+
 def matching(root, topic: str) -> list:
-    return [i for i in load(root) if topic_match(i["topic"], topic)]
+    """The items that share a word with the topic, WORST FIT FIRST and best last (ties keep id order, so a store of equal fits reads as
+    before). Callers cap with `[-N:]`, which now keeps the best N and not only the newest N. The builder's own `Research:` line
+    is a stored item like any other and ranks the same way."""
+    found = [i for i in load(root) if topic_match(i["topic"], topic)]
+    return sorted(found, key=lambda i: score(i, topic))  # sorted is stable
+
+
+AIM_MAX = 200
+
+
+def module_topic(text, module) -> str:
+    """G-0682b: `MODULE: first words of its own section` of a main goal text, 200 characters at most. The module name comes first, so
+    `score` weighs it most. "" when no module is given. Pure."""
+    aim, on = [], False
+    for line in (text or "").splitlines():
+        found = re.match(r"\s*#{2,6}\s+(.*?)\s*$", line)
+        if found:
+            if on:
+                break
+            on = found.group(1).strip().lower() == str(module).lower()
+            continue
+        if on and line.strip():
+            aim.append(line.strip())
+    return (str(module) + ": " + " ".join(" ".join(aim).split()))[:AIM_MAX].rstrip(": ") if module else ""
+
+
+def current_topic(text) -> str:
+    """The topic of the CURRENT module of a main goal text (the heading of the current module, then the module's section), or "" when the text
+    names none. Pure; goalgrow and orient share it."""
+    lines = (text or "").splitlines()
+    for pos, line in enumerate(lines):
+        if re.match(r"\s*#{1,6}\s*current\s+module\s*$", line, re.IGNORECASE):
+            for later in lines[pos + 1:]:
+                if re.match(r"\s*#{1,6}(\s|$)", later):
+                    return ""
+                name = later.strip().strip("`\"'")
+                if name:
+                    return module_topic(text, name)
+            return ""
+    return ""
+
+
+def builder_line(text: str):
+    """The builder's own `Research:` line of a report, or None. Pure."""
+    found = re.findall(r"(?im)^[ \t>*_-]*Research\s*:\s*(.+?)\s*$", text or "")
+    return found[-1] if found else None
+
+
+def keep_builder_line(root, topic: str, text: str, today: str):
+    """G-0682b: store the builder's `Research:` line as an item (who `builder line`) when it names one https source, so the next
+    prompt of the same topic carries it. Returns the item or None. Never raises."""
+    try:
+        line = builder_line(text)
+        m = URL_RE.search(line or "")
+        if not m:
+            return None
+        rest = " ".join(URL_RE.sub(" ", line).split()).strip(MARKS)
+        if len(rest) < 8:
+            return None
+        return append(root, topic, m.group(0).rstrip(".,;"), rest, "builder line", today)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def is_fresh(item, today: str) -> bool:
@@ -245,6 +329,11 @@ def check_reply(root, text: str, topic: str, today: str = "", environ=None):
         if not topic_match(item["topic"], topic):
             return False, f"Sources names {rid}, whose topic does not match this topic. " + NO_RESEARCH_REFUSAL
     return True, ""
+
+
+def strip_sources(text: str) -> str:
+    """The reply without its `Sources:` lines, so a stage parser that reads fixed lines never sees the extra line. Pure."""
+    return "\n".join(l for l in str(text or "").splitlines() if SOURCES_RE.fullmatch(l) is None)
 
 
 def ask_checked(ask, prompt: str, root, topic: str, today: str = "", environ=None):

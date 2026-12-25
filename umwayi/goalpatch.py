@@ -21,6 +21,16 @@ def _safe(rel):
         and rel.isprintable()
 
 
+def _inside(worktree, path):
+    """G-0683 (guide G-0394 ask 3): True when the real path of `path` is the worktree or under it. A link in a folder part of the path
+    (not only the last part) leads out of the tree, so it is refused."""
+    try:
+        real, top = os.path.realpath(str(path)), os.path.realpath(str(worktree))
+    except (OSError, ValueError):
+        return False
+    return real == top or real.startswith(top.rstrip(os.sep) + os.sep)
+
+
 def _blocks(text):
     cur = None
     for line in text.split("\n"):
@@ -94,6 +104,8 @@ def plan(patch, worktree, ok):
         if not ok(a):
             return "path_refused"
         path = Path(worktree).joinpath(*a.split("/"))
+        if not _inside(worktree, path):
+            return "path_refused"
         try:
             if path.is_symlink() or not path.is_file():
                 return "no_match"
@@ -122,8 +134,15 @@ def untracked_plan(folder, worktree, ok):
             if not ok(rel):
                 return "path_refused"
             dest = Path(worktree).joinpath(*rel.split("/"))
+            if not _inside(worktree, dest):
+                return "path_refused"
             if dest.exists() or dest.is_symlink():
                 return "no_match"
+            try:
+                if "\0" in src.read_bytes().decode("utf-8"):  # G-0683: a binary file is refused here as `GIT binary patch` is in a diff
+                    return "unsupported"
+            except (OSError, UnicodeDecodeError):
+                return "unsupported"
             pairs.append((src, dest))
     if len(pairs) > MAX_FILES:
         return "too_many"

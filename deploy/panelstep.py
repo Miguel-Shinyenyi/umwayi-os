@@ -701,7 +701,7 @@ def _task_plan_files(root, goal: str, task: str) -> list | None:
     return [f for f in files if isinstance(f, str) and f]
 
 
-LINE_UNCLEAR = "Panel: judge {agent} gave no verdict line, counted as reject (unclear)."
+LINE_UNCLEAR = "Panel: judge {agent} gave no verdict line, counted as an abstention (unclear), another helper is asked in its place."  # G-0681d (RC-09): never a reject
 LINE_READ = "Panel: judge {agent} gave no verdict line, read as {verdict} from its words."
 ALWAYS_VERDICT = "Always end with one verdict line, even when unsure."
 
@@ -713,11 +713,23 @@ def _platform_of(root, agent):
         return None
 
 
-def _judge_data(root, agent, cache, say=None) -> list:
+def _research_count(root, topic) -> int | None:
+    """G-0681d: how many stored research items a judge of `topic` is given (the block of `research.block`), or None with no topic. Never raises."""
+    if not topic:
+        return None
+    try:
+        return len(research.matching(root, topic)[-research.MAX_BLOCK_ITEMS:])
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _judge_data(root, agent, cache, say=None, research_n=None) -> list:
     """G-0440: the main goal, the project context and the code map as data lines for a judge prompt, size capped (a judge that
     lacked context answered with no verdict line). One read per data rule answer. G-0446: a helper the data rule does not allow gets the
     line `main goal withheld by the data rule`, and `say` gets the fixed line of what the judge got, once per judge."""
     text, line = shadow.context_facts(root, agent, cache)
+    if research_n is not None and line.endswith("."):
+        line = line[:-1] + f", research {research_n} item(s)."  # G-0681d (e2e33: the line named no research): the count of items this judge is given
     if say is not None and ("said", agent) not in cache:
         cache[("said", agent)] = True
         if judgecache.first_said(root, agent, line):  # G-0640 (d): once per slice per judge, not once per vote
@@ -858,7 +870,7 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
             lines.append("The open goals of the root are data too. Fixed lines, capped.")
             lines.append(goals)
         if out is not None:  # G-0440: the main goal, the context and the code map, capped (only a vote that can say what it did)
-            lines += _judge_data(root, agent, dcache, out)
+            lines += _judge_data(root, agent, dcache, out, _research_count(root, rtopic or btopic))
         if earlier:  # G-0400 (Q-1154): why earlier runs failed, fixed words and numbers, data and not instructions
             lines.append(earlier)
         if note:
@@ -888,6 +900,7 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
                 out(said)
         if how == "unclear":
             out(LINE_UNCLEAR.format(agent=agent))
+            return None  # G-0681d (RC-09): an abstention, as in `deploy/judgelog.py`: the reserve sits in, no reject is counted
         elif how == "read":
             out(LINE_READ.format(agent=agent, verdict=v.verdict))
         return v
@@ -1127,12 +1140,16 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
         testers = testers or roleseats.all_eligible(root, "tester")
         if builders:
             ordered = roleseats.lru(root, "builder", next_builders(builders, last_roles["builder"], (mine.get("guide"),)), helper_of)
-            _say_aged(root, "builder", ordered, helper_of, out)  # G-0677u
+            aged_first = _aged_first(root, "builder", ordered, helper_of)
+            aged_first = aged_first if ordered and ordered[0] == aged_first else None  # only when aging really decided the first place (a helper never seated goes before any aged one, G-0680g)  # G-0681d (RB-20): aging is the rule that no helper waits for ever, so the Bedrock alternation never moves it back
             bedrock = roleseats.bedrock_names(root)  # G-0583: the free Bedrock credits are used: one Bedrock builder for each other builder while the stop is clear
             if any(b in bedrock for b in ordered):
                 clear = roleseats.bedrock_clear(root)
                 ordered = roleseats.prefer_bedrock(ordered, (rolerotation.load(root).get("builder") or {}).get("agent"), bedrock, clear)
+                if aged_first in ordered and ordered[0] != aged_first:
+                    ordered = [aged_first] + [n for n in ordered if n != aged_first]
                 out(roleseats.LINE_BEDROCK % ordered[0] if clear else roleseats.LINE_NO_BEDROCK)
+            _say_aged(root, "builder", ordered, helper_of, out)  # G-0677u, G-0681d: said after the last reorder, so the line names the helper that really goes first
             tries = [(b, _builder_words(root, b, approved)) for b in ordered]  # G-0447: longest ago first; the last goal's tester may build this one (the tester of THIS goal is drawn after, never the builder)
             tries = [(b, w) for b, w in tries if w is not None]
             order, builder_repeat = rolerotation.order([b for b, _w in tries], held.get("builder"), helper_of)
@@ -1178,6 +1195,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                         rolerotation.save(root, role, who, helper_of(who) or "")
                         roleseats.mark(root, role, helper_of(who) or "")  # G-0447
                     out(rolerotation.draw_line(goal, builder, len(tries) if builders else 1, tester))  # G-0504
+                    out(roleseats.independent_line(builder, tester, helper_of))  # G-0681d (RB-25)
 
                     for line in budget_lines:
                         out(line)
@@ -1239,6 +1257,16 @@ def _fit_timeout(root, names, need, out):
         return tuple(n for n in names if n not in low)
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
         return names
+
+
+def _aged_first(root, kind, ordered, helper_of):
+    """G-0681d: the first agent of `ordered` whose helper aging puts first (`roleseats.aged`), or None. Never raises."""
+    try:
+        for h in roleseats.aged(root, kind, [helper_of(n) or "" for n in ordered])[:1]:
+            return next((n for n in ordered if (helper_of(n) or "") == h), None)
+    except Exception:  # noqa: BLE001
+        pass
+    return None
 
 
 def _say_aged(root, kind, ordered, helper_of, out) -> None:
@@ -1862,6 +1890,18 @@ def hand_word(root, goal: str, task: str) -> str:
     except Exception:  # noqa: BLE001  no answer is the weaker word
         return WAITING
 LINE_LEFT = "Panel: %s %s reason %s is left to the owner: %s"
+LINE_LEFT_SHADOW = "Panel (shadow mode, no user): goal %s task %s reason %s waits for the panel's next pass: %s"  # G-0681b: no user to leave it to
+
+
+def left_line(root, goal, task, reason, why) -> str:
+    """G-0681b (e2e33: `left to the owner: owner_cause` in a run with no user): the line for a wait the panel did not answer in this pass. In shadow
+    mode nobody is left to; the wait stays with the panel (its gap row or its next vote). Elsewhere the line is as it was."""
+    try:
+        if panelbackup.shadow_on(root):
+            return LINE_LEFT_SHADOW % (goal, task, reason, why)
+    except Exception:  # noqa: BLE001  closed: the old line
+        pass
+    return LINE_LEFT % (goal, task, reason, why)
 LINE_HANDED = "Answered by the panel, nothing for you: goal %s task %s cause %s: gap row %s is with goal creation (round %d of %d)"
 LINE_FULL = "Handled, no action for you: goal %s task %s waits for a free gap row (%d of %d open, held by %s)"
 LINE_BLOCKED = ("Blocked, the panel cannot free it: goal %s task %s waits for a gap row held by %s (%d of %d open, %d passes, no held row has used "
@@ -2042,6 +2082,25 @@ def reason_of(root, goal: str, task: str) -> str:
         return "unknown"
 
 
+def _shadow_cause_gap(root, goal: str, task: str, reason, when, out):
+    """G-0681b (e2e33: `config` waits G-M0120 and G-M0122 stayed with the owner, `No judge was asked`): in shadow mode a wait of the reason
+    `config` or `leftover` whose cause is in `needsyou.SHADOW_ROUTED` is a gap row for goal creation (`gapfeed.feed`, the same title never
+    twice). The row allows nothing: no allow flag is set and no worktree is removed by it. Returns None when this does not apply, else
+    `(handed|waits, why)`. Never raises."""
+    try:
+        from umwayi import gapfeed, goal as gl, goalstate as gs
+        if not gapfeed.shadow_cause(root, goal, task, reason):
+            return None
+        if gl.handled_gap(Path(root), goal, task, reason) is None:
+            cause = gs.view(root)[goal].tasks[task].cause
+            gapfeed.feed(Path(root), goal, task, reason, (("cause", {"word": cause}),), shadow.log_today(root, when))
+        if (row := gl.handled_gap(Path(root), goal, task, reason)) is not None:
+            return "handed", "its gap row %s is open (round %d of %d)" % row
+        return "waits", "its gap row waits for a free slot"
+    except Exception:  # noqa: BLE001  closed: the old path decides
+        return None
+
+
 def shadow_fix(root, goal: str, task: str, *, voted: bool, auto=False, environ=None, when=None, out=print, give=_answer_for, rows=(),
                needed=panel.SHADOW_NEEDED):
     """G-0653 (the owner, 2026-12-25: shadow mode needs no user): in shadow mode an `ask` or `unclear` wait that the panel can not answer by a
@@ -2056,13 +2115,14 @@ def shadow_fix(root, goal: str, task: str, *, voted: bool, auto=False, environ=N
         rec = gs.read_task(Path(root), goal, task)
         reason, blocked = rec.get("reason"), rec.get("blocked")
         if reason not in shadowresolve.GAP_WAITS:
-            return None
+            return _shadow_cause_gap(root, goal, task, reason, when, out)
         if not voted and owner_only(root, goal, task, auto=auto, environ=environ, rows=rows, needed=needed) is None:
             return None  # a vote could still answer it: the judges are asked first
         if not shadowresolve.gap_wait_ok(reason, blocked):
             if isinstance(blocked, dict) and blocked.get("answer") == "No":  # G-0671 (B26): the wait stays as it is; the gap is one queue task row
                 from umwayi import gapfeed
                 gapfeed.feed_rule_block(Path(root), goal, task, shadow.log_today(root, when))
+                return "waits", "a rule says No to a tool that is not a read; the block is queued as a task row (G-0681b)"
             return "user", panel.owner_why(reason, blocked, 0, tester_all_passed(root, goal, task))
         if gl.handled_gap(Path(root), goal, task, reason) is not None:
             return "handed", "its gap row is open"
@@ -2116,7 +2176,7 @@ def hand_voted(root, goal: str, task: str, row, when=None, out=print, environ=No
         got = _settle_gap(root, goal, task, reason, shadow.log_today(root, when), out, give, environ)
         if got in ("handed", "waits", "answered_yes", "answered_no"):
             return True
-        out(LINE_LEFT % (goal, task, reason, got))
+        out(left_line(root, goal, task, reason, got))
     except Exception:  # noqa: BLE001  closed
         pass
     return False
@@ -2137,7 +2197,7 @@ def _gap_used_up(root, goal: str, task: str, when, out, give, environ):
         got = _settle_gap(root, goal, task, reason, when, out, give, environ)
         if got == "answered_no":
             return got
-        out(LINE_LEFT % (goal, task, reason, got))
+        out(left_line(root, goal, task, reason, got))
         return "owner"
     except Exception:  # noqa: BLE001  closed: the old path decides
         return None
@@ -2284,7 +2344,7 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
         shut = shut or (("the cause is the owner's (%s)" % c) if (c := needsyou.owner_cause(root, goal, task, reason, shadow=panelbackup.shadow_on(root))) else None)  # G-0658: the same shadow reading as the hand over, or the retest of G-0653 is shut here
         shut = shut or (None if logged else "the vote could not be written to the logbook")
         if shut:
-            out(LINE_LEFT % (goal, task, reason or "unknown", shut))
+            out(left_line(root, goal, task, reason or "unknown", shut))
             return word
         word_why = None
         if not panel.may_answer(reason, blocked, earlier, plain, tester_ok, swap=step[0] == needsyou.FIX_CAP,
@@ -2325,7 +2385,7 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
             word_why = left
         if word_why == "not_a_panel_reason":  # G-0610: the plain why, on its own line so the fixed line stays as it was
             out(f"Panel: goal {goal} task {task} stays with the owner: {panel.owner_why(reason, blocked, earlier, tester_ok)}.")
-        out(LINE_LEFT % (goal, task, reason or "unknown", word_why))
+        out(left_line(root, goal, task, reason or "unknown", word_why))
         return word
     if what == "approve" and _ask(root, "panel_answer", goal, task, when):
         out(f"Panel: both judges say yes for goal {goal} task {task} and the rules allow it. A person runs: umwayi goal "
@@ -2499,7 +2559,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                     auto=False, allowed=None, limit=None, time_ok=None, hard_ok=None, skipped=None, pulls=None) -> list:
     """G-0441 (owner, 2026-12-22): the judges vote on up to `limit` open decision rows of the queue, ALL of them. Each prompt holds the
     row's words and recommendation, and the main goal, the project context and the code map as data (`_vote_text`); two judges, a silent
-    judge never counts (a reserve judge sits in), a reply with text and no verdict line is a reject `unclear`. With `auto` and the owner's
+    judge never counts (a reserve judge sits in), a reply with text and no verdict line is an abstention (G-0681d), like a silent one. With `auto` and the owner's
     Yes to `queue_answer`, two matching verdicts answer the row (`queuedecide.settle`); both naming `stale` close it. A row of
     `queuedecide.NEVER` gets the same loop but only a logged recommendation. A split or failed vote is one recheck of at most 5. The switch
     word 0 turns it off. Returns the words of the rows taken.
@@ -2585,7 +2645,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
     return done
 
 
-def main(argv=None, out=print, **kw) -> int:
+def main(argv=None, out=shadow._stamped_print, **kw) -> int:  # G-0681d (N7-C5): the lines of a panel step run as a program carry the time
     argv = sys.argv[1:] if argv is None else list(argv)
 
     def opt(name, n=1):

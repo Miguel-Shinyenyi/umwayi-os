@@ -224,7 +224,7 @@ def make_recording_ask(guide, judges, run, sink):
 
 
 def run_pass_recorded(root, guide, judges, max_asks=32, run=None, now=None,
-                       proven_all=False, sink=None, when="") -> dict:
+                       proven_all=False, sink=None, when="", collect=None) -> dict:
     """The real grow pass with each ask saved. The same contract as
     treegrow.run_pass: a bad name set raises ValueError with the fixed
     refusal line. run(agent, prompt) is the helper path."""
@@ -242,7 +242,7 @@ def run_pass_recorded(root, guide, judges, max_asks=32, run=None, now=None,
     try:
         return goalgrow.grow(base, ask, day, max_asks=max_asks,
                              judges=tuple(judges), proven_all=proven_all,
-                             guide=guide)
+                             guide=guide, collect=collect)
     finally:
         finalize_report(sink)
 

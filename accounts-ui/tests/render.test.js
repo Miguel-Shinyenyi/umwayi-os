@@ -117,3 +117,11 @@ test("renderSwitches escapes every field and offers only the two fixed answers",
   assert.ok(app.renderSwitches([]).includes("No route switch is waiting"));
   assert.ok(app.renderSwitches([{ n: 2, seat: 1, from: "a", to: null, kind: "known", when: 1 }]).includes("no helper"));
 });
+
+test("the Agree button shows only while the panel's last message holds a proposal (G-0682c)", () => {
+  const say = (role, text) => ({ role: role, text: text });
+  assert.equal(app.agreePending([]), null);
+  assert.equal(app.agreePending([say("panel", "The panel's verdict: yes. Type agree to save this goal. Nothing is saved until you do.")]), true);
+  assert.equal(app.agreePending([say("panel", "Type agree to save this goal."), say("user", "no")]), false);
+  assert.equal(app.agreePending([say("user", "Type agree to save this goal.")]), false);
+});

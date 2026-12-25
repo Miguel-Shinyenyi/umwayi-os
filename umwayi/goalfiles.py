@@ -51,6 +51,19 @@ def overlap(mine, theirs):
     return sorted(m for m in (mine or ()) if any(_covers(m, t) for t in (theirs or ())))
 
 
+def held_files(root, goal, task):
+    """G-0681a (RB-11, e2e33: the Order line named umwayi/goalstate.py and the overlap line umwayi/gapfeed.py for one wait): the ONE list of
+    files a task holds, its plan files without the files shared by right, as a sorted list ([] when the plan cannot be read).
+    `busy_files`, `earlier_files` and `_reads_and_writes` (so the Order line and the overlap line) all read it."""
+    return sorted(counted(gr.plan_files(root, goal, task)) or ())
+
+
+def goal_halted(view) -> bool:
+    """G-0681a (RB-11): a goal with a failed, stopped or needs owner task is halted. Its queued tasks do not start, so it holds no file
+    for another goal, in the overlap rule and in the order rule alike."""
+    return any(tv.state in HALT_STATES for tv in view.tasks.values())
+
+
 def busy_files(root, goal):
     """[(path, other goal, task)] over the plan files of every running task and every task in review (not merged) of the
     goals other than `goal`. A goal that is stopped is left out. A plan that cannot be read adds nothing. Raises
@@ -63,7 +76,7 @@ def busy_files(root, goal):
         for task, tv in sorted(views[other].tasks.items()):
             if tv.state not in BUSY_STATES:
                 continue
-            for f in sorted(counted(gr.plan_files(root, other, task)) or ()):
+            for f in held_files(root, other, task):
                 found.append((f, other, task))
     return found
 
@@ -96,12 +109,12 @@ def earlier_files(root, goal, views=None):
     for other in sorted(views):
         if other >= goal or views[other].stopped or not views[other].approved or other in held:
             continue
-        if any(tv.state in HALT_STATES for tv in views[other].tasks.values()):
+        if goal_halted(views[other]):
             continue  # a goal with a failed, stopped or waiting task is halted: its queued tasks do not start, so no one waits for them
         for task, tv in sorted(views[other].tasks.items()):
             if tv.state not in WAITING_STATES:
                 continue
-            for f in sorted(counted(gr.plan_files(root, other, task)) or ()):
+            for f in held_files(root, other, task):
                 found.append((f, other, task))
     return found
 
@@ -112,6 +125,54 @@ def earlier_conflict(root, goal, task):
     if not mine:
         return None
     return conflict(root, goal, task, earlier_files(root, goal))
+
+
+MAX_PARALLEL_PRS = 4  # G-0682d: the most pull requests open at once when goals share no file (the same ceiling as `goalpr.open_limit`)
+
+
+def goal_files(root, goal):
+    """G-0682d: the plan files that count (not shared by right) over every kept task of `goal`, or None when a plan cannot be read
+    (an unknown file set is never taken as disjoint). A goal with no kept task has an empty set. Raises UmwayiError when the goal
+    cannot be read."""
+    found = set()
+    for task in gs.list_tasks(root, goal):
+        if gs.read_task(root, goal, task)["dropped"]:
+            continue
+        files = counted(gr.plan_files(root, goal, task))
+        if files is None:
+            return None
+        found |= files
+    return found
+
+
+def parallel_blocker(root, goal, open_goals, views=None):
+    """G-0682d (owner flow step 4): None when the goal pull request of `goal` may be published beside the open pull requests of
+    `open_goals`, because the file sets are disjoint (a folder entry covers what is under it, as for tasks) and neither goal waits for
+    the other by `order_map`. Else (other goal, [files up to MAX_NAMED]), with an empty list when the file set is unknown or the
+    two goals are ordered. Never raises: any fault holds the goal back."""
+    try:
+        views = gs.view(root) if views is None else views
+        mine = goal_files(root, goal)
+        held = order_map(root, views)
+        for other in sorted(open_goals):
+            if other == goal:
+                continue
+            theirs = goal_files(root, other)
+            if mine is None or theirs is None or not mine or not theirs:
+                return other, []
+            if held.get(goal, (None,))[0] == other or held.get(other, (None,))[0] == goal:
+                return other, []
+            hit = overlap(sorted(mine), theirs) or overlap(sorted(theirs), mine)
+            if hit:
+                return other, hit[:MAX_NAMED]
+        return None
+    except Exception:  # noqa: BLE001  a fault is a wait, never a start
+        return sorted(open_goals)[0] if open_goals else goal, []
+
+
+def parallel_line(goal, number, other) -> str:
+    return (f"Combine parallel: goal {goal} is published beside pull request #{number} of goal {other}: the two goals share no file "
+            "and neither waits for the other")
 
 
 def skip_line(goal, task, other, otask, files) -> str:
@@ -167,7 +228,7 @@ def _reads_and_writes(root, goal, view):
             p = gp.packet_from_dict(t["packet"])
         except (UmwayiError, ValueError, KeyError, TypeError, AttributeError):
             continue
-        own = counted(set(p.files)) or set()
+        own = set(held_files(root, goal, task))  # RB-11: the one list the overlap rule reads
         writes |= own
         reads |= (counted(set(p.context)) or set()) | (counted(_imports(root, own)) or set())
     return reads - writes, writes
@@ -180,10 +241,11 @@ def order_map(root, views=None) -> dict:
     try:
         views = gs.view(root) if views is None else views
         rw = {g: _reads_and_writes(root, g, v) for g, v in views.items() if v.approved and not v.stopped}
+        halted = {g for g, v in views.items() if goal_halted(v)}  # RB-11: a halted goal, parked or ended with no PR, holds no file: nobody waits for it
         edges = {}
         for g, (reads, _w) in rw.items():
             for o, (_r, o_writes) in rw.items():
-                hit = overlap(sorted(reads), o_writes) if o != g and reads else []
+                hit = overlap(sorted(reads), o_writes) if o != g and reads and o not in halted else []
                 if hit:
                     edges.setdefault(g, {})[o] = hit[:MAX_NAMED]
 

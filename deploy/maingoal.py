@@ -96,6 +96,7 @@ MODULE_LINES = {
     "unknown": 'refused: the current module is not a module of the main goal. Add a heading line "## NAME" for it, with its text under it.',
 }
 _UNKNOWN_NAME_MAX = 60
+MODULE_HEADING = "## Current module"  # G-0683: the one place that spells the heading, so other files (deploy/chatwire.py) take it from here
 _MODULE_RESERVED = ("where this ends", "context", "what the panel said", "current module")
 
 
@@ -304,6 +305,191 @@ MAX_DROPPED_NAMED = 40  # dropped answer rows named in the one logbook entry of 
 _DROPPED_TITLE_MAX = 40  # characters of one dropped row title kept in that entry
 
 
+# G-0682a (owner flow step 3): modules are built from the core up. When every goal of the current module is done and merged,
+# the `## Current module` line moves to the next module, so the next module is grown without a person editing the file.
+# Copied from Nx (`dependsOn`: a task starts when what it depends on has finished) and Bazel (build order follows the
+# dependency graph, a cycle is refused, so a cycle here only falls back to the listing order).
+MODULE_BACKUP_KEEP = 10
+ADVANCE_LINES = {
+    "final": "Main goal: module %s is the last module of the main goal. The current module stays. Nothing was changed.",
+    "open": "Main goal: module %s still has open work. The current module stays. Nothing was changed.",
+    "advanced": "Main goal: module %s is done. The current module is now %s (backup %s).",
+    "refused": "Main goal: the current module could not be moved (%s). Nothing was changed.",
+}
+_DEPENDS = re.compile(r"^\s*(?:[-*]\s*)?depends\s+on\s*:\s*(.+?)\s*$", re.I | re.M)
+_TICKED = re.compile(r"`([^`\s]+)`")
+
+
+def _module_sections(text) -> list:
+    """[(level, name, body)] of the module headings in file order: the fixed parts and the dated `Agreed` parts are not modules."""
+    lines = (text or "").splitlines()
+    heads = []
+    for i, line in enumerate(lines):
+        m = re.match(r"\s*(#{2,6})\s+(.*?)\s*$", line)
+        if m:
+            heads.append((i, len(m.group(1)), m.group(2).strip()))
+    out = []
+    for n, (i, level, name) in enumerate(heads):
+        if not name or name.lower() in _MODULE_RESERVED or re.match(r"agreed\s+\d{4}-\d{2}-\d{2}", name, re.I):
+            continue
+        end = heads[n + 1][0] if n + 1 < len(heads) else len(lines)
+        out.append((level, name, "\n".join(lines[i + 1:end])))
+    return out
+
+
+def module_order(text, root=None) -> list:
+    """The modules at the level of the current module, core first. A module comes after the modules it depends on: the
+    ones named on its `Depends on: A, B` line, and (when `root` is given) the ones whose Python files it imports, found
+    from the paths in backticks in its text. Ties keep the listing order. A cycle has no order, so the rest keep the listing order."""
+    secs = _module_sections(text)
+    try:
+        cur = _current_name(text)
+        level = next((lv for lv, n, _b in secs if cur and n.lower() == cur.lower()), None)
+    except Exception:  # noqa: BLE001
+        level = None
+    if level is None:
+        level = min((lv for lv, _n, _b in secs), default=2)
+    mods = [(n, b) for lv, n, b in secs if lv == level]
+    names = [n for n, _b in mods]
+    lower = {n.lower(): n for n in names}
+    deps = {n: set() for n in names}
+    for n, body in mods:
+        for m in _DEPENDS.finditer(body):
+            for part in re.split(r",|\band\b", m.group(1)):
+                other = lower.get(part.strip().strip("`\"'.").lower())
+                if other and other != n:
+                    deps[n].add(other)
+    if root is not None:
+        try:
+            from umwayi import goalfiles
+            files = {}
+            for n, body in mods:
+                found = {p for p in _TICKED.findall(body) if p.endswith(".py") and (Path(root) / p).is_file()}
+                files[n] = found
+            for n in names:
+                imported = goalfiles._imports(root, sorted(files[n]))
+                for o in names:
+                    if o != n and files[o] and imported & files[o]:
+                        deps[n].add(o)
+        except Exception:  # noqa: BLE001  the import order is a help: any doubt leaves the declared order
+            pass
+    order, left = [], list(names)
+    while left:
+        ready = [n for n in left if deps[n] <= set(order)]
+        pick = ready[0] if ready else left[0]  # a cycle: the listing order
+        order.append(pick)
+        left.remove(pick)
+    return order
+
+
+def next_module(text, root=None):
+    """The module after the current one in `module_order`, or None for the last. Raises ModuleError like `current_module`."""
+    cur = current_module(text)
+    order = module_order(text, root)
+    low = [n.lower() for n in order]
+    if cur.lower() not in low:
+        return None
+    i = low.index(cur.lower())
+    return order[i + 1] if i + 1 < len(order) else None
+
+
+def _set_current(text, name) -> str:
+    """The text with the first non empty line under `## Current module` replaced by `name`."""
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        if re.match(r"\s*#{1,6}\s*current\s+module\s*$", line, re.I) is None:
+            continue
+        for j in range(i + 1, len(lines)):
+            if re.match(r"\s*#{1,6}(\s|$)", lines[j]):
+                break
+            if lines[j].strip():
+                lines[j] = name
+                return "\n".join(lines)
+    raise ModuleError("none")
+
+
+def _module_done(root, cur) -> bool:
+    """True when the module's goals are all done and merged. With a tree: it is the current module's, has goals, every leaf
+    is done. With no tree (never grown, or removed after the goals merged): at least one closed task row is of the module.
+    Either way no open task row is of the module. A module never grown has no rows, so it stays the one to grow."""
+    from umwayi import goaltree, taskqueue
+    try:
+        tree = goaltree.read(root)
+        if tree is not None:
+            if len(tree.get("nodes", [])) <= 1 or module_root(tree, f"## Current module\n{cur}\n") != "same":
+                return False
+            if any(n.get("state") != "done" for n in goaltree.leaves(tree)):
+                return False
+        elif not (Path(root) / "queue.md").exists() or not any(
+                _row_of_module(r.title, "", cur) for r in taskqueue.list_rows(Path(root), kind="task") if r.status != "open"):
+            return False
+        return not any(_row_of_module(r.title, "", cur) for r in taskqueue.open_tasks(Path(root)))
+    except Exception:  # noqa: BLE001 closed: any doubt means there is open work
+        return False
+
+
+def advance_module(root, when=None, out=print) -> dict:
+    """Move `## Current module` of main-goal.md to the next module when the current module is done. Returns {"word", "line"}
+    with word `advanced`, `open` (work is left), `final` (no next module) or `refused`. Prints one fixed line. Before the
+    write the file is copied to `.umwayi/backup/<stamp>-main-goal.md` (the newest MODULE_BACKUP_KEEP stay) and the old
+    tree and grow state are backed up and cleared, so the next pass grows the new module. Never raises."""
+    import datetime
+    base = Path(root)
+
+    def _say(word, line):
+        out(line)
+        return {"word": word, "line": line}
+    try:
+        text = read(base)
+        cur = current_module(text)
+        nxt = next_module(text, base)
+    except MainGoalError as e:
+        return _say("refused", ADVANCE_LINES["refused"] % type(e).__name__)
+    if nxt is None:
+        return _say("final", ADVANCE_LINES["final"] % cur)
+    if not _module_done(base, cur):
+        return _say("open", ADVANCE_LINES["open"] % cur)
+    try:
+        from umwayi import goaltree, growtools
+        from umwayi.fsutil import atomic_write, file_lock
+        stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        folder = base / ".umwayi" / "backup"
+        folder.mkdir(parents=True, exist_ok=True)
+        keep = folder / f"{stamp}-{FILE}"
+        keep.write_bytes((base / FILE).read_bytes())
+        for old in sorted(folder.glob(f"*-{FILE}"))[:-MODULE_BACKUP_KEEP]:
+            old.unlink(missing_ok=True)
+        new = _set_current(text, nxt)
+        with file_lock(goaltree.lock_path(base)):
+            _where, refusal = growtools.fresh_backup_and_reset(base, when, stamp=stamp)
+            if refusal:
+                return _say("refused", ADVANCE_LINES["refused"] % "the tree is busy")
+            goaltree.record_path(base).unlink(missing_ok=True)  # the next pass makes the tree of the new module
+            atomic_write(base / FILE, new.encode("utf-8"))
+    except Exception as e:  # noqa: BLE001 closed: a move that fails leaves the file as it was
+        return _say("refused", ADVANCE_LINES["refused"] % type(e).__name__)
+    return _say("advanced", ADVANCE_LINES["advanced"] % (cur, nxt, keep.name))
+
+
+def _advance_hook(base, today, tree, out):
+    """G-0682a: the step every path that grows takes first (`grow_due` and `_grow_due_recorded`). When the module is done the
+    marker moves and the result dict is returned (word `advanced`); else None. A module still open prints nothing. A tree of
+    another module, or a tree of the module with one node, is not a done module."""
+    try:
+        if tree is not None and (len(tree.get("nodes", [])) <= 1 or module_root(tree, read(base)) != "same"):
+            return None
+    except Exception:  # noqa: BLE001 closed: no hook on any doubt
+        return None
+    def _quiet(line):  # a module still open says nothing; with no tree only a move is said (no marker, no tree, no line)
+        if "still has open work" in line or (tree is None and "is done. The current module is now" not in line):
+            return
+        out(line)
+    moved = advance_module(base, today, out=_quiet)
+    if moved["word"] != "advanced":
+        return None
+    return {"ran": False, "word": "advanced", "line": moved["line"], "found": None, "source": ""}
+
+
 def _dropped_note(dropped) -> str:
     """What the one logbook entry of an ask says about its dropped answer rows: their 1-based places and titles,
     at most MAX_DROPPED_NAMED of them, then how many more were dropped. `none` when nothing was dropped. One
@@ -405,7 +591,7 @@ def grow(root, guide, judges, when: str, max_asks=32, run=None, out=print, prove
     agents.yaml: a missing file or name raises the agents error. A bad name set raises ValueError with the
     fixed refusal line. With proven_all every area with files is asked in the proven stage. Returns the grow
     summary; the tree record is saved whenever it changed."""
-    from deploy import shadow
+    from deploy import growresearch, shadow
     from umwayi import agents, fsutil, goaltree, treegrow
     found_agents = agents.load(Path(root))
     agents.find(found_agents, guide)
@@ -420,7 +606,7 @@ def grow(root, guide, judges, when: str, max_asks=32, run=None, out=print, prove
     try:
         with fsutil.file_lock(goaltree.lock_path(Path(root))):
             found = treegrow.run_pass(Path(root), guide, list(judges), max_asks=max_asks, run=_run, now=when,
-                                      proven_all=proven_all)
+                                      proven_all=proven_all, collect=growresearch.collector(root, out=out))
     except fsutil.TreeLocked:
         out(fsutil.LOCK_BUSY_TEXT)
         return {"line": fsutil.LOCK_BUSY_TEXT, "stopped": "locked"}
@@ -494,7 +680,7 @@ def _grow_recorded(root, guide, judges, when: str, max_asks=32, run=None, out=pr
                     proven_all=False, sink=None) -> dict:
     """One real grow pass like grow(), but every helper ask is saved through sink.
     The sink is finalized even when the names or bounds are refused."""
-    from deploy import shadow
+    from deploy import growresearch, shadow
     from umwayi import agents, fsutil, goaltree, growtools
     from umwayi import treegrow
     found_agents = agents.load(Path(root))
@@ -513,7 +699,7 @@ def _grow_recorded(root, guide, judges, when: str, max_asks=32, run=None, out=pr
         with fsutil.file_lock(goaltree.lock_path(Path(root))):
             found = growtools.run_pass_recorded(Path(root), guide, list(judges), max_asks=max_asks,
                                                  run=_run, now=when, proven_all=proven_all,
-                                                 sink=sink, when=when)
+                                                 sink=sink, when=when, collect=growresearch.collector(root, out=out))
     except fsutil.TreeLocked:
         out(fsutil.LOCK_BUSY_TEXT)
         return {"line": fsutil.LOCK_BUSY_TEXT, "stopped": "locked"}
@@ -567,6 +753,9 @@ def _grow_due_recorded(base, when=None, run=None, out=print, guides=None, panel=
         tree = goaltree.read(root)
     except Exception:  # noqa: BLE001 closed: a tree out of shape is no tree to grow
         tree = None
+    moved = _advance_hook(root, today, tree, out)  # G-0682a: a done module moves on
+    if moved:
+        return moved
     if tree is None:
         return _say("no_tree", "Main goal: no goal tree yet.")
     try:
@@ -850,6 +1039,9 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, proj
         tree = goaltree.read(base)
     except Exception:  # noqa: BLE001 closed: a tree out of shape is no tree to grow
         tree = None
+    moved = _advance_hook(base, today, tree, out)  # G-0682a: a done module moves on
+    if moved:
+        return moved
     if tree is None and not make_tree:
         return _say("no_tree", "Main goal: no goal tree yet.")
     try:
@@ -1783,9 +1975,17 @@ def _tree_talk(root, draft, names, when: str, run=None, read_line=input, out=pri
         return False
     agent = run or shadow._agent_run
     ask = lambda prompt: agent(str(root), names[0], prompt)  # noqa: E731  one member answers each round
+    from deploy import researchstep  # G-0682b: the goal talk answers from stored research, like the main goal talk
+    from umwayi import research as _research
+    try:
+        _text = (Path(root) / FILE).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        _text = ""
+    _topic = _research.current_topic(_text) or _research_topic(idea)
+    researchstep.ensure(root, _topic, str(when)[:10], run=run, out=out)
     new_tree, record = goaltalk.run_talk(idea, tree, code_map, ask, read_line, out,
                                          max_rounds=MAX_ROUNDS, slice_folders=folders,
-                                         nonce=nonce, day=when, brief=brief)
+                                         nonce=nonce, day=when, brief=brief, research=(root, _topic, str(when)[:10]))
     if record.get("outcome") != "agreed":
         out(f"The talk ended ({record.get('outcome')}). The tree was not changed.")
         return False

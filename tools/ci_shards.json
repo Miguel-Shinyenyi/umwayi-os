@@ -2628,6 +2628,50 @@
    "seconds": 6.7,
    "shard": 4
   },
+  "tests/test_g0681a_jam.py": {
+   "seconds": 6.7,
+   "shard": 3
+  },
+  "tests/test_g0681b_owner.py": {
+   "seconds": 6.7,
+   "shard": 1
+  },
+  "tests/test_g0681c_gaps.py": {
+   "seconds": 6.7,
+   "shard": 6
+  },
+  "tests/test_g0681d_judges.py": {
+   "seconds": 6.7,
+   "shard": 2
+  },
+  "tests/test_g0681e_image.py": {
+   "seconds": 6.7,
+   "shard": 5
+  },
+  "tests/test_g0681f_budget.py": {
+   "seconds": 6.7,
+   "shard": 7
+  },
+  "tests/test_g0682a_module.py": {
+   "seconds": 6.7,
+   "shard": 4
+  },
+  "tests/test_g0682b_growresearch.py": {
+   "seconds": 6.7,
+   "shard": 3
+  },
+  "tests/test_g0682c_chat.py": {
+   "seconds": 6.7,
+   "shard": 1
+  },
+  "tests/test_g0682d_goalpr.py": {
+   "seconds": 6.7,
+   "shard": 6
+  },
+  "tests/test_g0683_guide_asks.py": {
+   "seconds": 6.7,
+   "shard": 2
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 3

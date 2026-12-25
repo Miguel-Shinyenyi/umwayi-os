@@ -250,6 +250,9 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
     _guard(ctx)
     if kill.stopped(kill.state(ctx.root)):  # W9.R7.1: before anything is made
         raise AskFirst(f"{rules.ASK}: {kill.reason(kill.state(ctx.root))} Nothing was made or started.")
+    if gr.worktrees_full(ctx.root) and not gr.free_worktrees(ctx.root) and gr.worktrees_full(ctx.root):  # G-0681a: no goal id is taken for a plan that cannot start
+        raise AskFirst(f"{rules.ASK}: the planning run did not start (worktree_cap: eight worktrees exist and none could be given back). "
+                       "No goal was made and no id was used.")
     if goalbudget.plan_budget_problem(plan_budget_uu, _per_run(ctx)):
         raise Refused(f"--plan-budget-uu must be a whole number from 1 to limits.per_run ({_per_run(ctx)} UU). "
                       "Nothing was made.")
@@ -288,7 +291,10 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
     except UmwayiError:
         pass
     if o.exit == ASK:
-        ctx.warn(f"{rules.ASK}: the planning run of goal {goal} did not start ({word}). Nothing was planned.")
+        if _shadow_run(ctx):  # G-0681b (N7-B4): no user to ask; the row stays and the next plan pass starts it again
+            ctx.warn(f"The planning run of goal {goal} did not start ({word}). Nothing was planned; the queue row stays and the next plan pass tries again.")
+        else:
+            ctx.warn(f"{rules.ASK}: the planning run of goal {goal} did not start ({word}). Nothing was planned.")
     else:
         tail = "The goal stays without packets; start a new goal."
         try:
@@ -389,12 +395,33 @@ def _split_goals(ctx, goals):
         return goals, []
     spare, kept, free = roundloop.ROUNDS, [], []
     for name, g in goals:
+        if spare > 0 and is_ghost(ctx, g):  # G-0681c: a start that made no plan (no worktree free) is no round
+            spare -= 1
+            free.append((name, g))
+            continue
         if spare > 0 and g.get("refused") and roleseats.round_free(plat.get(g.get("guide")), g["refused"]):
             spare -= 1
             free.append((name, g))
             continue
         kept.append((name, g))
     return kept, free
+
+
+GHOST_AGE_S = 300  # G-0681c: a goal with no plan that is older than this has no planning run in it any more (a run ends in minutes, `goal next` holds the plan lock)
+
+
+def is_ghost(ctx, g) -> bool:
+    """G-0681c (e2e33: five gap rows sat at `round 1 of 6` for a whole slice; every planning start ended `worktree_cap` and left a goal with no
+    plan). True for a goal that has no plan, no refusal, no approval and no stop, made at least GHOST_AGE_S ago: its planning run did not
+    start or died, so it was not a plan that was judged. It uses no goal creation round (bounded: at most ROUNDS per row, see `_split_goals`),
+    and it is not progress of the row. Method of a work queue retry: a failed attempt that never ran is not an attempt. Reads only."""
+    try:
+        if g.get("approved") or g.get("refused") or g.get("stopped") or g.get("plan") is not None:
+            return False
+        now = getattr(ctx, "now", None)
+        return int(now if now is not None else time.time()) - int(g.get("created")) >= GHOST_AGE_S
+    except (TypeError, ValueError):
+        return False
 
 
 def _counted_goals(ctx, goals):
@@ -528,6 +555,8 @@ def _row_words(ctx, goals):
     for name, g in goals:
         if g["refused"]:
             words.append("refused")
+        elif is_ghost(ctx, g):
+            words.append("ghost")  # G-0681c: no plan ever ran: the row may be planned again
         elif _parked_goal(ctx, name) and parked == 0:
             parked += 1
             words.append("parked")
@@ -536,7 +565,7 @@ def _row_words(ctx, goals):
     return words
 
 
-REPLAN_WORDS = ("refused", "stopped", "parked")
+REPLAN_WORDS = ("refused", "stopped", "parked", "ghost")
 
 
 def expire_gap_row(root, when, say=None):
@@ -582,11 +611,12 @@ def _stale_state(ctx, row, goals, total=0):
     state text is fixed words and ids; it changes when anything of the row moves (a plan, a refusal, the task, the goal) and, for a row
     nobody planned yet, when goal creation planned any row (`total` goals): a plan lane that works is progress, not a stall."""
     words = _row_words(ctx, goals)
-    bits = [] if goals else [f"planned {total}"]
+    bits = [] if any(w != "ghost" for w in words) else [f"planned {total}"]
     for (name, g), w in zip(goals, words):
         if w not in REPLAN_WORDS and not _goal_halted(ctx, name):
             return None
-        bits.append(f"{name}:{'halted' if w not in REPLAN_WORDS else w}")
+        if w != "ghost":  # G-0681c: a start that made no plan is no change of the row (a new ghost must not reset its rounds)
+            bits.append(f"{name}:{'halted' if w not in REPLAN_WORDS else w}")
     origin, _sep, rest = row.title.partition(" ")
     task = rest.split(" ", 1)[0]
     word = "gap_no_progress"
@@ -613,12 +643,13 @@ def park_stale_rows(ctx) -> list:
     parked = []
     try:
         planned = _row_goals(ctx)
-        total = sum(len(v) for v in planned.values())
+        total = sum(1 for v in planned.values() for _n, g in v if g.get("plan") is not None)  # G-0681c: plans made, not starts
         for row in taskqueue.open_tasks(ctx.root):
             if gapfeed.MARK not in row.title:
                 continue
             state = _stale_state(ctx, row, planned.get(row.id, []), total)
             if state is None:
+                gapfeed.stale_clear(ctx.root, row.id)  # G-0681c: a row that works has renewed its lease
                 continue
             rounds = gapfeed.stale_rounds(ctx.root, row.id, state[1], ctx.now)
             if rounds < gapfeed.ROUNDS_BEFORE_PARK:
@@ -771,7 +802,7 @@ def _next_row(ctx, sweep=False):
             continue
         if counted and _round_waits(ctx, row, counted, cap):  # G-0652: no round 2 seconds after a refusal with nothing changed
             continue
-        if free and free[-1][0] == goals[-1][0]:  # G-0527: the newest plan was refused by an unproven guide and uses no round: said once, as it is new
+        if free and free[-1][0] == goals[-1][0] and free[-1][1].get("refused"):  # G-0527: the newest plan was refused by an unproven guide and uses no round: said once, as it is new
             name, g = free[-1]
             ctx.say(roundloop.free_line(row.id, len(counted) + 1, cap, name, g.get("guide"), g["refused"], refusalnote.cause_of(ctx.root, name)))  # Q-1256
         if counted:  # G-0652: the cause of the last refusal in words, so a round says why it is made
@@ -1650,6 +1681,20 @@ def _panel_renews(ctx) -> bool:
     return ctx.panel == "panel_answer" and budget.open_mode(ctx.root)
 
 
+def _cannot_start_now(ctx, goal, task):
+    """G-0681f: a fixed word when the task would stop at once at its start (the worktree cap is met, or a worktree, branch or folder of it is left over and
+    there is no resume point), else None. Reads only; a read that fails says None, so the allowance is granted as before."""
+    try:
+        found = gg.leftover(ctx.root, goal, task)
+        if any(kind == "cap" for kind, _text in found):
+            return "worktree_cap"
+        if found and gr.resume_point(ctx.root, goal, task) is None:
+            return "leftover"
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
 def _grant_allowance(ctx, goal, task, prev_reason=None):
     """Muse try 7, budget: the one allowance of a task answered yes with its budget spent.
 
@@ -1676,6 +1721,9 @@ def _grant_allowance(ctx, goal, task, prev_reason=None):
     g = gs.read_goal(ctx.root, goal)
     if g.get("stopped") == "owner":
         return []
+    why = _cannot_start_now(ctx, goal, task)
+    if why:  # G-0681f (e2e33 C3: 120 UU added to tasks that then died at once as leftover): the allowance is one per task, so it waits for a start that can happen
+        return [f"Allowance: goal {goal} task {task}: not added yet, the task cannot start now ({why}). It is added by the next yes, once the task can start."]
     goal_budget = g.get("goal_budget_uu")
     left = (goal_budget - _spent(ctx, goal)) if (isinstance(goal_budget, int) and not isinstance(goal_budget, bool)) else 0
     prior = t.get(gs.ALLOWANCE_UU_KEY)
@@ -1734,6 +1782,8 @@ def _answer(ctx, goal, task, word):
         lock.__exit__(None, None, None)
     if word == "yes":
         queued = f"Goal {goal} task {task} is queued again. Answering starts nothing: run it with umwayi goal run {goal}."
+        if _shadow_run(ctx):  # G-0681b: no user runs a command; the loop starts the queued task by itself
+            queued = f"Goal {goal} task {task} is queued again (shadow mode, no user): the loop starts it by itself."
         t = gs.read_task(ctx.root, goal, task)
         if gr.resume_point(ctx.root, goal, task) is not None:  # G-0091
             ctx.say(queued, *resume_lines(t), *allowance_note)
@@ -1765,7 +1815,11 @@ def _answer(ctx, goal, task, word):
                     leftover = gg.leftover(ctx.root, goal, task)
                 except (UmwayiError, ValueError, OSError):
                     leftover = None
-                if leftover is not None and len(leftover) == 1 and leftover[0][0] == "task-branch":
+                if _shadow_run(ctx):  # G-0681a, G-0681b: shadow mode: the start clears its own leftover (`goalrun.clear_own_leftover`, `park_leftover_branch`); no command for a person
+                    ctx.say(queued, *rerun_lines(t), *allowance_note,
+                            "If the task's worktree or branch is still there, the start clears it by itself first: a clean tree is removed, "
+                            "changes are saved beside the task file, a branch is parked under a kept name. Nothing is deleted.")
+                elif leftover is not None and len(leftover) == 1 and leftover[0][0] == "task-branch":
                     ctx.say(queued, *rerun_lines(t), *allowance_note,
                             f"If the branch {leftover[0][1]} is still there, the next start stops as leftover until "
                             f"you remove it with git branch -d {leftover[0][1]}.")
@@ -2786,11 +2840,13 @@ def fix_run(ctx, goal, task):
                 "--run")
         return OK
     code = o.exit if o.exit in (NO, ASK) else NO
-    if o.word == "worktree_cap":  # G-0679c: one fixed line; the cap check runs before the try starts, so no try was used
-        ctx.warn(f"Fix try of task {task} of goal {goal} was NOT counted (worktree_cap: eight task worktrees exist). It starts again "
-                 f"after the cleanup. Fix tries: {len(after)} ({failed} failed).")
-        return code
+    if o.word == "worktree_cap":  # G-0679c, G-0681a: the try swept before it said this, so nothing could be given back: no promise of a cleanup
+        raise AskFirst(f"Fix try of task {task} of goal {goal} was NOT counted (worktree_cap: eight task worktrees exist and none could be "
+                       f"given back, every one is being worked on). Fix tries: {len(after)} ({failed} failed)")
     lead = rules.ASK if code == ASK else "No"
+    if _shadow_run(ctx):  # G-0681b: no user to ask; and say plainly that no try was used
+        ctx.warn(f"Fix try of task {task} of goal {goal} was NOT counted ({o.word or 'refused'}). It starts again by itself. Fix tries: {len(after)} ({failed} failed).")
+        return code
     ctx.warn(f"{lead}: no fix try of task {task} of goal {goal} was counted ({o.word or 'refused'}). "
              f"Fix tries: {len(after)} ({failed} failed).")
     return code

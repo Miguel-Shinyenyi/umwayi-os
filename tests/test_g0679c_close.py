@@ -35,6 +35,9 @@ class _Run:
     def park_leftover_branch(self, found):
         return False
 
+    def clear_own_leftover(self, found):  # G-0681a (on purpose): check_start clears the task's own leftover first; this fake has none
+        return False
+
     def say(self, line):
         self.said.append(line)
 
@@ -107,12 +110,15 @@ class FixTryCapTests(unittest.TestCase):
         return code, ctx.lines
 
     def test_a_worktree_cap_hit_is_one_line_and_never_counted(self):
-        code, lines = self.run_fix(gr.Outcome(3, "failed", "builder", "worktree_cap"))
-        self.assertEqual(code, 3)
-        self.assertEqual(len(lines), 1, lines)
-        self.assertIn("NOT counted", lines[0])
-        self.assertIn("starts again after the cleanup", lines[0])
-        self.assertIn("Fix tries: 1 (1 failed)", lines[0])
+        # G-0681a (on purpose): the try now sweeps itself before it ends as worktree_cap, so this word means nothing could be given back.
+        # The old line promised "starts again after the cleanup" although no cleanup ran; the refusal is now an AskFirst that the loop backs off on.
+        with self.assertRaises(gl.AskFirst) as e:
+            self.run_fix(gr.Outcome(3, "failed", "builder", "worktree_cap"))
+        text = str(e.exception)
+        self.assertIn("NOT counted", text)
+        self.assertNotIn("starts again after the cleanup", text)
+        self.assertIn("none could be given back", text)
+        self.assertIn("Fix tries: 1 (1 failed)", text)
 
     def test_another_refusal_keeps_its_old_line(self):
         _code, lines = self.run_fix(gr.Outcome(3, "failed", "builder", "check_unclear"))

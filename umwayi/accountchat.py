@@ -372,6 +372,10 @@ def send(store: accounts.Store, session_user, pid, text, now, panel_reply) -> di
         "recent": fresh[-10:],
         "blocked_agents": accountagents.blocked_for(store, me["id"], pid),
     }
+    try:  # G-0682c: the work folder, so the chat can absorb a project with code and carry an agreed goal to main-goal.md
+        context["work_root"] = str(projects.project_root(store, session_user, pid))
+    except Exception:  # noqa: BLE001  a folder that cannot be made is a chat with no file bridge
+        context["work_root"] = None
     try:
         reply = panel_reply(context)
     except Exception:

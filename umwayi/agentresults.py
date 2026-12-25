@@ -17,7 +17,7 @@ FILE = ".umwayi/agent-results.jsonl"
 DIR = ".umwayi/agent-results"
 SLICE_FILE = ".umwayi/judges-out-slice.json"  # the slice stamp is kept by deploy/judgeslice.py; read here as data
 OK = "ok"
-CAUSES = ("no_commit", "exit_nonzero", "usage_limit", "timeout", "refused", "unclear", "helper_denied", "sign_in")
+CAUSES = ("no_commit", "exit_nonzero", "usage_limit", "timeout", "refused", "unclear", "helper_denied", "sign_in", "slow_start")
 ROLES = ("builder", "tester", "guide", "judge", "reader")
 MAX_LINE = 400
 MAX_READ = 4 * 1024 * 1024  # a file past this is read from its tail only
@@ -127,7 +127,8 @@ def render(tab) -> list:
     if not tab["rows"]:
         lines.append("| none ran | | | 0 | 0 | none | none |")
     if tab["idle"]:
-        lines.append("Did not run: " + ", ".join(tab["idle"]) + ".")
+        why = tab.get("why") or {}  # G-0681e (e2e33 C11): one cause word per agent that did not run (set by the driver), so a silent list says why
+        lines.append("Did not run: " + ", ".join(f"{n} ({why[n]})" if why.get(n) else n for n in tab["idle"]) + ".")
     lines.append(f"{len(tab['clean'])} agents ran without a fault, {len(tab['faulty'])} with faults, {len(tab['idle'])} did not run."
                  + (f" Without a fault: {', '.join(tab['clean'])}." if tab["clean"] else "")
                  + (f" With faults: {', '.join(tab['faulty'])}." if tab["faulty"] else ""))

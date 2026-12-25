@@ -20,7 +20,7 @@ LIMIT = 2  # bad runs in a row that put a judge out for the slice
 MAX_NAMES = 32
 # G-0618 (e2e 28: `Judge runs: 5` after ten answered votes, `4 votes` and `2 votes` for one slice): the review lane is a program of its own, so a
 # counter in memory counts one program. These counts live in the slice file, the one place every program of the slice reads and writes.
-TALLY_KEYS = ("runs", "slow_start", "timeout", "votes", "turns")
+TALLY_KEYS = ("runs", "slow_start", "timeout", "votes", "turns", "lock_retry")  # G-0681d: lock_retry, asks lost to the run lock and queued for the next vote
 MAX_SAID = 400  # G-0666b: keys of lines said once in the slice
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
@@ -71,6 +71,79 @@ def said_once(root, key) -> bool:
         record["said"].append(key)
         _write(root, record)
     return True
+
+
+SILENT_FILE = ".umwayi/judges-silent.json"  # G-0681d: per judge, the votes in a row with no usable answer; it outlives a slice (the bench is an hour)
+SILENT_LIMIT = 3
+
+
+def _silent_read(root) -> dict:
+    try:
+        data = json.loads((Path(root) / SILENT_FILE).read_text(encoding="utf-8"))
+        return {n: c for n, c in data.items() if isinstance(n, str) and _NAME.fullmatch(n) and isinstance(c, int) and not isinstance(c, bool) and 0 < c < 1000}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
+def _silent_write(root, counts: dict) -> bool:
+    try:
+        path = Path(root) / SILENT_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fsutil.atomic_write(path, (json.dumps(counts, sort_keys=True) + "\n").encode("utf-8"), 0o600)
+        return True
+    except (OSError, UmwayiError, ValueError):
+        return False
+
+
+def silent(root, name) -> int:
+    """G-0681d: `name` gave no usable answer in a vote (an abstention). Returns its count in a row. Names and counts only."""
+    if not isinstance(name, str) or not _NAME.fullmatch(name):
+        return 0
+    counts = _silent_read(root)
+    counts[name] = counts.get(name, 0) + 1
+    _silent_write(root, dict(list(counts.items())[-MAX_NAMES:]))
+    return counts[name]
+
+
+def answered(root, name) -> None:
+    """G-0681d: `name` gave a real verdict (or was benched): its count in a row starts again."""
+    counts = _silent_read(root)
+    if name in counts:
+        del counts[name]
+        _silent_write(root, counts)
+
+
+SHAPE_FILE = ".umwayi/judge-shape.json"  # G-0681d (N7-C3): per judge, the repair it needed to answer in the verdict shape: `reminder`
+
+
+def shape_of(root, name) -> str:
+    """The repair `name` needed last time to give a verdict line (`reminder`), or "" for none. Names and one word only."""
+    try:
+        got = json.loads((Path(root) / SHAPE_FILE).read_text(encoding="utf-8")).get(name)
+        return got if got == "reminder" else ""
+    except (OSError, ValueError, AttributeError, TypeError):
+        return ""
+
+
+def remember_shape(root, name, word) -> bool:
+    """`name` needed `word` to answer: the next ask of it carries the reminder at once (a client remembers the working protocol of a peer)."""
+    if not isinstance(name, str) or not _NAME.fullmatch(name) or word != "reminder":
+        return False
+    try:
+        path = Path(root) / SHAPE_FILE
+        try:
+            known = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            known = {}
+        known = {n: w for n, w in known.items() if isinstance(n, str) and _NAME.fullmatch(n) and w == "reminder"}
+        if known.get(name) == word:
+            return True
+        known[name] = word
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fsutil.atomic_write(path, (json.dumps(dict(list(known.items())[-MAX_NAMES:]), sort_keys=True) + "\n").encode("utf-8"), 0o600)
+        return True
+    except (OSError, UmwayiError, ValueError, AttributeError):
+        return False
 
 
 def out_slice(root) -> set:

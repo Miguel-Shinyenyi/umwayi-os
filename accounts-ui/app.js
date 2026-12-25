@@ -95,6 +95,26 @@ function renderProject(data) {
     + "<p>" + esc("Version " + version) + "</p>";
 }
 
+// G-0682c: the panel's last message says a proposal waits for the user's agree. The button only sends the word agree.
+const AGREE_MARK = "Type agree to save this goal.";
+
+function agreePending(messages) {
+  const list = messages || [];
+  if (list.length === 0) {
+    return null;
+  }
+  const last = list[list.length - 1];
+  return last.role === "panel" && typeof last.text === "string" && last.text.includes(AGREE_MARK);
+}
+
+function showAgree(messages) {
+  const button = document.getElementById("chat-agree");
+  const pending = agreePending(messages);
+  if (button && pending !== null) {
+    button.hidden = !pending;
+  }
+}
+
 function renderChat(messages) {
   const list = messages || [];
   if (list.length === 0) {
@@ -351,6 +371,7 @@ function chatPollTick(pid, listId, errorId) {
     const box = document.getElementById(listId);
     if (box) {
       box.innerHTML = renderChat(data.messages);
+      showAgree(data.messages);
       box.dataset.after = String(data.last_n || after);
     }
   }).catch(function (err) {
@@ -483,7 +504,23 @@ function initProject() {
         const text = document.getElementById("chat-text").value;
         api("POST", `/api/projects/${enc(pid)}/chat`, { text: text }).then(function (data) {
           document.getElementById("chat-list").innerHTML = renderChat(data.messages);
+          showAgree(data.messages);
           document.getElementById("chat-text").value = "";
+        }).catch(function (err) {
+          if (isUnauthorized(err)) {
+            goLogin();
+            return;
+          }
+          showError("project-error", err);
+        });
+      });
+    }
+    const agree = document.getElementById("chat-agree");
+    if (agree) {
+      agree.addEventListener("click", function () {
+        api("POST", `/api/projects/${enc(pid)}/chat`, { text: "agree" }).then(function (data) {
+          document.getElementById("chat-list").innerHTML = renderChat(data.messages);
+          showAgree(data.messages);
         }).catch(function (err) {
           if (isUnauthorized(err)) {
             goLogin();
@@ -867,6 +904,7 @@ if (typeof module !== "undefined" && module.exports) {
     renderProjects: renderProjects,
     renderProject: renderProject,
     renderChat: renderChat,
+    agreePending: agreePending,
     renderBoard: renderBoard,
     renderMindmap: renderMindmap,
     renderStories: renderStories,

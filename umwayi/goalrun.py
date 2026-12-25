@@ -2788,6 +2788,19 @@ def _note_result(run, role, outcome, amend=False):
     try:
         began = getattr(run, "__dict__", {}).get("_last_run", {}).get(role)
         agentresults.record(run.root, run.agent_of(role), role, outcome, began[0] if began else 0, amend=amend)
+        run.__dict__.setdefault("_noted", set()).add(role)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _note_unrecorded(run, cause):
+    """G-0681f (e2e33: the 305 s builder run of G-M0128 ended `tool_blocked_by_rule` before `after_exit` ran, so the agent results table said `Did not run`):
+    a run that ended its role without a result line gets one when the task finishes, `refused` for a rule or a denial, `unclear` for any other end.
+    Never raises."""
+    try:
+        for role in list(getattr(run, "__dict__", {}).get("_last_run", {})):
+            if role not in run.__dict__.setdefault("_noted", set()):
+                _note_result(run, role, "refused" if cause in ("tool_blocked_by_rule", "helper_denied") else "unclear")
     except Exception:  # noqa: BLE001
         pass
 
@@ -3186,6 +3199,7 @@ class _Run:
     def finish(self, cause, **kw):
         """Record the end named by `cause` and stop. `reason_for` chooses state and reason."""
         self.defer("finish", (cause,), kw)
+        _note_unrecorded(self, cause)  # G-0681f
         new, reason = gp.reason_for(cause)
         if new == "failed":  # W55a: the fixed cause word goes into the failed entry (a word, never content)
             kw.setdefault("facts", [("cause", {"word": cause})])
@@ -3459,6 +3473,14 @@ class _Run:
             if not tip:
                 return False
             work = not GIT.is_ancestor(self.root, tip)
+            answered = work and (getattr(self, "t", None) or {}).get("reason") == "answered"  # G-0681a: a yes means run it again from the packet
+            if work and answered:
+                kept = gg.first_free_kept(self.root, self.goal, self.task)
+                if not gg.rename_kept(self.root, branch, kept, tip):
+                    return False
+                self.say(f"Goal {self.goal} task {self.task}: the answer was yes, so its branch {branch} with commits main does not have is parked as "
+                         f"{kept} and nothing was deleted. Restore it with: git branch {branch} {kept}. The task starts on a fresh branch.")
+                return True
             if work:  # commits main lacks: the loop retries the task until LEFTOVER_PARK_AFTER_S, then the branch is parked and a gap row asks the panel
                 age = self.leftover_age()
                 if age is None or age < LEFTOVER_PARK_AFTER_S:
@@ -3478,18 +3500,46 @@ class _Run:
                  f"lacks, so it is parked as {kept}. The task starts on a fresh branch.")
         return True
 
-    def check_start(self, reclaimed=0, parked=False):
+    def clear_own_leftover(self, found):
+        """G-0681a (e2e33: a panel yes on a leftover added 120 UU and the rerun died after 10 s): the start finds its own task's tree,
+        registration or branch left over. This run holds the task lock, so nobody works on it. A clean tree its branch holds is removed;
+        changes are saved beside the task file and the tree removed. A registration of a folder that is gone stays the loop's G-0520 prune. The branch stays
+        (`park_leftover_branch` moves it next). One fixed line names what was done. True when something was cleared. Never raises."""
+        try:
+            kinds = {k for k, _t in found}
+            if self.task_or_none() is None or not kinds or not kinds <= {"folder", "registration", "task-branch"} \
+                    or kill.stopped(kill.state(self.root)):
+                return False
+            how = ""
+            if "folder" in kinds and gg.on_other_branch(self.root, GIT.worktree_path(self.root, self.goal, self.task), self.branch):
+                return False  # a tree on another branch is not this task's own: it stays and the start asks
+            if "folder" in kinds:
+                if gg.remove_idle(self.root, self.goal, self.task).removed:
+                    how = "removed (clean)"
+                elif GIT.status(self.root, GIT.worktree_path(self.root, self.goal, self.task)) \
+                        and goalworktree.set_aside(self.root, self.goal, self.task):
+                    how = "saved beside the task file and removed"
+            if not how:
+                return False
+            self.say(f"Goal {self.goal} task {self.task}: its own worktree left over from an earlier run was {how}. The branch is kept. "
+                     "The start goes on.")
+            return True
+        except (UmwayiError, ValueError, OSError, gg.GitError, gg.Refused):
+            return False
+
+    def check_start(self, reclaimed=0, parked=False, cleared=False):
         try:
             return _again_if_unlisted(lambda: gg.start_check(self.root, self.goal, self.task_or_none()))
         except gg.Refused as r:
+            if r.reason == "leftover" and not cleared and self.clear_own_leftover(r.found):
+                return self.check_start(reclaimed=reclaimed, parked=parked, cleared=True)
             if r.reason == "leftover" and not parked and self.park_leftover_branch(r.found):
                 return self.check_start(reclaimed=reclaimed, parked=True)
             if r.reason == "leftover" and r.found and all(kind == "cap" for kind, _t in r.found):
                 if reclaimed < RECLAIM_ROUNDS:  # scan 4: under pressure, give back the trees nobody needs, then look again (G-0677q: up to 3 rounds, the cap was met again at once in e2e32)
-                    freed = reclaim_worktrees(self.root)
+                    freed = free_worktrees(self.root)  # G-0681a: clean trees first, then the idle dirty ones, the unlisted folders, the plan trees
                     if freed:
-                        self.say(f"Worktrees: the cap was met, so {len(freed)} clean worktree(s) of tasks that are not "
-                                 "being worked on were given back. Their branches stay.")
+                        self.say(WORKTREE_SWEEP_LINE.format(n=len(freed)))
                         return self.check_start(reclaimed=reclaimed + 1, parked=parked)
                 self.say(str(r))
                 self.finish("worktree_cap")
@@ -4439,7 +4489,20 @@ class _Run:
         self.after_stop("builder", res)
         self.after_block(res)
         self.after_exit(res)
+        self.keep_builder_research(res)
         self.scope_check()
+
+    def keep_builder_research(self, res):
+        """G-0682b: the builder's own `Research:` line (the last lines it printed) is stored as research of this goal's topic, so the
+        next prompt of the goal carries it. Nothing is refused and nothing is said: a line with no https source is dropped. Never raises."""
+        try:
+            from umwayi import research
+            if not research.enabled(os.environ):
+                return
+            tail = "\n".join(str(x) for x in list(getattr(res.reader, "tail", []) or []))
+            research.keep_builder_line(self.root, self.research_topic(), tail, self.env.when()[:10])
+        except Exception:  # noqa: BLE001
+            pass
 
     def take_kept_work(self, base, tip, path):
         """G-0091: instead of `build` for a stale task whose commit is kept (`resume_point`). The start steps run for the
@@ -6153,16 +6216,26 @@ class _FixRun(_Run):
                     self.drop_tracked_noise()
                     return
         self._prune_missing_folder()
-        try:
-            made = _again_if_unlisted(lambda: gg.make_fix(self.root, self.branch))
-        except gg.Refused as r:
-            if r.reason == "no_branch":
-                self.finish("no_branch")
-            if r.reason == "leftover" and r.found and all(kind == "cap" for kind, _t in r.found):
-                self.finish("worktree_cap")
-            self.finish(REFUSED_CAUSE.get(r.reason, "worktree_not_made"))
-        except (gg.GitError, UmwayiError, ValueError):
-            self.finish("worktree_not_made")
+        swept = False
+        while True:
+            try:
+                made = _again_if_unlisted(lambda: gg.make_fix(self.root, self.branch))
+                break
+            except gg.Refused as r:
+                if r.reason == "no_branch":
+                    self.finish("no_branch")
+                capped = r.reason == "leftover" and r.found and all(kind == "cap" for kind, _t in r.found)
+                if capped and not swept:
+                    swept = True  # G-0681a: the sweep, then the same make once more, so the try really starts
+                    freed = free_worktrees(self.root)
+                    if freed:
+                        self.say(WORKTREE_SWEEP_LINE.format(n=len(freed)))
+                        continue
+                if capped:
+                    self.finish("worktree_cap")
+                self.finish(REFUSED_CAUSE.get(r.reason, "worktree_not_made"))
+            except (gg.GitError, UmwayiError, ValueError):
+                self.finish("worktree_not_made")
         self.worktree, self.base, self.made_here = made.path, made.base, True
         if self.ci_head and (made.base != self.ci_head or not self.holds_reviewed_tip()):
             self.finish("worktree_leftover")
@@ -7550,6 +7623,74 @@ def reclaim_worktrees(root):
         except (UmwayiError, ValueError, OSError, KeyError):
             continue
     return out
+
+
+def sweep_idle(root):
+    """G-0681a (e2e33: eight trees held the cap for an hour and `reclaim_worktrees` freed one): the second stage of the sweep, as a kubelet
+    that goes on to the next kind of garbage when the first did not reach the low mark. It looks at every task nobody works on (no
+    lock held, not `running`) and at the folders git does not list, and loses nothing:
+      * a clean tree whose head the task branch holds is removed, whatever the task state (`goalgit.remove_idle`);
+      * a tree with changes is saved whole beside the task file (`goalworktree.set_aside`: a patch and a folder of the untracked
+        files) and removed; a save that cannot be made leaves the tree where it is;
+      * a folder in the worktree root that git does not list is moved to `<root>-kept` (`goalgit.park_unlisted`), not deleted;
+      * the clean plan tree of a goal that is approved, stopped or refused is removed.
+    Returns the (goal, task or None, kind) pairs freed, kind `given back`, `saved`, `moved` or `plan`. Never raises, never forces."""
+    out = []
+    if kill.stopped(kill.state(root)):
+        return out
+    try:
+        goals = gs.list_goals(root)
+    except (UmwayiError, OSError):
+        return out
+    for goal in goals:
+        try:
+            g = gs.read_goal(root, goal)
+            if (g["stopped"] or g.get("refused") or g["approved"]) and gg.remove_plan(root, goal).removed:
+                out.append((goal, None, "plan"))
+            for task in gs.list_tasks(root, goal):
+                t = gs.read_task(root, goal, task)
+                path = GIT.worktree_path(root, goal, task)
+                if t["state"] == "running" or not os.path.lexists(path) or not gs.task_free(root, goal, task):
+                    continue
+                if gg.remove_idle(root, goal, task).removed:
+                    out.append((goal, task, "given back"))
+                elif GIT.status(root, path) and goalworktree.set_aside(root, goal, task):
+                    out.append((goal, task, "saved"))
+        except (UmwayiError, ValueError, OSError, KeyError, gg.GitError, gg.Refused):
+            continue
+    try:
+        for path in gg.unlisted_folders(root):
+            m = re.fullmatch(r"g-([a-z]?[0-9]{4,})-(t-[0-9]{2}|plan)", os.path.basename(path))
+            goal = "G-" + m.group(1).upper()
+            task = None if m.group(2) == "plan" else m.group(2).upper()
+            if task is not None and not gs.task_free(root, goal, task):
+                continue
+            if gg.park_unlisted(root, path):
+                out.append((goal, task, "moved"))
+    except (UmwayiError, ValueError, OSError, gg.GitError, gg.Refused):
+        pass
+    return out
+
+
+def worktrees_full(root):
+    """G-0681a: True when the worktree root is at the cap (`goalgit.MAX_WORKTREES`). False when it cannot be read."""
+    try:
+        return gg.worktree_count(root) >= gg.MAX_WORKTREES
+    except (UmwayiError, ValueError, OSError):
+        return False
+
+
+def free_worktrees(root):
+    """G-0681a: the whole sweep, cheapest first: `reclaim_worktrees` (clean trees at the branch tip), and only if the cap is still met
+    `sweep_idle`. The (goal, task or None) pairs freed. One place for the start of a build, a plan, a fix try and the loop."""
+    freed = list(reclaim_worktrees(root))
+    if worktrees_full(root):
+        freed += [(g, t) for g, t, _k in sweep_idle(root)]
+    return freed
+
+
+WORKTREE_SWEEP_LINE = ("Worktrees: the cap of eight was met, so {n} worktree(s) of tasks and goals nobody works on were given back. "
+                       "Work that was not committed is saved beside the task file, and every branch stays.")
 
 
 def sweep_unused(env):

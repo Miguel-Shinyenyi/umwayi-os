@@ -6124,6 +6124,10 @@ class Q0639RefusedOrphanTests(RunCmdCase):
         self.start(goal, [])
         self.assertNotEqual(self.task_state(goal), ("needs owner", "leftover"), self.warned)
         self.assertTrue(any("is parked as" in line for line in self.said), self.said)
+        # G-0683 (guide G-0394 ask 5): the behavior, not only the words: the empty branch is renamed aside at the tip of main, kept and not deleted
+        main = rs.git(self.root, "rev-parse", "refs/heads/main").strip()
+        self.assertEqual(rs.git(self.root, "rev-parse", "refs/heads/" + self.KEPT_1).strip(), main)
+        self.assertTrue(any(self.KEPT_1 in line and self.BRANCH in line for line in self.said), self.said)
 
 
 from tests.goal import goalsupport as _goalsupport  # noqa: E402
