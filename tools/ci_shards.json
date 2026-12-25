@@ -2624,6 +2624,10 @@
    "seconds": 6.7,
    "shard": 7
   },
+  "tests/test_g0680f_close.py": {
+   "seconds": 6.7,
+   "shard": 4
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 3
