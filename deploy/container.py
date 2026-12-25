@@ -782,14 +782,31 @@ def signin_lines(project, states, by_cli, out, refused=None, absent=()) -> None:
 
 
 SIGNIN_SLOW_S = 10  # a probe step shorter than this says nothing
-SIGNIN_TOOK_LINE = "project %s: Sign-in probes took %d s (one probe after the other; each is capped at %d s)."
+SIGNIN_PROBE_THREADS = 4  # G-0672p (e2e28 B6: 93 s one after the other): the probes run at most this many at once, as a CI matrix bounds its parallel jobs
+SIGNIN_TOOK_LINE = "project %s: Sign-in probes took %d s (at most %d at once; each is capped at %d s)."
+
+
+def probe_all(probe, clis) -> list:
+    """G-0672p: `probe(cli)` for each of `clis`, at most SIGNIN_PROBE_THREADS at once, the answers in the order of `clis`. A probe that fails
+    answers None. A probe starts a CLI and reads its exit code only: the worker threads write no logbook (logbook._held_off allows the main
+    thread only); the marks are written by the caller after all answers are in."""
+    def one(cli):
+        try:
+            return probe(cli)
+        except Exception:  # noqa: BLE001  a probe that fails says not known
+            return None
+    if len(clis) < 2:
+        return [one(c) for c in clis]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(SIGNIN_PROBE_THREADS, len(clis))) as pool:
+        return list(pool.map(one, clis))
 
 
 def signin_probe_line(project_id, seconds) -> str:
     """G-0671 (e2e31 B6): one line with the time the sign in probes took, only when it was long. Numbers only; None for a bad number."""
     try:
         from deploy import signin_assist
-        return SIGNIN_TOOK_LINE % (project_id, int(seconds), int(signin_assist.PROBE_TIMEOUT_S)) if seconds >= SIGNIN_SLOW_S else ""
+        return SIGNIN_TOOK_LINE % (project_id, int(seconds), SIGNIN_PROBE_THREADS, int(signin_assist.PROBE_TIMEOUT_S)) if seconds >= SIGNIN_SLOW_S else ""
     except (TypeError, ValueError, ImportError, AttributeError):
         return ""
 
@@ -847,13 +864,9 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None, prob
         if probe is not None:  # G-0601 (Q-1295): every other working CLI is checked by one real probe, never one already in `states`
             from umwayi import clienable
             states = dict(states)
-            for cli in sorted(by_cli):
-                if cli in states or cli.startswith("bedrock") or not clienable.is_on(cli, environ):  # a Bedrock route is never probed
-                    continue
-                try:
-                    seen = probe(cli)
-                except Exception:  # noqa: BLE001  a probe that fails says not known
-                    seen = None
+            due = [cli for cli in sorted(by_cli)
+                   if not (cli in states or cli.startswith("bedrock") or not clienable.is_on(cli, environ))]  # a Bedrock route is never probed
+            for cli, seen in zip(due, probe_all(probe, due)):
                 if seen is not None:
                     states[cli] = seen
         if not absent and "hermes" in by_cli and not os.path.isdir(HERMES_DIR):  # G-0666c: the driver's call names none; the same test as `hermes_handoff`
