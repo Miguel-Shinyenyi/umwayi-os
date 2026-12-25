@@ -1078,6 +1078,7 @@ class Driver:
 
     def panel_steps(self, loop_s, panel_from, restarts=0) -> None:
         """The panel's steps after the loop of a slice (G-0496: also after a loop that was started again)."""
+        self.out("Panel steps: after the loop" if not restarts else f"Panel steps: after loop restart {restarts}")  # G-0671m (B40): each pass has a header, the last ones had none
         self.vote_waiting(phase="answers")  # G-0476: the needs you answers first: a builder waits on each
         self._timed("pull requests", lambda: (self.judge_new(), self.merge_judged()))
         self.vote_waiting(phase="first")  # G-0476: then the plans and the queue decisions (G-0485: it times both itself)
@@ -2037,7 +2038,9 @@ class Driver:
             self._panel_fault = _fault_is_fixed(e)  # G-0668 (B12)
         self.step_until(None)
         total = self._tally("votes", done) or done  # G-0618: the slice total over every pass and program, as the words say
-        self.out(f"Panel: {total} votes this slice" + (f" ({done} in this pass)" if total != done else ""))  # G-0344 point 4: each vote spends helper allowance, so the count is said
+        if done or total != getattr(self, "_votes_said", None):  # G-0671m (B40): a pass that voted nothing and left the total as it was says nothing again
+            self.out(f"Panel: {total} votes this slice" + (f" ({done} in this pass)" if total != done else ""))  # G-0344 point 4: each vote spends helper allowance, so the count is said
+        self._votes_said = total
         self._rows_line()
         return done
 

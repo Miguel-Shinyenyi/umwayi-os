@@ -167,7 +167,7 @@ class CostLineTests(_Case):
         self.edit_task(a, "T-01", packet=dict(gs.read_task(self.root, a, "T-01")["packet"], budget_uu=772))
         self.edit_task(b, "T-01", packet=dict(gs.read_task(self.root, b, "T-01")["packet"], budget_uu=120))
         line = goalcost.cost_line(self.root, self.day())
-        self.assertEqual(line, f"Goal PR cost: {a} T-01 624 of 772 UU, {b} T-01 137 of 120 UU (over); day total 761 UU")
+        self.assertEqual(line, f"Goal PR cost: {a} T-01 624 of 772 UU, {b} T-01 137 of 120 UU (over); total of these tasks 761 UU")  # G-0671m (B41): on purpose, the total is of the listed tasks
 
     def test_a_task_not_in_review_or_another_day_or_without_events_is_left_out(self):
         a = self.approved(n=3)
@@ -177,7 +177,7 @@ class CostLineTests(_Case):
         self.event(a, "T-03")
         self.assertEqual(goalcost.cost_line(self.root, "2000-01-01"), None)
         line = goalcost.cost_line(self.root, self.day())
-        self.assertEqual(line, f"Goal PR cost: {a} T-03 9 of 30 UU; day total 9 UU")
+        self.assertEqual(line, f"Goal PR cost: {a} T-03 9 of 30 UU; total of these tasks 9 UU")  # G-0671m (B41): on purpose, the total is of the listed tasks
 
     def test_no_goals_gives_none(self):
         self.assertIsNone(goalcost.cost_line(self.root, self.day()))
