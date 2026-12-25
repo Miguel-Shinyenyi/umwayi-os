@@ -15,7 +15,7 @@ Show which proven systems three fixes copy. Rule: a failure recovers by itself. 
 ## Decisions log
 
 - 2026-12-25: no guard changed. The allow flag of a CLI stays the owner's decision (`needsyou.TABLE` keeps `helper_denied` as OWNER). The system does not wait on it: the bench is automatic.
-- 2026-12-25: the bench uses the existing out mark with the end of the day, not a new file.
+- 2026-12-25: the bench uses the existing out mark with HARD_FAULT_S (4 hours), not a new file.
 - 2026-12-25: one fixed line per automatic action, in the log of the run.
 
 ## Open questions

@@ -609,7 +609,7 @@ def lru(root, kind, names, helper_of) -> list:
         if key != prev:
             place, prev = place + 1, key
         rank[h] = place
-    old = aged(root, kind, helpers, kept)
+    old = aged(root, kind, helpers, kept) if all(h in ticks for h in helpers if h != kept) else []  # G-0680g: a helper never seated goes before any aged one (every helper holds one seat before a repeat)
     for i, h in enumerate(old):  # G-0677u: aging goes before the rate order, the one that waited longest first
         rank[h] = i - len(old)
     return sorted(names, key=lambda n: (rank.get(helper_of(n) or "", 0), names.index(n)))

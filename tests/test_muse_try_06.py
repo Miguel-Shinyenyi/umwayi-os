@@ -6116,12 +6116,14 @@ class Q0639RefusedOrphanTests(RunCmdCase):
         self.assertNotIn("git worktree remove", text)
 
     def test_a_branch_only_leftover_names_the_branch(self):
+        """G-0677q: a branch at the tip of main (no work in it) is parked by umwayi at once and the task starts on a fresh branch, so it is no
+        longer a refusal for the owner. A branch that holds commits main lacks is tested in tests/test_g0677q_builds.py."""
         goal = self.approved(n=1)
         rs.git(self.root, "branch", self.BRANCH)
-        self.assertEqual(self.start(goal, []), 3, self.warned)
-        self.assertEqual(self.task_state(goal), ("needs owner", "leftover"), self.warned)
-        self.assertTrue(any(f"git branch -d {self.BRANCH}" in line for line in self.said), self.said)
-        self.assertFalse(any("git worktree remove" in line for line in self.said), self.said)
+        self.said = []
+        self.start(goal, [])
+        self.assertNotEqual(self.task_state(goal), ("needs owner", "leftover"), self.warned)
+        self.assertTrue(any("is parked as" in line for line in self.said), self.said)
 
 
 from tests.goal import goalsupport as _goalsupport  # noqa: E402

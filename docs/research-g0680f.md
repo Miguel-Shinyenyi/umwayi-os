@@ -4,7 +4,11 @@
 
 In the e2e32 log a 27 s builder run settled at "measured 1 UU 1462 micros", and the goal budget fell from 146 to 46 UU soon after. The question: double charge, a reserve not released, or a legitimate floor.
 
-## Finding
+## Current state
+
+The finding below is merged and tested (`tests/test_g0680f_close.py`).
+
+### Finding
 
 Not a double charge and not a lost release. The log itself shows the 27 s run took 1 UU: the task budget had 147 UU left at 17:30:53 and the goal budget 146 UU left at 17:31:33, from 169 UU. The next 100 UU fell between 17:31:33 and 17:35:11, and a later run (fix try 1 of the same task, 3.5 minutes, before the merge_main line at 17:35:09) is the cause. A run settled `declared` (or `unknown`) is counted at the declared per run figure of 100 UU, as the other runs in the same log show (`settled, declared 100 UU`). That is the legitimate per run floor of units.yaml, not a charge on the 27 s run.
 

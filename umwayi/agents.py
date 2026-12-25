@@ -3439,7 +3439,8 @@ class _Run:
             return Result(code or 2, lines + [
                 f"The settle of run {b['run']} could not be logged ({why}); its reservation counts in full until "
                 "umwayi budget settle-lost --by NAME" + ("." if code else " (exit 2).")])
-        lines.append(budget.settle_note(b["run"], b["micros"], reading))  # G-0680f: before the settled line, which stays the last one
+        if os.environ.get("UMWAYI_SLICE_ID"):  # G-0680f: only inside a driver slice, so the byte pinned goldens of a plain run stay; before the settled line, which stays the last one
+            lines.append(budget.settle_note(b["run"], b["micros"], reading))
         lines.append(f"Budget: run {b['run']} settled, {reading.tag} {units.uu(reading.micros)} UU "
                      f"({reading.micros} micros)" + (f", fast failure share {u.failed_fast_share}." if reading is not shared else "."))
         if report is not None and report["invalid"] and code == 0:

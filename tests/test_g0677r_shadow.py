@@ -28,9 +28,8 @@ class NoticeTests(unittest.TestCase):
 
     def test_shadow_mode_sends_no_notice_for_routed_waits_or_failed_tasks(self):
         got = self.texts(True)
-        for word in ("G-M0120", "G-M0126", "G-M0119"):
-            self.assertNotIn(word, got)
-        self.assertIn("G-M0130", got)  # an ask is not in the routed set
+        for word in ("G-M0120", "G-M0126", "G-M0119", "G-M0130"):
+            self.assertNotIn(word, got)  # G-0679a: an ask is routed to the panel in shadow mode too
 
     def test_other_modes_keep_the_notices(self):
         got = self.texts(False)

@@ -17,6 +17,9 @@ class Ended(Exception):
 
 
 class Fake:
+    def bench_denied_builder(self):  # G-0679c: the bench is tested in test_g0679c_close
+        pass
+
     def __init__(self, root, code, lines):
         self.root, self.goal, self.task = root, "G-0001", "T-01"
         reader = SimpleNamespace(tail=lines[-8:], out=lines[-40:], err_tail=[])
