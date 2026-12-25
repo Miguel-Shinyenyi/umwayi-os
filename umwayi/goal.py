@@ -2786,6 +2786,10 @@ def fix_run(ctx, goal, task):
                 "--run")
         return OK
     code = o.exit if o.exit in (NO, ASK) else NO
+    if o.word == "worktree_cap":  # G-0679c: one fixed line; the cap check runs before the try starts, so no try was used
+        ctx.warn(f"Fix try of task {task} of goal {goal} was NOT counted (worktree_cap: eight task worktrees exist). It starts again "
+                 f"after the cleanup. Fix tries: {len(after)} ({failed} failed).")
+        return code
     lead = rules.ASK if code == ASK else "No"
     ctx.warn(f"{lead}: no fix try of task {task} of goal {goal} was counted ({o.word or 'refused'}). "
              f"Fix tries: {len(after)} ({failed} failed).")
