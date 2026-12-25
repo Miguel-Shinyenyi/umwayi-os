@@ -1456,15 +1456,16 @@ class Driver:
     @staticmethod
     def worst_case_line(limits, open_mode) -> str:
         """G-0684b (guide G-0395 ask 4): one fixed line per slice with the worst case of the size class budgets (`taskuu.SIZE_FALLBACK_UU`):
-        one 9+ file task and one plan of `goalpacket.MAX_TASKS` such tasks, from the real limits and `budget.task_worst_case_uu`."""
-        from umwayi import goalpacket, needsyou, taskuu
-        run, day, n = limits["per_run"], limits["per_day"], goalpacket.MAX_TASKS
+        one 9+ file task and one plan of `goalpacket.MAX_TASKS` such tasks, without and with `goalfix.MAX_TRIES` fix tries, from the real
+        limits and `budget.task_worst_case_uu`."""
+        from umwayi import goalfix, goalpacket, needsyou, taskuu
+        run, day, n, r, k = limits["per_run"], limits["per_day"], goalpacket.MAX_TASKS, needsyou.MAX_RECHECKS, goalfix.MAX_TRIES
         big = min(taskuu.SIZE_FALLBACK_UU["9+"], taskuu.CEILING_UU)
-        task = budget.task_worst_case_uu(big, run, needsyou.MAX_RECHECKS, open_mode, day)
-        plan = budget.slice_worst_case_uu(big, run, needsyou.MAX_RECHECKS, open_mode, n, day)
-        sizes = ", ".join(f"{k} files {v} UU" for k, v in taskuu.SIZE_FALLBACK_UU.items())
+        sizes = ", ".join(f"{c} files {v} UU" for c, v in taskuu.SIZE_FALLBACK_UU.items())
         return (f"Budget worst case ({'open' if open_mode else 'capped'} mode; task budgets with no history: {sizes}): a task of 9+ files "
-                f"{task} UU, a plan of {n} such tasks {plan} UU (per run {run} UU, per day {day} UU, {needsyou.MAX_RECHECKS} renewals)")
+                f"{budget.task_worst_case_uu(big, run, r, open_mode, day)} UU, {budget.task_worst_case_uu(big, run, r, open_mode, day, k)} UU with {k} fix tries; "
+                f"a plan of {n} such tasks {budget.slice_worst_case_uu(big, run, r, open_mode, n, day)} UU, "
+                f"{budget.slice_worst_case_uu(big, run, r, open_mode, n, day, k)} UU with fix tries (per run {run} UU, per day {day} UU, {r} renewals)")
 
     def print_budget_mode(self) -> None:
         """G-0510 (guide G-0371 point 1): one fixed line per slice that says the budget mode, so an open mode is not forgotten. The
@@ -1475,10 +1476,13 @@ class Driver:
             self.out(self.worst_case_line(units.load(self.root, self.today()).limits, budget.open_mode(self.root, self.today())))  # G-0684b
             if budget.open_mode(self.root, self.today()):
                 # G-0676v (guide G-0393 ask 1, on purpose): the worst case of the panel's renewals, computed from the real constants
-                task_worst = budget.renewal_worst_case_uu(ceiling, needsyou.MAX_RECHECKS)
+                # G-0684b: the figure counts the task budget too (the old one, renewals times the per run ceiling, left it out)
+                from umwayi import taskuu
+                big = min(taskuu.SIZE_FALLBACK_UU["9+"], taskuu.CEILING_UU)
+                task_worst = budget.task_worst_case_uu(big, ceiling, needsyou.MAX_RECHECKS, True)
                 self.out(f"Budget mode: open (limits.mode in units.yaml); a task may end over its limit by up to one run, "
-                         f"the per run ceiling is {ceiling} UU; worst case of panel renewals: {task_worst} UU for one task "
-                         f"({needsyou.MAX_RECHECKS} renewals of {ceiling} UU), {task_worst * gapfeed.MAX_OPEN} UU for a slice "
+                         f"the per run ceiling is {ceiling} UU; worst case of panel renewals: {task_worst} UU for one task of {big} UU "
+                         f"({needsyou.MAX_RECHECKS + 1} allowances, each ends at most one run of {ceiling} UU over), {task_worst * gapfeed.MAX_OPEN} UU for a slice "
                          f"with {gapfeed.MAX_OPEN} open gap rows")
             else:
                 self.out(f"Budget mode: capped (limits.mode in units.yaml); every counted limit stops a run, "

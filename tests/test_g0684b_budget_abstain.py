@@ -7,6 +7,7 @@ queue row, merges a goal pull request or a change, even when every gate is open 
 from __future__ import annotations
 
 import dataclasses
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,7 +21,7 @@ from tests.test_g0437_panel_answers_needs_you import RoundCase
 from tests.test_g0551_bedrock_stop import GateBase, TODAY, agent_of
 from tests.test_muse_try_06 import YES_MERGE_DOCS, accept
 from tests.test_panel import NAMES, SEED, fake_platforms
-from umwayi import agents, bedrockgate, budget, credits, goalbudget, goalpacket, goalrun, goalstate as gs, needsyou, panel, taskqueue, taskuu, units
+from umwayi import goalfix, agents, bedrockgate, budget, credits, goalbudget, goalpacket, goalrun, goalstate as gs, needsyou, panel, taskqueue, taskuu, units
 
 PER_RUN, PER_DAY, RENEWALS, PLAN_TASKS = 100, 500, needsyou.MAX_RECHECKS, goalpacket.MAX_TASKS
 BIG = taskuu.SIZE_FALLBACK_UU["9+"]
@@ -45,6 +46,14 @@ class SizeClassTests(unittest.TestCase):
         self.assertEqual(budget.slice_worst_case_uu(BIG, 600, RENEWALS, True, PLAN_TASKS), 52752)
         self.assertEqual(budget.slice_worst_case_uu(BIG, 600, RENEWALS, False, PLAN_TASKS, 3000), 3000)
         self.assertEqual(budget.slice_worst_case_uu(BIG, 600, RENEWALS, False, PLAN_TASKS), 4000)  # no day limit given: the sum of budgets
+
+    def test_fix_tries_add_one_run_of_the_task_budget_each(self):
+        self.assertEqual(goalfix.MAX_TRIES, 3)
+        self.assertEqual(budget.task_worst_case_uu(BIG, PER_RUN, RENEWALS, True, None, 3), 3594 * 4)
+        self.assertEqual(budget.slice_worst_case_uu(BIG, PER_RUN, RENEWALS, True, PLAN_TASKS, None, 3), 28752 * 4)
+        self.assertEqual(budget.task_worst_case_uu(BIG, 600, RENEWALS, True, None, 3), 6594 * 4)
+        self.assertEqual(budget.task_worst_case_uu(BIG, PER_RUN, RENEWALS, False, 3000, 3), 2000)
+        self.assertEqual(budget.slice_worst_case_uu(BIG, PER_RUN, RENEWALS, False, PLAN_TASKS, 3000, 3), 3000)
 
     def test_the_run_never_gets_more_than_the_per_run_cap_whatever_the_size_class(self):
         for uu in taskuu.SIZE_FALLBACK_UU.values():
@@ -75,12 +84,12 @@ class WorstCaseLineTests(DriverCase):
     def test_one_fixed_line_per_slice_in_each_mode_with_the_figures(self):
         got = self.line("open")
         sizes = "1-3 files 150 UU, 4-8 files 300 UU, 9+ files 500 UU"
-        self.assertEqual(got, [f"Budget worst case (open mode; task budgets with no history: {sizes}): a task of 9+ files 3594 UU, "
-                               "a plan of 8 such tasks 28752 UU (per run 100 UU, per day 500 UU, 5 renewals)"])
+        self.assertEqual(got, [f"Budget worst case (open mode; task budgets with no history: {sizes}): a task of 9+ files 3594 UU, 14376 UU with 3 fix tries; "
+                               "a plan of 8 such tasks 28752 UU, 115008 UU with fix tries (per run 100 UU, per day 500 UU, 5 renewals)"])
         self.out.clear()
         got = self.line("capped")
-        self.assertEqual(got, [f"Budget worst case (capped mode; task budgets with no history: {sizes}): a task of 9+ files 500 UU, "
-                               "a plan of 8 such tasks 500 UU (per run 100 UU, per day 500 UU, 5 renewals)"])
+        self.assertEqual(got, [f"Budget worst case (capped mode; task budgets with no history: {sizes}): a task of 9+ files 500 UU, 500 UU with 3 fix tries; "
+                               "a plan of 8 such tasks 500 UU, 500 UU with fix tries (per run 100 UU, per day 500 UU, 5 renewals)"])
         self.assertEqual(len([x for x in self.out if x.startswith("Budget mode:")]), 1)
 
 
@@ -111,6 +120,23 @@ class BedrockStopTests(GateBase):
         self.assertEqual(refused.code, 2)
         self.assertIn("Bedrock: stop, 5 percent of the credits is left (left 550 UU of 12000)", " ".join(refused.lines))
         self.assertEqual(self.reserved(), before, "nothing is reserved after the stop")
+
+    def test_two_starts_racing_from_just_above_the_stop_cannot_both_reserve(self):
+        self.credits("    total_uu: 12000\n    left_uu: 650\n    read: 2026-12-23\n")  # 50 UU above the stop; one run of 100 takes it under
+        (self.root / "rules.yaml").write_text("rules:\n  - id: budget-check\n    title: the budget check may pass\n    text: Allowed.\n    verdict: yes\n"
+                                              "    matchers:\n      type: budget_check\n", encoding="utf-8")
+        real = bedrockgate.check
+
+        def pre_check_passes(*a, **k):  # the check of `_reserve` before the reservation: both starts passed it before either reserved
+            return real(*a, **k) if sys._getframe(1).f_code.co_name == "_bedrock_stop" else None
+        with mock.patch.object(agents.bedrockgate, "check", pre_check_passes):
+            first = self.reserve()
+            second = self.reserve()
+        self.assertIsNone(first, "the first start reserves")
+        self.assertIsNotNone(second)
+        self.assertEqual(second.code, 2)
+        self.assertIn("Bedrock: stop, 5 percent of the credits is left (left 550 UU of 12000)", " ".join(second.lines))
+        self.assertEqual(self.reserved(), 1, "only one of the two starts reserved")
 
     def test_a_task_of_500_uu_in_runs_of_the_cap_is_ended_by_the_stop_before_it_spends_its_budget(self):
         self.credits("    total_uu: 12000\n    left_uu: 1000\n    read: 2026-12-23\n")  # 400 UU above the stop
