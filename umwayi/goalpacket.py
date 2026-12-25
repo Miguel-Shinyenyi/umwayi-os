@@ -390,7 +390,7 @@ SHAPE_RULES = {
     CHECK_MODULE: "a check runs python3 -m unittest on a test module that does not exist and that the task does not list in its files",
     # G-0395 (Q-1147, owner 2026-12-21: every plan names an existing efficient system to copy from, so the guide does not plan lazily)
     "prior_art_missing": "each task has a prior_art line: NAME -- WHERE -- WHAT TO COPY",
-    "prior_art_name": "the prior art NAME is 2 to 80 characters naming a system, library or pattern, not none or n/a",
+    "prior_art_name": "the prior art NAME is 2 to 80 characters naming an outside system, library or pattern, not none, n/a or a file of this repo",
     "prior_art_where": "the prior art WHERE is a path that exists in the repo or an https address with a dot in its host",
     "prior_art_copy": "the prior art WHAT TO COPY is at least 4 words",
     "prior_art_repeated": "two tasks carry the same prior_art line",
@@ -447,6 +447,7 @@ PRIOR_ART_KEY = "prior_art"
 PRIOR_ART_SEP = " -- "
 _PRIOR_ART_NOT_A_NAME = frozenset({"none", "n/a", "na", "nothing", "tbd", "new", "unknown"})
 _PRIOR_ART_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ./-]{1,79}")
+_PRIOR_ART_REPO_DOC = re.compile(r"\.(md|py|json|ya?ml|txt|toml|sh|cfg|ini)$", re.I)  # Q-1322: a name that is a file name cites a repo file
 _PRIOR_ART_URL = re.compile(r"https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:\d+)?(/\S*)?")
 PRIOR_ART_ENV = "UMWAYI_PRIOR_ART"
 
@@ -484,6 +485,8 @@ def prior_art_problem(raw, exists):
             return PlanError("prior_art_missing", i)
         name, where, copy = got
         if not _PRIOR_ART_NAME.fullmatch(name) or name.casefold() in _PRIOR_ART_NOT_A_NAME:
+            return PlanError("prior_art_name", i)
+        if _PRIOR_ART_REPO_DOC.search(name) or ("/" in name and bool(exists(name))):  # Q-1322: the system is an outside one, not a file of this repo
             return PlanError("prior_art_name", i)
         if where.startswith("https://"):
             ok = bool(_PRIOR_ART_URL.fullmatch(where))

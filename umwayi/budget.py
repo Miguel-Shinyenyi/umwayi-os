@@ -251,6 +251,26 @@ def day_totals(led: Ledger, day: str) -> Day:
     return out
 
 
+def metered(led: Ledger, day: str) -> dict:
+    """E2E 31 (F6, B14): the day's spend as a billing meter reads it. `measured` is what a usage reading proved; `declared` and
+    `unknown` are settled runs counted at an estimate; `in_flight` is the open reservations (work not yet settled, at the per run cap).
+    `metered` = measured + in_flight: the figure the open-mode cap line judges, because 98 percent of a day's spend can be an
+    estimate that says nothing about cost. `spent` is the old figure (used + reserved). All in whole UU, rounded up."""
+    d = day_totals(led, day)
+    up = lambda m: -(-m // units.MICROS_PER_UU)  # noqa: E731
+    out = {"measured": up(d.by_tag["measured"]), "declared": up(d.by_tag["declared"]), "unknown": up(d.by_tag["unknown"]),
+           "in_flight": up(d.reserved), "spent": up(d.used + d.reserved)}
+    out["metered"] = up(d.by_tag["measured"] + d.reserved)
+    return out
+
+
+def cap_split_words(m: dict, cap_uu: int) -> str:
+    """The cap line's figures, measured and declared apart: `spent 9211 UU (measured 21, declared 9090, unknown 100, in flight 0); the cap
+    of 300 UU counts measured plus in flight work, 21 UU`."""
+    return (f"spent {m['spent']} UU (measured {m['measured']}, declared {m['declared']}, unknown {m['unknown']}, in flight "
+            f"{m['in_flight']}); the cap of {int(cap_uu)} UU counts measured plus in flight work, {m['metered']} UU")
+
+
 @dataclass(frozen=True)
 class Fit:
     ok: bool
