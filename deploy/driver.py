@@ -2139,6 +2139,11 @@ class Driver:
                 else:
                     vote_answer(goal, task, who, self.vote_time_ok)
         except Exception as e:  # noqa: BLE001
+            from umwayi import panel as _panel
+            if isinstance(e, _panel.PanelWait):  # G-0677p: too few helpers ready is a wait, one fixed line and no fault
+                self.out(f"Project {self.p.id}: {e.line()}.")
+                self.step_until(None)
+                return done
             self.out(f"Project {self.p.id}: the panel could not vote on what waits ({_fault_words(e)}).")  # G-0666b: the same words in both lines
             self._panel_fault = _fault_is_fixed(e)  # G-0668 (B12)
         self.step_until(None)

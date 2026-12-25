@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import random
 import re
 import os
 import secrets
@@ -335,11 +336,33 @@ def _note(why: str, code=None, limit: bool = False, klass=None, refusal=None, sp
         _LAST["split"] = dict(split)
 
 
+LOCK_WAIT_S = 5  # G-0677p: one short wait, then one more start, when `agent run` was refused for the run lock (a refusal is not an answer)
+LINE_LOCK_RETRY = "Panel judge %s: the run lock was busy, so it is started once more after %s s (no verdict, no mark)."  # G-0677p
+LOCK_WORDS = "holds the run lock"  # the words of umwayi/runlock.py BUSY_REASON, in the refusal of `agent run`
+
+
+def lock_busy(p) -> bool:
+    """G-0677p: True when the process was refused for the run lock (exit 3 and the lock words): nothing was asked of the model."""
+    try:
+        return p.returncode == 3 and LOCK_WORDS in ((p.stdout or "") + "\n" + (p.stderr or ""))
+    except (AttributeError, TypeError):
+        return False
+
+
 def _proc(root: str, helper: str, text: str):
-    """One `umwayi agent run HELPER -` process with `text` on its input."""
-    return subprocess.run(judge_argv(root, helper), input=text, text=True,
-                          capture_output=True, cwd=TOOL, timeout=ask_timeout(), check=False,
-                          env={**os.environ, "PYTHONPATH": TOOL})
+    """One `umwayi agent run HELPER -` process with `text` on its input. A judge ask only reads, so it carries `UMWAYI_READ_RUN`
+    (umwayi/agents.py then takes the root lock shared). A run refused for the run lock is started once more after LOCK_WAIT_S."""
+    def go():
+        return subprocess.run(judge_argv(root, helper), input=text, text=True,
+                              capture_output=True, cwd=TOOL, timeout=ask_timeout(), check=False,
+                              env={**os.environ, "PYTHONPATH": TOOL, "UMWAYI_READ_RUN": "1"})
+    p = go()
+    if lock_busy(p):
+        wait = LOCK_WAIT_S + random.uniform(0, LOCK_WAIT_S)  # jitter: the two judges of a round do not retry at the same moment
+        print(LINE_LOCK_RETRY % (helper, round(wait, 1)))
+        time.sleep(wait)
+        p = go()
+    return p
 
 
 def _quiet(exc) -> bool:
@@ -451,6 +474,11 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
             if seat is not None:
                 seatwire.finish(root, seat, -1, "", user_text=user_text)
             raise
+    if lock_busy(p):  # G-0677p: refused for the run lock twice: not an answer, not a bad exit, no mark; the seat is told nothing ran
+        _note("ran", p.returncode, False, klass="lock_busy", split={"run": time.monotonic() - began, **({"primer": primer["s"]} if "s" in primer else {})})
+        if seat is not None:
+            seatwire.finish(root, seat, -1, "", user_text=user_text)
+        return ""
     if seat is not None:
         seatwire.finish(root, seat, p.returncode, (p.stdout or "") + "\n" + (p.stderr or ""), user_text=user_text)
     both = (p.stdout or "") + "\n" + (p.stderr or "")
@@ -1250,6 +1278,11 @@ def reseat_next(root, builder, names, roles: panel.Roles, silent: str):
         order = list(names)
         plats = platforms_of(root, order)
         writers = writers_of(root, order) | _limit_names(root, order) | switched_off(root, order)  # G-0446: a judge at its limit today does not sit in; G-0557: nor a row whose switch is off
+        try:  # G-0677p (e2e32: u-droid, u-cursor and u-grok sat in while out of usage): a readiness mark or a usage limit of the roles also closes a seat
+            from umwayi import roleseats
+            writers = writers | (set(roleseats.not_ready(root)) | set(roleseats.out_today(root))) & set(order)
+        except Exception:  # noqa: BLE001  a lookup that fails closes nothing more
+            pass
         pool = judge_pool()
         seated = [j for j in roles.judges if j != silent]
         closed = {plats[order.index(j)] for j in seated if j in order}

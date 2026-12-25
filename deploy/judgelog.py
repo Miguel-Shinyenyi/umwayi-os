@@ -106,6 +106,7 @@ LINE_READ = "gave no verdict line, read as %s from its words"
 # answer at all (these exit classes, or a run that timed out) is OUT FOR THIS VOTE: its seat is silent, so `panelstep._revote` seats the next
 # helper of the rotation and asks again; it never counts as a reject. Every other bad turn is repaired in order: the session primer
 # (`deploy/judgeprime.py`), one more ask with the line shape, one more ask for one word, and then a real reject with the reason `unclear`.
+LINE_LOCK_BUSY = "Panel judge %s: the run lock was busy twice (%s s), so it was not asked. This is no verdict and no fault, and no mark is written."  # G-0677p
 UNAVAILABLE = ("usage_limit", "refused", "catalog_not_ready", "no_login", "no_model", "bad_args", "timed_out")
 ONE_WORD = "Answer with exactly one word: accept or reject, then a reason word."
 GAVE_NOTHING = "Judge gave nothing usable."  # `panel.parse_lenient` reads it as a reject with the code unclear
@@ -357,6 +358,14 @@ class JudgeLog:
                         and note.get("why") == "ran" and note.get("exit") in (0, None) and not fault:
                     self._again = verdictwhy.why_not(text, found[-1]) or "unclear"  # the fixed word of why, as G-0415
                 return
+            if (shadow.last_outcome() or {}).get("klass") == "lock_busy" and not fault:
+                # G-0677p: the run lock refused the ask twice. Nothing was asked of the model: no verdict is lost (an earlier real
+                # verdict of this judge stays in `last`), no bad run is counted and no readiness mark is written.
+                self.bad.pop(agent, None)
+                self.unavailable.add(agent)
+                self._again = None
+                self.out(LINE_LOCK_BUSY % (agent, took))
+                return
             self.last[agent] = None
             note = shadow.last_outcome()
             reply = text if isinstance(text, str) else ""
@@ -463,6 +472,12 @@ class JudgeLog:
             if a not in self.order:
                 self.order.append(a)
 
+    def counts_none(self, agent) -> None:
+        """G-0677p: the verdict of `agent` was refused after the ask (an accept with no research): it counts as none, and the vote line says so
+        instead of the accept that was read first."""
+        self.last[agent] = None
+        self.__dict__.setdefault("none_for", set()).add(agent)
+
     def summary(self, subject: str) -> None:
         """One line with every judge asked and what each said; nothing when no judge was asked through this wrapper."""
         try:
@@ -471,7 +486,7 @@ class JudgeLog:
             parts = []
             rank = {a: i for i, a in enumerate(self.order)}
             for agent, v in sorted(self.last.items(), key=lambda kv: rank.get(kv[0], len(rank))):
-                parts.append(f"{agent} silent" if v is None else f"{agent} {v.verdict} ({_codes(v) or 'no code'})")
+                parts.append((f"{agent} none (no research, counted as none)" if agent in self.__dict__.get("none_for", ()) else f"{agent} silent") if v is None else f"{agent} {v.verdict} ({_codes(v) or 'no code'})")
             more = []  # G-0640 (f): why the number is what it is
             if self.asks > 3 and len(self.per) > 1:
                 more.append("asks by judge: " + ", ".join(f"{a} {n}" for a, n in sorted(self.per.items(), key=lambda kv: rank.get(kv[0], len(rank)))))  # G-0670: the same judge order as the vote line, whichever judge ran first

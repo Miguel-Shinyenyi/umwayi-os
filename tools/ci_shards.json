@@ -2576,6 +2576,10 @@
    "seconds": 6.7,
    "shard": 7
   },
+  "tests/test_g0677p_judges.py": {
+   "seconds": 6.7,
+   "shard": 3
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 3

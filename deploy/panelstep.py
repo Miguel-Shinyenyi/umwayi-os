@@ -803,6 +803,7 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
             return again
         if out is not None:
             out(f"Panel: judge {agent} {research.LINE_NO_RESEARCH}; its verdict counts as none.")
+        getattr(getattr(run, "__self__", None), "counts_none", lambda a: None)(agent)  # G-0677p: the vote line shows none, not the accept read first
         return ""
 
     def both(a, b, oa=None, ob=None):
@@ -1126,7 +1127,10 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
             t_order, tester_repeat = rolerotation.order([t for t, _w in turn], held.get("tester"), helper_of)  # G-0439: the repeat line only when no other candidate was left
             turn = [next(t for t in turn if t[0] == n) for n in t_order][:TESTER_TRIES]  # G-0504: the next testers in the draw's order (a refused one passes to the next), then the last one as the fall back
             why = ""
+            bad_testers = set()  # G-0677p: a tester whose agent check did not pass is not tried again for this builder
             for tester, (tester_model, tester_effort) in turn + ([last] if last[0] is not None and last[0] != builder and last not in turn else []):
+                if tester in bad_testers:
+                    continue
                 quiet = bool(builders) or bool(testers)
                 said = []  # Q-0324: what `goal approve` printed for this pair, kept so that a refusal can be named
                 # The owner, 2026-12-13: the helpers take turns for each task too, so one helper does not build every
@@ -1165,11 +1169,19 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                                 f"{own['tester']}: the helpers take turns for each task.")
                     return True
                 why = _refusal(said)
+                failed = _check_failed(said)  # G-0677p (e2e32: u-hermes-build refused after 4 or 5 tester tries, 3 goals in a row)
+                if failed is not None:
+                    roleseats.mark_not_ready(root, failed, "exit_2")  # the draw skips it for the cool time, in every role
+                    out(DRAW_CHECK_LINE % failed)
+                    if failed != builder:
+                        bad_testers.add(failed)
                 if testers:
                     out(f"Panel: {tester} could not be the tester of goal {goal} with the builder {builder} (the approval "
                         f"was refused{why}). The next one is tried.")
                 elif quiet and why:
                     out(f"Panel: the approval of goal {goal} with the builder {builder} was refused{why}.")
+                if failed == builder:
+                    break  # the builder itself cannot be gated: no other tester helps
             if builders:
                 out(f"Panel: {builder} could not be the builder of goal {goal} (the approval was refused{why}). The next "
                     "builder is tried.")
@@ -1209,6 +1221,19 @@ def _fit_timeout(root, names, need, out):
         return tuple(n for n in names if n not in low)
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
         return names
+
+
+DRAW_CHECK_LINE = "Draw: %s skipped: its agent check did not pass, so it is not drawn for 10 minutes."  # G-0677p
+_CHECK_FAILED = re.compile(r"agent check (\S{1,60}) did not pass")
+
+
+def _check_failed(said):
+    """G-0677p: the agent name in `agent check NAME did not pass, so it cannot be gated` among the lines `goal approve` printed, else None."""
+    for line in reversed(list(said or ())):
+        m = _CHECK_FAILED.search(str(line))
+        if m:
+            return m.group(1)
+    return None
 
 
 def _refusal(said) -> str:
