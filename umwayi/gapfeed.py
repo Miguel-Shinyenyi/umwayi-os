@@ -245,9 +245,11 @@ def feed_failed(root, goal, task, reason, capped, when):
             return None  # G-0506: this failed task went round goal creation and its row is closed (done or discarded): not fed again
         if len(held_rows(root)) >= MAX_OPEN and taskqueue.find_open(root, "task", text) is None:
             _say_full_once(root, goal, task, word)  # G-0666d (B20): a halted goal that gets no row says why, once
+            take(root, goal, task, word, FULL)  # G-0670i (B20): and it is a recorded wait for a free row (a Pending pod of a full quota), not a task for the owner
             return None
         row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
         if added:
+            drop(root, goal, task, word)
             say_row(root, row.id, goal, task, word)
             return row.id
         return None

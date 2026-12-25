@@ -494,6 +494,7 @@ Newest first. Each row names where it was decided.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-25 | A candidate left off the panel prints one line `Panel seat: NAME not drawn: WORD.` (WORD from `usage_limit`, `sign_in`, `payment_required`, `exit_2`, `off`), once per state. A halted goal with no gap row (cap full) is a recorded wait for a free row. A judge that gave no answer in a queue vote is logged `silent`, not `split`. | G-0670i (e2e 31 audit: F3, B1, X14, B20, F4, B8); `tests/test_g0670i_goals.py`. |
 | 2026-12-25 | Analogies are back in the `## Story` of pull request bodies: at least 100 words, plain words, one analogy sentence. A marker is no longer refused; a missing analogy gets one soft line from `open_draft`. | Owner decision in chat: analogies back in PR stories. Withdraws the ban of 2026-12-22 and G-0489 ([The story of the pull request](#a-draft-marked-ready-g-0131)); `tests/test_g0633_story_analogy.py`. |
 | 2026-12-11 | `goal loop` starts the next queued task while at most one finished task waits to be published. Two waiting tasks stop new starts. `goal run` is unchanged. | G-0132 T-01: one finished task behind an open pull request left the loop idle until the merge. |
 | 2026-12-11 | `goal loop` runs `goal next` once when fewer than two approved tasks wait to be built and no plan waits, and never approves ([Keeping work waiting](#keeping-work-waiting-g-0134)). | G-0134 T-01: the approved work ran out before the next plan was there to approve. |

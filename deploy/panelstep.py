@@ -2478,7 +2478,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                         out(LINE_SAME_INPUT % row.id)
                     done.append("waits")
                     continue
-            said = queuedecide.meaning(first, second) or "split"  # G-0463: the vote is in the logbook, naming the two judges, before any answer
+            said = queuedecide.meaning(first, second) or ("silent" if not (isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict)) else "split")  # G-0670i (F4, B8): a judge that gave no answer is `silent`, not a split; G-0463: the vote is in the logbook, naming the two judges, before any answer
             if not shadow.log_vote(root, f"queue decision {row.id}", roles, first, second, round_n, said, when):
                 out(queuedecide.LINE_OWNER % (row.id, "the vote could not be written to the logbook"))
                 done.append("owner")
