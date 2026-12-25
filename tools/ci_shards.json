@@ -320,6 +320,10 @@
    "seconds": 0.0,
    "shard": 7
   },
+  "tests/goal/test_already_done.py": {
+   "seconds": 7.0,
+   "shard": 4
+  },
   "tests/goal/test_answer_allowance.py": {
    "seconds": 1.3,
    "shard": 2

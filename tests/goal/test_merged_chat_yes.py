@@ -28,7 +28,11 @@ class MergedChatYesTests(cs.CmdCase):
 
     def waiting(self):
         goal = self.g_approved()
-        scripts = [{"steps": rs.builder_steps(goal, "T-01"), "spend": 3}, {"steps": rs.tester_steps()}, {"steps": rs.check_steps()}]
+        # each goal of one test root builds umwayi/piece1.py again: new content each time, else a later build changes no
+        # listed file and ends as already_done (G-M0110), which is right for the product and wrong for this fixture
+        self.builds = getattr(self, "builds", 0) + 1
+        files = {"umwayi/piece1.py": f"x = {self.builds}\n"}
+        scripts = [{"steps": rs.builder_steps(goal, "T-01", files=files), "spend": 3}, {"steps": rs.tester_steps()}, {"steps": rs.check_steps()}]
         self.assertEqual(self.call("run", goal, scripts=scripts), 0, self.err)
         gs.change_state(self.root, goal, "T-01", "needs owner", "fix_cap", when=self.when, now=self.clock(), fix_try=True)
         return goal
