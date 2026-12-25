@@ -241,6 +241,14 @@ def _per_run(ctx):
 # ----------------------------------------------------------------------------------------------- start and show
 
 
+def plan_not_started_line(ctx, goal, word) -> str:
+    """The warning for a planning run that did not start and asks. In shadow mode (G-0681b, N7-B4) there is no user to ask: the queue row stays
+    and the next plan pass starts it again. Outside it the line is the old ask first line."""
+    if _shadow_run(ctx):
+        return f"The planning run of goal {goal} did not start ({word}). Nothing was planned; the queue row stays and the next plan pass tries again."
+    return f"{rules.ASK}: the planning run of goal {goal} did not start ({word}). Nothing was planned."
+
+
 def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
     """`goal start TEXT --guide NAME --plan-budget-uu N`: make the goal and run the guide once (W9.R5.1 to W9.R5.4)."""
     if guide_model and not re.fullmatch(r"[A-Za-z0-9._:/-]{1,64}", guide_model):
@@ -291,10 +299,7 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
     except UmwayiError:
         pass
     if o.exit == ASK:
-        if _shadow_run(ctx):  # G-0681b (N7-B4): no user to ask; the row stays and the next plan pass starts it again
-            ctx.warn(f"The planning run of goal {goal} did not start ({word}). Nothing was planned; the queue row stays and the next plan pass tries again.")
-        else:
-            ctx.warn(f"{rules.ASK}: the planning run of goal {goal} did not start ({word}). Nothing was planned.")
+        ctx.warn(plan_not_started_line(ctx, goal, word))
     else:
         tail = "The goal stays without packets; start a new goal."
         try:

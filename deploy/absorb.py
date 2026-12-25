@@ -35,6 +35,10 @@ BIG_LINES = 400  # a code file of at least this many lines is a candidate for a 
 CODE_LANGS = ("py", "js", "ts", "tsx", "jsx", "go", "rs", "java", "rb", "sh")
 
 
+PIN_MAX = 5  # G-0684d (F-6): at most this many characterisation tasks come first in the Refactor module
+PIN_TASK = "Pin the current behaviour of %s with tests before any change"  # a refactor of a file with no test starts with a test that pins what it does now
+
+
 def _num(v):
     return v if isinstance(v, int) and not isinstance(v, bool) else 0
 
@@ -152,6 +156,8 @@ def draft_text(root, record, today: str) -> str:
              "## Refactor", "",
              "Before any new work, the panel sieves the code map and refactors where needed: split what is too big, give code that has "
              "no test a test first, and change no behaviour. Candidates from the code map:"]
+    pins = [p for p, _n in big if p in {b for b, _m in bare}][:PIN_MAX]  # G-0684d (F-6): characterise first, the biggest file with no test first
+    lines += [f"- task: {PIN_TASK % p}" for p in pins]
     lines += [f"- big: {p} ({n} lines)" for p, n in big] or ["- big: none at %d lines or more" % BIG_LINES]
     lines += [f"- no test found: {p} ({n} lines)" for p, n in bare] or ["- no test found: none"]
     lines += ["", "## Current module", "", "Refactor", "",

@@ -155,6 +155,13 @@ class PlanStartTests(cs.CmdCase):
         self.assertIn("did not start (worktree_cap)", text)
         self.assertNotIn("next plan pass tries again", text)
 
+    def test_the_line_function_says_the_next_plan_pass_tries_again_in_shadow_mode(self):
+        # G-0684d: the function that makes the line, called directly (the two tests above run the real start)
+        with mock.patch.object(gl, "_shadow_run", return_value=True):
+            line = gl.plan_not_started_line(types.SimpleNamespace(), "G-1", "worktree_cap")
+        self.assertIn("the next plan pass tries again", line)
+        self.assertNotIn("Ask me first", line)
+
 
 class AnswerTextTests(cs.CmdCase):
     """L7-04, N7-B2, RB-29: the text of a yes in shadow mode, and that the answered task is startable by the loop's next pass."""

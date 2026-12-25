@@ -202,6 +202,8 @@ class SaidOnceTests(unittest.TestCase):
             self.assertEqual((len(roleseats.skip_lines(d, ["u-muse"])), len(roleseats.skip_lines(d, ["u-muse"]))), (1, 1))
 
     def test_a_primer_that_did_no_work_says_nothing(self):
+        # G-0684d: the behaviour (no turn, no line for a session primed today) is run in tests/test_g0684d_closing.py test_rb_15_*;
+        # here only the one meaning of the line that is said when a primer did run
         self.assertIn("first vote of the day", judgeprime.LINE_NEW_DAY)
         self.assertNotIn("not primed today", judgeprime.LINE_NEW_DAY)
 
