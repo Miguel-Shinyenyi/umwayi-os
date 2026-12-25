@@ -41,6 +41,7 @@ BIG_EVERY_S = 300
 LINE_HELD = "Session store: %d small pass(es) before this one saved %d changed, %d KB in total."  # G-0672p (B11): small passes after the first say nothing; the next line carries their total
 LINE_LARGEST = "Session store: largest saved: %s."  # G-0666c: folder or agent names and sizes in KB, never a file name
 LINE_SKIPPED = "Session store: %d file(s) over the %d MB file cap were not saved, in %s: %s."  # G-0666c: the unit, then each file name and its size in KB
+LINE_WHERE = "Session store: kept at %s, %d KB in %d files."  # G-0674c (Q-1342): the real folder and what a root read counts there
 LINE_REFUSED = "Session store: %s not saved (it holds a sign in table with rows)."
 VOLATILE_FILES = (".log", ".lock", ".tmp", ".pid")  # G-0642: a file the CLI rewrites on every run; it never makes a unit "changed" by itself
 VOLATILE_DIRS = ("logs", "log", "cache", "caches", "tmp", "debug")
@@ -462,6 +463,35 @@ def _agent_key(rel: Path) -> str:
     return unit if unit != rel.as_posix() else rel.name.split(".", 1)[0]
 
 
+def store_path(store) -> Path:
+    """G-0674c (Q-1342, e2e31 volume test: `0 KB in 0 files from /vol/self/sessions`): the one folder of the store, `<store>/sessions`; on Modal the
+    store of project `self` is `/vol/self`. The path is the one the code writes. Its folders are 0700 and its files 0600 (`_write_atomic`), owned by the process that
+    saved them, so a shell as the project user most likely lists nothing there and `find ... 2>/dev/null` counts 0 (read from the code; not proven on a live Volume). Only the saving process reads it."""
+    return Path(store) / STORE
+
+
+def facts(store) -> tuple:
+    """G-0674c (Q-1342): (path text, KB, files) of the store, counted by the process that owns it (a `.tmp` leftover is not counted). Never raises;
+    a missing folder is (path, 0, 0). restic stats reports the same two numbers (files and total size) of a repository."""
+    base = store_path(store)
+    total, count = 0, 0
+    try:
+        for dirpath, _dirs, names in os.walk(base):
+            for n in names:
+                if n.endswith(".tmp"):
+                    continue
+                try:
+                    st = os.lstat(os.path.join(dirpath, n))
+                except OSError:
+                    continue
+                if _stat.S_ISREG(st.st_mode):
+                    total += st.st_size
+                    count += 1
+    except OSError:
+        pass
+    return str(base), total // 1024, count
+
+
 def restore(store, home, owner=None, chown=None, out=print, tag=None, clock=time.time, seen=None) -> int:
     """Copy the store into `home` over whatever the snapshot gave, at the start of a slice and before any helper runs. Returns how many
     agents (units) came back. `owner` is (uid, gid) for `chown`, both optional. Never raises."""
@@ -498,6 +528,7 @@ def restore(store, home, owner=None, chown=None, out=print, tag=None, clock=time
         agents = units
         if count:
             out(stamped(LINE_RESTORED % (len(agents), max(1, total // 1024)), tag, clock))
+            out(stamped(LINE_WHERE % facts(store), tag, clock))  # G-0674c (Q-1342)
         if seen is not None:
             prime(home, store, seen)
         return len(agents) if count else 0
