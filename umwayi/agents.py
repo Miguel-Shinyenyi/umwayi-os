@@ -1239,6 +1239,18 @@ def with_cwd_pwd(env: dict, cwd) -> dict:
     return env
 
 
+PWD_FACT_LINE = "Agent %s: helper folder %s, PWD it was given %s, PWD it would have inherited %s."  # G-0670j (Q-1345): paths only, never a value of the environment other than PWD
+
+
+def pwd_fact_line(name: str, before, env: dict, cwd):
+    """G-0670j (Q-1345): the line that proves the G-0662 fix in a run: the folder the helper started in, the `PWD` it was given and the
+    `PWD` the env held before `with_cwd_pwd`. None when `with_cwd_pwd` changed nothing (no `PWD` in the env, or the same folder)."""
+    now = env.get("PWD")
+    if before is None or now is None or before == now:
+        return None
+    return PWD_FACT_LINE % (name, os.fspath(cwd), now, before)
+
+
 def can_login(agent: Agent) -> bool:
     """`umwayi agent login` is for a Claude Code agent with transport acp, or any Kiro agent."""
     return (agent.platform == "claude-code" and agent.transport == ACP) or agent.platform == "kiro"
@@ -1772,6 +1784,7 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
         try:
             argv = routeplatform.exec_argv(agent.platform, command_path, prompt if prompt is not None else "", sid, resume,
                                            write=getattr(agent, "writes", False) is True,
+                                           shell_allow=os.environ.get("UMWAYI_TESTER_SHELL") if getattr(agent, "writes", False) is not True else None,  # G-0672: the tester's named test command
                                            model=getattr(agent, "model", None) or (agent.models[0] if agent.platform in BEDROCK_PLATFORMS and agent.models else None),  # G-0548: a preview names the first id of the row
                                            messages_file=bedrock[0] if bedrock else None, region=bedrock[1] if bedrock else None,
                                            profile=bedrock[2] if bedrock and len(bedrock) > 2 else None)
@@ -1810,7 +1823,7 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
         if agent.platform == "kiro":
             return _assert_allowed([command_path, "login"], platform=agent.platform), None
         raise UsageError(LOGIN_ONLY)
-    if agent.platform == "opencode":  # the chat and (W9.13) a run: always `opencode acp`, never `opencode run`, never a shell
+    if agent.platform == "opencode":  # the chat and (W9.13) a run: always `opencode acp`, never `opencode run`, never a shell  # G-0674a (F11, Q-1339): so `opencode run --session` is never started; the session is `session/load` over ACP (`_acp_run`, `opencodesession`)
         return _assert_allowed([command_path, "acp"], platform=agent.platform), None
     if is_claude_acp(agent, mode):
         # command_path is node here; the adapter is the fixed path, never looked up through PATH or npx
@@ -3772,7 +3785,15 @@ class _Run:
                 err_target = self._err_spool
             except OSError:
                 self._err_spool = None
+        pwd_before = env.get("PWD")
         with_cwd_pwd(env, cwd)  # G-0662: changes the dict in place, so the env source line test (test_agent_socket_env) sees only the builders
+        fact = pwd_fact_line(self.agent.name, pwd_before, env, cwd) if self.mode == RUN and os.environ.get("UMWAYI_SLICE_ID") else None  # G-0672: only inside a driver slice (it sets the id), so a bare run's output stays as the golden files pin it
+        if fact:  # G-0670j (Q-1345): on stderr, once per start, so the log shows the cwd the child saw
+            try:
+                sys.stderr.write(fact + "\n")
+                sys.stderr.flush()
+            except (OSError, ValueError):
+                pass
         self.proc = subprocess.Popen(argv, cwd=cwd, shell=False, start_new_session=new_session, stdin=stdin,
                                      stdout=stdout, stderr=err_target, env=env, close_fds=True, pass_fds=())  # F1c: no inherited file descriptor above 2
         self.started = time.monotonic()

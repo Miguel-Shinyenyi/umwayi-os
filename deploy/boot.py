@@ -64,18 +64,19 @@ LINE_TODAY = "Boot today: {t} of {n} starts, {u} UU planned"
 TEXT_CEILING = "Boot ceiling of {n} goal starts reached today."
 LINE_SKIP_SLICE = "Boot: skipped, a try was already made in this slice."
 LINE_SKIP_PLAY = "Boot: skipped, {what} is still in play (not stopped, not refused). {advice}"
-ADVICE = {  # G-0619 (1i, 8g): the advice follows the state of the first goal in play; `{first}` is its id, `{task}` its task
+ADVICE = {  # G-0671 (e2e31 Fmin2, X12, Q-1320): a task line names its goal too, T-01 alone fits every goal. G-0619 (1i, 8g): the advice follows the state of the first goal in play; `{first}` is its id, `{task}` its task
     "no plan": "Plan it, or stop it with `goal stop {first}`.",
     "plan": "Its plan waits for approval (the panel decides, or you approve it); or stop it with `goal stop {first}`.",
-    "ask": "Task {task} waits for an answer: `umwayi goal answer {first} {task} yes` or `no`; or stop the goal with `goal stop {first}`.",
-    "handled": "Task {task} is with goal creation or the panel, so no answer is needed from you; or stop the goal with `goal stop {first}`.",
-    "failed": "Task {task} failed: a fix try runs by itself; or stop the goal with `goal stop {first}`.",
+    "ask": "Task {task} of goal {first} waits for an answer: `umwayi goal answer {first} {task} yes` or `no`; or stop the goal with `goal stop {first}`.",
+    "handled": "Task {task} of goal {first} is with goal creation or the panel, so no answer is needed from you; or stop the goal with `goal stop {first}`.",
+    "failed": "Task {task} of goal {first} failed: a fix try runs by itself; or stop the goal with `goal stop {first}`.",
     "run": "It is building and ends by itself; or stop it with `goal stop {first}`.",
 }
 LINE_SKIP_PLAIN = "Boot: skipped, a goal is still in play (not stopped, not refused)."
 LINE_WAITING_PLAN = "Boot: goal {goal} waits for approval: {approve}"
 LINE_OR_PANEL = ", or the panel approves it after {n} agreeing shadow rows."
 LINE_OR_PANEL_NOW = ", or the panel approves it at its next vote."
+LINE_WAITING_SHADOW = "Boot: goal {goal} waits for the panel vote (shadow mode, no user); no command is needed from you."  # G-0666b
 LINE_SKIP_NOTHING = "Boot: skipped, the main goal has no plannable queue row."
 LINE_SKIP_CAP = ("Boot: skipped, the daily cap leaves no room (spent {spent} UU, the first goal needs {need} UU, "
                  "the cap is {cap} UU).")
@@ -355,9 +356,21 @@ def waiting_plan_of(root) -> str | None:
     return None
 
 
-def waiting_line(goal, panel_approves=False, rows_needed=None) -> str:
+def _shadow_on(root) -> bool:
+    """G-0666b: True when the root's current module is Shadow mode. Closed: an unreadable file is False."""
+    try:
+        from umwayi import panelbackup
+        return panelbackup.shadow_on(root) is True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def waiting_line(goal, panel_approves=False, rows_needed=None, shadow=False) -> str:
     """The one line for a plan that waits: the goal id, the same approve line Boot prints for a new plan, and, for a project
-    whose panel approves, how many agreeing shadow rows it still needs. It approves nothing."""
+    whose panel approves, how many agreeing shadow rows it still needs. It approves nothing.
+    G-0666b (owner, 2026-12-25: shadow mode has no user): with `shadow` True no command is printed, the panel decides."""
+    if shadow is True:
+        return LINE_WAITING_SHADOW.format(goal=goal)
     line = LINE_WAITING_PLAN.format(goal=goal, approve=first_goal.approve_line(goal))
     if panel_approves and isinstance(rows_needed, int) and not isinstance(rows_needed, bool):
         return line + (LINE_OR_PANEL.format(n=rows_needed) if rows_needed > 0 else LINE_OR_PANEL_NOW)
@@ -393,7 +406,7 @@ def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, to
             out(skip_play_line(seen) if seen else LINE_SKIP_PLAIN)
             waits = (waiting_plan or waiting_plan_of)(root)
             if waits:  # G-0383 (Q-1114): a plan that waits is said again each slice, with its approve line; nothing is approved
-                out(waiting_line(waits, panel_approves, rows_needed))
+                out(waiting_line(waits, panel_approves, rows_needed, shadow=_shadow_on(root)))
             return False
         if (plannable or maingoal.plannable)(root) <= 0:
             out(LINE_SKIP_NOTHING)

@@ -541,7 +541,7 @@ def place(home, root, out, project_id: str, git=None, today=None):
     root = Path(root)
     if not stage.is_dir() or not root.is_dir():
         return None
-    placed = skipped = replaced = workdirs = prefixes = hidden = 0
+    placed = skipped = replaced = workdirs = prefixes = hidden = merged = 0
     rewrites: list = []  # G-0363: the agent name of each rewritten workdir line
     today = today or __import__("datetime").date.today().isoformat()
     today = _backup_name(home, today)  # G-0613: a second seed of the same day gets its own backup folder
@@ -558,12 +558,14 @@ def place(home, root, out, project_id: str, git=None, today=None):
             why["kind"] = why.get("kind", 0) + 1
             continue
         if rel == SHADOW_ROWS:  # G-0419: a merge file in the home, not a file of the root
+            merged += 1
             try:
                 merge_shadow_rows(home, path, out, project_id)
             except OSError:
                 out(f"project {project_id}: seed shadow rows: the merge could not be written.")
             continue
         if rel == TEMPLATE_NAME:  # G-0422: a file of `.umwayi/`, placed by its own rule
+            merged += 1
             place_template(root, path, out, project_id)
             continue
         target = root / rel
@@ -572,19 +574,29 @@ def place(home, root, out, project_id: str, git=None, today=None):
                 skipped += 1
                 why["symlink"] = why.get("symlink", 0) + 1
             else:
-                if not _same(path, target):
-                    _keep_copy(home, target, rel, today)
-                    changed.append(rel)
+                # G-0671 (e2e31 B5): the staged copy gets its workdir and prefix rewrites first; when the result is the file already
+                # there, nothing is kept, written or counted as rewritten (before, 49 workdirs were rewritten again every slice)
                 temp = target.with_name(target.name + ".seed-new")
                 shutil.copyfile(path, temp)
                 temp.chmod(0o600)
-                os.replace(temp, target)
+                w = r = 0
+                rewrites_new: list = []
+                if rel == "agents.yaml":
+                    w = _rewrite_workdirs(home, temp, why, rewrites_new)
+                if rel == "rules.yaml":
+                    r = _rewrite_prefixes(root, temp, why)
                 replaced += 1
                 goal_written = goal_written or rel == "main-goal.md"
-                if rel == "agents.yaml":
-                    workdirs += _rewrite_workdirs(home, target, why, rewrites)
-                if rel == "rules.yaml":
-                    prefixes += _rewrite_prefixes(root, target, why)
+                if _same(temp, target):
+                    temp.unlink()
+                else:
+                    _keep_copy(home, target, rel, today)
+                    changed.append(rel)
+                    os.replace(temp, target)
+                    workdirs += w
+                    prefixes += r
+                    if rel == "agents.yaml":
+                        rewrites.extend(rewrites_new)
                 if rel in REPLACE_TRACKED and git is not None and _hide(git, rel):
                     hidden += 1
         elif os.path.lexists(target):
@@ -627,6 +639,9 @@ def place(home, root, out, project_id: str, git=None, today=None):
     if rewrites:  # G-0613: one line for all the rewrites: the key and the agent names (first five), never a path value
         shown = ", ".join(rewrites[:5]) + (f" and {len(rewrites) - 5} more" if len(rewrites) > 5 else "")
         out(f"project {project_id}: agents.yaml key workdir was rewritten for {len(rewrites)} agents: {shown}.")
+    if replaced > len(changed):  # G-0666c (e2e31 F9): the staged number is the sum of these parts, said once when the line below would not add up
+        out(f"project {project_id}: seed counts: placed {placed} + replaced {replaced} ({len(changed)} differed and are named below, "
+            f"{replaced - len(changed)} were the same file) + skipped {skipped} + merged {merged} (shadow rows, approval template) = {placed + replaced + skipped + merged} staged files.")
     if changed:  # before the counts line, which stays the last line of the seed report
         out(f"project {project_id}: the seed replaced {', '.join(changed)}; the old copies are in {BACKUP_DIR}/{today}/ of the home.")
     if goal_written:  # G-0367: the seed writes the file itself, so it is pushed through main goal creation by the next slice

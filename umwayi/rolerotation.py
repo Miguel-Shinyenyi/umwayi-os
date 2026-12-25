@@ -127,13 +127,14 @@ def used_today(root, kind, day=None) -> dict:
 
 
 def use_line(root, kind_names=("builder", "tester", "guide")) -> str:
-    """G-0504: `Role use today: builder opencode 3, copilot 1; tester ...`, most seats first, or `Role use today: none.`"""
+    """G-0504: `Role seats drawn today: builder opencode 3, copilot 1; tester ...`, most seats first. G-0671m (B42): a seat counts when it is drawn
+    at approval, not when its run starts, so a drawn seat may not have run; the line says drawn."""
     parts = []
     for kind in kind_names:
         got = sorted(used_today(root, kind).items(), key=lambda kv: (-kv[1], kv[0]))
         if got:
             parts.append(kind + " " + ", ".join(f"{h} {n}" for h, n in got))
-    return "Role use today: " + ("; ".join(parts) if parts else "no seat drawn yet")
+    return "Role seats drawn today: " + ("; ".join(parts) if parts else "no seat drawn yet")
 
 
 def draw_line(goal, builder, free, tester) -> str:

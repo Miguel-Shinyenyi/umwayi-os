@@ -85,6 +85,7 @@ LANE_ENV = "UMWAYI_LANE"  # umwayi/goalloop.py: "plan" or "build"; the driver of
 MAX_PLAN_TRIES = 3  # how often one driver tries again to approve a plan both judges accepted and that still waits
 REVIEW_WAIT_S = 3600  # the longest the steps after a slice wait for the review lane of that slice
 PLAN_END_AFTER_S = 30  # the plan lane is not asked to end in its first seconds: it must have started up to be asked
+PANEL_FIRST_LOOK_S = 1  # G-0672p (Q-1326, e2e28: the review lane began 5 minutes after the build loops, which idled): with lanes, the panel is looked at in the first second too
 PANEL_LOOK_S = 60      # how often, during a slice, the driver looks whether the panel has something to do (120 until 2026-12-13)
 MAIN_GOAL_FILE = "main-goal.md"  # the owner's file in the root (deploy/maingoal.py); like a credit reading, it may wait uncommitted
 VOTE_RESERVE = 0.3  # G-0453c: the end of a slice is kept for the panel steps; the goal loops stop at 70 percent of slice_seconds
@@ -123,6 +124,8 @@ LINE_SKIP = "Panel skipped {kind} {ident}: {word}."  # G-0538: one line per wait
 MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper runs
 REVET_MAX_DAYS = 3  # G-0401 (Q-1155): a plan that waited longer than this is stopped by the panel at the start of a slice
 REVET_HEAD = "Re-vet: {n} waiting plans, {m} voted, {k} stopped."
+REVET_ORDER = "Panel pick order of {n} waiting plans: {items}. Rule: the plan with the most tasks behind it first, then the newest goal."  # G-0674a (Q-1335, Q-1333)
+MAX_ORDER_SHOWN = 8
 REVET_VOTED = "Re-vet: goal {goal} plan voted again, result {word}."
 REVET_STOPPED = "Re-vet: goal {goal} stopped by the panel ({reason})."
 SLICE_S = 6 * 3600
@@ -254,6 +257,7 @@ class Driver:
         self.spawn, self.clone, self.mono, self.sleep, self.today = spawn, clone, mono, sleep, today
         self.environ = dict(os.environ if environ is None else environ)
         self.environ.setdefault(notify.STATE_ENV, str(self.home / STATE_FILE))  # G-0619: the panel step and `tell` share one sent store
+        self.environ.setdefault("UMWAYI_SLICE_ID", str(os.getpid()))  # G-0667: one memory id for the loops and the review lane (umwayi/saidmemo.py)
         self.post, self.fetch = post, fetch
         self.tail = collections.deque(maxlen=KEPT_LINES)
         self.seat_counts = collections.Counter()  # G-0327 point 2: the seat lines of the loops, by their fixed text
@@ -284,6 +288,13 @@ class Driver:
     CAP_READS = 2  # G-0593: an unreadable spend or mode is read again, CAP_WAIT_S later, before it closes anything
     CAP_WAIT_S = 5
 
+    def cap_meter(self):
+        """E2E 31 (F6, B14): `budget.metered` for today, or None when the ledger cannot be read. Reads only."""
+        try:
+            return budget.metered(budget.read_ledger(self.root), self.today())
+        except (UmwayiError, OSError, AttributeError, ValueError):
+            return None
+
     def over_cap(self) -> bool:
         """True when the day's loops and votes must stop. G-0593: open mode (`limits.mode` in units.yaml) and test mode lift the day CAP: a spend
         over it ends nothing. A spend that cannot be read is another fault (no run can be reserved): it is read twice, `CAP_WAIT_S` apart, and then
@@ -298,6 +309,9 @@ class Driver:
                     self.sleep(self.CAP_WAIT_S)
                 continue
             if spent < self.p.daily_cap_uu or test:
+                return False
+            meter = self.cap_meter()  # G-0675: the cap judges measured spend plus work in flight; declared estimates are printed apart
+            if meter is not None and meter["metered"] < self.p.daily_cap_uu:
                 return False
             mode = budget.open_mode_read(self.root, day)
             if mode is not None:
@@ -368,7 +382,8 @@ class Driver:
             env = dict(self.environ)
             env[container.PROBE_ENV] = "1"
             probe = (probe_of or container.signin_probe)(self.p, env, shutil.which, direct=True)
-            return (marks or container.signin_marks)(self.p, container.signin_states_of(word), self.out, probe=probe, environ=env, direct=True)
+            early = container.signin_states_of(word)
+            return (marks or container.signin_marks)(self.p, early, self.out, probe=probe, environ=env, direct=True, said=early)  # G-0674b (B3): the early pass said these lines
         except Exception:  # noqa: BLE001
             return []
 
@@ -764,6 +779,7 @@ class Driver:
         stop = getattr(self, "_loop_deadline", None)
         if stop is not None:  # G-0501: the loop does not start a build it has no time to finish (MIN_BUILD_START_S there)
             env = dict(env, **{LEFT_ENV: str(max(0, int(stop - self.mono())))})
+        env = dict(env, PYTHONUNBUFFERED="1")  # G-0672p (B36, e2e28: many lines shared one stamp): the child's lines come as it prints them, so `_read` stamps each at its own time
         proc = self.spawn(argv or loop_argv(str(self.root)), env)
         tail = collections.deque(maxlen=KEPT_LINES)
         reader = threading.Thread(target=self._read, args=(proc, tail), daemon=True)
@@ -835,7 +851,7 @@ class Driver:
                                  "built. The loop ends after the work in hand and is started again.")
                     # G-0568: no branch for `fix_wanted` here. A fix try runs on its task's own worktree beside the loops (the shared
                     # run lock and its task lock), so it no longer ends them; `start_wanted_fix` starts it in the review lane and after the slice.
-                    elif lanes and tick % PANEL_LOOK_S == 0:
+                    elif lanes and (tick % PANEL_LOOK_S == 0 or tick == PANEL_FIRST_LOOK_S):
                         if not self.review_going() and self.panel_work():
                             if self.review_beside(env):
                                 self._review_starts = getattr(self, "_review_starts", 0) + 1  # G-0618: each start is its own pass, said as such
@@ -996,18 +1012,21 @@ class Driver:
         self.print_spent()
         self.boot_first_goal()
         self.ask_main_goal()
+        self.shadow_flow()  # G-0672q: no user, so the panel agrees the main goal and its modules, and the grow pass turns them into goals
         self.log_helpers()
         self.print_role_candidates()  # G-0485
         before = rootstate.read(self.root, self.today())
         shadow.BESIDE = getattr(self.p, "lanes", False) is True  # a judge of the review lane runs beside a build
         self._slice_from = int(time.time())  # G-0546: the slice start, for the reserve lines
+        # G-0666a (e2e 31): read BEFORE the loop. The review lane queued a task during the loop; read after it, that task was "before" and no restart
+        # followed. As a work queue wakes a worker for a job added after it went idle, a task queued from now on is new work for a restart.
+        self._queued_before = self.queued_tasks()
         loop_from = self.mono()
         result = self.slice()
         loop_s = int(self.mono() - loop_from)
         panel_from = self.mono()
         self._slice_why = result.reason  # G-0468: `queue_turn` reads how the loop ended
-        self._queued_before = self.queued_tasks()  # G-0556: what the panel step makes startable is told from this
-        self.seat_summary()
+        self.seat_summary()  # G-0556: `_queued_before` (read before the loop, G-0666a) is what the restart is told from
         self.review_wait()  # the review lane of this slice ends before the steps after it: never two at once
         self.make_clip()
         again = 0
@@ -1019,6 +1038,7 @@ class Driver:
             left = int(self._reserve_start - self.mono())
             self.out(LINE_LOOP_AGAIN.format(n=left))
             loop_from = self.mono()
+            self._queued_before = self.queued_tasks()  # G-0666a: the next restart is told from what was queued when this one began
             result = self.slice(until=self._reserve_start)
             loop_s = int(self.mono() - loop_from)
             panel_from = self.mono()
@@ -1040,12 +1060,26 @@ class Driver:
                                    out=self.out, rows=shadow.read_rows(file), needed=self.p.panel_after)
         if got is None:
             return False
+        self._fix_word = got[0]  # G-0666b: `handed` (a gap row is open) or `waits` (no free row yet) or an answer: the skip label says which
         if got[0] == "user":
-            if (goal, task) not in self.__dict__.setdefault("_stays_said", set()):
+            if (goal, task) not in self.__dict__.setdefault("_stays_said", set()) and self.said_once(f"stays:{goal}:{task}"):  # G-0666b: once per slice, across programs
                 self._stays_said.add((goal, task))
                 self.out(shadowresolve.LINE_STAYS % (goal, task, panelstep.reason_of(str(self.root), goal, task), got[1]))
             return False
         return True
+
+    def said_once(self, key) -> bool:
+        """G-0666b: True the first time `key` is asked in this slice, across the programs of the slice (`judgeslice.said_once`). Never raises."""
+        try:
+            from deploy import judgeslice
+            return judgeslice.said_once(self.root, key)
+        except Exception:  # noqa: BLE001  a line said twice is better than a slice that stops
+            return True
+
+    def fix_label(self) -> str:
+        """G-0666b (e2e 31: `handed_to_goal_creation` for eight goals that had no gap row, only `waits for a free gap row`): the skip word that is
+        true. `handed_to_goal_creation` only when the gap row is open; `gap_slots_full` when the panel took the wait but no row is free."""
+        return "gap_slots_full" if getattr(self, "_fix_word", None) == "waits" else "handed_to_goal_creation"
 
     def slice_early_line(self, result) -> None:
         """Q-1258: the loop ended by itself with loop time left, and no restart follows: one fixed line says why the slice has nothing more to start.
@@ -1060,6 +1094,7 @@ class Driver:
 
     def panel_steps(self, loop_s, panel_from, restarts=0) -> None:
         """The panel's steps after the loop of a slice (G-0496: also after a loop that was started again)."""
+        self.out("Panel steps: after the loop" if not restarts else f"Panel steps: after loop restart {restarts}")  # G-0671m (B40): each pass has a header, the last ones had none
         self.vote_waiting(phase="answers")  # G-0476: the needs you answers first: a builder waits on each
         self._timed("pull requests", lambda: (self.judge_new(), self.merge_judged()))
         self.vote_waiting(phase="first")  # G-0476: then the plans and the queue decisions (G-0485: it times both itself)
@@ -1077,7 +1112,7 @@ class Driver:
         skips = getattr(self, "_answer_skips", [])
         if skips:  # G-0525: e2e 16 said `answers 0 of 2` and not why
             self.out("Panel answers not taken: " + ", ".join(skips[:8]) + (f", and {len(skips) - 8} more" if len(skips) > 8 else "") + ".")  # G-0653: none is dropped
-            whys = getattr(self, "_answer_whys", [])
+            whys = [w for w in getattr(self, "_answer_whys", []) if self.said_once("why:" + w)]  # G-0666b: each reason once per slice, not again in every pass
             if whys:  # G-0610: why a voted wait stays with the owner, one fixed phrase per task
                 self.out("Panel answers left to the owner, why: " + "; ".join(whys[:8]) + (f"; and {len(whys) - 8} more" if len(whys) > 8 else "") + ".")
             self._answer_whys = []
@@ -1384,6 +1419,51 @@ class Driver:
             self.out(f"Project {self.p.id}: the main goal could not be asked about.")
             return False
 
+    def shadow_flow(self, run=None) -> bool:
+        """G-0672q (Q-1316, Q-1329, Q-1330, Q-1317): the owner's flow with no person in it, for a project in shadow mode (it
+        names a panel of three and a guide). (1) No `main-goal.md`: an existing project with a README is taken in
+        (`deploy/absorb.py`: code map, bigger context, a draft with a Refactor module first), and the draft, taken in or left
+        by the project's seed, goes through the stand-in talk of `deploy/maingoal.py`: the panel researches, votes, and the talk
+        writes the file. At most two talks a day. (2) A main goal that is in shape: the grow pass runs in a thread beside the
+        loops (`maingoal.grow_due(make_tree=True)`), so a module becomes goals with no heading written by a person; one thread
+        at a time, and the pass keeps its own day limits. True when a talk or a grow pass was started. Never raises, never
+        stops the slice. UMWAYI_STANDIN_FLOW=0 switches it off."""
+        try:
+            panel, guides = tuple(getattr(self.p, "panel", ()) or ()), tuple(getattr(self.p, "guides", ()) or ())
+            if len(panel) < 3 or not guides or self.environ.get("UMWAYI_STANDIN_FLOW") == "0":
+                return False
+            from deploy import absorb, maingoal
+            say = lambda line: self.out(f"Project {self.p.id}: {line}")  # noqa: E731
+            if not (self.root / maingoal.FILE).exists():
+                draft, today = self.root / maingoal.DRAFT_FILE, self.today()
+                if not draft.is_file() and (self.root / "README.md").is_file():
+                    absorb.absorb(self.root, today=today, out=say)
+                if not draft.is_file():
+                    return False
+                path = self.home / "standin-talk.json"
+                try:
+                    state = json.loads(path.read_text(encoding="utf-8"))
+                    tries = state.get("tries", 0) if state.get("day") == today and isinstance(state.get("tries"), int) else 0
+                except (OSError, ValueError, AttributeError):
+                    tries = 0
+                if tries >= 2:
+                    return False
+                fsutil.atomic_write(path, json.dumps({"day": today, "tries": tries + 1}).encode("utf-8"))
+                kw = {} if run is None else {"run": run}
+                maingoal.standin_talk(self.root, guides[0], list(panel[:3]), today, out=say, **kw)
+                return True
+            old = getattr(self, "_grow_thread", None)
+            if old is not None and old.is_alive():
+                return False
+            kw = {} if run is None else {"run": run}
+            self._grow_thread = threading.Thread(
+                target=lambda: maingoal.grow_due(self.root, when=self.today(), out=say, guides=list(guides), panel=list(panel),
+                                                 make_tree=True, **kw), daemon=True)
+            self._grow_thread.start()
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
     def maybe_scan(self) -> bool:
         """Muse try 6, step 15: the scan runs at most once per day and project, in an idle pass (no task
         running, no pull request waiting on it), the way the driver runs its other daily work. Code only:
@@ -1635,7 +1715,7 @@ class Driver:
         plans were voted again."""
         try:
             state = rootstate.read(self.root, self.today())
-            waiting = sorted(state.plans or (), reverse=True)
+            waiting = self.plan_pick_order(sorted(state.plans or (), reverse=True))  # G-0674a (Q-1335): a plan that holds a build is judged before one that holds none
             if not waiting or self._vote_skipped() is not None:
                 return 0
             from deploy import panelstep
@@ -1652,6 +1732,9 @@ class Driver:
             if self.post is not None:
                 kw["post"] = self.post
             lines, voted, stopped = [], 0, 0
+            if len(waiting) > 1:  # G-0674a (C7, Q-1333): the order is said once, with the number of tasks that wait behind each plan
+                self.out(REVET_ORDER.format(n=len(waiting), items=", ".join(f"{g} ({self.plan_blocks(g)})" for g in waiting[:MAX_ORDER_SHOWN])
+                                            + (f" and {len(waiting) - MAX_ORDER_SHOWN} more" if len(waiting) > MAX_ORDER_SHOWN else "")))
             for pos, goal in enumerate(waiting):
                 if goal in done_today or voted >= MAX_JUDGED:
                     self.skip_say("plan", goal, "revet_done" if goal in done_today else "plan_cap")
@@ -1673,6 +1756,7 @@ class Driver:
                     with open(marker, "a", encoding="utf-8") as f:
                         f.write(goal + "\n")
                 except OSError:
+                    self.skip_say("plan", goal, "marker_unwritable")  # G-0674a (Q-1333): every route of a plan says a word
                     continue
                 age = self._plan_age_days(goal)
                 if auto and age is not None and age > REVET_MAX_DAYS:
@@ -1702,12 +1786,31 @@ class Driver:
                 for line in lines:
                     self.out(line)
             return voted
-        except Exception as e:  # noqa: BLE001  the class only, never the text
-            self.out(f"Project {self.p.id}: the waiting plans could not be voted again (fault {type(e).__name__}).")
+        except Exception as e:  # noqa: BLE001  the class only, never the text (G-0666b: but a PanelError, whose text is a fixed umwayi sentence)
+            self.out(f"Project {self.p.id}: the waiting plans could not be voted again ({_fault_words(e)}).")
             return 0
+
+    def plan_blocks(self, goal) -> int:
+        """G-0674a (Q-1335): how many unfinished tasks wait behind this waiting plan (`gapfeed.blocked_by`: the tasks of the goal that are not merged
+        or dropped). 0 for a goal with none or one that cannot be read. Never raises."""
+        try:
+            from umwayi import gapfeed
+            return gapfeed.blocked_by(self.root, goal)
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def plan_pick_order(self, waiting) -> list:
+        """G-0674a (Q-1335, Q-1333, C7): `waiting` (newest goal first) ordered so a plan that blocks a build is judged first: the most tasks
+        behind it first, a stable sort, so the newest goal first within equal counts, as before. Same idea as the merge queue that takes the
+        item other items wait for first. Never raises: on a fault the order stands."""
+        try:
+            return sorted(waiting, key=lambda g: -self.plan_blocks(g))
+        except Exception:  # noqa: BLE001
+            return list(waiting)
 
     def start_judge_slice(self) -> None:
         """G-0453: a new slice stamp for `deploy/judgeslice.py`: the judges out for the last slice are in again."""
+        self._panel_fault = False  # G-0668: a new slice tries the panel again
         try:
             from deploy import judgeslice
             judgeslice.begin(self.root, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.now())))
@@ -1825,6 +1928,8 @@ class Driver:
             if why and self._something_waits():  # G-0383 (Q-1113): a skip is said once, and only when something waits
                 self.out(LINE_NO_VOTE.format(project=self.p.id, why=why))
             return 0
+        if getattr(self, "_panel_fault", None):  # G-0668 (B12): a PanelError is the same each time, so the slice does not try it again
+            return 0
         taken = phase == "first" and getattr(self, "_answers_taken", False)  # G-0476: the answers of this slice ran before the pull requests
         done = getattr(self, "_done_first", 0) if phase == "late" or taken else 0
         try:
@@ -1899,22 +2004,24 @@ class Driver:
                         continue
                     if auto and panelstep.hand_voted(str(self.root), goal, task, rows.get(f"answer:{goal}:{task}"), out=self.out,
                                                      environ=self.environ):  # G-0545: a kept yes or no ends in the gap row, no new vote
-                        self._answer_skips.append(f"{goal} {task} handed_to_goal_creation")
+                        self._answer_skips.append(f"{goal} {task} {panelstep.hand_word(str(self.root), goal, task)}")
                         continue
                     if not (auto and self.silent_retry_due(file, goal, task)):  # G-0536: a silent vote is no vote
                         if self.shadow_fix_wait(goal, task, True, file):  # G-0653: shadow mode: a voted wait that still waits goes to the fix path
-                            self._answer_skips.append(f"{goal} {task} handed_to_goal_creation")
+                            self._answer_skips.append(f"{goal} {task} {panelstep.hand_word(str(self.root), goal, task)}")
                             continue
                         self._answer_skips.append(f"{goal} {task} already_voted")
-                        self.__dict__.setdefault("_answer_whys", []).append(f"{goal} {task} {panelstep.owner_why_of(str(self.root), goal, task)}")  # G-0610
+                        if not panelstep.with_goal_creation(str(self.root), goal, task):  # G-0666b: a wait whose gap row is open is not left to the owner
+                            self.__dict__.setdefault("_answer_whys", []).append(f"{goal} {task} {panelstep.owner_why_of(str(self.root), goal, task)}")  # G-0610
                         continue
                 if (only := panelstep.owner_only(str(self.root), goal, task, auto=auto, environ=self.environ, rows=shadow.read_rows(file),
                                                  needed=self.p.panel_after)) is not None:  # G-0618: no judge run on a wait the panel can never answer
                     if self.shadow_fix_wait(goal, task, False, file):  # G-0653: shadow mode: it goes to the fix path, not to the owner
-                        self._answer_skips.append(f"{goal} {task} handed_to_goal_creation")
+                        self._answer_skips.append(f"{goal} {task} {panelstep.hand_word(str(self.root), goal, task)}")
                         continue
                     self._answer_skips.append(f"{goal} {task} owner_decides")
-                    self._answer_whys.append(f"{goal} {task} {only[1]}")
+                    if not panelstep.with_goal_creation(str(self.root), goal, task):  # G-0666b
+                        self._answer_whys.append(f"{goal} {task} {only[1]}")
                     if (goal, task) not in self.__dict__.setdefault("_owner_only_said", set()):
                         self._owner_only_said.add((goal, task))
                         self.out(panelstep.LINE_NO_JUDGE % (goal, task, only[0], only[1]))
@@ -2009,11 +2116,14 @@ class Driver:
                     vote_plan(goal, who[0], self.vote_time_ok, who[1])
                 else:
                     vote_answer(goal, task, who, self.vote_time_ok)
-        except Exception:  # noqa: BLE001
-            self.out(f"Project {self.p.id}: the panel could not vote on what waits.")
+        except Exception as e:  # noqa: BLE001
+            self.out(f"Project {self.p.id}: the panel could not vote on what waits ({_fault_words(e)}).")  # G-0666b: the same words in both lines
+            self._panel_fault = _fault_is_fixed(e)  # G-0668 (B12)
         self.step_until(None)
         total = self._tally("votes", done) or done  # G-0618: the slice total over every pass and program, as the words say
-        self.out(f"Panel: {total} votes this slice" + (f" ({done} in this pass)" if total != done else ""))  # G-0344 point 4: each vote spends helper allowance, so the count is said
+        if done or total != getattr(self, "_votes_said", None):  # G-0671m (B40): a pass that voted nothing and left the total as it was says nothing again
+            self.out(f"Panel: {total} votes this slice" + (f" ({done} in this pass)" if total != done else ""))  # G-0344 point 4: each vote spends helper allowance, so the count is said
+        self._votes_said = total
         self._rows_line()
         return done
 
@@ -2385,16 +2495,29 @@ class Driver:
     def queued_tasks(self) -> frozenset:
         """G-0556: the (goal, task) pairs in the state `queued`. Read only; unreadable gives no pair."""
         try:
-            return frozenset(k for k, v in (rootstate.read(self.root, self.today()).tasks or {}).items() if v == "queued")
+            found = frozenset(k for k, v in (rootstate.read(self.root, self.today()).tasks or {}).items() if v == "queued")
         except Exception:  # noqa: BLE001
             return frozenset()
+        return self.without_spent(found)
+
+    def without_spent(self, pairs) -> frozenset:
+        """G-0666a: a queued task with nothing left of its task budget (open mode) cannot start, so it is no new work for a restart and no work
+        for the loop to wait on. The panel's yes gives it a new budget and it counts again. Read only; unreadable keeps the pair."""
+        try:
+            from umwayi import goalrun
+            return frozenset(k for k in pairs if not goalrun.task_budget_spent(self.root, k[0], k[1]))
+        except Exception:  # noqa: BLE001
+            return frozenset(pairs)
 
     def build_waits(self) -> bool:
         """G-0468: True when a goal task is queued, that is, a builder has something to start. Read only; unreadable is False."""
         try:
-            return "queued" in (rootstate.read(self.root, self.today()).tasks or {}).values()
+            tasks = rootstate.read(self.root, self.today()).tasks or {}
         except Exception:  # noqa: BLE001
             return False
+        if "queued" not in tasks.values():
+            return False
+        return bool(self.without_spent(k for k, v in tasks.items() if v == "queued"))  # G-0666a: a task with no budget left starts nothing
 
     def loop_interrupted(self, ran_s) -> bool:
         """G-0468: whether the panel ends the loop now. A pull request whose checks ended: always. A plan or an answer that waits: only
@@ -2941,11 +3064,18 @@ class Driver:
         spent = rootstate.spent_today_uu(self.root, self.today())
         if (spent is not None and spent >= self.p.daily_cap_uu
                 and (budget.open_mode(self.root, self.today()) or testmode.on(self.environ))):  # step 19: the cap is lifted, said once per slice
-            line = (f"Project {self.p.id} spent {spent} UU, at or over its cap of {self.p.daily_cap_uu} UU for today, "
+            meter = self.cap_meter()  # E2E 31 (F6, B14): measured and declared apart; open mode judges measured plus in flight work
+            under = bool(meter) and budget.open_mode(self.root, self.today()) and meter["metered"] < self.p.daily_cap_uu
+            head = (budget.cap_split_words(meter, self.p.daily_cap_uu) + (", under the cap" if under else ", at or over its cap")
+                    if meter else f"spent {spent} UU, at or over its cap of {self.p.daily_cap_uu} UU for today")
+            line = (f"Project {self.p.id} {head}, "
                     + ("but test mode is on, so the slice starts." if not budget.open_mode(self.root, self.today()) else
                        "but the budget mode is open (limits.mode is open in units.yaml), so the slice starts."))
+            if under:
+                line = f"Project {self.p.id} {head}, so the slice starts."
             try:
-                logbook.append(self.root, budget.open_pass_entry(self.today(), line))
+                if not under:  # a spend under the metered cap lifts nothing, so no pass is logged
+                    logbook.append(self.root, budget.open_pass_entry(self.today(), line))
             except UmwayiError:
                 self.out(f"Project {self.p.id}: the open-mode pass could not be logged, but the slice starts.")
             self.out(line)
@@ -3016,6 +3146,22 @@ class Driver:
             self.out(f"Project {self.p.id}: {sent} message(s) sent, {failed} not sent.")
         except Exception:  # noqa: BLE001  telling the owner never changes how the slice ended
             self.out(f"Project {self.p.id}: the owner could not be told.")
+
+
+def _fault_is_fixed(e) -> bool:
+    """G-0668 (B12): True for a PanelError, a fixed umwayi sentence that a second try in the same slice would repeat. Other faults may pass."""
+    from umwayi import panel
+    return isinstance(e, panel.PanelError)
+
+
+def _fault_words(e) -> str:
+    """G-0666b (e2e 31: `could not vote` six times with no cause): `fault CLASS`, and for a PanelError also the first 80 characters of its
+    text. Its messages are fixed umwayi sentences (`umwayi/panel.py`, `deploy/shadow.py`), never a path, a secret or an agent's output. Any
+    other class says its name only."""
+    from umwayi import panel
+    if isinstance(e, panel.PanelError):
+        return f"fault {type(e).__name__}: {str(e)[:80]}"
+    return f"fault {type(e).__name__}"
 
 
 class _Args(argparse.ArgumentParser):

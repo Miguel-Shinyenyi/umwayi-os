@@ -50,7 +50,7 @@ class ProbeTests(Fixture):
 
     def test_probes_skip_known_states_bedrock_and_switched_off_clis(self):
         self.marks({"codex": True}, self.probe({}), environ={"UMWAYI_CLI_GROK": "0"})
-        self.assertEqual(self.asked, ["claude", "muse", "vibe"])  # codex is known, grok is off; the bedrock route is no agent of opencode here
+        self.assertEqual(sorted(self.asked), ["claude", "muse", "vibe"])  # G-0672p: the probes run in a small pool, so the order they start in is not pinned  # codex is known, grok is off; the bedrock route is no agent of opencode here
 
     def test_a_probe_with_no_clear_answer_prints_not_known_and_marks_nothing(self):
         self.assertEqual(self.marks({}, self.probe({})), [])

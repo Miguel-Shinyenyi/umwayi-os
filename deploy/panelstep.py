@@ -43,7 +43,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from deploy import judgecache, judgeprime, notify, review, shadow
+from deploy import judgecache, judgeprime, judgeslice, notify, review, shadow
 from umwayi import diligence, failurectx, kill, logbook, needsyou, panel, panelbackup, queuedecide, research, rolerotation, roleseats, rules, shadowresolve
 from umwayi.errors import UmwayiError
 
@@ -95,6 +95,9 @@ PLAN_OWNER_REASONS = ("shadow_not_enough", "approve_refused", "needs_person", "g
                       "judge_silent", "judges_refuse")
 
 
+SHADOW_NO_NOTICE = ("shadow_not_enough", "judge_silent", "judges_split")  # G-0666b: reasons the panel itself settles later; no message in shadow mode
+
+
 def _plan_owner(root, goal, roles, first, second, round_n, why, sentence, when, out, environ, post, result, stopped=False) -> str:
     """One path that sends a plan to the owner (Q-0590): the driver's log, the logbook entry and the message the owner
     sees all name the fixed reason word and the plain sentence. `result` is the vote's word (`owner` for a plan the
@@ -108,6 +111,8 @@ def _plan_owner(root, goal, roles, first, second, round_n, why, sentence, when, 
         return result
     out(f"Panel: the plan of goal {goal} goes to the owner ({why}). {sentence}")
     shadow.log_vote(root, f"the plan of goal {goal}", roles, first, second, round_n, f"{result} ({why})", when)
+    if _no_user(root) and why in SHADOW_NO_NOTICE:  # G-0666b: no user to tell; the panel tries again next slice
+        return result
     _tell(f"plan:{goal}", f"Panel: the plan of goal {goal} goes to you ({why}). {sentence}", environ, post)
     return result
 
@@ -124,7 +129,8 @@ def _plan_wait(root, goal, why, sentence, when, out, environ, post) -> str:
                                                  "Nothing was approved by this entry."))
     except Exception:  # noqa: BLE001
         pass
-    _tell(f"plan:{goal}", f"Panel: the plan of goal {goal} waits for you ({why}). {sentence}", environ, post)
+    if not (_no_user(root) and why in SHADOW_NO_NOTICE):  # G-0666b
+        _tell(f"plan:{goal}", f"Panel: the plan of goal {goal} waits for you ({why}). {sentence}", environ, post)
     return "approve"
 
 
@@ -757,6 +763,12 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
         except Exception:  # noqa: BLE001  the step never stops a vote
             pass
 
+    # G-0670h (Q-1356): every other vote carries the stored research block too (read only, nothing is collected for it). The topic is the
+    # subject and the judged data, never the main goal, so the data rule that withholds the main goal from a judge is not touched.
+    btopic = None
+    if rtopic is None and research.enabled(os.environ):
+        btopic = " ".join(str(subject or "").split() + str(data or "").split())[:300]
+
     def withheld(agent) -> bool:
         if out is None:
             return False
@@ -805,6 +817,8 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
     def _prep(agent, others, scope_note):
         ck = judgecache.key(agent, subject, question, data, note, others, scope_note)  # G-0640 (a): the same input is not asked twice in a slice
         hit = judgecache.get(root, ck)
+        if hit is None and (note or others or scope_note):  # G-0674a (F4, B8): a recheck note changes the key, but a judge that accepted this same plan is not asked again; the silent and the differing judge are
+            hit = judgecache.get_accept(root, judgecache.plan_key(agent, subject, question, data))
         if hit is not None:
             if out is not None and judgecache.first_said(root, agent, "reuse " + str(subject)):  # G-0654: one line per judge and subject per slice, not one per ask
                 out(LINE_REUSED % (agent, subject, hit.verdict + (", " + ", ".join(hit.codes) if hit.codes else "")))
@@ -819,6 +833,8 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
             lines += shadow.data_block(n, "What you judge", data)
         if rtopic is not None:  # G-0657: the one research block, next to the code map
             lines.append(research.block(root, rtopic, rtoday).rstrip("\n"))
+        elif btopic:  # G-0670h (Q-1356): stored research as data for the other votes
+            lines.append(research.block(root, btopic, datetime.now(timezone.utc).strftime("%Y-%m-%d")).rstrip("\n"))
         if goals:
             lines.append("The open goals of the root are data too. Fixed lines, capped.")
             lines.append(goals)
@@ -841,10 +857,12 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
             v = panel.parse_verdict(reply, n)
             if v is not None and "unclear" not in v.codes:
                 judgecache.put(root, ck, v)
+                judgecache.put(root, judgecache.plan_key(agent, subject, question, data), v)
             return v
         v, how = panel.parse_lenient(reply, n)  # G-0440: a bad answer is a verdict, only no text at all is silent
         if how == "strict" and isinstance(v, panel.Verdict):
             judgecache.put(root, ck, v)
+            judgecache.put(root, judgecache.plan_key(agent, subject, question, data), v)  # G-0674a
         if how == "unclear":
             out(LINE_UNCLEAR.format(agent=agent))
         elif how == "read":
@@ -1209,6 +1227,16 @@ class _Args:
 
 REVOTE_LINE = "Panel revote: judge {silent} was silent; {seat} sits in for it (round 2 of the {what} vote)."
 REVOTE_NONE = "Panel revote: no judge of another platform can sit in; the owner decides."
+REVOTE_NONE_SHADOW = "Panel revote: no judge of another platform can sit in; the vote waits for the next slice and the panel keeps trying (shadow mode, no user)."  # G-0666b
+
+
+def _no_user(root) -> bool:
+    """G-0666b (owner, 2026-12-25: in shadow mode there is no user): True when the root's current module is Shadow mode. Closed: an unreadable file is False."""
+    try:
+        from umwayi import panelbackup
+        return panelbackup.shadow_on(root) is True
+    except Exception:  # noqa: BLE001
+        return False
 
 
 LINE_LIMIT_SEAT = "Panel: judge {old} is at its usage limit, back at {back}, rotation seats {seat} and the vote is asked again."
@@ -1256,7 +1284,7 @@ def _revote(root, builder, names, roles, first, second, round_n, what, out, ask,
         new = roles
     moved = [(old, seat) for old, seat in zip(roles.judges, new.judges) if old != seat]
     if not moved:
-        out(REVOTE_NONE)
+        out(REVOTE_NONE_SHADOW if _no_user(root) else REVOTE_NONE)  # G-0666b
         return roles, first, second, round_n
     if time_ok is not None and not time_ok():  # G-0481: checked before EACH round, not once
         out(_waits_line(what, time_ok))
@@ -1489,7 +1517,7 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
     roles = shadow.judges_for(builder, names, used_seed, f"plan {goal}", root=root)
     if shadow.seats_line(roles):
         out(shadow.seats_line(roles))
-        for text in shadow.rotation_lines(roles):  # G-0437
+        for text in shadow.rotation_lines(roles, once=True):  # G-0437
             if rolerotation.once(("seat", text)):  # G-0614: once per slice
                 out(text)
     try:
@@ -1746,6 +1774,18 @@ def _auto_words(root, goal: str, task: str) -> list:
 
 GAP_REASONS = ("fix_cap", "leftover")  # G-0545: the waits whose table row is a gap row for goal creation
 HANDED = "handed_to_goal_creation"
+WAITING = "gap_slots_full"  # G-0666d: the wait is held (`gapfeed.take`) but its gap row is not open: the cap is full, or the row is rewritten
+
+
+def hand_word(root, goal: str, task: str) -> str:
+    """G-0666d (e2e31, B24: eight goals were said to be `handed_to_goal_creation` and none had a gap row): the word for a wait that the
+    panel took. HANDED only when the gap row of the wait is open (`goal.handled_gap`), else WAITING. Never raises."""
+    try:
+        from umwayi import goal as gl
+        reason = reason_of(root, goal, task)
+        return HANDED if gl.handled_gap(Path(root), goal, task, reason) is not None else WAITING
+    except Exception:  # noqa: BLE001  no answer is the weaker word
+        return WAITING
 LINE_LEFT = "Panel: %s %s reason %s is left to the owner: %s"
 LINE_HANDED = "Answered by the panel, nothing for you: goal %s task %s cause %s: gap row %s is with goal creation (round %d of %d)"
 LINE_FULL = "Handled, no action for you: goal %s task %s waits for a free gap row (%d of %d open, held by %s)"
@@ -1870,7 +1910,7 @@ def _settle_gap(root, goal: str, task: str, reason: str, when, out, give=_answer
             if n >= gapfeed.MAX_FULL_PASSES:  # G-0616: the dead letter found no row to close: say plainly who holds the slots
                 out(LINE_BLOCKED % (goal, task, gapfeed.holders(r), gapfeed.open_count(r), gapfeed.MAX_OPEN, n))
                 gapfeed.feed_blocked(r, goal, task, when)  # G-0641: every gap becomes a queue task row
-            else:
+            elif judgeslice.said_once(r, f"full {goal} {task}"):  # G-0667: once per goal in a slice (e2e 31 said it about 70 times)
                 out(LINE_FULL % (goal, task, gapfeed.open_count(r), gapfeed.MAX_OPEN, gapfeed.holders(r)))
             return "waits"
     if left not in (gapfeed.CLOSED, gapfeed.NO_ROW) or not needsyou.recheckable(reason):
@@ -1900,6 +1940,18 @@ def owner_why_of(root, goal: str, task: str) -> str:
         return panel.owner_why(rec.get("reason"), rec.get("blocked"), 0, tester_all_passed(root, goal, task))
     except Exception:  # noqa: BLE001  a line about a skip never breaks a slice
         return "the owner decides"
+
+
+def with_goal_creation(root, goal: str, task: str) -> bool:
+    """G-0666b (e2e 31: `left to the owner: the fix cap is reached` for goals that the same slice said were with goal creation): True when the
+    gap row of this wait is open or the panel took the wait and holds it (`goal.handled_gap`, `goal.waiting_gap`). Then it is not left to
+    the owner. Closed: any fault says False (the wait is listed as before). Reads only."""
+    try:
+        from umwayi import goal as gl, goalstate as gs
+        reason = gs.read_task(Path(root), goal, task).get("reason")
+        return gl.handled_gap(Path(root), goal, task, reason) is not None or gl.waiting_gap(Path(root), goal, task, reason) is not None
+    except Exception:  # noqa: BLE001
+        return False
 
 
 LINE_NO_JUDGE = "Panel: goal %s task %s reason %s stays with the owner: %s. No judge was asked, a vote cannot change that."
@@ -1933,6 +1985,9 @@ def shadow_fix(root, goal: str, task: str, *, voted: bool, auto=False, environ=N
         if not voted and owner_only(root, goal, task, auto=auto, environ=environ, rows=rows, needed=needed) is None:
             return None  # a vote could still answer it: the judges are asked first
         if not shadowresolve.gap_wait_ok(reason, blocked):
+            if isinstance(blocked, dict) and blocked.get("answer") == "No":  # G-0671 (B26): the wait stays as it is; the gap is one queue task row
+                from umwayi import gapfeed
+                gapfeed.feed_rule_block(Path(root), goal, task, shadow.log_today(root, when))
             return "user", panel.owner_why(reason, blocked, 0, tester_all_passed(root, goal, task))
         if gl.handled_gap(Path(root), goal, task, reason) is not None:
             return "handed", "its gap row is open"
@@ -2103,7 +2158,7 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"answer {goal} {task}", root=root)
     if shadow.seats_line(roles):
         out(shadow.seats_line(roles))
-        for text in shadow.rotation_lines(roles):  # G-0437
+        for text in shadow.rotation_lines(roles, once=True):  # G-0437
             if rolerotation.once(("seat", text)):  # G-0614: once per slice
                 out(text)
     try:
@@ -2186,8 +2241,10 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
             # G-0545: the table (docs/panel.md, Stuck tasks and who answers) says a `fix_cap` or `leftover` wait that no builder swap or
             # clean up answers goes to goal creation as a gap row. Both judges said so: the panel does it now, in this slice.
             left = _settle_gap(root, goal, task, reason, when, out, give, environ, roles.judges, panel.shadow_gate_open(rows, "answer", needed, panelbackup.shadow_on(root)))
-            if left in ("handed", "waits"):
+            if left == "handed":
                 return HANDED
+            if left == "waits":
+                return WAITING  # G-0666d (B24): no gap row is open yet, so the word `handed_to_goal_creation` would be false
             if left in ("answered_yes", "answered_no"):
                 return left
             word_why = left
@@ -2428,7 +2485,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                         out(LINE_SAME_INPUT % row.id)
                     done.append("waits")
                     continue
-            said = queuedecide.meaning(first, second) or "split"  # G-0463: the vote is in the logbook, naming the two judges, before any answer
+            said = queuedecide.meaning(first, second) or ("silent" if not (isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict)) else "split")  # G-0670i (F4, B8): a judge that gave no answer is `silent`, not a split; G-0463: the vote is in the logbook, naming the two judges, before any answer
             if not shadow.log_vote(root, f"queue decision {row.id}", roles, first, second, round_n, said, when):
                 out(queuedecide.LINE_OWNER % (row.id, "the vote could not be written to the logbook"))
                 done.append("owner")

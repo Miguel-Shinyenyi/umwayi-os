@@ -72,8 +72,8 @@ class DriverPassTests(Fixture):
         d = self.driver({driver.SIGNIN_ENV: "claude=1,codex=1"})
         self.assertEqual(d.signin_marks(probe_of=probe_of), [])
         self.assertEqual(seen, [("direct", True, "1"), "vibe"])  # claude and codex came from the early states
-        self.assertEqual(self.out, ["project toy: Sign-in check: claude signed in", "project toy: Sign-in check: codex signed in",
-                                    "project toy: Sign-in check: vibe signed in"])
+        # G-0674b (e2e31 B3): claude and codex were said by the early pass of the container, so the late pass says only what is new
+        self.assertEqual(self.out, ["project toy: Sign-in check: vibe signed in"])
 
     def test_a_failing_probe_marks_that_clis_agents_sign_in(self):
         self.seeded()
@@ -87,7 +87,7 @@ class DriverPassTests(Fixture):
         probe_of, _ = self.asked({})
         d = self.driver({driver.SIGNIN_ENV: "claude=1"})
         self.assertEqual(d.signin_marks(probe_of=probe_of), [])
-        self.assertIn("the agents file could not be read", self.out[-1])
+        self.assertIn("the agents file is not placed yet", self.out[-1])  # G-0666c (e2e31 F2): a missing agents file is a state, not a fault; a real fault keeps the old line (test above)
         self.assertEqual(d.signin_marks(marks=lambda *a, **k: 1 / 0, probe_of=probe_of), [])
 
     def test_the_direct_probe_starts_no_runuser(self):

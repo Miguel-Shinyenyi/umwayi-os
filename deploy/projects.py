@@ -143,9 +143,9 @@ def _one(n: int, raw) -> Project:
     if not (_whole(loops) and 1 <= loops <= MAX_LOOPS):
         raise ProjectsError(f"{where} has a loops that is not allowed")
     names = raw.get("panel", [])
-    if not (isinstance(names, list) and (len(names) == 0 or 2 <= len(names) <= 6) and len(set(map(str, names))) == len(names)
+    if not (isinstance(names, list) and (len(names) == 0 or 2 <= len(names) <= 10) and len(set(map(str, names))) == len(names)
             and all(isinstance(n, str) and _AGENT.fullmatch(n) for n in names)):
-        raise ProjectsError(f"{where} has a panel that is not two to six different agent names")
+        raise ProjectsError(f"{where} has a panel that is not two to ten different agent names")
     return Project(raw["id"], raw["kind"], raw["repo"], raw["branch_prefix"], raw["volume"], raw["queue_file"],
                    raw["daily_cap_uu"], raw["schedule"], raw["enabled"], licence, deadline, loops, tuple(names),
                    _panel_merges(raw, names, where), _panel_flag(raw, "panel_approves", names, where),
@@ -314,6 +314,13 @@ def main(argv=None, out=print) -> int:
             return 2
         out(f"Yes: {len(found)} project(s), well formed.")
     return 0
+
+
+def exit_code(result) -> int:
+    """G-0668 (B43, e2e 31): the exit code the manual run ends with: the slice's own `exit` when it is a non-zero whole number, else 0.
+    Before this, `modal run` said exit 0 for a slice that ended with exit 2. Pure."""
+    code = result.get("exit") if isinstance(result, dict) else None
+    return code if isinstance(code, int) and not isinstance(code, bool) and 0 < code < 256 else 0
 
 
 def result_text(result, now=None) -> str:

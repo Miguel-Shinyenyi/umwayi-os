@@ -198,7 +198,7 @@ def draw(seed: str, names, key: str = "") -> Roles:
     return Roles(order[0], (order[1], order[2]))
 
 
-MAX_PANEL = 6
+MAX_PANEL = 10  # G-0672n (owner, 2026-12-25): ten, the nine readers of project self (Claude Code, OpenCode, Copilot, Droid, Codex, Vibe, Antigravity, Cursor, Grok) and one spare; was six
 
 
 def platforms_problem(platforms) -> str | None:
@@ -526,7 +526,7 @@ def shadow_row(number: int, cls: str, result: str, owner_merged: bool, fixed_lat
 
 
 def vote_row(kind: str, goal: str, task: str | None, result: str, owner_yes: bool | None, roles: Roles | None = None,
-             first=None, second=None, round_n: int = 1) -> dict:
+             first=None, second=None, round_n: int = 1, fixed_later: bool = False) -> dict:
     """One shadow line for a vote on a plan or on an answer. `result` is `merge` for two accepts, `fix` for two rejects,
     else `owner`. `owner_yes` is what the owner really did (approved, or answered yes), or None while that is not known:
     such a row is pending and counts for nothing. With `roles` it also keeps the round and both judges with their
@@ -534,7 +534,7 @@ def vote_row(kind: str, goal: str, task: str | None, result: str, owner_yes: boo
     if kind not in ("plan", "answer") or result not in (MERGE, FIX, AGAIN, OWNER):
         raise PanelError("a vote row is for a plan or an answer")
     key = f"{kind}:{goal}" + (f":{task}" if task else "")
-    row = {"id": key, "class": kind, "panel": result, "owner_merged": owner_yes, "fixed_later": False,
+    row = {"id": key, "class": kind, "panel": result, "owner_merged": owner_yes, "fixed_later": bool(fixed_later),  # G-0674a (Q-1312): set from the outcome by `shadow.settle`
            "match": None if owner_yes is None else (result == MERGE) == bool(owner_yes)}
     if roles is not None:
         if roles_problem(roles) or round_n not in (1, 2):

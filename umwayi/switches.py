@@ -165,6 +165,16 @@ def requests(name, helpers=0) -> int:
     return 0
 
 
+def say_once(said, out, text) -> bool:
+    """G-0674b (e2e31 F8): `out(text)` unless `said` (a set kept for one pass) holds it already; True when it was said. A switch line is shown
+    once per pass, as a CI log shows a repeated step once, and as journald drops a message it has just stored."""
+    if text in said:
+        return False
+    said.add(text)
+    out(text)
+    return True
+
+
 def line(name, on, project_id, helpers=0) -> str:
     n = requests(name, helpers)
     if on:
@@ -207,6 +217,8 @@ def first_line(states, until=None) -> str:
         words.append(FIRST_LIMITS % until if until else "%s on" % LIMITS_NAME)  # G-0399: LIMITS PAUSED until DATE
     if (states or {}).get(MODE_NAME) is True:  # G-0390: shown only when on, so the line is as before while the shared design runs
         words.append("%s on" % MODE_NAME)
+    if (states or {}).get(NEEDS_YOU_NAME) is False:  # G-0671 (e2e31 F8): on is the default and stays as before; an owner who turned it off sees it here too
+        words.append("%s off" % NEEDS_YOU_NAME)
     return FIRST_LINE % ", ".join(words)
 
 

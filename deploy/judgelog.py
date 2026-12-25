@@ -21,6 +21,7 @@ import time
 from deploy import judgecache, judgelimit, judgeprime, judgeslice, shadow
 from umwayi import failurectx, limitwindows, panel, verdictwhy
 
+NO_ANSWER_PLATFORMS = ("copilot", "codex")  # G-0672: platforms whose bad exit with no reply is labelled `no answer`
 LINE_UNCLEAR = "gave no verdict line, counted as reject (unclear)"
 LINE_FIRST_UNCLEAR = "gave no verdict line on this ask, it is asked again before its vote counts"  # G-0618: counted only after the last ask
 LINE_SLOW_START = "Panel judge %s: no output at all in %s s (slow_start), the run is cut."  # G-0486
@@ -148,12 +149,14 @@ class JudgeLog:
         self.noted = set()  # G-0449: one failure row per silent judge and vote, whatever the number of asks
         self.hard = set()  # G-0471: judges whose last bad run was a sign in or plan fault (exit class no_login): out for the slice after one run
         self.bad = {}  # G-0453: judge -> True when its last call ended with a non-zero exit and no verdict, False when it answered
+        self.timed = set()  # G-0666b: judges whose last run ended in a timeout (the error class or the exit class), the only runs the results table calls `timeout`
 
     def run(self, root, agent, prompt, *args, **kw):
         """G-0453: one judge run. A judge whose runs end with no verdict and a non-zero exit twice in a row is out for the slice
         (`deploy/judgeslice.py`); one that answered starts its count again."""
         self.bad.pop(agent, None)
         self.hard.discard(agent)
+        self.timed.discard(agent)
         asks_before, began = self.per.get(agent, 0), time.monotonic()  # G-0659: not self.clock(): a test clock is a fixed list that a second read would run out
         text = self._run(root, agent, prompt, *args, **kw)
         self._record_result(root, agent, asks_before, began)
@@ -181,7 +184,7 @@ class JudgeLog:
             elif agent in self.hard:
                 word = "sign_in"
             elif self.bad.get(agent) is True:
-                word = "timeout" if agent in self.unavailable else "exit_nonzero"
+                word = "timeout" if agent in self.timed else "exit_nonzero"  # G-0666b: e2e 31 said `timeout` for an empty reply that left no verdict (exit 3): one cause word per run, from the exit class
             else:
                 word = "unclear"
             agentresults.record(root, agent, "judge", word, time.monotonic() - began)
@@ -370,11 +373,28 @@ class JudgeLog:
                         self._not_ready(agent, "sign_in", reply)  # G-0575: no role draw takes it until it signs in again
             else:
                 self.bad.pop(agent, None)  # no answer, but not a failed run either: it neither counts nor resets
+            if fault == verdictwhy.TIMEOUT_FAULT or klass == "timed_out":
+                self.timed.add(agent)  # G-0666b
             refused_limit = klass == "usage_limit" or (klass == "refused" and note.get("words") == "limit")  # G-0618: a limit class or a refusal for the limit: the line says limit words yes
+            seen = [x for x in (note.get("tail") or ()) if isinstance(x, str)] if isinstance(note.get("tail"), (list, tuple)) else []
+            plat = ""
+            try:  # G-0672: a Copilot or Codex run that exits with a code and printed no reply is told as `no answer (exit N)`
+                plat = (shadow.platforms_of(self.root, [agent])[0] or "") if self.root is not None else ""
+            except Exception:  # noqa: BLE001
+                plat = ""
+            no_answer = (plat in NO_ANSWER_PLATFORMS and isinstance(code, int) and not isinstance(code, bool) and code != 0 and not reply.strip()
+                         and klass != "usage_limit" and not limit and not fault and why == "ran" and not note.get("words") and not note.get("ready") and klass != "no_login")
             self.out(f"Panel judge {agent}: no verdict line (reply {len(reply)} chars, took {took} s{_split(note.get('split'))}, "
                      f"exit {code if isinstance(code, int) else 'none'}, run {why}, limit words: {'yes' if limit or refused_limit else 'no'}, "
                      f"error class {fault or 'none'}" + (f", exit class {klass}" if klass else "") + ")"
-                     + (f", why {word}." if word else "."))
+                     + (f", no answer (exit {code})" if no_answer else "")
+                     + (f", why {word}." if word else ".")
+                     + (f" Helper's last lines: {' | '.join(seen)}" if seen else ""))  # G-0672 (Q-1353): redacted in shadow, so the cause shows
+            if no_answer:
+                self.bad[agent] = True
+                self.unavailable.add(agent)  # out for this vote: asking again meets the same exit
+                self._again = None
+                self._not_ready(agent, "exit_2")  # G-0672: the readiness mark draws it out of the roles for the cool time, as a builder that exits 2
             if fault == verdictwhy.TIMEOUT_FAULT:  # G-0481: a timeout, said once with where the seconds went; the judge is not asked again in this vote
                 _bump(self.root, "timeout")  # G-0499
                 sp = note.get("split") if isinstance(note.get("split"), dict) else {}
@@ -454,7 +474,7 @@ class JudgeLog:
                 parts.append(f"{agent} silent" if v is None else f"{agent} {v.verdict} ({_codes(v) or 'no code'})")
             more = []  # G-0640 (f): why the number is what it is
             if self.asks > 3 and len(self.per) > 1:
-                more.append("asks by judge: " + ", ".join(f"{a} {n}" for a, n in self.per.items()))
+                more.append("asks by judge: " + ", ".join(f"{a} {n}" for a, n in sorted(self.per.items(), key=lambda kv: rank.get(kv[0], len(rank)))))  # G-0670: the same judge order as the vote line, whichever judge ran first
             total = judgecache.add_runs(self.root, subject, self.asks) if self.root is not None else self.asks
             if total > self.asks:
                 more.append(f"{total} judge runs on it in this slice, over all its votes and rechecks")

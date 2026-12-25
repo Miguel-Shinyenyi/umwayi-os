@@ -251,6 +251,26 @@ def day_totals(led: Ledger, day: str) -> Day:
     return out
 
 
+def metered(led: Ledger, day: str) -> dict:
+    """E2E 31 (F6, B14): the day's spend as a billing meter reads it. `measured` is what a usage reading proved; `declared` and
+    `unknown` are settled runs counted at an estimate; `in_flight` is the open reservations (work not yet settled, at the per run cap).
+    `metered` = measured + in_flight: the figure the open-mode cap line judges, because 98 percent of a day's spend can be an
+    estimate that says nothing about cost. `spent` is the old figure (used + reserved). All in whole UU, rounded up."""
+    d = day_totals(led, day)
+    up = lambda m: -(-m // units.MICROS_PER_UU)  # noqa: E731
+    out = {"measured": up(d.by_tag["measured"]), "declared": up(d.by_tag["declared"]), "unknown": up(d.by_tag["unknown"]),
+           "in_flight": up(d.reserved), "spent": up(d.used + d.reserved)}
+    out["metered"] = up(d.by_tag["measured"] + d.reserved)
+    return out
+
+
+def cap_split_words(m: dict, cap_uu: int) -> str:
+    """The cap line's figures, measured and declared apart: `spent 9211 UU (measured 21, declared 9090, unknown 100, in flight 0); the cap
+    of 300 UU counts measured plus in flight work, 21 UU`."""
+    return (f"spent {m['spent']} UU (measured {m['measured']}, declared {m['declared']}, unknown {m['unknown']}, in flight "
+            f"{m['in_flight']}); the cap of {int(cap_uu)} UU counts measured plus in flight work, {m['metered']} UU")
+
+
 @dataclass(frozen=True)
 class Fit:
     ok: bool
@@ -294,6 +314,9 @@ def open_pass_text(limit: str, have_uu, budget_uu, cap_uu: int) -> str:
     the figure has no single budget (the day's left, the smallest of three limits)."""
     have = max(0, int(have_uu))
     of = f" of {int(budget_uu)} UU" if budget_uu is not None else ""
+    if have > 0 and budget_uu is not None and have == int(budget_uu):  # G-0671m (B37): none of it spent, so not "left of" itself
+        return (f"the {limit} budget is {have} UU and none of it has been used, less than the per-run cap of {int(cap_uu)} UU, and the budget mode is open "
+                "(limits.mode is open in units.yaml), so the budget does not hold the run to what is left")
     if have > 0:  # Q-0623 review: some of it is left, so it is not spent; G-0655: say that it is less than the cap, once, and not "under" it
         return (f"the {limit} budget has {have} UU left{of}, less than the per-run cap of {int(cap_uu)} UU, and the budget mode is open "
                 "(limits.mode is open in units.yaml), so the budget does not hold the run to what is left")

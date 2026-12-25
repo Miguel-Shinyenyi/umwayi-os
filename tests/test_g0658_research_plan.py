@@ -37,7 +37,7 @@ def planrun(root, run):
 class SearchNames(unittest.TestCase):
     def test_the_search_helpers_are_roster_names_by_platform_and_never_a_writer(self):
         got = research.search_agents(ROSTER)
-        self.assertEqual(got, ["u-guide", "u-codex"])  # e2e30: SEARCH_AGENTS held platform words, which no roster has as a name
+        self.assertEqual(got, ["u-codex", "u-guide"])  # G-0670h: codex first  # e2e30: SEARCH_AGENTS held platform words, which no roster has as a name
         self.assertNotIn("claude-code", got)
         self.assertNotIn("u-muse", got)  # a Muse run cannot reach the web (agents.yaml comment)
         self.assertEqual(research.search_agents([]), [])
@@ -107,7 +107,7 @@ class StepUsesNames(unittest.TestCase):
                 return LINE
             with mock.patch("umwayi.agents.load", lambda root, given=None: ROSTER):
                 self.assertTrue(researchstep.ensure(tmp, GOAL_TEXT, TODAY, run=run, out=lambda _l: None, environ=ON))
-        self.assertEqual(seen, ["u-guide"])
+        self.assertEqual(seen, ["u-codex"])
 
 
 if __name__ == "__main__":

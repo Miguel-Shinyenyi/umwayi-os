@@ -49,8 +49,10 @@ class ConflictTests(unittest.TestCase):
         with self.plans(table):
             hit = goalfiles.conflict("root", "G-0002", "T-01", busy)
         self.assertEqual(hit, ("G-0001", "T-01", ["a/1", "a/2", "a/3"]))
+        # G-0672o (Q-1325): the line now ends with the rule, on purpose; the start of the line is the old pinned text
         self.assertEqual(goalfiles.skip_line("G-0002", "T-01", *hit),
-                         "Loop: goal G-0002 task T-01 waits: its files overlap goal G-0001 task T-01 (a/1, a/2, a/3)")
+                         "Loop: goal G-0002 task T-01 waits: its files overlap goal G-0001 task T-01 (a/1, a/2, a/3); "
+                         "rule: goals that share files build one after the other, the one already building first")
 
     def test_only_shared_files_in_common_is_no_overlap(self):
         table = {("G-0002", "T-01"): {"x.py", "tools/ci_map.json"}}

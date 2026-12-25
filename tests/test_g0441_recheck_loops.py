@@ -27,7 +27,7 @@ class RecheckLoopTests(Base):
             got, given = self.run_vote(goal)
             self.assertEqual((got, given), ("answered_yes", ["yes"]), (n, self.out))
             self.assertEqual(gs.read_task(self.root, goal, "T-01")[gs.RECHECK_KEY], {"fix_cap": n})
-            self.assertTrue(any(l.startswith("Needs you: recheck %d of 5 for goal %s task T-01 cause fix_cap: builder " % (n, goal)) for l in self.out), self.out)
+            self.assertTrue(any(l.startswith("Panel answer: recheck %d of 5 for goal %s task T-01 cause fix_cap: builder " % (n, goal)) for l in self.out), self.out)
         self.wait_again(goal)
         got, given = self.run_vote(goal)
         self.assertEqual((got, given), ("owner", []))

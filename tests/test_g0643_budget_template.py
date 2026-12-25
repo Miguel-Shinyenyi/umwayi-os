@@ -41,7 +41,7 @@ class LineTests(unittest.TestCase):
         goalcost.entries = lambda root, day: [("G-M0110", "T-01", 440, 120), ("G-M0111", "T-01", 50, 120)]
         try:
             self.assertEqual(goalcost.cost_line("r", "d"),
-                             "Goal PR cost: G-M0110 T-01 440 of 120 UU (over), G-M0111 T-01 50 of 120 UU; day total 490 UU")
+                             "Goal PR cost: G-M0110 T-01 440 of 120 UU (over), G-M0111 T-01 50 of 120 UU; total of these tasks 490 UU")  # G-0671m (B41): on purpose, the total is of the listed tasks
         finally:
             goalcost.entries = orig
 

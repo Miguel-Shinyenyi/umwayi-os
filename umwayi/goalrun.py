@@ -254,7 +254,35 @@ def plan_lock(root):
     place of the run lock, so a task run and a planning run may go at once. Held means `GoalLockBusy` (exit 3). It never waits and is
     taken before the goal lock."""
     with _file_lock(root, PLAN_LOCK_REL, "plan lock", "another umwayi goal planning run holds the plan lock"):
+        _write_holder(root, PLAN_LOCK_REL)
         yield
+
+
+def _write_holder(root, rel, now=None):
+    """G-0674b (e2e31 F12): the holder writes its process id and start time into the lock file, as a Kubernetes Lease names its holderIdentity
+    and renewTime, so a run that finds the lock busy can say who holds it and for how long. A write that fails changes nothing."""
+    try:
+        fd = os.open(Path(root) / rel, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+        try:
+            os.ftruncate(fd, 0)
+            os.write(fd, f"{os.getpid()} {int(time.time() if now is None else now)}\n".encode("ascii"))
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
+def plan_lock_holder(root, now=None):
+    """G-0674b: (pid, age in seconds) of the holder written by `plan_lock`, or None when the file has no readable record. Only trusted while
+    the lock is busy: the caller asks after `GoalLockBusy`. Reads only; never raises."""
+    try:
+        parts = fsutil.read_regular(Path(root) / PLAN_LOCK_REL, 64).decode("ascii").split()
+        pid, since = int(parts[0]), int(parts[1])
+        if pid <= 0:
+            return None
+        return pid, max(0, int(time.time() if now is None else now) - since)
+    except (OSError, ValueError, IndexError, UnicodeDecodeError, UmwayiError):
+        return None
 
 
 @contextmanager
@@ -1269,18 +1297,22 @@ REPLAN_HEAD = ("The plan names a file that is not in the tree or does not list t
                "every other task as it is.")
 
 
-def plan_fault_lines(worktree, packets):
+def plan_fault_lines(worktree, packets, goal_text=""):
     """The data block that sends a plan back to the planner once: the fixed fault lines (`planfiles.faults`) of its
     tasks, or [] when the plan has no hard fault. Only a listed file that is not in the tree and that the task does
     not make (`planfiles.missing_faults`) sends the plan back; an elsewhere line never does so by itself. When a hard
     fault sends the plan back, the elsewhere lines of the same plan ride along as data. Capped in length and
-    printable only; a tree that cannot be read stands as the guide made it."""
+    printable only; a tree that cannot be read stands as the guide made it. Q-1323: with the replan `goal_text`, a task whose sentence is
+    still one the judges asked to change is a hard fault too (`planfiles.repeated_refused`), so the revised plan carries the change."""
     from umwayi import planfiles
     try:
         tasks = [(p.id, " ".join([p.goal, *p.checks]), p.files, p.context) for p in packets or ()]
-        if not planfiles.missing_faults(str(worktree), tasks):
+        again = planfiles.repeated_refused(goal_text, [(p.id, p.goal, p.files, p.context) for p in packets or ()])
+        if not again and not planfiles.missing_faults(str(worktree), tasks):
             return []
         found = planfiles.faults(str(worktree), tasks)
+        for task_id, line in again.items():
+            found.setdefault(task_id, []).insert(0, line)
     except Exception:  # noqa: BLE001  a plan the tree cannot be checked against stands as the guide made it
         return []
     lines = [line for task_id in sorted(found) for line in found[task_id]
@@ -1610,8 +1642,9 @@ HARD_FAULT_S = 4 * 3600  # G-0517: how long a builder that changed nothing in th
 def cannot_commit_itself(agent) -> bool:
     """G-0517: a Codex builder runs with the `workspace-write` sandbox. A task worktree keeps its git folder outside its own folder,
     so `git add` and `git commit` are denied there (Mac run of 2026-12-23: the files were written, `index.lock` was refused, exit 0).
-    Umwayi commits the work of such a builder, as it does for a confined one."""
-    return getattr(agent, "platform", None) == "codex" and getattr(agent, "writes", False) is True
+    Umwayi commits the work of such a builder, as it does for a confined one. G-0675: an Aider Bedrock builder (`bedrock-aider`) is the
+    same shape: it runs with `--no-auto-commits` and has no shell, so nothing but umwayi can commit its files."""
+    return getattr(agent, "platform", None) in ("codex", "bedrock-aider") and getattr(agent, "writes", False) is True
 
 
 def builder_prompt(packet, goal, task, branch, date, nonce, mode="", rules=(), supervisor_commits=False, own=None,
@@ -3888,6 +3921,10 @@ class _Run:
         run = argv[argv.index("--run-id") + 1]  # this child's run id: its reservation and its entries name it
         if getattr(self, "_side_by_side", False):  # the tester and the check read one worktree together
             environ["UMWAYI_WORK_READER"] = "1"
+        if role == "tester":  # G-0672 (Q-1314): a Copilot tester may run the project's named test command (never write); read by umwayi/agents.py
+            environ["UMWAYI_TESTER_SHELL"] = str(_project_command(self.root) or "")
+        else:
+            environ.pop("UMWAYI_TESTER_SHELL", None)
         if getattr(self, "_final_look", False):
             environ["UMWAYI_FINAL_LOOK"] = "1"  # read by nothing in umwayi: a mark for a log and for a test double
         self.my_runs = getattr(self, "my_runs", frozenset()) | {run}
@@ -4493,7 +4530,9 @@ class _Run:
             if began is None:
                 return
             seconds, res = began
-            if seconds >= FAST_S:
+            # G-0672 (Q-1311, Q-1315): a slow run that exits 0 with no commit also gets the line and the helper's tail; only a
+            # run that ended with another code after FAST_S seconds keeps the old silence.
+            if seconds >= FAST_S and res.code != 0:
                 return
             name = self.builder_now()
             code = res.code if isinstance(res.code, int) else None
@@ -4511,7 +4550,7 @@ class _Run:
                 seen = (list(getattr(res.reader, "out", None) or []) + list(getattr(res.reader, "err_tail", None) or []))[-HELPER_TAIL_KEPT:]
                 extra = [f"helper output: {x}" for x in seen if str(x).strip()]
             self.keep_why([line] + extra)
-            if not limit and not git.status(root, path):
+            if not limit and seconds < FAST_S and not git.status(root, path):
                 from umwayi import roleseats
                 roleseats.mark_out(root, name, until=int(time.time()) + HARD_FAULT_S)
                 self.say(f"Goal {self.goal} task {self.task}: builder {name} made no change at all, so it is out as a builder for the "
@@ -6938,7 +6977,7 @@ class _PlanRun(_Run):
         first, first_res = getattr(self, "packets", None), res
         if not first:
             return res, None
-        lines = plan_fault_lines(self.worktree, self.packets)
+        lines = plan_fault_lines(self.worktree, self.packets, self.g.get("text") or "")
         if not lines:
             return res, None
         cap, before = self.replan_cap(agent, platform, res.spent_uu)
@@ -7117,6 +7156,11 @@ class _PlanRun(_Run):
                 self.refused_ruled = {"task": number, "file": packet.files[n - 1], "rule": rule_id}  # Q-1294: the file and the rule
                 self.packets = None
                 return RULED
+        try:  # G-0672q (Q-1318): the accepted plan's prior_art lines are kept as notes of this goal for its later tasks and the judges
+            from umwayi import goalnotes
+            goalnotes.keep_plan(self.root, self.research_topic(), parsed.raw, self.env.when()[:10])
+        except Exception:  # noqa: BLE001  a note never stops a plan
+            pass
         return None
 
     def research_text(self):
@@ -7466,6 +7510,20 @@ def task_cap_crossed(u, acct, task) -> bool:
         total = acct.task_budgets.get(task)
         return isinstance(total, int) and not isinstance(total, bool) and acct.task_left(task) <= 0
     except (KeyError, TypeError):
+        return False
+
+
+def task_budget_spent(root, goal, task) -> bool:
+    """G-0666a (e2e 31: three loops picked one task whose 500 UU were spent of 120 UU, and each run stopped at once): True when the mode is open
+    and the task has a whole-number budget with nothing left. `budget_block` is silent in open mode by design, so the pick asks this too.
+    The panel's yes grants a fresh allowance first (`goal._grant_allowance`), which makes this False again. Reads only; False when unreadable."""
+    try:
+        if not budget.open_mode(root):
+            return False
+        t = gs.read_task(root, goal, task)
+        total, spent = t["packet"].get("budget_uu"), int(t.get("spent_uu") or 0)
+        return isinstance(total, int) and not isinstance(total, bool) and spent >= total
+    except (UmwayiError, ValueError, TypeError, KeyError):
         return False
 
 

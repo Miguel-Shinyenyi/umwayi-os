@@ -451,6 +451,21 @@ def waiting_gap(root, goal, task, reason, environ=None):
         return None
 
 
+def failed_wait(root, goal, task, state, reason):
+    """G-0674b (e2e31 B20): the sentence of a wait for a free gap row of a FAILED task (a halted goal), else None. `gapfeed.feed_failed`
+    records that wait under the word `failed_REASON` when all gap rows are open, so the lookup uses that word, not the task's reason. The
+    task is then the panel's, not a line for the owner. Reads only; never raises."""
+    try:
+        if state != "failed" or reason not in gapfeed.FAILED_REASONS:
+            return None
+        got = gapfeed.failed_wait(root, goal, task, "failed_" + reason)
+        if got is None or got[0] != gapfeed.FULL:
+            return None
+        return HANDLED_WAIT[got[0]] % (gapfeed.open_count(root), gapfeed.MAX_OPEN, gapfeed.holders(root))
+    except Exception:  # noqa: BLE001  a notice never fails for this
+        return None
+
+
 def _panel_decides_plan(ctx, goal) -> bool:
     """G-0635: True when the panel is on and has not sent the plan of `goal` to the owner (`goalloop._panel_decides`, the one rule
     the loop and its owner list use). Reads only; never raises."""
@@ -529,6 +544,126 @@ def expire_gap_row(root, when, say=None):
     return None
 
 
+def _goal_halted(ctx, name) -> bool:
+    """G-0666d: True for an approved goal that is not stopped whose kept tasks all wait on a person or ended badly (failed, stopped, needs
+    owner): nothing of it can start. An unreadable record is False."""
+    try:
+        g = gs.read_goal(ctx.root, name)
+        if not g["approved"] or g["stopped"]:
+            return False
+        kept = [t for t in (gs.read_task(ctx.root, name, i) for i in gs.list_tasks(ctx.root, name)) if not t["dropped"]]
+    except (UmwayiError, OSError, KeyError):
+        return False
+    return bool(kept) and all(t["state"] in ("failed", "stopped", "needs owner") for t in kept)
+
+
+def _stale_state(ctx, row, goals, total=0):
+    """G-0666d: (park word, state text) of an open gap row that no goal works on, or None when a goal of it waits, runs or is merged. The
+    state text is fixed words and ids; it changes when anything of the row moves (a plan, a refusal, the task, the goal) and, for a row
+    nobody planned yet, when goal creation planned any row (`total` goals): a plan lane that works is progress, not a stall."""
+    words = _row_words(ctx, goals)
+    bits = [] if goals else [f"planned {total}"]
+    for (name, g), w in zip(goals, words):
+        if w not in REPLAN_WORDS and not _goal_halted(ctx, name):
+            return None
+        bits.append(f"{name}:{'halted' if w not in REPLAN_WORDS else w}")
+    origin, _sep, rest = row.title.partition(" ")
+    task = rest.split(" ", 1)[0]
+    word = "gap_no_progress"
+    try:
+        og = gs.read_goal(ctx.root, origin)
+        if _goal_halted(ctx, origin) or og.get("stopped"):
+            word = "gap_goal_halted"
+        t = gs.read_task(ctx.root, origin, task)
+        bits.append(f"{origin} {task} {t['state']} {t['reason']}")
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+        word = "gap_goal_missing"
+        bits.append(f"{origin} missing")
+    if any(b.endswith(":halted") for b in bits) and word == "gap_no_progress":
+        word = "gap_goal_halted"
+    return word, "; ".join(bits)
+
+
+def park_stale_rows(ctx) -> list:
+    """G-0666d (e2e31 deadlock: five gap rows held every slot for the whole slice). A gap row that no goal works on (no plan waits, runs or is
+    merged; the goal it was planned from is halted, stopped or gone; or nobody planned it) and whose state did not change for
+    `gapfeed.ROUNDS_BEFORE_PARK` rounds (`gapfeed.ROUND_S` s each) is parked like a dead letter: closed with a fixed word (`gapfeed.PARK_WORDS`),
+    one line said, its slot free. Nothing is deleted: the closed row stays listed and is never fed again, and its waiting task goes back
+    to the panel's own retry (`panelstep._settle_gap`, bounded by MAX_RECHECKS). Returns the ids parked. Never raises."""
+    parked = []
+    try:
+        planned = _row_goals(ctx)
+        total = sum(len(v) for v in planned.values())
+        for row in taskqueue.open_tasks(ctx.root):
+            if gapfeed.MARK not in row.title:
+                continue
+            state = _stale_state(ctx, row, planned.get(row.id, []), total)
+            if state is None:
+                continue
+            rounds = gapfeed.stale_rounds(ctx.root, row.id, state[1], ctx.now)
+            if rounds < gapfeed.ROUNDS_BEFORE_PARK:
+                continue
+            try:
+                taskqueue.close(ctx.root, row.id, ctx.when, reason=state[0])
+            except (UmwayiError, OSError):
+                continue
+            parked.append(row.id)
+            ctx.say(gapfeed.LINE_PARKED % (row.id, state[0], rounds))
+        gapfeed.stale_forget(ctx.root, {r.id for r in taskqueue.open_tasks(ctx.root)})
+    except Exception:  # noqa: BLE001  the sweep is a help
+        pass
+    return parked
+
+
+def _twin_in_work(ctx, row, planned, others):
+    """G-0666d (e2e31: goals G-M0126 and G-M0127 were planned for two rows with the same cause and the same files). The id of the other open
+    gap row that has the same cause word and the same files in the packet of its task, and a goal of it that waits or runs, else None. A row
+    whose task or files cannot be read has no key and no twin. Reads only."""
+    def key(r):
+        if gapfeed.MARK not in r.title:
+            return None
+        head, _s, tail = r.title.partition(gapfeed.MARK)
+        parts = head.split()
+        word = tail.split(":", 1)[0].strip()
+        if len(parts) != 2 or not word:
+            return None
+        try:
+            files = tuple(sorted(gp.packet_from_dict(gs.read_task(ctx.root, parts[0], parts[1])["packet"]).files))
+        except Exception:  # noqa: BLE001
+            return None
+        return (word, files) if files else None
+    mine = key(row)
+    if mine is None:
+        return None
+    for other in others:
+        if other.id == row.id or key(other) != mine:
+            continue
+        if any(w not in REPLAN_WORDS for w in _row_words(ctx, planned.get(other.id, []))):
+            return other.id
+    return None
+
+
+ROW_ORDER_LINE = "Goal creation: row pick order: %s. Rule: gap rows first, the row that holds most tasks first, then the oldest."
+_ROW_ORDER_SAID: set = set()  # (root, ids) said in this process: a changed order is said again, the same one once
+MAX_ROW_ORDER = 8
+
+
+def _say_row_order(ctx, rows, blocking, sweep) -> None:
+    """G-0674a (C7, e2e 31: old fix_cap rows were picked in an order nothing said): one fixed line with the first rows in the order `_next_row`
+    takes them and, for a gap row, the number of tasks that wait behind it. Said once for each order; never for a sweep or fewer than two rows."""
+    try:
+        if sweep or len(rows) < 2:
+            return
+        ids = tuple(r.id for r in rows[:MAX_ROW_ORDER])
+        if (str(ctx.root), ids) in _ROW_ORDER_SAID:
+            return
+        _ROW_ORDER_SAID.add((str(ctx.root), ids))
+        shown = [f"{r.id} (gap, {blocking.get(r.id, 0)} waiting)" if gapfeed.MARK in r.title else r.id for r in rows[:MAX_ROW_ORDER]]
+        ctx.say(ROW_ORDER_LINE % (", ".join(shown) + (f" and {len(rows) - MAX_ROW_ORDER} more" if len(rows) > MAX_ROW_ORDER else "")))
+    except Exception:  # noqa: BLE001  a line never stops the pick
+        pass
+
+
 def _next_row(ctx, sweep=False):
     """The open task row `goal next` plans from, or None (the owner, 2026-12-12: no duplicate work, and no row planned
     over and over). Oldest first. A gap row that asks the owner to decide (`taskqueue.asks_the_owner`) goes round goal
@@ -556,6 +691,7 @@ def _next_row(ctx, sweep=False):
     opened = taskqueue.open_tasks(ctx.root)
     blocking = {r.id: gapfeed.blocked_by(ctx.root, r.title) for r in opened if gapfeed.MARK in r.title}  # G-0652: the row that holds most tasks first
     rows = sorted(opened, key=lambda r: (gapfeed.MARK not in r.title, -blocking.get(r.id, 0)))  # stable: the oldest first within each kind and count
+    _say_row_order(ctx, rows, blocking, sweep)  # G-0674a (C7)
     for row in rows:
         if sweep and gapfeed.MARK not in row.title:
             continue
@@ -603,6 +739,13 @@ def _next_row(ctx, sweep=False):
             continue
         if sweep:
             continue
+        twin = _twin_in_work(ctx, row, planned, opened) if gapfeed.MARK in row.title else None
+        if twin is not None:  # G-0666d (B32): one goal per cause and files; this row is planned when the other goal is done
+            key = (str(ctx.root), row.id, twin)
+            if key not in _TWIN_SAID:
+                _TWIN_SAID[key] = True
+                ctx.say(f"Goal creation: row {row.id} waits: row {twin} has the same cause and the same files, and a goal of it is in work.")
+            continue
         if counted and _round_waits(ctx, row, counted, cap):  # G-0652: no round 2 seconds after a refusal with nothing changed
             continue
         if free and free[-1][0] == goals[-1][0]:  # G-0527: the newest plan was refused by an unproven guide and uses no round: said once, as it is new
@@ -612,6 +755,10 @@ def _next_row(ctx, sweep=False):
             why = refusalnote.cause_of(ctx.root, counted[-1][0]) or _REFUSED_WORDS.get(counted[-1][1].get("refused"), "")
             if why:
                 ctx.say(f"Goal creation: row {row.id} is planned again because plan {len(counted)} was refused: {why}.")
+        if gapfeed.MARK in row.title and sum(1 for r in opened if gapfeed.MARK in r.title) > 1 and (str(ctx.root), row.id, len(counted)) not in _PICK_SAID:
+            _PICK_SAID[(str(ctx.root), row.id, len(counted))] = True  # C7 (e2e31): why this gap row and not an older one
+            ctx.say(f"Goal creation: row {row.id} is picked first among {sum(1 for r in opened if gapfeed.MARK in r.title)} gap rows: "
+                    f"it holds {blocking.get(row.id, 0)} task(s). The row that holds the most goes first, then the oldest.")
         ctx.say(roundloop.round_line(row.id, len(counted), cap))
         if asks:
             ctx.say(f"{asks} older queue row(s) ask you to decide about a gap and were passed over: nothing is planned from them.")
@@ -625,6 +772,8 @@ def _next_row(ctx, sweep=False):
     return None
 
 
+_PICK_SAID: dict = {}  # (root, row, plans) -> said: the pick line comes once per round
+_TWIN_SAID: dict = {}  # (root, row, twin) -> said: one line per pair
 _ROUND_SAID: dict = {}  # (root, row, plans) -> said: the wait line comes once per round, as a controller logs a state change
 _REFUSED_WORDS = {"builder": "the guide made no plan that could be built", "context": "the guide had too little context",
                   "unclear": "the plan did not say what to build or how to check it"}
@@ -658,6 +807,7 @@ def free_held_rows(ctx) -> None:
         _next_row(ctx, sweep=True)
     except Exception:  # noqa: BLE001  the sweep is a help; planning goes on as before
         pass
+    park_stale_rows(ctx)  # G-0666d: a row with no change for ROUNDS_BEFORE_PARK rounds frees its slot (dead letter)
 
 
 def _already_on_main(ctx, row) -> str:
@@ -727,6 +877,9 @@ def _discard_row(ctx, row, plans, word, owner_file=""):
         ctx.say(f"Queue row {row.id} went round goal creation {plans} times but could not be closed. It is passed over.")
 
 
+ROW_RULE = " Plan only what this row states. Quote the row's own words in the plan and solve that problem, not a nearby one."  # G-0668 (B33, e2e 31 G-M0124)
+
+
 def _next_text(ctx):
     """The goal text of `goal next`: the row `_next_row` chooses, by its id, its title and its recommendation (the
     guide needs what the row says, not only its title)."""
@@ -737,7 +890,7 @@ def _next_text(ctx):
     text = f"Plan the queue task {row.id}: {row.title}"
     more = " ".join((row.recommendation or "").split())
     if more:
-        text = (text + ". What the row says: " + more)[:gs.MAX_TEXT]
+        text = (text + ". What the row says: " + more)[:gs.MAX_TEXT - len(ROW_RULE)] + ROW_RULE  # G-0668 (B33)
     if taskqueue.asks_the_owner(row.title):  # G-0506: the row is a question; the answer is a plan for the gap
         text = (text[:gs.MAX_TEXT - len(roundloop.ASK_BLOCK)] + roundloop.ASK_BLOCK)[:gs.MAX_TEXT]
     try:  # G-0437: the judges' reasons of the newest refused plan of this row, as data after the row's own words
@@ -870,7 +1023,7 @@ def _print_show(ctx, goal, proposal=None, builder=None, tester=None):
         if g["approved"]:
             ctx.say("  The plan is approved: this proposal is information only. Nothing applies it, and no approved "
                     "budget changes.")
-    elif g["plan"] is not None:
+    elif g["plan"] is not None and not _shadow_run(ctx):  # G-0668 (B39): in shadow mode no user adds roles, the panel does
         ctx.say(PROPOSAL_HINT)
 
 
@@ -1264,6 +1417,7 @@ def _next_runnable(ctx, first, skipped, halted=()):
     None, every goal in order). A goal that is not approved, is stopped or is in `halted` is skipped. A task whose task budget
     or goal budget would be passed is not started: one line names that budget, once, and the search goes on."""
     goals = ([first] if first else []) + [g for g in gs.list_goals(ctx.root) if g != first]
+    order = None
     for goal in goals:
         if goal in halted:
             continue
@@ -1274,6 +1428,14 @@ def _next_runnable(ctx, first, skipped, halted=()):
             candidates = gr.queued_candidates(ctx.root, goal)
         except UmwayiError:
             continue
+        if candidates:  # C3: a goal waits for the unfinished goal whose files it reads, so modules are built from the core up
+            from umwayi import goalfiles  # G-0672: here and not at the top, goalfiles reads goalrun, which imports this module through goalci
+            order = goalfiles.order_map(ctx.root) if order is None else order
+            if goal in order:
+                if (goal, "order") not in skipped:
+                    skipped.add((goal, "order"))
+                    ctx.say(goalfiles.order_line(goal, *order[goal]))
+                continue
         for task in candidates:
             # G-0563: the first queued task that is free (no other run holds its task lock) and may start past the
             # earlier ones (`start_past`, already true for each candidate); the later ones of the goal are tried in turn
@@ -1283,6 +1445,10 @@ def _next_runnable(ctx, first, skipped, halted=()):
                     ctx.say(f"Refill: goal {goal} task {task} is passed over: another run holds its task lock.")
                 continue  # (G-0256) another goal run holds this task
             which = gr.budget_block(ctx.root, goal, task)
+            if which is None and gr.task_budget_spent(ctx.root, goal, task):
+                # G-0666a (e2e 31): open mode lets a budget pass, but a task with nothing left stops at once for budget. Every loop of the
+                # slice reads the same record, so none of them picks it: the task waits for the panel's allowance, as a failed unit waits for a reset.
+                which = "task"
             if which is None:
                 return goal, task
             if (goal, task) not in skipped:
@@ -1417,6 +1583,15 @@ def answer(ctx, goal, task, word):
         raise
 
 
+def _panel_renews(ctx) -> bool:
+    """G-0666a (e2e 31: the panel said `yes as a retry` for a task with 500 UU spent of 120 UU that had its one allowance, and the next start
+    stopped at once): a yes the panel gives, in open budget mode, renews the allowance. A supervisor that restarts a service on purpose resets
+    its backoff counter first (systemd `Restart=` with `StartLimitIntervalSec`): the fix landed, so the retry gets a full budget, not the
+    leftovers of the failed tries. A person's yes keeps the one allowance. The goal budget still caps it (`left`), and a goal budget of
+    nothing still refuses."""
+    return ctx.panel == "panel_answer" and budget.open_mode(ctx.root)
+
+
 def _grant_allowance(ctx, goal, task, prev_reason=None):
     """Muse try 7, budget: the one allowance of a task answered yes with its budget spent.
 
@@ -1437,7 +1612,7 @@ def _grant_allowance(ctx, goal, task, prev_reason=None):
         return []
     if spent < budget:
         return []
-    if gs.ALLOWANCE_UU_KEY in t or gs.ALLOWANCE_AT_KEY in t:
+    if (gs.ALLOWANCE_UU_KEY in t or gs.ALLOWANCE_AT_KEY in t) and not _panel_renews(ctx):
         day = t.get(gs.ALLOWANCE_AT_KEY, "")
         return [f"The task already got its one allowance on {day}. Raise its budget in the goal instead."]
     g = gs.read_goal(ctx.root, goal)
@@ -1445,9 +1620,13 @@ def _grant_allowance(ctx, goal, task, prev_reason=None):
         return []
     goal_budget = g.get("goal_budget_uu")
     left = (goal_budget - _spent(ctx, goal)) if (isinstance(goal_budget, int) and not isinstance(goal_budget, bool)) else 0
+    prior = t.get(gs.ALLOWANCE_UU_KEY)
+    base = prior if isinstance(prior, int) and not isinstance(prior, bool) and prior >= 1 else budget  # G-0666a: a renewal is as large as the first allowance, not the raised budget
+    if left <= 0 and _panel_renews(ctx):
+        left = base  # G-0666a: open mode does not hold a run to the goal budget either, so the panel's retry is not refused for it
     if left <= 0:
         return ["The goal budget is spent too."]
-    added = min(budget, left)
+    added = min(base, left)
     packet = dict(t["packet"], budget_uu=spent + added)
     sha = gp.packet_from_dict(packet).sha256()
     gs.write_task(ctx.root, goal, task, dict(t, packet=packet, sha256=sha,

@@ -41,7 +41,7 @@ ACT_TESTER = "tester %s in place of %s (another route), yes"
 # (`panelstep._judge_data`). The count is `goalstate.RECHECK_KEY`. After the last one the owner gets it.
 MAX_RECHECKS = gs.MAX_RECHECKS
 RECHECK_REASONS = ("fix_cap", "leftover", "unclear", "ask")  # `panel.PLAIN_REASON` is `leftover`; the other words are the task's own reasons
-LINE_RECHECK = "Needs you: recheck %d of %d for goal %s task %s cause %s: %s"
+LINE_RECHECK = "Panel answer: recheck %d of %d for goal %s task %s cause %s: %s"  # G-0666b: the panel answered, it is not a wait for the owner (LINE_RECHECKED below still is)
 LINE_RECHECKED = "Needs you: goal %s task %s cause %s went through %d rechecks, it goes to the owner."
 
 OWNER, PANEL, MECHANICAL = "owner only", "panel vote", "loop"

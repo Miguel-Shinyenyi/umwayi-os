@@ -110,6 +110,21 @@ def _session(root, helper):
         return None
 
 
+def _opencode_state(root, helper, platform) -> str:
+    """G-0674a (F11, Q-1334, Q-1339; e2e 31 said `u-opencode none (judge run)` after every verdict): an OpenCode agent has no session record of
+    `helpersession` (its CLI is started only as `opencode acp`, never as `opencode run --session`, `agents.py:1826`), but a run over ACP loads
+    the id of its last session from its own database (`agents._acp_run` calls `opencodesession.saved_id`, G-0450). So a judge of that platform
+    is `resumed` when that id is kept for its folder, `new` when the agent has its own database and no id yet, `none` otherwise. Never raises."""
+    try:
+        if platform != "opencode" or os.environ.get("UMWAYI_OPENCODE_OWN_DB") == "0":
+            return "none"
+        from umwayi import agents, opencodesession
+        a = agents.find(agents.load(root), helper)
+        return "resumed" if opencodesession.saved_id(root, helper, a.workdir) else "new"
+    except Exception:  # noqa: BLE001
+        return "none"
+
+
 def session_state(root, helper):
     """G-0449: `new`, `resumed` or `none` for the session a judge run of `helper` uses, read from the session record (counts and keys,
     never text), or None when agents.yaml cannot say. Never raises."""
@@ -119,7 +134,7 @@ def session_state(root, helper):
             return None
         key = found[1]
         if key is None:
-            return "none"
+            return _opencode_state(root, helper, found[0])  # G-0674a (F11, Q-1334, Q-1339)
         record = helpersession.read_record(root, key)
         return "resumed" if record and record.get("count", 0) > 0 else "new"
     except Exception:  # noqa: BLE001

@@ -34,10 +34,21 @@ _CLI = re.compile(r"[a-z0-9-]{2,24}")
 LINE_TOLD = "Sign in watch: told the owner once about %s (next notice after %d hours)."
 LINE_BACK = "Sign in watch: %s is signed in again, its agents are drawn again."
 LINE_STILL = "Sign in watch: %s still not signed in (checked by the probe)."
+LINE_STILL_SINCE = "Sign in watch: %s still not signed in, for %s (checked by the probe)."  # G-0671 (Q-1327): with the time since the first check
 LINE_REPLY = "Sign in watch: reply %s read for %s."
 TEXT = ("Sign in needed for %s. In the Modal login shell, or on the Mac, run python3 -m deploy.signin_assist --only %s. "
         "Reply done when finished, or skip to stop asking about %s for 2 hours. Nothing pauses: umwayi keeps working "
         "with the other agents and checks by itself too.")
+
+
+def _span(seconds) -> str:
+    """G-0671: `5 min`, `3 h 10 min` or `2 d 4 h`; whole units, no clock and no date."""
+    m = max(0, int(seconds)) // 60
+    if m < 60:
+        return "%d min" % m
+    if m < 2880:
+        return "%d h %d min" % (m // 60, m % 60)
+    return "%d d %d h" % (m // 1440, m % 1440 // 60)
 
 
 def parse_reply(text, clis) -> tuple | None:
@@ -153,6 +164,7 @@ def _step(root, state_path, environ, now, probe, out, post, fetch, home, just_ch
     probed = 0
     for cli in out_clis:
         row = rows.setdefault(cli, {})
+        row.setdefault("first", int(now))  # G-0671 (Q-1327): when the watch first saw this helper signed out
         if row.get("skip_until", 0) > now:
             continue
         due = cli in force or (cli not in just_checked and now - row.get("polled", 0) >= POLL_S)
@@ -171,7 +183,7 @@ def _step(root, state_path, environ, now, probe, out, post, fetch, home, just_ch
             result["back"].append(cli)
             del rows[cli]
         else:
-            out(LINE_STILL % cli)
+            out(LINE_STILL_SINCE % (cli, _span(now - row["first"])) if now - row["first"] >= 60 else LINE_STILL % cli)
     waiting = [c for c in out_clis if c in rows]
     ask = [c for c in waiting if rows[c].get("skip_until", 0) <= now and now - rows[c].get("asked", -COOLDOWN_S) >= COOLDOWN_S]
     for cli in ask:  # one notice for each helper, so the command names it

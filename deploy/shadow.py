@@ -303,6 +303,21 @@ def last_outcome() -> dict:
     return dict(_LAST)
 
 
+TAIL_LINES = 5  # G-0672: lines of a bad run's output named in the judge log line
+TAIL_CHARS = 160
+
+
+def _tail_lines(text) -> list:
+    """G-0672 (Q-1353): the last printable lines of a run's output, each through the existing redaction (`scribe.scrub_message`)
+    and cut. A line that says nothing after redaction is dropped. Never raises."""
+    try:
+        from umwayi import scribe
+        got = [ln for ln in (scribe.scrub_message(x, TAIL_CHARS) for x in str(text or "").splitlines() if x.strip()) if ln.strip()]
+        return got[-TAIL_LINES:]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def forget_outcome() -> None:
     _LAST.clear()
 
@@ -456,6 +471,8 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
     except Exception:  # noqa: BLE001  a note never changes a run
         pass
     _note("ran", p.returncode, any(w in both.lower() for w in LIMIT_WORDS), klass=klass, refusal=refusal, split=split, ready=ready)
+    if p.returncode not in (0, None):  # G-0672 (Q-1353): a bad exit shows the helper's own last lines, redacted, in the judge log line
+        _LAST["tail"] = _tail_lines(both)
     from umwayi import muse  # a Muse run prints an event stream: its answer is inside the last event, not on a line
     answer = muse.final_text(p.stdout)
     said = p.stdout if answer is None else answer
@@ -774,7 +791,7 @@ def platforms_of(root, names) -> list:
 
 
 def panel_problem(root, names) -> str | None:
-    """The fixed word of why these names are no panel, or None: two to six different agents of the root's agents.yaml,
+    """The fixed word of why these names are no panel, or None: two to ten different agents of the root's agents.yaml,
     of the helpers that may sit on a panel (`panel.PANEL_PLATFORMS`), and of at least two of them."""
     names = list(names or ())
     if not panel.MIN_PANEL <= len(names) <= panel.MAX_PANEL or len(set(names)) != len(names):
@@ -782,7 +799,7 @@ def panel_problem(root, names) -> str | None:
     return panel.platforms_problem(platforms_of(root, names))
 
 
-PANEL_TEXT = ("The panel is two to six agents of agents.yaml, of at least two of the helpers Claude Code, Muse Code and "
+PANEL_TEXT = ("The panel is two to ten agents of agents.yaml, of at least two of the helpers Claude Code, Muse Code and "
               "OpenCode.")
 
 
@@ -852,11 +869,60 @@ def seats_line(roles) -> str | None:
             f"(vote {roles.vote} of the rotation).")
 
 
-def rotation_lines(roles) -> list:
-    """G-0437: one fixed line for each seat that a helper holds again because no other candidate was left."""
+SEAT_LINE = "Panel seat: %s not drawn: %s."
+SEAT_WORDS = ("usage_limit", "sign_in", "payment_required", "exit_2", "off")  # G-0670i (F3, B1, X14): the readiness words of `roleseats.READY_WHYS`, and `off` for a switched off row; one word set for every state
+_SEAT_SAID: set = set()  # (root, name, word) said in this process: one line for each state change, as a controller logs it
+
+
+def seat_words(root, names, writers, off, limit, slice_out) -> dict:
+    """{name: one word of SEAT_WORDS} for each candidate that is not drawn. A live readiness mark gives its own word; a usage limit today
+    `usage_limit`; a judge out for the slice or held after a refusal `exit_2`; a switched off row `off`. A writer is not listed (it is
+    the author, not a state). Never raises."""
+    found = {}
+    try:
+        for n in names:
+            if n in off:
+                found[n] = "off"
+            if n in slice_out:
+                found[n] = "exit_2"
+            if n in limit:
+                found[n] = "usage_limit"
+        from umwayi import roleseats
+        for n, why in roleseats.not_ready(root).items():
+            if n in names and why in SEAT_WORDS:
+                found[n] = why
+    except Exception:  # noqa: BLE001
+        pass
+    return {n: w for n, w in found.items() if n not in writers}
+
+
+def _say_not_drawn(root, names, writers, off, limit, slice_out) -> None:
+    """One line `Panel seat: NAME not drawn: WORD.` for each candidate that is left out, once per state (G-0670i, e2e 31: Muse and Claude
+    never sat and nothing said why). Never raises."""
+    try:
+        for n, w in seat_words(root, names, writers, off, limit, slice_out).items():
+            key = (str(root), n, w)
+            if key not in _SEAT_SAID:
+                _SEAT_SAID.add(key)
+                print(SEAT_LINE % (n, w))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+_ROTATION_SAID = set()  # G-0668 (B19): the repeat lines already said in this process
+
+
+def rotation_lines(roles, once=False) -> list:
+    """G-0437: one fixed line for each seat that a helper holds again because no other candidate was left.
+    G-0668 (B19, e2e 31 said one line four times): with `once` a line already given in this process is not given again."""
     from umwayi import rolerotation
     seats = {"judge1": roles.judges[0], "judge2": roles.judges[1], "reserve": roles.reserve}
-    return [rolerotation.repeat_line(seats[r], r) for r in getattr(roles, "repeats", ()) if seats.get(r)]
+    lines = [rolerotation.repeat_line(seats[r], r) for r in getattr(roles, "repeats", ()) if seats.get(r)]
+    if not once:
+        return lines
+    fresh = [line for line in lines if line not in _ROTATION_SAID]
+    _ROTATION_SAID.update(fresh)
+    return fresh
 
 
 def headroom_ticks(root, helpers, ticks) -> dict:
@@ -934,6 +1000,7 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
     except Exception:  # noqa: BLE001
         pass
     members = [(n, p) for n, p in zip(names, platforms) if n not in writers and n not in gone and n not in off]
+    _say_not_drawn(root, names, writers, off, judgelimit.out_today(root), judgeslice.out_slice(root) | judgeprime.hold_due(root, names))
     roles = panel.pick(seed, key, builder, mine, members, pool=judge_pool(), vote=next_vote(root, seed),
                        last=rolerotation.last_helpers(root),  # G-0437: no constant seat; no helper twice in a row in one seat
                        used=headroom_ticks(root, [p for _n, p in members], rolerotation.used(root, "judge")))  # G-0446: the helper that held any judge seat longest ago sits first; G-0546: after the fewest runs in its window
@@ -1617,6 +1684,30 @@ def _plan_outcome(root, goal):
     return True if states and all(x == "merged" for x in states) else None
 
 
+def _fixed_later(root, goal, task=None) -> bool:
+    """G-0674a (Q-1312): True when a task of the goal (or this one task) needed a fix try before it ended: the panel approved a thing that had
+    to be repaired afterwards, so a `merge` row of it must not count as a clean match (`panel.may_turn_on`). Read from the `fix_try` events
+    only. A fault says False: nothing is claimed."""
+    try:
+        from umwayi import fsutil, goalfix, goallog, goalstate as gs
+        for t in ([task] if task else gs.list_tasks(root, goal)):
+            p = gs.events_path(Path(root), goal, t)
+            if p.exists() and goalfix.try_results(goallog.read(fsutil.read_regular(p, goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]):
+                return True
+    except Exception:  # noqa: BLE001
+        pass
+    return False
+
+
+def _answer_outcome(state, shadow) -> bool | None:
+    """G-0674a (Q-1313): what the owner would have said about an answer the panel gave, read from the task. `needs owner` is not known yet.
+    In shadow mode the task's own end counts (canary rule of `_plan_outcome`): `failed` or `stopped` is a No, any other state a Yes. Outside it
+    only `stopped` is a No, as before."""
+    if state == "needs owner":
+        return None
+    return state not in ("stopped", "failed") if shadow else state != "stopped"
+
+
 def settle(root, file=RESULTS) -> int:
     """Fill in what the owner really did for the vote rows that still wait for it: a plan that is approved now is a yes,
     one that was stopped, refused or timed out is a no; a task that left `needs owner` for `queued` was answered yes,
@@ -1640,12 +1731,13 @@ def settle(root, file=RESULTS) -> int:
                     yes = _plan_outcome(root, parts[1])  # G-0651: no owner decision comes in shadow mode, the outcome is the match
             else:
                 state = gs.read_task(Path(root), parts[1], parts[2])["state"]
-                yes = None if state == "needs owner" else state != "stopped"
+                yes = _answer_outcome(state, panelbackup.shadow_on(root))  # G-0674a (Q-1313)
         except Exception:  # noqa: BLE001  a goal that cannot be read stays pending
             continue
         if yes is None:
             continue
-        settled = panel.vote_row(parts[0], parts[1], parts[2] if len(parts) > 2 else None, r["panel"], yes)
+        settled = panel.vote_row(parts[0], parts[1], parts[2] if len(parts) > 2 else None, r["panel"], yes,
+                                 fixed_later=bool(yes) and r["panel"] == panel.MERGE and _fixed_later(root, parts[1], parts[2] if len(parts) > 2 else None))
         for name in ("round", "votes", "judges", "builder", "same_helper", "word", "seed"):
             if name in r:
                 settled[name] = r[name]
@@ -1804,7 +1896,7 @@ def report_runs(file) -> list:
 
 
 def names_after(argv) -> list:
-    """The two to six names after `--panel`, up to the next option or the end. Anything else is a ValueError."""
+    """The two to ten names after `--panel`, up to the next option or the end. Anything else is a ValueError."""
     names = []
     for word in argv[argv.index("--panel") + 1:]:
         if word.startswith("--"):

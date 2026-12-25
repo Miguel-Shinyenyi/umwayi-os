@@ -148,11 +148,18 @@ HERMES_HOME_DIR = f"{HERMES_DIR}/home"
 HERMES_WRAPPER = "/usr/local/bin/hermes"
 HERMES_CHECK = "auth list"  # a real command; UNVERIFIED that it exits 0 with no credentials (read in the vendor source only)
 _AS_NOBODY = f"runuser -u nobody -- env HOME=/tmp {HERMES_WRAPPER}"
+# G-0666c (e2e31 F7): when the installer's sha256 is not the pinned one, the build prints the expected and the real hash (fixed words, no secret),
+# writes `hermes installer sha256 changed` to the build info (the slice reads it: `Hermes: not installed (installer hash changed)`), and the
+# chain fails, so `guarded` removes it. The pin is NOT changed here: a changed hash is read by the owner or a next run, then re-pinned on proof.
+HERMES_HASH_MARK = "hermes installer sha256 changed"
+HERMES_HASH_FAILED = (f"{{ real=\"$(sha256sum /tmp/hermes-install.sh | cut -d' ' -f1)\"; "
+                      f"echo \"{HERMES_HASH_MARK}: expected {HERMES_INSTALLER_SHA256}, real $real\"; "
+                      f"echo \"{HERMES_HASH_MARK}: expected {HERMES_INSTALLER_SHA256}, real $real\" >> {BUILD_INFO}; false; }}")
 _HERMES_CHAIN = (
     f"useradd --system --no-create-home --home-dir {HERMES_DIR} --shell /usr/sbin/nologin {HERMES_USER} && "
     f"mkdir -p {HERMES_DIR} && chown -R {HERMES_USER} {HERMES_DIR} && "
     f"curl -fsSLo /tmp/hermes-install.sh {HERMES_INSTALLER_URL} && "
-    f'echo "{HERMES_INSTALLER_SHA256}  /tmp/hermes-install.sh" | sha256sum -c - && chmod a+r /tmp/hermes-install.sh && '
+    f'{{ echo "{HERMES_INSTALLER_SHA256}  /tmp/hermes-install.sh" | sha256sum -c - && chmod a+r /tmp/hermes-install.sh || {HERMES_HASH_FAILED}; }} && '
     f"sha256sum /tmp/hermes-install.sh >> {BUILD_INFO} && "
     f"{_AS_HERMES} bash /tmp/hermes-install.sh --commit {HERMES_COMMIT} --dir {HERMES_DIR}/hermes-agent "
     f"--hermes-home {HERMES_HOME_DIR} --non-interactive --skip-browser --skip-computer-use --no-gateway-service && "

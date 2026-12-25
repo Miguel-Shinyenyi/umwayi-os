@@ -277,7 +277,7 @@ class ShadowTests(unittest.TestCase):
         with self.assertRaises(panel.PanelError):  # an author of a helper with no seat
             shadow.judges_for("kiro-x", names, SEED, "pr 7", root=self.tmp.name)
         for bad in (["claude-guide", "claude-build"], ["claude-guide", "muse-a", "opencode", "kiro-x"],
-                    names + ["opencode-2", "opencode-3"], ["claude-guide", "claude-guide", "muse-a", "opencode"]):
+                    names + [f"opencode-{n}" for n in range(2, 8)], ["claude-guide", "claude-guide", "muse-a", "opencode"]):  # G-0672n: the cap is ten, so 11 names are refused
             self.assertIsNotNone(shadow.panel_problem(self.tmp.name, bad), bad)
         with self.assertRaises(panel.PanelError):  # one other helper and no second agent of the author's helper: nobody judges
             panel.pick(SEED, "k", "opencode", "opencode", [("claude-guide", "claude-code")])
@@ -326,7 +326,7 @@ class ShadowTests(unittest.TestCase):
         self.assertEqual(shadow.names_after(["--builder", "x", "--panel", "a", "b", "c", "d", "--file", "f"]), ["a", "b", "c", "d"])
         self.assertEqual(shadow.names_after(["--panel", "a", "b", "c"]), ["a", "b", "c"])
         self.assertEqual(shadow.names_after(["--panel", "a", "b"]), ["a", "b"])
-        for bad in (["--panel", "a"], ["--panel", "a", "b", "c", "d", "e", "f", "g"], ["--builder", "x"]):
+        for bad in (["--panel", "a"], ["--panel", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"], ["--builder", "x"]):  # G-0672n: eleven names are one too many (the cap is ten)
             with self.assertRaises(ValueError):
                 shadow.names_after(bad)
 
