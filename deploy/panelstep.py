@@ -713,11 +713,23 @@ def _platform_of(root, agent):
         return None
 
 
-def _judge_data(root, agent, cache, say=None) -> list:
+def _research_count(root, topic) -> int | None:
+    """G-0681d: how many stored research items a judge of `topic` is given (the block of `research.block`), or None with no topic. Never raises."""
+    if not topic:
+        return None
+    try:
+        return len(research.matching(root, topic)[-research.MAX_BLOCK_ITEMS:])
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _judge_data(root, agent, cache, say=None, research_n=None) -> list:
     """G-0440: the main goal, the project context and the code map as data lines for a judge prompt, size capped (a judge that
     lacked context answered with no verdict line). One read per data rule answer. G-0446: a helper the data rule does not allow gets the
     line `main goal withheld by the data rule`, and `say` gets the fixed line of what the judge got, once per judge."""
     text, line = shadow.context_facts(root, agent, cache)
+    if research_n is not None and line.endswith("."):
+        line = line[:-1] + f", research {research_n} item(s)."  # G-0681d (e2e33: the line named no research): the count of items this judge is given
     if say is not None and ("said", agent) not in cache:
         cache[("said", agent)] = True
         if judgecache.first_said(root, agent, line):  # G-0640 (d): once per slice per judge, not once per vote
@@ -858,7 +870,7 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
             lines.append("The open goals of the root are data too. Fixed lines, capped.")
             lines.append(goals)
         if out is not None:  # G-0440: the main goal, the context and the code map, capped (only a vote that can say what it did)
-            lines += _judge_data(root, agent, dcache, out)
+            lines += _judge_data(root, agent, dcache, out, _research_count(root, rtopic or btopic))
         if earlier:  # G-0400 (Q-1154): why earlier runs failed, fixed words and numbers, data and not instructions
             lines.append(earlier)
         if note:

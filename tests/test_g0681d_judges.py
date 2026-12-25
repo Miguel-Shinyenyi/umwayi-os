@@ -228,3 +228,48 @@ class GuidePoolTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CacheBeforeAskTests(unittest.TestCase):
+    """The cache is read inside `ask` before the run: a judge that accepted a plan is not run again in round 2, and the line comes first."""
+
+    def vote(self, root, events):
+        from deploy import panelstep
+        answers = {"a": ["accept", "accept"], "b": ["reject", "accept"]}
+
+        def run(r, agent, prompt):
+            events.append(("ask", agent))
+            n = re.search(r"Nonce: ([0-9a-f]+)", prompt).group(1)
+            word = answers[agent].pop(0)
+            codes = '["ok"]' if word == "accept" else '["scope"]'
+            return f'{panel.TAG} {n} {{"verdict": "{word}", "codes": {codes}, "line": "x"}}'
+
+        said = lambda line: events.append(("said", line))  # noqa: E731
+        roles = panel.Roles("x", ("a", "b"))
+        with mock.patch("umwayi.datarule.reads_user_text", lambda r, a: True):
+            return panelstep._vote_text(root, "queue decision Q-9", "Accept?", roles, run, nonce=lambda: NONCE, data="same plan", out=said)
+
+    def test_a_judge_that_accepted_is_not_run_again_and_the_line_comes_before_any_second_ask(self):
+        events = []
+        with tempfile.TemporaryDirectory() as d:
+            self.vote(d, events)
+        asks = [e[1] for e in events if e[0] == "ask"]
+        self.assertEqual(asks.count("a"), 1, asks)  # round 2 is served from the cache
+        self.assertEqual(asks.count("b"), 2, asks)  # a reject is asked again, with the other judge's codes
+        said = [i for i, e in enumerate(events) if e[0] == "said" and "is not asked again" in e[1]]
+        self.assertEqual(len(said), 1, events)
+        second_b = [i for i, e in enumerate(events) if e == ("ask", "b")][1]
+        self.assertLess(said[0], second_b, "the cached verdict is said before the next ask starts")
+
+    def test_the_context_line_names_the_research_count(self):
+        events = []
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict("os.environ", {"UMWAYI_RESEARCH": "1"}):
+            self.vote(d, events)
+        lines = [e[1] for e in events if e[0] == "said" and e[1].startswith("Panel: judge") and "has context" in e[1]]
+        self.assertTrue(lines and all(x.endswith(", research 0 item(s).") for x in lines), lines)
+
+    def test_a_slow_start_is_a_cause_the_table_renders(self):
+        runs = [{"a": "u-agy", "r": "judge", "o": "slow_start", "t": 109}]
+        text = "\n".join(agentresults.render(agentresults.table(runs, [("u-agy", "antigravity")])))
+        self.assertIn("slow_start 1", text)
+        self.assertNotIn("unclear", text)
