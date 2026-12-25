@@ -37,6 +37,8 @@ LOGINS = "/logins"
 USER_ID = re.compile(r"[0-9a-f]{16}")
 TIMEOUT_S = 60
 PROBE_TIMEOUT_S = 150
+USAGE_RETRIES = 2  # G-0681e (e2e33 A2): extra asks of a failed `muse usage` refresh
+USAGE_RETRY_S = 3
 SIGNED, NOT_SIGNED, UNKNOWN = "signed in", "not signed in", "not known"
 OUT_OF_USAGE = "out of free usage"  # G-0655: the probe's answer is a 402: the sign in is fine, the free usage is spent
 USAGE_402 = re.compile(r"(?i)\b402\b|free usage|payment required|usage limit reached|model unavailable on free|out of credits|spending-limit")  # G-0661: cursor "Weekly usage limit reached", "Model unavailable on Free" and grok "run out of credits" are signed in and out of usage
@@ -167,18 +169,25 @@ def judge(code, text, timed_out=False) -> str:
     return SIGNED if OK_WORD.search(text or "") else UNKNOWN
 
 
-def state_of(cli, home, env, runner=subprocess.run, which=None) -> str:
-    """SIGNED, NOT_SIGNED or UNKNOWN for one CLI, by a real probe. A file is never read as proof. Prints nothing."""
+def state_of(cli, home, env, runner=subprocess.run, which=None, wait=None) -> str:
+    """SIGNED, NOT_SIGNED or UNKNOWN for one CLI, by a real probe. A file is never read as proof. Prints nothing. `wait(seconds)` is the pause between the
+    asks of a failed usage refresh (G-0681e)."""
     program = PROGRAM.get(cli, cli)
     path = (which or _which)(program)
     if path is None:
         return UNKNOWN  # not installed in this image: nothing to sign in
     if cli in EXIT_STATUS:
-        code, _text, timed = run_status([path, *EXIT_STATUS[cli]], env, runner)
-        if timed or code is None:
-            return UNKNOWN
-        if code != 0 and "usage refresh failed" in (_text or "").lower() and not re.search(r"(?i)not\s+(?:logged|signed)\s*in|login", _text or ""):
-            return UNKNOWN  # G-0647: a failed usage call is not proof of a missing sign in
+        for attempt in range(1 + USAGE_RETRIES):  # G-0681e (e2e33 A2): a failed usage refresh is asked again by itself, then it stays not known
+            code, _text, timed = run_status([path, *EXIT_STATUS[cli]], env, runner)
+            if timed or code is None:
+                return UNKNOWN
+            if code != 0 and "usage refresh failed" in (_text or "").lower() and not re.search(r"(?i)not\s+(?:logged|signed)\s*in|login", _text or ""):
+                if attempt < USAGE_RETRIES:
+                    if wait is not None:
+                        wait(USAGE_RETRY_S)  # the caller of a real probe passes `time.sleep`; a test passes nothing
+                    continue
+                return UNKNOWN  # G-0647: a failed usage call is not proof of a missing sign in
+            break
         return SIGNED if code == 0 else NOT_SIGNED
     if cli in PROBE:
         from umwayi import agents  # G-0668 (Q-1357): the probe runs with the environment of a real run: no GH_TOKEN, GITHUB_TOKEN or other credential name

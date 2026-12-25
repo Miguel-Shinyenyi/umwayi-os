@@ -78,6 +78,7 @@ MERGE_WAITS = "merge-wait.json"  # pull request -> the head the panel accepted a
 MERGE_ASK_COUNTS = "merge-ask-counts.json"  # Q-0506: pull request -> the day and how often the merge lane asked about it
 MAX_MERGE_ASKS_PER_DAY = 3  # Q-0506: at most this many judging asks per pull request and day, however its head moves
 OUTSIDE_ASKED = "outside-asked.json"  # Q-0463: outside pull request -> the head told to the owner (`Owner stop: yes`)
+SIGNIN_SAID_ENV = "UMWAYI_SIGNIN_SAID"  # G-0681e (e2e33 A3): `1` when the container's early sign-in pass said its lines, `0` when it waited for the seed step (a missing word means said)
 SIGNIN_ENV = "UMWAYI_SIGNIN_STATES"  # G-0605: set by the container: the early sign-in states (`claude=1,codex=0` or `-`); the driver marks and probes after the seed step
 WARM_ENV = "UMWAYI_WARM_OPENCODE"  # G-0468: "1" from the container: warm each OpenCode agent's database once the seed has placed agents.yaml
 LOOP_ENV = "UMWAYI_LOOP"  # G-0564: the name of one loop of a project (build-1, plan-1); umwayi/goalloop.py names it in its task start line
@@ -161,6 +162,7 @@ MAX_KEEP_FAILS = 6     # rounds in a row that ended on a failed loop before `kee
 GIVES_UP = ("not_enabled", "deadline_passed")  # only a person changes these: `keep` ends
 ENDED = ("loop_ended", "loop_asked", "loop_failed", "cut", "panel_work", "watchdog")  # how a slice ends when a further one may follow
 MAX_OLD_PLANS = 40  # old plans that were never approved, stopped in one slice
+OLD_PLAN_GRACE_DAYS = 1  # G-0681e (e2e33 A8): an old plan younger than this many days waits for the panel's vote at a lower priority instead of being stopped
 NO_PLAN_DAYS = 1  # G-0525: a goal that has had no plan for this many days is stopped by the panel (a planning run that was cut leaves one)
 ROOT_BEHIND_FILE = "root-behind.json"  # how many slices in a row the root care step left the root behind
 _GOAL_ID = re.compile(r"(?<![\w-])(G-[A-Z]?\d{4,})(?!\d)")
@@ -390,7 +392,7 @@ class Driver:
             env[container.PROBE_ENV] = "1"
             probe = (probe_of or container.signin_probe)(self.p, env, shutil.which, direct=True)
             early = container.signin_states_of(word)
-            return (marks or container.signin_marks)(self.p, early, self.out, probe=probe, environ=env, direct=True, said=early)  # G-0674b (B3): the early pass said these lines
+            return (marks or container.signin_marks)(self.p, early, self.out, probe=probe, environ=env, direct=True, said=early if self.environ.get(SIGNIN_SAID_ENV) != "0" else None)  # G-0674b (B3): the early pass said these lines
         except Exception:  # noqa: BLE001
             return []
 
@@ -578,7 +580,17 @@ class Driver:
             except Exception:  # noqa: BLE001
                 continue
         old = [g for g in plans if key(g) is not None and key(g)[1] < newest.get(key(g)[0], -1)]
-        return sorted(old, key=lambda g: (key(g)[0], key(g)[1]))
+        old = sorted(old, key=lambda g: (key(g)[0], key(g)[1]))
+        # G-0681e (e2e33 A8): a plan younger than OLD_PLAN_GRACE_DAYS days is not stopped without a vote (its planning run was spent): it stays in the
+        # queue of the panel, which votes in goal order, so it comes after the newer plans (a lower priority). A plan with no known day is stopped as before.
+        today, kept = datetime.date.fromisoformat(self.today()), []
+        for goal in list(old):
+            day = rootstate.created_day(self.root, goal)
+            if day is not None and (today - day).days <= OLD_PLAN_GRACE_DAYS:
+                old.remove(goal)
+                kept.append(goal)
+        self.kept_old_plans = kept
+        return old
 
     def unplanned_goals(self) -> list:
         """G-0525: goals that are not stopped, not refused and not approved, hold no plan, and were made more than NO_PLAN_DAYS
@@ -607,7 +619,12 @@ class Driver:
         stopped = []
         try:
             unplanned = self.unplanned_goals()  # G-0525
-            for goal in (self.old_plans() + unplanned)[:MAX_OLD_PLANS]:
+            olds = self.old_plans()
+            if getattr(self, "kept_old_plans", None):  # G-0681e (e2e33 A8): one fixed line; the plan goes to the vote after the newer ones
+                self.out(f"Project {self.p.id}: {len(self.kept_old_plans)} old plan(s) kept for the panel's vote at a lower priority, not stopped "
+                         f"(a goal with a higher number was approved; each is stopped only if it still waits after {OLD_PLAN_GRACE_DAYS} day): "
+                         f"{', '.join(self.kept_old_plans)}.")
+            for goal in (olds + unplanned)[:MAX_OLD_PLANS]:
                 try:
                     if not self.goal_stop(str(self.root), goal):
                         continue
@@ -946,13 +963,99 @@ class Driver:
         except Exception:  # noqa: BLE001
             pass
 
+    def flow_counts(self) -> str:
+        """G-0681e (ledger RB-23): one line per slice, the steps of the owner flow as task counts: done (merged), waiting (queued, running, in review,
+        needs owner), failed (failed or stopped), and the plans that wait for approval. Numbers only. Returns the line; never raises."""
+        try:
+            state = rootstate.read(self.root, self.today())
+            tasks = state.tasks or {}
+            done = sum(1 for v in tasks.values() if v == "merged")
+            failed = sum(1 for v in tasks.values() if v in ("failed", "stopped"))
+            waiting = len(tasks) - done - failed
+            line = (f"Project {self.p.id}: Owner flow steps: {done} done, {waiting} waiting, {failed} failed; "
+                    f"{len(state.plans or ())} plan(s) wait for approval.")
+            self.out(line)
+            return line
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def builder_lines(self) -> list:
+        """G-0681e (ledger RB-22): beside the judge line `Panel: judge A has context ..`, one line for each builder that ran in this slice: what the
+        data rule gives it (context, code map, main goal) and how many research items are stored. Fixed words and one number."""
+        found = []
+        try:
+            from umwayi import agentresults, research
+            names = sorted({r["a"] for r in agentresults.read(self.root) if r["r"] == "builder"})
+            cache = {}
+            count = len(research.load(self.root))
+            for name in names:
+                _text, line = shadow.context_facts(self.root, name, cache)
+                line = line.replace("judge", "builder", 1)[:-1] + f", research {count}."
+                self.out(line)
+                found.append(line)
+        except Exception:  # noqa: BLE001
+            pass
+        return found
+
+    def helper_gaps(self, now=None) -> list:
+        """G-0681e (ledger RA-4, RA-13): a helper that stays unusable for a day gets one gap row (`signinwatch.gap_watch`), with no probe call. gemini:
+        agents are listed, the program is not installed. bedrock-aider: its agents are listed and every one has a live readiness mark, or they ran
+        in this slice and none ended ok (the state the proxy and aider runs leave). A bad state is also said on the first sight, nothing is asked."""
+        try:
+            from deploy import signinwatch
+            from umwayi import agentresults, roleseats
+            by_cli = signinwatch.agents_by_cli(self.root)
+            conds = {}
+            if by_cli.get("gemini") and not shutil.which("gemini"):
+                conds["gemini"] = "gemini is not installed in the image and its agents wait: install it, or remove its agents from agents.yaml"
+            aider = by_cli.get("bedrock-aider") or []
+            if aider:
+                live = roleseats.not_ready(self.root)
+                runs = [r for r in agentresults.read(self.root) if r["a"] in aider]
+                marked = all(n in live for n in aider)
+                failed_only = bool(runs) and not any(r["o"] == agentresults.OK for r in runs)
+                if marked or failed_only:
+                    conds["bedrock-aider"] = "bedrock-aider is not usable for a day (every agent is marked or every run failed): plan its repair"
+            return signinwatch.gap_watch(self.root, conds, self.now() if now is None else now, self.today(), self.out)
+        except Exception:  # noqa: BLE001
+            return []
+
+    def idle_whys(self, idle, loaded) -> dict:
+        """G-0681e (e2e33 C11): `{agent: word}` for the agents that left no run record in this slice. A live readiness mark gives its fixed word
+        (usage_limit, sign_in, not_installed, ...); an agent of a CLI the owner switched off says `off`; an agent whose helper drew a builder, tester
+        or guide seat today says `seat drawn as ROLE, no run record` (the seat counters are per helper and per day, so this is a hint, not a run); the
+        rest say `no seat`. Names and fixed words only."""
+        from umwayi import clienable, rolerotation, roleseats
+        by_name = {a.name: a for a in loaded}
+        marks = roleseats.not_ready(self.root)
+        drawn = {kind: rolerotation.used_today(self.root, kind) for kind in ("builder", "tester", "guide")}
+        found = {}
+        for name in idle:
+            agent = by_name.get(name)
+            cli = clienable.cli_of(agent.platform, getattr(agent, "provider", None)) if agent is not None else ""
+            if name in marks:
+                found[name] = marks[name]
+            elif cli and not clienable.is_on(cli, self.environ):
+                found[name] = "off"
+            else:
+                roles = [k for k, seats in drawn.items() if agent is not None and (seats.get(agent.platform) or seats.get(cli))]
+                found[name] = f"seat drawn as {'/'.join(roles)}, no run record" if roles else "no seat"
+        return found
+
     def agent_results(self) -> None:
         """G-0659 (owner 2026-12-25): the table of the agents that worked in this slice, from the run records, and the same table in
         `.umwayi/agent-results/DATE.md`. Fixed words and numbers only. A failure never stops the slice."""
         try:
             from umwayi import agentresults, agents
-            roster = [(a.name, a.platform) for a in agents.load(self.root)]
-            lines = agentresults.slice_lines(self.root, roster)
+            loaded = agents.load(self.root)
+            roster = [(a.name, a.platform) for a in loaded]
+            tab = agentresults.table(agentresults.read(self.root), roster)
+            try:  # G-0681e (e2e33 C11): every agent that did not run gets one cause word; a seat drawn for it names the role
+                tab["why"] = self.idle_whys(tab["idle"], loaded)
+            except Exception:  # noqa: BLE001  a word that cannot be made leaves the name bare
+                pass
+            lines = agentresults.render(tab)
+            self.builder_lines()  # G-0681e (RB-22)
             for line in lines:
                 self.out(line)
             agentresults.write_file(self.root, lines, self.today())
@@ -1146,6 +1249,8 @@ class Driver:
                 self.out("Panel answers left to the owner, why: " + "; ".join(whys[:8]) + (f"; and {len(whys) - 8} more" if len(whys) > 8 else "") + ".")
             self._answer_whys = []
         self.cost_summary()  # G-0655: with the slice summary above, not between the loop end and the panel steps
+        self.flow_counts()  # G-0681e (RB-23)
+        self.helper_gaps()  # G-0681e (RA-4, RA-13)
         self.agent_results()  # G-0659: after the slice summary, the table of each agent's runs
 
     def loop_has_work(self) -> bool:
