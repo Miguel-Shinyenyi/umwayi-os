@@ -43,7 +43,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from deploy import judgecache, judgeprime, notify, review, shadow
+from deploy import judgecache, judgeprime, judgeslice, notify, review, shadow
 from umwayi import diligence, failurectx, kill, logbook, needsyou, panel, panelbackup, queuedecide, research, rolerotation, roleseats, rules, shadowresolve
 from umwayi.errors import UmwayiError
 
@@ -1898,7 +1898,7 @@ def _settle_gap(root, goal: str, task: str, reason: str, when, out, give=_answer
             if n >= gapfeed.MAX_FULL_PASSES:  # G-0616: the dead letter found no row to close: say plainly who holds the slots
                 out(LINE_BLOCKED % (goal, task, gapfeed.holders(r), gapfeed.open_count(r), gapfeed.MAX_OPEN, n))
                 gapfeed.feed_blocked(r, goal, task, when)  # G-0641: every gap becomes a queue task row
-            else:
+            elif judgeslice.said_once(r, f"full {goal} {task}"):  # G-0667: once per goal in a slice (e2e 31 said it about 70 times)
                 out(LINE_FULL % (goal, task, gapfeed.open_count(r), gapfeed.MAX_OPEN, gapfeed.holders(r)))
             return "waits"
     if left not in (gapfeed.CLOSED, gapfeed.NO_ROW) or not needsyou.recheckable(reason):

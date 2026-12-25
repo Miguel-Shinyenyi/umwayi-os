@@ -28,8 +28,13 @@ def digest(items) -> str:
     return hashlib.sha256("\n".join(str(i) for i in items).encode("utf-8")).hexdigest()[:20]
 
 
+ENV_RUN = "UMWAYI_SLICE_ID"
+
+
 def run_id() -> str:
-    return str(os.getppid())
+    """G-0667: the id the driver sets in the environment of its children (the loops and the review lane share it); else the parent pid."""
+    word = "".join(c for c in str(os.environ.get(ENV_RUN, ""))[:40] if c.isalnum() or c in "-_.")
+    return word or str(os.getppid())
 
 
 def _folder(root):

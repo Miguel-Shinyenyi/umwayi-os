@@ -254,6 +254,7 @@ class Driver:
         self.spawn, self.clone, self.mono, self.sleep, self.today = spawn, clone, mono, sleep, today
         self.environ = dict(os.environ if environ is None else environ)
         self.environ.setdefault(notify.STATE_ENV, str(self.home / STATE_FILE))  # G-0619: the panel step and `tell` share one sent store
+        self.environ.setdefault("UMWAYI_SLICE_ID", str(os.getpid()))  # G-0667: one memory id for the loops and the review lane (umwayi/saidmemo.py)
         self.post, self.fetch = post, fetch
         self.tail = collections.deque(maxlen=KEPT_LINES)
         self.seat_counts = collections.Counter()  # G-0327 point 2: the seat lines of the loops, by their fixed text

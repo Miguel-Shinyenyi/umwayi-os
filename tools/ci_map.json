@@ -651,6 +651,7 @@
   "tests/test_g0666b_shadow_wording.py": [],
   "tests/test_g0666c_seed_signin.py": [],
   "tests/test_g0666d_gap_deadlock.py": ["umwayi.json"],
+  "tests/test_g0667_rest.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
