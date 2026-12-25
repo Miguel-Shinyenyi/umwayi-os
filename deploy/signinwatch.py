@@ -125,6 +125,14 @@ def signed_out(root, by_cli, now=None, home=None) -> list:
     return sorted(c for c, names in by_cli.items() if any(live.get(n) == "sign_in" for n in names))
 
 
+def out_of_usage(root, by_cli, now=None, home=None) -> list:
+    """G-0681e (e2e33 A5): the helpers (CLI words) of which every agent has a live `usage_limit` or `payment_required` mark, so the count of helpers
+    in use can leave them out before it says how many work. A helper with one agent left that is not marked is not listed."""
+    from umwayi import roleseats
+    live = roleseats.not_ready(root, now=now, home=home)
+    return sorted(c for c, names in by_cli.items() if names and all(live.get(n) in ("usage_limit", "payment_required") for n in names))
+
+
 def step(root, state_path, environ, now, probe, out, post=None, fetch=None, home=None, just_checked=()) -> dict:
     """One cheap pass. `probe(cli)` is True, False or None (the real probe). Returns {"back": [...], "told": [...], "waiting": [...]}.
     Never raises."""

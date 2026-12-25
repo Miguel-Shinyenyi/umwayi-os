@@ -61,7 +61,8 @@ class BedrockHintTests(unittest.TestCase):
         container.signin_lines(P(), {}, {"bedrock-aider": ["u-x"]}, out.append)
         self.assertEqual(len(out), 1)
         self.assertIn("never probed", out[0])
-        self.assertIn("aws configure", out[0])
+        self.assertNotIn("aws configure", out[0])  # G-0681e (e2e33 A4) on purpose: a shadow slice names no owner step for a Bedrock route; the credentials sit with the proxy
+        self.assertIn("no sign in is asked of the owner", out[0])
 
 
 class WatchTimeTests(unittest.TestCase):
