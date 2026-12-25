@@ -1012,6 +1012,7 @@ class Driver:
         self.print_spent()
         self.boot_first_goal()
         self.ask_main_goal()
+        self.standin_line()  # G-0676w: the slice start line says whether the stand-in flow is on
         self.shadow_flow()  # G-0672q: no user, so the panel agrees the main goal and its modules, and the grow pass turns them into goals
         self.log_helpers()
         self.print_role_candidates()  # G-0485
@@ -1421,6 +1422,19 @@ class Driver:
             return True
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the main goal could not be asked about.")
+            return False
+
+    def standin_line(self) -> bool:
+        """G-0676w: one line at the slice start for a project that names a panel of three and a guide: whether the stand-in flow (the main
+        goal talk with no user and the grow pass) is on. UMWAYI_STANDIN_FLOW=0 is off, anything else is on. True when the line was printed.
+        Never raises."""
+        try:
+            if len(tuple(getattr(self.p, "panel", ()) or ())) < 3 or not getattr(self.p, "guides", ()):
+                return False
+            word = "off (UMWAYI_STANDIN_FLOW=0)" if self.environ.get("UMWAYI_STANDIN_FLOW") == "0" else "on (UMWAYI_STANDIN_FLOW=0 turns it off)"
+            self.out(f"Project {self.p.id}: the stand-in main goal flow is {word}.")
+            return True
+        except Exception:  # noqa: BLE001
             return False
 
     def shadow_flow(self, run=None) -> bool:
