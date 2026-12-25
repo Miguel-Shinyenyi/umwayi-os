@@ -4599,7 +4599,7 @@ The probe user now has a real home, its scratch folder is mode 0711, the image h
 
 ### 534. The raised login limits, the allowlist scrub and the once per slice fallback are tested on fakes only (G-0325)
 
-The login folder rule is 8 MiB per file, 256 files and 64 MiB per folder, and the status head is cut by an allowlist. Neither ran on Modal. The owner's next slice shows whether a folder that was refused before now copies. G-0666c (e2e31): Antigravity (`.gemini`) and Grok (`.grok`) now allow 1024 files, and a link inside the folder that points to something inside the same folder is skipped, not copied; a link out of the folder still refuses it. A refused copy is said as `login files refused: WORD`, never as not signed in, and the owner is not asked to sign in for it. Not run on Modal.
+The login folder rule is 8 MiB per file, 256 files and 64 MiB per folder, and the status head is cut by an allowlist. Neither ran on Modal. The owner's next slice shows whether a folder that was refused before now copies.
 
 - The total cap of 64 MiB per folder is mine, not the owner's. It is a safety bound and can be raised by one number (`MAX_TOTAL` in `deploy/logins.py`).
 - The allowlist scrub redacts any run of 20 or more letters, digits, `_` or `-`, so a long plain word is hidden too. That is a choice for safety: a hidden word costs a clue, a shown secret costs a key.

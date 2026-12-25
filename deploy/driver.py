@@ -1916,11 +1916,11 @@ class Driver:
                         continue
                     if auto and panelstep.hand_voted(str(self.root), goal, task, rows.get(f"answer:{goal}:{task}"), out=self.out,
                                                      environ=self.environ):  # G-0545: a kept yes or no ends in the gap row, no new vote
-                        self._answer_skips.append(f"{goal} {task} handed_to_goal_creation")
+                        self._answer_skips.append(f"{goal} {task} {panelstep.hand_word(str(self.root), goal, task)}")
                         continue
                     if not (auto and self.silent_retry_due(file, goal, task)):  # G-0536: a silent vote is no vote
                         if self.shadow_fix_wait(goal, task, True, file):  # G-0653: shadow mode: a voted wait that still waits goes to the fix path
-                            self._answer_skips.append(f"{goal} {task} {self.fix_label()}")
+                            self._answer_skips.append(f"{goal} {task} {panelstep.hand_word(str(self.root), goal, task)}")
                             continue
                         self._answer_skips.append(f"{goal} {task} already_voted")
                         if not panelstep.with_goal_creation(str(self.root), goal, task):  # G-0666b: a wait whose gap row is open is not left to the owner
@@ -1929,7 +1929,7 @@ class Driver:
                 if (only := panelstep.owner_only(str(self.root), goal, task, auto=auto, environ=self.environ, rows=shadow.read_rows(file),
                                                  needed=self.p.panel_after)) is not None:  # G-0618: no judge run on a wait the panel can never answer
                     if self.shadow_fix_wait(goal, task, False, file):  # G-0653: shadow mode: it goes to the fix path, not to the owner
-                        self._answer_skips.append(f"{goal} {task} {self.fix_label()}")
+                        self._answer_skips.append(f"{goal} {task} {panelstep.hand_word(str(self.root), goal, task)}")
                         continue
                     self._answer_skips.append(f"{goal} {task} owner_decides")
                     if not panelstep.with_goal_creation(str(self.root), goal, task):  # G-0666b

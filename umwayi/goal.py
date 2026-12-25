@@ -529,6 +529,105 @@ def expire_gap_row(root, when, say=None):
     return None
 
 
+def _goal_halted(ctx, name) -> bool:
+    """G-0666d: True for an approved goal that is not stopped whose kept tasks all wait on a person or ended badly (failed, stopped, needs
+    owner): nothing of it can start. An unreadable record is False."""
+    try:
+        g = gs.read_goal(ctx.root, name)
+        if not g["approved"] or g["stopped"]:
+            return False
+        kept = [t for t in (gs.read_task(ctx.root, name, i) for i in gs.list_tasks(ctx.root, name)) if not t["dropped"]]
+    except (UmwayiError, OSError, KeyError):
+        return False
+    return bool(kept) and all(t["state"] in ("failed", "stopped", "needs owner") for t in kept)
+
+
+def _stale_state(ctx, row, goals, total=0):
+    """G-0666d: (park word, state text) of an open gap row that no goal works on, or None when a goal of it waits, runs or is merged. The
+    state text is fixed words and ids; it changes when anything of the row moves (a plan, a refusal, the task, the goal) and, for a row
+    nobody planned yet, when goal creation planned any row (`total` goals): a plan lane that works is progress, not a stall."""
+    words = _row_words(ctx, goals)
+    bits = [] if goals else [f"planned {total}"]
+    for (name, g), w in zip(goals, words):
+        if w not in REPLAN_WORDS and not _goal_halted(ctx, name):
+            return None
+        bits.append(f"{name}:{'halted' if w not in REPLAN_WORDS else w}")
+    origin, _sep, rest = row.title.partition(" ")
+    task = rest.split(" ", 1)[0]
+    word = "gap_no_progress"
+    try:
+        og = gs.read_goal(ctx.root, origin)
+        if _goal_halted(ctx, origin) or og.get("stopped"):
+            word = "gap_goal_halted"
+        t = gs.read_task(ctx.root, origin, task)
+        bits.append(f"{origin} {task} {t['state']} {t['reason']}")
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+        word = "gap_goal_missing"
+        bits.append(f"{origin} missing")
+    if any(b.endswith(":halted") for b in bits) and word == "gap_no_progress":
+        word = "gap_goal_halted"
+    return word, "; ".join(bits)
+
+
+def park_stale_rows(ctx) -> list:
+    """G-0666d (e2e31 deadlock: five gap rows held every slot for the whole slice). A gap row that no goal works on (no plan waits, runs or is
+    merged; the goal it was planned from is halted, stopped or gone; or nobody planned it) and whose state did not change for
+    `gapfeed.ROUNDS_BEFORE_PARK` rounds (`gapfeed.ROUND_S` s each) is parked like a dead letter: closed with a fixed word (`gapfeed.PARK_WORDS`),
+    one line said, its slot free. Nothing is deleted: the closed row stays listed and is never fed again, and its waiting task goes back
+    to the panel's own retry (`panelstep._settle_gap`, bounded by MAX_RECHECKS). Returns the ids parked. Never raises."""
+    parked = []
+    try:
+        planned = _row_goals(ctx)
+        total = sum(len(v) for v in planned.values())
+        for row in taskqueue.open_tasks(ctx.root):
+            if gapfeed.MARK not in row.title:
+                continue
+            state = _stale_state(ctx, row, planned.get(row.id, []), total)
+            if state is None:
+                continue
+            rounds = gapfeed.stale_rounds(ctx.root, row.id, state[1], ctx.now)
+            if rounds < gapfeed.ROUNDS_BEFORE_PARK:
+                continue
+            try:
+                taskqueue.close(ctx.root, row.id, ctx.when, reason=state[0])
+            except (UmwayiError, OSError):
+                continue
+            parked.append(row.id)
+            ctx.say(gapfeed.LINE_PARKED % (row.id, state[0], rounds))
+        gapfeed.stale_forget(ctx.root, {r.id for r in taskqueue.open_tasks(ctx.root)})
+    except Exception:  # noqa: BLE001  the sweep is a help
+        pass
+    return parked
+
+
+def _twin_in_work(ctx, row, planned, others):
+    """G-0666d (e2e31: goals G-M0126 and G-M0127 were planned for two rows with the same cause and the same files). The id of the other open
+    gap row that has the same cause word and the same files in the packet of its task, and a goal of it that waits or runs, else None. A row
+    whose task or files cannot be read has no key and no twin. Reads only."""
+    def key(r):
+        if gapfeed.MARK not in r.title:
+            return None
+        head, _s, tail = r.title.partition(gapfeed.MARK)
+        parts = head.split()
+        word = tail.split(":", 1)[0].strip()
+        if len(parts) != 2 or not word:
+            return None
+        try:
+            files = tuple(sorted(gp.packet_from_dict(gs.read_task(ctx.root, parts[0], parts[1])["packet"]).files))
+        except Exception:  # noqa: BLE001
+            return None
+        return (word, files) if files else None
+    mine = key(row)
+    if mine is None:
+        return None
+    for other in others:
+        if other.id == row.id or key(other) != mine:
+            continue
+        if any(w not in REPLAN_WORDS for w in _row_words(ctx, planned.get(other.id, []))):
+            return other.id
+    return None
+
+
 def _next_row(ctx, sweep=False):
     """The open task row `goal next` plans from, or None (the owner, 2026-12-12: no duplicate work, and no row planned
     over and over). Oldest first. A gap row that asks the owner to decide (`taskqueue.asks_the_owner`) goes round goal
@@ -603,6 +702,13 @@ def _next_row(ctx, sweep=False):
             continue
         if sweep:
             continue
+        twin = _twin_in_work(ctx, row, planned, opened) if gapfeed.MARK in row.title else None
+        if twin is not None:  # G-0666d (B32): one goal per cause and files; this row is planned when the other goal is done
+            key = (str(ctx.root), row.id, twin)
+            if key not in _TWIN_SAID:
+                _TWIN_SAID[key] = True
+                ctx.say(f"Goal creation: row {row.id} waits: row {twin} has the same cause and the same files, and a goal of it is in work.")
+            continue
         if counted and _round_waits(ctx, row, counted, cap):  # G-0652: no round 2 seconds after a refusal with nothing changed
             continue
         if free and free[-1][0] == goals[-1][0]:  # G-0527: the newest plan was refused by an unproven guide and uses no round: said once, as it is new
@@ -625,6 +731,7 @@ def _next_row(ctx, sweep=False):
     return None
 
 
+_TWIN_SAID: dict = {}  # (root, row, twin) -> said: one line per pair
 _ROUND_SAID: dict = {}  # (root, row, plans) -> said: the wait line comes once per round, as a controller logs a state change
 _REFUSED_WORDS = {"builder": "the guide made no plan that could be built", "context": "the guide had too little context",
                   "unclear": "the plan did not say what to build or how to check it"}
@@ -658,6 +765,7 @@ def free_held_rows(ctx) -> None:
         _next_row(ctx, sweep=True)
     except Exception:  # noqa: BLE001  the sweep is a help; planning goes on as before
         pass
+    park_stale_rows(ctx)  # G-0666d: a row with no change for ROUNDS_BEFORE_PARK rounds frees its slot (dead letter)
 
 
 def _already_on_main(ctx, row) -> str:
