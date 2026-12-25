@@ -64,12 +64,12 @@ LINE_TODAY = "Boot today: {t} of {n} starts, {u} UU planned"
 TEXT_CEILING = "Boot ceiling of {n} goal starts reached today."
 LINE_SKIP_SLICE = "Boot: skipped, a try was already made in this slice."
 LINE_SKIP_PLAY = "Boot: skipped, {what} is still in play (not stopped, not refused). {advice}"
-ADVICE = {  # G-0619 (1i, 8g): the advice follows the state of the first goal in play; `{first}` is its id, `{task}` its task
+ADVICE = {  # G-0671 (e2e31 Fmin2, X12, Q-1320): a task line names its goal too, T-01 alone fits every goal. G-0619 (1i, 8g): the advice follows the state of the first goal in play; `{first}` is its id, `{task}` its task
     "no plan": "Plan it, or stop it with `goal stop {first}`.",
     "plan": "Its plan waits for approval (the panel decides, or you approve it); or stop it with `goal stop {first}`.",
-    "ask": "Task {task} waits for an answer: `umwayi goal answer {first} {task} yes` or `no`; or stop the goal with `goal stop {first}`.",
-    "handled": "Task {task} is with goal creation or the panel, so no answer is needed from you; or stop the goal with `goal stop {first}`.",
-    "failed": "Task {task} failed: a fix try runs by itself; or stop the goal with `goal stop {first}`.",
+    "ask": "Task {task} of goal {first} waits for an answer: `umwayi goal answer {first} {task} yes` or `no`; or stop the goal with `goal stop {first}`.",
+    "handled": "Task {task} of goal {first} is with goal creation or the panel, so no answer is needed from you; or stop the goal with `goal stop {first}`.",
+    "failed": "Task {task} of goal {first} failed: a fix try runs by itself; or stop the goal with `goal stop {first}`.",
     "run": "It is building and ends by itself; or stop it with `goal stop {first}`.",
 }
 LINE_SKIP_PLAIN = "Boot: skipped, a goal is still in play (not stopped, not refused)."

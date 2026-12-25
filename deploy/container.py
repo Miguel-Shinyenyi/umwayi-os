@@ -773,8 +773,25 @@ def signin_lines(project, states, by_cli, out, refused=None, absent=()) -> None:
         if isinstance(states.get(cli), str):  # G-0655: a probe that answered 402: signed in, out of free usage
             out(f"project {project.id}: Sign-in check: {cli} {states[cli]} (not a sign in problem)")
             continue
+        if cli.startswith("bedrock") and cli not in states:  # G-0671 (e2e31 Q-1321): a Bedrock route is never probed, so say why and what to do
+            out(f"project {project.id}: Sign-in check: {cli} not known (never probed: a probe is a paid call; the first real call shows it); "
+                + SIGNIN_REPAIR["bedrock"])
+            continue
         word = signincheck.UNKNOWN if cli not in states else (signincheck.SIGNED if states[cli] else signincheck.NOT_SIGNED)
         out(f"project {project.id}: " + (signincheck.UNKNOWN_LINE % cli if word == signincheck.UNKNOWN else f"Sign-in check: {cli} {word}"))
+
+
+SIGNIN_SLOW_S = 10  # a probe step shorter than this says nothing
+SIGNIN_TOOK_LINE = "project %s: Sign-in probes took %d s (one probe after the other; each is capped at %d s)."
+
+
+def signin_probe_line(project_id, seconds) -> str:
+    """G-0671 (e2e31 B6): one line with the time the sign in probes took, only when it was long. Numbers only; None for a bad number."""
+    try:
+        from deploy import signin_assist
+        return SIGNIN_TOOK_LINE % (project_id, int(seconds), int(signin_assist.PROBE_TIMEOUT_S)) if seconds >= SIGNIN_SLOW_S else ""
+    except (TypeError, ValueError, ImportError, AttributeError):
+        return ""
 
 
 def signin_probe(project, environ, which, runner=None, direct=False):
@@ -1280,8 +1297,12 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         if refused_logins:  # G-0666c: the probes (here and in the driver) leave these CLIs alone and say why
             environ = dict(environ or {})
             environ[REFUSED_ENV] = refused_word(refused_logins)
+        probe_from = now()
         marked = signin_marks(project, final_report.get("states") or {}, out, chown=chown, probe=signin_probe(project, environ, which), environ=environ,
                               absent=tuple(c for c in ("hermes",) if not (which or shutil.which)(c)))  # G-0578: before the loops start, no model call
+        took = signin_probe_line(project.id, now() - probe_from)  # G-0671 (e2e31 B6): 93 s of probes passed with no line; the time is said
+        if took:
+            out(took)
         if marked:  # G-0596: one fixed line says how to sign in, and that the next slice goes on by itself
             out(SIGNIN_FIX_LINE % ", ".join(marked))
         hermes_handoff(project, run, out)  # G-0404: before anything starts as the project user

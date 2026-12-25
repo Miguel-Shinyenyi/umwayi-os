@@ -207,6 +207,8 @@ def first_line(states, until=None) -> str:
         words.append(FIRST_LIMITS % until if until else "%s on" % LIMITS_NAME)  # G-0399: LIMITS PAUSED until DATE
     if (states or {}).get(MODE_NAME) is True:  # G-0390: shown only when on, so the line is as before while the shared design runs
         words.append("%s on" % MODE_NAME)
+    if (states or {}).get(NEEDS_YOU_NAME) is False:  # G-0671 (e2e31 F8): on is the default and stays as before; an owner who turned it off sees it here too
+        words.append("%s off" % NEEDS_YOU_NAME)
     return FIRST_LINE % ", ".join(words)
 
 

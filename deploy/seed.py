@@ -574,19 +574,29 @@ def place(home, root, out, project_id: str, git=None, today=None):
                 skipped += 1
                 why["symlink"] = why.get("symlink", 0) + 1
             else:
-                if not _same(path, target):
-                    _keep_copy(home, target, rel, today)
-                    changed.append(rel)
+                # G-0671 (e2e31 B5): the staged copy gets its workdir and prefix rewrites first; when the result is the file already
+                # there, nothing is kept, written or counted as rewritten (before, 49 workdirs were rewritten again every slice)
                 temp = target.with_name(target.name + ".seed-new")
                 shutil.copyfile(path, temp)
                 temp.chmod(0o600)
-                os.replace(temp, target)
+                w = r = 0
+                rewrites_new: list = []
+                if rel == "agents.yaml":
+                    w = _rewrite_workdirs(home, temp, why, rewrites_new)
+                if rel == "rules.yaml":
+                    r = _rewrite_prefixes(root, temp, why)
                 replaced += 1
                 goal_written = goal_written or rel == "main-goal.md"
-                if rel == "agents.yaml":
-                    workdirs += _rewrite_workdirs(home, target, why, rewrites)
-                if rel == "rules.yaml":
-                    prefixes += _rewrite_prefixes(root, target, why)
+                if _same(temp, target):
+                    temp.unlink()
+                else:
+                    _keep_copy(home, target, rel, today)
+                    changed.append(rel)
+                    os.replace(temp, target)
+                    workdirs += w
+                    prefixes += r
+                    if rel == "agents.yaml":
+                        rewrites.extend(rewrites_new)
                 if rel in REPLACE_TRACKED and git is not None and _hide(git, rel):
                     hidden += 1
         elif os.path.lexists(target):
