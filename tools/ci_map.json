@@ -642,6 +642,7 @@
   "tests/test_g0660_old_plan_reason.py": [],
   "tests/test_g0660_slice_end_once.py": ["umwayi.json"],
   "tests/test_g0660_user_home.py": [],
+  "tests/test_g0661_probe_usage.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

@@ -2444,6 +2444,10 @@
    "seconds": 7.0,
    "shard": 1
   },
+  "tests/test_g0661_probe_usage.py": {
+   "seconds": 7.0,
+   "shard": 2
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 7
