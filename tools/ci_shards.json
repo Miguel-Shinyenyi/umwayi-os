@@ -2580,6 +2580,22 @@
    "seconds": 6.7,
    "shard": 3
   },
+  "tests/test_g0677q2_leftover_age.py": {
+   "seconds": 6.7,
+   "shard": 1
+  },
+  "tests/test_g0677q_builds.py": {
+   "seconds": 6.7,
+   "shard": 6
+  },
+  "tests/test_g0677r_shadow.py": {
+   "seconds": 6.7,
+   "shard": 2
+  },
+  "tests/test_g0677s_creation.py": {
+   "seconds": 6.7,
+   "shard": 5
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 3
