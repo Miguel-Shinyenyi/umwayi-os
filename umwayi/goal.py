@@ -56,7 +56,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from umwayi import agents, anyproject, budget, enforce, fsutil, goalbudget, goaldocs, goalgit as gg, goallog
-from umwayi import goalclaim, goalfiles, goalpacket as gp, goalrun as gr, goalstate as gs
+from umwayi import goalclaim, goalpacket as gp, goalrun as gr, goalstate as gs
 from umwayi import gapfeed, goalfix, goalpropose as gpr, needsyou, queuedecide, roundloop
 from umwayi import goalwatch as gw, guidance, kill, logbook, rules, taskqueue, units
 from umwayi import goalwhy, goalworktree, refusalnote, roleseats, routeplatform
@@ -1392,6 +1392,7 @@ def _next_runnable(ctx, first, skipped, halted=()):
         except UmwayiError:
             continue
         if candidates:  # C3: a goal waits for the unfinished goal whose files it reads, so modules are built from the core up
+            from umwayi import goalfiles  # G-0672: here and not at the top, goalfiles reads goalrun, which imports this module through goalci
             order = goalfiles.order_map(ctx.root) if order is None else order
             if goal in order:
                 if (goal, "order") not in skipped:

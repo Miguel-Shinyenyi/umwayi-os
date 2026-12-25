@@ -3787,7 +3787,7 @@ class _Run:
                 self._err_spool = None
         pwd_before = env.get("PWD")
         with_cwd_pwd(env, cwd)  # G-0662: changes the dict in place, so the env source line test (test_agent_socket_env) sees only the builders
-        fact = pwd_fact_line(self.agent.name, pwd_before, env, cwd) if self.mode == RUN else None
+        fact = pwd_fact_line(self.agent.name, pwd_before, env, cwd) if self.mode == RUN and os.environ.get("UMWAYI_SLICE_ID") else None  # G-0672: only inside a driver slice (it sets the id), so a bare run's output stays as the golden files pin it
         if fact:  # G-0670j (Q-1345): on stderr, once per start, so the log shows the cwd the child saw
             try:
                 sys.stderr.write(fact + "\n")

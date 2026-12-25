@@ -74,6 +74,7 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 - `UMWAYI_RESEARCH`: `0` turns off the research check (`Sources:` line, research step, research block). Tests use it. Default on.
 - `UMWAYI_LOGIN_REFUSED`: a list such as `agy=symlink,grok=too_many`. The container sets it after the login copy so the driver child knows which helpers had their login files refused, and says a copy fault instead of `not signed in`.
 - `UMWAYI_SLICE_ID`: one id the driver sets in the environment of its children (the loops and the review lane). `umwayi/saidmemo.py` keys its shared memory by it, so every lane reads the same memory. Unset: the parent process id.
+- `UMWAYI_TESTER_SHELL`: the project's test command, set by `umwayi/goalrun.py` in the environment of a tester child only (removed for every other role). `umwayi/routeplatform.py` lets a read-only Copilot tester run exactly that command (`--allow-tool=shell(CMD)`) and keeps writes denied. A value with `; | & $ ( ) ' "` or an empty value is ignored and the tester keeps its shell denied.
 
 ### Secrets, paths and the web part
 
