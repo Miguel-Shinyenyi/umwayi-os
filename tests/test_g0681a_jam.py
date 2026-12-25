@@ -38,6 +38,21 @@ class SweepIdleTests(JamCase):
         folder = gs.goal_dir(self.root, goal)
         self.assertTrue((folder / "T-01.outside" / "left.txt").exists() or any(p.name.startswith("T-01.outside") for p in folder.iterdir()))
 
+    def test_the_saved_patch_applies_to_a_fresh_tree_and_the_untracked_file_is_kept(self):
+        goal = self.idle()
+        tracked = next(p for p in rs.git(self.wt(goal), "ls-files").splitlines() if p.endswith(".py"))
+        with open(self.wt(goal) / tracked, "a", encoding="utf-8") as f:
+            f.write("saved_line = 1\n")
+        (self.wt(goal) / "left.txt").write_text("work\n", encoding="utf-8")
+        self.assertEqual(gr.sweep_idle(self.root), [(goal, "T-01", "saved")])
+        folder = gs.goal_dir(self.root, goal)
+        patch = next(folder.glob("T-01.outside*.patch"))
+        self.assertEqual((patch.with_suffix("") / "left.txt").read_text(encoding="utf-8"), "work\n")
+        gg.make_fix(self.root, self.branch(goal))  # a fresh tree on the task branch, as the next try makes it
+        rs.git(self.wt(goal), "apply", "--check", str(patch))  # raises when the patch does not apply
+        rs.git(self.wt(goal), "apply", str(patch))
+        self.assertIn("saved_line = 1", (self.wt(goal) / tracked).read_text(encoding="utf-8"))
+
     def test_a_clean_tree_behind_the_tip_is_given_back_and_a_tree_not_held_by_the_branch_is_not(self):
         goal = self.idle()
         rs.git(self.wt(goal), "checkout", "-q", "--detach", "HEAD~1")  # behind: the branch holds this head

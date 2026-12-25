@@ -25,9 +25,9 @@ Causes found in the code, each reproduced in `tests/test_g0681a_jam.py`:
 - 2026-12-25 The try says "starts" only when a slot exists: the sweep runs before the announcement and again inside the try, so the promise is true or not made.
 - 2026-12-25 A start clears its own leftover (clean tree removed, changes saved, branch parked as a kept name). A yes on a leftover means run again from the packet, so the branch that holds work is parked at once, not after 24 h. Pins changed on purpose: `tests/test_g0679c_close.py` (the promise line) and `tests/goal/test_worktree_cleanup.py` (a dirty idle tree is now saved, so the cap that holds is a held task lock). The registration prune of G-0520 is untouched and stays once per task.
 - 2026-12-25 A planning start checks the cap before it takes a goal id, so a refused start burns no id.
+- 2026-12-25 Owner decision (via the coordinator): a saved patch plus the untracked files is enough. No work is lost and no new git write command is whitelisted. A test applies the saved patch to a fresh tree with `git apply --check` to prove it restores.
 
 ## Open questions
 
-- A dirty tree is saved as a patch, not committed to a kept branch (no new git write command is whitelisted). Is a patch enough, or should the sweep checkpoint-commit onto a kept branch?
-- Jenkins Workspace Cleanup and Bazel reuse a workspace between runs instead of removing it; whether idle trees should be reused for the next task of the same goal rather than removed is not decided.
+- Jenkins Workspace Cleanup and Bazel reuse a workspace between runs instead of removing it; reusing an idle tree for the next task of the same goal is accepted and not built now: the sweep must free slots at once, and a reused tree would need its own state check and lock rules.
 - Gap row rounds counted for a planning run that never started (B8) belong to `gapfeed.py`, owned by another builder.
