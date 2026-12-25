@@ -88,10 +88,15 @@ class SameInputIsNotAskedTwice(Base):
         self.assertGreater(len(self.calls), n)
 
     def test_the_note_of_a_recheck_is_part_of_the_input(self):
+        # G-0674a (F4, B8): changed on purpose. A judge that ACCEPTED the same plan is not asked again because a recheck note was added; a
+        # judge that rejected is (see tests/test_g0674a_panel.py). A reject is still asked again with the note.
+        self.answers = {"a": ("reject", ("scope",)), "b": ("accept", ("ok",))}
         self.vote()
         n = len(self.calls)
         self.vote(note="The last vote of this plan split.")
-        self.assertEqual(len(self.calls), 2 * n)
+        self.assertGreater(len(self.calls), n)
+        self.assertIn("a", self.calls[n:])
+        self.assertNotIn("b", self.calls[n:], "the accepting judge is not asked again")
 
     def test_the_context_line_is_said_once_per_slice_per_judge(self):
         self.vote(data="plan one")

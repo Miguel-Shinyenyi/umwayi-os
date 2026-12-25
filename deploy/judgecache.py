@@ -35,6 +35,20 @@ def key(agent, subject, question, data, note="", others=(), scope_note="") -> st
     return hashlib.sha256(body.encode("utf-8", "replace")).hexdigest()[:32]
 
 
+def plan_key(agent, subject, question, data) -> str:
+    """G-0674a (F4, B8): the identity of the input alone: the judge, the subject, the question and the plan text, without the notes of a
+    recheck. An accept stored under it is the judge's verdict on that plan and not on a note."""
+    return "p:" + key(agent, subject, question, data)
+
+
+def get_accept(root, k):
+    """G-0674a: the accept (never a reject) a judge gave in this slice to this exact input (`plan_key`), or None. Counts one reuse. A reject, a
+    silent judge and an unclear one are asked again: only a verdict that cannot change is kept (as a merge queue keeps a passed check for the
+    same head commit)."""
+    got = get(root, k)
+    return got if got is not None and got.verdict == panel.ACCEPT else None
+
+
 def _read(root) -> dict:
     stamp = ""
     try:

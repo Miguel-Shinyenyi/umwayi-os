@@ -628,6 +628,27 @@ def _twin_in_work(ctx, row, planned, others):
     return None
 
 
+ROW_ORDER_LINE = "Goal creation: row pick order: %s. Rule: gap rows first, the row that holds most tasks first, then the oldest."
+_ROW_ORDER_SAID: set = set()  # (root, ids) said in this process: a changed order is said again, the same one once
+MAX_ROW_ORDER = 8
+
+
+def _say_row_order(ctx, rows, blocking, sweep) -> None:
+    """G-0674a (C7, e2e 31: old fix_cap rows were picked in an order nothing said): one fixed line with the first rows in the order `_next_row`
+    takes them and, for a gap row, the number of tasks that wait behind it. Said once for each order; never for a sweep or fewer than two rows."""
+    try:
+        if sweep or len(rows) < 2:
+            return
+        ids = tuple(r.id for r in rows[:MAX_ROW_ORDER])
+        if (str(ctx.root), ids) in _ROW_ORDER_SAID:
+            return
+        _ROW_ORDER_SAID.add((str(ctx.root), ids))
+        shown = [f"{r.id} (gap, {blocking.get(r.id, 0)} waiting)" if gapfeed.MARK in r.title else r.id for r in rows[:MAX_ROW_ORDER]]
+        ctx.say(ROW_ORDER_LINE % (", ".join(shown) + (f" and {len(rows) - MAX_ROW_ORDER} more" if len(rows) > MAX_ROW_ORDER else "")))
+    except Exception:  # noqa: BLE001  a line never stops the pick
+        pass
+
+
 def _next_row(ctx, sweep=False):
     """The open task row `goal next` plans from, or None (the owner, 2026-12-12: no duplicate work, and no row planned
     over and over). Oldest first. A gap row that asks the owner to decide (`taskqueue.asks_the_owner`) goes round goal
@@ -655,6 +676,7 @@ def _next_row(ctx, sweep=False):
     opened = taskqueue.open_tasks(ctx.root)
     blocking = {r.id: gapfeed.blocked_by(ctx.root, r.title) for r in opened if gapfeed.MARK in r.title}  # G-0652: the row that holds most tasks first
     rows = sorted(opened, key=lambda r: (gapfeed.MARK not in r.title, -blocking.get(r.id, 0)))  # stable: the oldest first within each kind and count
+    _say_row_order(ctx, rows, blocking, sweep)  # G-0674a (C7)
     for row in rows:
         if sweep and gapfeed.MARK not in row.title:
             continue

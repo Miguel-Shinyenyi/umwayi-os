@@ -817,6 +817,8 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
     def _prep(agent, others, scope_note):
         ck = judgecache.key(agent, subject, question, data, note, others, scope_note)  # G-0640 (a): the same input is not asked twice in a slice
         hit = judgecache.get(root, ck)
+        if hit is None and (note or others or scope_note):  # G-0674a (F4, B8): a recheck note changes the key, but a judge that accepted this same plan is not asked again; the silent and the differing judge are
+            hit = judgecache.get_accept(root, judgecache.plan_key(agent, subject, question, data))
         if hit is not None:
             if out is not None and judgecache.first_said(root, agent, "reuse " + str(subject)):  # G-0654: one line per judge and subject per slice, not one per ask
                 out(LINE_REUSED % (agent, subject, hit.verdict + (", " + ", ".join(hit.codes) if hit.codes else "")))
@@ -855,10 +857,12 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
             v = panel.parse_verdict(reply, n)
             if v is not None and "unclear" not in v.codes:
                 judgecache.put(root, ck, v)
+                judgecache.put(root, judgecache.plan_key(agent, subject, question, data), v)
             return v
         v, how = panel.parse_lenient(reply, n)  # G-0440: a bad answer is a verdict, only no text at all is silent
         if how == "strict" and isinstance(v, panel.Verdict):
             judgecache.put(root, ck, v)
+            judgecache.put(root, judgecache.plan_key(agent, subject, question, data), v)  # G-0674a
         if how == "unclear":
             out(LINE_UNCLEAR.format(agent=agent))
         elif how == "read":

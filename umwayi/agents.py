@@ -1823,7 +1823,7 @@ def build_argv(agent: Agent, mode: str, command_path: str, root: Path, python: s
         if agent.platform == "kiro":
             return _assert_allowed([command_path, "login"], platform=agent.platform), None
         raise UsageError(LOGIN_ONLY)
-    if agent.platform == "opencode":  # the chat and (W9.13) a run: always `opencode acp`, never `opencode run`, never a shell
+    if agent.platform == "opencode":  # the chat and (W9.13) a run: always `opencode acp`, never `opencode run`, never a shell  # G-0674a (F11, Q-1339): so `opencode run --session` is never started; the session is `session/load` over ACP (`_acp_run`, `opencodesession`)
         return _assert_allowed([command_path, "acp"], platform=agent.platform), None
     if is_claude_acp(agent, mode):
         # command_path is node here; the adapter is the fixed path, never looked up through PATH or npx

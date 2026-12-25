@@ -1684,6 +1684,30 @@ def _plan_outcome(root, goal):
     return True if states and all(x == "merged" for x in states) else None
 
 
+def _fixed_later(root, goal, task=None) -> bool:
+    """G-0674a (Q-1312): True when a task of the goal (or this one task) needed a fix try before it ended: the panel approved a thing that had
+    to be repaired afterwards, so a `merge` row of it must not count as a clean match (`panel.may_turn_on`). Read from the `fix_try` events
+    only. A fault says False: nothing is claimed."""
+    try:
+        from umwayi import fsutil, goalfix, goallog, goalstate as gs
+        for t in ([task] if task else gs.list_tasks(root, goal)):
+            p = gs.events_path(Path(root), goal, t)
+            if p.exists() and goalfix.try_results(goallog.read(fsutil.read_regular(p, goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]):
+                return True
+    except Exception:  # noqa: BLE001
+        pass
+    return False
+
+
+def _answer_outcome(state, shadow) -> bool | None:
+    """G-0674a (Q-1313): what the owner would have said about an answer the panel gave, read from the task. `needs owner` is not known yet.
+    In shadow mode the task's own end counts (canary rule of `_plan_outcome`): `failed` or `stopped` is a No, any other state a Yes. Outside it
+    only `stopped` is a No, as before."""
+    if state == "needs owner":
+        return None
+    return state not in ("stopped", "failed") if shadow else state != "stopped"
+
+
 def settle(root, file=RESULTS) -> int:
     """Fill in what the owner really did for the vote rows that still wait for it: a plan that is approved now is a yes,
     one that was stopped, refused or timed out is a no; a task that left `needs owner` for `queued` was answered yes,
@@ -1707,12 +1731,13 @@ def settle(root, file=RESULTS) -> int:
                     yes = _plan_outcome(root, parts[1])  # G-0651: no owner decision comes in shadow mode, the outcome is the match
             else:
                 state = gs.read_task(Path(root), parts[1], parts[2])["state"]
-                yes = None if state == "needs owner" else state != "stopped"
+                yes = _answer_outcome(state, panelbackup.shadow_on(root))  # G-0674a (Q-1313)
         except Exception:  # noqa: BLE001  a goal that cannot be read stays pending
             continue
         if yes is None:
             continue
-        settled = panel.vote_row(parts[0], parts[1], parts[2] if len(parts) > 2 else None, r["panel"], yes)
+        settled = panel.vote_row(parts[0], parts[1], parts[2] if len(parts) > 2 else None, r["panel"], yes,
+                                 fixed_later=bool(yes) and r["panel"] == panel.MERGE and _fixed_later(root, parts[1], parts[2] if len(parts) > 2 else None))
         for name in ("round", "votes", "judges", "builder", "same_helper", "word", "seed"):
             if name in r:
                 settled[name] = r[name]

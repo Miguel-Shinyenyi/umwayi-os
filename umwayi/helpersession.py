@@ -21,6 +21,7 @@ Flags are the platforms' own, read from their `--help` on 2026-12-18: Claude Cod
 `chat --resume` ("Resume the most recent conversation from this directory"). Every helper is ASSUMED to resume until a real
 run shows it cannot (the owner, 2026-12-18): `NO_RESUME` lists the platforms a recorded fact shows cannot. That list has no entry yet.
 OpenCode runs as `opencode acp`, whose help shows no session flag; the other CLIs have no run path here yet.
+G-0674a: an OpenCode agent keeps its session another way: over ACP `session/load` of the id in `umwayi/opencodesession.py` (no `opencode run --session` is started anywhere), so it is not in PLATFORMS and `deploy/judgeprime.session_state` reads that id.
 """
 from __future__ import annotations
 

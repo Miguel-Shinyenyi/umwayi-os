@@ -667,6 +667,7 @@
   "tests/test_g0672r_helpers.py": [],
   "tests/test_g0673s_dup.py": ["tools", "umwayi.json"],
   "tests/test_g0673t_probe.py": [],
+  "tests/test_g0674a_panel.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

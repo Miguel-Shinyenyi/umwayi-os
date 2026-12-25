@@ -124,6 +124,8 @@ LINE_SKIP = "Panel skipped {kind} {ident}: {word}."  # G-0538: one line per wait
 MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper runs
 REVET_MAX_DAYS = 3  # G-0401 (Q-1155): a plan that waited longer than this is stopped by the panel at the start of a slice
 REVET_HEAD = "Re-vet: {n} waiting plans, {m} voted, {k} stopped."
+REVET_ORDER = "Panel pick order of {n} waiting plans: {items}. Rule: the plan with the most tasks behind it first, then the newest goal."  # G-0674a (Q-1335, Q-1333)
+MAX_ORDER_SHOWN = 8
 REVET_VOTED = "Re-vet: goal {goal} plan voted again, result {word}."
 REVET_STOPPED = "Re-vet: goal {goal} stopped by the panel ({reason})."
 SLICE_S = 6 * 3600
@@ -1709,7 +1711,7 @@ class Driver:
         plans were voted again."""
         try:
             state = rootstate.read(self.root, self.today())
-            waiting = sorted(state.plans or (), reverse=True)
+            waiting = self.plan_pick_order(sorted(state.plans or (), reverse=True))  # G-0674a (Q-1335): a plan that holds a build is judged before one that holds none
             if not waiting or self._vote_skipped() is not None:
                 return 0
             from deploy import panelstep
@@ -1726,6 +1728,9 @@ class Driver:
             if self.post is not None:
                 kw["post"] = self.post
             lines, voted, stopped = [], 0, 0
+            if len(waiting) > 1:  # G-0674a (C7, Q-1333): the order is said once, with the number of tasks that wait behind each plan
+                self.out(REVET_ORDER.format(n=len(waiting), items=", ".join(f"{g} ({self.plan_blocks(g)})" for g in waiting[:MAX_ORDER_SHOWN])
+                                            + (f" and {len(waiting) - MAX_ORDER_SHOWN} more" if len(waiting) > MAX_ORDER_SHOWN else "")))
             for pos, goal in enumerate(waiting):
                 if goal in done_today or voted >= MAX_JUDGED:
                     self.skip_say("plan", goal, "revet_done" if goal in done_today else "plan_cap")
@@ -1747,6 +1752,7 @@ class Driver:
                     with open(marker, "a", encoding="utf-8") as f:
                         f.write(goal + "\n")
                 except OSError:
+                    self.skip_say("plan", goal, "marker_unwritable")  # G-0674a (Q-1333): every route of a plan says a word
                     continue
                 age = self._plan_age_days(goal)
                 if auto and age is not None and age > REVET_MAX_DAYS:
@@ -1779,6 +1785,24 @@ class Driver:
         except Exception as e:  # noqa: BLE001  the class only, never the text (G-0666b: but a PanelError, whose text is a fixed umwayi sentence)
             self.out(f"Project {self.p.id}: the waiting plans could not be voted again ({_fault_words(e)}).")
             return 0
+
+    def plan_blocks(self, goal) -> int:
+        """G-0674a (Q-1335): how many unfinished tasks wait behind this waiting plan (`gapfeed.blocked_by`: the tasks of the goal that are not merged
+        or dropped). 0 for a goal with none or one that cannot be read. Never raises."""
+        try:
+            from umwayi import gapfeed
+            return gapfeed.blocked_by(self.root, goal)
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def plan_pick_order(self, waiting) -> list:
+        """G-0674a (Q-1335, Q-1333, C7): `waiting` (newest goal first) ordered so a plan that blocks a build is judged first: the most tasks
+        behind it first, a stable sort, so the newest goal first within equal counts, as before. Same idea as the merge queue that takes the
+        item other items wait for first. Never raises: on a fault the order stands."""
+        try:
+            return sorted(waiting, key=lambda g: -self.plan_blocks(g))
+        except Exception:  # noqa: BLE001
+            return list(waiting)
 
     def start_judge_slice(self) -> None:
         """G-0453: a new slice stamp for `deploy/judgeslice.py`: the judges out for the last slice are in again."""

@@ -712,8 +712,9 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
                 seen = f"could not run: {notes[f'{name}_fault']}"
             if seen and "usage refresh failed" in seen:  # G-0647 (e2e29): Muse's usage call failed; that alone does not prove a sign in problem
                 states.pop(name, None)  # G-0655: so it is not marked, not told to the owner and not said "not signed in": it is not known
-                lines.append(f"project {project.id}: helper {name}: usage check failed ({seen}); a sign in problem is not proven (repair if it is: "
-                             f"{SIGNIN_REPAIR[name]}).")
+                seen = re.sub(r"\s*\(<redacted>\)", "", seen)  # G-0674a (F3): the scrubbed rest of the usage text says nothing; the state word below does
+                lines.append(f"project {project.id}: helper {name}: usage check failed ({seen}), state {STATE_NOT_KNOWN}; a sign in problem is not proven "
+                             f"(repair if it is: {SIGNIN_REPAIR[name]}).")
             else:
                 lines.append(f"project {project.id}: helper {name}: not signed in" + (f" ({seen})" if seen else "")
                              + f" (repair: {SIGNIN_REPAIR[name]}).")
@@ -977,12 +978,35 @@ def _and(words) -> str:
     return ", ".join(words[:-1]) + " and " + words[-1] if len(words) > 1 else "".join(words)
 
 
-def panel_short_line(project_id, signed: int, unchecked: int = 0, platforms=None) -> str:
+STATE_NOT_KNOWN = "not_known"  # G-0674a (F3, B1, X14): one word set for a panel helper that does not sit: not_known, not_signed_in, off (shadow.SEAT_WORDS names the others)
+
+
+def sit_out_words(report, platforms, environ=None) -> dict:
+    """G-0674a: {helper: word} for each panel helper that is not signed in and is not counted as unchecked: `off` when the owner switched its CLI
+    off, `not_signed_in` for a clear no, `not_known` for no clear answer (a usage check that failed, a late or refused probe). Never raises."""
+    found = {}
+    try:
+        states = report.get("states", {})
+        for name in platforms:
+            if not cli_on(name, environ):
+                found[name] = "off"
+            elif states.get(name) is False:
+                found[name] = "not_signed_in"
+            elif name not in states and name in HELPER_COMMANDS and name != "opencode":
+                found[name] = STATE_NOT_KNOWN
+    except Exception:  # noqa: BLE001
+        return {}
+    return found
+
+
+def panel_short_line(project_id, signed: int, unchecked: int = 0, platforms=None, sits_out=None) -> str:
     """The panel needs one helper each of the platforms of the project's panel names (Q-1254; `platforms` from `panel_helpers_of`,
     the old three when None). A panel helper with no status command (OpenCode) is named as not checked: it is neither counted as
     signed in nor said to be out."""
     platforms = tuple(platforms) if platforms else PANEL_HELPERS
     need = f"the panel needs one helper each of {_and(platforms)}"
+    if sits_out:  # G-0674a: the same words in every line that names a helper that does not sit (a log said usage check failed, not known and switched off for one helper)
+        need += "; sitting out: " + ", ".join(f"{n} ({w})" for n, w in sorted(sits_out.items()))
     if unchecked:
         return (f"project {project_id}: {signed} of {len(platforms)} panel platforms signed in, {unchecked} not checkable (no status "
                 f"command, so it is judged by its login files and by use): {need}.")
@@ -1274,7 +1298,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     # a deferred check says nothing yet, and with sign in files to install the OpenCode answer comes after the import
     held = report["deferred"] or bool(logins and report["unchecked"])
     if report["installed"] and report["signed"] < len(panel_cmds) and not held:
-        out(panel_short_line(project.id, report["signed"], report["unchecked"], panel_cmds))
+        out(panel_short_line(project.id, report["signed"], report["unchecked"], panel_cmds, sit_out_words(report, panel_cmds, environ)))
     # the owner's own folder, or none: a project never reads another user's folder, and has no fallback to the admin's
     login_base = login_store.owner_base(logins, getattr(project, "owner", None)) if logins else None
     on_volume = login_store.present(login_base) if logins else {}
@@ -1335,7 +1359,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             for text in again["lines"]:
                 out(text)
             if held and again["signed"] < len(panel_cmds):  # the line that was held back, now with real counts
-                out(panel_short_line(project.id, again["signed"], again["unchecked"], panel_cmds))
+                out(panel_short_line(project.id, again["signed"], again["unchecked"], panel_cmds, sit_out_words(again, panel_cmds, environ)))
             if sign_in_problem(again) is not None:
                 out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[NO_SIGN_IN]}. Nothing was started.")
                 return dict(result, exit=3, why=NO_SIGN_IN)
