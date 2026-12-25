@@ -213,6 +213,19 @@ def feed(root, goal, task, reason, facts, when):
         return None
 
 
+LINE_FULL_ONCE = ("Gap not queued for goal %s task %s (reason %s): %d of %d gap rows are open (held by %s). "
+                  "It is queued when a slot frees; a row with no change for %d rounds is parked.")
+_FULL_SAID: set = set()  # (root, goal, task, word) said in this process: one line, as a controller logs a state change
+
+
+def _say_full_once(root, goal, task, word) -> None:
+    key = (str(root), goal, task, word)
+    if key in _FULL_SAID:
+        return
+    _FULL_SAID.add(key)
+    say(LINE_FULL_ONCE % (goal, task, word, open_count(root), MAX_OPEN, holders(root), ROUNDS_BEFORE_PARK))
+
+
 def feed_failed(root, goal, task, reason, capped, when):
     """G-0502: a task that stays `failed` and that no fix try works on any more (the cap of failed tries is reached, or the
     loop reached it with no try to ask for) becomes one queue row, the same way as a wait. `capped` gives the word `fix_cap`;
@@ -231,6 +244,7 @@ def feed_failed(root, goal, task, reason, capped, when):
         if closed_gap(root, text):
             return None  # G-0506: this failed task went round goal creation and its row is closed (done or discarded): not fed again
         if len(held_rows(root)) >= MAX_OPEN and taskqueue.find_open(root, "task", text) is None:
+            _say_full_once(root, goal, task, word)  # G-0666d (B20): a halted goal that gets no row says why, once
             return None
         row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
         if added:
@@ -406,6 +420,55 @@ def take(root, goal, task, reason, word, tip=None) -> int | None:
     passes = old.get("passes", 0) + 1 if old.get("word") == word else 1
     data[_key(goal, task, reason)] = {"word": word, "passes": min(passes, 10000), "tip": tip if tip is not None else old.get("tip", "")}
     return passes if _save(root, data) else None
+
+
+# G-0666d (e2e31): five gap rows held every slot, 20 goals waited for a free row, each row waited for goal creation and goal creation waited
+# for a vote that had one judge. A row with no progress held its slot for ever. Method copied from a work queue with a dead letter queue
+# (Amazon SQS `maxReceiveCount`, Sidekiq retries): an item that is taken again and again with no change is parked after a fixed number of
+# tries, visibly, and it holds no worker slot. Nothing is deleted: the row is closed with a fixed word, stays in the closed list and is
+# never fed again (`closed_gap`). A round is ROUND_S seconds; a row that shows the same state for ROUNDS_BEFORE_PARK rounds (3: half of the
+# 6 rounds a live row gets, so at least 30 minutes) is parked. The number is an owner choice and may be replaced.
+STALE_FILE = ".umwayi/gap-stale.json"
+ROUNDS_BEFORE_PARK = 3
+ROUND_S = 600  # the same number as `roundloop.ROUND_WAIT_S` (a test pins it); this module imports no roundloop
+PARK_WORDS = ("gap_goal_missing", "gap_goal_halted", "gap_no_progress")
+LINE_PARKED = "Gap row %s parked (%s): no change for %d rounds, so its slot is free. The row stays listed as closed and is not fed again."
+
+
+def stale_rounds(root, row_id, sig, now) -> int:
+    """Count one more round of no change for an open gap row and return the rounds so far (0 when the state changed or the
+    first time it is seen). `sig` is the fixed text of the state of the row. Never raises; an unwritable record counts 0."""
+    try:
+        path = Path(root) / STALE_FILE
+        try:
+            data = json.loads(fsutil.read_regular(path, MAX_FILE + 1).decode("utf-8"))
+        except (OSError, UmwayiError, ValueError):
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        old = data.get(row_id) if isinstance(data.get(row_id), dict) else {}
+        if old.get("sig") != sig or not isinstance(old.get("rounds"), int) or not isinstance(old.get("last"), int):
+            data[row_id] = {"sig": sig, "rounds": 0, "last": int(now)}
+        elif int(now) - old["last"] >= ROUND_S:
+            data[row_id] = {"sig": sig, "rounds": min(old["rounds"] + 1, 1000), "last": int(now)}
+        else:
+            return old["rounds"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fsutil.atomic_write(path, (json.dumps(data, sort_keys=True) + "\n").encode("utf-8"), mode=0o600)
+        return data[row_id]["rounds"]
+    except Exception:  # noqa: BLE001  no record is no round
+        return 0
+
+
+def stale_forget(root, keep) -> None:
+    """Drop the records of rows that are not in `keep` (closed or gone). Never raises."""
+    try:
+        path = Path(root) / STALE_FILE
+        data = json.loads(fsutil.read_regular(path, MAX_FILE + 1).decode("utf-8"))
+        if isinstance(data, dict) and any(k not in keep for k in data):
+            fsutil.atomic_write(path, (json.dumps({k: v for k, v in data.items() if k in keep}, sort_keys=True) + "\n").encode("utf-8"), mode=0o600)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def tip_of(root, goal, task, reason) -> str:

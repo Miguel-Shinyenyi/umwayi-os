@@ -87,7 +87,7 @@ class CapFull(Waits):
         goal = self.parked(self.cap_goal, "exit_code", "exit_code")
         fill(self.root, self.when)
         got, given = self.run_vote(goal)
-        self.assertEqual((got, given), (panelstep.HANDED, []), self.out)
+        self.assertEqual((got, given), (panelstep.WAITING, []), self.out)  # G-0666d: no gap row is open, so not `handed_to_goal_creation`
         self.assertEqual(self.left(), [])
         self.assertIn("Handled, no action for you: goal %s task T-01 waits for a free gap row (5 of 5 open, held by %s)" % (goal, gapfeed.holders(self.root)), self.out)
 

@@ -1746,6 +1746,18 @@ def _auto_words(root, goal: str, task: str) -> list:
 
 GAP_REASONS = ("fix_cap", "leftover")  # G-0545: the waits whose table row is a gap row for goal creation
 HANDED = "handed_to_goal_creation"
+WAITING = "waiting_for_gap_row"  # G-0666d: the wait is held (`gapfeed.take`) but its gap row is not open: the cap is full, or the row is rewritten
+
+
+def hand_word(root, goal: str, task: str) -> str:
+    """G-0666d (e2e31, B24: eight goals were said to be `handed_to_goal_creation` and none had a gap row): the word for a wait that the
+    panel took. HANDED only when the gap row of the wait is open (`goal.handled_gap`), else WAITING. Never raises."""
+    try:
+        from umwayi import goal as gl
+        reason = reason_of(root, goal, task)
+        return HANDED if gl.handled_gap(Path(root), goal, task, reason) is not None else WAITING
+    except Exception:  # noqa: BLE001  no answer is the weaker word
+        return WAITING
 LINE_LEFT = "Panel: %s %s reason %s is left to the owner: %s"
 LINE_HANDED = "Answered by the panel, nothing for you: goal %s task %s cause %s: gap row %s is with goal creation (round %d of %d)"
 LINE_FULL = "Handled, no action for you: goal %s task %s waits for a free gap row (%d of %d open, held by %s)"
@@ -2186,8 +2198,10 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
             # G-0545: the table (docs/panel.md, Stuck tasks and who answers) says a `fix_cap` or `leftover` wait that no builder swap or
             # clean up answers goes to goal creation as a gap row. Both judges said so: the panel does it now, in this slice.
             left = _settle_gap(root, goal, task, reason, when, out, give, environ, roles.judges, panel.shadow_gate_open(rows, "answer", needed, panelbackup.shadow_on(root)))
-            if left in ("handed", "waits"):
+            if left == "handed":
                 return HANDED
+            if left == "waits":
+                return WAITING  # G-0666d (B24): no gap row is open yet, so the word `handed_to_goal_creation` would be false
             if left in ("answered_yes", "answered_no"):
                 return left
             word_why = left

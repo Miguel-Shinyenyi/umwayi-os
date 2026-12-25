@@ -2271,6 +2271,9 @@ def _wants_plan(ctx, goal, held=None, gap=False):
     if _plan_waits(ctx) and not gap:
         held.append("a waiting plan")
         return None
+    if gap and _ready_total(ctx) >= _max_ready_plans():  # G-0666d (e2e31: 4 of at most 3 ready): a gap row passes a waiting plan, never the cap itself
+        held.append("enough plans ready")
+        return None
     if _queued_count(ctx) >= MIN_QUEUED and not gap:
         held.append("queued tasks")
         return None
