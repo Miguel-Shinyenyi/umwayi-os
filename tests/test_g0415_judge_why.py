@@ -140,7 +140,7 @@ class RetryTests(unittest.TestCase):
             if len(calls) == 2:
                 raise OSError("down")
             return "prose"
-        self.assertEqual(self.log(inner).run("/r", "u-muse", prompt()), judgelog.GAVE_NOTHING)  # G-0446: "prose" has no verdict word: a real reject, unclear
+        self.assertEqual(self.log(inner).run("/r", "u-muse", prompt()), "")  # G-0681d on purpose: "prose" has no verdict word: an abstention (no text for the vote to read as a reject), not a reject
 
     def test_retry_can_be_turned_off(self):
         fake = Fake(["prose", line(GOOD)])

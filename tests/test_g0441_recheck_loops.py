@@ -198,7 +198,7 @@ class PullRequestVoteTests(unittest.TestCase):
         jl = judgelog.JudgeLog(out.append, inner=lambda root, agent, prompt: "just some prose here", retry=False)
         with mock.patch.object(judgelog.failurectx, "note") as note:
             jl.run("/tmp", "a", "Prompt\nNonce: " + self.NONCE)
-        self.assertTrue(any("Panel judge a: gave no verdict line, counted as reject (unclear)" in l for l in out), out)
+        self.assertTrue(any("Panel judge a: gave no verdict line, counted as an abstention (unclear)" in l for l in out), out)  # G-0681d on purpose: an abstention, not a reject
         self.assertFalse(any("no verdict line (reply" in l for l in out))
         note.assert_not_called()
 

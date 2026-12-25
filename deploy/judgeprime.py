@@ -34,8 +34,8 @@ SHAPE = (
     "Always end with one verdict line, even when unsure."
 )
 LINE_NEW = "Panel: judge %s session primed (new session)."
-LINE_NEW_DAY = "Panel: judge %s session primed (resumed, not primed today)."
-LINE_HELD = "Panel: judge %s session primed (resumed, already primed)."
+LINE_NEW_DAY = "Panel: judge %s session primed (resumed, first vote of the day)."  # G-0681d: one meaning, a primer that ran
+LINE_HELD = "Panel: judge %s session primed (resumed, already primed)."  # G-0681d: kept for tests of old text; no longer said (a line only when priming did work, as a CI log folds a step that did nothing)
 LINE_FAILED = "Panel: judge %s session primer failed, the vote goes on."
 LINE_OUT = "Panel: judge %s primer ended in %s, the vote is not asked."  # G-0476: a fixed class word, never the run's text
 OUT_CLASSES = ("usage_limit", "refused", "no_login")  # G-0476: a primer that ends so makes the ask fail at once too: it is not sent
@@ -45,7 +45,7 @@ PRIMER_SLOW_S = 45  # G-0507 (e2e twelve: droid spent 60.6 s on a primer that en
 HOLD_S = 6 * 3600  # G-0507: an agent that refused with `used up` words and no return time, asked again after its first mark, is held out this long
 REFUSED_FILE = ".umwayi/judges-refused.json"  # G-0507: per agent, the epoch until which a refusal with no return time counts (24 hours)
 REFUSED_WINDOW_S = 24 * 3600
-LINE_HOLD = "Panel judge %s: held out for 6 hours after a refusal without a return time"
+LINE_HOLD = "Panel judge %s: held out for 6 hours after a refusal without a return time"  # G-0681d: the time and the tag come from the said line (`shadow.SAY`), not from the text
 LINE_SKIP = "Panel judge %s: primer skipped, it is out until %s."
 
 
@@ -218,8 +218,7 @@ def before_vote(root, name: str, helper: str, prompt: str, turn, resume_platform
         day = today()
         resumed = bool(record and record.get("count", 0) > 0)
         if resumed and record.get(helpersession.PRIMED_KEY) == day:
-            out(LINE_HELD % name)
-            return prompt
+            return prompt  # G-0681d: priming did no work, so no line (the two lines "not primed today" and "already primed" disagreed in e2e33)
         try:
             ok = turn(primer_text()) == 0
         except Exception:  # noqa: BLE001  a primer that fails never fails the vote

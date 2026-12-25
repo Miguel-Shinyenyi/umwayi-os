@@ -974,6 +974,11 @@ class Driver:
             self.out(rolerotation.candidates_line(counts))
             if rolerotation.thin_roles(counts):
                 self.out(rolerotation.LINE_FEW)
+            from umwayi import roleseats
+            for kind in ("guide",):  # G-0681d: a seat with fewer than two agents left says why (the reasons, counted)
+                drawn, total, _why = roleseats.pool_counts(self.root, kind)
+                if total and drawn < 2:
+                    self.out(roleseats.pool_line(self.root, kind))
         except Exception:  # noqa: BLE001
             pass
 

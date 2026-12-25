@@ -416,11 +416,46 @@ LINE_OFF_WHY = "the CLI is switched off"
 _SKIP_SAID: set = set()  # G-0677u: (root, line) said in this process with `once`
 
 
-def skip_lines(root, names, now=None, home=None, environ=None, once=False) -> list:
+SKIP_SAID_FILE = ".umwayi/skip-said.json"  # G-0681d: the skip lines said in this slice (the loops and the panel are separate programs)
+SLICE_FILE = ".umwayi/judges-out-slice.json"  # the slice stamp is kept by deploy/judgeslice.py; read here as data (as umwayi/agentresults.py does)
+MAX_SKIP_SAID = 60
+
+
+def _slice_stamp(root) -> str:
+    try:
+        return str(json.loads(fsutil.read_regular(Path(root) / SLICE_FILE, 65536).decode("utf-8")).get("slice") or "")
+    except (OSError, UmwayiError, ValueError, AttributeError):
+        return ""
+
+
+def _said_in_slice(root, lines) -> list:
+    """G-0681d (e2e33: `Draw: u-muse, u-muse-build, u-muse2 skipped` six times in a slice): the lines of `lines` not said yet in this slice,
+    and they are recorded. The slice stamp is the one of `deploy/judgeslice.py`; with none (a run by hand, a test) nothing is held back."""
+    stamp = _slice_stamp(root)
+    if not stamp:
+        return list(lines)
+    path = Path(root) / SKIP_SAID_FILE
+    try:
+        rec = json.loads(fsutil.read_regular(path, 65536).decode("utf-8"))
+        known = [x for x in rec.get("lines", []) if isinstance(x, str)] if rec.get("slice") == stamp else []
+    except (OSError, UmwayiError, ValueError, AttributeError):
+        known = []
+    fresh = [x for x in lines if x not in known]
+    if fresh:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fsutil.atomic_write(path, (json.dumps({"slice": stamp, "lines": (known + fresh)[-MAX_SKIP_SAID:]}, sort_keys=True) + "\n").encode("utf-8"), 0o600)
+        except (OSError, UmwayiError, ValueError):
+            pass
+    return fresh
+
+
+def skip_lines(root, names, now=None, home=None, environ=None, once=None) -> list:
     """G-0677u (e2e 32 said seven identical lines per draw): ONE line per reason, the names grouped, `Draw: A, B skipped: REASON`. One
     name gives the old `Draw: NAME skipped: REASON`. A name that has a live readiness mark, or whose own CLI is switched off (G-0585:
-    the owner's switch is read the same way in every draw), is listed. With `once` a line already said in this process is not said again
-    (the way journald says a repeated message once). Fixed words and agent names only."""
+    the owner's switch is read the same way in every draw), is listed. With `once` True a line already said in this process is not said again
+    (the way journald says a repeated message once). G-0681d: with `once` None (the default) a line is said once per slice when a slice is
+    running (a slice stamp exists), as every caller wants; with `once` False every line is returned. Fixed words and agent names only."""
     got = not_ready(root, now, home)
     names = [n for n in dict.fromkeys(names) if isinstance(n, str)]
     off = switched_off(root, names, environ)
@@ -429,11 +464,13 @@ def skip_lines(root, names, now=None, home=None, environ=None, once=False) -> li
         if n in off or n in got:
             groups.setdefault(LINE_OFF_WHY if n in off else READY_TEXT[got[n]], []).append(n)
     lines = [SKIP_LINE % (", ".join(who), why) for why, who in groups.items()]
-    if not once:
+    if once is False:
         return lines
+    if once is None:
+        return _said_in_slice(root, lines)
     fresh = [x for x in lines if (str(root), x) not in _SKIP_SAID]
     _SKIP_SAID.update((str(root), x) for x in fresh)
-    return fresh
+    return _said_in_slice(root, fresh)
 
 
 def none_line(root, kind, names, now=None, home=None) -> str | None:
@@ -532,6 +569,56 @@ def eligible(root, kind, environ=None, now=None) -> list:
             continue
         out.append(a.name)
     return out
+
+
+LINE_POOL = "Draw: %s seat: %d of %d agents can be drawn (%s)."  # G-0681d (e2e33: `u-guide is the only candidate left` from `Role candidates: guide 31`)
+POOL_WORDS = ("no_role", "out_today", "unproven_today", "cooling", "off", "not_working")  # the fixed reasons, in the order they are counted
+
+
+def pool_counts(root, kind, environ=None, now=None) -> tuple:
+    """G-0681d: (drawn, total, {reason: n}) for the seat `kind`: how many agents of agents.yaml can be drawn now and why the others cannot
+    (the first reason that applies: the agent holds no such role, it is out of usage today, it is an unproven guide platform that took its seat
+    today or is marked out as a guide, it is cooling after a failed check, its CLI is switched off, its CLI is not working). Reads only; never raises."""
+    try:
+        from umwayi import agents
+        loaded = agents.load(Path(root))
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
+        return 0, 0, {}
+    out, cool = out_today(root), cooling(root, now)
+    blocked = guides_blocked(root) if kind == "guide" else set()
+    why, drawn = {}, 0
+    for a in loaded:
+        word = None
+        if not fits(a, kind):
+            word = "no_role"
+        elif a.name in out:
+            word = "out_today"
+        elif a.name in blocked:
+            word = "unproven_today"
+        elif a.name in cool:
+            word = "cooling"
+        elif not clienable.agent_is_on(a.platform, environ, getattr(a, "provider", None)):
+            word = "off"
+        else:
+            cli = clienable.cli_of(a.platform)
+            route = next((w for w in (a.platform, cli) if routetable.get(w) is not None), None)
+            if probecount.not_working(root, cli, route):
+                word = "not_working"
+        if word is None:
+            drawn += 1
+        else:
+            why[word] = why.get(word, 0) + 1
+    return drawn, len(loaded), why
+
+
+def pool_line(root, kind, environ=None, now=None) -> str:
+    """G-0681d: the one fixed line of `pool_counts` ("Draw: guide seat: 1 of 31 agents can be drawn (no_role 12, out_today 3)"), or "" when
+    the agents file cannot be read."""
+    drawn, total, why = pool_counts(root, kind, environ, now)
+    if not total:
+        return ""
+    parts = ", ".join(f"{w} {why[w]}" for w in POOL_WORDS if why.get(w)) or "none left out"
+    return LINE_POOL % (kind, drawn, total, parts)
 
 
 ALL_ENV = "UMWAYI_ALL_HELPERS"  # `1`: the pools take every eligible helper; the container sets it for the driver, so a test or a run by hand keeps the owner's list as it is

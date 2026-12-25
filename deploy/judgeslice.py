@@ -73,6 +73,46 @@ def said_once(root, key) -> bool:
     return True
 
 
+SILENT_FILE = ".umwayi/judges-silent.json"  # G-0681d: per judge, the votes in a row with no usable answer; it outlives a slice (the bench is an hour)
+SILENT_LIMIT = 3
+
+
+def _silent_read(root) -> dict:
+    try:
+        data = json.loads((Path(root) / SILENT_FILE).read_text(encoding="utf-8"))
+        return {n: c for n, c in data.items() if isinstance(n, str) and _NAME.fullmatch(n) and isinstance(c, int) and not isinstance(c, bool) and 0 < c < 1000}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
+def _silent_write(root, counts: dict) -> bool:
+    try:
+        path = Path(root) / SILENT_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fsutil.atomic_write(path, (json.dumps(counts, sort_keys=True) + "\n").encode("utf-8"), 0o600)
+        return True
+    except (OSError, UmwayiError, ValueError):
+        return False
+
+
+def silent(root, name) -> int:
+    """G-0681d: `name` gave no usable answer in a vote (an abstention). Returns its count in a row. Names and counts only."""
+    if not isinstance(name, str) or not _NAME.fullmatch(name):
+        return 0
+    counts = _silent_read(root)
+    counts[name] = counts.get(name, 0) + 1
+    _silent_write(root, dict(list(counts.items())[-MAX_NAMES:]))
+    return counts[name]
+
+
+def answered(root, name) -> None:
+    """G-0681d: `name` gave a real verdict (or was benched): its count in a row starts again."""
+    counts = _silent_read(root)
+    if name in counts:
+        del counts[name]
+        _silent_write(root, counts)
+
+
 def out_slice(root) -> set:
     """The names that are out for this slice. Unreadable: none."""
     return set(_read(root)["out"])

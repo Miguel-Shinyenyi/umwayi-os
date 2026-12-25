@@ -337,8 +337,11 @@ def _note(why: str, code=None, limit: bool = False, klass=None, refusal=None, sp
 
 
 LOCK_WAIT_S = 5  # G-0677p: one short wait, then one more start, when `agent run` was refused for the run lock (a refusal is not an answer)
+LOCK_TRIES = 3  # G-0681d (e2e33: three asks lost after two tries): a growing wait between tries (as a load balancer's health check backs off), then no ask
 LINE_LOCK_RETRY = "Panel judge %s: the run lock was busy, so it is started once more after %s s (no verdict, no mark)."  # G-0677p
+LINE_LOCK_HOLDER = "Panel judge %s: the run lock is held by %s."  # G-0681d: said once per ask that is refused, with the note the holder left
 LOCK_WORDS = "holds the run lock"  # the words of umwayi/runlock.py BUSY_REASON, in the refusal of `agent run`
+_HOLDER = re.compile(r"Held by: ([^\n]{1,120}?)\.(?:\n|$)")
 
 
 def lock_busy(p) -> bool:
@@ -349,17 +352,33 @@ def lock_busy(p) -> bool:
         return False
 
 
+def lock_holder(p) -> str:
+    """G-0681d: the note of the holder in a lock refusal ("pid N umwayi ...") or "" when the refusal names none."""
+    try:
+        found = _HOLDER.search((p.stdout or "") + "\n" + (p.stderr or ""))
+    except (AttributeError, TypeError):
+        return ""
+    return found.group(1) if found else ""
+
+
 def _proc(root: str, helper: str, text: str):
     """One `umwayi agent run HELPER -` process with `text` on its input. A judge ask only reads, so it carries `UMWAYI_READ_RUN`
-    (umwayi/agents.py then takes the root lock shared). A run refused for the run lock is started once more after LOCK_WAIT_S."""
+    (umwayi/agents.py then takes the root lock shared) and `UMWAYI_WORK_READER` (beside a build it takes the lock of its folder shared,
+    so two judges of one folder never refuse each other: G-0681d). A run refused for the run lock is started again after a growing,
+    jittered wait, at most LOCK_TRIES starts, and the refusal names the holder."""
     def go():
         return subprocess.run(judge_argv(root, helper), input=text, text=True,
                               capture_output=True, cwd=TOOL, timeout=ask_timeout(), check=False,
-                              env={**os.environ, "PYTHONPATH": TOOL, "UMWAYI_READ_RUN": "1"})
+                              env={**os.environ, "PYTHONPATH": TOOL, "UMWAYI_READ_RUN": "1", "UMWAYI_WORK_READER": "1"})
     p = go()
-    if lock_busy(p):
-        wait = LOCK_WAIT_S + random.uniform(0, LOCK_WAIT_S)  # jitter: the two judges of a round do not retry at the same moment
+    for n in range(1, LOCK_TRIES):
+        if not lock_busy(p):
+            break
+        wait = LOCK_WAIT_S * n + random.uniform(0, LOCK_WAIT_S * n)  # jitter: the two judges of a round do not retry at the same moment
         print(LINE_LOCK_RETRY % (helper, round(wait, 1)))
+        held = lock_holder(p)
+        if held:
+            print(LINE_LOCK_HOLDER % (helper, held))
         time.sleep(wait)
         p = go()
     return p
@@ -435,7 +454,7 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
             from umwayi import limitwindows
             primer["until"] = (found or {}).get("until") or limitwindows.parse_reset(both0, time.time())
             return klass0
-        prompt = judgeprime.before_vote(root, agent, helper, prompt, turn, JUDGE_RESUME_PLATFORMS, ended=ended)
+        prompt = judgeprime.before_vote(root, agent, helper, prompt, turn, JUDGE_RESUME_PLATFORMS, out=_say_line, ended=ended)
     began = time.monotonic()
     if isinstance(prompt, judgeprime.Out) and prompt.skipped:  # G-0507: the agent is out until its mark's time: no primer ran, no ask is sent
         _note("no_finish", klass="usage_limit", refusal={"words": None, "until": prompt.back}, split={"primer": 0.0, "run": 0.0})
@@ -901,7 +920,15 @@ SEAT_LINE = "Panel seat: %s not drawn: %s."
 SEAT_WORDS = ("usage_limit", "slow_start", "sign_in", "payment_required", "exit_2", "not_installed", "off")  # G-0679a: not_installed; G-0670i (F3, B1, X14): the readiness words of `roleseats.READY_WHYS`, and `off` for a switched off row; one word set for every state
 _SEAT_SAID: set = set()  # (root, name, word) said in this process: one line for each state change, as a controller logs it
 SEAT_SAID_FILE = ".umwayi/seat-said.json"  # G-0677u: the same, kept for the whole slice (the loops and the panel are separate programs)
-SAY = print  # G-0677u: the driver sets this in its panel steps so the line carries the time and the project tag like every other line
+def _stamped_print(line="") -> None:
+    """G-0681d (e2e33: seat and hold lines with no time): the default of `SAY`, a line with the UTC time in front (the format of the driver's lines)."""
+    text = str(line)
+    if not re.match(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", text):
+        text = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + " " + text
+    print(text, flush=True)
+
+
+SAY = _stamped_print  # G-0677u: the driver sets this in its panel steps so the line carries the time and the project tag like every other line
 
 
 def _said_in_slice(root, key) -> bool:
@@ -950,6 +977,11 @@ def seat_words(root, names, writers, off, limit, slice_out) -> dict:
     except Exception:  # noqa: BLE001
         pass
     return {n: w for n, w in found.items() if n not in writers}
+
+
+def _say_line(line) -> None:
+    """G-0681d: a hold, skip or primer line goes through `SAY` (read when it is said, so the driver's stamp and tag apply), never a bare print."""
+    SAY(line)
 
 
 def _say_not_drawn(root, names, writers, off, limit, slice_out) -> None:
@@ -1064,7 +1096,7 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
     writers = writers_of(root, names)
     from umwayi import rolerotation
     from deploy import judgelimit, judgeslice
-    gone = judgelimit.out_today(root) | judgeslice.out_slice(root) | judgeprime.hold_due(root, names)  # G-0446: a judge at its usage limit today is not drawn; G-0453: nor one that is out for the slice; G-0618: nor one held out after a refusal
+    gone = judgelimit.out_today(root) | judgeslice.out_slice(root) | judgeprime.hold_due(root, names, out=_say_line)  # G-0446: a judge at its usage limit today is not drawn; G-0453: nor one that is out for the slice; G-0618: nor one held out after a refusal
     off = switched_off(root, names)  # G-0557: a row whose own switch is off is not drawn
     try:  # G-0647 (e2e29: u-droid was drawn right after its probe said not signed in): an agent with a live readiness mark is not drawn
         from umwayi import roleseats
@@ -1072,7 +1104,7 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
     except Exception:  # noqa: BLE001
         pass
     members = [(n, p) for n, p in zip(names, platforms) if n not in writers and n not in gone and n not in off]
-    _say_not_drawn(root, names, writers, off, judgelimit.out_today(root), judgeslice.out_slice(root) | judgeprime.hold_due(root, names))
+    _say_not_drawn(root, names, writers, off, judgelimit.out_today(root), judgeslice.out_slice(root) | judgeprime.hold_due(root, names, out=_say_line))
     roles = panel.pick(seed, key, builder, mine, members, pool=judge_pool(), vote=next_vote(root, seed),
                        last=rolerotation.last_helpers(root),  # G-0437: no constant seat; no helper twice in a row in one seat
                        used=headroom_ticks(root, [p for _n, p in members], rolerotation.used(root, "judge")))  # G-0446: the helper that held any judge seat longest ago sits first; G-0546: after the fewest runs in its window
@@ -1310,7 +1342,7 @@ JUDGE_RESUME_PLATFORMS = ("claude-code", "muse", "opencode", "copilot", "droid",
 def _limit_names(root, names=()) -> set:
     from deploy import judgelimit, judgeslice
     # G-0453: a judge out for the slice never sits in as a reserve; G-0618: nor one that is held out after a refusal (`judgeprime.hold_due`)
-    return judgelimit.out_today(root) | judgeslice.out_slice(root) | judgeprime.hold_due(root, names)
+    return judgelimit.out_today(root) | judgeslice.out_slice(root) | judgeprime.hold_due(root, names, out=_say_line)
 
 
 def reseat_next(root, builder, names, roles: panel.Roles, silent: str):

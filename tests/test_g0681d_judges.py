@@ -1,0 +1,230 @@
+"""G-0681d (Modal run e2e33): unreliable judges. Fakes only, no network, no helper CLI, no subprocess.
+(1) the run lock names its exclusive holder and a judge reads the lock of its folder shared, (2) a refused judge ask is started again with a
+growing wait, (3) a judge with no usable answer is an abstention (never a reject) and is out for an hour after three votes in a row, (4) the
+results table says slow_start for a slow start, (5) the hold, skip and primer lines carry a time and are said once, (6) the guide seat says why
+it has few candidates."""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from deploy import judgelimit, judgelog, judgeprime, judgeslice, shadow
+from umwayi import agentresults, panel, roleseats, runlock
+
+NONCE = "0123456789abcdef"
+BUSY = "Another umwayi run (an AI helper, a job or a workflow) holds the run lock (.umwayi/run.lock). Nothing was done."
+
+
+def vote_prompt():
+    return f"You are a judge. Subject: the plan of goal G-M0001.\nEnd with: {panel.TAG} {NONCE} {{...}}\nNonce: {NONCE}"
+
+
+def proc(code, out="", err=""):
+    return subprocess.CompletedProcess(["x"], code, out, err)
+
+
+@unittest.skipIf(runlock.fcntl is None, "fcntl is not available on this platform")
+class LockHolderTests(unittest.TestCase):
+    def test_an_exclusive_holder_leaves_a_note_that_a_refused_reader_reads(self):
+        with tempfile.TemporaryDirectory() as d:
+            with runlock.held(Path(d)):
+                with self.assertRaises(runlock.RunLockBusy) as c:
+                    with runlock.held(Path(d), shared=True):
+                        pass
+            self.assertRegex(c.exception.holder, r"^pid \d+")
+            self.assertEqual((Path(d) / runlock.LOCK_REL).read_text(), "")  # the note goes with the lock
+
+    def test_a_shared_holder_leaves_no_note_and_a_reader_goes_beside_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            with runlock.held(Path(d), shared=True):
+                with runlock.held(Path(d), shared=True):
+                    pass
+                with self.assertRaises(runlock.RunLockBusy) as c:
+                    with runlock.held(Path(d)):
+                        pass
+            self.assertEqual(c.exception.holder, "")
+
+    def test_two_judges_of_one_folder_refuse_each_other_unless_both_read_it_shared(self):
+        # the fault of e2e33: a judge beside a build took the lock of its own folder exclusive, so a second judge of that folder was refused
+        with tempfile.TemporaryDirectory() as d:
+            name = runlock.work_lock_name(d)
+            with runlock.held(Path(d), name):
+                with self.assertRaises(runlock.RunLockBusy):
+                    with runlock.held(Path(d), name):
+                        pass
+            with runlock.held(Path(d), name, shared=True):
+                with runlock.held(Path(d), name, shared=True):
+                    pass
+
+    def test_the_judge_start_asks_for_the_shared_folder_lock_and_the_read_run(self):
+        seen = []
+        with mock.patch.object(shadow.subprocess, "run", lambda *a, **k: seen.append(k["env"]) or proc(0, "ok")):
+            shadow._proc("/r", "u-codex", "hi")
+        self.assertEqual((seen[0]["UMWAYI_WORK_READER"], seen[0]["UMWAYI_READ_RUN"]), ("1", "1"))
+
+
+class RetryTests(unittest.TestCase):
+    def test_a_refusal_is_started_again_with_a_growing_wait_and_names_the_holder(self):
+        busy = proc(3, "Reason: " + BUSY + " Held by: pid 41 agent run u-x.\n")
+        replies = [busy, busy, proc(0, "ok")]
+        waits, said = [], []
+        with mock.patch.object(shadow.subprocess, "run", lambda *a, **k: replies.pop(0)), \
+                mock.patch.object(shadow.time, "sleep", waits.append), mock.patch("builtins.print", lambda *a, **k: said.append(a[0])):
+            p = shadow._proc("/r", "u-codex", "hi")
+        self.assertEqual((p.returncode, len(waits)), (0, 2))
+        self.assertTrue(5 <= waits[0] <= 10 and 10 <= waits[1] <= 20, waits)
+        self.assertEqual(sum("run lock was busy" in x for x in said), 2)
+        self.assertIn("Panel judge u-codex: the run lock is held by pid 41 agent run u-x.", said)
+
+    def test_three_refusals_end_in_a_busy_result_and_no_fourth_start(self):
+        calls = []
+        with mock.patch.object(shadow.subprocess, "run", lambda *a, **k: calls.append(1) or proc(3, BUSY)), \
+                mock.patch.object(shadow.time, "sleep"), mock.patch("builtins.print"):
+            p = shadow._proc("/r", "u-codex", "hi")
+        self.assertEqual((len(calls), shadow.lock_busy(p)), (shadow.LOCK_TRIES, True))
+
+    def test_the_holder_is_read_from_the_refusal_text(self):
+        self.assertEqual(shadow.lock_holder(proc(3, "x Held by: pid 7 agent run u-y.\nmore")), "pid 7 agent run u-y")
+        self.assertEqual(shadow.lock_holder(proc(3, BUSY)), "")
+
+
+class SilentJudgeTests(unittest.TestCase):
+    def setUp(self):
+        self._d = tempfile.TemporaryDirectory()
+        self.root = self._d.name
+        self.addCleanup(self._d.cleanup)
+        self.said = []
+
+    def log(self, reply):
+        asks = []
+
+        def inner(root, agent, prompt, *a, **k):
+            asks.append(agent)
+            return reply
+
+        jl = judgelog.JudgeLog(self.said.append, inner=inner)
+        return jl, asks
+
+    def test_a_reply_with_no_verdict_is_an_abstention_and_never_a_reject(self):
+        jl, asks = self.log("I looked at the plan and it has many parts.")
+        text = jl.run(self.root, "u-codex", vote_prompt())
+        self.assertEqual(text, "")  # nothing for the vote to read as a reject
+        self.assertIsNone(jl.last["u-codex"])
+        self.assertIn("u-codex", jl.silent)
+        self.assertLessEqual(len(asks), 2)  # one more ask at most, never a third on the same helper
+        self.assertTrue(any("abstention" in x for x in self.said), self.said)
+        self.assertFalse(any("counted as reject" in x for x in self.said), self.said)
+
+    def test_the_old_reject_text_is_gone_from_the_fixed_line(self):
+        self.assertNotIn("reject", judgelog.LINE_UNCLEAR.replace("not a reject", ""))
+
+    def test_an_empty_reply_is_an_abstention_after_one_more_ask(self):
+        jl, asks = self.log("")
+        jl.run(self.root, "u-codex", vote_prompt())
+        self.assertIsNone(jl.last["u-codex"])
+        self.assertIn("u-codex", jl.silent)
+        self.assertLessEqual(len(asks), 2)
+
+    def test_a_strict_verdict_is_still_a_verdict(self):
+        reply = f'{panel.TAG} {NONCE} {{"verdict": "accept", "codes": ["ok"], "line": "fine"}}'
+        jl, _asks = self.log(reply)
+        jl.run(self.root, "u-vibe", vote_prompt())
+        self.assertEqual(jl.last["u-vibe"].verdict, "accept")
+        self.assertNotIn("u-vibe", jl.silent)
+
+    def test_three_votes_in_a_row_with_no_answer_bench_the_judge_for_an_hour(self):
+        for _ in range(judgeslice.SILENT_LIMIT):
+            jl, _asks = self.log("")
+            jl.run(self.root, "u-codex", vote_prompt())
+        self.assertIn("u-codex", judgelimit.out_today(self.root))  # the draw leaves it out
+        self.assertTrue(any("out for one hour" in x for x in self.said), self.said)
+        self.assertEqual(judgeslice._silent_read(self.root), {})  # the count starts again with the bench
+
+    def test_a_real_verdict_between_resets_the_count(self):
+        jl, _ = self.log("")
+        jl.run(self.root, "u-codex", vote_prompt())
+        jl, _ = self.log("")
+        jl.run(self.root, "u-codex", vote_prompt())
+        reply = f'{panel.TAG} {NONCE} {{"verdict": "accept", "codes": ["ok"], "line": "fine"}}'
+        jl, _ = self.log(reply)
+        jl.run(self.root, "u-codex", vote_prompt())
+        self.assertEqual(judgeslice._silent_read(self.root), {})
+        self.assertNotIn("u-codex", judgelimit.out_today(self.root))
+
+    def test_a_slow_start_is_recorded_as_slow_start_never_as_usage_limit(self):
+        jl, _ = self.log("")
+        got = []
+        outcome = {"why": "no_finish", "exit": None, "klass": "slow_start", "limit": False}
+        with mock.patch.object(shadow, "last_outcome", lambda: outcome), mock.patch.object(shadow, "slow_refusal", create=True), \
+                mock.patch.object(judgelog, "slow_refusal", lambda r, a: None), mock.patch.object(judgelog.JudgeLog, "_mark_limit", lambda *a, **k: True), \
+                mock.patch.object(agentresults, "record", lambda root, agent, role, word, secs: got.append(word)):
+            jl.run(self.root, "u-agy", vote_prompt())
+        self.assertEqual(got, ["slow_start"])
+
+
+class SaidOnceTests(unittest.TestCase):
+    def test_the_hold_line_goes_through_say_with_a_time(self):
+        seen = []
+        with mock.patch.object(shadow, "SAY", seen.append):
+            shadow._say_line(judgeprime.LINE_HOLD % "u-droid")
+        self.assertEqual(seen, [judgeprime.LINE_HOLD % "u-droid"])
+
+    def test_the_default_say_puts_the_time_in_front_once(self):
+        out = []
+        with mock.patch("builtins.print", lambda *a, **k: out.append(a[0])):
+            shadow._stamped_print("Panel seat: u-droid not drawn: usage_limit.")
+            shadow._stamped_print("2026-12-25T19:38:05Z already stamped")
+        self.assertRegex(out[0], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ Panel seat")
+        self.assertEqual(out[1], "2026-12-25T19:38:05Z already stamped")
+
+    def test_the_skip_line_is_said_once_per_slice_and_again_in_the_next(self):
+        with tempfile.TemporaryDirectory() as d:
+            slice_file = Path(d) / roleseats.SLICE_FILE
+            slice_file.parent.mkdir(parents=True)
+            slice_file.write_text(json.dumps({"slice": "S1"}))
+            with mock.patch.object(roleseats, "not_ready", lambda *a, **k: {}), mock.patch.object(roleseats, "switched_off", lambda *a, **k: {"u-muse", "u-muse2"}):
+                first = roleseats.skip_lines(d, ["u-muse", "u-muse2"])
+                again = roleseats.skip_lines(d, ["u-muse", "u-muse2"])
+                every = roleseats.skip_lines(d, ["u-muse", "u-muse2"], once=False)
+                slice_file.write_text(json.dumps({"slice": "S2"}))
+                later = roleseats.skip_lines(d, ["u-muse", "u-muse2"])
+        self.assertEqual((len(first), again, len(every), len(later)), (1, [], 1, 1))
+
+    def test_with_no_slice_running_every_call_says_its_lines(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(roleseats, "not_ready", lambda *a, **k: {}), \
+                mock.patch.object(roleseats, "switched_off", lambda *a, **k: {"u-muse"}):
+            self.assertEqual((len(roleseats.skip_lines(d, ["u-muse"])), len(roleseats.skip_lines(d, ["u-muse"]))), (1, 1))
+
+    def test_a_primer_that_did_no_work_says_nothing(self):
+        self.assertIn("first vote of the day", judgeprime.LINE_NEW_DAY)
+        self.assertNotIn("not primed today", judgeprime.LINE_NEW_DAY)
+
+
+class GuidePoolTests(unittest.TestCase):
+    def test_the_guide_seat_counts_why_agents_are_left_out(self):
+        rows = [SimpleNamespace(name="u-a", platform="claude-code", writes=False, provider=None),
+                SimpleNamespace(name="u-b", platform="codex", writes=False, provider=None),
+                SimpleNamespace(name="u-c", platform="vibe", writes=False, provider=None),
+                SimpleNamespace(name="u-d", platform="claude-code", writes=True, provider=None)]
+        with mock.patch("umwayi.agents.load", lambda root: rows), mock.patch.object(roleseats, "out_today", lambda r: {"u-c"}), \
+                mock.patch.object(roleseats, "guides_blocked", lambda r: {"u-b"}), mock.patch.object(roleseats, "cooling", lambda r, n=None: set()), \
+                mock.patch.object(roleseats.clienable, "agent_is_on", lambda *a, **k: True), mock.patch.object(roleseats.probecount, "not_working", lambda *a: False):
+            drawn, total, why = roleseats.pool_counts("/r", "guide")
+            line = roleseats.pool_line("/r", "guide")
+        self.assertEqual((drawn, total), (1, 4))
+        self.assertEqual(why, {"no_role": 1, "out_today": 1, "unproven_today": 1})
+        self.assertEqual(line, "Draw: guide seat: 1 of 4 agents can be drawn (no_role 1, out_today 1, unproven_today 1).")
+
+    def test_an_unreadable_agents_file_says_nothing(self):
+        with mock.patch("umwayi.agents.load", mock.Mock(side_effect=OSError)):
+            self.assertEqual(roleseats.pool_line("/r", "guide"), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

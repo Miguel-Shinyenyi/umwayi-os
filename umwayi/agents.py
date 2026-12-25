@@ -2962,6 +2962,8 @@ class _Run:
         except (runlock.RunLockBusy, runlock.RunLockUnavailable) as e:
             busy = isinstance(e, runlock.RunLockBusy)
             reason = runlock.BUSY_REASON if busy else runlock.unavailable_reason(e)
+            if busy and getattr(e, "holder", ""):  # G-0681d: the refusal names who holds the lock (a short note: a pid and the first words)
+                reason += f" Held by: {e.holder}."
             short = "another umwayi run holds the run lock" if busy else "the run lock could not be taken"
             why = self.log(f"Agent {a.name} did not start: {short}", "the kill switch, the rules, then the run lock",
                            "Nothing was started.")
