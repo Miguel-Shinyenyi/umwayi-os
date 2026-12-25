@@ -407,10 +407,11 @@ def handled_gap(root, goal, task, reason):
     the panel and goal creation deal with it; None when nobody but the owner can act (no feedable word, an owner only cause, no open row). The round is
     the one the row is in: the plan in work, else the next one. Reads only; never raises."""
     try:
-        if not (isinstance(reason, str) and gapfeed.feedable(reason)):
+        shadowed = isinstance(reason, str) and gapfeed.shadow_cause(root, goal, task, reason)  # G-0677r: config and leftover causes are gap rows in shadow mode
+        if not (isinstance(reason, str) and (shadowed or gapfeed.feedable(reason))):
             return None
         from umwayi import panelbackup
-        if needsyou.owner_cause(root, goal, task, reason, shadow=panelbackup.shadow_on(root)) is not None:
+        if not shadowed and needsyou.owner_cause(root, goal, task, reason, shadow=panelbackup.shadow_on(root)) is not None:
             return None  # G-0533: `ask`, `unclear` and `leftover` are shared reason words; the cause of the task decides, an owner only cause is never hidden
         row = taskqueue.find_open(root, "task", gapfeed.title(goal, task, reason))
         if row is None:

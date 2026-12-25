@@ -354,7 +354,8 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
     say = lambda line: out(stamped(line, tag, clock))  # noqa: E731
     try:
         stamp = now()
-        for unit in _units(home):
+        before = set(seen.get("q:waiting", ()))  # G-0677r (e2e32: u-opencode, 16 MB, took the pass cap 17 times and starved .claude/projects): what waited last pass goes first, as a fair queue serves the oldest waiter
+        for unit in sorted(_units(home), key=lambda u: str(u[3]) not in before):
             key, kind, src, rel = unit
             sig = _signature(src, kind)
             if sig is None:
@@ -375,6 +376,7 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
                 continue
             if not force and saved and spent + sig[0] > PASS_CAP:  # G-0670j: the pass has written its share; the unit stays unseen, so the next pass takes it (a slice end `force` never waits)
                 waiting.append(key)
+                seen.setdefault("q:next", set()).add(str(rel))
                 continue
             if digest is None:
                 digest = tree_digest(src) if kind == "tree" else file_digest(src)  # G-0655: read before the copy, so a change during it is saved next pass
@@ -411,9 +413,15 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
             top = sorted(sizes, key=lambda item: -item[1])[:3]
             if kb >= 1024 and top:  # G-0666c: only a pass that wrote a megabyte or more says where it went
                 say(LINE_LARGEST % ", ".join(f"{name} {size} KB" for name, size in top))
+        seen["q:waiting"] = seen.pop("q:next", set())
         if waiting:
             say(LINE_PASS_CAP % (PASS_CAP >> 20, len(waiting), ", ".join(waiting[:5]) + (f" and {len(waiting) - 5} more" if len(waiting) > 5 else "")))
+        said_over = seen.setdefault("q:overs", set())  # G-0677r: a file over the cap is named once, not every pass (e2e32: Muse 49 MB, Copilot 20.5 MB)
         for name, files in over:
+            files = [f for f in files if (name, f[0]) not in said_over]
+            said_over.update((name, f[0]) for f in files)
+            if not files:
+                continue
             say(LINE_SKIPPED % (len(files), FILE_CAP >> 20, name, ", ".join(f"{n} {size // 1024} KB" for n, size in files[:5])
                                 + (f" and {len(files) - 5} more" if len(files) > 5 else "")))
         _trim(store)

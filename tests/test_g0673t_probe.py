@@ -30,7 +30,7 @@ class CopilotCheckTests(unittest.TestCase):
 
     def test_the_line_has_only_facts(self):
         line, seen = self.check(3, "Error: not authenticated\nsecretvalue\n")
-        self.assertEqual(line, "Copilot check in this slice: exit 3, 2 output lines, says not authenticated yes, login files copied 2")
+        self.assertEqual(line, "Copilot check in this slice: exit 3, 2 output lines, says not authenticated yes, login files copied 2, first line: Error: not authenticated")  # G-0677r: on purpose, the scrubbed first line ends the line
         self.assertNotIn("secretvalue", line)
         argv, kw = seen[0]
         self.assertEqual(argv[-4:], ["/usr/bin/copilot", "-p", "hi", "--no-auto-update"])
