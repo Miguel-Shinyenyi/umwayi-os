@@ -53,11 +53,15 @@ class SeatWords(unittest.TestCase):
 
 class SilentLabel(unittest.TestCase):
     def test_a_silent_judge_is_not_a_split(self):
+        from deploy import panelstep
         from umwayi import queuedecide
-        acc = panel.Verdict("accept", ("ok",), "ok") if hasattr(panel.Verdict, "__dataclass_fields__") else None
+        acc = panel.Verdict("accept", ("ok",), "ok")
         self.assertIsNone(queuedecide.meaning(acc, None))
-        src = Path(__file__).resolve().parent.parent / "deploy" / "panelstep.py"
-        self.assertIn('"silent" if not (isinstance(first, panel.Verdict)', src.read_text())
+        self.assertIsNone(queuedecide.meaning(None, None))
+        self.assertEqual(queuedecide.meaning(acc, panel.Verdict("accept", (), "ok")), "accept")
+        self.assertEqual(panelstep._verdict_words(None), "silent")
+        self.assertEqual(panelstep._verdict_words(acc), "accept ok")
+        self.assertEqual(panelstep._verdict_words(panel.Verdict("reject", ("scope", "x"), "no")), "reject scope,x")
 
 
 if __name__ == "__main__":

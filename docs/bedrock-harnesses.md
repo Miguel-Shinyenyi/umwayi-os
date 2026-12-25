@@ -159,7 +159,7 @@ Two lines now tell the cause on the next run.
 - The proxy logs, for every upstream answer with status 400 or more, `call N MODEL OP STATUS` and then `call N upstream error STATUS TYPE: MESSAGE`. Only the `__type` and `message` fields of the ANSWER are read (the `x-amzn-ErrorType` header when the body has no type), one line, key shapes scrubbed, 200 characters. The request body and the prompt are never read for it (`bedrockproxy.error_line`, `tests/test_g0586_nochange.py`).
 - When a builder ends in under a minute with exit code 0 and no commit, the log and the why file line end with `; last line: ...`: the helper's last printed line as plain redacted words (`goalstate.last_line_words`, the helper of the refusal line), 200 characters (`goalrun.NO_COMMIT_LAST_MAX`).
 
-Needs the next Modal run: one Aider builder on gpt-oss. Read the `upstream error 400` line, fix what it names.
+Needs the next Modal run: one Aider builder on gpt-oss. Read the `upstream error 400` line, fix what it names. G-0676x: after that line the proxy logs one fixed line, `upstream status 400: not retried by the proxy, the answer went to the harness as it is` (`bedrockproxy.NOT_RETRIED_400`, `tests/test_g0676x_owed.py`).
 
 ### Which Bedrock builders can write and commit (G-0623, read from the live files of 2026-12-25)
 

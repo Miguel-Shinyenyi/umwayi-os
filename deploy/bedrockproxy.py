@@ -105,6 +105,9 @@ def scrub(text, secrets=()) -> str:
     return _SECRET.sub("[secret]", text)
 
 
+NOT_RETRIED_400 = "upstream status 400: not retried by the proxy, the answer went to the harness as it is"  # G-0676x (guide G-0393 ask 8)
+
+
 def error_line(status, body: bytes, header_type=None) -> str:
     """G-0586: one fixed log line for an upstream answer with status 400 or more: the status, the Bedrock error type and its message. Only the JSON
     fields `__type` and `message` of the ANSWER are read (never the request body or the prompt); the text is one line, scrubbed of key shapes, and at
@@ -497,6 +500,8 @@ def make_handler(proxy: Proxy):
                 conn.close()
                 if status >= 400:
                     proxy.log(f"{tag} {error_line(status, err, resp.getheader('x-amzn-ErrorType'))}")
+                if status == 400:
+                    proxy.log(f"{tag} {NOT_RETRIED_400}")  # G-0676x: a 400 is the harness's own request; the proxy passes it on and never sends it again
             except (OSError, http.client.HTTPException):
                 if n_out == 0 and status == 502:
                     proxy.record(model, op, status, len(body), n_out, run)

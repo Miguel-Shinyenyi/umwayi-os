@@ -215,6 +215,7 @@ A rule in `rules.yaml` or a named guard of the code (`umwayi/amend.py`, registry
 - 2026-12-25 (G-0673t): the research behind G-0672 p, r and o is in [research-g0672.md](research-g0672.md): all confirmed, one rule without a source.
 - 2026-12-25 (G-0674a): the research behind the judge, session, outcome and log-order fixes is in [research-g0674a.md](research-g0674a.md).
 - 2026-12-25 (G-0674b): the research behind the last log text fixes (plan lock holder, gap wait once, slice summary, sign in and switch lines) is in [research-g0674b.md](research-g0674b.md).
+- 2026-12-25 (G-0676x): the research behind the 400 not retried line and the seat table is in [research-g0676x.md](research-g0676x.md).
 - 2026-12-25 (G-0674c): the research behind the session store facts, the measured shard seconds, the role seat line and the cap meter is in [research-g0674c.md](research-g0674c.md).
 - 2026-12-25 (G-0675): the research behind the metered day cap and the umwayi commit for Aider builders is in [research-g0675.md](research-g0675.md).
 - 2026-12-25 (G-0676v): the worst case of panel renewals (printed in the open `Budget mode:` line) and the charge of unknown runs in the day cap meter are in [research-g0676v.md](research-g0676v.md). The day cap judges measured spend plus unknown runs (charged at `limits.unknown_worst_case`, their declared price) plus work in flight, so an unmetered helper cannot run without bound.

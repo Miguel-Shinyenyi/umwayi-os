@@ -41,7 +41,10 @@ class PassCap(unittest.TestCase):
                 self.assertTrue(any("pass cap" in x for x in lines))
                 lines.clear()
                 second = sessionstore.save_changed(store, home, seen, out=lines.append)
-                self.assertGreaterEqual(second, 1)
+                self.assertEqual(second, 1)  # exactly the unit that waited
+                self.assertFalse(any("pass cap" in x for x in lines))
+                lines.clear()
+                self.assertEqual(sessionstore.save_changed(store, home, seen, out=lines.append), 0)  # both units are now kept
             finally:
                 sessionstore.PASS_CAP = old
 
