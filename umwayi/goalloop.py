@@ -2795,16 +2795,16 @@ def _fill_ready(ctx, goal, st, prior):
     planning failure is outstanding (`plan_misses`, so a failing guide is not run every pass). Each extra plan spends
     the recorded plan budget through the same `goal next` as the first: no budget number changes, and only rows of
     the module the root's `main-goal.md` names when it names one."""
-    if prior != "made":
-        return
     if lane() == BUILD_LANE:  # a build lane never plans: the plan lane of its project does
+        return
+    module = gl._main_module(ctx.root)
+    skip = _row_batch(ctx, st, module)  # G-0678: rows that share a file with a row taken wait for a later pass. G-0681c: the pass runs and says its line whenever rows are open, also when no plan was made (e2e33: no line in a whole slice)
+    if prior != "made":
         return
     if st.plan_misses > 0:
         return
     if _pr_open(ctx):
         return
-    module = gl._main_module(ctx.root)
-    skip = _row_batch(ctx, st, module)  # G-0678: rows that share a file with a row taken wait for a later pass
     gl._BATCH_SKIP[str(ctx.root)] = skip
     try:
         for _ in range(_max_ready_plans()):

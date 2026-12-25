@@ -1943,8 +1943,9 @@ def answer_approval(root, goal, task, answer, *, when, now, panel=False):
         raise _timed_out()  # already denied and logged once
     if t["state"] != "needs owner" or not a:
         raise GoalError("nothing waits for the owner here")
-    if now >= a["deadline"] + (grace_s(root) if panel else 0):
-        if now >= a["deadline"] + grace_s(root):  # G-0646: a person's late answer in the panel's day denies nothing
+    held = now >= a["deadline"] and _panel_holds(root, goal, task, t)  # G-0681c (RB-06): a wait the panel works on is not timed out
+    if now >= a["deadline"] + (grace_s(root) if panel else 0) and not (held and panel):
+        if now >= a["deadline"] + grace_s(root) and not held:  # G-0646: a person's late answer in the panel's day denies nothing
             _deny_task(root, goal, task, a, when, now)
         raise _timed_out()
     new, reason = ("queued", "answered") if answer == "yes" else ("stopped", "owner")
@@ -1971,6 +1972,17 @@ def _deny_task(root, goal, task, a, when, now):
                  pre=[approval_denied_entry(when, goal, task, _dt(a["deadline"]))], close_row=(a["row"], "No: timed out"))
 
 
+def _panel_holds(root, goal, task, t) -> bool:
+    """G-0681c (RB-06): in shadow mode a task whose wait the panel works on (its gap row is open, or it waits for a free row) is not denied by
+    the 24 h timer: a denial would end work that only waits for a slot. Bounded by the rows' own rounds and passes (`gapfeed.panel_holds`).
+    Never raises."""
+    try:
+        from umwayi import gapfeed
+        return bool(grace_s(root)) and gapfeed.panel_holds(root, goal, task, t.get("reason"))
+    except Exception:  # noqa: BLE001  closed: the old denial
+        return False
+
+
 def deny_expired(root, *, when, now):
     """Every writing command begins here (W9.R9.5): each approval past its deadline is denied and logged, once, even if no
     process ran in between. Returns [(goal, task or "")]."""
@@ -1984,7 +1996,7 @@ def deny_expired(root, *, when, now):
         for task in list_tasks(root, goal):
             t = read_task(root, goal, task)
             a = t["approval"]
-            if t["state"] == "needs owner" and a and now >= a["deadline"] + grace_s(root):  # G-0646
+            if t["state"] == "needs owner" and a and now >= a["deadline"] + grace_s(root) and not _panel_holds(root, goal, task, t):  # G-0646, G-0681c
                 _deny_task(root, goal, task, a, when, now)
                 done.append((goal, task))
     return done
