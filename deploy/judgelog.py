@@ -458,7 +458,7 @@ class JudgeLog:
                 parts.append(f"{agent} silent" if v is None else f"{agent} {v.verdict} ({_codes(v) or 'no code'})")
             more = []  # G-0640 (f): why the number is what it is
             if self.asks > 3 and len(self.per) > 1:
-                more.append("asks by judge: " + ", ".join(f"{a} {n}" for a, n in self.per.items()))
+                more.append("asks by judge: " + ", ".join(f"{a} {n}" for a, n in sorted(self.per.items(), key=lambda kv: rank.get(kv[0], len(rank)))))  # G-0670: the same judge order as the vote line, whichever judge ran first
             total = judgecache.add_runs(self.root, subject, self.asks) if self.root is not None else self.asks
             if total > self.asks:
                 more.append(f"{total} judge runs on it in this slice, over all its votes and rechecks")
