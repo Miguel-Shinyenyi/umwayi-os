@@ -699,7 +699,10 @@ class WorktreePreconditionTests(StartCase):
 
     def test_a_leftover_branch_only(self):
         goal = self.approved(1)
-        rs.git(self.root, "branch", "umwayi/g-0001-t-01")
+        # G-0677q (on purpose): a leftover branch that holds no commit main lacks is parked by the start, so this pin uses a branch
+        # with a commit main does not have: it is still left where it is and the task still asks.
+        sha = rs.git(self.root, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "work")
+        rs.git(self.root, "branch", "umwayi/g-0001-t-01", sha)
         self.refused(goal, "leftover")
 
     def test_a_registration_whose_folder_was_deleted(self):
