@@ -52,6 +52,8 @@ class StoreSummaryTests(unittest.TestCase):
         self.t[0] = 60.0
         self.assertEqual(self.run_pass(), 0, "changed a minute ago: waits")
         self.t[0] = sessionstore.BIG_EVERY_S + 1
+        self.assertEqual(self.run_pass(), 0, "G-0681f: 10 bytes of change on a big unit now waits QUIET_EVERY_S, not BIG_EVERY_S")
+        self.t[0] = sessionstore.QUIET_EVERY_S + 1
         self.assertEqual(self.run_pass(), 1)
         (big / "one.bin").write_bytes(b"z" * (sessionstore.BIG_UNIT + 30))
         self.t[0] += 1

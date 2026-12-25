@@ -59,7 +59,7 @@ class PrintOnceTests(unittest.TestCase):
         note = "the budget mode is open (limits.mode is open in units.yaml): x"
         calls = []
         real_say_block, real_waiting = goalloop._say_block, goalloop.waiting_for_owner
-        goalloop._say_block = lambda ctx, st, key, head, items, extra=(): calls.append((key, tuple(extra)))
+        goalloop._say_block = lambda ctx, st, key, head, items, extra=(), **kw: calls.append((key, tuple(extra)))
         goalloop.waiting_for_owner = lambda ctx: ["goal G-1 task T-01 needs you (ask): a", note]
         goalloop.handled_lines = goalloop.handled_lines
         self.addCleanup(setattr, goalloop, "_say_block", real_say_block)

@@ -104,7 +104,7 @@ class PanelTests(Case):
     def test_declared_spend_is_not_a_sample(self):
         self.past([300] * 5, measured=False)
         goal, ok = self.approve()
-        self.assertEqual(self.budgets(goal), [30])
+        self.assertEqual(self.budgets(goal), [150])  # G-0681f: a declared spend is no sample, so the size class table (1-3 files: 150 UU) gives the budget, not the floor of 30
 
     def test_the_plan_vote_text_shows_the_proposed_budgets(self):
         self.past([133, 143, 149, 140, 130])
