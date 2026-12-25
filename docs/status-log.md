@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-25 | see the pull request | A build that changed no file of its task, with every listed file already there, now ends as already_done before the tester | python3 -m unittest tests.goal.test_already_done tests.goal.test_nothing_built tests.goal.test_packet |
 | 2026-12-24 | 558 | Updated the enforce audit design note to drop tools/pr_body.py and give its part to the W63 merge-ready rule 6 check | |
 | 2026-12-23 | 548 | Add an end to end test of the shard remeasure path from reports to a balanced assignment | python3 -m unittest tests.test_ci_shards_remeasure, 4 tests passed |
 | 2026-12-23 | 546 | owner notifications name the goal and a fixed reason word when a plan waits for a guard file or a task is parked as ask | python3 -m unittest tests.test_deploy_notify_reasons (13 tests, OK); python3 -m unittest tests.test_deploy_notify (27 tests, OK) |
