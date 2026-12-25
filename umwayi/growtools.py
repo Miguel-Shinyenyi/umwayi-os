@@ -315,7 +315,10 @@ def fresh_backup_and_reset(base, today, stamp=None) -> tuple:
         for name in ("goal-grow.json", "goal-tree.json"):
             src = root / STATE_DIR / name
             if src.is_file() and not src.is_symlink():
-                (backup / ("%s-%s" % (mark, name))).write_bytes(src.read_bytes())
+                data = src.read_bytes()
+                (backup / ("%s-%s" % (mark, name))).write_bytes(data)
+                if (backup / ("%s-%s" % (mark, name))).read_bytes() != data:  # G-0684c: read back before anything is cleared
+                    return None, "Main goal: --fresh is refused: the backup does not match (%s)." % name
     except OSError as error:
         return None, "Main goal: --fresh is refused: the backup could not be written (%s)." % type(error).__name__
     _prune_backups(backup)
