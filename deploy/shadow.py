@@ -774,7 +774,7 @@ def platforms_of(root, names) -> list:
 
 
 def panel_problem(root, names) -> str | None:
-    """The fixed word of why these names are no panel, or None: two to six different agents of the root's agents.yaml,
+    """The fixed word of why these names are no panel, or None: two to ten different agents of the root's agents.yaml,
     of the helpers that may sit on a panel (`panel.PANEL_PLATFORMS`), and of at least two of them."""
     names = list(names or ())
     if not panel.MIN_PANEL <= len(names) <= panel.MAX_PANEL or len(set(names)) != len(names):
@@ -782,7 +782,7 @@ def panel_problem(root, names) -> str | None:
     return panel.platforms_problem(platforms_of(root, names))
 
 
-PANEL_TEXT = ("The panel is two to six agents of agents.yaml, of at least two of the helpers Claude Code, Muse Code and "
+PANEL_TEXT = ("The panel is two to ten agents of agents.yaml, of at least two of the helpers Claude Code, Muse Code and "
               "OpenCode.")
 
 
@@ -1854,7 +1854,7 @@ def report_runs(file) -> list:
 
 
 def names_after(argv) -> list:
-    """The two to six names after `--panel`, up to the next option or the end. Anything else is a ValueError."""
+    """The two to ten names after `--panel`, up to the next option or the end. Anything else is a ValueError."""
     names = []
     for word in argv[argv.index("--panel") + 1:]:
         if word.startswith("--"):

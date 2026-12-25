@@ -984,8 +984,8 @@ def _project_file_guides(root, path=None) -> tuple:
 
 def _agents_fallback(root) -> tuple:
     """(guides, panel) from the root's own agents.yaml, read with the agents module, names only: the panel is
-    at most six agents in file order with at least two platforms (the first agent of each platform in file
-    order, then fill in file order to six), of the panel helpers only, so the panel rules accept it. The
+    at most ten agents in file order with at least two platforms (the first agent of each platform in file
+    order, then fill in file order to ten), of the panel helpers only, so the panel rules accept it. The
     guides hold the first claude-code agent of the panel, else the first agent of the panel. ((), ()) when
     the file cannot be read or no such panel can be seated. Never raises."""
     try:

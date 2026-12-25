@@ -2,7 +2,7 @@ section: The panel
 title: The panel has never run a real judge, and its merge step cannot merge until the owner allows it
 number: 405
 
-- The panel is two to six agents of at least two of Claude Code, Muse Code and OpenCode. On a panel of two helpers one of the two judges is of the author's own helper: it is a different agent, but it shares that helper's blind spots, so two accepts say less than on a panel of three helpers. The vote is marked (`same_helper`); nothing else is held back for it.
+- The panel is two to ten agents of at least two of the panel helpers (Claude Code, OpenCode, Copilot, Droid, Codex, Vibe, Antigravity, Cursor, Grok and the others of `panel.PANEL_PLATFORMS`). On a panel of two helpers one of the two judges is of the author's own helper: it is a different agent, but it shares that helper's blind spots, so two accepts say less than on a panel of three helpers. The vote is marked (`same_helper`); nothing else is held back for it.
 - No real judge was run. The tests give made up answers. A read only judge run of Claude Code, Muse Code or OpenCode is not proven.
 - The merge step (`deploy/panelstep.py merge`) was never run against GitHub. It needs 20 matching shadow rows of the class and the owner's Yes rule for `goal_merge`; neither exists.
 - Only shadow mode runs by itself, for a project that names a panel, and each judged pull request costs two helper runs from the project's daily cap. Nothing draws roles or asks for a merge by itself.
@@ -15,4 +15,4 @@ number: 405
 - The veto is a file in the root or the kill switch. An owner who cannot reach the root in 30 minutes cannot stop a merge of a class they turned on.
 - A fix try after two rejects is given the task's own fix packet. The judges' codes are in the line the step prints, not in the builder's prompt.
 - The draw is not read by `goal approve`: a person types the names the draw printed.
-- G-0669: the self panel is at the cap of six names (`panel.MAX_PANEL`, also the fallback of `maingoal` and `projects.py`). `u-agy` is a reader (guide, tester) but has no panel seat; `u-cursor` and `u-grok` stay off while out of free usage; `u-hermes` has no reader row (hermes has no read only word). A stand-in seat is a reserve more often than a judge seat: the rotation gives two judge seats per vote.
+- G-0669: the self panel holds nine names of the cap of ten (`panel.MAX_PANEL`, also the fallback of `maingoal` and `projects.py`; G-0672n, owner 2026-12-25). `u-agy`, `u-cursor` and `u-grok` sit and are skipped while out of usage or not ready; `u-hermes` has no reader row (hermes has no read only word), so it builds only. A stand-in seat is a reserve more often than a judge seat: the rotation gives two judge seats per vote.

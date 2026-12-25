@@ -198,7 +198,7 @@ def draw(seed: str, names, key: str = "") -> Roles:
     return Roles(order[0], (order[1], order[2]))
 
 
-MAX_PANEL = 6
+MAX_PANEL = 10  # G-0672n (owner, 2026-12-25): ten, the nine readers of project self (Claude Code, OpenCode, Copilot, Droid, Codex, Vibe, Antigravity, Cursor, Grok) and one spare; was six
 
 
 def platforms_problem(platforms) -> str | None:
