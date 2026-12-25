@@ -4538,7 +4538,7 @@ class _Run:
         if already_done(changed, self.packet.files, self.own, path):
             self.keep_why(["outcome: the builder changed no file of the task, and every file of the task is already there"])
             self.finish("already_done")
-        name =f"{self.goal}-{self.task}.md"
+        name = f"{self.goal}-{self.task}.md"
         if not self.own:
             # a project with no own files: the plan check requires none
             self.limits_found = False
