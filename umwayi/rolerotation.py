@@ -137,6 +137,23 @@ def use_line(root, kind_names=("builder", "tester", "guide")) -> str:
     return "Role seats drawn today: " + ("; ".join(parts) if parts else "no seat drawn yet")
 
 
+TABLE_KINDS = ("judge", "reserve", "builder", "tester", "guide")
+TABLE_ROWS = 10
+
+
+def table_lines(root, rows=TABLE_ROWS) -> list:
+    """G-0676x (guide row G-0393 ask 8, owed): a small table of the seats drawn per helper today, one row per helper (at most `rows`,
+    most seats first, then name), one column per kind of seat. The columns are our reading of the guide's "10 rotation run table":
+    the guide named no columns. Same counts as `use_line`. Empty list when no seat was drawn."""
+    counts = {kind: used_today(root, kind) for kind in TABLE_KINDS}
+    names = sorted({h for c in counts.values() for h in c}, key=lambda h: (-sum(c.get(h, 0) for c in counts.values()), h))[:rows]
+    if not names:
+        return []
+    width = max(len("helper"), *(len(h) for h in names))
+    head = "Role seat table (drawn today): " + "helper".ljust(width) + " " + " ".join(k.rjust(8) for k in TABLE_KINDS)
+    return [head] + ["  " + h.ljust(width) + " " + " ".join(str(counts[k].get(h, 0)).rjust(8) for k in TABLE_KINDS) for h in names]
+
+
 def draw_line(goal, builder, free, tester) -> str:
     return f"Role draw: goal {goal} builder {builder} (least recently used of {free} free), tester {tester}"
 

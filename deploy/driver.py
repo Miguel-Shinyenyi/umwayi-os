@@ -1103,6 +1103,10 @@ class Driver:
         self.out(judgelog.counts_line(self.root))  # G-0618: the slice file, not this program only; G-0499: judge runs of the slice so far, with the slow_start and timeout lines
         self.out(self.phases_line())  # G-0485
         self.out(rolerotation.use_line(self.root))  # G-0504: who held a builder, tester or guide seat today
+        if not getattr(self, "_seat_table_said", False):  # G-0676x: the table of seats per helper, once per slice
+            self._seat_table_said = True
+            for line in rolerotation.table_lines(self.root):
+                self.out(line)
         for line in [headroom.use_line(self.root), *headroom.kept_lines(self.root, getattr(self, "_slice_from", 0))]:
             if line:
                 self.out(line)  # G-0546: runs per helper inside its usage window, and a helper kept in reserve
