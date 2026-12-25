@@ -701,7 +701,7 @@ def _task_plan_files(root, goal: str, task: str) -> list | None:
     return [f for f in files if isinstance(f, str) and f]
 
 
-LINE_UNCLEAR = "Panel: judge {agent} gave no verdict line, counted as reject (unclear)."
+LINE_UNCLEAR = "Panel: judge {agent} gave no verdict line, counted as an abstention (unclear), another helper is asked in its place."  # G-0681d (RC-09): never a reject
 LINE_READ = "Panel: judge {agent} gave no verdict line, read as {verdict} from its words."
 ALWAYS_VERDICT = "Always end with one verdict line, even when unsure."
 
@@ -713,11 +713,23 @@ def _platform_of(root, agent):
         return None
 
 
-def _judge_data(root, agent, cache, say=None) -> list:
+def _research_count(root, topic) -> int | None:
+    """G-0681d: how many stored research items a judge of `topic` is given (the block of `research.block`), or None with no topic. Never raises."""
+    if not topic:
+        return None
+    try:
+        return len(research.matching(root, topic)[-research.MAX_BLOCK_ITEMS:])
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _judge_data(root, agent, cache, say=None, research_n=None) -> list:
     """G-0440: the main goal, the project context and the code map as data lines for a judge prompt, size capped (a judge that
     lacked context answered with no verdict line). One read per data rule answer. G-0446: a helper the data rule does not allow gets the
     line `main goal withheld by the data rule`, and `say` gets the fixed line of what the judge got, once per judge."""
     text, line = shadow.context_facts(root, agent, cache)
+    if research_n is not None and line.endswith("."):
+        line = line[:-1] + f", research {research_n} item(s)."  # G-0681d (e2e33: the line named no research): the count of items this judge is given
     if say is not None and ("said", agent) not in cache:
         cache[("said", agent)] = True
         if judgecache.first_said(root, agent, line):  # G-0640 (d): once per slice per judge, not once per vote
@@ -858,7 +870,7 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
             lines.append("The open goals of the root are data too. Fixed lines, capped.")
             lines.append(goals)
         if out is not None:  # G-0440: the main goal, the context and the code map, capped (only a vote that can say what it did)
-            lines += _judge_data(root, agent, dcache, out)
+            lines += _judge_data(root, agent, dcache, out, _research_count(root, rtopic or btopic))
         if earlier:  # G-0400 (Q-1154): why earlier runs failed, fixed words and numbers, data and not instructions
             lines.append(earlier)
         if note:
@@ -888,6 +900,7 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
                 out(said)
         if how == "unclear":
             out(LINE_UNCLEAR.format(agent=agent))
+            return None  # G-0681d (RC-09): an abstention, as in `deploy/judgelog.py`: the reserve sits in, no reject is counted
         elif how == "read":
             out(LINE_READ.format(agent=agent, verdict=v.verdict))
         return v
@@ -1127,12 +1140,15 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
         testers = testers or roleseats.all_eligible(root, "tester")
         if builders:
             ordered = roleseats.lru(root, "builder", next_builders(builders, last_roles["builder"], (mine.get("guide"),)), helper_of)
-            _say_aged(root, "builder", ordered, helper_of, out)  # G-0677u
+            aged_first = _aged_first(root, "builder", ordered, helper_of)  # G-0681d (RB-20): aging is the rule that no helper waits for ever, so the Bedrock alternation never moves it back
             bedrock = roleseats.bedrock_names(root)  # G-0583: the free Bedrock credits are used: one Bedrock builder for each other builder while the stop is clear
             if any(b in bedrock for b in ordered):
                 clear = roleseats.bedrock_clear(root)
                 ordered = roleseats.prefer_bedrock(ordered, (rolerotation.load(root).get("builder") or {}).get("agent"), bedrock, clear)
+                if aged_first in ordered and ordered[0] != aged_first:
+                    ordered = [aged_first] + [n for n in ordered if n != aged_first]
                 out(roleseats.LINE_BEDROCK % ordered[0] if clear else roleseats.LINE_NO_BEDROCK)
+            _say_aged(root, "builder", ordered, helper_of, out)  # G-0677u, G-0681d: said after the last reorder, so the line names the helper that really goes first
             tries = [(b, _builder_words(root, b, approved)) for b in ordered]  # G-0447: longest ago first; the last goal's tester may build this one (the tester of THIS goal is drawn after, never the builder)
             tries = [(b, w) for b, w in tries if w is not None]
             order, builder_repeat = rolerotation.order([b for b, _w in tries], held.get("builder"), helper_of)
@@ -1148,6 +1164,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
             turn = [(t, _tester_words(root, t, approved)) for t in roleseats.lru(root, "tester", next_builders(testers, last_roles["tester"], (builder, mine.get("guide"))), helper_of)]
             turn = [(t, w) for t, w in turn if w is not None]
             t_order, tester_repeat = rolerotation.order([t for t, _w in turn], held.get("tester"), helper_of)  # G-0439: the repeat line only when no other candidate was left
+            t_order = roleseats.independent_first(t_order, builder, helper_of)  # G-0681d (RB-25): a tester of another helper than the builder's goes first
             turn = [next(t for t in turn if t[0] == n) for n in t_order][:TESTER_TRIES]  # G-0504: the next testers in the draw's order (a refused one passes to the next), then the last one as the fall back
             why = ""
             bad_testers = set()  # G-0677p: a tester whose agent check did not pass is not tried again for this builder
@@ -1178,6 +1195,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                         rolerotation.save(root, role, who, helper_of(who) or "")
                         roleseats.mark(root, role, helper_of(who) or "")  # G-0447
                     out(rolerotation.draw_line(goal, builder, len(tries) if builders else 1, tester))  # G-0504
+                    out(roleseats.independent_line(builder, tester, helper_of))  # G-0681d (RB-25)
 
                     for line in budget_lines:
                         out(line)
@@ -1239,6 +1257,16 @@ def _fit_timeout(root, names, need, out):
         return tuple(n for n in names if n not in low)
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
         return names
+
+
+def _aged_first(root, kind, ordered, helper_of):
+    """G-0681d: the first agent of `ordered` whose helper aging puts first (`roleseats.aged`), or None. Never raises."""
+    try:
+        for h in roleseats.aged(root, kind, [helper_of(n) or "" for n in ordered])[:1]:
+            return next((n for n in ordered if (helper_of(n) or "") == h), None)
+    except Exception:  # noqa: BLE001
+        pass
+    return None
 
 
 def _say_aged(root, kind, ordered, helper_of, out) -> None:
@@ -2531,7 +2559,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                     auto=False, allowed=None, limit=None, time_ok=None, hard_ok=None, skipped=None, pulls=None) -> list:
     """G-0441 (owner, 2026-12-22): the judges vote on up to `limit` open decision rows of the queue, ALL of them. Each prompt holds the
     row's words and recommendation, and the main goal, the project context and the code map as data (`_vote_text`); two judges, a silent
-    judge never counts (a reserve judge sits in), a reply with text and no verdict line is a reject `unclear`. With `auto` and the owner's
+    judge never counts (a reserve judge sits in), a reply with text and no verdict line is an abstention (G-0681d), like a silent one. With `auto` and the owner's
     Yes to `queue_answer`, two matching verdicts answer the row (`queuedecide.settle`); both naming `stale` close it. A row of
     `queuedecide.NEVER` gets the same loop but only a logged recommendation. A split or failed vote is one recheck of at most 5. The switch
     word 0 turns it off. Returns the words of the rows taken.
@@ -2617,7 +2645,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
     return done
 
 
-def main(argv=None, out=print, **kw) -> int:
+def main(argv=None, out=shadow._stamped_print, **kw) -> int:  # G-0681d (N7-C5): the lines of a panel step run as a program carry the time
     argv = sys.argv[1:] if argv is None else list(argv)
 
     def opt(name, n=1):

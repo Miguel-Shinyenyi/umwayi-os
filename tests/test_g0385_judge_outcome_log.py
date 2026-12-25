@@ -93,7 +93,7 @@ class JudgeLogTests(unittest.TestCase):
         log = judgelog.JudgeLog(bad, inner=lambda r, a, p: verdict())
         self.assertEqual(log.run("/r", "u-guide", prompt()), verdict())
         silent = judgelog.JudgeLog(bad, inner=lambda r, a, p: "kept")  # G-0446: a broken out never breaks the one word ask either
-        self.assertEqual(silent.run("/r", "u-guide", prompt()), judgelog.GAVE_NOTHING)
+        self.assertEqual(silent.run("/r", "u-guide", prompt()), "")  # G-0681d on purpose: an abstention, not a reject
         log.summary("goal G-1")
 
 

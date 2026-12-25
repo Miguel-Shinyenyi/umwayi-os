@@ -62,7 +62,8 @@ class PrimerTests(unittest.TestCase):
         self.assertEqual(helpersession.read_record(self.root, "copilot-a")[helpersession.PRIMED_KEY], judgeprime.today())
         self.assertEqual(self.go(), vote_prompt())
         self.assertEqual(len(self.turns), 1, "no model request when the session already carries the primer")
-        self.assertEqual(self.out[-1], "Panel: judge copilot-a session primed (resumed, already primed).")
+        # G-0681d on purpose: a primer that did no work says nothing (the old line disagreed with "not primed today")
+        self.assertEqual(self.out, ["Panel: judge copilot-a session primed (new session)."])
 
     def test_another_day_primes_again_in_the_resumed_session(self):
         self.go()
@@ -70,7 +71,7 @@ class PrimerTests(unittest.TestCase):
         helpersession._write_record(self.root, "copilot-a", dict(record, **{helpersession.PRIMED_KEY: "2026-12-01"}))
         self.go()
         self.assertEqual(len(self.turns), 2)
-        self.assertEqual(self.out[-1], "Panel: judge copilot-a session primed (resumed, not primed today).")
+        self.assertEqual(self.out[-1], "Panel: judge copilot-a session primed (resumed, first vote of the day).")
 
     def test_a_failing_primer_still_lets_the_vote_go_and_is_tried_again(self):
         self.assertEqual(self.go(ok=False), vote_prompt())

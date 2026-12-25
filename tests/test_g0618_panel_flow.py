@@ -47,7 +47,7 @@ class CountAfterTheAsks(unittest.TestCase):
 
     def test_the_count_comes_once_after_the_last_ask(self):
         lines = self.run_log(["prose", "prose", "prose"])
-        counted = [i for i, x in enumerate(lines) if "counted as reject (unclear)" in x]
+        counted = [i for i, x in enumerate(lines) if "counted as an abstention (unclear)" in x]  # G-0681d on purpose: the last ask without a verdict line is an abstention, not a reject
         self.assertEqual(len(counted), 1, lines)
         self.assertEqual(counted[0], len(lines) - 1, lines)
         self.assertIn("asked again before its vote counts", lines[0])
