@@ -77,6 +77,10 @@ MAX_ROUNDS = 6        # rounds of one talk: each is three helper runs
 MAX_SAID = 400        # characters of one "why", one change, one question or one reply of the owner
 MAX_ITEMS = 5         # changes or questions one member may give
 SAID_HEAD = "## What the panel said"
+DRAFT_FILE = ".umwayi/main-goal-draft.md"  # G-0672q: the idea of a project with no user, the draft the stand-in talk starts from
+DRAFT_TAG = "UMWAYI-MAIN-GOAL-DRAFT"
+STANDIN_NOTE = "No person was at a terminal: the panel's stand-in typed agree for the owner (shadow mode, no user)."
+MAX_REVISIONS = 3
 _END = re.compile(r"^##\s+Where this ends\s*$", re.I | re.M)
 _HEAD = re.compile(r"^#\s+\S", re.M)
 _NEXT = re.compile(r"^##\s", re.M)
@@ -799,7 +803,7 @@ def _project_guides(root) -> tuple:
     return ()
 
 
-def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, projects=None) -> dict:
+def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, projects=None, make_tree=False) -> dict:
     """Auto-6, step C: decide whether a grow pass runs now, and run it. Prints exactly one line.
 
     `root` holds the main goal file; the root is the current folder for the command. `when` is the day
@@ -820,7 +824,11 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, proj
     When a pass runs, the printed line names the source of its settings with one fixed word (`flags`, `env`,
     `projects` or `agents`). Returns {"ran": whether a pass ran, "word": the fixed reason when none ran
     ("" when one ran), "line": the printed line, "found": the grow summary or None, "source": the fixed source
-    word, "" when no triple was seated}. The two helper call cap lines keep no source word and no "source" key."""
+    word, "" when no triple was seated}. The two helper call cap lines keep no source word and no "source" key.
+
+    `make_tree` (G-0672q, Q-1316): with no tree yet, the pass still runs, and the grow pass makes the tree's root for the
+    current module itself (umwayi/goalgrow.py). Without it a missing tree is `no_tree`, as before. The driver passes it in
+    shadow mode, where no owner runs `grow` by hand, so a module becomes goals with no heading written by a person."""
     import datetime
     from umwayi import goalgrow, goaltree, treegrow
     from umwayi.errors import ConfigError, UsageError
@@ -842,10 +850,10 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, proj
         tree = goaltree.read(base)
     except Exception:  # noqa: BLE001 closed: a tree out of shape is no tree to grow
         tree = None
-    if tree is None:
+    if tree is None and not make_tree:
         return _say("no_tree", "Main goal: no goal tree yet.")
     try:
-        nodes = tree.get("nodes", [])
+        nodes = tree.get("nodes", []) if tree is not None else []
         open_leaves = [] if len(nodes) <= 1 else [n for n in goaltree.leaves(tree) if n.get("state") != "done"]
     except Exception:  # noqa: BLE001 closed: a tree that cannot be listed is no tree to grow
         return _say("no_tree", "Main goal: the goal tree could not be read.")
@@ -1505,12 +1513,15 @@ def agreed(views) -> str | None:
     return None
 
 
-def with_verdict(text: str, names, views, verdict: str, when: str) -> str:
-    """The draft as it is written to main-goal.md: its own text (without an older panel part) and what the panel said."""
+def with_verdict(text: str, names, views, verdict: str, when: str, note: str = "") -> str:
+    """The draft as it is written to main-goal.md: its own text (without an older panel part) and what the panel said.
+    `note` (G-0672q) is one more line for a talk the panel's stand-in agreed, so the file says no person typed `agree`."""
     m = re.search(rf"^{re.escape(SAID_HEAD)}\s*$", text, re.M)
     body = (text[:m.start()] if m else text).rstrip("\n")
     lines = [body, "", SAID_HEAD, "",
              f"Agreed between the owner and the panel on {when}. The panel's verdict: {verdict}."]
+    if note:
+        lines.append(note)
     for name, v in zip(names, views):
         lines.append(f"- {name}: {v.feasible}. {v.why}")
         lines += [f"  - would change: {c}" for c in v.change]
@@ -1518,7 +1529,7 @@ def with_verdict(text: str, names, views, verdict: str, when: str) -> str:
 
 
 def talk(root, draft, names, when: str, run=None, read_line=input, out=print, tty=None,
-         nonce=lambda: secrets.token_hex(8), tree=False) -> bool:
+         nonce=lambda: secrets.token_hex(8), tree=False, standin=False) -> bool:
     """The talk between the owner and the panel about a draft (see the module text). True when main-goal.md was written.
     It needs a person at a terminal: the owner's `agree` is the owner's own word, never a file's or a helper's.
     The draft's current module is read each round: a missing one or one that is not a module of the draft raises
@@ -1529,7 +1540,10 @@ def talk(root, draft, names, when: str, run=None, read_line=input, out=print, tt
     from deploy import shadow
     from umwayi import logbook
     from umwayi.fsutil import atomic_write
-    if not (tty or sys.stdin.isatty)():
+    if standin and ((Path(root) / FILE).exists() or (Path(root) / FILE).is_symlink()):
+        out(f"No: {FILE} is there already. The panel's stand-in never rewrites it. Nothing was written.")  # G-0672q: a file of the owner stays the owner's
+        return False
+    if not standin and not (tty or sys.stdin.isatty)():
         out("Ask me first: the main goal is agreed by the owner at a terminal. Nothing was started.")
         return False
     draft, said = Path(draft), []
@@ -1589,7 +1603,7 @@ def talk(root, draft, names, when: str, run=None, read_line=input, out=print, tt
             if verdict is None:
                 out(f"There is no verdict to agree with. {FILE} was not written.")
                 return False
-            new = with_verdict(_draft(draft), names, views, verdict, when)
+            new = with_verdict(_draft(draft), names, views, verdict, when, STANDIN_NOTE if standin else "")
             if len(new) > MAX_FILE:
                 out(f"No: with the panel's part the file would be longer than {MAX_FILE} characters. {FILE} was not written.")
                 return False
@@ -1598,7 +1612,9 @@ def talk(root, draft, names, when: str, run=None, read_line=input, out=print, tt
                 logbook.append(Path(root), logbook.Entry(shadow.log_today(root, when), "umwayi main goal",
                                                          f"{FILE} was written after a talk of {round_n} round(s) between the owner "
                                                          f"and the panel ({', '.join(names)}); the panel's verdict: {verdict}",
-                                                         "the owner typed agree at a terminal; at least two members said yes or partly",
+                                                         ("the panel's stand-in agreed, as the project has no user at a terminal (G-0672q); "
+                                                          if standin else "the owner typed agree at a terminal; ")
+                                                         + "at least two members said yes or partly",
                                                          "No task row was added and nothing was started by this entry."))
             except Exception:  # noqa: BLE001  the file is written; a logbook that cannot be written does not undo it
                 pass
@@ -1608,6 +1624,121 @@ def talk(root, draft, names, when: str, run=None, read_line=input, out=print, tt
         said.append(f"the owner (round {round_n}): {line}")
     out(f"The talk reached {MAX_ROUNDS} rounds with no agreement. {FILE} was not written.")
     return False
+
+
+class _Standin:
+    """G-0672q (Q-1329): the owner's seat in a talk of a project with no user. It is the `read_line` of `talk`, so the one
+    written path stays: `talk` checks the verdict and writes `main-goal.md` with the panel's part. Each round it reads what
+    the panel printed. It types `agree` when the panel has a verdict and nothing is left to change (or the guide already
+    applied the changes once). Otherwise the guide rewrites the draft file, with the stored research and the panel's changes
+    and questions, modules as headings (core first) and the first module as the current one, and the talk goes on. A guide
+    that gives no usable draft ends the talk with `stop`: nothing is written."""
+
+    def __init__(self, root, draft, guide, run, out, nonce, when):
+        self.root, self.draft, self.guide, self.run, self.say, self.nonce, self.when = root, Path(draft), guide, run, out, nonce, when
+        self.verdict, self.items, self.revised = None, [], 0
+
+    def out(self, line):
+        self.say(line)
+        text = str(line)
+        if text.startswith("Round "):
+            self.verdict, self.items = None, []
+        elif text.startswith("The panel's verdict:"):
+            self.verdict = text.split(":", 1)[1].split(".", 1)[0].strip()
+        elif "would change:" in text or "asks you:" in text:
+            self.items.append(text.strip())
+
+    def __call__(self, _prompt=""):
+        if self.verdict is not None and (self.verdict == "yes" or not self.items or self.revised >= 1):
+            return "agree"
+        if self.revised >= MAX_REVISIONS or not self.revise():
+            return "stop"
+        return "The guide rewrote the draft with your changes and answers. Read it again."
+
+    def revise(self) -> bool:
+        from deploy import researchstep, shadow
+        from umwayi import research
+        try:
+            old = self.draft.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return False
+        n = self.nonce()
+        topic = _research_topic(old)
+        today = self.when[:10]
+        researchstep.ensure(self.root, topic, today, run=self.run, out=self.say)
+        lines = ["You are the guide of a project that has no user. The panel read the draft of its main goal. Rewrite the whole "
+                 "draft so it answers the panel: apply each change, answer each question yourself from the repository and the "
+                 "stored research (never ask a person), and keep what is right. You only read: change no file.",
+                 "Shape: the first line `# Main goal`, then text on what the project is for; `## Where this ends` with lines that "
+                 "can each be checked; then the modules of the project, each as a `## NAME` heading with a few lines under it, "
+                 "the core first and each later module resting on the ones before it; then `## Current module` with the name of "
+                 "the first module on the next line; then `## Context`. Take no company name and no secret.",
+                 "Look at how current efficient systems solve what the project wants, and put what you copy in the draft."]
+        if research.enabled(os.environ):
+            lines.append(research.block(self.root, topic, today).rstrip("\n"))
+        lines += shadow.data_block(n, "The draft", old)
+        lines += shadow.data_block(n, "What the panel said this round", "\n".join(self.items) or "(nothing)")
+        lines += [f'End with exactly one line: {DRAFT_TAG} {n} {{"draft": "the whole new draft as one JSON string"}}', f"Nonce: {n}"]
+        try:
+            reply = (self.run or shadow._agent_run)(str(self.root), self.guide, "\n".join(lines))
+        except Exception:  # noqa: BLE001  a guide that cannot run is no draft
+            return False
+        new = parse_draft(reply, n)
+        if new is None or len(new) > MAX_FILE - 4000:
+            self.say(f"  {self.guide}: gave no draft that could be read.")
+            return False
+        try:
+            self.draft.write_text(new, encoding="utf-8")
+            current_module(_draft(self.draft))  # the shape of a main goal, and a current module that is one of its modules
+        except (OSError, MainGoalError):
+            try:
+                self.draft.write_text(old, encoding="utf-8")
+            except OSError:
+                pass
+            self.say(f"  {self.guide}: its draft was not in the shape of a main goal, the old draft stays.")
+            return False
+        self.revised += 1
+        self.say(f"  {self.guide}: rewrote the draft (rewrite {self.revised} of at most {MAX_REVISIONS}).")
+        return True
+
+
+def parse_draft(text: str, nonce: str) -> str | None:
+    """The new draft from the last line with DRAFT_TAG and this nonce, or None. Closed, like `parse`."""
+    found = None
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if line.startswith(f"{DRAFT_TAG} {nonce} "):
+            found = line[len(DRAFT_TAG) + len(nonce) + 2:]
+    if found is None:
+        return None
+    try:
+        d = json.loads(found)
+    except ValueError:
+        return None
+    if not isinstance(d, dict) or set(d) != {"draft"} or not isinstance(d["draft"], str) or not d["draft"].strip():
+        return None
+    return d["draft"].rstrip("\n") + "\n"
+
+
+def standin_talk(root, guide, names, when: str, run=None, out=print, nonce=lambda: secrets.token_hex(8), draft=None) -> bool:
+    """G-0672q (owner, 2026-12-25, Q-1329): the main goal talk of a project that has no user, inside a driver run. The
+    panel proposes (the guide's draft), researches (`talk` collects with umwayi/research.py and refuses a view with no
+    `Sources:` line), votes (three views, two yes or partly) and records the agreed text through `talk`, the one writer of
+    `main-goal.md`. The stand-in types `agree` only for a verdict (`_Standin`). A `main-goal.md` that is there is never
+    rewritten. The draft is `DRAFT_FILE` unless given. True when the file was written. Never raises."""
+    try:
+        path = Path(draft) if draft else Path(root) / DRAFT_FILE
+        if not path.is_file() or path.is_symlink():
+            return False
+        names = list(names)
+        if len(names) != 3 or len(set(names)) != 3 or not all(_NAME.fullmatch(n) for n in names) or not _NAME.fullmatch(str(guide)):
+            out("Main goal: the stand-in talk needs a guide and three different panel members. Nothing was started.")
+            return False
+        seat = _Standin(root, path, guide, run, out, nonce, when)
+        return talk(root, path, names, when, run=run, read_line=seat, out=seat.out, nonce=nonce, standin=True)
+    except Exception as e:  # noqa: BLE001  a talk that cannot run never stops a slice
+        out(f"Main goal: the stand-in talk stopped ({type(e).__name__}). Nothing was written.")
+        return False
 
 
 def _warm_helpers(root, out) -> None:

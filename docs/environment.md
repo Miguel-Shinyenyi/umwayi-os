@@ -70,6 +70,7 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 - `UMWAYI_REVIEW_BESIDE`: `0` runs the guide's check after the tester, not beside it. The owner sets it. Default beside.
 - `UMWAYI_ORIENT`: `0` adds nothing to any helper prompt. Tests use it. Default on.
 - `UMWAYI_PRIOR_ART`: `0` turns off the plan check of prior art. Tests use it. Default on.
+- `UMWAYI_SHADOW_FLOW`: `0` turns off the driver's shadow flow (the stand-in main goal talk and the grow pass in a thread; G-0672q). Default on, for a project that names a panel of three and a guide.
 - `UMWAYI_RESEARCH`: `0` turns off the research check (`Sources:` line, research step, research block). Tests use it. Default on.
 - `UMWAYI_LOGIN_REFUSED`: a list such as `agy=symlink,grok=too_many`. The container sets it after the login copy so the driver child knows which helpers had their login files refused, and says a copy fault instead of `not signed in`.
 - `UMWAYI_SLICE_ID`: one id the driver sets in the environment of its children (the loops and the review lane). `umwayi/saidmemo.py` keys its shared memory by it, so every lane reads the same memory. Unset: the parent process id.

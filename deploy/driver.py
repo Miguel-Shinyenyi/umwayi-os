@@ -997,6 +997,7 @@ class Driver:
         self.print_spent()
         self.boot_first_goal()
         self.ask_main_goal()
+        self.shadow_flow()  # G-0672q: no user, so the panel agrees the main goal and its modules, and the grow pass turns them into goals
         self.log_helpers()
         self.print_role_candidates()  # G-0485
         before = rootstate.read(self.root, self.today())
@@ -1401,6 +1402,51 @@ class Driver:
             return True
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the main goal could not be asked about.")
+            return False
+
+    def shadow_flow(self, run=None) -> bool:
+        """G-0672q (Q-1316, Q-1329, Q-1330, Q-1317): the owner's flow with no person in it, for a project in shadow mode (it
+        names a panel of three and a guide). (1) No `main-goal.md`: an existing project with a README is taken in
+        (`deploy/absorb.py`: code map, bigger context, a draft with a Refactor module first), and the draft, taken in or left
+        by the project's seed, goes through the stand-in talk of `deploy/maingoal.py`: the panel researches, votes, and the talk
+        writes the file. At most two talks a day. (2) A main goal that is in shape: the grow pass runs in a thread beside the
+        loops (`maingoal.grow_due(make_tree=True)`), so a module becomes goals with no heading written by a person; one thread
+        at a time, and the pass keeps its own day limits. True when a talk or a grow pass was started. Never raises, never
+        stops the slice. UMWAYI_SHADOW_FLOW=0 switches it off."""
+        try:
+            panel, guides = tuple(getattr(self.p, "panel", ()) or ()), tuple(getattr(self.p, "guides", ()) or ())
+            if len(panel) < 3 or not guides or self.environ.get("UMWAYI_SHADOW_FLOW") == "0":
+                return False
+            from deploy import absorb, maingoal
+            say = lambda line: self.out(f"Project {self.p.id}: {line}")  # noqa: E731
+            if not (self.root / maingoal.FILE).exists():
+                draft, today = self.root / maingoal.DRAFT_FILE, self.today()
+                if not draft.is_file() and (self.root / "README.md").is_file():
+                    absorb.absorb(self.root, today=today, out=say)
+                if not draft.is_file():
+                    return False
+                path = self.home / "standin-talk.json"
+                try:
+                    state = json.loads(path.read_text(encoding="utf-8"))
+                    tries = state.get("tries", 0) if state.get("day") == today and isinstance(state.get("tries"), int) else 0
+                except (OSError, ValueError, AttributeError):
+                    tries = 0
+                if tries >= 2:
+                    return False
+                fsutil.atomic_write(path, json.dumps({"day": today, "tries": tries + 1}).encode("utf-8"))
+                kw = {} if run is None else {"run": run}
+                maingoal.standin_talk(self.root, guides[0], list(panel[:3]), today, out=say, **kw)
+                return True
+            old = getattr(self, "_grow_thread", None)
+            if old is not None and old.is_alive():
+                return False
+            kw = {} if run is None else {"run": run}
+            self._grow_thread = threading.Thread(
+                target=lambda: maingoal.grow_due(self.root, when=self.today(), out=say, guides=list(guides), panel=list(panel),
+                                                 make_tree=True, **kw), daemon=True)
+            self._grow_thread.start()
+            return True
+        except Exception:  # noqa: BLE001
             return False
 
     def maybe_scan(self) -> bool:

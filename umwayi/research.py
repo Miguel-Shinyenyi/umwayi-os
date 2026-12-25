@@ -154,7 +154,7 @@ def is_fresh(item, today: str) -> bool:
 
 def needs_collect(root, topic: str, today: str) -> bool:
     """True when no stored item matches the topic words, or the newest matching one is older than MAX_AGE_DAYS."""
-    found = matching(root, topic)
+    found = [i for i in matching(root, topic) if i["who"] != "goal notes"]  # G-0672q: a note of a goal (umwayi/goalnotes.py) is no collection
     return not found or not is_fresh(max(found, key=lambda i: i["date"]), today)
 
 
