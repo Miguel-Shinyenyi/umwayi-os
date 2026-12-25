@@ -46,6 +46,7 @@ REGION = "us-east-1"
 SERVICE = "bedrock"
 HOST = f"bedrock-runtime.{REGION}.amazonaws.com"
 OPERATIONS = ("converse", "converse-stream", "invoke", "invoke-with-response-stream")
+FOLD_S = 300  # G-0681f: the seconds one summary line of the calls answered 200 covers
 LOG_TAG = "Bedrock proxy: "  # G-0680e: the prefix of every proxy line
 LISTEN_LINE = "bedrockproxy listening 127.0.0.1:%d"
 LISTEN_RE = re.compile(r"bedrockproxy listening 127\.0\.0\.1:([0-9]{1,5})\n?")
@@ -280,12 +281,14 @@ class Proxy:
     """The state and the rules. `upstream` is `(host, port, use_tls)`; the default is the real Bedrock host. The tests pass a local server."""
 
     def __init__(self, access, secret, local_token, usage_file=None, stop_file=None, max_calls=SLICE_CALLS, models=None, upstream=None,
-                 session_token=None, clock=time.time, log=None, run_calls=RUN_CALLS):
+                 session_token=None, clock=time.time, log=None, run_calls=RUN_CALLS, fold_s=None):
         self.access, self.secret, self.session_token = access, secret, session_token
         self.local_token = local_token
         self.usage_file, self.stop_file = usage_file, stop_file
         self.max_calls, self.run_calls = max_calls, run_calls
         self.calls = 0
+        self.fold_s = FOLD_S if fold_s is None else fold_s  # G-0681f: seconds one summary line covers; 0 prints one line for each call, as before
+        self._fold = {"since": None, "calls": {}}
         self.local = threading.local()  # G-0613: the call number this request thread was given, read again when its line is logged
         self.runs = {}
         self.bytes_in = self.bytes_out = 0
@@ -328,6 +331,44 @@ class Proxy:
         if label:
             word += f" agent {label[:24]}"  # G-0643: the agent name of the caller, so a call line says who made it
         return f"{LOG_TAG}{stamp} call {number}{word}"
+
+    def call_done(self, tag, model, op, status):
+        """G-0681f (e2e33: 35 lines `call N ... 200` in five minutes drowned the log): a call that is not 200 gets its own line at once, as before. A call
+        that is 200 is counted, and one line says how many calls of each model came in the last `fold_s` seconds (journald's rate limit and a CI log
+        fold: the repeats become one line with a count). The usage file still holds every call."""
+        if status != 200 or self.fold_s <= 0:
+            self.log(f"{tag} {model} {op} {status}")
+            return
+        with self.lock:
+            now = self.clock()
+            if self._fold["since"] is None:
+                self._fold["since"] = now
+            self._fold["calls"][model] = self._fold["calls"].get(model, 0) + 1
+            due = now - self._fold["since"] >= self.fold_s
+        if due:
+            self.flush_summary()
+
+    def flush_summary(self):
+        """Print the counted 200 calls as one line and start a new count. Nothing counted: nothing printed."""
+        with self.lock:
+            calls, since = self._fold["calls"], self._fold["since"]
+            self._fold = {"since": None, "calls": {}}
+        if not calls:
+            return
+        now = self.clock()
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now))
+        words = ", ".join(f"{m} {n}" for m, n in sorted(calls.items())[:5])
+        self.log(f"{LOG_TAG}{stamp} {sum(calls.values())} call(s) answered 200 in the last {int(max(0, now - (since or now)))} s: {words}")
+
+    def late_label(self, number, run=None, label=None):
+        """G-0681f (e2e33: `call 27 (19:45:54)` printed after a 19:46:20 line): the label of a call whose time is the time it is formatted, so a line
+        written when the call ends carries the end time and the log stays in time order."""
+        proxy = self
+
+        class Late:
+            def __str__(self):
+                return proxy.call_label(number, run, label)
+        return Late()
 
     def stop_line(self):
         if not self.stop_file:
@@ -468,7 +509,7 @@ def make_handler(proxy: Proxy):
             refused = proxy.reserve_call(run)
             if refused:
                 return self._fail(*refused)
-            tag = proxy.call_label(getattr(proxy.local, "number", proxy.calls), run, proxy.label_of(self.path))
+            tag = proxy.late_label(getattr(proxy.local, "number", proxy.calls), run, proxy.label_of(self.path))  # G-0681f: the time is read when a line is written, not when the call began
             wire = "/" + self.path[len(PREFIX):].partition("/")[2]
             sent = {k.lower(): v for k, v in self.headers.items()}
             status, n_out, err = 502, 0, b""
@@ -513,7 +554,7 @@ def make_handler(proxy: Proxy):
                 self.close_connection = True
                 if not written:
                     proxy.record(model, op, status, len(body), n_out, run)
-            proxy.log(f"{tag} {model} {op} {status}")
+            proxy.call_done(tag, model, op, status)
 
     return Handler
 
@@ -555,6 +596,7 @@ def main(argv=None, stdin=None, stdout=None) -> int:
     except KeyboardInterrupt:
         pass
     server.server_close()
+    proxy.flush_summary()  # G-0681f: the calls counted since the last summary line
     return 0
 
 

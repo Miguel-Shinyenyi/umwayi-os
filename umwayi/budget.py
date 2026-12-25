@@ -266,9 +266,14 @@ def metered(led: Ledger, day: str) -> dict:
     return out
 
 
-def cap_split_words(m: dict, cap_uu: int) -> str:
+def cap_split_words(m: dict, cap_uu: int, mode: str | None = None) -> str:
     """The cap line's figures, measured and declared apart: `spent 9211 UU (measured 21, declared 9090, unknown 100, in flight 0); the cap
     of 300 UU counts measured, unknown and in flight work, 21 UU`."""
+    if mode:  # G-0681f (e2e33 B18): one line with spent, cap, mode and unknown; in open mode the cap is only a mark, so the line says what it holds
+        held = "does not hold a run" if mode == "open" else "holds the run"
+        return (f"spent {m['spent']} UU (measured {m['measured']}, declared {m['declared']}, unknown {m['unknown']}, in flight {m['in_flight']}); "
+                f"mode {mode}, the cap of {int(cap_uu)} UU {held}; metered {m['metered']} UU (measured, unknown and in flight); "
+                f"unknown work is counted until the day ends")
     return (f"spent {m['spent']} UU (measured {m['measured']}, declared {m['declared']}, unknown {m['unknown']}, in flight "
             f"{m['in_flight']}); the cap of {int(cap_uu)} UU counts measured, unknown and in flight work, {m['metered']} UU")
 
@@ -431,6 +436,16 @@ def settle_note(run: str, reserved: int, reading: units.Reading) -> str:
     releases the rest, the way a card hold does). Only this run: the goal budget drops by the measured figure, never by the reservation."""
     return (f"Budget: run {run} reserved {units.uu(reserved)} UU, {reading.tag} {units.uu(reading.micros)} UU ({reading.micros} micros), "
             f"released {units.uu(max(0, reserved - reading.micros))} UU ({max(0, reserved - reading.micros)} micros).")
+
+
+def new_settle_notes(led: Ledger, before) -> list:
+    """G-0681f: `settle_note` for each run that the ledger reserved after `before` (a set of run ids) and has settled, oldest first."""
+    out = []
+    for run, r in led.reserves.items():
+        s = led.settles.get(run)
+        if run not in before and s is not None:
+            out.append(settle_note(run, r.micros, units.Reading(s.tag, s.micros, "")))
+    return out
 
 
 def settle_checked(u: units.Units, reading: units.Reading, report: dict | None) -> str:

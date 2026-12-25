@@ -1653,6 +1653,20 @@ def _panel_renews(ctx) -> bool:
     return ctx.panel == "panel_answer" and budget.open_mode(ctx.root)
 
 
+def _cannot_start_now(ctx, goal, task):
+    """G-0681f: a fixed word when the task would stop at once at its start (the worktree cap is met, or a worktree, branch or folder of it is left over and
+    there is no resume point), else None. Reads only; a read that fails says None, so the allowance is granted as before."""
+    try:
+        found = gg.leftover(ctx.root, goal, task)
+        if any(kind == "cap" for kind, _text in found):
+            return "worktree_cap"
+        if found and gr.resume_point(ctx.root, goal, task) is None:
+            return "leftover"
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
 def _grant_allowance(ctx, goal, task, prev_reason=None):
     """Muse try 7, budget: the one allowance of a task answered yes with its budget spent.
 
@@ -1679,6 +1693,9 @@ def _grant_allowance(ctx, goal, task, prev_reason=None):
     g = gs.read_goal(ctx.root, goal)
     if g.get("stopped") == "owner":
         return []
+    why = _cannot_start_now(ctx, goal, task)
+    if why:  # G-0681f (e2e33 C3: 120 UU added to tasks that then died at once as leftover): the allowance is one per task, so it waits for a start that can happen
+        return [f"Allowance: goal {goal} task {task}: not added yet, the task cannot start now ({why}). It is added by the next yes, once the task can start."]
     goal_budget = g.get("goal_budget_uu")
     left = (goal_budget - _spent(ctx, goal)) if (isinstance(goal_budget, int) and not isinstance(goal_budget, bool)) else 0
     prior = t.get(gs.ALLOWANCE_UU_KEY)
