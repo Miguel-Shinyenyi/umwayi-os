@@ -196,11 +196,10 @@ def person_needed(world):
             return "check"
     rules = (world.root / "rules.yaml").read_text(encoding="utf-8")
     for block in re.split(r"(?m)^\s*- id:", rules)[1:]:
-        if re.search(r"(?m)^\s*verdict:\s*ask\b", block):
-            kind = re.search(r"(?m)^\s*type:\s*(\S+)", block)
-            kind = kind.group(1) if kind else ""
+        if re.search(r"""(?m)^\s*verdict:\s*["']?ask\b""", block):
+            kinds = re.findall(r"""(?m)^\s*type:\s*["']?([^"'\s#]+)""", block)
             for step in ("publish", "merge"):
-                if step in kind:
+                if any(step in kind for kind in kinds):
                     return step
     return None
 
