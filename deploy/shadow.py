@@ -852,6 +852,46 @@ def seats_line(roles) -> str | None:
             f"(vote {roles.vote} of the rotation).")
 
 
+SEAT_LINE = "Panel seat: %s not drawn: %s."
+SEAT_WORDS = ("usage_limit", "sign_in", "payment_required", "exit_2", "off")  # G-0670i (F3, B1, X14): the readiness words of `roleseats.READY_WHYS`, and `off` for a switched off row; one word set for every state
+_SEAT_SAID: set = set()  # (root, name, word) said in this process: one line for each state change, as a controller logs it
+
+
+def seat_words(root, names, writers, off, limit, slice_out) -> dict:
+    """{name: one word of SEAT_WORDS} for each candidate that is not drawn. A live readiness mark gives its own word; a usage limit today
+    `usage_limit`; a judge out for the slice or held after a refusal `exit_2`; a switched off row `off`. A writer is not listed (it is
+    the author, not a state). Never raises."""
+    found = {}
+    try:
+        for n in names:
+            if n in off:
+                found[n] = "off"
+            if n in slice_out:
+                found[n] = "exit_2"
+            if n in limit:
+                found[n] = "usage_limit"
+        from umwayi import roleseats
+        for n, why in roleseats.not_ready(root).items():
+            if n in names and why in SEAT_WORDS:
+                found[n] = why
+    except Exception:  # noqa: BLE001
+        pass
+    return {n: w for n, w in found.items() if n not in writers}
+
+
+def _say_not_drawn(root, names, writers, off, limit, slice_out) -> None:
+    """One line `Panel seat: NAME not drawn: WORD.` for each candidate that is left out, once per state (G-0670i, e2e 31: Muse and Claude
+    never sat and nothing said why). Never raises."""
+    try:
+        for n, w in seat_words(root, names, writers, off, limit, slice_out).items():
+            key = (str(root), n, w)
+            if key not in _SEAT_SAID:
+                _SEAT_SAID.add(key)
+                print(SEAT_LINE % (n, w))
+    except Exception:  # noqa: BLE001
+        pass
+
+
 _ROTATION_SAID = set()  # G-0668 (B19): the repeat lines already said in this process
 
 
@@ -943,6 +983,7 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
     except Exception:  # noqa: BLE001
         pass
     members = [(n, p) for n, p in zip(names, platforms) if n not in writers and n not in gone and n not in off]
+    _say_not_drawn(root, names, writers, off, judgelimit.out_today(root), judgeslice.out_slice(root) | judgeprime.hold_due(root, names))
     roles = panel.pick(seed, key, builder, mine, members, pool=judge_pool(), vote=next_vote(root, seed),
                        last=rolerotation.last_helpers(root),  # G-0437: no constant seat; no helper twice in a row in one seat
                        used=headroom_ticks(root, [p for _n, p in members], rolerotation.used(root, "judge")))  # G-0446: the helper that held any judge seat longest ago sits first; G-0546: after the fewest runs in its window
