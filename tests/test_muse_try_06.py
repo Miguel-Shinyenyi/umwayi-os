@@ -2663,7 +2663,8 @@ class Q0554RepairOwnerWaitTests(loop_all.AllCase):
         self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(1), lane="plan"), 0, self.err)
         self.assertEqual([g for g in gs.list_goals(self.root) if g not in (goal, waiting)], [])
         self.assertNotIn(waiting, goalloop._owner_waiting_goals(self.ctx()))
-        self.assertIn("Loop: plan lane: 0 plans wait for the owner", self.text())
+        # G-0660: in shadow mode (this test sets it) nobody reads the plans, so the lane line says the panel, not the owner
+        self.assertIn("Loop: plan lane: 0 plans wait for the panel to try again (shadow mode, no owner)", self.text())
         self.assertIn("nothing was planned, held by a waiting plan.", self.text())
 
     def test_queued_tasks_that_may_start_count_and_tasks_behind_the_owner_do_not(self):

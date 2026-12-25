@@ -153,7 +153,7 @@ class JudgeLog:
         (`deploy/judgeslice.py`); one that answered starts its count again."""
         self.bad.pop(agent, None)
         self.hard.discard(agent)
-        asks_before, began = self.per.get(agent, 0), self.clock()
+        asks_before, began = self.per.get(agent, 0), time.monotonic()  # G-0659: not self.clock(): a test clock is a fixed list that a second read would run out
         text = self._run(root, agent, prompt, *args, **kw)
         self._record_result(root, agent, asks_before, began)
         try:
@@ -183,7 +183,7 @@ class JudgeLog:
                 word = "timeout" if agent in self.unavailable else "exit_nonzero"
             else:
                 word = "unclear"
-            agentresults.record(root, agent, "judge", word, self.clock() - began)
+            agentresults.record(root, agent, "judge", word, time.monotonic() - began)
         except Exception:  # noqa: BLE001  a record never breaks a vote
             pass
 

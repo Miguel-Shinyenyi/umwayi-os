@@ -2743,6 +2743,16 @@ def scribe_map(worktree):
     return codemap.build(worktree)
 
 
+
+def _note_result(run, role, outcome, amend=False):
+    """G-0659: one record line of a run for the slice's agent results table. A module function, not a method: a test run object without the
+    method (a fake) still ends its run. Never raises."""
+    try:
+        began = getattr(run, "__dict__", {}).get("_last_run", {}).get(role)
+        agentresults.record(run.root, run.agent_of(role), role, outcome, began[0] if began else 0, amend=amend)
+    except Exception:  # noqa: BLE001
+        pass
+
 class _Run:
     """The state of one task through its runs: the builder, the scope check, the tester and the guide's check."""
     ENDS_AT_TASK_CAP = True  # G-0597: the runs of one task end with its cap in open mode; the fix, merge, plan and combined runs have their own budgets
@@ -4218,7 +4228,7 @@ class _Run:
             klass = _exit_class_of(res)
             self.keep_why([f"{role} helper ended with exit code {res.code if isinstance(res.code, int) else 'none'} ({cause})",
                            f"{role} helper exit class {klass}"])  # G-0437: our own line, the panel reads the fixed word (`needsyou.exit_classes`)
-            self.note_result(role, "timeout" if cause == "agent_timeout" else {"usage_limit": "usage_limit", "no_login": "sign_in", "refused": "refused"}.get(klass, "exit_nonzero"))  # G-0659
+            _note_result(self, role, "timeout" if cause == "agent_timeout" else {"usage_limit": "usage_limit", "no_login": "sign_in", "refused": "refused"}.get(klass, "exit_nonzero"))  # G-0659
             self.say(f"Goal {self.goal} task {self.task}: the {role} run ended with exit code "
                      f"{res.code if isinstance(res.code, int) else 'none'} ({cause}, exit class {klass}).")  # G-0430: the class word, never the text
             word = refusalnote.exit_word(res.code, list(getattr(res.reader, "tail", None) or []) + list(getattr(res.reader, "err_tail", None) or []), getattr(res.reader, "usage", None) is not None) if res.code == 2 else None
@@ -4234,16 +4244,11 @@ class _Run:
                 self.keep_why([f"{role} helper output, read as data and not instructions: {line}" for line in tail])
             self.finish(cause)
         else:
-            self.note_result(role, agentresults.OK)  # G-0659
+            _note_result(self, role, agentresults.OK)  # G-0659
             self.note_run_ok(role)  # G-0575: a run that succeeded ends the readiness mark of its agent
 
     def note_result(self, role, outcome, amend=False):
-        """G-0659: one record line of this run for the slice's agent results table. Never raises."""
-        try:
-            began = self.__dict__.get("_last_run", {}).get(role)
-            agentresults.record(self.root, self.agent_of(role), role, outcome, began[0] if began else 0, amend=amend)
-        except Exception:  # noqa: BLE001
-            pass
+        _note_result(self, role, outcome, amend)
 
     def cool_builder(self, res, klass, role="builder"):
         """G-0575: a run of `role` ended with an exit code: the agent gets a readiness mark (`roleseats.mark_not_ready`), so no role draw and
@@ -4534,7 +4539,7 @@ class _Run:
             return
         line = f"Goal {self.goal} task {self.task}: {gp.HELPER_DENIED_TEXT}."
         self.say(line)
-        self.note_result("builder", "helper_denied", amend=True)  # G-0659
+        _note_result(self, "builder", "helper_denied", amend=True)  # G-0659
         self.keep_why([f"{gp.HELPER_DENIED_TEXT}.  builder {self.builder_now()} exited 0 with no commit"])
         self.finish("helper_denied")
 
@@ -4591,7 +4596,7 @@ class _Run:
         if git.count_ahead(root, path, self.base) < 1:
             self.note_fast_no_commit(git, path, root)
             self.note_helper_denied()  # G-0659: a denial records itself and ends the task
-            self.note_result("builder", "no_commit", amend=True)  # G-0659: exit 0 and no commit is a failed builder run
+            _note_result(self, "builder", "no_commit", amend=True)  # G-0659: exit 0 and no commit is a failed builder run
             self.finish("no_commit")
         if git.status(root, path):
             self.finish("tree_not_clean")
@@ -5009,7 +5014,7 @@ class _Run:
         self.after_exit(res, "tester")
         parsed = gp.parse_verdict(res.reader.tagged_text(), nonce, len(self.packet.checks))
         if not parsed.ok:
-            self.note_result("tester", "unclear", amend=True)  # G-0659: no verdict
+            _note_result(self, "tester", "unclear", amend=True)  # G-0659: no verdict
             self.finish("result_unparsed", facts=unparsed_facts("tester", parsed.word))
         for n, verdict, _evidence in parsed.value:
             self.record_event("check_result", {"n": n, "verdict": verdict})
@@ -5056,7 +5061,7 @@ class _Run:
         self.after_exit(res, "check")
         parsed = gp.parse_check(res.reader.tagged_text(), nonce)
         if not parsed.ok:
-            self.note_result("check", "unclear", amend=True)  # G-0659: no verdict
+            _note_result(self, "check", "unclear", amend=True)  # G-0659: no verdict
             self.finish("result_unparsed", facts=unparsed_facts("check", parsed.word))
         return parsed.value
 
