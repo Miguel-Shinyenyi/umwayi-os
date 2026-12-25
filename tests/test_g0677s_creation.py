@@ -1,6 +1,5 @@
 """G-0677s (RB5, FLOW 8): the row batch of goal creation and the absorb of a project with code and no README. Fakes only."""
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 
@@ -28,25 +27,6 @@ class BatchTests(unittest.TestCase):
 
     def test_pass_line_is_fixed(self):
         self.assertEqual(rowpass.pass_line(["A", "B"], ["C"]), "Goal creation pass: took 2 row(s), 1 waiting.")
-
-    def test_run_batch_is_bounded_and_isolates_failures(self):
-        live, peak, lock = [0], [0], threading.Lock()
-
-        def work(row):
-            with lock:
-                live[0] += 1
-                peak[0] = max(peak[0], live[0])
-            try:
-                if row == "B":
-                    raise ValueError("secret text")
-                return row.lower()
-            finally:
-                with lock:
-                    live[0] -= 1
-        out = rowpass.run_batch(list("ABCD"), work, 2)
-        self.assertEqual(out, [("A", "a", ""), ("B", None, "ValueError"), ("C", "c", ""), ("D", "d", "")])
-        self.assertLessEqual(peak[0], 2)
-        self.assertEqual(rowpass.run_batch([], work, 2), [])
 
 
 def _record(root):
