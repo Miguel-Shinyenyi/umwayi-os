@@ -288,7 +288,10 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
     except UmwayiError:
         pass
     if o.exit == ASK:
-        ctx.warn(f"{rules.ASK}: the planning run of goal {goal} did not start ({word}). Nothing was planned.")
+        if _shadow_run(ctx):  # G-0681b (N7-B4): no user to ask; the row stays and the next plan pass starts it again
+            ctx.warn(f"The planning run of goal {goal} did not start ({word}). Nothing was planned; the queue row stays and the next plan pass tries again.")
+        else:
+            ctx.warn(f"{rules.ASK}: the planning run of goal {goal} did not start ({word}). Nothing was planned.")
     else:
         tail = "The goal stays without packets; start a new goal."
         try:

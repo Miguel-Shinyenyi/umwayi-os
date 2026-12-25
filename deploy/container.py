@@ -896,6 +896,58 @@ def copilot_check(project, environ, which, marked=(), runner=None) -> str:
         return ""
 
 
+SIGNIN_SINCE_FILE = ".umwayi/signin-since.json"  # {cli: epoch of the first slice that saw it not signed in}, beside the readiness marks
+SIGNIN_GAP_S = 24 * 3600
+LINE_SIGNIN_GAP = "Gap queued: %s for helper %s (reason config): not signed in for 24 hours (shadow mode, no user)."
+
+
+def signin_gap(project, root, missing, now, out, chown=os.chown, owner=None) -> list:
+    """G-0681b (e2e33: `muse login` told a person in a run with no user): in shadow mode a helper that stays not signed in over 24 hours,
+    across slices, becomes one gap row for goal creation (cause word `config`, `gapfeed.SHADOW_CAUSES`), one row per helper at a time (the
+    same title is never queued twice or after it was closed). The helper is already benched by its `sign_in` mark for 24 hours
+    (`roleseats.LOGIN_S`), so nothing is benched here. `missing` is the CLIs that are not signed in now; a CLI that is signed in loses its
+    time. Returns the row ids queued. Never raises."""
+    queued = []
+    try:
+        import json
+        from pathlib import Path
+        from umwayi import gapfeed, panelbackup, taskqueue
+        if not panelbackup.shadow_on(root):
+            return queued
+        path = Path(root, SIGNIN_SINCE_FILE)
+        try:
+            seen = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            seen = {}
+        seen = {k: v for k, v in (seen if isinstance(seen, dict) else {}).items() if k in missing and isinstance(v, (int, float))}
+        for cli in sorted(missing):
+            seen.setdefault(cli, int(now))
+            if now - seen[cli] < SIGNIN_GAP_S:
+                continue
+            text = "helper %s sign in%s: sign in again or bench it for good; its sign in stayed missing over 24 hours" % (cli, gapfeed.MARK)
+            if len(text) > taskqueue.MAX_TITLE or "|" in text or gapfeed.closed_gap(root, text):
+                continue
+            if gapfeed.is_full(root) and taskqueue.find_open(root, "task", text) is None:
+                continue
+            from deploy import shadow
+            row, added = taskqueue.add_row(Path(root), "task", text, "Plan this gap as a task. Answering this queue item starts nothing.",
+                                           shadow.log_today(root, None), True)
+            if added:
+                out(LINE_SIGNIN_GAP % (row.id, cli))
+                queued.append(row.id)
+        if seen != (json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(seen, sort_keys=True), encoding="utf-8")
+            if owner:
+                try:
+                    chown(str(path), *owner)
+                except OSError:
+                    pass
+    except Exception:  # noqa: BLE001  the slice goes on
+        pass
+    return queued
+
+
 def signin_marks(project, states, out, load=None, chown=os.chown, now=None, probe=None, environ=None, direct=False, absent=(), said=None) -> list:
     """G-0578 (owner: the rotator checks for a missing sign in and does not assign it). `states` is the answer `signin_report` already
     got from each CLI's own status command (exit code only, no model call, no output read): False marks every agent of that CLI
@@ -950,6 +1002,8 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None, prob
                     if live.get(n) == "sign_in" and roleseats.mark_ready(root, n):
                         wrote = True
         owner = None if direct else _user_ids(project)
+        signin_gap(project, root, {c for c, st in states.items() if st is False and clienable.is_on(c, environ)}, now if now is not None else time.time(), out,
+                   chown=chown, owner=owner)  # G-0681b
         if wrote and owner:  # the record was written as root (0600): the project user and umwayi read and write it
             for path in (os.path.join(root, ".umwayi"), os.path.join(root, roleseats.READY_FILE)):
                 try:

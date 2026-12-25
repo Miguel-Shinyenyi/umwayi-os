@@ -89,5 +89,50 @@ class LoginTests(unittest.TestCase):
             self.assertIn("aws configure", container.signin_repair(project, "bedrock"))
 
 
+class SigninGapTests(unittest.TestCase):
+    def run_gap(self, shadow, missing, now, since):
+        import json
+        import tempfile
+        from pathlib import Path
+        from umwayi import taskqueue
+        said, added = [], []
+        with tempfile.TemporaryDirectory() as d:
+            if since is not None:
+                Path(d, ".umwayi").mkdir()
+                Path(d, container.SIGNIN_SINCE_FILE).write_text(json.dumps(since))
+            fake = types.SimpleNamespace(id="Q-1")
+            with mock.patch("umwayi.panelbackup.shadow_on", return_value=shadow), \
+                    mock.patch.object(gapfeed, "closed_gap", return_value=False), mock.patch.object(gapfeed, "is_full", return_value=False), \
+                    mock.patch.object(taskqueue, "add_row", side_effect=lambda *a: (added.append(a), (fake, True))[1]), \
+                    mock.patch("deploy.shadow.log_today", return_value="2026-12-25"):
+                got = container.signin_gap(types.SimpleNamespace(), d, missing, now, said.append)
+            kept = json.loads(Path(d, container.SIGNIN_SINCE_FILE).read_text()) if Path(d, container.SIGNIN_SINCE_FILE).is_file() else None
+        return got, said, added, kept
+
+    def test_a_gap_row_after_24_hours_only(self):
+        got, said, added, kept = self.run_gap(True, {"muse"}, 1000, None)
+        self.assertEqual((got, added, kept), ([], [], {"muse": 1000}))  # first sight: the time starts
+        got, said, added, kept = self.run_gap(True, {"muse"}, 1000 + container.SIGNIN_GAP_S, {"muse": 1000})
+        self.assertEqual(got, ["Q-1"])
+        self.assertEqual(len(added), 1)
+        self.assertIn("helper muse", added[0][2])
+        self.assertIn("(reason config)", said[0])
+
+    def test_signed_in_loses_its_time_and_no_row_outside_shadow_mode(self):
+        got, _said, added, kept = self.run_gap(True, set(), 5, {"muse": 1})
+        self.assertEqual((got, added, kept), ([], [], {}))
+        got, _said, added, _kept = self.run_gap(False, {"muse"}, 10 ** 9, {"muse": 1})
+        self.assertEqual((got, added), ([], []))
+
+
+class PlanStartTests(unittest.TestCase):
+    def test_shadow_mode_does_not_say_ask_me_first_for_a_plan_that_did_not_start(self):
+        import inspect
+        from umwayi import goal
+        src = inspect.getsource(goal)
+        self.assertIn("the next plan pass tries again", src)
+        self.assertIn("if _shadow_run(ctx):  # G-0681b (N7-B4)", src)
+
+
 if __name__ == "__main__":
     unittest.main()
