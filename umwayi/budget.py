@@ -284,6 +284,28 @@ def renewal_worst_case_uu(per_run_uu: int, renewals: int) -> int:
     return max(0, int(per_run_uu)) * max(0, int(renewals))
 
 
+def task_worst_case_uu(task_uu: int, per_run_uu: int, renewals: int, open_mode: bool, day_uu=None) -> int:
+    """G-0684b (guide G-0395 ask 4): the most one task can spend, from its budget `task_uu`. Capped mode: the task limit holds every run
+    (`goalbudget.next_cap`), so the task budget, never more than the day limit `day_uu` (when given). Open mode: a run starts while
+    even 1 UU of the budget is left and may spend the per-run cap, so one allowance ends at `task_uu - 1 + per_run`; each panel renewal
+    (`goal._grant_allowance`, at most `renewals`) grants the first allowance again, so `renewals + 1` allowances. Fix tries have their own
+    budget (`goalrun._FixRun`) and are not in this figure. Whole UU."""
+    task, run = max(0, int(task_uu)), max(0, int(per_run_uu))
+    if not open_mode:
+        return task if day_uu is None else min(task, max(0, int(day_uu)))
+    return (max(task - 1, 0) + run) * (max(0, int(renewals)) + 1)
+
+
+def slice_worst_case_uu(task_uu: int, per_run_uu: int, renewals: int, open_mode: bool, tasks: int, day_uu=None) -> int:
+    """G-0684b: the most `tasks` tasks of one plan, all with the budget `task_uu`, can spend. Capped mode: the sum of the budgets, never
+    more than the day limit `day_uu` (when given). Open mode: `tasks` times `task_worst_case_uu` (no limit holds a run)."""
+    n = max(0, int(tasks))
+    if not open_mode:
+        total = n * max(0, int(task_uu))
+        return total if day_uu is None else min(total, max(0, int(day_uu)))
+    return n * task_worst_case_uu(task_uu, per_run_uu, renewals, True)
+
+
 @dataclass(frozen=True)
 class Fit:
     ok: bool

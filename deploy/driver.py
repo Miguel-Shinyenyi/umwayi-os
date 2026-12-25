@@ -1453,12 +1453,26 @@ class Driver:
         except Exception:  # noqa: BLE001
             pass
 
+    @staticmethod
+    def worst_case_line(limits, open_mode) -> str:
+        """G-0684b (guide G-0395 ask 4): one fixed line per slice with the worst case of the size class budgets (`taskuu.SIZE_FALLBACK_UU`):
+        one 9+ file task and one plan of `goalpacket.MAX_TASKS` such tasks, from the real limits and `budget.task_worst_case_uu`."""
+        from umwayi import goalpacket, needsyou, taskuu
+        run, day, n = limits["per_run"], limits["per_day"], goalpacket.MAX_TASKS
+        big = min(taskuu.SIZE_FALLBACK_UU["9+"], taskuu.CEILING_UU)
+        task = budget.task_worst_case_uu(big, run, needsyou.MAX_RECHECKS, open_mode, day)
+        plan = budget.slice_worst_case_uu(big, run, needsyou.MAX_RECHECKS, open_mode, n, day)
+        sizes = ", ".join(f"{k} files {v} UU" for k, v in taskuu.SIZE_FALLBACK_UU.items())
+        return (f"Budget worst case ({'open' if open_mode else 'capped'} mode; task budgets with no history: {sizes}): a task of 9+ files "
+                f"{task} UU, a plan of {n} such tasks {plan} UU (per run {run} UU, per day {day} UU, {needsyou.MAX_RECHECKS} renewals)")
+
     def print_budget_mode(self) -> None:
         """G-0510 (guide G-0371 point 1): one fixed line per slice that says the budget mode, so an open mode is not forgotten. The
         per run ceiling is the owner's `limits.per_run`. A report line never stops the slice."""
         try:
             from umwayi import gapfeed, needsyou, units
             ceiling = units.load(self.root, self.today()).limits["per_run"]
+            self.out(self.worst_case_line(units.load(self.root, self.today()).limits, budget.open_mode(self.root, self.today())))  # G-0684b
             if budget.open_mode(self.root, self.today()):
                 # G-0676v (guide G-0393 ask 1, on purpose): the worst case of the panel's renewals, computed from the real constants
                 task_worst = budget.renewal_worst_case_uu(ceiling, needsyou.MAX_RECHECKS)

@@ -699,6 +699,7 @@
   "tests/test_g0682c_chat.py": [],
   "tests/test_g0682d_goalpr.py": [],
   "tests/test_g0683_guide_asks.py": ["umwayi.json"],
+  "tests/test_g0684b_budget_abstain.py": ["*", "adapters", "autonomy.example.yaml", "docs", "umwayi.json"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
