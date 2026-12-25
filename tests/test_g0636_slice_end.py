@@ -15,6 +15,10 @@ class SliceEndCase(loop_tests.LoopCase):
         self.publishing = False
         self.goal = self.g_ready(2)
         self.addCleanup(goalloop._DRAIN.clear)
+        # run_loop stamps the module wide _BEGUN (seconds left at the start) and a short slice leaves it set: restore it, or the next
+        # test of the same process (CI runs one process) sees too little time left and no build starts
+        begun = goalloop._BEGUN[:]
+        self.addCleanup(lambda: goalloop._BEGUN.__setitem__(slice(None), begun))
 
     def run_short(self, left, passes=6, drain_at_nap=1):
         naps = []
