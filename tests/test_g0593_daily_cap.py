@@ -20,8 +20,10 @@ class OverCapTests(base.Case):
         d.sleep = self.slept.append
         s, m = list(spends), list(modes)
         nxt = lambda q: q.pop(0) if len(q) > 1 else q[0]  # noqa: E731
+        # G-0675 (on purpose): the capped cap judges the meter (measured plus in flight), so the fake meter says all of the spend is measured
         with mock.patch.object(rootstate, "spent_today_uu", side_effect=lambda *a: nxt(s)), \
-                mock.patch.object(budget, "open_mode_read", side_effect=lambda *a: nxt(m)):
+                mock.patch.object(budget, "open_mode_read", side_effect=lambda *a: nxt(m)), \
+                mock.patch.object(driver.Driver, "cap_meter", return_value={"metered": CAP + 9000}):
             return d, d.over_cap()
 
     def test_open_mode_over_cap_is_not_closed(self):
@@ -96,7 +98,8 @@ class LineTests(base.Case):
         d2 = self.driver(dataclasses.replace(base.PROJECT, panel=("a", "b", "c")))
         d2.sleep = lambda s: None
         with mock.patch.object(rootstate, "spent_today_uu", return_value=CAP + 9), \
-                mock.patch.object(budget, "open_mode_read", return_value=False):
+                mock.patch.object(driver.Driver, "cap_meter", return_value={"metered": CAP + 9}), \
+                mock.patch.object(budget, "open_mode_read", return_value=False):  # G-0675: a measured spend over the cap
             self.assertEqual(d2._vote_skipped(), "daily cap reached")
 
 
@@ -129,6 +132,7 @@ class TestModeTests(base.Case):
     def test_without_the_word_the_same_spend_closes(self):
         d = self.driver(dataclasses.replace(base.PROJECT, panel=("a", "b", "c")), environ={})
         with mock.patch.object(rootstate, "spent_today_uu", return_value=CAP + 9000), \
+                mock.patch.object(driver.Driver, "cap_meter", return_value={"metered": CAP + 9000}), \
                 mock.patch.object(budget, "open_mode_read", return_value=False):
             self.assertTrue(d.over_cap())
 

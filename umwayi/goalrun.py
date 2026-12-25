@@ -1642,8 +1642,9 @@ HARD_FAULT_S = 4 * 3600  # G-0517: how long a builder that changed nothing in th
 def cannot_commit_itself(agent) -> bool:
     """G-0517: a Codex builder runs with the `workspace-write` sandbox. A task worktree keeps its git folder outside its own folder,
     so `git add` and `git commit` are denied there (Mac run of 2026-12-23: the files were written, `index.lock` was refused, exit 0).
-    Umwayi commits the work of such a builder, as it does for a confined one."""
-    return getattr(agent, "platform", None) == "codex" and getattr(agent, "writes", False) is True
+    Umwayi commits the work of such a builder, as it does for a confined one. G-0675: an Aider Bedrock builder (`bedrock-aider`) is the
+    same shape: it runs with `--no-auto-commits` and has no shell, so nothing but umwayi can commit its files."""
+    return getattr(agent, "platform", None) in ("codex", "bedrock-aider") and getattr(agent, "writes", False) is True
 
 
 def builder_prompt(packet, goal, task, branch, date, nonce, mode="", rules=(), supervisor_commits=False, own=None,

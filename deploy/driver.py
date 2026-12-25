@@ -310,6 +310,9 @@ class Driver:
                 continue
             if spent < self.p.daily_cap_uu or test:
                 return False
+            meter = self.cap_meter()  # G-0675: the cap judges measured spend plus work in flight; declared estimates are printed apart
+            if meter is not None and meter["metered"] < self.p.daily_cap_uu:
+                return False
             mode = budget.open_mode_read(self.root, day)
             if mode is not None:
                 self._open_seen = mode
