@@ -2676,6 +2676,18 @@
    "seconds": 6.7,
    "shard": 5
   },
+  "tests/test_g0684b_budget_abstain.py": {
+   "seconds": 6.7,
+   "shard": 7
+  },
+  "tests/test_g0684c_saved_before_removed.py": {
+   "seconds": 6.7,
+   "shard": 4
+  },
+  "tests/test_g0684d_closing.py": {
+   "seconds": 6.7,
+   "shard": 3
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 3
