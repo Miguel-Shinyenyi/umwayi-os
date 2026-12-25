@@ -4669,15 +4669,14 @@ class _Run:
             pass
 
     def bench_denied_builder(self):
-        """G-0679c (RC12): a builder that ended `helper_denied` is out for the rest of the UTC day through the readiness mark (`roleseats.mark_out`
-        with the end of the day), so the next fix try draws another builder. One fixed line. The allow flag stays the owner's decision, and
+        """G-0679c (RC12): a builder that ended `helper_denied` is out for HARD_FAULT_S (4 hours, as a builder that changed nothing) through the readiness mark (`roleseats.mark_out`), so the next fix try draws another builder. One fixed line. The allow flag stays the owner's decision, and
         nothing waits on it. Never raises."""
         try:
-            from umwayi import limitwindows, roleseats
+            from umwayi import roleseats
             name = self.builder_now()
-            if roleseats.mark_out(self.root, name, until=limitwindows.end_of_day(str(self.env.when())[:10]), now=int(self.env.now())):
-                self.say(f"Goal {self.goal} task {self.task}: builder {name} was denied, so it is out as a builder for the rest of the day. "
-                         "The next fix try draws another builder.")
+            if roleseats.mark_out(self.root, name, until=int(self.env.now()) + HARD_FAULT_S, now=int(self.env.now())):
+                self.say(f"Goal {self.goal} task {self.task}: builder {name} was denied, so it is out as a builder for the next "
+                         f"{HARD_FAULT_S // 3600} hours. The next fix try draws another builder.")
         except Exception:  # noqa: BLE001  a note never changes a run
             pass
 

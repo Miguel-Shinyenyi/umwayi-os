@@ -2,7 +2,7 @@
 
 RB14 and RC16: the worktree cap is met again after every give back: the start gives back up to RECLAIM_ROUNDS times, then ends as
 `worktree_cap`. A worktree_cap hit of a fix try is not a counted try, and says so in one line.
-RC12: a builder that ended `helper_denied` is out for the rest of the day, so the next fix try draws another builder.
+RC12: a builder that ended `helper_denied` is out for HARD_FAULT_S (4 hours), so the next fix try draws another builder.
 Fakes only: no git, no network, no subprocess.
 """
 
@@ -130,10 +130,10 @@ class DeniedBuilderTests(unittest.TestCase):
             run.bench_denied_builder = gr._Run.bench_denied_builder.__get__(run)
             run.bench_denied_builder()
             self.assertEqual(len(run.said), 1)
-            self.assertIn("out as a builder for the rest of the day", run.said[0])
+            self.assertIn("out as a builder for the next 4 hours", run.said[0])
             self.assertIn("u-agy-build", roleseats.out_today(Path(d), now=now))
             until = roleseats.back_at(Path(d), "u-agy-build")
-            self.assertEqual(until, limitwindows.end_of_day(run.env.when()))
+            self.assertEqual(until, now + gr.HARD_FAULT_S)
 
     def test_a_note_never_raises(self):
         run = _Run()

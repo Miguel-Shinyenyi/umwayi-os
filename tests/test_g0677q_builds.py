@@ -157,7 +157,7 @@ class AgyRunEndTests(unittest.TestCase):
             ended.append(word)
             raise Stop()
         res = NS(why=why, reader=NS(tail=tail), guard=(), broker_lost=False, unchecked=0, over=False)
-        fake = NS(goal="G-0001", task="T-01", say=said.append, keep_why=lambda l: None, finish=finish, builder_now=lambda: "u-agy-build")
+        fake = NS(goal="G-0001", task="T-01", say=said.append, keep_why=lambda l: None, finish=finish, builder_now=lambda: "u-agy-build", bench_denied_builder=lambda: None)  # G-0679c: the bench is tested in test_g0679c_close
         with mock.patch.object(gr, "_note_result"):
             try:
                 gr._Run.after_stop(fake, "builder", res)
