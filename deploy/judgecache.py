@@ -45,8 +45,13 @@ def get_accept(root, k):
     """G-0674a: the accept (never a reject) a judge gave in this slice to this exact input (`plan_key`), or None. Counts one reuse. A reject, a
     silent judge and an unclear one are asked again: only a verdict that cannot change is kept (as a merge queue keeps a passed check for the
     same head commit)."""
+    before = _REUSED[0]
     got = get(root, k)
-    return got if got is not None and got.verdict == panel.ACCEPT else None
+    if got is not None and got.verdict == panel.ACCEPT:
+        _REUSED[0] = before  # the recheck loop counts replays of the same input; a note-only change is not one (G-0441)
+        return got
+    _REUSED[0] = before
+    return None
 
 
 def _read(root) -> dict:

@@ -54,7 +54,7 @@ class SameInputIsNotAskedTwice(Base):
     def test_a_second_vote_on_the_same_plan_runs_no_judge(self):
         self.answers = {"a": ("reject", ("scope",)), "b": ("accept", ("ok",))}
         first = self.vote()
-        self.assertEqual(self.calls, ["a", "b", "a", "b"])  # a split: round 2 asks both once more (the second pair is itself a repeat)
+        self.assertEqual(self.calls, ["a", "b", "a"])  # a split: round 2 asks only the rejecting judge again; b accepted this plan and is not asked again (G-0674a, F4, B8)
         n = len(self.calls)
         again = self.vote()
         self.assertEqual(len(self.calls), n, "no new judge run for the same input")
@@ -172,15 +172,15 @@ class AskCountExplained(Base):
         panelstep._vote_text(self.root, PLAN, "q", roles, log.run, nonce=lambda: "%016x" % next(self.counter), data="p", out=self.said.append)
         log.summary("goal G-M0114")
         last = self.said[-1]
-        self.assertEqual(last, "Panel vote of goal G-M0114: a reject (scope), b accept (ok); 4 asks (asks by judge: a 2, b 2).")
+        self.assertEqual(last, "Panel vote of goal G-M0114: a reject (scope), b accept (ok); 3 asks.")
         log2 = judgelog.JudgeLog(self.said.append, inner=self.run_judge, clock=lambda: 1.0)  # the same plan again: no run, only a reuse line
         panelstep._vote_text(self.root, PLAN, "q", roles, log2.run, nonce=lambda: "%016x" % next(self.counter), data="p", out=self.said.append)
         self.assertIn("is not asked again on the plan of goal G-M0114", self.said[-1])
-        log3 = judgelog.JudgeLog(self.said.append, inner=self.run_judge, clock=lambda: 1.0)  # the plan changed: 4 new asks, 8 in the slice
+        log3 = judgelog.JudgeLog(self.said.append, inner=self.run_judge, clock=lambda: 1.0)  # the plan changed: 3 new asks, 6 in the slice
         panelstep._vote_text(self.root, PLAN, "q", roles, log3.run, nonce=lambda: "%016x" % next(self.counter), data="p2", out=self.said.append)
         log3.summary("goal G-M0114")
-        self.assertEqual(self.said[-1], "Panel vote of goal G-M0114: a reject (scope), b accept (ok); 4 asks (asks by judge: a 2, b 2; "
-                                        "8 judge runs on it in this slice, over all its votes and rechecks).")
+        self.assertEqual(self.said[-1], "Panel vote of goal G-M0114: a reject (scope), b accept (ok); 3 asks (6 judge runs on it in this slice, "
+                                        "over all its votes and rechecks).")
 
     def test_a_vote_of_two_asks_keeps_the_old_line(self):
         log = judgelog.JudgeLog(self.said.append, inner=self.run_judge, clock=lambda: 1.0)
