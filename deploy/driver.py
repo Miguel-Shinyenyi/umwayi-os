@@ -3276,6 +3276,7 @@ class Driver:
         shadow.DEADLINE = self._slice_deadline if self.mono is time.monotonic else None  # a judge turn in flight is capped by it
         self.reset_vote_clock()  # G-0453: the vote time of the steps after this slice starts when they start
         self.purge_panel_backups()
+        self.watch_main(until)
         code, why, restarts = self.once(deadline, drain_at)
         if why == "cut":
             self.out(f"No: project {self.p.id}: the loop did not end in time and was stopped. A task that was running is "
@@ -3286,6 +3287,16 @@ class Driver:
         if code == 0:
             return Result(0, "loop_ended", code, restarts)
         return Result(3 if code == 3 else 2, "loop_asked" if code == 3 else "loop_failed", code, restarts)
+
+    def watch_main(self, until) -> None:
+        """G-0682d: once per slice, read the CI of `main` and queue one gap row for a red main (`umwayi/mainwatch.py`). Never stops a slice."""
+        try:
+            from umwayi import goalpush, mainwatch
+            gh, repo = goalpush._gh_path(), goalpush.origin_repo(self.root)
+            if until is None and gh and repo:
+                mainwatch.watch(self.root, repo, gh, self.today(), say=self.out)
+        except Exception:  # noqa: BLE001  housekeeping never changes a slice
+            pass
 
     def purge_panel_backups(self) -> None:
         """G-0631: once per slice, delete the panel's backups older than 30 days, inside `.umwayi/panel-backups` only. It never stops a slice."""
