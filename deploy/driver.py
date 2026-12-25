@@ -956,6 +956,63 @@ class Driver:
         except Exception:  # noqa: BLE001
             pass
 
+    def flow_counts(self) -> str:
+        """G-0681e (ledger RB-23): one line per slice, the steps of the owner flow as task counts: done (merged), waiting (queued, running, in review,
+        needs owner), failed (failed or stopped), and the plans that wait for approval. Numbers only. Returns the line; never raises."""
+        try:
+            state = rootstate.read(self.root, self.today())
+            tasks = state.tasks or {}
+            done = sum(1 for v in tasks.values() if v == "merged")
+            failed = sum(1 for v in tasks.values() if v in ("failed", "stopped"))
+            waiting = len(tasks) - done - failed
+            line = (f"Project {self.p.id}: Owner flow steps: {done} done, {waiting} waiting, {failed} failed; "
+                    f"{len(state.plans or ())} plan(s) wait for approval.")
+            self.out(line)
+            return line
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def builder_lines(self) -> list:
+        """G-0681e (ledger RB-22): beside the judge line `Panel: judge A has context ..`, one line for each builder that ran in this slice: what the
+        data rule gives it (context, code map, main goal) and how many research items are stored. Fixed words and one number."""
+        found = []
+        try:
+            from umwayi import agentresults, research
+            names = sorted({r["a"] for r in agentresults.read(self.root) if r["r"] == "builder"})
+            cache = {}
+            count = len(research.load(self.root))
+            for name in names:
+                _text, line = shadow.context_facts(self.root, name, cache)
+                line = line.replace("judge", "builder", 1)[:-1] + f", research {count}."
+                self.out(line)
+                found.append(line)
+        except Exception:  # noqa: BLE001
+            pass
+        return found
+
+    def helper_gaps(self, now=None) -> list:
+        """G-0681e (ledger RA-4, RA-13): a helper that stays unusable for a day gets one gap row (`signinwatch.gap_watch`), with no probe call. gemini:
+        agents are listed, the program is not installed. bedrock-aider: its agents are listed and every one has a live readiness mark, or they ran
+        in this slice and none ended ok (the state the proxy and aider runs leave). A bad state is also said on the first sight, nothing is asked."""
+        try:
+            from deploy import signinwatch
+            from umwayi import agentresults, roleseats
+            by_cli = signinwatch.agents_by_cli(self.root)
+            conds = {}
+            if by_cli.get("gemini") and not shutil.which("gemini"):
+                conds["gemini"] = "gemini is not installed in the image and its agents wait: install it, or remove its agents from agents.yaml"
+            aider = by_cli.get("bedrock-aider") or []
+            if aider:
+                live = roleseats.not_ready(self.root)
+                runs = [r for r in agentresults.read(self.root) if r["a"] in aider]
+                marked = all(n in live for n in aider)
+                failed_only = bool(runs) and not any(r["o"] == agentresults.OK for r in runs)
+                if marked or failed_only:
+                    conds["bedrock-aider"] = "bedrock-aider is not usable for a day (every agent is marked or every run failed): plan its repair"
+            return signinwatch.gap_watch(self.root, conds, self.now() if now is None else now, self.today(), self.out)
+        except Exception:  # noqa: BLE001
+            return []
+
     def idle_whys(self, idle, loaded) -> dict:
         """G-0681e (e2e33 C11): `{agent: word}` for the agents that left no run record in this slice. A live readiness mark gives its fixed word
         (usage_limit, sign_in, not_installed, ...); an agent of a CLI the owner switched off says `off`; an agent whose helper drew a builder, tester
@@ -991,6 +1048,7 @@ class Driver:
             except Exception:  # noqa: BLE001  a word that cannot be made leaves the name bare
                 pass
             lines = agentresults.render(tab)
+            self.builder_lines()  # G-0681e (RB-22)
             for line in lines:
                 self.out(line)
             agentresults.write_file(self.root, lines, self.today())
@@ -1179,6 +1237,8 @@ class Driver:
                 self.out("Panel answers left to the owner, why: " + "; ".join(whys[:8]) + (f"; and {len(whys) - 8} more" if len(whys) > 8 else "") + ".")
             self._answer_whys = []
         self.cost_summary()  # G-0655: with the slice summary above, not between the loop end and the panel steps
+        self.flow_counts()  # G-0681e (RB-23)
+        self.helper_gaps()  # G-0681e (RA-4, RA-13)
         self.agent_results()  # G-0659: after the slice summary, the table of each agent's runs
 
     def loop_has_work(self) -> bool:

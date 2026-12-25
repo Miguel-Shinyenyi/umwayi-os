@@ -184,5 +184,79 @@ class OldPlanKept(unittest.TestCase):
             case.tearDown()
 
 
+class LedgerRows(unittest.TestCase):
+    def driver_case(self):
+        from tests import test_deploy_driver as base
+
+        class T(base.Case):
+            def runTest(self):
+                pass
+        case = T()
+        case.setUp()
+        self.addCleanup(case.tearDown)
+        d = case.driver()
+        d.root.mkdir(parents=True, exist_ok=True)
+        return case, d
+
+    def test_lv_x1_the_last_lines_of_a_failed_usage_check_are_shown_redacted(self):
+        text = "first\nusage refresh failed\nrequest to vendor failed token=abcdefghijklmnopqrstuvwxyz0123456789\nconnection reset by peer"
+        with tempfile.TemporaryDirectory() as home:
+            got = container.status_tail("muse", {}, project(home), lambda n: "/bin/" + n, lambda argv, **kw: (1, text), count=2)
+        self.assertLessEqual(len(got), 2)  # the token line was mostly a secret: the scrub drops it
+        self.assertEqual(got[-1], "connection reset by peer")
+        self.assertNotIn("abcdefghijklmnopqrstuvwxyz0123456789", " ".join(got))
+
+    def test_lv_x1_the_tail_line_is_in_the_report(self):
+        it = iter([1, 1, 1])
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(container, "_user_exists", return_value=True), \
+                mock.patch.object(container, "status_head", return_value='exit 1, status_head: "muse usage: usage refresh failed"'):
+            rep = container.signin_report(project(home), {}, lambda n: "/bin/" + n if n == "muse" else None, lambda argv, **kw: next(it),
+                                          lambda argv, **kw: (1, "a\nusage refresh failed: timeout"), panel_helpers=("muse",))
+        self.assertTrue(any("usage check last lines:" in x and "timeout" in x for x in rep["lines"]), rep["lines"])
+
+    def test_ra_4_and_ra_13_a_gap_row_after_24_hours_once(self):
+        from umwayi import taskqueue
+        out = []
+        with tempfile.TemporaryDirectory() as root:
+            conds = {"gemini": "gemini is not installed: plan its repair"}
+            self.assertEqual(signinwatch.gap_watch(root, conds, 1000, "2026-12-26", out.append), [])  # first sight: the clock starts
+            self.assertEqual(signinwatch.gap_watch(root, conds, 1000 + 3600, "2026-12-26", out.append), [])
+            made = signinwatch.gap_watch(root, conds, 1000 + signinwatch.GAP_AFTER_S, "2026-12-26", out.append)
+            self.assertEqual(len(made), 1)
+            self.assertEqual(signinwatch.gap_watch(root, conds, 1000 + 2 * signinwatch.GAP_AFTER_S, "2026-12-26", out.append), [])  # filed once
+            self.assertEqual(len(taskqueue.list_rows(root, status="open", kind="task")), 1)
+            self.assertTrue(any("one gap row was queued" in x for x in out), out)
+            signinwatch.gap_watch(root, {}, 5000, "2026-12-26", out.append)  # cured: forgotten
+            self.assertEqual(signinwatch.load(os.path.join(root, ".umwayi", signinwatch.GAP_FILE))["clis"], {})
+
+    def test_ra_13_and_ra_4_the_driver_names_the_conditions(self):
+        _case, d = self.driver_case()
+        seen = {}
+        by = {"gemini": ["g-a"], "bedrock-aider": ["b-a"]}
+        with mock.patch.object(signinwatch, "agents_by_cli", lambda root: by), mock.patch("shutil.which", lambda n: None), \
+                mock.patch.object(roleseats, "not_ready", lambda root, **k: {"b-a": "exit_2"}), \
+                mock.patch.object(signinwatch, "gap_watch", lambda root, conds, now, when, out, **k: seen.update(conds) or []):
+            d.helper_gaps(now=1)
+        self.assertEqual(sorted(seen), ["bedrock-aider", "gemini"])
+
+    def test_rb_22_a_builder_line_beside_the_judge_line(self):
+        _case, d = self.driver_case()
+        rows = [{"a": "u-b", "r": "builder", "o": "ok", "t": 1}, {"a": "u-j", "r": "judge", "o": "ok", "t": 1}]
+        with mock.patch.object(agentresults, "read", lambda root, *a: rows), \
+                mock.patch("deploy.shadow.context_facts", lambda root, agent, cache: ("", "Panel: judge %s has context yes, code map yes, main goal yes." % agent)), \
+                mock.patch("umwayi.research.load", lambda root: [1, 2, 3]):
+            got = d.builder_lines()
+        self.assertEqual(got, ["Panel: builder u-b has context yes, code map yes, main goal yes, research 3."])
+
+    def test_rb_23_the_flow_step_counts_line(self):
+        from deploy import rootstate
+        _case, d = self.driver_case()
+        state = rootstate.RootState(False, 0, (), {("G-1", "T-01"): "merged", ("G-1", "T-02"): "queued", ("G-2", "T-01"): "failed",
+                                                   ("G-3", "T-01"): "needs owner"}, ("G-4",), {})
+        with mock.patch.object(rootstate, "read", lambda root, day: state):
+            line = d.flow_counts()
+        self.assertIn("Owner flow steps: 1 done, 2 waiting, 1 failed; 1 plan(s) wait for approval.", line)
+
+
 if __name__ == "__main__":
     unittest.main()

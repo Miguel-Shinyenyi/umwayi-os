@@ -133,6 +133,42 @@ def out_of_usage(root, by_cli, now=None, home=None) -> list:
     return sorted(c for c, names in by_cli.items() if names and all(live.get(n) in ("usage_limit", "payment_required") for n in names))
 
 
+GAP_AFTER_S = 24 * 3600  # G-0681e (RA-4, RA-13): a helper that stays unusable this long gets one gap row
+GAP_FILE = "gap-watch.json"
+GAP_RECOMMEND = "Plan this gap as a task. Answering this queue item starts nothing."
+LINE_GAP = "Gap watch: %s has been unusable for %s, so one gap row was queued (%s)."
+
+
+def gap_watch(root, conds, now, when, out, add=None, path=None) -> list:
+    """G-0681e (RA-4, RA-13): `conds` is `{key: row title}` of the helper conditions that are bad NOW. The first time a key is seen its time is kept in
+    `.umwayi/gap-watch.json`; a key seen again after GAP_AFTER_S seconds gets ONE gap row (`taskqueue.add_row`, never when the gap rows are full or an
+    open row has the same title) and is not filed twice. A key that is no longer bad is forgotten, so a cure resets the clock (a controller's
+    observed-since timestamp, as a Kubernetes node condition has). No model call and no probe. Returns the row ids added. Never raises."""
+    added = []
+    try:
+        from umwayi import gapfeed, taskqueue
+        state_path = Path(path) if path else Path(root) / ".umwayi" / GAP_FILE
+        state = load(state_path)
+        rows = state["clis"]  # the same file shape as the sign in watch: `{"since": None, "clis": {key: {...}}}`
+        for key in [k for k in rows if k not in conds]:
+            del rows[key]
+        for key, title in conds.items():
+            row = rows.setdefault(key, {"first": int(now)})
+            if row.get("filed") or now - row["first"] < GAP_AFTER_S:
+                continue
+            if gapfeed.is_full(root) or taskqueue.find_open(root, "task", title) is not None:
+                continue
+            made, new = (add or taskqueue.add_row)(root, "task", title, GAP_RECOMMEND, when, True)
+            row["filed"] = True
+            if new:
+                added.append(made.id)
+                out(LINE_GAP % (key, _span(now - row["first"]), made.id))
+        save(state_path, state)
+    except Exception as err:  # noqa: BLE001
+        out(f"Gap watch: stopped by a fault ({type(err).__name__}), the slice goes on.")
+    return added
+
+
 def step(root, state_path, environ, now, probe, out, post=None, fetch=None, home=None, just_checked=()) -> dict:
     """One cheap pass. `probe(cli)` is True, False or None (the real probe). Returns {"back": [...], "told": [...], "waiting": [...]}.
     Never raises."""

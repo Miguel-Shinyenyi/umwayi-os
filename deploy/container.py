@@ -394,6 +394,29 @@ def status_head(name, environ, project, which=None, capture=_capture) -> str | N
     return f'exit {code}, status_head: "{head}"' if head else f"exit {code}"
 
 
+TAIL_LINES = 3  # G-0681e (LV-X1): lines of a failed status command's end that are shown
+
+
+def status_tail(name, environ, project, which=None, capture=_capture, count=TAIL_LINES) -> list:
+    """G-0681e (ledger LV-X1): the LAST `count` non empty lines (stderr is last in the captured text) of a failed status command, each through
+    `scrub_head` (the allowlist: no email, no token, no run of 20 token characters). The same read only command and environment as `status_head`.
+    An empty list when nothing can be shown or the run cannot start."""
+    tail = STATUS_COMMANDS.get(name)
+    if tail is None or project is None or capture is None:
+        return []
+    import shutil
+    found = (which or shutil.which)(name)
+    if not found:
+        return []
+    try:
+        _code, text = capture(as_user(project, [found, *tail]), env=status_env(name, environ, project),
+                              cwd=project.home if os.path.isdir(project.home) else None, timeout=20, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
+    lines = [ln for ln in (text or "").splitlines() if ln.strip()][-count:]
+    return [h for h in (scrub_head(ln) for ln in lines) if h]
+
+
 OPENCODE_EXPORT = ".config/opencode/export.json"  # made once by the owner: `opencode auth export` (snapshot.LOGIN_FILES)
 IMPORT_S = 60
 
@@ -727,6 +750,9 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
                                 signed += 1
                             break
                     else:
+                        tail_lines = status_tail(name, environ, project, which, capture) if capture is not None else []
+                        if tail_lines:  # G-0681e (LV-X1): the last lines of the failed check, redacted, so the cause is in the log
+                            lines.append(f"project {project.id}: helper {name}: usage check last lines: " + " | ".join(f'"{t}"' for t in tail_lines))
                         lines.append(f"project {project.id}: helper {name}: usage check failed on {tries} tries ({seen}), state {STATE_NOT_KNOWN}; a sign in "
                                      "problem is not proven; no sign in is asked of the owner and the helper is not switched off by this; the next slice asks again.")
                     continue

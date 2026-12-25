@@ -19,6 +19,7 @@ Fix the e2e33 faults of the container start: a Copilot check that failed because
 - Readiness decides whether a service gets traffic, liveness whether a container is restarted, a startup probe covers slow starts. Emulated: a failed Muse usage refresh is a "not ready" fact that is retried and never a restart (switch off). Source: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
 - Docker `--workdir` and systemd `WorkingDirectory=` name the folder a process starts in; systemd's default for a system service is the root directory. Emulated: every check names its own folder, the project home. Sources: https://docs.docker.com/reference/cli/docker/container/run/ and https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html
 - The old plan is kept for a day rather than stopped: a lower priority, as a scheduler ages a job instead of dropping it.
+- Ledger cycle 8 (RB-22, LV-X1, RA-4, RA-13, RB-23): a builder line `Panel: builder A has context .., code map .., main goal .., research N.` beside the judge line (`Driver.builder_lines`); the last 3 lines of a failed Muse usage check, redacted by the allowlist (`status_tail`); `signinwatch.gap_watch` keeps the time a bad helper state was first seen and queues one gap row after 24 h, like a controller's observed-since condition, with no probe call (gemini: agents listed and no program; bedrock-aider: every agent marked, or runs this slice and none ok); one `Owner flow steps` line per slice (`Driver.flow_counts`).
 
 ## Open questions
 
