@@ -180,7 +180,8 @@ def person_needed(world):
     if queue.exists():
         for line in queue.read_text(encoding="utf-8").splitlines():
             low = line.lower()
-            if re.search(r"\bq-[a-z]?\d{4,}\b", low) and "decision" in low and not any(w in low for w in ("closed", "answered")):
+            if (re.search(r"\bq-[a-z]?\d{4,}\b", low) and "decision" in low
+                    and not re.search(r"\b(closed|answered)\b", low)):
                 return "queue"
     scripts = json.loads(world.scripts.read_text(encoding="utf-8")) if world.scripts.exists() else {}
     for step in scripts.get("builder", []):
@@ -196,10 +197,10 @@ def person_needed(world):
             return "check"
     rules = (world.root / "rules.yaml").read_text(encoding="utf-8")
     for block in re.split(r"(?m)^\s*- id:", rules)[1:]:
-        if re.search(r"""(?m)^\s*verdict:\s*["']?ask\b""", block):
-            kinds = re.findall(r"""(?m)^\s*type:\s*["']?([^"'\s#]+)""", block)
+        if re.search(r"""(?mi)^\s*verdict:\s*["']?ask\b""", block):
+            kinds = re.findall(r"""(?mi)^\s*(?:-\s*)?type:\s*["']?([^"'\s#]+)""", block)
             for step in ("publish", "merge"):
-                if any(step in kind for kind in kinds):
+                if any(step in kind.lower() for kind in kinds):
                     return step
     return None
 

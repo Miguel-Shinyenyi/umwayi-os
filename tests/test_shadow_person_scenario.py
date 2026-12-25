@@ -45,6 +45,36 @@ class PersonScenarioTests(unittest.TestCase):
             "    matchers:\n      type: goal_merge\n"), encoding="utf-8")
         self.assertNames("merge")
 
+    def test_unanswered_queue_row_still_names_queue(self):
+        (self.world.root / "queue.md").write_text(
+            "| Q-0002 | DECISION | unanswered: may the goal go on? |\n", encoding="utf-8")
+        self.assertNames("queue")
+
+    def test_closed_and_answered_queue_rows_need_nobody(self):
+        (self.world.root / "queue.md").write_text(
+            "- Q-0001 DECISION closed: done\n- Q-0002 DECISION answered: yes\n", encoding="utf-8")
+        self.assertIsNone(ws.person_needed(self.world))
+        ws.assert_nobody_needed(self.world)
+
+    def test_list_matcher_ask_for_publish_names_publish(self):
+        rules = self.world.root / "rules.yaml"
+        rules.write_text(rules.read_text(encoding="utf-8") + (
+            "  - id: w-publish-list\n    title: publish asks\n    text: Ask.\n    verdict: Ask\n"
+            "    matchers:\n      - type: goal_publish\n"), encoding="utf-8")
+        self.assertNames("publish")
+
+    def test_tester_and_check_verdicts_are_named(self):
+        self.world.script(builder=ws.builder_steps("G-0001", "T-01", 1), tester=ws.tester_steps(("fail",)),
+                          check=ws.check_steps())
+        self.assertNames("tester")
+        self.world.script(builder=ws.builder_steps("G-0001", "T-01", 1), tester=ws.tester_steps(),
+                          check=ws.check_steps("reject"))
+        self.assertNames("check")
+
+    def test_no_tester_or_check_script_means_pass(self):
+        self.world.script(builder=ws.builder_steps("G-0001", "T-01", 1))
+        self.assertIsNone(ws.person_needed(self.world))
+
 
 if __name__ == "__main__":
     unittest.main()
