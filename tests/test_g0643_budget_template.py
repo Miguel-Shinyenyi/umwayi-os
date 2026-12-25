@@ -69,8 +69,8 @@ class ProxyLineTests(ProxyBase):
         self.call(f"/model/{GPT_PATH}/converse-stream", token=f"{LOCAL}~runB~u-qwen")
         self.waits(2)
         calls = [x for x in self.logs if " call " in x]
-        self.assertRegex(calls[0], r"^\d\d:\d\d:\d\d call 1 agent u-nova .*converse-stream 200$")
-        self.assertRegex(calls[1], r"^\d\d:\d\d:\d\d call 2 run runB agent u-qwen .*converse-stream 200$")
+        self.assertRegex(calls[0], r"^Bedrock proxy: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d call 1 agent u-nova .*converse-stream 200$")
+        self.assertRegex(calls[1], r"^Bedrock proxy: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d call 2 run runB agent u-qwen .*converse-stream 200$")
         self.assertEqual(bp.NO_RUN in self.proxy.runs, True)
         self.assertIn("runB", self.proxy.runs)
 

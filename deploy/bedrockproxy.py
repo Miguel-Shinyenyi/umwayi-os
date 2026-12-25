@@ -46,6 +46,7 @@ REGION = "us-east-1"
 SERVICE = "bedrock"
 HOST = f"bedrock-runtime.{REGION}.amazonaws.com"
 OPERATIONS = ("converse", "converse-stream", "invoke", "invoke-with-response-stream")
+LOG_TAG = "Bedrock proxy: "  # G-0680e: the prefix of every proxy line
 LISTEN_LINE = "bedrockproxy listening 127.0.0.1:%d"
 LISTEN_RE = re.compile(r"bedrockproxy listening 127\.0\.0\.1:([0-9]{1,5})\n?")
 RUN_CALLS = 150  # G-0566: the call cap of one harness run (a run word after the token); the arithmetic is in docs/bedrock-harnesses.md
@@ -321,12 +322,12 @@ class Proxy:
         self._log(scrub(text, (self.local_token, self.access, self.secret, self.session_token or "")))
 
     def call_label(self, number, run=None, label=None):
-        """G-0613: `HH:MM:SS call N` (N unique in this process, taken when the call was reserved) and the run word when the caller sent one."""
-        stamp = time.strftime("%H:%M:%S", time.gmtime(self.clock()))
+        """G-0613: `Bedrock proxy: YYYY-MM-DD HH:MM:SS call N` (G-0680e: the tag of the other lines and the date; N unique in this process, taken when the call was reserved) and the run word when the caller sent one."""
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(self.clock()))
         word = f" run {run[:12]}" if run and run != NO_RUN else ""
         if label:
             word += f" agent {label[:24]}"  # G-0643: the agent name of the caller, so a call line says who made it
-        return f"{stamp} call {number}{word}"
+        return f"{LOG_TAG}{stamp} call {number}{word}"
 
     def stop_line(self):
         if not self.stop_file:

@@ -73,7 +73,7 @@ class CallLineTests(ProxyBase):
         calls = [x for x in self.logs if " call " in x]
         self.assertEqual(len(calls), 3)
         for n, line in enumerate(calls, 1):
-            self.assertRegex(line, rf"^\d\d:\d\d:\d\d call {n} run runA .*converse-stream 200$")
+            self.assertRegex(line, rf"^Bedrock proxy: \d{{4}}-\d\d-\d\d \d\d:\d\d:\d\d call {n} run runA .*converse-stream 200$")
 
     def test_parallel_calls_never_share_a_number(self):
         threads = [threading.Thread(target=self.call, args=(f"/model/{GPT_PATH}/converse",)) for _ in range(8)]

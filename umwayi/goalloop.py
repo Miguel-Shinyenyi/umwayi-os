@@ -3565,6 +3565,8 @@ def waiting_for_owner(ctx):
             if g["stopped"]:
                 continue
             if g["plan"] is not None and not g["approved"] and not g["refused"]:
+                if gl._shadow_run(ctx):
+                    continue  # G-0680e (N-1): in shadow mode no user reads the list; a plan the panel cannot vote on is a wait, `handled_lines` says it
                 if goal in panel_goals or gs.read_goal(ctx.root, goal)["approved"]:  # G-0619: read again: approved since the first read is not listed
                     continue  # G-0619: the panel can still decide this plan, so `handled_lines` says it; this line is for a plan only a person can approve
                 lines.append(f"the plan of goal {goal}: umwayi goal show {goal}, then {gl.APPROVE_COMMAND % goal} (reason: {_plan_why(ctx, goal)})")  # G-0655: the full command; G-0653: with its reason word
@@ -3636,6 +3638,11 @@ def handled_lines(ctx):
     try:
         if _panel_on(ctx):  # G-0612: a plan the panel has not sent to the owner is the panel's to decide
             lines.extend(f"the plan of goal {goal} waits for the panel, which decides first" for goal in _split_waiting(ctx)[0])
+        if gl._shadow_run(ctx):  # G-0680e (N-1): the same rule as a failed task (G-0677r, RC9): no owner item in shadow mode
+            for goal in gs.list_goals(ctx.root):
+                g = gs.read_goal(ctx.root, goal)
+                if not g["stopped"] and g["plan"] is not None and not g["approved"] and not g["refused"] and goal not in _split_waiting(ctx)[0]:
+                    lines.append(f"the plan of goal {goal} waits for the panel, which cannot vote on it yet (shadow mode, no user)")
         for goal in gs.list_goals(ctx.root):
             g = gs.read_goal(ctx.root, goal)
             if g["stopped"] or not g["approved"]:
