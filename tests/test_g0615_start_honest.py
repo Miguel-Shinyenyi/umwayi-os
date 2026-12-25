@@ -9,7 +9,7 @@ from umwayi import budget, goal, goalloop
 class WordingTest(unittest.TestCase):
     def test_plan_budget_with_something_left_is_not_spent(self):
         line = budget.open_pass_text("plan", 20, 20, 600)
-        self.assertIn("the plan budget has 20 UU left of 20 UU, less than the per-run cap of", line)  # G-0655: the line says 'less than the per-run cap', it never said 'under' it and then started with the cap
+        self.assertIn("the plan budget is 20 UU and none of it is spent, less than the per-run cap of", line)  # G-0655: the line says 'less than the per-run cap', it never said 'under' it and then started with the cap
         self.assertNotIn("is spent", line)
 
     def test_plan_budget_at_zero_is_spent(self):

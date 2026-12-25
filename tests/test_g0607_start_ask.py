@@ -21,7 +21,7 @@ class OpenPassWordTests(unittest.TestCase):
     def test_left_above_zero_says_left_not_spent(self):
         line = budget.open_pass_text("task", 120, 120, 600)
         self.assertNotIn("is spent", line)
-        self.assertIn("task budget has 120 UU left of 120 UU, less than the per-run cap of 600 UU", line)  # G-0655: the line says 'less than the per-run cap', it never said 'under' it and then started with the cap
+        self.assertIn("task budget is 120 UU and none of it is spent, less than the per-run cap of 600 UU", line)  # G-0655: the line says 'less than the per-run cap', it never said 'under' it and then started with the cap
         self.assertIn("per-run cap of 600 UU", line)
         self.assertIn("budget mode is open", line)
 
