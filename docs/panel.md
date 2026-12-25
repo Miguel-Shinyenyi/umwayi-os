@@ -467,7 +467,7 @@ The owner, 2026-12-25: shadow mode should not need the user at all. The classes 
 | `unclear` with a tester that did not pass | answered once when both judges accept | same |
 | `a rule asks the owner` (Ask me first) | the `ask` row above | same |
 | ask nobody answered in 24 h (`stopped (unanswered)`) | the panel has 24 h more (`goalstate.with_panel`), then it is denied as before | `waited 24 h for an answer ... goes to the panel` |
-| halted goal, failed or stopped task, 72 h old | a queue row first (`_feed_stuck`), then the panel closes the goal (`goalstate.stop_goal`, reason `supervisor`) with a backup of its records | `goal G was closed by the panel` |
+| halted goal, failed or stopped task, 24 h old (`shadowresolve.STALE_HOURS`, one day like `gapfeed.OLD_ROW_S`; a failed task is on no owner list in shadow mode before that: `goal.shadow_failed`) | a queue row first (`_feed_stuck`), then the panel closes the goal (`goalstate.stop_goal`, reason `supervisor`) with a backup of its records | `goal G was closed by the panel` |
 | queue decision whose words are only `security`, `rules.yaml`, `guard`, `never-panel` | two matching judges answer, with a backup of queue.md | `queue decision Q was decided by two judges` |
 | plan or pull request naming owner, guard, budget or workflow files | the panel decides with a backup (G-0631) | `backup ID written` |
 | merge of a pull request | the panel merges after the vote and the veto window when the owner's `goal_merge` rule says Yes; a split vote after the rechecks goes to the owner | `was merged at the head that was judged` |

@@ -59,7 +59,9 @@ class HaltedWaitsAreThePanels(Stuck):
     def test_a_failed_task_with_no_free_gap_row_is_handled_not_an_owner_step(self):
         goal = self.g_approved()
         self.fail_task(goal, "scope")
-        self.assertTrue([l for l in self.owner() if "is failed (scope)" in l], "before the wait is recorded the owner list names it")
+        # G-0677r (RC9), on purpose: this root is in shadow mode, so a failed task is the panel's even before the wait is recorded (`goal.shadow_failed`)
+        self.assertEqual([l for l in self.owner() if "is failed (scope)" in l], [])
+        self.assertTrue([l for l in self.handled() if goal in l and "the panel holds it" in l], self.handled())
         fill(self.root, self.when)
         self.assertIsNone(gapfeed.feed_failed(self.root, goal, "T-01", "scope", False, self.when))
         self.assertIn("waits for a free gap row", gl.failed_wait(self.root, goal, "T-01", "failed", "scope"))

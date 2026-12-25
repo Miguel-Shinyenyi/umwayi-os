@@ -467,6 +467,25 @@ def failed_wait(root, goal, task, state, reason):
         return None
 
 
+SHADOW_FAILED = "the panel holds it (shadow mode, no user): %s"
+
+
+def shadow_failed(root, goal, task, state, reason):
+    """G-0677r (RC9): in shadow mode no failed task sits on the owner list: the sentence of who holds it, else None (not shadow mode, or not failed).
+    Its gap row is open (`gapfeed.feed_failed`), or the row waits for a free slot or the next slice, when the loop feeds it again. Reads only;
+    never raises."""
+    try:
+        if state != "failed" or not gapfeed.shadow_on_root(root):
+            return None
+        for word in ("failed_" + str(reason), "fix_cap"):
+            row = taskqueue.find_open(root, "task", gapfeed.title(goal, task, word))
+            if row is not None:
+                return SHADOW_FAILED % ("gap row %s is with goal creation" % row.id)
+        return SHADOW_FAILED % "its gap row is queued in the next slice, or when a slot frees"
+    except Exception:  # noqa: BLE001  a notice never fails for this
+        return None
+
+
 def _panel_decides_plan(ctx, goal) -> bool:
     """G-0635: True when the panel is on and has not sent the plan of `goal` to the owner (`goalloop._panel_decides`, the one rule
     the loop and its owner list use). Reads only; never raises."""

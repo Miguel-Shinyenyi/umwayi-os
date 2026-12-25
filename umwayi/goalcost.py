@@ -70,6 +70,19 @@ def cost_line(root, day: str):
     return line
 
 
+def feed_over(root, day: str, when) -> list:
+    """G-0677r (RC19): one gap row (`gapfeed.feed_cost`) for each listed task that is over its budget; only in shadow mode. Returns the row ids. Never raises."""
+    ids = []
+    try:
+        from umwayi import gapfeed
+        for goal, task, spent, budget in entries(root, day)[:MAX_SHOWN]:
+            if spent > budget and (rid := gapfeed.feed_cost(root, goal, task, when)) is not None:
+                ids.append(rid)
+    except Exception:  # noqa: BLE001
+        pass
+    return ids
+
+
 OPEN_REASON = "; over because the budget mode is open (a run starts with the per-run cap)"
 
 

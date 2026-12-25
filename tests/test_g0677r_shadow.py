@@ -11,7 +11,7 @@ from unittest import mock
 
 from deploy import container, notify, rootstate, sessionstore, snapshot
 from tests.test_g0673t_probe import fake_run
-from umwayi import gapfeed, goalcost
+from umwayi import gapfeed, goal as gl, goalcost, needsyou, roundloop, shadowresolve
 
 
 def row(i):
@@ -116,6 +116,63 @@ class CostTests(unittest.TestCase):
                 self.assertIn("the budget mode is open", goalcost.cost_line("r", "d"))
             with mock.patch.object(goalcost, "_open_mode", lambda r, d: False):
                 self.assertTrue(goalcost.cost_line("r", "d").endswith("total of these tasks 440 UU"))
+
+
+class RoundTwoTests(unittest.TestCase):
+    def test_handled_gap_reads_a_shadow_cause_as_handled(self):  # item 6
+        row = SimpleNamespace(id="Q-0001")
+        with mock.patch.object(gapfeed, "shadow_cause", lambda *a: True), mock.patch.object(needsyou, "owner_cause", lambda *a, **k: "helper_denied"), \
+                mock.patch.object(gl.taskqueue, "find_open", lambda *a: row), mock.patch.object(gl, "_row_goals", lambda ctx: {}), \
+                mock.patch.object(gl, "_counted_goals", lambda ctx, goals: []):
+            self.assertEqual(gl.handled_gap("r", "G-M0120", "T-01", "config"), ("Q-0001", 1, roundloop.ROUNDS))
+        with mock.patch.object(gapfeed, "shadow_cause", lambda *a: False), mock.patch.object(needsyou, "owner_cause", lambda *a, **k: "helper_denied"):
+            self.assertIsNone(gl.handled_gap("r", "G-M0120", "T-01", "config"))  # outside shadow mode an owner cause is never hidden
+
+    def test_a_failed_task_is_on_no_owner_list_in_shadow_mode(self):  # RC9
+        with mock.patch.object(gapfeed, "shadow_on_root", lambda r: True), mock.patch.object(gl.taskqueue, "find_open", lambda *a: SimpleNamespace(id="Q-7")):
+            self.assertIn("Q-7", gl.shadow_failed("r", "G-M0011", "T-02", "failed", "scope"))
+        with mock.patch.object(gapfeed, "shadow_on_root", lambda r: True), mock.patch.object(gl.taskqueue, "find_open", lambda *a: None):
+            self.assertIn("next slice", gl.shadow_failed("r", "G-M0011", "T-02", "failed", "budget"))
+            self.assertIsNone(gl.shadow_failed("r", "G-M0011", "T-02", "stopped", "x"))
+        with mock.patch.object(gapfeed, "shadow_on_root", lambda r: False):
+            self.assertIsNone(gl.shadow_failed("r", "G-M0011", "T-02", "failed", "scope"))
+
+    def test_an_over_cap_task_gets_a_cost_row_in_shadow_mode_only(self):  # RC19
+        added = []
+        add = lambda root, kind, text, *a: (added.append(text), (SimpleNamespace(id="Q-9"), True))[1]  # noqa: E731
+        with mock.patch.object(goalcost, "entries", lambda r, d: [("G-M0110", "T-01", 440, 120), ("G-M0111", "T-01", 5, 120)]), \
+                mock.patch.object(gapfeed, "closed_gap", lambda r, t: False), mock.patch.object(gapfeed.taskqueue, "add_row", add):
+            with mock.patch.object(gapfeed, "shadow_on_root", lambda r: True):
+                self.assertEqual(goalcost.feed_over("r", "d", "d"), ["Q-9"])
+            self.assertEqual(len(added), 1)
+            self.assertIn("G-M0110 T-01 cost:", added[0])
+            self.assertNotIn(gapfeed.MARK, added[0])  # holds no gap slot
+            with mock.patch.object(gapfeed, "shadow_on_root", lambda r: False):
+                self.assertEqual(goalcost.feed_over("r", "d", "d"), [])
+
+    def test_a_halted_goal_closes_after_one_day(self):  # item 3
+        self.assertEqual(shadowresolve.STALE_HOURS * 3600, gapfeed.OLD_ROW_S)
+
+    def test_the_stale_record_survives_a_snapshot(self):  # item 4
+        with tempfile.TemporaryDirectory() as d:
+            home, store, fresh = Path(d, "home"), Path(d, "store"), Path(d, "fresh")
+            rec = home / "root" / ".umwayi" / "gap-stale.json"
+            rec.parent.mkdir(parents=True)
+            rec.write_text('{"Q-1": {"sig": "s", "rounds": 1, "last": 1, "born": 1}}')
+            fresh.mkdir()
+            n = snapshot.save(home, store)
+            self.assertIsNotNone(n)
+            self.assertEqual(snapshot.restore(store, fresh), n)
+            self.assertEqual((fresh / "root" / ".umwayi" / "gap-stale.json").read_text(), rec.read_text())
+
+    def test_held_rows_are_bounded_by_max_open_and_waiting_rows_by_their_own_bound(self):  # item 5
+        self.assertEqual(gapfeed.MAX_OPEN, 5)
+        rows = [row(i) for i in range(9)]
+        for held_n, full in ((4, False), (5, True)):
+            waiting = {x.id for x in rows[held_n:]}
+            with mock.patch.object(gapfeed.taskqueue, "open_tasks", lambda r: rows), mock.patch.object(gapfeed, "plan_waiting_rows", lambda r: waiting):
+                self.assertEqual(len(gapfeed.held_rows("r")), held_n)
+                self.assertEqual(gapfeed.is_full("r"), full)
 
 
 if __name__ == "__main__":

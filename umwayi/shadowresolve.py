@@ -86,7 +86,7 @@ LINE_QUEUE_BY = "Panel (shadow mode, no user): queue decision %s was decided by 
 LINE_GOAL_CLOSED = ("Panel (shadow mode, no user): goal %s was closed by the panel (task %s is %s (%s) for %d h, a queue row or no repair "
                     "exists); backup %s; put it back with: %s")
 
-STALE_HOURS = 72
+STALE_HOURS = 24  # G-0677r (RC9): one day, the age at which `gapfeed.OLD_ROW_S` parks a gap row; 72 h left G-M0011, 0024, 0025, 0044, 0055 on the owner list for a whole run
 
 
 def _age_s(path, now):

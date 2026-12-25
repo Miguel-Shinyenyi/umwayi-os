@@ -933,6 +933,7 @@ class Driver:
         try:
             from umwayi import goalcost
             line = goalcost.cost_line(self.root, self.today())
+            goalcost.feed_over(self.root, self.today(), self.today())  # G-0677r (RC19): shadow mode, an over cap task gets a gap row (reason cost)
             if line:
                 self.out(f"Project {self.p.id}: {line}")
         except Exception:  # noqa: BLE001

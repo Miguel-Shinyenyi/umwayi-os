@@ -408,6 +408,29 @@ def feed_blocked(root, goal, task, when):
         return None
 
 
+COST_WORD = "cost"
+
+
+def feed_cost(root, goal, task, when):
+    """G-0677r (RC19): in shadow mode a task whose spend passed its budget is a gap in umwayi, so it is one queue task row (reason `cost`), as
+    `feed_blocked` is. The row asks goal creation to plan the task smaller or its budget exact; it changes no budget and not the budget mode.
+    Ids and a fixed word; no `MARK`, so it holds no gap slot. One row per task, never fed again once it was closed. Returns the row id or
+    None (not shadow mode, a bad id). Never raises."""
+    try:
+        if not (isinstance(goal, str) and _ID[0].match(goal) and isinstance(task, str) and _ID[1].match(task) and shadow_on_root(root)):
+            return None
+        text = "%s %s %s: plan the task smaller, or its budget exact, so its spend stays inside it" % (goal, task, COST_WORD)
+        if len(text) > taskqueue.MAX_TITLE or "|" in text or MARK in text or closed_gap(root, text):
+            return None
+        row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
+        if added:
+            say("Gap queued: %s for goal %s task %s (reason %s)" % (row.id, goal, task, COST_WORD))
+            return row.id
+        return None
+    except Exception:  # noqa: BLE001  the loop never stops for a feed back
+        return None
+
+
 RULE_BLOCK_WORD = "rule_blocks_tool"
 
 

@@ -36,3 +36,10 @@ every pass, a Copilot check line with no text, and a cost line with no reason. T
 ## Links
 
 - Linked from `docs/panel.md`.
+
+## Round two (RC9, RC19, old goals, stale record)
+
+- A failed task is on no owner list in shadow mode: `goal.shadow_failed` says the panel holds it (gap row open, or queued next slice). Source for the idea: the PagerDuty auto-action and SQS dead letter pages above.
+- A cost over cap gets a `cost` gap row in shadow mode (`gapfeed.feed_cost`), no budget or mode change.
+- Halted goals close after one day (`shadowresolve.STALE_HOURS` 24, equal to `gapfeed.OLD_ROW_S`), as actions/stale closes inactive items: https://docs.github.com/en/actions/tutorials/manage-your-work/close-inactive-issues . The close keeps its backup and the revert command, nothing is deleted.
+- `root/.umwayi/gap-stale.json` lies in the home snapshot (only logins and `root/.umwayi/opencode` are left out); a test saves and restores it. Metadata-first change checks as in restic: https://restic.readthedocs.io/en/stable/040_backup.html
