@@ -1239,6 +1239,18 @@ def with_cwd_pwd(env: dict, cwd) -> dict:
     return env
 
 
+PWD_FACT_LINE = "Agent %s: helper folder %s, PWD it was given %s, PWD it would have inherited %s."  # G-0670j (Q-1345): paths only, never a value of the environment other than PWD
+
+
+def pwd_fact_line(name: str, before, env: dict, cwd):
+    """G-0670j (Q-1345): the line that proves the G-0662 fix in a run: the folder the helper started in, the `PWD` it was given and the
+    `PWD` the env held before `with_cwd_pwd`. None when `with_cwd_pwd` changed nothing (no `PWD` in the env, or the same folder)."""
+    now = env.get("PWD")
+    if before is None or now is None or before == now:
+        return None
+    return PWD_FACT_LINE % (name, os.fspath(cwd), now, before)
+
+
 def can_login(agent: Agent) -> bool:
     """`umwayi agent login` is for a Claude Code agent with transport acp, or any Kiro agent."""
     return (agent.platform == "claude-code" and agent.transport == ACP) or agent.platform == "kiro"
@@ -3772,7 +3784,15 @@ class _Run:
                 err_target = self._err_spool
             except OSError:
                 self._err_spool = None
+        pwd_before = env.get("PWD")
         with_cwd_pwd(env, cwd)  # G-0662: changes the dict in place, so the env source line test (test_agent_socket_env) sees only the builders
+        fact = pwd_fact_line(self.agent.name, pwd_before, env, cwd) if self.mode == RUN else None
+        if fact:  # G-0670j (Q-1345): on stderr, once per start, so the log shows the cwd the child saw
+            try:
+                sys.stderr.write(fact + "\n")
+                sys.stderr.flush()
+            except (OSError, ValueError):
+                pass
         self.proc = subprocess.Popen(argv, cwd=cwd, shell=False, start_new_session=new_session, stdin=stdin,
                                      stdout=stdout, stderr=err_target, env=env, close_fds=True, pass_fds=())  # F1c: no inherited file descriptor above 2
         self.started = time.monotonic()
