@@ -405,7 +405,7 @@ def grow(root, guide, judges, when: str, max_asks=32, run=None, out=print, prove
     agents.yaml: a missing file or name raises the agents error. A bad name set raises ValueError with the
     fixed refusal line. With proven_all every area with files is asked in the proven stage. Returns the grow
     summary; the tree record is saved whenever it changed."""
-    from deploy import shadow
+    from deploy import growresearch, shadow
     from umwayi import agents, fsutil, goaltree, treegrow
     found_agents = agents.load(Path(root))
     agents.find(found_agents, guide)
@@ -420,7 +420,7 @@ def grow(root, guide, judges, when: str, max_asks=32, run=None, out=print, prove
     try:
         with fsutil.file_lock(goaltree.lock_path(Path(root))):
             found = treegrow.run_pass(Path(root), guide, list(judges), max_asks=max_asks, run=_run, now=when,
-                                      proven_all=proven_all)
+                                      proven_all=proven_all, collect=growresearch.collector(root, out=out))
     except fsutil.TreeLocked:
         out(fsutil.LOCK_BUSY_TEXT)
         return {"line": fsutil.LOCK_BUSY_TEXT, "stopped": "locked"}
@@ -494,7 +494,7 @@ def _grow_recorded(root, guide, judges, when: str, max_asks=32, run=None, out=pr
                     proven_all=False, sink=None) -> dict:
     """One real grow pass like grow(), but every helper ask is saved through sink.
     The sink is finalized even when the names or bounds are refused."""
-    from deploy import shadow
+    from deploy import growresearch, shadow
     from umwayi import agents, fsutil, goaltree, growtools
     from umwayi import treegrow
     found_agents = agents.load(Path(root))
@@ -513,7 +513,7 @@ def _grow_recorded(root, guide, judges, when: str, max_asks=32, run=None, out=pr
         with fsutil.file_lock(goaltree.lock_path(Path(root))):
             found = growtools.run_pass_recorded(Path(root), guide, list(judges), max_asks=max_asks,
                                                  run=_run, now=when, proven_all=proven_all,
-                                                 sink=sink, when=when)
+                                                 sink=sink, when=when, collect=growresearch.collector(root, out=out))
     except fsutil.TreeLocked:
         out(fsutil.LOCK_BUSY_TEXT)
         return {"line": fsutil.LOCK_BUSY_TEXT, "stopped": "locked"}
