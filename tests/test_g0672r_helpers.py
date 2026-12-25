@@ -85,7 +85,7 @@ class JudgeLineTests(unittest.TestCase):
         self.assertIn(", no answer (exit 3)", self.lines[0])
         self.assertIn("Helper's last lines: cannot start | see log", self.lines[0])
         self.assertEqual(len(self.lines), 1)  # not asked again
-        nr.assert_called_once_with("u-x", "exit_2")
+        nr.assert_called_once_with("u-x", "exit_2", code=3)  # G-0677u: the mark keeps the helper's real exit code for the seat line (a pin updated on purpose)
 
     def test_another_platform_is_not_labelled_but_still_shows_the_lines(self):
         nr = self.ask("droid", 3, ["oops"])

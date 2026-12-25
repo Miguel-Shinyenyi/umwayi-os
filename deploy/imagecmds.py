@@ -57,6 +57,11 @@ AGY_SHA512 = ("213ec4765c6d34a570a65755ab67ffb3f64888be7481e2359873aaaa828a99bda
 
 MUSE_INSTALLER_URL = "https://dev.meta.ai/install.sh"  # the one unpinned installer, named by URL in the test and the docs
 BUILD_INFO = "/opt/umwayi-os/build-info.txt"
+# G-0677u (e2e 32: the Helpers line left out cursor and grok): the helpers whose program has another name than the helper word, or that the
+# image installs beside the ten of `container.HELPER_COMMANDS`. (helper word, command). Cursor installs `agent` (CURSOR_UNPACK links it);
+# Grok is the npm program `grok`; Hermes is the wrapper `hermes`. The helpers of ALWAYS_LISTED are named in the line even when missing.
+EXTRA_VERSION_COMMANDS = (("cursor", "agent"), ("grok", "grok"), ("hermes", "hermes"))
+ALWAYS_LISTED = ("cursor", "grok")  # hermes only when it is installed
 
 
 def checked_download(url: str, checksum: str, filename: str, then: str) -> str:

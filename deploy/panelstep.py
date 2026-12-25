@@ -1094,7 +1094,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
         held = rolerotation.last_helpers(root)  # G-0437: no helper twice in a row in one role
         helper_of = needsyou._platforms(root).get
         for kind, listed in (("builder", builders), ("tester", testers)):  # G-0575: the readiness record: say once who is skipped, or that nobody is ready
-            for line in roleseats.skip_lines(root, listed or roleseats.all_eligible(root, kind, None) or ()):
+            for line in roleseats.skip_lines(root, listed or roleseats.all_eligible(root, kind, None) or (), once=True):  # G-0677u: one line per reason, said once per slice
                 out(line)
             none = roleseats.none_line(root, kind, listed or ())
             if none:
@@ -1109,6 +1109,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
         testers = testers or roleseats.all_eligible(root, "tester")
         if builders:
             ordered = roleseats.lru(root, "builder", next_builders(builders, last_roles["builder"], (mine.get("guide"),)), helper_of)
+            _say_aged(root, "builder", ordered, helper_of, out)  # G-0677u
             bedrock = roleseats.bedrock_names(root)  # G-0583: the free Bedrock credits are used: one Bedrock builder for each other builder while the stop is clear
             if any(b in bedrock for b in ordered):
                 clear = roleseats.bedrock_clear(root)
@@ -1221,10 +1222,23 @@ def _fit_timeout(root, names, need, out):
         if key not in _FIT_SAID:
             _FIT_SAID.add(key)
             shown = ", ".join(low[:6]) + (f" and {len(low) - 6} more" if len(low) > 6 else "")
-            out(f"Draw: skipped {len(low)} builders for timeout ({shown}), need {need} min")
+            out(f"Draw: skipped {len(low)} builders: their timeout is under the {need} min this goal needs ({shown})")  # G-0677u: the old wording read as if the builders had timed out
         return tuple(n for n in names if n not in low)
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
         return names
+
+
+def _say_aged(root, kind, ordered, helper_of, out) -> None:
+    """G-0677u: one fixed line when the aging rule of `roleseats.aged` puts a helper first in the draw, once per helper and kind in a slice.
+    Never raises."""
+    try:
+        for h in roleseats.aged(root, kind, [helper_of(n) or "" for n in ordered])[:1]:
+            first = next((n for n in ordered if (helper_of(n) or "") == h), None)
+            if first is not None and ordered and ordered[0] == first and rolerotation.once(("aged", kind, h)):
+                ticks = rolerotation.used(root, kind)
+                out(roleseats.LINE_AGED % (h, kind, max(ticks.values()) - ticks[h]))
+    except Exception:  # noqa: BLE001
+        pass
 
 
 DRAW_CHECK_LINE = "Draw: %s skipped: its agent check did not pass, so it is not drawn for 10 minutes."  # G-0677p
@@ -1269,6 +1283,7 @@ def _no_user(root) -> bool:
 
 
 LINE_LIMIT_SEAT = "Panel: judge {old} is at its usage limit, back at {back}, rotation seats {seat} and the vote is asked again."
+LINE_SLOW_SEAT = "Panel: judge {old} was cut for slow_start (no output), back at {back}, rotation seats {seat} and the vote is asked again."  # G-0677u: not a usage limit
 
 
 def _revote_line(root, old, seat, what) -> str:
@@ -1276,8 +1291,10 @@ def _revote_line(root, old, seat, what) -> str:
     try:
         from deploy import judgelimit
         if old in judgelimit.out_today(root):
+            from deploy import judgelog
             from umwayi import limitwindows, roleseats
-            return LINE_LIMIT_SEAT.format(old=old, seat=seat, back=limitwindows.back_text(roleseats.back_at(root, old) or time.time() + limitwindows.DEFAULT_S))
+            line = LINE_SLOW_SEAT if old in judgelog.slow_marked(root) else LINE_LIMIT_SEAT  # G-0677u: the true word of the mark
+            return line.format(old=old, seat=seat, back=limitwindows.back_text(roleseats.back_at(root, old) or time.time() + limitwindows.DEFAULT_S))
     except Exception:  # noqa: BLE001
         pass
     return REVOTE_LINE.format(silent=old, seat=seat, what=what)
