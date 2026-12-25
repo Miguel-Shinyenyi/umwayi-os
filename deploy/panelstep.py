@@ -234,6 +234,17 @@ def _tell(kind_word: str, text: str, environ, post) -> None:
     notify.send(message, environ, **({} if post is None else {"post": post}))
 
 
+LINE_PR_PANEL = "Panel: pull request #%d (%s) waits for the next panel pass, no user in shadow mode."  # G-0679a
+
+
+def _tell_pr(root, number, word, key, text, environ, post, out) -> None:
+    """G-0679a: a pull request notice. In shadow mode there is no user: one fixed panel line, no message. Otherwise `_tell` as before."""
+    if _no_user(root):
+        out(LINE_PR_PANEL % (number, word))
+        return
+    _tell(key, text, environ, post)
+
+
 NUMBER_TAKEN = "limit_number_taken"  # the word of a merge step refused because main already has a limit of that number
 
 
@@ -363,7 +374,7 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     def stop(word, tell=False):
         out(f"Panel: pull request #{number} was not merged ({word}).")
         if tell:
-            _tell(f"{number}:{word}", f"Panel: pull request #{number} goes to you ({word}). Nothing was merged.", environ, post)
+            _tell_pr(root, number, word, f"{number}:{word}", f"Panel: pull request #{number} goes to you ({word}). Nothing was merged.", environ, post, out)
         return REFUSED, word
 
     if kill.stopped(kill.state(Path(root))):
@@ -494,8 +505,9 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
         return REFUSED, GATE_NOT_LOGGED
     if answer != rules.YES:
         return stop("gate_asks")
-    _tell(f"{number}:veto", f"Panel: both judges accept pull request #{number} ({cls}). It merges in {veto_s // 60} "
-          "minutes unless you say stop.", environ, post)
+    if not _no_user(root):  # G-0679a: no user in shadow mode, so nobody is asked to say stop
+        _tell(f"{number}:veto", f"Panel: both judges accept pull request #{number} ({cls}). It merges in {veto_s // 60} "
+              "minutes unless you say stop.", environ, post)
     if defer:
         out(f"Panel: both judges accept pull request #{number} ({cls}). It merges after the veto window of "
             f"{veto_s // 60} minutes unless a file {VETO_FILE} is in the root. Other work goes on meanwhile.")
@@ -533,7 +545,7 @@ def finish(root, number: int, head: str, *, gh=shadow._gh, head_of=_gh_head, do_
     def stop(word, tell=False):
         out(f"Panel: pull request #{number} was not merged ({word}).")
         if tell:
-            _tell(f"{number}:{word}", f"Panel: pull request #{number} goes to you ({word}). Nothing was merged.", environ, post)
+            _tell_pr(root, number, word, f"{number}:{word}", f"Panel: pull request #{number} goes to you ({word}). Nothing was merged.", environ, post, out)
         return REFUSED, word
 
     if (Path(root) / VETO_FILE).exists() or kill.stopped(kill.state(Path(root))):

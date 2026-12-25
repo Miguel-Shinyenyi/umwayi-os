@@ -15,7 +15,9 @@ from unittest import mock
 from deploy import container, driver, panelstep
 from tests.test_deploy_driver import Case as DriverCase, PROJECT
 from tests.test_g0437_panel_answers_needs_you import RoundCase
-from umwayi import panel, queuedecide, roleseats, taskqueue
+from tests.test_g0504_role_draw import project, rows
+from tests.test_panel_approves import Case as PanelCase
+from umwayi import goalstate as gs, panel, queuedecide, roleseats, taskqueue
 
 SHADOW_GOAL = "# Main goal\n\n## Current module\n\nShadow mode\n"
 CHECK = "agent check %s did not pass, so it cannot be gated"
@@ -46,11 +48,40 @@ class SkipFailedCheckTests(unittest.TestCase):
         self.assertIsNone(panelstep.skip_failed_check(self.root, ["the approval was refused"], "b", bad, said.append))
         self.assertEqual((said, bad, roleseats.not_ready(self.root)), ([], set(), {}))
 
-    def test_the_tester_loop_calls_it_and_skips_the_marked_tester(self):
-        src = Path(panelstep.__file__).read_text(encoding="utf-8")
-        self.assertIn("failed = skip_failed_check(root, said, builder, bad_testers, out)", src)
-        self.assertIn("if tester in bad_testers:", src)
-        self.assertIn("if failed == builder:", src)
+
+class TesterLoopTests(PanelCase):
+    """A real run of `_approve_as_before` on a planted project: the gate refuses agents by name, the rest is the real code."""
+
+    def setUp(self):
+        super().setUp()
+        path = self.root / "agents.yaml"
+        path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + rows(self.work), encoding="utf-8")
+        self.allow("panel_approve")
+        self.said = []
+
+    def test_a_tester_whose_check_fails_is_marked_skipped_once_and_the_next_one_tests(self):
+        self.g_approved()
+        real = self.gate
+        asked = []
+
+        def gate(root, name, workdir=None):
+            asked.append(name)
+            return type("R", (), {"code": 1, "problems": []})() if name == "u-tester" else real(root, name, workdir)
+        self.gate = gate
+        goal = self.g_start()
+        ok = panelstep._approve_as_before(str(self.root), goal, self.said.append, builders=("u-codex-build", "u-vibe-build"),
+                                          testers=tuple(project()["testers"]))
+        self.assertTrue(ok, self.said)
+        self.assertEqual(roleseats.not_ready(self.root).get("u-tester"), "exit_2", self.said)
+        self.assertEqual(self.said.count(panelstep.DRAW_CHECK_LINE % "u-tester"), 1, self.said)
+        self.assertNotEqual(gs.read_goal(self.root, goal).get("tester"), "u-tester")
+        before = len(asked)
+        goal2 = self.g_start()
+        self.assertTrue(panelstep._approve_as_before(str(self.root), goal2, self.said.append, builders=("u-codex-build", "u-vibe-build"),
+                                                     testers=tuple(project()["testers"])), self.said)
+        self.assertNotEqual(gs.read_goal(self.root, goal2).get("tester"), "u-tester", "the next draw skips the marked agent")
+        self.assertEqual(self.said.count(panelstep.DRAW_CHECK_LINE % "u-tester"), 1, "said once")
+        self.assertGreater(before, 0)
 
 
 class NotInstalledTests(unittest.TestCase):
@@ -151,6 +182,27 @@ class ShadowRouteTests(unittest.TestCase):
             new = rootstate.RootState(False, 0, (), {("G-0001", "T-01"): "needs owner"}, (), {}, shadow=shadow_on,
                                       task_reasons={("G-0001", "T-01"): "ask"})
             self.assertEqual(len(notify.events("self", "2026-12-25", None, new, 300)), count, shadow_on)
+
+
+class PullRequestNoticeTests(unittest.TestCase):
+    def finish(self, root):
+        said = []
+        with mock.patch.object(panelstep, "_tell") as tell:
+            got = panelstep.finish(root, 7, "h1", gh=lambda r, n: None, out=said.append)
+        return got, said, tell
+
+    def test_in_shadow_mode_a_refused_pull_request_gets_one_panel_line_and_no_notice(self):
+        d = tempfile.mkdtemp()
+        Path(d, "main-goal.md").write_text(SHADOW_GOAL, encoding="utf-8")
+        got, said, tell = self.finish(d)
+        self.assertEqual(got[1], "unreadable")
+        self.assertIn(panelstep.LINE_PR_PANEL % (7, "unreadable"), said)
+        self.assertFalse(tell.called)
+
+    def test_outside_shadow_mode_the_notice_goes_out_as_before(self):
+        got, said, tell = self.finish(tempfile.mkdtemp())
+        self.assertTrue(tell.called)
+        self.assertFalse([x for x in said if "no user in shadow mode" in x], said)
 
 
 class FixCapRouteTests(unittest.TestCase):
