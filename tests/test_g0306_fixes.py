@@ -287,7 +287,8 @@ class DataRuleTests(unittest.TestCase):
         from deploy import accountwire as wire, shadow
         root = self.planted_root()
         with mock.patch.object(shadow, "_agent_run", return_value="Hello.") as run:
-            fn = wire.panel_reply_from_env({wire.PANEL_AGENT_ENV: "u-muse,u-claude", "UMWAYI_PANEL_ROOT": root})
+            # G-0682c: the chat path checks research (chatwire); UMWAYI_RESEARCH=0 keeps this test about the data rule only
+            fn = wire.panel_reply_from_env({wire.PANEL_AGENT_ENV: "u-muse,u-claude", "UMWAYI_PANEL_ROOT": root, "UMWAYI_RESEARCH": "0"})
             out = fn({"project": "P", "goal": None, "outline": {}, "recent": [], "blocked_agents": []})
         self.assertEqual(out["text"], "Hello.")
         self.assertEqual(run.call_args[0][1], "u-claude")

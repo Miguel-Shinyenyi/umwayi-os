@@ -293,12 +293,15 @@ def panel_reply_from_env(environ=None):
 
     UMWAYI_PANEL_AGENT is one name or a comma separated list in order of choice. The helper runs from the root named
     by UMWAYI_PANEL_ROOT (default the current folder). The user's chat text goes to the first named helper the
-    project does not block, so each user decides which helpers may see a project."""
+    project does not block, so each user decides which helpers may see a project.
+
+    G-0682c: the helper path is `deploy/chatwire.py`: research, a Sources check, three members and the user's agree."""
     env = os.environ if environ is None else environ
     names = [n.strip() for n in str(env.get(PANEL_AGENT_ENV, "")).split(",") if n.strip()]
     if not names:
         return panel_reply
     from deploy import shadow
     root = env.get("UMWAYI_PANEL_ROOT", ".")
-    return make_panel_reply(lambda agent, prompt: shadow._agent_run(root, agent, prompt, user_text=True), names,
-                            lambda name: reads_user_text(root, name))
+    from deploy import chatwire  # G-0682c: the chat goes through research, a three member vote and the user's agree
+    return chatwire.make_chat_reply(lambda agent, prompt: shadow._agent_run(root, agent, prompt, user_text=True), root, names,
+                                    lambda name: reads_user_text(root, name), environ=env)
