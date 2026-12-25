@@ -42,7 +42,10 @@ class HeldByTests(HeldCase):
         goal = self.g_ready(1)
         self.move(goal, "T-01", "needs owner", "unclear")
         self.row()
-        self.plan_lane(goal)
+        # G-0681b (on purpose): in shadow mode a wait the panel handles is no owner gate and the lane plans on, so this pin is read with
+        # shadow mode off, where the gate still holds the lane.
+        with mock.patch("umwayi.goal._shadow_run", return_value=False):
+            self.plan_lane(goal)
         self.assert_held("the gate")
 
     def test_no_row_at_all(self):

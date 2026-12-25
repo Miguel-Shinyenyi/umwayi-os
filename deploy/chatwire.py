@@ -30,6 +30,7 @@ import time
 from pathlib import Path
 
 from deploy import accountwire
+from deploy import maingoal as _maingoal
 
 TOPIC = ("how current efficient systems agree a project main goal with a user in a chat: requirements elicitation, "
          "confirm before write, human in the loop approval")  # fixed: no user text ever becomes a search query
@@ -42,7 +43,7 @@ AGREE_NONE_LINE = "There is no goal proposal with a panel verdict to agree with.
 AGREED_LINE = "Agreed. The goal is saved, and main-goal.md was written in the project with the panel's verdict (%s)."
 NEED_THREE_LINE = ("A main goal needs three different panel helpers that may see your text. This project has %d, so I answered "
                    "and no goal can be proposed.")
-SHAPE_LINE = ("The proposed goal is not in the shape of a main goal (it needs a `## Current module` line that names one of its "
+SHAPE_LINE = (f"The proposed goal is not in the shape of a main goal (it needs a `{_maingoal.MODULE_HEADING}` line that names one of its "
               "modules), so the panel did not vote on it. Ask again.")
 NO_VERDICT_LINE = ("The panel does not say this can be built (two of three members must say yes or partly, and all three must "
                    "answer). The goal was not saved. Change it or answer what the members asked.")
@@ -50,7 +51,7 @@ VERDICT_LINE = "The panel's verdict: %s. Type agree to save this goal. Nothing i
 WRITE_FAILED_LINE = "The goal could not be written to the project (%s). Nothing was saved."
 SHAPE_NOTE = ("If you propose a goal, write it whole in this shape: the first line `# Main goal`, text on what the project is for, "
               "`## Where this ends` with lines that can each be checked, each module as a `## NAME` heading (the core first), "
-              "`## Current module` with the name of the first module on the next line, then `## Context`. "
+              f"`{_maingoal.MODULE_HEADING}` with the name of the first module on the next line, then `## Context`. "
               "The goal is not saved by this line: three panel members vote and the user must type agree.")
 
 

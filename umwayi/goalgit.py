@@ -883,6 +883,12 @@ def on_branch(root, path: str, branch: str) -> bool:
     return len(recs) == 1 and recs[0].get("branch") == "refs/heads/" + branch
 
 
+def on_other_branch(root, path: str, branch: str) -> bool:
+    """G-0681a: True when git lists `path` with a branch checked out that is not `branch` (a detached head is not another branch). Reads only."""
+    recs = [rec for rec in listed(root) if rec["worktree"] == path or os.path.realpath(rec["worktree"]) == path]
+    return bool(recs) and recs[0].get("branch", "refs/heads/" + branch) != "refs/heads/" + branch
+
+
 def listed(root) -> list:
     """The worktrees git lists for the root repo: a list of dicts with `worktree` (a path) and the other keys of
     `git worktree list --porcelain -z` that were present."""
@@ -1444,6 +1450,8 @@ def remove_idle(root, goal: str, task: str) -> Removal:
         head = run_git("head", root, worktree=path)
         if not head.ok or not _SHA.fullmatch(head.text()):
             return Removal(False, "not at base")
+        if on_other_branch(root, path, task_branch(goal, task, _prefix(root))):
+            return Removal(False, "not at base")  # a tree on another branch is not this task's own: it stays
         if not run_git("branch_has_tip", root, BRANCH=task_branch(goal, task, _prefix(root)), TIP=head.text()).ok:
             return Removal(False, "not at base")
     except PathRefused:

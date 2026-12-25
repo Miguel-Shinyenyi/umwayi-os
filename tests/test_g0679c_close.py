@@ -35,6 +35,9 @@ class _Run:
     def park_leftover_branch(self, found):
         return False
 
+    def clear_own_leftover(self, found):  # G-0681a (on purpose): check_start clears the task's own leftover first; this fake has none
+        return False
+
     def say(self, line):
         self.said.append(line)
 

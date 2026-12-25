@@ -34,6 +34,8 @@ Causes found in the code, each reproduced in `tests/test_g0681a_jam.py`:
 - 2026-12-26 RB-10 and RB-11: the pick already tries the next goal when the head is blocked (`_guarded_pick`). The serial run in e2e33 came from a parked goal that kept holding files in the order rule. `goalfiles.goal_halted` is now one rule for the order and the overlap rule, and `goalfiles.held_files` is the one list of files both read, so the Order line and the overlap line name the same files. Tests: `test_rb10_*`, `test_rb11_*`.
 - 2026-12-26 RC-13: the floor was already in `build_may_start` ("no fix try starts, N s left, a build needs at least 900 s"); the test `test_rc13_*` pins it at 882 s.
 
+- 2026-12-26 CI of the merged branch: the start clears a tree only when it is on the task's own branch or detached (`goalgit.on_other_branch`), so a tree of another branch still asks. Pins changed on purpose, each with a comment in the test: a yes on a leftover now clears the task's own tree and parks the branch (`test_stale_resume`, `test_muse_try_05`, `test_answered_kept_branch`), a shadow wait is no owner gate (`test_plan_lane_held`), and pins of other builders' purposeful changes (`test_goal_next` and `test_g0525_stuck_tasks` for worktree_cap as an automatic cause and ghost goals, `test_g0644` and `test_g0653` for the panel hold and the task row).
+
 ## Open questions
 
 - Jenkins Workspace Cleanup and Bazel reuse a workspace between runs instead of removing it; reusing an idle tree for the next task of the same goal is accepted and not built now: the sweep must free slots at once, and a reused tree would need its own state check and lock rules.

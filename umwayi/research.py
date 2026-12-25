@@ -192,7 +192,7 @@ def module_topic(text, module) -> str:
 
 
 def current_topic(text) -> str:
-    """The topic of the CURRENT module of a main goal text (`## Current module`, then the module's section), or "" when the text
+    """The topic of the CURRENT module of a main goal text (the heading of the current module, then the module's section), or "" when the text
     names none. Pure; goalgrow and orient share it."""
     lines = (text or "").splitlines()
     for pos, line in enumerate(lines):

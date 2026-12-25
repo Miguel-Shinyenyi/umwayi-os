@@ -3511,6 +3511,8 @@ class _Run:
                     or kill.stopped(kill.state(self.root)):
                 return False
             how = ""
+            if "folder" in kinds and gg.on_other_branch(self.root, GIT.worktree_path(self.root, self.goal, self.task), self.branch):
+                return False  # a tree on another branch is not this task's own: it stays and the start asks
             if "folder" in kinds:
                 if gg.remove_idle(self.root, self.goal, self.task).removed:
                     how = "removed (clean)"
@@ -7632,7 +7634,7 @@ def sweep_idle(root):
         files) and removed; a save that cannot be made leaves the tree where it is;
       * a folder in the worktree root that git does not list is moved to `<root>-kept` (`goalgit.park_unlisted`), not deleted;
       * the clean plan tree of a goal that is approved, stopped or refused is removed.
-    Returns the (goal, task or None, kind) pairs freed, kind `clean`, `saved`, `moved` or `plan`. Never raises, never forces."""
+    Returns the (goal, task or None, kind) pairs freed, kind `given back`, `saved`, `moved` or `plan`. Never raises, never forces."""
     out = []
     if kill.stopped(kill.state(root)):
         return out
@@ -7651,7 +7653,7 @@ def sweep_idle(root):
                 if t["state"] == "running" or not os.path.lexists(path) or not gs.task_free(root, goal, task):
                     continue
                 if gg.remove_idle(root, goal, task).removed:
-                    out.append((goal, task, "clean"))
+                    out.append((goal, task, "given back"))
                 elif GIT.status(root, path) and goalworktree.set_aside(root, goal, task):
                     out.append((goal, task, "saved"))
         except (UmwayiError, ValueError, OSError, KeyError, gg.GitError, gg.Refused):
@@ -7681,7 +7683,7 @@ def worktrees_full(root):
 def free_worktrees(root):
     """G-0681a: the whole sweep, cheapest first: `reclaim_worktrees` (clean trees at the branch tip), and only if the cap is still met
     `sweep_idle`. The (goal, task or None) pairs freed. One place for the start of a build, a plan, a fix try and the loop."""
-    freed = [(g, t) for g, t in reclaim_worktrees(root)]
+    freed = list(reclaim_worktrees(root))
     if worktrees_full(root):
         freed += [(g, t) for g, t, _k in sweep_idle(root)]
     return freed

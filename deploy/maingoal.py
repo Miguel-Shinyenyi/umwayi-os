@@ -96,6 +96,7 @@ MODULE_LINES = {
     "unknown": 'refused: the current module is not a module of the main goal. Add a heading line "## NAME" for it, with its text under it.',
 }
 _UNKNOWN_NAME_MAX = 60
+MODULE_HEADING = "## Current module"  # G-0683: the one place that spells the heading, so other files (deploy/chatwire.py) take it from here
 _MODULE_RESERVED = ("where this ends", "context", "what the panel said", "current module")
 
 

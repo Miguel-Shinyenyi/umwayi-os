@@ -57,12 +57,12 @@ class SweepIdleTests(JamCase):
         goal = self.idle()
         rs.git(self.wt(goal), "checkout", "-q", "--detach", "HEAD~1")  # behind: the branch holds this head
         self.assertEqual(gr.reclaim_worktrees(self.root), [])  # the old pin: not at the tip, left
-        self.assertEqual(gr.sweep_idle(self.root), [(goal, "T-01", "clean")])
+        self.assertEqual(gr.sweep_idle(self.root), [(goal, "T-01", "given back")])
         self.assertIn(self.branch(goal), self.branches())
 
     def test_an_in_review_tree_is_given_back_when_clean(self):
         goal = self.idle("in review", "checked")
-        self.assertEqual(gr.sweep_idle(self.root), [(goal, "T-01", "clean")])
+        self.assertEqual(gr.sweep_idle(self.root), [(goal, "T-01", "given back")])
 
     def test_a_running_task_and_a_held_task_lock_keep_their_trees(self):
         goal = self.idle("running", "start")
