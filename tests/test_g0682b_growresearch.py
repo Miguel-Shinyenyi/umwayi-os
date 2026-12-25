@@ -45,6 +45,15 @@ class Ranking(unittest.TestCase):
         self.assertLess(research.score(weak, topic), research.score(best, topic))
         self.assertIn(best["id"], research.block(self.root, topic, TODAY))
 
+    def test_a_relevant_item_outranks_an_irrelevant_one_that_shares_a_word(self):
+        """Ledger row F-7: the irrelevant item is older and shares one word; the relevant one must come last (best) and score higher."""
+        irrelevant = research.append(self.root, "basket weaving", "https://example.org/w", "Reeds are soaked first.", "t", TODAY)
+        relevant = store(self.root)
+        topic = "Shop front: web front goods list basket"
+        self.assertGreater(research.score(relevant, topic), research.score(irrelevant, topic))
+        self.assertEqual([i["id"] for i in research.matching(self.root, topic)], [irrelevant["id"], relevant["id"]])
+        self.assertTrue(research.block(self.root, topic, TODAY).index(relevant["id"]) > research.block(self.root, topic, TODAY).index(irrelevant["id"]))
+
     def test_equal_fits_keep_id_order(self):
         a = store(self.root, "queue agents")
         b = store(self.root, "queue agents")

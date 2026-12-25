@@ -23,6 +23,7 @@ The owner's flow steps 2 and 7. The stage that turns a module into goals (`umway
 - Off with `UMWAYI_RESEARCH=0`, as for plans. No new env name.
 
 - 2026-12-25 (G-0682b, close): `goalrun._Run.keep_builder_research` stores the builder's `Research:` line (from the last lines it printed) after a build. `orient._research` uses `research.current_topic` (the current module and its section, else the head of the goal), so it ranks by the module. `goaltalk.run_talk` took its ask without research: `research=(root, topic, today)` now routes each ask through the same check (one re-ask, fixed line `not accepted: no research`). `deploy/maingoal.py` `_tree_talk` collects and passes it.
+- 2026-12-26 (G-0682b, ledger row F-7, rank research relevance): done in commit 8d5efd54. The ranking is `research.score` and `research.matching` in `umwayi/research.py` (module word 3, item topic 2, excerpt 1; best fit last, ties by id). `research.block`, `orient._research` and the grow pass all keep the best six. Tests: `tests/test_g0682b_growresearch.py` `Ranking` (`test_a_real_fit_ranks_above_one_shared_word_and_the_cap_keeps_the_best`, `test_a_relevant_item_outranks_an_irrelevant_one_that_shares_a_word`). No gap found.
 
 ## Open questions
 
