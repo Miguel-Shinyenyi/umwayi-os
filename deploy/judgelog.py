@@ -110,7 +110,17 @@ LINE_SILENT_OUT = "Panel: judge %s gave no usable answer %s times in a row, it i
 SILENT_OUT_S = 3600
 LINE_TIMEOUT_OUT = "Panel: judge %s ran into its time limit, it is out for 30 minutes."  # G-0681d (N7-C4): a timeout benches the judge, as a limit does
 TIMEOUT_OUT_S = 1800
-LINE_LOCK_QUEUED = "Panel judge %s: its ask is queued for the next vote (the run lock refused it, %s time(s) this slice)."  # G-0681d (RC-07)
+LINE_LOCK_QUEUED = "Panel judge %s: its ask is queued for the next vote (the run lock refused it, %s time(s) this slice)."  # G-0681d (RC-07); G-0684d: it is kept in the slice file and re-asked
+LINE_LOCK_REASKED = "Panel judge %s: asked again, the run lock refused its ask at an earlier vote of this slice."  # G-0684d (RC-07)
+LINE_LOCK_NOT_REASKED = "Panel judge %s: its ask refused by the run lock was not re-asked in this slice (no later vote drew it)."  # G-0684d (RC-07)
+
+
+def unasked_lines(root) -> list:
+    """G-0684d (RC-07): at the slice end, one line per judge whose refused ask got no later vote. Never raises."""
+    try:
+        return [LINE_LOCK_NOT_REASKED % n for n in judgeslice.not_reasked(root)]
+    except Exception:  # noqa: BLE001
+        return []
 LINE_LOCK_BUSY = "Panel judge %s: the run lock was busy twice (%s s), so it was not asked. This is no verdict and no fault, and no mark is written."  # G-0677p
 UNAVAILABLE = ("usage_limit", "refused", "catalog_not_ready", "no_login", "no_model", "bad_args", "timed_out")
 ONE_WORD = "Answer with exactly one word: accept or reject, then a reason word."
@@ -266,6 +276,11 @@ class JudgeLog:
         if agent in self.unavailable:  # G-0446: out for this vote: not asked again
             self.last[agent] = None
             return ""
+        try:
+            if (isinstance(root, (str, bytes)) or hasattr(root, "__fspath__")) and judgeslice.take_refused(root, agent):
+                self.out(LINE_LOCK_REASKED % agent)  # G-0684d (RC-07): the ask the lock refused is asked now, once
+        except Exception:  # noqa: BLE001
+            pass
         try:
             text = self._call(root, agent, self._with_shape(root, agent, prompt) if isinstance(root, (str, bytes)) or hasattr(root, "__fspath__") else prompt, *args, **kw)
         except Exception as exc:  # noqa: BLE001
@@ -429,6 +444,8 @@ class JudgeLog:
                 self.out((LINE_LOCK_BUSY % (agent, took)) + self._on())
                 try:  # G-0681d (RC-07): the lost ask is queued for the next vote, with one fixed line and a count of the slice
                     n = judgeslice.tally(self.root, "lock_retry") if isinstance(self.root, (str, bytes)) or hasattr(self.root, "__fspath__") else 0
+                    if n:
+                        judgeslice.refuse(self.root, agent)  # G-0684d: recorded in the slice state, not only counted
                     self.out(LINE_LOCK_QUEUED % (agent, n or 1))
                 except Exception:  # noqa: BLE001
                     pass

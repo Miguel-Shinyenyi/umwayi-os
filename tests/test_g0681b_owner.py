@@ -139,11 +139,11 @@ class SigninGapTests(unittest.TestCase):
 
 class PlanStartTests(unittest.TestCase):
     def test_shadow_mode_does_not_say_ask_me_first_for_a_plan_that_did_not_start(self):
-        import inspect
-        from umwayi import goal
-        src = inspect.getsource(goal)
-        self.assertIn("the next plan pass tries again", src)
-        self.assertIn("if _shadow_run(ctx):  # G-0681b (N7-B4)", src)
+        # G-0684d: the pin runs the function that makes the line (it was a search of the source text)
+        with mock.patch.object(gl, "_shadow_run", return_value=True):
+            line = gl.plan_not_started_line(types.SimpleNamespace(), "G-1", "worktree_cap")
+        self.assertIn("the next plan pass tries again", line)
+        self.assertNotIn("Ask me first", line)
 
 
 class AnswerTextTests(cs.CmdCase):

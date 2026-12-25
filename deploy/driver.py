@@ -972,8 +972,18 @@ class Driver:
             done = sum(1 for v in tasks.values() if v == "merged")
             failed = sum(1 for v in tasks.values() if v in ("failed", "stopped"))
             waiting = len(tasks) - done - failed
+            from umwayi import gapfeed, goalfix
+            used = ready = 0
+            for key, v in tasks.items():  # G-0684d (RB-23): of the failed tasks, how many have a fix try ready and how many used all of them
+                if v in ("failed", "stopped"):
+                    n = gapfeed.failed_tries(self.root, key[0], key[1])
+                    if n is None or n < goalfix.MAX_TRIES:
+                        ready += 1
+                    else:
+                        used += 1
             line = (f"Project {self.p.id}: Owner flow steps: {done} done, {waiting} waiting, {failed} failed; "
-                    f"{len(state.plans or ())} plan(s) wait for approval.")
+                    f"{len(state.plans or ())} plan(s) wait for approval. "
+                    f"Failed goals: {ready} with a fix try ready, {used} with all {goalfix.MAX_TRIES} fix tries used.")
             self.out(line)
             return line
         except Exception:  # noqa: BLE001
@@ -1228,6 +1238,8 @@ class Driver:
         self.vote_waiting(phase="first")  # G-0476: then the plans and the queue decisions (G-0485: it times both itself)
         self._timed("late", lambda: self.vote_waiting(phase="late"))  # the rechecks last
         self.out(f"Slice: loop {loop_s} s, panel {int(self.mono() - panel_from)} s, loop restarts {restarts}")  # G-0483, G-0499
+        for line in judgelog.unasked_lines(self.root):
+            self.out(line)  # G-0684d (RC-07): a refused ask that no later vote re-asked
         self.out(judgelog.counts_line(self.root))  # G-0618: the slice file, not this program only; G-0499: judge runs of the slice so far, with the slow_start and timeout lines
         self.out(self.phases_line())  # G-0485
         self.out(rolerotation.use_line(self.root))  # G-0504: who held a builder, tester or guide seat today

@@ -146,8 +146,20 @@ def say_row(root, row_id, goal, task, word) -> None:
         say(LINE_TRIES % (row_id, goal, task, word, tries, goalfix.MAX_TRIES))
 
 
+_STAMPED = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ(?: |\Z)")
+
+
+def stamped(line, now=None) -> str:
+    """G-0684d (N7-C5, RA-7, RC-19): `line` with the UTC time in front, the format of `deploy/shadow.py` `_stamped_print` and of the driver's
+    lines (the driver keeps a time that is already there). `umwayi/` may not import `deploy`, so the stamp is written here."""
+    text = str(line)
+    if _STAMPED.match(text):
+        return text
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)) + " " + text
+
+
 def say(line) -> None:
-    sys.stdout.write(line + "\n")
+    sys.stdout.write(stamped(line) + "\n")
     sys.stdout.flush()
 
 
