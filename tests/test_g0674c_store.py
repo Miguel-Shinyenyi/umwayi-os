@@ -84,7 +84,7 @@ class CapMeterTests(unittest.TestCase):
         self.assertGreater(got["spent"], 9000)
         words = budget.cap_split_words(got, 300)
         self.assertIn("measured 5, declared 9000", words)
-        self.assertIn("the cap of 300 UU counts measured plus in flight work, 5 UU", words)
+        self.assertIn("the cap of 300 UU counts measured, unknown and in flight work, 5 UU", words)
 
 
 if __name__ == "__main__":

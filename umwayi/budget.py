@@ -254,21 +254,29 @@ def day_totals(led: Ledger, day: str) -> Day:
 def metered(led: Ledger, day: str) -> dict:
     """E2E 31 (F6, B14): the day's spend as a billing meter reads it. `measured` is what a usage reading proved; `declared` and
     `unknown` are settled runs counted at an estimate; `in_flight` is the open reservations (work not yet settled, at the per run cap).
-    `metered` = measured + in_flight: the figure the open-mode cap line judges, because 98 percent of a day's spend can be an
-    estimate that says nothing about cost. `spent` is the old figure (used + reserved). All in whole UU, rounded up."""
+    `metered` = measured + unknown + in_flight: the figure the cap judges, because 98 percent of a day's spend can be a declared
+    estimate that says nothing about cost. G-0676v (guide G-0393 ask 2): a run with no reading at all (unknown) is settled at its declared
+    worst case price (`unknown_worst_case`) and that price is charged here, so a helper that cannot be metered never runs without bound.
+    `spent` is the old figure (used + reserved). All in whole UU, rounded up."""
     d = day_totals(led, day)
     up = lambda m: -(-m // units.MICROS_PER_UU)  # noqa: E731
     out = {"measured": up(d.by_tag["measured"]), "declared": up(d.by_tag["declared"]), "unknown": up(d.by_tag["unknown"]),
            "in_flight": up(d.reserved), "spent": up(d.used + d.reserved)}
-    out["metered"] = up(d.by_tag["measured"] + d.reserved)
+    out["metered"] = up(d.by_tag["measured"] + d.by_tag["unknown"] + d.reserved)
     return out
 
 
 def cap_split_words(m: dict, cap_uu: int) -> str:
     """The cap line's figures, measured and declared apart: `spent 9211 UU (measured 21, declared 9090, unknown 100, in flight 0); the cap
-    of 300 UU counts measured plus in flight work, 21 UU`."""
+    of 300 UU counts measured, unknown and in flight work, 21 UU`."""
     return (f"spent {m['spent']} UU (measured {m['measured']}, declared {m['declared']}, unknown {m['unknown']}, in flight "
-            f"{m['in_flight']}); the cap of {int(cap_uu)} UU counts measured plus in flight work, {m['metered']} UU")
+            f"{m['in_flight']}); the cap of {int(cap_uu)} UU counts measured, unknown and in flight work, {m['metered']} UU")
+
+
+def renewal_worst_case_uu(per_run_uu: int, renewals: int) -> int:
+    """G-0676v (guide G-0393 ask 1): the most one task can spend on panel renewals in open mode: each renewal lets one more run of at most
+    `per_run_uu` start, and there are at most `renewals` renewals (`needsyou.MAX_RECHECKS`). Whole UU."""
+    return max(0, int(per_run_uu)) * max(0, int(renewals))
 
 
 @dataclass(frozen=True)

@@ -112,7 +112,7 @@ class CapLineTests(unittest.TestCase):
         self.assertEqual(got, {"measured": 21, "declared": 90, "unknown": 0, "in_flight": 30, "spent": 141, "metered": 51})
         self.assertEqual(budget.cap_split_words(got, 300),
                          "spent 141 UU (measured 21, declared 90, unknown 0, in flight 30); "
-                         "the cap of 300 UU counts measured plus in flight work, 51 UU")
+                         "the cap of 300 UU counts measured, unknown and in flight work, 51 UU")
 
 
 class PriorArtTests(unittest.TestCase):

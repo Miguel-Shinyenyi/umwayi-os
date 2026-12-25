@@ -1323,11 +1323,15 @@ class Driver:
         """G-0510 (guide G-0371 point 1): one fixed line per slice that says the budget mode, so an open mode is not forgotten. The
         per run ceiling is the owner's `limits.per_run`. A report line never stops the slice."""
         try:
-            from umwayi import units
+            from umwayi import gapfeed, needsyou, units
             ceiling = units.load(self.root, self.today()).limits["per_run"]
             if budget.open_mode(self.root, self.today()):
+                # G-0676v (guide G-0393 ask 1, on purpose): the worst case of the panel's renewals, computed from the real constants
+                task_worst = budget.renewal_worst_case_uu(ceiling, needsyou.MAX_RECHECKS)
                 self.out(f"Budget mode: open (limits.mode in units.yaml); a task may end over its limit by up to one run, "
-                         f"the per run ceiling is {ceiling} UU")
+                         f"the per run ceiling is {ceiling} UU; worst case of panel renewals: {task_worst} UU for one task "
+                         f"({needsyou.MAX_RECHECKS} renewals of {ceiling} UU), {task_worst * gapfeed.MAX_OPEN} UU for a slice "
+                         f"with {gapfeed.MAX_OPEN} open gap rows")
             else:
                 self.out(f"Budget mode: capped (limits.mode in units.yaml); every counted limit stops a run, "
                          f"the per run ceiling is {ceiling} UU")
