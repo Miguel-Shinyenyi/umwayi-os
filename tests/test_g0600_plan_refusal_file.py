@@ -64,6 +64,7 @@ class Park(Case):
         self.refused_goal("ruled", cause)
         self.assertIsNone(gl._next_row(self.ctx()))
         self.assertEqual({r.id: r for r in taskqueue.list_rows(self.root)}[self.row].status, "closed")
+        self.assertEqual({r.id: r for r in taskqueue.list_rows(self.root)}[self.row].status, "closed")
         self.assertIn(roundloop.discard_line(self.row, 2, roundloop.SAME_WORD), self.said)
 
     def test_a_different_file_is_not_the_same_refusal_but_still_an_owner_file(self):
@@ -72,6 +73,7 @@ class Park(Case):
         other = {**RULED, "file": "tools/other.py"}
         self.refused_goal("ruled", refusalnote.describe("claude-guide", "claude-code", "ruled", detail=refusalnote.ruled_words(other)))
         self.assertIsNone(gl._next_row(self.ctx()))
+        self.assertEqual({r.id: r for r in taskqueue.list_rows(self.root)}[self.row].status, "closed")
         self.assertNotIn(roundloop.discard_line(self.row, 2, roundloop.SAME_WORD), self.said)
         self.assertIn(roundloop.discard_line(self.row, 2, roundloop.OWNER_FILE_WORD), self.said)
 

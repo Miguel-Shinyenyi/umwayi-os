@@ -247,9 +247,11 @@ class SplitAnswerTests(Base):
                                out=self.out.append, seed="ab" * 8, shadow_file=self.shadow, auto=True, builders=("old-build",),
                                give=lambda *a: True)
         self.assertEqual(got, "owner", self.out)
-        self.assertEqual(gs.read_task(self.root, goal, "T-01")[gs.RECHECK_KEY][needsyou.SPLIT], 5)
-        for n in range(1, 6):
+        # G-0640: recheck 2 carries the same note as recheck 1 and gets the same verdicts from the slice cache, so the rechecks stop there
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")[gs.RECHECK_KEY][needsyou.SPLIT], 2)
+        for n in range(1, 3):
             self.assertIn("Panel: the answer for goal %s task T-01 split (reason unclear), recheck %d of 5." % (goal, n), self.out)
+        self.assertIn("Panel: the recheck of goal %s task T-01 gave the same verdicts for the same input, so no more rechecks are asked." % goal, self.out)
         self.assertTrue(seen and all(panelstep.ALWAYS_VERDICT in p for p in seen), "every recheck is a fresh vote prompt")
 
 

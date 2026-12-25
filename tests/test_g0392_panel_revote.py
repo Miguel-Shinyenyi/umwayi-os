@@ -67,7 +67,7 @@ class PlanRevoteTests(Case):
     def test_a_silent_judge_is_seated_out_and_the_two_judges_vote_again(self):
         self.silent = {"opencode"}
         self.plan([BUILDER, "muse-code", "opencode", "copilot-judge"])
-        self.assertEqual(self.asked, ["muse-code", "opencode", "muse-code", "copilot-judge"])
+        self.assertEqual(self.asked, ["muse-code", "opencode", "copilot-judge"])  # G-0640: muse-code gave a verdict for this same input, so the revote takes it from the slice cache and asks only the judge that sits in
         self.assertTrue(self.said("Panel revote: judge opencode was silent; copilot-judge sits in for it (round 2 of the plan vote)."))
         self.assertEqual([why for why, _ in self.owner], ["needs_person"])  # the revote settled: it does not end as judge_silent
 
@@ -82,12 +82,16 @@ class PlanRevoteTests(Case):
         self.silent = {"opencode"}
         for spare in ("kiro-spare", "hermes-spare"):  # G-0398: codex resumes now; kiro and hermes (no read only word) do not sit in
             self.out.clear(), self.asked.clear(), self.owner.clear()
+            self.root = tempfile.mkdtemp()  # G-0640: a new root, so no verdict of the loop before is served from the slice cache
+            self.addCleanup(lambda r=self.root: __import__("shutil").rmtree(r, ignore_errors=True))
             self.assertEqual(self.plan([BUILDER, "muse-code", "opencode", spare]), "owner")
             self.assertEqual(self.asked, ["muse-code", "opencode"])
             self.assertEqual(self.owner[0][0], "judge_silent")
         for spare, platform in (("droid-spare", "droid"), ("copilot-spare", "copilot")):
             self.assertIn(platform, shadow.JUDGE_RESUME_PLATFORMS)
             self.out.clear(), self.asked.clear(), self.owner.clear()
+            self.root = tempfile.mkdtemp()  # G-0640: a new root, so no verdict of the loop before is served from the slice cache
+            self.addCleanup(lambda r=self.root: __import__("shutil").rmtree(r, ignore_errors=True))
             self.plan([BUILDER, "muse-code", "opencode", spare])
             self.assertEqual(self.asked[-1], spare)
 
@@ -98,7 +102,7 @@ class PlanRevoteTests(Case):
     def test_a_revote_that_is_silent_again_ends_as_judge_silent_and_is_the_only_one(self):
         self.silent = {"opencode", "copilot-judge"}
         self.assertEqual(self.plan([BUILDER, "muse-code", "opencode", "copilot-judge"]), "owner")
-        self.assertEqual(len(self.asked), 4)  # one vote of two asks and one revote of two asks, never a third
+        self.assertEqual(len(self.asked), 3)  # one vote of two asks and one revote of one ask (muse-code is served from the slice cache, G-0640), never a third
         self.assertEqual(self.owner[0][0], "judge_silent")
         self.assertEqual(self.owner[0][1], ("muse-code", "copilot-judge"))  # the row names the judges that voted last
 
@@ -118,7 +122,7 @@ class AnswerRevoteTests(Case):
     def test_the_answer_vote_takes_the_same_revote(self):
         self.silent = {"opencode"}
         self.assertEqual(self.answer([BUILDER, "muse-code", "opencode", "copilot-judge"]), "yes")
-        self.assertEqual(self.asked, ["muse-code", "opencode", "muse-code", "copilot-judge"])
+        self.assertEqual(self.asked, ["muse-code", "opencode", "copilot-judge"])  # G-0640: muse-code gave a verdict for this same input, so the revote takes it from the slice cache and asks only the judge that sits in
         self.assertTrue(self.said("(round 2 of the answer vote)"))
 
     def test_the_answer_vote_without_a_spare_goes_to_the_owner(self):

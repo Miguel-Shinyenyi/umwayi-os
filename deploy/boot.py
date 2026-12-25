@@ -68,6 +68,7 @@ ADVICE = {  # G-0619 (1i, 8g): the advice follows the state of the first goal in
     "no plan": "Plan it, or stop it with `goal stop {first}`.",
     "plan": "Its plan waits for approval (the panel decides, or you approve it); or stop it with `goal stop {first}`.",
     "ask": "Task {task} waits for an answer: `umwayi goal answer {first} {task} yes` or `no`; or stop the goal with `goal stop {first}`.",
+    "handled": "Task {task} is with goal creation or the panel, so no answer is needed from you; or stop the goal with `goal stop {first}`.",
     "failed": "Task {task} failed: a fix try runs by itself; or stop the goal with `goal stop {first}`.",
     "run": "It is building and ends by itself; or stop it with `goal stop {first}`.",
 }
@@ -296,9 +297,15 @@ def _play_state(root, name, g):
             return ("plan" if g.get("plan") is not None else "no plan"), ""
         found = {}
         for t in gs.list_tasks(Path(root), name):
-            st = gs.read_task(Path(root), name, t).get("state")
-            found.setdefault({"needs owner": "ask", "failed": "failed"}.get(st, "run"), t)
-        for word in ("ask", "failed"):
+            rec = gs.read_task(Path(root), name, t)
+            st = rec.get("state")
+            word = {"needs owner": "ask", "failed": "failed"}.get(st, "run")
+            if word == "ask":  # G-0635: the loop says `Handled, no action for you` for a task whose gap row is with goal creation
+                from umwayi import goal as gl
+                if gl.handled_gap(Path(root), name, t, rec.get("reason")) is not None or gl.waiting_gap(Path(root), name, t, rec.get("reason")) is not None:
+                    word = "handled"
+            found.setdefault(word, t)
+        for word in ("ask", "handled", "failed"):
             if word in found:
                 return word, found[word]
     except Exception:  # noqa: BLE001  a line about a skip never breaks a skip

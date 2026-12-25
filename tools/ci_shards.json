@@ -2236,6 +2236,102 @@
    "seconds": 7.0,
    "shard": 5
   },
+  "tests/test_g0621_panel_never_list.py": {
+   "seconds": 7.0,
+   "shard": 7
+  },
+  "tests/test_g0623_bedrock_tokens_report.py": {
+   "seconds": 7.0,
+   "shard": 1
+  },
+  "tests/test_g0624_cli_shapes.py": {
+   "seconds": 7.0,
+   "shard": 6
+  },
+  "tests/test_g0625_relative_path.py": {
+   "seconds": 7.0,
+   "shard": 2
+  },
+  "tests/test_g0626_helper_denied.py": {
+   "seconds": 7.0,
+   "shard": 3
+  },
+  "tests/test_g0627_opencode_cwd.py": {
+   "seconds": 7.0,
+   "shard": 5
+  },
+  "tests/test_g0628_pick_then_no_run.py": {
+   "seconds": 7.0,
+   "shard": 4
+  },
+  "tests/test_g0629_opencode_other_tools.py": {
+   "seconds": 7.0,
+   "shard": 7
+  },
+  "tests/test_g0630_audit_gaps.py": {
+   "seconds": 7.0,
+   "shard": 1
+  },
+  "tests/test_g0631_shadow_backups.py": {
+   "seconds": 7.0,
+   "shard": 6
+  },
+  "tests/test_g0633_story_analogy.py": {
+   "seconds": 7.0,
+   "shard": 3
+  },
+  "tests/test_g0634_print_once.py": {
+   "seconds": 7.0,
+   "shard": 5
+  },
+  "tests/test_g0635_status_text.py": {
+   "seconds": 7.0,
+   "shard": 4
+  },
+  "tests/test_g0636_slice_end.py": {
+   "seconds": 7.0,
+   "shard": 7
+  },
+  "tests/test_g0638_plan_error_text.py": {
+   "seconds": 7.0,
+   "shard": 1
+  },
+  "tests/test_g0639_ci_rerun.py": {
+   "seconds": 7.0,
+   "shard": 6
+  },
+  "tests/test_g0640_panel_waste.py": {
+   "seconds": 7.0,
+   "shard": 2
+  },
+  "tests/test_g0641_gap_deadlock.py": {
+   "seconds": 7.0,
+   "shard": 3
+  },
+  "tests/test_g0642_session_store.py": {
+   "seconds": 7.0,
+   "shard": 5
+  },
+  "tests/test_g0643_budget_template.py": {
+   "seconds": 7.0,
+   "shard": 4
+  },
+  "tests/test_g0644_unanswered_ask.py": {
+   "seconds": 7.0,
+   "shard": 7
+  },
+  "tests/test_g0645_handover_report.py": {
+   "seconds": 7.0,
+   "shard": 1
+  },
+  "tests/test_g0646_shadow_no_user.py": {
+   "seconds": 7.0,
+   "shard": 6
+  },
+  "tests/test_g0647_signin_flow.py": {
+   "seconds": 7.0,
+   "shard": 2
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 7

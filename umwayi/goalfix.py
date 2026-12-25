@@ -174,7 +174,7 @@ def _blocked_words(b):
     command word. Never the text of the call."""
     if not isinstance(b, dict):
         return False
-    if set(b) not in (gs.BLOCK_KEYS, gs.BLOCK_KEYS | {"command"}):
+    if set(b) not in (gs.BLOCK_KEYS, gs.BLOCK_KEYS | {"command"}, gs.BLOCK_KEYS | {"tool"}):
         return False
     if not (isinstance(b.get("rule"), str) and re.fullmatch(gs.BLOCK_RULE_RX, b["rule"])):
         return False
@@ -182,6 +182,9 @@ def _blocked_words(b):
         return False
     if "command" in b and not (b["type"] in gs.BLOCK_SHELL_TYPES and isinstance(b["command"], str)
                                and re.fullmatch(gs.BLOCK_COMMAND_RX, b["command"])):
+        return False
+    if "tool" in b and not (b["type"] == "tool_other" and isinstance(b["tool"], str)
+                            and re.fullmatch(gs.BLOCK_TOOL_RX, b["tool"])):
         return False
     return True
 

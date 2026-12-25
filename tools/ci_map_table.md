@@ -327,6 +327,19 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0619_audit_gaps.py` | `umwayi.json` |
 | `tests/test_g0619_owner_state.py` | `umwayi.json` |
 | `tests/test_g0620_builder_write_rules.py` | `rules.yaml` |
+| `tests/test_g0621_panel_never_list.py` | `rules.yaml`, `umwayi.json` |
+| `tests/test_g0624_cli_shapes.py` | `adapters` |
+| `tests/test_g0625_relative_path.py` | `adapters` |
+| `tests/test_g0627_opencode_cwd.py` | `adapters` |
+| `tests/test_g0628_pick_then_no_run.py` | `umwayi.json` |
+| `tests/test_g0629_opencode_other_tools.py` | `rules.yaml` |
+| `tests/test_g0631_shadow_backups.py` | `.gitignore`, `rules.yaml` |
+| `tests/test_g0636_slice_end.py` | `umwayi.json` |
+| `tests/test_g0639_ci_rerun.py` | `umwayi.json` |
+| `tests/test_g0641_gap_deadlock.py` | `umwayi.json` |
+| `tests/test_g0644_unanswered_ask.py` | `umwayi.json` |
+| `tests/test_g0645_handover_report.py` | `umwayi.json` |
+| `tests/test_g0646_shadow_no_user.py` | `docs`, `umwayi.json` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |

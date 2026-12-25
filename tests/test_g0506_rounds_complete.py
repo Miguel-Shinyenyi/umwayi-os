@@ -172,12 +172,12 @@ class MainGoalRounds(RoundCase):
         goal = self.g_approved()
         gs.change_state(self.root, goal, "T-01", "needs owner", "leftover", when=self.when, now=self.clock())
         gap = next(r for r in taskqueue.open_tasks(self.root) if gapfeed.MARK in r.title)
-        row = gl._next_row(self.qctx())  # oldest first: the main goal row, then the gap row
-        self.assertEqual(row.id, rid)
-        taskqueue.close(self.root, rid, self.when, reason="planned elsewhere in this test")
-        row = gl._next_row(self.qctx())
+        row = gl._next_row(self.qctx())  # G-0641 (R9): the gap row first (a held slot is planned or freed first), then the main goal row
         self.assertEqual(row.id, gap.id, self.out)
         self.assertIn(f"Goal creation: row {gap.id} round 1 of 6", self.out)
+        taskqueue.close(self.root, gap.id, self.when, reason="planned elsewhere in this test")
+        row = gl._next_row(self.qctx())
+        self.assertEqual(row.id, rid)
 
 
 class DayCount(RoundCase):

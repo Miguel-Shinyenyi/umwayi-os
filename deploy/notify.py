@@ -177,8 +177,10 @@ def events(project: str, day: str, old, new, cap_uu: int, open_mode: bool = Fals
             key = "plans:" + ",".join(sorted(group)) + (f":{reason}" if reason is not None else "")
             out.append(Message(key, "owner",
                                with_lines(head + ".", [line for goal in sorted(group) for line in plan_lines(goal)])))
+    owned = set(getattr(new, "owner_pulls", ()) or ())  # G-0639: the panel told the owner; "is open" would follow the "goes to you" notice
     for (goal, task), number in sorted((k, v) for k, v in new.pulls.items()
-                                       if isinstance(k, tuple) and len(k) == 2 and pair_ok(*k) and type(v) is int):
+                                       if isinstance(k, tuple) and len(k) == 2 and pair_ok(*k) and type(v) is int
+                                       and v not in owned):
         out.append(Message(f"pull:{number}", "done", f"{p}: pull request #{number} is open for {goal} {task}."))
     if tasks and all(s == "merged" for s in tasks.values()) and not all(s == "merged" for s in was.values() or ("",)):
         out.append(Message(f"merged:{len(tasks)}:{day}", "done", f"{p}: every task is merged ({len(tasks)})."))
@@ -240,6 +242,13 @@ def _post(url: str, data: bytes, headers: dict) -> int:
     req = urllib.request.Request(url, data=data, headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:  # noqa: S310  the scheme and host are checked in `send`
         return r.status
+
+
+def poll_get(url: str) -> str:
+    """GET one URL and return up to 256 KiB of text. The only read of the network; the caller checks the scheme and host
+    (`signinwatch.read_replies`)."""
+    with urllib.request.urlopen(url, timeout=TIMEOUT_S) as r:  # noqa: S310  the scheme and host are checked by the caller
+        return r.read(1 << 18).decode("utf-8", "replace")
 
 
 def _print(line: str) -> None:

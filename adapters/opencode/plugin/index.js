@@ -26,11 +26,12 @@ function readOptions(o) {
 
 // "allow", "ask" or "deny". The hook's exit code (0 allow, 3 ask) and the decision in its one JSON line must agree;
 // anything else is a deny: another code, a signal, a timeout, a start error, output that is not that line.
-function ask(hook, tool, input) {
+function ask(hook, tool, input, dir) {
   try {
     if (input !== undefined && input !== null && (typeof input !== "object" || Array.isArray(input))) return "deny"
     const r = spawnSync(hook[0], hook.slice(1), {
-      input: JSON.stringify({ tool_name: tool, tool_input: input ?? {} }), encoding: "utf8", shell: false,
+      input: JSON.stringify(dir === undefined ? { tool_name: tool, tool_input: input ?? {} } : { tool_name: tool, tool_input: input ?? {}, cwd: dir }),
+      ...(dir === undefined ? {} : { cwd: dir }), encoding: "utf8", shell: false,
       timeout: TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer: MAX_OUTPUT, stdio: ["pipe", "pipe", "ignore"],
     })
     if (r.error || r.signal || typeof r.stdout !== "string") return "deny"
@@ -39,6 +40,18 @@ function ask(hook, tool, input) {
     return r.status === 3 && decision === "ask" ? "ask" : "deny"
   } catch {
     return "deny"
+  }
+}
+
+// G-0627: the folder the session runs in. On OpenCode 2.3.0 it is ctx.location.directory (seen: the same as process.cwd()
+// of `opencode run` in that folder; the 1.x field names directory and worktree are not there; worktree is a service).
+// A relative path of a tool call ("hello.txt") is made absolute against it by the hook. Not an absolute string: no cwd.
+function sessionDir(ctx) {
+  try {
+    const d = ctx.location?.directory
+    return text(d) && isAbsolute(d) ? d : undefined
+  } catch {
+    return undefined
   }
 }
 
@@ -58,10 +71,11 @@ export default {
   id: "umwayi.gate",
   async setup(ctx) {
     const { hook, canary, token } = readOptions(ctx.options)
+    const dir = sessionDir(ctx)
     await ctx.tool.hook("execute.before", (event) => {
       const tool = event?.tool
       if (typeof tool !== "string" || tool.length === 0) throw new Error(DENIED)
-      const answer = ask(hook, tool, event.input)
+      const answer = ask(hook, tool, event.input, dir)
       if (answer === "allow" || (answer === "ask" && ASKED.has(tool))) return
       throw new Error(DENIED)
     })

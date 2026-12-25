@@ -41,6 +41,7 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 - `UMWAYI_SEATS`: `1` seats the builders and lets a busy role redirect to another helper. The driver and the container set it. Unset: a builder starts as it always did.
 - `UMWAYI_COOPERATIVE_CONTAINER`: `1` marks a slice of the admin's project that runs cooperatively on Linux. The container sets it for that project only.
 - `UMWAYI_SIGNIN_STATES`: names and booleans only (for example `claude=1,codex=0`, or `-`). The container sets it, only when probing is on, to hand the early sign in states to the driver; the driver then checks every working CLI by one real probe after the seed step and marks a CLI that is not signed in.
+- `UMWAYI_NOTIFY_REPLY_TOPIC`: the ntfy topic the owner answers a sign in notice on (`done` or `skip`, optional helper name). The value is a secret and is never printed. Unset: no reply is read. The owner sets it; it may equal `NTFY_TOPIC`.
 - `UMWAYI_NOTIFY_STATE`: a file path. The driver sets it so the panel step and the needs-you notice share one store of what was already sent, so a plan or queue row is named once per state.
 - `UMWAYI_WARM_OPENCODE`: `1` makes the driver warm each OpenCode agent's database after the seed step. The container sets it unless `UMWAYI_OPENCODE_OWN_DB` is `0`.
 - `UMWAYI_OPENCODE_OWN_DB`: `0` turns off each OpenCode agent's own database and its warm up. The owner sets it. Default on.

@@ -16,6 +16,7 @@ row is refused (the table names and a row count are read, never a value). Files 
 from __future__ import annotations
 
 import os
+import hashlib
 import re
 import shutil
 import sqlite3
@@ -35,6 +36,8 @@ LINE_SUMMARY = "Session store: saved %d changed, %d unchanged, %d KB."  # G-0613
 BIG_UNIT = 1024 * 1024  # G-0613: a unit over 1 MB is copied at most once in BIG_EVERY_S unless the slice ends
 BIG_EVERY_S = 300
 LINE_REFUSED = "Session store: %s not saved (it holds a sign in table with rows)."
+VOLATILE_FILES = (".log", ".lock", ".tmp", ".pid")  # G-0642: a file the CLI rewrites on every run; it never makes a unit "changed" by itself
+VOLATILE_DIRS = ("logs", "log", "cache", "caches", "tmp", "debug")
 _CRED_TABLES = ("credential", "account", "control_account")
 _PREFIX_ROOT, _PREFIX_HOME = "root", "home"
 
@@ -64,13 +67,69 @@ def _units(home) -> list:
     return out
 
 
+def stamped(line: str, tag=None, clock=time.time) -> str:
+    """G-0642: `2026-12-25T03:48:18Z [self] line` like the other lines of the slice; the bare line when there is no `tag`."""
+    if not tag:
+        return line
+    return f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(clock()))} [{tag}] {line}"
+
+
+def tree_digest(path: Path):
+    """G-0642: a hash of the CONTENT of a folder unit (relative names, sizes, bytes), leaving out the volatile files (logs, locks, caches). rsync and
+    restic first compare size and mtime, and only a file whose metadata differs is read; borg and restic skip what their exclude patterns name. Here
+    the metadata check is `_signature`; when it differs, this digest tells a real change from a touch (a CLI that rewrites the same bytes, a log line)."""
+    h = hashlib.sha256()
+    try:
+        for dirpath, dirs, files in os.walk(path, followlinks=False):
+            dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(dirpath, d)) and d.lower() not in VOLATILE_DIRS)
+            for f in sorted(files):
+                if f.lower().endswith(VOLATILE_FILES):
+                    continue
+                full = os.path.join(dirpath, f)
+                try:
+                    st = os.lstat(full)
+                    if not _stat.S_ISREG(st.st_mode):
+                        continue
+                    h.update(os.path.relpath(full, path).encode() + b"\0" + str(st.st_size).encode() + b"\0")
+                    with open(full, "rb") as fh:
+                        for block in iter(lambda: fh.read(1 << 20), b""):
+                            h.update(block)
+                except OSError:
+                    continue
+    except OSError:
+        return None
+    return h.hexdigest()
+
+
+def prime(home, store, seen: dict, now=time.monotonic) -> int:
+    """G-0642: after `restore`, note the signature of every unit whose copy the store already holds, so the first pass does not copy back what it
+    just restored (e2e29: the first pass saved 132 changed, 189 MB, straight after the restore). Returns how many units were noted."""
+    count = 0
+    try:
+        stamp = now()
+        for key, kind, src, rel in _units(home):
+            if not (Path(store) / STORE / rel).exists():
+                continue
+            sig = _signature(src, kind)
+            if sig is None:
+                continue
+            seen[str(rel)] = sig
+            seen["t:" + str(rel)] = stamp
+            if kind == "tree":
+                seen["d:" + str(rel)] = tree_digest(src)
+            count += 1
+    except Exception:  # noqa: BLE001
+        pass
+    return count
+
+
 def _signature(path: Path, kind: str):
     try:
         if kind != "tree":
             st = path.stat()
             wal = path.with_name(path.name + "-wal")
             return (st.st_size, st.st_mtime_ns, wal.stat().st_mtime_ns if wal.exists() else 0)
-        size, newest = 0, 0
+        size, newest, total = 0, 0, 0
         for dirpath, dirs, files in os.walk(path, followlinks=False):
             dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(dirpath, d))]
             for f in files:
@@ -80,7 +139,8 @@ def _signature(path: Path, kind: str):
                     continue
                 size += st.st_size
                 newest = max(newest, st.st_mtime_ns)
-        return (size, newest, 0)
+                total += st.st_mtime_ns  # G-0642: a file edited to the same size under a newer file still moves the signature
+        return (size, newest, total % (1 << 62))
     except OSError:
         return None
 
@@ -214,12 +274,15 @@ def _save_unit(store, unit):
     return None if got < 0 else got
 
 
-def save_changed(store, home, seen: dict, out=print, force: bool = False, now=time.monotonic) -> int:
+def save_changed(store, home, seen: dict, out=print, force: bool = False, now=time.monotonic, tag=None, clock=time.time) -> int:
     """Copy every unit whose signature changed since `seen` (a dict the caller keeps), or all with `force`. Returns how many were saved.
     G-0613: one summary line per pass that saved something (`saved N changed, M unchanged, K KB`), a
     refused unit still gets its own line, and a unit over BIG_UNIT that changed again within BIG_EVERY_S waits for a later pass (the
-    slice end, `force`, never waits). Never raises: a unit that cannot be copied is left as the store had it."""
+    slice end, `force`, never waits). G-0642: `force` still skips a unit whose signature or, for a folder, whose content digest is the one
+    last copied (the slice end resaved 189 MB that had not changed), and a folder whose files were only touched is not copied. With a `tag`
+    each line gets the time and `[tag]`. Never raises: a unit that cannot be copied is left as the store had it."""
     saved, unchanged, kb = 0, 0, 0
+    say = lambda line: out(stamped(line, tag, clock))  # noqa: E731
     try:
         stamp = now()
         for unit in _units(home):
@@ -227,9 +290,16 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
             sig = _signature(src, kind)
             if sig is None:
                 continue
-            if not force and seen.get(str(rel)) == sig:
+            if seen.get(str(rel)) == sig:
                 unchanged += 1
                 continue
+            digest = None
+            if kind == "tree" and "d:" + str(rel) in seen:  # the metadata differs: read the bytes before copying 50 MB
+                digest = tree_digest(src)
+                if digest is not None and digest == seen["d:" + str(rel)]:
+                    seen[str(rel)] = sig
+                    unchanged += 1
+                    continue
             last = seen.get("t:" + str(rel))
             if not force and last is not None and sig[0] > BIG_UNIT and stamp - last < BIG_EVERY_S:
                 unchanged += 1  # changed, but copied a moment ago: the next pass or the slice end takes it
@@ -240,13 +310,15 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
                 continue
             seen[str(rel)] = sig
             seen["t:" + str(rel)] = stamp
+            if kind == "tree":
+                seen["d:" + str(rel)] = digest if digest is not None else tree_digest(src)
             if got == "refused":
-                out(LINE_REFUSED % key)
+                say(LINE_REFUSED % key)
             elif got is not None:
                 saved += 1
                 kb += max(1, int(got) // 1024)
         if saved:
-            out(LINE_SUMMARY % (saved, unchanged, kb))
+            say(LINE_SUMMARY % (saved, unchanged, kb))
         _trim(store)
     except Exception:  # noqa: BLE001  a copy that cannot be made never stops a slice
         pass
@@ -276,7 +348,7 @@ def _trim(store) -> None:
             pass
 
 
-def restore(store, home, owner=None, chown=None, out=print) -> int:
+def restore(store, home, owner=None, chown=None, out=print, tag=None, clock=time.time, seen=None) -> int:
     """Copy the store into `home` over whatever the snapshot gave, at the start of a slice and before any helper runs. Returns how many
     agents (units) came back. `owner` is (uid, gid) for `chown`, both optional. Never raises."""
     base = Path(store) / STORE
@@ -310,7 +382,9 @@ def restore(store, home, owner=None, chown=None, out=print) -> int:
                     continue
         agents = {p.name.split(".", 1)[0] for p in base.rglob("*") if p.is_file() and not p.name.endswith(".tmp")}
         if count:
-            out(LINE_RESTORED % (len(agents), max(1, total // 1024)))
+            out(stamped(LINE_RESTORED % (len(agents), max(1, total // 1024)), tag, clock))
+        if seen is not None:
+            prime(home, store, seen)
         return len(agents) if count else 0
     except Exception:  # noqa: BLE001
         return 0

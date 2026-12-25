@@ -703,8 +703,12 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
             seen = status_head(name, environ, project, which, capture) if capture is not None else None
             if not seen and notes.get(f"{name}_fault"):  # the first check could not start: the same fault, names only
                 seen = f"could not run: {notes[f'{name}_fault']}"
-            lines.append(f"project {project.id}: helper {name}: not signed in" + (f" ({seen})" if seen else "")
-                         + f" (repair: {SIGNIN_REPAIR[name]}).")
+            if seen and "usage refresh failed" in seen:  # G-0647 (e2e29): Muse's usage call failed; that alone does not prove a sign in problem
+                lines.append(f"project {project.id}: helper {name}: usage check failed ({seen}); a sign in problem is not proven (repair if it is: "
+                             f"{SIGNIN_REPAIR[name]}).")
+            else:
+                lines.append(f"project {project.id}: helper {name}: not signed in" + (f" ({seen})" if seen else "")
+                             + f" (repair: {SIGNIN_REPAIR[name]}).")
     return {"lines": lines, "signed": signed, "installed": installed, "unchecked": unchecked, "deferred": deferred,
             "panel": tuple(panel_helpers), "states": states}
 
@@ -1177,7 +1181,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         if not ensure_user(project, run, exists):
             return dict(result, exit=2, why="user_not_made")
         # G-0450: the helper session stores come back from the Volume AFTER the snapshot, so an old snapshot never rolls a session back
-        sessionstore.restore(store, project.home, _user_ids(project), chown, out)
+        kept_stores = {}  # G-0450: the signature of each session unit as last copied out; G-0642: `restore` fills it, so the first pass copies nothing back
+        sessionstore.restore(store, project.home, _user_ids(project), chown, out, tag=project.id, seen=kept_stores)
         staged = seed.apply(store, project.home, (owner_of or _owner_of)(project), chown, out, project.id)
         if staged is not None:
             result["seed"] = staged
@@ -1281,8 +1286,6 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
                               owner=(owner_of or _owner_of)(project), probe=probe)
             driver_s = max(60, slice_s - int(used))  # the driver gets the slice that is left
 
-        kept_stores = {}  # G-0450: the signature of each session unit as last copied out
-
         def keep_flag():
             waited = 0
             while not done.wait(FLAG_EVERY_S):
@@ -1293,7 +1296,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
                 except Exception:  # noqa: BLE001  a Volume that cannot be read again leaves the flag as it was
                     pass
                 try:  # G-0450: a store a helper run changed is copied out within a minute, so a killed slice loses at most one run
-                    if sessionstore.save_changed(store, project.home, kept_stores, out):
+                    if sessionstore.save_changed(store, project.home, kept_stores, out, tag=project.id):
                         commit()
                 except Exception:  # noqa: BLE001
                     pass
@@ -1316,7 +1319,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             result["exit"], result["why"] = 2, "driver_timeout"
         done.set()
         try:  # G-0450: the last copy of the session stores, whatever the snapshot does
-            if sessionstore.save_changed(store, project.home, kept_stores, out, force=True):
+            if sessionstore.save_changed(store, project.home, kept_stores, out, force=True, tag=project.id):
                 commit()
         except Exception:  # noqa: BLE001
             pass
@@ -1869,6 +1872,14 @@ def helpers_in_use(project, on_volume, which, environ, out, now=None) -> None:
         signed.add("claude")
     route_of = {cli: route for cli, route in slice_routes(environ).items() if routetable.get(route) is not None}
     working, unprobed, out_ = probecount.groups(root, installed, route_of, signed, now)
+    try:  # G-0647 (e2e29: droid was counted working and not signed in): a helper whose probe said not signed in is not working
+        from deploy import signinwatch
+        marked = set(signinwatch.signed_out(root, signinwatch.agents_by_cli(root), now=now, home=project.home))
+        working = tuple(c for c in working if c not in marked)
+        unprobed = tuple(c for c in unprobed if c not in marked)
+        out_ = tuple(dict.fromkeys(out_ + tuple(c for c in installed if c in marked)))
+    except Exception:  # noqa: BLE001
+        pass
     off = tuple(c for c in COUNT_CLIS if not cli_on(c, environ))
     missing = tuple(c for c in count_clis(environ) if c not in installed)
     out(probecount.line(project.id, working, unprobed, out_, off, missing))

@@ -232,13 +232,17 @@ class HealthyTests(TwoTaskCi):
     def test_a_mergeable_pull_request_with_green_ci_changes_nothing(self):
         self.github.passes()
         self.loop(())  # the rerun passed: the flake of the existing step is noted once
+        first_said = len(self.lines("so the failure was a flake"))
         before, self.starts[:], self.out[:], self.err[:] = self.ci_steps(), [], [], []
         self.assertEqual(self.loop((), passes=2), 0, self.err)
         self.assertEqual((self.children.started(), self.tries(), self.ci_steps()), (0, [], before))
         self.assertEqual(len(self.github.made("rerun")), 1)
         self.assertEqual(self.lines("Main merge"), [])
-        self.assertEqual(len(self.lines("already noted as a flake")), 1)  # G-0133: why this head is left alone, once
-        self.assertEqual(self.lines("CI"), self.lines("already noted as a flake"))
+        # G-0133: why this head is left alone, said once per cause and head. G-0634: the memory is shared by the loops of one process,
+        # so the first loop said its `ci_tried` line (the rerun passed, a flake) and the second loop of the same root says none.
+        self.assertEqual(first_said, 1)
+        self.assertEqual(self.lines("already noted as a flake"), [])
+        self.assertEqual(self.lines("CI"), [])
         self.assertEqual(self.starts, [self.goal] * 2)
         self.assert_still_in_review()
 

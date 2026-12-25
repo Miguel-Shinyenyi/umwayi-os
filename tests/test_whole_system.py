@@ -703,7 +703,7 @@ class GoalWholeSystemTests(unittest.TestCase):
         self.w.script(guide=[gw.plan_line(tasks, size)])
         r = self.goal_cmd("start", gw.GOAL_TEXT, "--guide", "kiro-guide", "--plan-budget-uu", "20", code=0)
         goal = self.w.goals()[-1]
-        self.assertIn(f"Goal {goal} has a plan that waits for you.", r.stdout)
+        self.assertIn(f"Goal {goal} has a plan that waits for the panel, which decides first.", r.stdout)  # G-0635: the panel is on in this test, so the plan waits for the panel, which decides first (the old text is the panel-off wording)
         return goal
 
     def approve(self, goal, code=0, **kw):
@@ -757,7 +757,7 @@ class GoalWholeSystemTests(unittest.TestCase):
         w = self.w
         goal = self.start(tasks=2)
         r = self.goal_cmd("status", code=0)
-        self.assertIn(f"Goal {goal} has a plan that waits for you.", r.stdout)
+        self.assertIn(f"Goal {goal} has a plan that waits for the panel, which decides first.", r.stdout)  # G-0635: the panel is on in this test, so the plan waits for the panel, which decides first (the old text is the panel-off wording)
         self.assertIn("Waiting for you", r.stdout.splitlines()[0])
         self.goal_cmd("show", goal, code=0)
         self.approve(goal)
@@ -846,13 +846,13 @@ class GoalWholeSystemTests(unittest.TestCase):
         sentence = "rule w-no-shell gave No for action type tool_execute_bash, command word git"  # W55b: the first word
         self.assertEqual(w.task(goal)["blocked"], {"rule": "w-no-shell", "answer": "No", "type": "tool_execute_bash",
                                                    "command": "git"})
-        self.assertIn(f"Blocked: {sentence}", w.logbook_text())
+        self.assertIn(f"Blocked: {sentence}.", w.logbook_text())  # the logbook line has no helper words
         q = w.u("queue", "list", "--status", "open").stdout
         self.assertIn(f"Goal {goal} task T-01 needs you (ask)", q)
         status = self.goal_cmd("status", code=0).stdout
-        self.assertIn(f"Blocked: {sentence}", status)
+        self.assertIn(f"Blocked: {sentence}, builder kiro-build on kiro.", status)  # G-0619: status names the blocked helper
         report = self.goal_cmd("report", goal, code=0).stdout
-        self.assertIn(f"- Blocked: {sentence}", report)
+        self.assertIn(f"- Blocked: {sentence}, builder kiro-build on kiro", report)
         for text in (r.stdout, r.stderr, q, status, report, (w.root / "queue.md").read_text(encoding="utf-8")):
             self.assertNotIn(gw.SECRET, text)
         self.end_checks()

@@ -1,0 +1,123 @@
+"""G-0640 (R8, e2e29 `G-M0114: 13 asks, 5 rejects of u-opencode scope`): a judge is not asked the same question twice in one slice.
+
+Method copied from the Kubernetes API server and its admission controllers: a request is identified by what it carries (a hash of the
+object and its resourceVersion), and a controller that already decided on that exact version does not decide again (level triggered
+reconcile with a cache of the last observed state). Here the identity of an ask is the judge, the subject, the question, the plan
+text and the fixed notes of the ask. A plan that changed has another hash, so it is asked again. A verdict stays in the cache for the
+slice only: `.umwayi/judge-cache.json` (0600) holds the slice stamp of `deploy/judgeslice.py`, so a new slice starts it again.
+The file keeps hashes, verdict words, the codes and the judge's one short sentence (as the private note of `deploy/judgeprime.py`
+does); it is never printed. It also holds the lines said once per slice (what a judge was given) and the runs per subject.
+Nothing here starts a program or reads the network."""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from pathlib import Path
+
+from deploy import judgeslice
+from umwayi import fsutil, panel
+from umwayi.errors import UmwayiError
+
+FILE = ".umwayi/judge-cache.json"
+MAX_VERDICTS = 300
+MAX_SAID = 200
+MAX_SUBJECTS = 200
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+_REUSED = [0]  # answers taken from the cache by this program; read by `deploy/judgelog.py` and by the recheck loop
+
+
+def key(agent, subject, question, data, note="", others=(), scope_note="") -> str:
+    """The identity of one ask: the judge and everything the ask carries that is about the plan or the answer. Not part of it: the
+    open goals block and the failure facts (they drift while the plan stays the same) and the nonce (it is new for every ask)."""
+    body = "\x1f".join([str(agent), str(subject), str(question), (data if isinstance(data, str) else "\x1e".join(str(d) for d in (data or ()))), str(note or ""),
+                        ",".join(str(o) for o in (others or ())), str(scope_note or "")])
+    return hashlib.sha256(body.encode("utf-8", "replace")).hexdigest()[:32]
+
+
+def _read(root) -> dict:
+    stamp = ""
+    try:
+        stamp = judgeslice._read(root)["slice"]
+        data = json.loads(fsutil.read_regular(Path(root) / FILE, 1024 * 1024).decode("utf-8"))
+        if not isinstance(data, dict) or data.get("slice") != stamp:
+            raise ValueError("another slice")
+        return {"slice": stamp, "verdicts": dict(data.get("verdicts") or {}), "said": list(data.get("said") or []),
+                "runs": dict(data.get("runs") or {})}
+    except Exception:  # noqa: BLE001  no readable file is an empty cache
+        return {"slice": stamp, "verdicts": {}, "said": [], "runs": {}}
+
+
+def _write(root, rec) -> bool:
+    try:
+        path = Path(root) / FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        rec = dict(rec, verdicts=dict(list(rec["verdicts"].items())[-MAX_VERDICTS:]), said=rec["said"][-MAX_SAID:],
+                   runs=dict(list(rec["runs"].items())[-MAX_SUBJECTS:]))
+        fsutil.atomic_write(path, (json.dumps(rec, sort_keys=True) + "\n").encode("utf-8"), 0o600)
+        return True
+    except (OSError, UmwayiError, ValueError, TypeError):
+        return False
+
+
+def _usable(root) -> bool:
+    return isinstance(root, (str, bytes)) or hasattr(root, "__fspath__")
+
+
+def get(root, k):
+    """The verdict an earlier ask of this slice got for this exact input, as a `panel.Verdict`, or None. Counts one reuse."""
+    if not _usable(root):
+        return None
+    got = _read(root)["verdicts"].get(k)
+    try:
+        if isinstance(got, list) and len(got) == 3 and got[0] in (panel.ACCEPT, panel.REJECT):
+            codes = tuple(c for c in got[1] if c in panel.CODES)
+            _REUSED[0] += 1
+            return panel.Verdict(got[0], codes, str(got[2])[:300])
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def put(root, k, verdict) -> bool:
+    """Keep a real verdict (an accept or a reject the judge gave in the strict shape) for the rest of the slice."""
+    if not _usable(root) or not isinstance(verdict, panel.Verdict) or verdict.verdict not in (panel.ACCEPT, panel.REJECT):
+        return False
+    rec = _read(root)
+    rec["verdicts"][k] = [verdict.verdict, list(verdict.codes), str(verdict.line or "")[:300]]
+    return _write(root, rec)
+
+
+def reused() -> int:
+    """How many answers this program took from the cache so far."""
+    return _REUSED[0]
+
+
+def take_reused(since=0) -> int:
+    """The reuses after the count `since` (a value `reused()` gave earlier)."""
+    return _REUSED[0] - since
+
+
+def first_said(root, agent, line) -> bool:
+    """True the first time this slice that `line` is said for `agent`, and records it (G-0640 d: `has context yes, code map yes` once per
+    slice per judge; a changed line is a new fact and is said). With a root that cannot be used: True (always said)."""
+    if not _usable(root) or not isinstance(agent, str) or not _NAME.fullmatch(agent):
+        return True
+    rec = _read(root)
+    mark = agent + " " + hashlib.sha256(str(line).encode("utf-8", "replace")).hexdigest()[:12]
+    if mark in rec["said"]:
+        return False
+    rec["said"].append(mark)
+    _write(root, rec)
+    return True
+
+
+def add_runs(root, subject, n) -> int:
+    """Add `n` judge runs to the slice count of `subject` and return the total (G-0640 f). A root that cannot be used gives `n`."""
+    if not _usable(root) or not isinstance(subject, str) or not subject:
+        return n
+    rec = _read(root)
+    total = int(rec["runs"].get(subject[:120], 0)) + n
+    rec["runs"][subject[:120]] = total
+    _write(root, rec)
+    return total

@@ -23,7 +23,7 @@ class StartTests(cs.CmdCase):
         g = gs.read_goal(self.root, goal)
         self.assertIsNotNone(g["plan"])
         self.assertFalse(g["approved"])
-        self.assertIn(f"Goal {goal} has a plan that waits for you.", "\n".join(self.out))
+        self.assertIn(f"Goal {goal} has a plan that waits for the panel, which decides first.", "\n".join(self.out))  # G-0635: the panel is on in this test, so the plan waits for the panel, which decides first (the old text is the panel-off wording)
         self.assertIn("T-02", "\n".join(self.out))
 
     def test_a_refused_plan_is_exit_2(self):

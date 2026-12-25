@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`umwayi goal` lets the owner give one goal in plain words. umwayi splits it into small task packets, runs them one at a time through its own gate (the rules check, the kill switch, the budget governor and the logbook) with a builder and a different tester, and reports. The owner approves the plan and merges the results. The system never merges.
+`umwayi goal` lets the owner give one goal in plain words. umwayi splits it into small task packets, runs them one at a time through its own gate (the rules check, the kill switch, the budget governor and the logbook) with a builder and a different tester, and reports. The owner approves the plan and merges the results. The system never merges. Each pull request carries a plain story with one everyday analogy (2026-12-25).
 
 ## Current state
 
@@ -235,8 +235,7 @@ Test: `tests/test_goalpublish_after_number.py`.
 
 ### A draft marked ready (G-0131)
 
-**The story of the pull request is the builder's own** (the owner, 2026-12-12; `goalpr.story_of`, `goalpr.builder_story`). The builder is asked to write, as the free text of its status file, the story of its change for a reader who is not an engineer: what was missing, what the change does, and what the change does not do, in plain words with no comparison or metaphor (the owner, 2026-12-22). The code checks it too (G-0489): a story with one of `goalpr.STORY_MARKERS` (`like a`, `like an`, `as if`, `think of`, `imagine`, `is a bit like`, `just as`, `similar to a`, `compared to`, `in the same way as`, `a kind of`) is not used, as a short one is not, the fixed story stands and one line names the word. No retry: the builder has finished when the text is read. When the pull request is opened that text becomes its `## Story`, with one line that says an AI helper told it and one line on how it was made.
-
+**The story of the pull request is the builder's own** (the owner, 2026-12-12; `goalpr.story_of`, `goalpr.builder_story`). The builder is asked to write, as the free text of its status file, the story of its change for a reader who is not an engineer: what was missing, what the change does, and what the change does not do, in plain words, at least 100, with one analogy sentence that compares the change to everyday life (the owner, 2026-12-25: analogies are back; the ban of 2026-12-22 and the G-0489 refusal are withdrawn). The code no longer refuses a comparison marker (`goalpr.STORY_MARKERS`, now only the finder of the analogy: `It is like`, `Think of`, `Imagine`, `like a`, `as if` and others). A story with no marker is still used, and `goalpr.story_advice` makes `open_draft` print one line that asks for an analogy; a short or long story still falls back to the fixed story. CI (`tools/pr_story.py`) never banned markers. No retry: the builder has finished when the text is read. When the pull request is opened that text becomes its `## Story`, with one line that says an AI helper told it and one line on how it was made.
 - **Cleaned first.** Each paragraph is one line; a pipe, a backquote, an angle bracket, an at sign and a heading mark are taken out, so the text cannot make a table, a tag, a heading or a mention.
 - **Fallback.** A story that is missing, under 100 words, over 3000 characters or unreadable is not used: the fixed story stands, as before.
 - **Before this** every pull request umwayi opened told the same fixed story with the same picture.
@@ -495,6 +494,7 @@ Newest first. Each row names where it was decided.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-25 | Analogies are back in the `## Story` of pull request bodies: at least 100 words, plain words, one analogy sentence. A marker is no longer refused; a missing analogy gets one soft line from `open_draft`. | Owner decision in chat: analogies back in PR stories. Withdraws the ban of 2026-12-22 and G-0489 ([The story of the pull request](#a-draft-marked-ready-g-0131)); `tests/test_g0633_story_analogy.py`. |
 | 2026-12-11 | `goal loop` starts the next queued task while at most one finished task waits to be published. Two waiting tasks stop new starts. `goal run` is unchanged. | G-0132 T-01: one finished task behind an open pull request left the loop idle until the merge. |
 | 2026-12-11 | `goal loop` runs `goal next` once when fewer than two approved tasks wait to be built and no plan waits, and never approves ([Keeping work waiting](#keeping-work-waiting-g-0134)). | G-0134 T-01: the approved work ran out before the next plan was there to approve. |
 | 2026-12-11 | A `goal loop` that is about to wait fast-forwards `main` to a moved `origin/main` and asks to be started again ([The loop asks to be started again](#the-loop-asks-to-be-started-again-g-0135)). | G-0135 T-01: a loop kept running the code it started with. |
@@ -550,7 +550,7 @@ Newest first. Each row names where it was decided.
 
 ## Open questions
 
-None open. The owner answered W9-Q1 to W9-Q14 on Nov 12 2026, all approved as recommended (design.md, "Open questions for the owner (W9-Q1 to W9-Q14), with the owner's answers of Nov 12"). W8 is progress dashboards on the owner's board and is not in the repo (Q1).
+None open. The owner answered W9-Q1 to W9-Q14 on Nov 12 2026, all approved as recommended (design.md, "Open questions for the owner (W9-Q1 to W9-Q14), with the owner's answers of Nov 12"). W8 is progress dashboards on the owner's board and is not in the repo (Q1). Story analogy (2026-12-25): the builder is asked for one analogy sentence; whether a missing one should refuse the story later is open, today it only prints one line.
 
 W9.9 moved the text of `docs/status-log.md` and `docs/KNOWN-LIMITS.md` into `docs-parts/`. Any other pull request that edits those two files by hand is rebased by moving its text into parts (see the pull request of W9.9 for which were open). To decide later, if the waiting hurts: `--ahead` (W9.12, 4 hours, W9-Q4). To decide after the first real runs: the scope overlay during a run (W9.16, W9-Q11).
 

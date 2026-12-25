@@ -205,7 +205,9 @@ def context_block(root, agent, cache, say=None) -> str:
     text, line = context_facts(root, agent, cache)
     if say is not None and ("said", agent) not in cache:
         cache[("said", agent)] = True
-        say(line)
+        from deploy import judgecache
+        if judgecache.first_said(root, agent, line):  # G-0640 (d): once per slice per judge
+            say(line)
     try:  # G-0472: the same short block as the queue and plan votes (G-0455) for a helper that takes its prompt as one argv word
         text = judgeprime.cap_data(text, platforms_of(root, [agent])[0]) if text else text
     except Exception:  # noqa: BLE001  a platform that cannot be read leaves the block whole, as before
@@ -889,6 +891,11 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
     from deploy import judgelimit, judgeslice
     gone = judgelimit.out_today(root) | judgeslice.out_slice(root) | judgeprime.hold_due(root, names)  # G-0446: a judge at its usage limit today is not drawn; G-0453: nor one that is out for the slice; G-0618: nor one held out after a refusal
     off = switched_off(root, names)  # G-0557: a row whose own switch is off is not drawn
+    try:  # G-0647 (e2e29: u-droid was drawn right after its probe said not signed in): an agent with a live readiness mark is not drawn
+        from umwayi import roleseats
+        gone = gone | set(roleseats.not_ready(root))
+    except Exception:  # noqa: BLE001
+        pass
     members = [(n, p) for n, p in zip(names, platforms) if n not in writers and n not in gone and n not in off]
     roles = panel.pick(seed, key, builder, mine, members, pool=judge_pool(), vote=next_vote(root, seed),
                        last=rolerotation.last_helpers(root),  # G-0437: no constant seat; no helper twice in a row in one seat

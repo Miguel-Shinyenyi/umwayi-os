@@ -2,10 +2,16 @@
 planned again ONCE from the same row (it counts in the row's 6 rounds); a second parked goal keeps the row in work, so no third goal comes
 from it. A goal that still has a task to build keeps the row in work. Planted root, no helper, no network."""
 from tests.test_g0503_goal_creation_rounds import RowRounds
-from umwayi import goal as gl, goalstate as gs, taskqueue
+from umwayi import gapfeed, goal as gl, goalstate as gs, taskqueue
 
 
 class GapReplan(RowRounds):
+    def close_gap_rows(self):
+        """G-0641 (R9): the gap rows of a park are planned before any other row, so a test that looks at the original row closes them first."""
+        for r in taskqueue.open_tasks(self.root):
+            if gapfeed.MARK in r.title:
+                taskqueue.close(self.root, r.id, self.when, reason="closed by the test")
+
     def park(self, goal, reason="fix_cap"):
         for t in gs.list_tasks(self.root, goal):
             gs.change_state(self.root, goal, t, "needs owner", reason, when=self.when, now=self.clock())
@@ -20,6 +26,7 @@ class GapReplan(RowRounds):
         first = self.planned_and_approved()
         self.assertIsNone(gl._next_row(self.qctx()))  # its tasks are queued: in work
         self.park(first)
+        self.close_gap_rows()
         got = gl._next_row(self.qctx())
         self.assertEqual(got.id, row)
         self.assertIn(f"Goal creation: row {row} round 2 of 6", self.said)
@@ -38,6 +45,7 @@ class GapReplan(RowRounds):
             self.stop(goal)
         goal = self.planned_and_approved()
         self.park(goal)
+        self.close_gap_rows()
         self.assertEqual(gl._next_row(self.qctx()).id, row)  # the sixth and last round
         self.assertIn(f"Goal creation: row {row} round 6 of 6", self.said)
 

@@ -1,6 +1,6 @@
 """G-0484 (guide review G-0365, point 2): the cost of the goal pull requests of one day, on one line.
 
-    Goal PR cost: G-M0011 T-01 624 of 772 UU, G-M0033 T-01 137 of 120 UU; day total 761 UU
+    Goal PR cost: G-M0011 T-01 624 of 772 UU, G-M0033 T-01 137 of 120 UU (over); day total 761 UU
 
 The tasks are those that reached review or merged on `day` (UTC): the task's state is `in review` or `merged` and its newest
 event in the task's log carries that date. `spent_uu` and the packet's `budget_uu` come from the task file, as the goal report
@@ -63,5 +63,5 @@ def cost_line(root, day: str):
         return None
     if not rows:
         return None
-    shown = ", ".join(f"{g} {t} {s} of {b} UU" for g, t, s, b in rows[:MAX_SHOWN])
+    shown = ", ".join(f"{g} {t} {s} of {b} UU" + (" (over)" if s > b else "") for g, t, s, b in rows[:MAX_SHOWN])  # G-0643
     return f"Goal PR cost: {shown}; day total {sum(r[2] for r in rows)} UU"

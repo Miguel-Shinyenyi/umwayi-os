@@ -1,16 +1,33 @@
 """G-0611: a plan check `python3 -m unittest tests.X passes` is accepted only when tests/X.py exists or the plan lists it
 (run e2e28, G-M0094 T-01 named a module nobody created). Fakes only: no file, no helper, no process."""
 import json
+import pathlib
+import tempfile
 import unittest
 
 from umwayi import goalpacket as gp
 from umwayi import goalrun as gr
 
-EXISTING = {"tests/test_old.py": 10, "umwayi/a.py": 5, "docs/goals.md": 5, "tests/pkg/__init__.py": 1}
+FILES = {"tests/test_old.py": "x = 1\n", "umwayi/a.py": "a = 1\n", "docs/goals.md": "goals\n", "tests/pkg/__init__.py": "p = 1\n"}
+_TREE = tempfile.TemporaryDirectory()
+ROOT = pathlib.Path(_TREE.name)
+
+
+def setUpModule():
+    """A real temp tree: the plan check looks the file up on disk, as the goal run does (no fake lookup entry)."""
+    for rel, body in FILES.items():
+        path = ROOT / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+
+
+def tearDownModule():
+    _TREE.cleanup()
 
 
 def size(path):
-    return EXISTING.get(path)
+    target = ROOT / path
+    return target.stat().st_size if target.is_file() else None
 
 
 def task(check, files=("docs/goals.md",)):
@@ -47,7 +64,10 @@ class Refused(unittest.TestCase):
     def test_the_word_has_a_rule_text_and_a_hint_for_the_guide(self):
         self.assertIn("check_module_missing", gp.SHAPE_RULES)
         self.assertNotIn("—", gp.SHAPE_RULES["check_module_missing"])
-        self.assertTrue(any("does not exist" in line for line in gr.refusal_lines("check_module_missing")))
+        self.assertEqual(gr.refusal_lines("check_module_missing"),
+                         ["The last plan made for this text was refused before any judge read it (reason word check_module_missing): "
+                          "a check ran python3 -m unittest on a test module that does not exist: list that test file in the files of the same task, "
+                          "or name a module that exists."])
 
 
 class Accepted(unittest.TestCase):

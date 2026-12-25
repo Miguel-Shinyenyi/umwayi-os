@@ -61,7 +61,7 @@ class Run(unittest.TestCase):
         lines, log = self.go(root, TEXT_402)
         self.assertIn("u-droid", judgeslice.out_slice(root))
         self.assertIn("u-droid", judgelimit.out_today(root, now=time.time()))
-        self.assertTrue(any(judgelog.LINE_SLOW_PRIMER % ("u-droid", 61.0) in x for x in lines), lines)
+        self.assertTrue(any(judgelog.LINE_SLOW_PRIMER_LIMIT % ("u-droid", 61.0) in x for x in lines), lines)
 
     def test_a_fast_primer_that_ends_in_a_refusal_is_marked_but_is_not_out_for_the_slice(self):
         root = tempfile.mkdtemp()
