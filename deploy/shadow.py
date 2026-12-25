@@ -898,7 +898,7 @@ def seats_line(roles) -> str | None:
 
 
 SEAT_LINE = "Panel seat: %s not drawn: %s."
-SEAT_WORDS = ("usage_limit", "slow_start", "sign_in", "payment_required", "exit_2", "off")  # G-0670i (F3, B1, X14): the readiness words of `roleseats.READY_WHYS`, and `off` for a switched off row; one word set for every state
+SEAT_WORDS = ("usage_limit", "slow_start", "sign_in", "payment_required", "exit_2", "not_installed", "off")  # G-0679a: not_installed; G-0670i (F3, B1, X14): the readiness words of `roleseats.READY_WHYS`, and `off` for a switched off row; one word set for every state
 _SEAT_SAID: set = set()  # (root, name, word) said in this process: one line for each state change, as a controller logs it
 SEAT_SAID_FILE = ".umwayi/seat-said.json"  # G-0677u: the same, kept for the whole slice (the loops and the panel are separate programs)
 SAY = print  # G-0677u: the driver sets this in its panel steps so the line carries the time and the project tag like every other line

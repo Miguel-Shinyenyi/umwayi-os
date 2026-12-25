@@ -95,6 +95,8 @@ PLAN_OWNER_REASONS = ("shadow_not_enough", "approve_refused", "needs_person", "g
                       "judge_silent", "judges_refuse")
 
 
+LINE_PLAN_PANEL = "Panel: the plan of goal %s waits for the next panel vote (%s), no user in shadow mode. %s"  # G-0679a
+LINE_ANSWER_PANEL = "Panel: goal %s task %s waits for the next panel vote, no user in shadow mode."  # G-0679a
 SHADOW_NO_NOTICE = ("shadow_not_enough", "judge_silent", "judges_split")  # G-0666b: reasons the panel itself settles later; no message in shadow mode
 
 
@@ -106,13 +108,17 @@ def _plan_owner(root, goal, roles, first, second, round_n, why, sentence, when, 
     if stopped:  # G-0488: the panel stops a refused plan; it does not go to the owner and its queue row stays open
         out(f"Panel: the judges refused the plan of goal {goal} ({why}), so the goal is stopped. {sentence}")
         shadow.log_vote(root, f"the plan of goal {goal}", roles, first, second, round_n, f"{result} ({why})", when)
+        if _no_user(root):  # G-0679a (RC8): no user in shadow mode; goal creation reads the stopped goal as a gap row
+            return result
         _tell(f"plan:{goal}", f"Panel: the judges refused the plan of goal {goal} ({why}), so the goal was stopped. "
                               f"Its queue row stays open. {sentence}", environ, post)
         return result
+    if _no_user(root):  # G-0679a (RB18, RC7): no user in shadow mode; the plan waits for the panel's next vote, never for the owner
+        out(LINE_PLAN_PANEL % (goal, why, sentence))
+        shadow.log_vote(root, f"the plan of goal {goal}", roles, first, second, round_n, f"{result} ({why})", when)
+        return result
     out(f"Panel: the plan of goal {goal} goes to the owner ({why}). {sentence}")
     shadow.log_vote(root, f"the plan of goal {goal}", roles, first, second, round_n, f"{result} ({why})", when)
-    if _no_user(root) and why in SHADOW_NO_NOTICE:  # G-0666b: no user to tell; the panel tries again next slice
-        return result
     _tell(f"plan:{goal}", f"Panel: the plan of goal {goal} goes to you ({why}). {sentence}", environ, post)
     return result
 
@@ -121,7 +127,7 @@ def _plan_wait(root, goal, why, sentence, when, out, environ, post) -> str:
     """A retry of an accepted plan that still waits (Q-0590): no new vote is taken, so there is no new vote entry;
     the driver's log, one logbook note and the message the owner sees all name the fixed reason word. Returns
     "approve". A note that cannot be written never keeps the plan waiting longer."""
-    out(f"Panel: the plan of goal {goal} waits for the owner ({why}). {sentence}")
+    out((LINE_PLAN_PANEL % (goal, why, sentence)) if _no_user(root) else f"Panel: the plan of goal {goal} waits for the owner ({why}). {sentence}")  # G-0679a
     try:
         logbook.append(Path(root), logbook.Entry(when, panel.SOURCE,
                                                  f"Panel plan wait for goal {goal} ({why}): {sentence}",
@@ -129,7 +135,7 @@ def _plan_wait(root, goal, why, sentence, when, out, environ, post) -> str:
                                                  "Nothing was approved by this entry."))
     except Exception:  # noqa: BLE001
         pass
-    if not (_no_user(root) and why in SHADOW_NO_NOTICE):  # G-0666b
+    if not _no_user(root):  # G-0666b, G-0679a: in shadow mode no plan notice goes out for any reason
         _tell(f"plan:{goal}", f"Panel: the plan of goal {goal} waits for you ({why}). {sentence}", environ, post)
     return "approve"
 
@@ -1174,12 +1180,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                                 f"{own['tester']}: the helpers take turns for each task.")
                     return True
                 why = _refusal(said)
-                failed = _check_failed(said)  # G-0677p (e2e32: u-hermes-build refused after 4 or 5 tester tries, 3 goals in a row)
-                if failed is not None:
-                    roleseats.mark_not_ready(root, failed, "exit_2")  # the draw skips it for the cool time, in every role
-                    out(DRAW_CHECK_LINE % failed)
-                    if failed != builder:
-                        bad_testers.add(failed)
+                failed = skip_failed_check(root, said, builder, bad_testers, out)  # G-0677p (e2e32), G-0679a (RA7, RB10): one function, tested with fakes
                 if testers:
                     out(f"Panel: {tester} could not be the tester of goal {goal} with the builder {builder} (the approval "
                         f"was refused{why}). The next one is tried.")
@@ -1252,6 +1253,20 @@ def _check_failed(said):
         if m:
             return m.group(1)
     return None
+
+
+def skip_failed_check(root, said, builder, bad_testers, out):
+    """G-0677p, G-0679a: when the lines `goal approve` printed name an agent whose check did not pass, mark it (the draw skips it for the cool
+    time, in every role), say one fixed line and, when it is not the builder, add it to `bad_testers` so no more pairs are tried with it.
+    Returns the agent name, or None when no line names one. The caller stops the builder's turn when the name is the builder's."""
+    failed = _check_failed(said)
+    if failed is None:
+        return None
+    roleseats.mark_not_ready(root, failed, "exit_2")
+    out(DRAW_CHECK_LINE % failed)
+    if failed != builder:
+        bad_testers.add(failed)
+    return failed
 
 
 def _refusal(said) -> str:
@@ -1687,6 +1702,8 @@ def plan_verdict_line(root, goal: str, what) -> str:
                 return f"Panel plan {goal}: approve, approved."
         except Exception:  # noqa: BLE001
             pass
+        if _no_user(root):  # G-0679a
+            return f"Panel plan {goal}: judges accept, not approved, waits for the next panel vote (the reason word is in the line above)."
         return f"Panel plan {goal}: judges accept, not approved, goes to the owner (the reason word is in the line above)."
     return f"Panel plan {goal}: {what}."
 
@@ -2305,6 +2322,9 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     if what == "refuse":
         out(f"Panel: both judges say no for goal {goal} task {task}. A person runs: umwayi goal answer {goal} {task} no")
         return "no"
+    if _no_user(root):  # G-0679a (RC7, RC8): no user in shadow mode; the wait is the panel's, so no line names the owner and no notice goes out
+        out(LINE_ANSWER_PANEL % (goal, task))
+        return "owner"
     out(f"Panel: goal {goal} task {task} goes to the owner.")
     _tell(f"answer:{goal}:{task}", f"Panel: goal {goal} task {task} waits for your answer.", environ, post)
     return "owner"
@@ -2316,6 +2336,7 @@ def _queue_allowed(root, when):
     return lambda row_id: cli._queue_answer_rule(Path(root), row_id, shadow.log_today(root, when))
 
 
+LINE_SILENT_WAITS = "Queue decision %s: a judge gave no verdict, so no recheck is counted; the row waits for the next slice."  # G-0679a
 LINE_SAME_INPUT = "Queue decision %s: the judges split and the input is the same as in the first vote of this slice, so no recheck is counted; it waits for a change."
 LINE_TIEBREAK = "Queue decision %s: the judges split; reserve judge %s broke the tie with judge %s."
 
@@ -2531,6 +2552,12 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                         out(LINE_SAME_INPUT % row.id)
                     done.append("waits")
                     continue
+            if not (isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict)):
+                # G-0679a (RB24, F4: e2e28 counted "recheck 1 of 5" to 5 for a judge that stayed silent): a silent judge is no vote, so no round is
+                # counted; the row waits for the next slice with one fixed line (the way a scheduler requeues a job without spending a retry)
+                out(LINE_SILENT_WAITS % row.id)
+                done.append("waits")
+                continue
             said = queuedecide.meaning(first, second) or ("silent" if not (isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict)) else "split")  # G-0670i (F4, B8): a judge that gave no answer is `silent`, not a split; G-0463: the vote is in the logbook, naming the two judges, before any answer
             if not shadow.log_vote(root, f"queue decision {row.id}", roles, first, second, round_n, said, when):
                 out(queuedecide.LINE_OWNER % (row.id, "the vote could not be written to the logbook"))

@@ -204,9 +204,10 @@ _WORD = re.compile(r"[a-z0-9_]{1,40}")
 #   sign_in           until the owner's login file of that CLI changes (mtime or size, never its content), or 24 hours
 #   payment_required  as sign_in
 #   exit_2            COOL_S seconds: any other exit with a code is not repeated at once by the same agent
+#   not_installed     COOL_S seconds: the image has no program for the agent's CLI (marked again every slice, so it is never drawn)
 # A later run of the agent that succeeds removes the mark (`mark_ready`). A mark is temporary and no bench; a swap stays a usage limit only.
 READY_FILE = ".umwayi/agents-ready.json"  # {"agents": {name: {"why": word, "until": epoch, "login": [[file, mtime, size], ...]}}}
-READY_WHYS = ("usage_limit", "sign_in", "payment_required", "exit_2")
+READY_WHYS = ("usage_limit", "sign_in", "payment_required", "exit_2", "not_installed")  # G-0679a: not_installed is marked by the slice count of helpers in use
 COOL_S = 600
 COOL_WORD = "builder"  # the refusal word of a plan whose guide run ended with an exit code (`refusalnote`, `goal.py`)
 COOL_LINE = "Agent %s is not drawn again for 10 minutes: its %s run just ended with an exit code."
@@ -217,7 +218,8 @@ LOGIN_FILES = {  # kept in step with `deploy.snapshot.LOGIN_FILES` by tests/test
     "droid": (".factory/auth.v2.file", ".factory/auth.v2.key"), "bedrock": (".aws/credentials", ".aws/config"),
 }
 READY_TEXT = {"usage_limit": "usage limit reached", "sign_in": "not signed in (until you sign in again)",
-              "payment_required": "payment required (until you sign in again)", "exit_2": "its last run ended with an exit code"}
+              "payment_required": "payment required (until you sign in again)", "exit_2": "its last run ended with an exit code",
+              "not_installed": "not installed in this image"}
 SKIP_LINE = "Draw: %s skipped: %s"
 NONE_LINE = "Draw: every agent of the %s role is not ready (%s), so nothing is started."
 _RESETS_IN = re.compile(r"resets? in (\d{1,3}) ?(day|hour|minute|min)s?", re.I)

@@ -2079,6 +2079,16 @@ def helpers_in_use(project, on_volume, which, environ, out, now=None) -> None:
         pass
     off = tuple(c for c in COUNT_CLIS if not cli_on(c, environ))
     missing = tuple(c for c in count_clis(environ) if c not in installed)
+    try:  # G-0679a (RA7, RB10: e2e28 drew gemini, which the image had not installed, at the first draw): the agents of a missing CLI are marked, so no role draws them; the skip line is the draw's own
+        from deploy import signinwatch as _sw
+        from umwayi import roleseats
+        by_missing = _sw.agents_by_cli(root) if missing else {}
+        stamp = now if isinstance(now, (int, float)) and not isinstance(now, bool) else None
+        for cli in missing:
+            for agent in by_missing.get(cli, ()):
+                roleseats.mark_not_ready(root, agent, "not_installed", now=stamp)
+    except Exception:  # noqa: BLE001  a mark never breaks the count line
+        pass
     said = probecount.line(project.id, working, unprobed, out_, off, missing, pending=pending)
     if pending:  # G-0666c (e2e31 F12): printed before the sign in probes, so a login file still counts as working; the line says so
         said = said.replace("helpers in use:", "helpers in use (counted before the sign in probes, from login files):", 1)
