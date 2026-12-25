@@ -861,8 +861,12 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
             return v
         v, how = panel.parse_lenient(reply, n)  # G-0440: a bad answer is a verdict, only no text at all is silent
         if how == "strict" and isinstance(v, panel.Verdict):
+            pk = judgecache.plan_key(agent, subject, question, data)
+            said = judgecache.changed_line(agent, subject, judgecache.peek(root, pk), v)  # G-0677t (RA4): say the verdict that counts
             judgecache.put(root, ck, v)
-            judgecache.put(root, judgecache.plan_key(agent, subject, question, data), v)  # G-0674a
+            judgecache.put(root, pk, v)  # G-0674a
+            if said:
+                out(said)
         if how == "unclear":
             out(LINE_UNCLEAR.format(agent=agent))
         elif how == "read":

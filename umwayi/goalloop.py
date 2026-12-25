@@ -2110,6 +2110,7 @@ def _runnable_goal_count(ctx):
     except UmwayiError:
         return 0
     n = 0
+    stuck = _file_stuck(ctx)
     for name in names:
         try:
             g = gs.read_goal(ctx.root, name)
@@ -2128,10 +2129,43 @@ def _runnable_goal_count(ctx):
                 continue
             if not gr.start_past(ctx.root, name, task)[0]:
                 continue  # the step 3 repair: behind the owner, or behind a stop it shares files with, it cannot start yet
+            if name in stuck:
+                continue  # G-0677t: waits on files of another goal, so it is no ready work (see `_file_stuck`)
         except UmwayiError:
             continue
         n += 1
     return n
+
+
+def _file_stuck(ctx):
+    """G-0677t (e2e32: `9 of at most 3 ready`, `no plan is made`): {goal: (task, other goal, other task, files)} for the approved goals whose
+    next queued task cannot start because its plan files overlap a busy task of another goal, or an unfinished task of an earlier goal.
+    Such a goal is parked, not ready: it leaves the ready count, as a pod that no node fits leaves the active queue of the Kubernetes
+    scheduler for the unschedulable queue and comes back when the cluster changes (the count is read again each pass, so it returns by
+    itself when the other goal merges). Reads only; a fault reads as nothing stuck."""
+    found = {}
+    try:
+        busy = goalfiles.busy_files(ctx.root, None)
+        for name in gs.list_goals(ctx.root):
+            g = gs.read_goal(ctx.root, name)
+            if not g["approved"] or g["stopped"]:
+                continue
+            task = gr.next_queued(ctx.root, name)
+            if task is None:
+                continue
+            hit = goalfiles.conflict(ctx.root, name, task, [b for b in busy if b[1] != name]) or goalfiles.earlier_conflict(ctx.root, name, task)
+            if hit:
+                found[name] = (task,) + tuple(hit)
+    except (UmwayiError, OSError, KeyError, TypeError):
+        return {}
+    return found
+
+
+def _stuck_line(stuck):
+    """G-0677t: one fixed line that says which goals wait on which goal and that they are not counted ready (RC35, RC21: the reason once)."""
+    parts = [f"goal {g} on goal {v[1]} ({', '.join(v[3][:2])})" for g, v in sorted(stuck.items())[:4]]
+    more = f" and {len(stuck) - 4} more" if len(stuck) > 4 else ""
+    return f"{len(stuck)} ready goal{'s' if len(stuck) != 1 else ''} wait on files, not counted ready so planning goes on: " + "; ".join(parts) + more
 
 
 def _ready_total(ctx):
@@ -3231,6 +3265,9 @@ def _lane_line(ctx, prior, held=()):
             did = f"the plan of goal {newest} was refused ({cause})"
     plans = "plan waits" if owner == 1 else "plans wait"
     who = "the panel to try again (shadow mode, no owner)" if gl._shadow_run(ctx) else "the owner"  # G-0660: nobody reads the plans in shadow mode
+    stuck = _file_stuck(ctx)
+    if stuck:  # G-0677t: what was done about ready goals that cannot build: they are parked, so the count holds and planning goes on
+        did += "; " + _stuck_line(stuck)
     return (f"Loop: plan lane: {owner} {plans} for {who}, {ready} of at most {most} ready{where}; {did}.")
 
 
@@ -3371,6 +3408,8 @@ def _pass_steps(ctx, goal, st):
         st.note(ctx, none_queued_line(ctx) if not waits else "Loop: no task can start now. Waiting for a merge.")  # G-0583 (Q-1281): with no queued task the wait is for a plan, not a merge
         for line in waits:
             st.note(ctx, line)
+        for g, v in sorted(_file_stuck(ctx).items())[:6]:  # G-0677t (RC35, RC21): why nothing can start, once per goal and holder
+            st.note_once(ctx, ("idle_why", g, v[1]), f"Loop: goal {g} task {v[0]} cannot start: its files overlap goal {v[1]} task {v[2]} ({', '.join(v[3][:3])}).")
         # Muse try 6, step 3 (Q-0554): the pass starts nothing, so the plan lane starts more goals until enough
         # plans or runnable goals exist.
         _fill_ready(ctx, goal, st, _keep_ready(ctx, goal, st))
