@@ -49,6 +49,18 @@ class Search(unittest.TestCase):
         self.assertEqual(websearch.search("   ", ddgs=fake(ROWS)), [])
         self.assertEqual(websearch.last_cause, "no_query")
 
+    def test_a_failed_try_is_tried_again_and_the_third_names_one_engine(self):
+        seen = []
+
+        class DDGS:
+            def text(self, query, **kw):
+                seen.append(kw.get("backend"))
+                if len(seen) < 3:
+                    raise RuntimeError("No results found")
+                return ROWS
+        self.assertTrue(websearch.search("q", ddgs=DDGS))
+        self.assertEqual(seen, ["auto", "auto", "bing"])
+
     def test_cli_prints_json_lines_and_exits_zero(self):
         lines = []
         self.assertEqual(websearch.main(["merge", "queue"], out=lines.append, ddgs=fake(ROWS)), 0)

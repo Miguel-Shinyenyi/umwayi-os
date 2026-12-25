@@ -27,6 +27,9 @@ def _clean(value, limit: int) -> str:
     return " ".join(_CONTROL.sub(" ", value).split())[:limit] if isinstance(value, str) else ""
 
 
+BACKENDS = ("auto", "auto", "bing")  # the third try names one engine that answered in a real run
+
+
 def search(query: str, max_results: int = MAX_RESULTS, ddgs=None) -> list:
     """Results as [{"url", "excerpt"}]; [] when nothing was found or the search failed (see `last_cause`). Never raises."""
     global last_cause
@@ -43,7 +46,14 @@ def search(query: str, max_results: int = MAX_RESULTS, ddgs=None) -> list:
             except ImportError:
                 last_cause = "no_library"
                 return []
-        rows = ddgs().text(text, max_results=cap)
+        rows, raised = None, False
+        for backend in BACKENDS:  # G-0665: a real run of ddgs 9.16.1 answered 2 of 5 calls with "auto" (the others raised "No results found"), so it is tried again
+            try:
+                rows = ddgs().text(text, max_results=cap, backend=backend)
+            except Exception:  # noqa: BLE001  one failed try is not the end
+                rows, raised = None, True
+            if rows:
+                break
         out, seen = [], set()
         for row in rows or []:
             if not isinstance(row, dict):
@@ -57,7 +67,7 @@ def search(query: str, max_results: int = MAX_RESULTS, ddgs=None) -> list:
             if len(out) >= cap:
                 break
         if not out:
-            last_cause = "none"
+            last_cause = "failed" if raised and not rows else "none"
         return out
     except Exception:  # noqa: BLE001  a failed search never stops a run
         last_cause = "failed"
