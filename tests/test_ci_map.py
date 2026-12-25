@@ -283,10 +283,6 @@ class CliTests(unittest.TestCase):
         self.assertEqual(self.run_cli().returncode, 64)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class UpdateAndBlockTests(unittest.TestCase):
     """W21: the generator for tools/ci_map.json and the writer of the table block in tools/ci_map_table.md."""
 
@@ -388,3 +384,6 @@ class W47aTableTests(unittest.TestCase):
     def test_the_table_holds_no_count_of_files(self):
         self.assertNotRegex(ci_map.table_markdown(DATA), r"\d+ of \d+ files")
 
+
+if __name__ == "__main__":
+    unittest.main()

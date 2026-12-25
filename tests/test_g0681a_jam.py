@@ -184,10 +184,18 @@ class LockReleaseTests(JamCase):
 
 class FixLineTests(unittest.TestCase):
     def test_the_cap_line_makes_no_promise_of_a_cleanup(self):
-        import inspect
-        src = inspect.getsource(gl.fix_run)
-        self.assertNotIn("starts again after the cleanup", src)
-        self.assertIn("none could be", src)
+        from tests.test_g0679c_close import _Ctx, _Lock
+        ctx = _Ctx()
+        with mock.patch.multiple(gl, _need_goal=mock.DEFAULT, _need_task=mock.DEFAULT, _exists=mock.DEFAULT, _fix_needs_failed=mock.DEFAULT,
+                                 _guard=mock.DEFAULT, _tamper_check=mock.DEFAULT, _housekeeping=mock.DEFAULT), \
+                mock.patch.object(gl, "_fix_results", side_effect=lambda *a: ["failed"]), \
+                mock.patch.object(gl.gr, "task_try_locks", return_value=_Lock()), \
+                mock.patch.object(gl.gr, "waited_goal_lock", return_value=_Lock()), \
+                mock.patch.object(gl.gr, "run_fix_try", return_value=gr.Outcome(3, "failed", "builder", "worktree_cap")):
+            with self.assertRaises(gl.AskFirst) as e:
+                gl.fix_run(ctx, "G-0001", "T-01")
+        self.assertNotIn("starts again after the cleanup", str(e.exception))
+        self.assertIn("none could be given back", str(e.exception))
 
 
 class LoopBackoffTests(unittest.TestCase):

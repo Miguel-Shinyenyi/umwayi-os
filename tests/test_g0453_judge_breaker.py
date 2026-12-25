@@ -196,10 +196,6 @@ class StepTests(Case):
         self.assertEqual(data["slice"], "1970-01-01T00:00:00Z")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class DeadlineTests(StepTests):
     """G-0453b: the vote steps stop at the slice's own deadline and a judge turn in flight is capped by it."""
 
@@ -394,3 +390,7 @@ class G0455Tests(unittest.TestCase):
         self.assertLess(len(short.encode()), 9 * 1024)
         self.assertIn("(cut: this helper takes a short prompt)", short)
         self.assertNotIn("(cut:", full)
+
+
+if __name__ == "__main__":
+    unittest.main()

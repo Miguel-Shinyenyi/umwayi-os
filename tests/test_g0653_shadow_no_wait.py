@@ -106,6 +106,9 @@ class FixPathTests(Wait):
         # (`panelstep.shadow_fix`), and the reason says so.
         self.assertEqual(got[0], "waits")
         self.assertIn("task row", got[1])
+        from umwayi import taskqueue
+        self.assertTrue([r for r in taskqueue.open_tasks(self.root) if "rule_blocks_tool" in r.title])  # the blocked tool is a queue row, no person is asked
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "needs owner")  # and the wait waits for the panel's row
         self.assertLessEqual(len(self.gaps()), n + 1)  # G-0671 (B26): the blocked tool is one queue task row (no gap slot, nothing allowed); nothing else was queued
 
 

@@ -376,10 +376,6 @@ class LogbookTests(Base):
         self.assertEqual(gs.view(self.root)[GOAL].tasks[TASK].state, "in review")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SignInTests(unittest.TestCase):
     """The push names one credential helper, the owner's gh (docs/goal-publish-design.md, sign-in for a real push)."""
 
@@ -403,3 +399,7 @@ class SignInTests(unittest.TestCase):
         self.assertEqual(with_home, plain)
         self.assertNotIn("GH_TOKEN", plain)
         self.assertNotIn("HOME", gg.spawn_env(True, {"PATH": "/usr/bin", "HOME": "relative"}))
+
+
+if __name__ == "__main__":
+    unittest.main()

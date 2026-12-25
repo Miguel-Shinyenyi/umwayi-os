@@ -121,10 +121,6 @@ class PromptSentence(unittest.TestCase):
         self.assertLess(len(p.encode()), 40000)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class GateLine(Base):
     """G-0547: the gate line of a task the panel handed to goal creation says so; a task that needs the owner keeps the old line."""
 
@@ -153,3 +149,7 @@ class GateLine(Base):
         taskqueue.close(self.root, row.id, self.when, reason="test")
         lines, _goals, _bad = goalloop._gate_all(self.qctx())
         self.assertTrue(lines[0].startswith(f"Waiting for you: goal {goal} task T-01 needs you (fix_cap)."), lines)
+
+
+if __name__ == "__main__":
+    unittest.main()

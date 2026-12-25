@@ -129,10 +129,6 @@ class LogbookTests(StdioCase):
         self.assertNotIn(SECRET, self.log.read_text())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 MUSE_RULES = """
   - id: muse-write-here
     title: Muse may write in its folder
@@ -209,3 +205,7 @@ class MuseTests(StdioCase):
         self.assertEqual(self.hook({**payload, "tool_input": {"path": "../x", "content": "x"}}, args=args)[0], 2)
         self.assertEqual(os.path.getsize(mark), 2)
         self.assertEqual(self.raw(payload, args=self.args + ["--mark", "relative"])[0], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

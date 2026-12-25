@@ -56,9 +56,12 @@ class UnansweredTests(GoalCase):
         # G-0681c (on purpose): a wait the panel still works on (its gap row is open) is not denied by the timer (`gapfeed.panel_holds`, bounded by
         # the row's own rounds and lease). The denial of 48 h stands for a wait nobody works on: its gap row is closed here.
         from umwayi import taskqueue
+        self.clock.advance(48 * H)
+        if taskqueue.open_tasks(self.root):  # the flipped pin: while a gap row of the wait is open the timer never denies it, at any age
+            self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [])
+            self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "needs owner")
         for r in taskqueue.open_tasks(self.root):
             taskqueue.close(self.root, r.id, self.when, reason="test: the panel no longer works on it")
-        self.clock.advance(48 * H)
         self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [(goal, "T-01")])
         t = gs.read_task(self.root, goal, "T-01")
         self.assertEqual((t["state"], t["reason"]), ("stopped", "unanswered"))

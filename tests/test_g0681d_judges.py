@@ -226,10 +226,6 @@ class GuidePoolTests(unittest.TestCase):
             self.assertEqual(roleseats.pool_line("/r", "guide"), "")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class CacheBeforeAskTests(unittest.TestCase):
     """The cache is read inside `ask` before the run: a judge that accepted a plan is not run again in round 2, and the line comes first."""
 
@@ -359,3 +355,7 @@ class RowsOfCycleEightTests(unittest.TestCase):
             self.assertEqual(panelstep._aged_first(self.root, "builder", ["u-builder", "u-claude"], helper), "u-claude")
         with mock.patch.object(roleseats, "aged", lambda *a, **k: []):
             self.assertIsNone(panelstep._aged_first(self.root, "builder", ["u-builder"], helper))
+
+
+if __name__ == "__main__":
+    unittest.main()

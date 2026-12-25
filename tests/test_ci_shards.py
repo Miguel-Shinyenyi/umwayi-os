@@ -514,10 +514,6 @@ class PlanAndAssignmentFitTests(unittest.TestCase):
         self.assertEqual({m["shard"] for m in p["matrix"]["include"]}, set(range(1, ASSIGN["shards"] + 1)))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class AssignMissingTests(unittest.TestCase):
     """W21, Part B: the small repair. `balance` stays the full rebalance."""
 
@@ -819,3 +815,7 @@ class RebalanceTests(unittest.TestCase):
     def test_the_real_file_passes_the_check(self):
         r = subprocess.run([sys.executable, "-m", "tools.ci_shards", "check-balance"], cwd=REPO, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

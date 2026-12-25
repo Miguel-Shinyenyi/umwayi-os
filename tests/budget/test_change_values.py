@@ -66,10 +66,6 @@ class ValueShapeTests(unittest.TestCase):
                 budget.read_ledger(Path(d))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class FailedFastShareTests(unittest.TestCase):
     def test_a_decimal_share_is_a_change_entry_the_reader_accepts(self):
         """G-0589 (found on Modal, e2e23): `limits.failed_fast_share: 0.1` is written by `state` as `0.1`; the reader took whole numbers only, so the
@@ -91,3 +87,6 @@ class FailedFastShareTests(unittest.TestCase):
             with self.assertRaises(Exception):
                 budget.read_ledger(Path(d))
 
+
+if __name__ == "__main__":
+    unittest.main()

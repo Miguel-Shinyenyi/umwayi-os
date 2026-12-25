@@ -260,10 +260,6 @@ class GateRunTests(RunBase):
         self.refused(2, "private_repo_named")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 WRITER = ("agents:\n  - name: m\n    platform: muse\n    command: muse\n    workdir: {work}\n    max_turns: 7\n"
           "  - name: w\n    platform: muse\n    command: muse\n    workdir: {work}\n    max_turns: 7\n    writes: true\n")
 WRITER_RULES = ("rules:\n  - id: muse-start\n    title: the Muse agents may start\n    text: Allowed.\n    verdict: yes\n    matchers:\n"
@@ -343,3 +339,7 @@ class WritesTests(RunBase):
         r = self.run_muse("exit=0 askgate", name="w")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("/.muse/", (self.work / ".git" / "info" / "exclude").read_text(encoding="utf-8").splitlines())
+
+
+if __name__ == "__main__":
+    unittest.main()

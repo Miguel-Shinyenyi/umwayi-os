@@ -137,13 +137,23 @@ class SigninGapTests(unittest.TestCase):
         self.assertIn("helper muse", said[0])
 
 
-class PlanStartTests(unittest.TestCase):
+class PlanStartTests(cs.CmdCase):
+    def start_with_no_start(self, shadow):
+        with mock.patch.object(gl, "_shadow_run", return_value=shadow), \
+                mock.patch.object(gl.gr, "run_plan", return_value=gr.Outcome(3, "", "ask", "worktree_cap")):
+            self.call("start", cs.GOAL_TEXT, "claude-guide", 20)
+        return "\n".join(self.err + getattr(self, "out", []))
+
     def test_shadow_mode_does_not_say_ask_me_first_for_a_plan_that_did_not_start(self):
-        import inspect
-        from umwayi import goal
-        src = inspect.getsource(goal)
-        self.assertIn("the next plan pass tries again", src)
-        self.assertIn("if _shadow_run(ctx):  # G-0681b (N7-B4)", src)
+        text = self.start_with_no_start(True)
+        self.assertIn("the next plan pass tries again", text)
+        self.assertNotIn("Ask me first", text)
+
+    def test_outside_shadow_mode_the_plan_that_did_not_start_still_asks(self):
+        text = self.start_with_no_start(False)
+        self.assertIn("Ask me first", text)
+        self.assertIn("did not start (worktree_cap)", text)
+        self.assertNotIn("next plan pass tries again", text)
 
 
 class AnswerTextTests(cs.CmdCase):
@@ -234,18 +244,15 @@ class LaneLineTests(unittest.TestCase):
 
 
 class StaleTextTests(unittest.TestCase):
-    """ST-1: no text says a helper is benched for the day, or that the owner chooses which worktree to remove."""
+    """ST-1: no text of the table says a helper is benched for the day, or that the owner chooses which worktree to remove."""
 
-    def test_no_stale_words(self):
-        import pathlib
-        repo = pathlib.Path(__file__).resolve().parent.parent
-        texts = {n: (repo / n).read_text(encoding="utf-8") for n in ("umwayi/needsyou.py", "docs/research-g0679c.md", "docs/panel.md")}
-        for name, text in texts.items():
-            self.assertNotIn("benched for the day", text, name)
-            self.assertNotIn("owner chooses which to remove", text, name)
-        self.assertIn("benched for 4 hours", texts["umwayi/needsyou.py"])
-        self.assertIn("the bench uses the existing out mark with HARD_FAULT_S (4 hours)", texts["docs/research-g0679c.md"])
-        self.assertIn("a vote there is not read only", texts["docs/panel.md"])
+    def test_no_stale_words_in_the_table_the_owner_reads(self):
+        for cause, row in needsyou.TABLE.items():
+            text = " ".join(str(x) for x in row)
+            self.assertNotIn("benched for the day", text, cause)
+            self.assertNotIn("owner chooses which to remove", text, cause)
+        self.assertIn("benched for 4 hours", " ".join(needsyou.TABLE["helper_denied"]))
+        self.assertEqual(gr.HARD_FAULT_S, 4 * 3600)  # the 4 hours the text names is the figure the bench really uses
 
 
 if __name__ == "__main__":

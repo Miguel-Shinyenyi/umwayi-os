@@ -123,10 +123,6 @@ class DeliveryRecordTests(unittest.TestCase):
         self.assertEqual(notify.load_sent(old), {"sent": ["a"], "digest": DAY, "records": []})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class FailurePathTests(unittest.TestCase):
     """G-0484 (guide review G-0365, point 5): a state file that cannot be written or read never stops the next slice."""
 
@@ -220,3 +216,7 @@ class MaskTests(unittest.TestCase):
 
     def test_the_empty_topic_masks_nothing(self):
         self.assertEqual(notify._mask("Done: x", ""), "Done: x")
+
+
+if __name__ == "__main__":
+    unittest.main()
