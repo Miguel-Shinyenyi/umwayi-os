@@ -90,7 +90,6 @@ class DrawLines(unittest.TestCase):
     def test_one_line_for_every_reason_with_the_names_grouped(self):
         d, root = _root()
         with d:
-            until = int(time.time()) + 3600
             for n in ("u-droid-build", "u-cursor-build", "u-grok-build"):
                 roleseats.mark_not_ready(root, n, "usage_limit", now=time.time())
             roleseats.mark_not_ready(root, "u-codex", "exit_2")
@@ -98,7 +97,8 @@ class DrawLines(unittest.TestCase):
             got = roleseats.skip_lines(root, names, environ={})
             self.assertEqual(got, ["Draw: u-droid-build, u-cursor-build, u-grok-build skipped: usage limit reached",
                                    "Draw: u-codex skipped: its last run ended with an exit code"])
-            self.assertEqual(until > 0, True)
+            later = time.time() + roleseats.COOL_S + 60  # the cool window has passed: the marks end and the same names are drawn again
+            self.assertEqual(roleseats.skip_lines(root, names, later, environ={}, once=False), [])
 
     def test_a_line_said_is_not_said_again_in_the_slice(self):
         d, root = _root()

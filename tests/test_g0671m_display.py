@@ -30,7 +30,7 @@ class Words(unittest.TestCase):
             self.assertEqual(rolerotation.use_line("r"), "Role seats drawn today: no seat drawn yet")
 
     def test_every_panel_pass_has_a_header(self):  # B40
-        for restarts, want in ((0, "Panel steps: after the loop"), (2, "Panel steps: after loop restart 2")):
+        for restarts, want in ((0, "[toy] Panel steps: after the loop"), (2, "[toy] Panel steps: after loop restart 2")):
             said = []
             me = mock.MagicMock()
             me.out = said.append
@@ -38,11 +38,13 @@ class Words(unittest.TestCase):
             me._tally.return_value = 0
             me._answer_turns = (0, 0)
             me._answer_skips = []
+            me.p.id = "toy"
+            me._panel_steps = lambda *a: driver.Driver._panel_steps(me, *a)  # the real body, reached through the public wrapper below
             with mock.patch.object(driver.rolerotation, "use_line", return_value="x"), \
                     mock.patch.object(driver.headroom, "use_line", return_value=None), \
                     mock.patch.object(driver.headroom, "kept_lines", return_value=[]), \
                     mock.patch.object(driver.judgelog, "counts_line", return_value="y"):
-                driver.Driver._panel_steps(me, 5, 0, restarts)  # G-0677u: `panel_steps` now wraps this body with the project tag (tests/test_g0677u_labels.py); the header text is pinned here as it was
+                driver.Driver.panel_steps(me, 5, 0, restarts)  # G-0683 (guide G-0394 ask 5): the public method, so the header the owner reads carries the project tag
             self.assertEqual(said[0], want)
 
 

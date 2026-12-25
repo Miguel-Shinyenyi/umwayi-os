@@ -61,6 +61,8 @@ class HaltedWaitsAreThePanels(Stuck):
         self.fail_task(goal, "scope")
         # G-0677r (RC9), on purpose: this root is in shadow mode, so a failed task is the panel's even before the wait is recorded (`goal.shadow_failed`)
         self.assertEqual([l for l in self.owner() if "is failed (scope)" in l], [])
+        with mock.patch.object(gapfeed, "shadow_on_root", lambda r: False):  # G-0683 (guide G-0394 ask 5): the empty list is the shadow rule, not an empty fixture
+            self.assertTrue([l for l in self.owner() if "is failed (scope)" in l], "outside shadow mode the same failed task is an owner step")
         self.assertTrue([l for l in self.handled() if goal in l and "the panel holds it" in l], self.handled())
         fill(self.root, self.when)
         self.assertIsNone(gapfeed.feed_failed(self.root, goal, "T-01", "scope", False, self.when))
