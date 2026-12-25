@@ -672,6 +672,7 @@
   "tests/test_g0674c_store.py": ["tools"],
   "tests/test_g0674d_pins.py": ["tools", "umwayi.json"],
   "tests/test_g0675u_cap.py": [],
+  "tests/test_g0676w_asks.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
