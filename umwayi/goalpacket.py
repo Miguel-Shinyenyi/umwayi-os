@@ -87,6 +87,8 @@ CAUSES = {
     # was not there, and the run still paid for a tester and three fix tries that could not pass. The scope check ends
     # such a build at once, and the next try has the rights of a first build (goalrun.FixRun.scope_check).
     "nothing_built": ("failed", "empty"),
+    # G-M0110: a build changed no file of the task and every listed file is already there: ended before the tester
+    "already_done": ("failed", "empty"),
     "file_outside_packet": ("failed", "scope"),
     "protected_file_changed": ("failed", "scope"),
     "check_failed": ("failed", "tests"),

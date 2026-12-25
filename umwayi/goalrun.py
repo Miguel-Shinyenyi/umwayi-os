@@ -4535,7 +4535,10 @@ class _Run:
         if nothing_built(changed, self.packet.files, self.own, path):
             self.keep_why(["outcome: the builder changed no file of the task, and a file the task has to make is not there"])
             self.finish("nothing_built")
-        name = f"{self.goal}-{self.task}.md"
+        if already_done(changed, self.packet.files, self.own, path):
+            self.keep_why(["outcome: the builder changed no file of the task, and every file of the task is already there"])
+            self.finish("already_done")
+        name =f"{self.goal}-{self.task}.md"
         if not self.own:
             # a project with no own files: the plan check requires none
             self.limits_found = False
@@ -5291,6 +5294,26 @@ def nothing_built(changed, files, own, worktree):
             if any(c == f or (f.endswith("/") and c.startswith(f)) for f in listed):
                 return False
         return any(not f.endswith("/") and not os.path.lexists(os.path.join(str(worktree), f)) for f in listed)
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def already_done(changed, files, own, worktree):
+    """True when a build changed no file of its task and every listed file of the task is already there. The work is
+    on the branch before the build, so no tester or publish is paid for. The case of a listed file that is missing is
+    `nothing_built`. A folder entry counts as changed by any path under it and is never looked up. A packet with no
+    listed file other than a folder or the task's own parts is False. Anything unreadable is False."""
+    try:
+        listed = [f for f in files if isinstance(f, str) and f and f not in own]
+        plain = [f for f in listed if not f.endswith("/")]
+        if not plain:
+            return False
+        for c in changed:
+            if c in own:
+                continue
+            if any(c == f or (f.endswith("/") and c.startswith(f)) for f in listed):
+                return False
+        return all(os.path.lexists(os.path.join(str(worktree), f)) for f in plain)
     except (OSError, TypeError, ValueError):
         return False
 
