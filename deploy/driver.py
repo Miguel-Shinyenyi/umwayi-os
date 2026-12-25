@@ -377,7 +377,8 @@ class Driver:
             env = dict(self.environ)
             env[container.PROBE_ENV] = "1"
             probe = (probe_of or container.signin_probe)(self.p, env, shutil.which, direct=True)
-            return (marks or container.signin_marks)(self.p, container.signin_states_of(word), self.out, probe=probe, environ=env, direct=True)
+            early = container.signin_states_of(word)
+            return (marks or container.signin_marks)(self.p, early, self.out, probe=probe, environ=env, direct=True, said=early)  # G-0674b (B3): the early pass said these lines
         except Exception:  # noqa: BLE001
             return []
 

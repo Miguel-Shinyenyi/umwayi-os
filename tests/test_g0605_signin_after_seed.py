@@ -72,8 +72,8 @@ class DriverPassTests(Fixture):
         d = self.driver({driver.SIGNIN_ENV: "claude=1,codex=1"})
         self.assertEqual(d.signin_marks(probe_of=probe_of), [])
         self.assertEqual(seen, [("direct", True, "1"), "vibe"])  # claude and codex came from the early states
-        self.assertEqual(self.out, ["project toy: Sign-in check: claude signed in", "project toy: Sign-in check: codex signed in",
-                                    "project toy: Sign-in check: vibe signed in"])
+        # G-0674b (e2e31 B3): claude and codex were said by the early pass of the container, so the late pass says only what is new
+        self.assertEqual(self.out, ["project toy: Sign-in check: vibe signed in"])
 
     def test_a_failing_probe_marks_that_clis_agents_sign_in(self):
         self.seeded()

@@ -509,6 +509,19 @@ def drop(root, goal, task, reason) -> None:
         _save(root, data)
 
 
+def failed_wait(root, goal, task, word):
+    """G-0674b (e2e31 B20): (word, passes) of the wait that `feed_failed` recorded for a failed task (`word` is `failed_REASON`) while no gap row was
+    free, or None. `panel_wait` does not serve it: a `failed_` word is not one the panel answers, so its `feedable` gate refuses it, and
+    this wait is the loop's own record, not a panel answer. The diagnosis must still be the recorded word. Reads only; never raises."""
+    try:
+        got = waits(root).get(_key(goal, task, word))
+        if not got or diagnose(root, goal, task, word) != got["word"]:
+            return None
+        return got["word"], got["passes"]
+    except Exception:  # noqa: BLE001  a notice never fails for this
+        return None
+
+
 def panel_wait(root, goal, task, reason, environ=None):
     """(word, passes) when the panel took this wait and it still holds (the diagnosis is the recorded word). The panel drops the record when
     it could not go on (a closed gate), so then the owner is told, as before. Reads only; never raises."""

@@ -254,7 +254,35 @@ def plan_lock(root):
     place of the run lock, so a task run and a planning run may go at once. Held means `GoalLockBusy` (exit 3). It never waits and is
     taken before the goal lock."""
     with _file_lock(root, PLAN_LOCK_REL, "plan lock", "another umwayi goal planning run holds the plan lock"):
+        _write_holder(root, PLAN_LOCK_REL)
         yield
+
+
+def _write_holder(root, rel, now=None):
+    """G-0674b (e2e31 F12): the holder writes its process id and start time into the lock file, as a Kubernetes Lease names its holderIdentity
+    and renewTime, so a run that finds the lock busy can say who holds it and for how long. A write that fails changes nothing."""
+    try:
+        fd = os.open(Path(root) / rel, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+        try:
+            os.ftruncate(fd, 0)
+            os.write(fd, f"{os.getpid()} {int(time.time() if now is None else now)}\n".encode("ascii"))
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
+def plan_lock_holder(root, now=None):
+    """G-0674b: (pid, age in seconds) of the holder written by `plan_lock`, or None when the file has no readable record. Only trusted while
+    the lock is busy: the caller asks after `GoalLockBusy`. Reads only; never raises."""
+    try:
+        parts = fsutil.read_regular(Path(root) / PLAN_LOCK_REL, 64).decode("ascii").split()
+        pid, since = int(parts[0]), int(parts[1])
+        if pid <= 0:
+            return None
+        return pid, max(0, int(time.time() if now is None else now) - since)
+    except (OSError, ValueError, IndexError, UnicodeDecodeError, UmwayiError):
+        return None
 
 
 @contextmanager

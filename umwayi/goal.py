@@ -451,6 +451,21 @@ def waiting_gap(root, goal, task, reason, environ=None):
         return None
 
 
+def failed_wait(root, goal, task, state, reason):
+    """G-0674b (e2e31 B20): the sentence of a wait for a free gap row of a FAILED task (a halted goal), else None. `gapfeed.feed_failed`
+    records that wait under the word `failed_REASON` when all gap rows are open, so the lookup uses that word, not the task's reason. The
+    task is then the panel's, not a line for the owner. Reads only; never raises."""
+    try:
+        if state != "failed" or reason not in gapfeed.FAILED_REASONS:
+            return None
+        got = gapfeed.failed_wait(root, goal, task, "failed_" + reason)
+        if got is None or got[0] != gapfeed.FULL:
+            return None
+        return HANDLED_WAIT[got[0]] % (gapfeed.open_count(root), gapfeed.MAX_OPEN, gapfeed.holders(root))
+    except Exception:  # noqa: BLE001  a notice never fails for this
+        return None
+
+
 def _panel_decides_plan(ctx, goal) -> bool:
     """G-0635: True when the panel is on and has not sent the plan of `goal` to the owner (`goalloop._panel_decides`, the one rule
     the loop and its owner list use). Reads only; never raises."""
