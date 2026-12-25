@@ -38,7 +38,7 @@ class StandInTests(unittest.TestCase):
     def test_the_shipped_panel_names_codex_and_vibe_and_is_a_real_panel(self):
         raw = json.loads((REPO / "deploy" / "projects.json").read_text(encoding="utf-8"))
         project = [p for p in raw["projects"] if p["id"] == "self"][0]
-        self.assertEqual(project["panel"], PANEL)
+        self.assertEqual(project["panel"][:len(PANEL)], PANEL)  # G-0672n: the shipped panel grew (agy, cursor, grok); the fixture keeps the six names this test draws from
         self.assertTrue({"u-codex", "u-vibe"} <= set(project["panel"]))
         self.assertIsNone(shadow.panel_problem(self.root, PANEL))
         for name in ("u-codex", "u-vibe"):  # the stand-ins are readers, never writers

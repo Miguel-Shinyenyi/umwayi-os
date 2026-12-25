@@ -41,7 +41,7 @@ class CopilotCheckTests(unittest.TestCase):
         self.assertEqual(line, "Copilot check in this slice: exit 3, 0 output lines, says not authenticated no, login files copied 0")
 
     def test_skipped_when_off_absent_marked_or_probing_off(self):
-        self.assertEqual(self.check(marked=("copilot",))[0], "")
+        self.assertNotEqual(self.check(marked=("copilot",))[0], "")  # G-0673: a probe that says not signed in is checked by the real call too, so the line shows whether the probe was right
         self.assertEqual(self.check(which=lambda c: None)[0], "")
         self.assertEqual(self.check(environ={"UMWAYI_PROBE": "0"})[0], "")
         line, seen = self.check(environ={container.REFUSED_ENV: "copilot=symlink"})

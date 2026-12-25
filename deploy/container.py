@@ -852,7 +852,7 @@ def copilot_check(project, environ, which, marked=(), runner=None) -> str:
     try:
         from umwayi import clienable
         from deploy import signin_assist
-        if not probing_on(environ) or "copilot" in marked or "copilot" in refused_of(environ) or not clienable.is_on("copilot", environ):
+        if not probing_on(environ) or "copilot" in refused_of(environ) or not clienable.is_on("copilot", environ):
             return ""
         path = (which or shutil.which)("copilot")
         if path is None:
