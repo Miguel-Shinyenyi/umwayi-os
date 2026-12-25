@@ -426,6 +426,13 @@ def settle_text(run: str, agent: str, platform: str, reserved: int, reading: uni
             f"released {max(0, reserved - reading.micros)} micros")
 
 
+def settle_note(run: str, reserved: int, reading: units.Reading) -> str:
+    """G-0680f: one readable line for the three figures of a run: what was reserved, what was measured, what was given back (a partial capture
+    releases the rest, the way a card hold does). Only this run: the goal budget drops by the measured figure, never by the reservation."""
+    return (f"Budget: run {run} reserved {units.uu(reserved)} UU, {reading.tag} {units.uu(reading.micros)} UU ({reading.micros} micros), "
+            f"released {units.uu(max(0, reserved - reading.micros))} UU ({max(0, reserved - reading.micros)} micros).")
+
+
 def settle_checked(u: units.Units, reading: units.Reading, report: dict | None) -> str:
     sha = u.sha256 if u.present else "none (no units.yaml)"
     if report is None:
