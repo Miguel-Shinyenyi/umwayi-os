@@ -224,6 +224,85 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue((work / "main-goal.md").is_file())
 
 
+RECORD = {"areas": [{"area": "core", "files": [
+    {"path": "src/big.py", "lang": "py", "lines": 900, "tests_total": 0},
+    {"path": "src/mid.py", "lang": "py", "lines": 450, "tests_total": 3},
+    {"path": "src/small.py", "lang": "py", "lines": 30},
+    {"path": "src/tiny.py", "lang": "py", "lines": 10},
+    {"path": "tests/test_big.py", "lang": "py", "lines": 500},
+    {"path": "web/app.js", "lang": "js", "lines": 60, "tests": ["a"]},
+    {"path": "notes.md", "lang": "md", "lines": 999},
+    {"path": 5, "lang": "py", "lines": 999}]}]}
+
+
+class AbsorbToday(unittest.TestCase):
+    """G-0682c (ledger F-6): characterize deploy/absorb.py as it is today, before anything is refactored. These pin behavior."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="umwayi-g0682c-abs-")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def test_candidates_sieve(self):
+        from deploy import absorb
+        big, bare = absorb.candidates(RECORD)
+        self.assertEqual(big, [("src/big.py", 900), ("tests/test_big.py", 500), ("src/mid.py", 450)])  # sorted by size, tests included
+        self.assertEqual(bare, [("src/big.py", 900), ("src/small.py", 30)])  # a test file, a file with tests, under 20 lines, a non code file, a bad path: out
+        self.assertEqual(absorb.candidates({"areas": "x"}), ([], []))
+        self.assertEqual(absorb.candidates(None), ([], []))
+
+    def test_draft_text_shape(self):
+        from deploy import absorb
+        text = absorb.draft_text(self.root, RECORD, "2026-12-25")
+        self.assertTrue(text.startswith("# Main goal\n"))
+        self.assertEqual(maingoal.current_module(text), "Refactor")  # the Refactor module is first and current
+        self.assertIn("- big: src/big.py (900 lines)", text)
+        self.assertIn("- no test found: src/small.py (30 lines)", text)
+        self.assertIn("Taken in on 2026-12-25: 8 tracked files.", text)
+        self.assertIn("No README.md was found.", text)
+
+    def test_due_reads_names_only(self):
+        from deploy import absorb
+        self.assertEqual(absorb.due(self.root), (False, ""))
+        (self.root / "app.py").write_text("x = 1\n", encoding="utf-8")
+        go, why = absorb.due(self.root)
+        self.assertTrue(go)
+        self.assertTrue(why)
+        (self.root / maingoal.FILE).write_text("# Main goal\n", encoding="utf-8")
+        self.assertEqual(absorb.due(self.root), (False, ""))  # a main goal that is there is never touched
+
+    def test_absorb_writes_exactly_three_things_and_no_more(self):
+        from deploy import absorb
+        said = []
+        result = absorb.absorb(self.root, today="2026-12-25", out=said.append, build=lambda base: RECORD)
+        self.assertEqual((result["ok"], result["draft"], result["files"]), (True, True, 8))
+        self.assertEqual(said, [result["line"]])
+        found = sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*") if p.is_file())
+        self.assertEqual(found, [".umwayi/absorbed.json", ".umwayi/code-map.json", maingoal.DRAFT_FILE])
+        self.assertEqual(json.loads((self.root / ".umwayi/absorbed.json").read_text()), {"files": 8, "made": "2026-12-25"})
+        self.assertEqual(json.loads((self.root / ".umwayi/code-map.json").read_text()), RECORD)
+
+    def test_a_second_absorb_keeps_the_draft_and_a_main_goal_is_never_written(self):
+        from deploy import absorb
+        absorb.absorb(self.root, today="2026-12-25", out=lambda _l: None, build=lambda base: RECORD)
+        (self.root / maingoal.DRAFT_FILE).write_text("MY EDIT\n", encoding="utf-8")
+        result = absorb.absorb(self.root, today="2026-12-26", out=lambda _l: None, build=lambda base: RECORD)
+        self.assertEqual((result["ok"], result["draft"]), (True, False))
+        self.assertEqual((self.root / maingoal.DRAFT_FILE).read_text(), "MY EDIT\n")
+        self.assertFalse((self.root / maingoal.FILE).exists())
+
+    def test_a_failed_build_writes_nothing(self):
+        from deploy import absorb
+
+        def boom(base):
+            raise RuntimeError("secret detail")
+        said = []
+        result = absorb.absorb(self.root, today="2026-12-25", out=said.append, build=boom)
+        self.assertFalse(result["ok"])
+        self.assertNotIn("secret detail", said[0])  # one word of the fault, never its text
+        self.assertEqual(list(self.root.rglob("*")), [])
+
+
 class Page(unittest.TestCase):
     def test_the_agree_button_is_in_the_page_and_its_mark_is_the_verdict_line(self):
         ui = Path(__file__).resolve().parents[1] / "accounts-ui"
