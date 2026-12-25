@@ -1228,6 +1228,16 @@ def route_env(environ) -> dict:
             and k not in OTHER_CREDENTIAL_ENV}
 
 
+def with_cwd_pwd(env: dict, cwd) -> dict:
+    """G-0662: `Popen(cwd=...)` changes the folder but not `PWD`, so a helper started in a task worktree still read the `PWD` of the
+    process that started umwayi (on Modal the empty `agentwork` folder) and a CLI that trusts `PWD` said the repository had no files.
+    The child's `PWD` is the real folder it starts in. A path that is not absolute leaves `env` as it was."""
+    folder = os.fspath(cwd) if isinstance(cwd, (str, os.PathLike)) else ""
+    if os.path.isabs(folder):
+        env["PWD"] = folder
+    return env
+
+
 def can_login(agent: Agent) -> bool:
     """`umwayi agent login` is for a Claude Code agent with transport acp, or any Kiro agent."""
     return (agent.platform == "claude-code" and agent.transport == ACP) or agent.platform == "kiro"
@@ -3761,6 +3771,7 @@ class _Run:
                 err_target = self._err_spool
             except OSError:
                 self._err_spool = None
+        env = with_cwd_pwd(env, cwd)  # G-0662
         self.proc = subprocess.Popen(argv, cwd=cwd, shell=False, start_new_session=new_session, stdin=stdin,
                                      stdout=stdout, stderr=err_target, env=env, close_fds=True, pass_fds=())  # F1c: no inherited file descriptor above 2
         self.started = time.monotonic()
