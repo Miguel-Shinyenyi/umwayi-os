@@ -127,6 +127,13 @@ REVET_HEAD = "Re-vet: {n} waiting plans, {m} voted, {k} stopped."
 REVET_ORDER = "Panel pick order of {n} waiting plans: {items}. Rule: the plan with the most tasks behind it first, then the newest goal."  # G-0674a (Q-1335, Q-1333)
 MAX_ORDER_SHOWN = 8
 REVET_VOTED = "Re-vet: goal {goal} plan voted again, result {word}."
+REVET_KEPT = "Re-vet: goal {goal} plan was voted earlier in this slice and no judge was asked again, result {word}."  # G-0681d (RB-21)
+
+
+def revet_line(goal, word, asked) -> str:
+    """G-0681d (RB-21, e2e33: `voted again, result approved` after a vote of the same minute that asked nobody new): the line of a re-vet.
+    `asked` is the number of judge asks it made (None: not counted). With none, the plan was only read again, so the line says so."""
+    return (REVET_KEPT if asked == 0 else REVET_VOTED).format(goal=goal, word=word)
 REVET_STOPPED = "Re-vet: goal {goal} stopped by the panel ({reason})."
 SLICE_S = 6 * 3600
 MIN_SLICE_S, MAX_SLICE_S = 60, 23 * 3600
@@ -1812,15 +1819,16 @@ class Driver:
                 what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw, **more,
                                                 **({"run": jl.run, "recheck_ok": self.vote_time_ok} if plan is None else {}))
                 jl.summary(f"goal {goal}")
-                voted += 1
-                lines.append(REVET_VOTED.format(goal=goal, word=what))
+                asked = jl.asks if plan is None else None
+                voted += 0 if asked == 0 else 1  # G-0681d (RB-21): a re-vet that asked no judge is not a vote
+                lines.append(revet_line(goal, what, asked))
                 if auto and what == "replan" and self.stop_refused_plan(goal, why="its plan was refused and is made again from its row"):  # G-0437
                     stopped += 1
                     lines.append(REVET_STOPPED.format(goal=goal, reason="replan"))
                 if auto and what == "refuse" and self.stop_refused_plan(goal):
                     stopped += 1
                     lines.append(REVET_STOPPED.format(goal=goal, reason="judges_refuse"))
-            if voted or stopped:
+            if voted or stopped or lines:
                 self.out(REVET_HEAD.format(n=len(waiting), m=voted, k=stopped))
                 for line in lines:
                     self.out(line)

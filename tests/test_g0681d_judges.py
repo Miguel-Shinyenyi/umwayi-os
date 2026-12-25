@@ -80,7 +80,7 @@ class RetryTests(unittest.TestCase):
         self.assertEqual((p.returncode, len(waits)), (0, 2))
         self.assertTrue(5 <= waits[0] <= 10 and 10 <= waits[1] <= 20, waits)
         self.assertEqual(sum("run lock was busy" in x for x in said), 2)
-        self.assertIn("Panel judge u-codex: the run lock is held by pid 41 agent run u-x.", said)
+        self.assertTrue(any(x.endswith("Panel judge u-codex: the run lock is held by pid 41 agent run u-x.") for x in said), said)  # timed by SAY
 
     def test_three_refusals_end_in_a_busy_result_and_no_fourth_start(self):
         calls = []
@@ -273,3 +273,87 @@ class CacheBeforeAskTests(unittest.TestCase):
         text = "\n".join(agentresults.render(agentresults.table(runs, [("u-agy", "antigravity")])))
         self.assertIn("slow_start 1", text)
         self.assertNotIn("unclear", text)
+
+
+class RowsOfCycleEightTests(unittest.TestCase):
+    def setUp(self):
+        self._d = tempfile.TemporaryDirectory()
+        self.root = self._d.name
+        self.addCleanup(self._d.cleanup)
+        self.said = []
+
+    def log(self, inner):
+        return judgelog.JudgeLog(self.said.append, inner=inner)
+
+    def test_the_plan_vote_path_counts_text_with_no_verdict_as_an_abstention(self):  # RC-09
+        from deploy import panelstep
+        out = []
+
+        def run(r, agent, prompt):
+            return "I looked at the plan and have thoughts about tasks."
+
+        first, second, _n = panelstep._vote_text(self.root, "queue decision Q-9", "Accept?", panel.Roles("x", ("a", "b")), run,
+                                                 nonce=lambda: NONCE, data="d", out=out.append)
+        self.assertEqual((first, second), (None, None))
+        self.assertTrue(any("counted as an abstention (unclear)" in x for x in out), out)
+        self.assertFalse(any("counted as reject" in x for x in out), out)
+
+    def test_a_lock_refused_ask_is_queued_with_a_line_and_a_count(self):  # RC-07
+        outcome = {"why": "ran", "exit": 3, "klass": "lock_busy"}
+        jl = self.log(lambda *a, **k: "")
+        with mock.patch.object(shadow, "last_outcome", lambda: outcome):
+            jl.run(self.root, "u-codex", vote_prompt())
+        self.assertTrue(any("queued for the next vote" in x for x in self.said), self.said)
+        self.assertEqual(judgeslice.tallies(self.root).get("lock_retry"), 1)
+        self.assertTrue(any("Subject: the plan of goal G-M0001" in x for x in self.said if "run lock was busy" in x), self.said)  # N7-C6
+
+    def test_a_judge_that_needed_the_shape_reminder_gets_it_with_its_first_ask_next_time(self):  # N7-C3
+        sent = []
+        good = f'{panel.TAG} {NONCE} {{"verdict": "accept", "codes": ["ok"], "line": "x"}}'
+        replies = ["thoughts about the tasks of this plan", good]
+        outcome = {"why": "ran", "exit": 0, "klass": None}
+
+        def inner(root, agent, prompt, *a, **k):
+            sent.append(prompt)
+            return replies.pop(0)
+
+        with mock.patch.object(shadow, "last_outcome", lambda: outcome):
+            self.log(inner).run(self.root, "u-codex", vote_prompt())
+        self.assertEqual(judgeslice.shape_of(self.root, "u-codex"), "reminder")
+        sent.clear()
+        replies[:] = [good]
+        self.log(inner).run(self.root, "u-codex", vote_prompt())
+        self.assertGreater(len(sent[0]), len(vote_prompt()))  # the reminder is in the first ask
+
+    def test_a_judge_that_timed_out_is_out_for_thirty_minutes(self):  # N7-C4
+        def inner(*a, **k):
+            raise subprocess.TimeoutExpired("x", 1)
+
+        self.log(inner).run(self.root, "u-codex", vote_prompt())
+        self.assertIn("u-codex", judgelimit.out_today(self.root))
+        self.assertTrue(any("30 minutes" in x for x in self.said), self.said)
+
+    def test_the_no_verdict_line_names_the_subject(self):  # N7-C6
+        self.log(lambda *a, **k: "").run(self.root, "u-codex", vote_prompt())
+        self.assertTrue(any("no verdict line" in x and "Subject: the plan of goal G-M0001" in x for x in self.said), self.said)
+
+    def test_a_revet_that_asked_no_judge_says_so(self):  # RB-21
+        from deploy import driver
+        self.assertIn("no judge was asked again", driver.revet_line("G-M0129", "approved", 0))
+        self.assertIn("voted again", driver.revet_line("G-M0129", "approved", 3))
+        self.assertIn("voted again", driver.revet_line("G-M0129", "approved", None))
+
+    def test_a_tester_of_another_helper_than_the_builder_goes_first(self):  # RB-25
+        helper = {"b": "vibe", "t1": "vibe", "t2": "codex"}.get
+        self.assertEqual(roleseats.independent_first(["t1", "t2"], "b", helper), ["t2", "t1"])
+        self.assertEqual(roleseats.independent_first(["t1"], "b", helper), ["t1"])  # never a refusal
+        self.assertEqual(roleseats.independent_line("b", "t1", helper), "Draw: tester independent: no (builder helper vibe, tester helper vibe).")
+        self.assertIn("independent: yes", roleseats.independent_line("b", "t2", helper))
+
+    def test_the_aged_helper_stays_first_after_the_bedrock_order(self):  # RB-20
+        from deploy import panelstep
+        helper = {"u-claude": "claude-code", "u-builder": "opencode"}.get
+        with mock.patch.object(roleseats, "aged", lambda root, kind, helpers, kept=None: ["claude-code"]):
+            self.assertEqual(panelstep._aged_first(self.root, "builder", ["u-builder", "u-claude"], helper), "u-claude")
+        with mock.patch.object(roleseats, "aged", lambda *a, **k: []):
+            self.assertIsNone(panelstep._aged_first(self.root, "builder", ["u-builder"], helper))

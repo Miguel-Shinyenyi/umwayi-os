@@ -375,10 +375,10 @@ def _proc(root: str, helper: str, text: str):
         if not lock_busy(p):
             break
         wait = LOCK_WAIT_S * n + random.uniform(0, LOCK_WAIT_S * n)  # jitter: the two judges of a round do not retry at the same moment
-        print(LINE_LOCK_RETRY % (helper, round(wait, 1)))
+        SAY(LINE_LOCK_RETRY % (helper, round(wait, 1)))
         held = lock_holder(p)
         if held:
-            print(LINE_LOCK_HOLDER % (helper, held))
+            SAY(LINE_LOCK_HOLDER % (helper, held))
         time.sleep(wait)
         p = go()
     return p
@@ -414,12 +414,12 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
     except Exception:
         seatwire, picked = None, None
         if user_text:
-            print(SEAT_FAULT_LINE)
+            SAY(SEAT_FAULT_LINE)
             _note("seat_fault")
             return ""
     if picked is not None:
         for line in picked["lines"]:
-            print(line)
+            SAY(line)
         helper, seat = picked["helper"], picked["seat"]
         if helper is None:
             _note("not_seated")
