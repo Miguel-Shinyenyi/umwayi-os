@@ -117,7 +117,7 @@ class ListTests(unittest.TestCase):
         proj["guides"] = [n for n in proj["guides"] if n not in readers] + readers
         got = projects.parse(json.dumps({"version": raw["version"], "projects": [proj]}))[0]
         self.assertTrue(set(readers) <= set(got.testers) and set(readers) <= set(got.guides))
-        self.assertEqual((len(got.testers), len(got.guides)), (13, 13))  # the owner's revert took the text only u-bedrock-qwen out of the guides, 14 became 13
+        self.assertEqual((len(got.testers), len(got.guides)), (13, 14))  # G-0669: u-guide is a guide now, so the guides are 14 again (the testers stay 13)
         self.assertLessEqual(len(got.testers), projects.MAX_BUILDERS)
         self.assertLessEqual(len(got.guides), projects.MAX_BUILDERS)
 

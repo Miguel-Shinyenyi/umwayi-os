@@ -41,7 +41,8 @@ class OverCapTests(base.Case):
     def test_an_unreadable_units_file_keeps_what_the_last_read_said(self):
         d = self.driver()
         with mock.patch.object(rootstate, "spent_today_uu", return_value=CAP + 1), \
-                mock.patch.object(budget, "open_mode_read", side_effect=[True, None]):
+                mock.patch.object(d, "cap_meter", return_value={"metered": CAP + 1}), \
+                mock.patch.object(budget, "open_mode_read", side_effect=[True, None]):  # G-0675: measured spend is over the cap too, so the mode decides
             self.assertFalse(d.over_cap())  # open read
             self.assertFalse(d.over_cap())  # unreadable: still open
         self.assertTrue([x for x in self.out if "units.yaml is not readable" in x])
