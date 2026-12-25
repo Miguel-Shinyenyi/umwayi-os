@@ -407,10 +407,11 @@ def handled_gap(root, goal, task, reason):
     the panel and goal creation deal with it; None when nobody but the owner can act (no feedable word, an owner only cause, no open row). The round is
     the one the row is in: the plan in work, else the next one. Reads only; never raises."""
     try:
-        if not (isinstance(reason, str) and gapfeed.feedable(reason)):
+        shadowed = isinstance(reason, str) and gapfeed.shadow_cause(root, goal, task, reason)  # G-0677r: config and leftover causes are gap rows in shadow mode
+        if not (isinstance(reason, str) and (shadowed or gapfeed.feedable(reason))):
             return None
         from umwayi import panelbackup
-        if needsyou.owner_cause(root, goal, task, reason, shadow=panelbackup.shadow_on(root)) is not None:
+        if not shadowed and needsyou.owner_cause(root, goal, task, reason, shadow=panelbackup.shadow_on(root)) is not None:
             return None  # G-0533: `ask`, `unclear` and `leftover` are shared reason words; the cause of the task decides, an owner only cause is never hidden
         row = taskqueue.find_open(root, "task", gapfeed.title(goal, task, reason))
         if row is None:
@@ -462,6 +463,25 @@ def failed_wait(root, goal, task, state, reason):
         if got is None or got[0] != gapfeed.FULL:
             return None
         return HANDLED_WAIT[got[0]] % (gapfeed.open_count(root), gapfeed.MAX_OPEN, gapfeed.holders(root))
+    except Exception:  # noqa: BLE001  a notice never fails for this
+        return None
+
+
+SHADOW_FAILED = "the panel holds it (shadow mode, no user): %s"
+
+
+def shadow_failed(root, goal, task, state, reason):
+    """G-0677r (RC9): in shadow mode no failed task sits on the owner list: the sentence of who holds it, else None (not shadow mode, or not failed).
+    Its gap row is open (`gapfeed.feed_failed`), or the row waits for a free slot or the next slice, when the loop feeds it again. Reads only;
+    never raises."""
+    try:
+        if state != "failed" or not gapfeed.shadow_on_root(root):
+            return None
+        for word in ("failed_" + str(reason), "fix_cap"):
+            row = taskqueue.find_open(root, "task", gapfeed.title(goal, task, word))
+            if row is not None:
+                return SHADOW_FAILED % ("gap row %s is with goal creation" % row.id)
+        return SHADOW_FAILED % "its gap row is queued in the next slice, or when a slot frees"
     except Exception:  # noqa: BLE001  a notice never fails for this
         return None
 

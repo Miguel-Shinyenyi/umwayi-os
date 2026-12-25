@@ -1746,7 +1746,7 @@ def _hand_to_panel(ctx, st):
 
 
 def _close_stale(ctx, st, halted):
-    """G-0646 (R12): in shadow mode a goal halted for 72 hours is closed by the panel, with a backup of its records and a line that says so
+    """G-0646 (R12): in shadow mode a goal halted for 24 hours is closed by the panel, with a backup of its records and a line that says so
     (`shadowresolve.close_stale_goals`). The failed task got its queue row first (`_feed_stuck`, the repair path). Never raises."""
     _hand_to_panel(ctx, st)
     if not halted:
@@ -3499,8 +3499,8 @@ def waiting_for_owner(ctx):
                                  else f"goal {goal} task {task} is in review and not published yet" if readable
                                  else f"goal {goal} task {task} is in review: its pull request number cannot be read from the logbook now: umwayi goal status {goal}")
                 elif t["state"] in ("failed", "stopped"):
-                    if gl.failed_wait(ctx.root, goal, task, t["state"], t["reason"]) is not None:
-                        continue  # G-0674b (B20): a halted goal whose gap row waits for a free slot is the panel's, `handled_lines` says it
+                    if gl.failed_wait(ctx.root, goal, task, t["state"], t["reason"]) is not None or gl.shadow_failed(ctx.root, goal, task, t["state"], t["reason"]) is not None:
+                        continue  # G-0677r (RC9): in shadow mode a failed task is the panel's, `handled_lines` says it  # G-0674b (B20): a halted goal whose gap row waits for a free slot is the panel's, `handled_lines` says it
                     word = f"{t['reason']}, {gp.ALREADY_DONE_SENTENCE}" if gl._causes(ctx).get((goal, task)) == "already_done" else t["reason"]  # G-0648
                     lines.append(f"goal {goal} task {task} is {t['state']} ({word}): umwayi goal report {goal}")
             over = _over_budget(ctx, goal)
@@ -3555,7 +3555,7 @@ def handled_lines(ctx):
                 continue
             for task in gs.list_tasks(ctx.root, goal):
                 t = gs.read_task(ctx.root, goal, task)
-                if not t["dropped"] and (wait := gl.failed_wait(ctx.root, goal, task, t["state"], t["reason"])) is not None:
+                if not t["dropped"] and (wait := gl.failed_wait(ctx.root, goal, task, t["state"], t["reason"]) or gl.shadow_failed(ctx.root, goal, task, t["state"], t["reason"])) is not None:
                     lines.append(f"goal {goal} task {task} ({t['state']} {t['reason']}): {wait}")  # G-0674b (B20): a halted goal waits for a free gap row
                     continue
                 if t["dropped"] or t["state"] != "needs owner":

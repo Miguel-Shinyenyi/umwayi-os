@@ -846,6 +846,8 @@ def signin_probe(project, environ, which, runner=None, direct=False):
 
 
 COPILOT_CHECK_LINE = "Copilot check in this slice: exit %s, %d output lines, says not authenticated %s, login files copied %d"
+COPILOT_FIRST_LINE = ", first line: %s"
+COPILOT_FIRST_MAX = 120
 COPILOT_CHECK_S = 60
 _NOT_AUTHENTICATED = re.compile(r"(?i)not authenticated")
 
@@ -872,7 +874,9 @@ def copilot_check(project, environ, which, marked=(), runner=None) -> str:
         files = sum(len(names) for rel in snapshot.LOGIN_PATHS.get("copilot", ()) for _b, _d, names in os.walk(os.path.join(project.home, rel)))
         shown = "timeout" if timed else ("none" if code is None else str(int(code)))
         said = "yes" if _NOT_AUTHENTICATED.search(text or "") else "no"
-        return COPILOT_CHECK_LINE % (shown, len((text or "").strip().splitlines()), said, files)
+        line = COPILOT_CHECK_LINE % (shown, len((text or "").strip().splitlines()), said, files)
+        head = scrub_head(text)  # G-0677r (e2e32: exit 1 with 1 output line, and the line showed no text): the first line, scrubbed (no email, no token), 120 characters at most
+        return line + (COPILOT_FIRST_LINE % head[:COPILOT_FIRST_MAX] if head else "")
     except Exception:  # noqa: BLE001  a check that fails says nothing and never stops a slice
         return ""
 
