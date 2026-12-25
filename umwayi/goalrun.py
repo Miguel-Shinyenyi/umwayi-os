@@ -7121,6 +7121,11 @@ class _PlanRun(_Run):
                 self.refused_ruled = {"task": number, "file": packet.files[n - 1], "rule": rule_id}  # Q-1294: the file and the rule
                 self.packets = None
                 return RULED
+        try:  # G-0672q (Q-1318): the accepted plan's prior_art lines are kept as notes of this goal for its later tasks and the judges
+            from umwayi import goalnotes
+            goalnotes.keep_plan(self.root, self.research_topic(), parsed.raw, self.env.when()[:10])
+        except Exception:  # noqa: BLE001  a note never stops a plan
+            pass
         return None
 
     def research_text(self):
