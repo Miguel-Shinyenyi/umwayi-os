@@ -414,6 +414,13 @@ def _start_block(ctx, st, goal, task, busy):
         if hit:
             st.note(ctx, goalfiles.skip_line(goal, task, *hit))
             return "files"
+    try:  # Q-1325: a goal also waits for an EARLIER goal (lower id) that still has queued tasks on the same files; said once per run
+        hit = goalfiles.earlier_conflict(ctx.root, goal, task)
+    except UmwayiError:
+        hit = None
+    if hit:
+        st.note_once(ctx, ("files-earlier", goal, task), goalfiles.skip_line(goal, task, *hit))
+        return "files"
     if not gs.task_free(ctx.root, goal, task):  # G-0668 (Q-1355): a sibling loop runs this task, so pick another instead of losing the lock
         if ("lock", goal, task) not in st.skipped:
             st.skipped.add(("lock", goal, task))
@@ -436,6 +443,10 @@ def blocked_by(ctx, goal, task, taken=None) -> str:
         hit = goalfiles.conflict(ctx.root, goal, task, [b for b in goalfiles.busy_files(ctx.root, None) if b[1] != goal])
         if hit:
             found.append(f"files (overlap with goal {hit[0]} task {hit[1]}: {', '.join(hit[2])})")
+        if not hit:
+            hit = goalfiles.earlier_conflict(ctx.root, goal, task)  # Q-1325
+            if hit:
+                found.append(f"files (overlap with earlier goal {hit[0]} task {hit[1]}: {', '.join(hit[2])})")
         which = gr.budget_block(ctx.root, goal, task)
         if which is not None:
             found.append(f"budget ({which})")

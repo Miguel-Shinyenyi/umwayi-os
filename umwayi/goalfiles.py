@@ -84,6 +84,36 @@ def conflict(root, goal, task, busy=None):
     return None
 
 
+def earlier_files(root, goal, views=None):
+    """Q-1325 (owner 2026-12-25): [(path, other goal, task)] over the plan files of every queued, running or in review task of the goals
+    EARLIER than `goal` (a lower goal id). One stable total order of the goals, as a build system orders its locks, so two goals that
+    share files wait one way only and a cycle cannot form. A goal that is stopped or not approved is left out, and so is an earlier goal
+    that itself waits for another goal by `order_map` (it cannot go first, so waiting for it could hold both). Raises UmwayiError when the
+    logbook view cannot be read. A halted goal (a failed, stopped or needs owner task) is left out too."""
+    views = gs.view(root) if views is None else views
+    held = order_map(root, views)
+    found = []
+    for other in sorted(views):
+        if other >= goal or views[other].stopped or not views[other].approved or other in held:
+            continue
+        if any(tv.state in HALT_STATES for tv in views[other].tasks.values()):
+            continue  # a goal with a failed, stopped or waiting task is halted: its queued tasks do not start, so no one waits for them
+        for task, tv in sorted(views[other].tasks.items()):
+            if tv.state not in WAITING_STATES:
+                continue
+            for f in sorted(counted(gr.plan_files(root, other, task)) or ()):
+                found.append((f, other, task))
+    return found
+
+
+def earlier_conflict(root, goal, task):
+    """(other goal, other task, files) when this task shares plan files with an unfinished task of an earlier goal, else None."""
+    mine = counted(gr.plan_files(root, goal, task))
+    if not mine:
+        return None
+    return conflict(root, goal, task, earlier_files(root, goal))
+
+
 def skip_line(goal, task, other, otask, files) -> str:
     # Q-1325: the rule is part of the line, so near duplicate goals that share files are seen as ordered, not lost
     return (f"Loop: goal {goal} task {task} waits: its files overlap goal {other} task {otask} "
@@ -95,6 +125,7 @@ def skip_line(goal, task, other, otask, files) -> str:
 # A goal that reads or imports a file another unfinished goal changes depends on that goal. Two goals that each depend on the other
 # have no order, so neither waits (a cycle never holds work). An unfinished goal is one with a task still queued, running or in review.
 WAITING_STATES = ("queued", "running", "in review")
+HALT_STATES = ("failed", "stopped", "needs owner")  # Q-1325: a goal with such a task is halted by the loop
 _IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([A-Za-z_][\w.]*)[ \t]+import[ \t]+([^\n#]+)|import[ \t]+([A-Za-z_][\w., \t]*))", re.M)
 
 
