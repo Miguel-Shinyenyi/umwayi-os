@@ -654,6 +654,7 @@
   "tests/test_g0667_rest.py": [],
   "tests/test_g0668_complete.py": [],
   "tests/test_g0669_standin.py": [],
+  "tests/test_g0670h_research.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

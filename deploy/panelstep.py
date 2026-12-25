@@ -763,6 +763,12 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
         except Exception:  # noqa: BLE001  the step never stops a vote
             pass
 
+    # G-0670h (Q-1356): every other vote carries the stored research block too (read only, nothing is collected for it). The topic is the
+    # subject and the judged data, never the main goal, so the data rule that withholds the main goal from a judge is not touched.
+    btopic = None
+    if rtopic is None and research.enabled(os.environ):
+        btopic = " ".join(str(subject or "").split() + str(data or "").split())[:300]
+
     def withheld(agent) -> bool:
         if out is None:
             return False
@@ -825,6 +831,8 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
             lines += shadow.data_block(n, "What you judge", data)
         if rtopic is not None:  # G-0657: the one research block, next to the code map
             lines.append(research.block(root, rtopic, rtoday).rstrip("\n"))
+        elif btopic:  # G-0670h (Q-1356): stored research as data for the other votes
+            lines.append(research.block(root, btopic, datetime.now(timezone.utc).strftime("%Y-%m-%d")).rstrip("\n"))
         if goals:
             lines.append("The open goals of the root are data too. Fixed lines, capped.")
             lines.append(goals)

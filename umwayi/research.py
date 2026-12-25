@@ -17,6 +17,7 @@ from __future__ import annotations
 import datetime
 import json
 import re
+import time
 from pathlib import Path
 
 ENV = "UMWAYI_RESEARCH"
@@ -157,7 +158,7 @@ def needs_collect(root, topic: str, today: str) -> bool:
     return not found or not is_fresh(max(found, key=lambda i: i["date"]), today)
 
 
-def set_state(root, topic: str, possible: bool, reason: str, today: str) -> None:
+def set_state(root, topic: str, possible: bool, reason: str, today: str, now=None) -> None:
     """Remember that the last collection for the topic found nothing possible (or that it worked)."""
     from umwayi.fsutil import atomic_write
     path = folder(root) / STATE
@@ -166,7 +167,8 @@ def set_state(root, topic: str, possible: bool, reason: str, today: str) -> None
         d = d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         d = {}
-    d[" ".join(sorted(words(topic)))[:MAX_TOPIC]] = {"possible": bool(possible), "reason": _clean(reason or "", 160), "date": today}
+    d[" ".join(sorted(words(topic)))[:MAX_TOPIC]] = {"possible": bool(possible), "reason": _clean(reason or "", 160), "date": today,
+                                                          "at": int(time.time() if now is None else now)}
     folder(root).mkdir(parents=True, exist_ok=True)
     atomic_write(path, (json.dumps(d, sort_keys=True) + "\n").encode("utf-8"))
 
@@ -259,7 +261,9 @@ def ask_checked(ask, prompt: str, root, topic: str, today: str = "", environ=Non
 
 # ---- G-0658: the collection step, pure (the helper run is passed in), so a plan run can collect for its own topic ----
 
-SEARCH_PLATFORMS = ("claude-code", "codex")  # platforms whose own CLI searches the web; a Muse agent cannot reach the web (agents.yaml)
+SEARCH_PLATFORMS = ("codex", "claude-code")  # platforms whose own CLI searches the web, in the order tried; a Muse agent cannot reach the web (agents.yaml). G-0670h (Q-1343): codex first, the claude-code search step failed in every Modal run
+RETRY_AFTER_S = 600  # G-0670h (Q-1346): a collection that stored nothing may run again after this many seconds (a backoff, not a whole day)
+RESEARCH_TIMEOUT_S = 150  # G-0670h (Q-1343): a web search turn needs more than the 90 s of a judge turn; the slice deadline still caps it
 MAX_LINES = 6
 LINE_NONE = "Research: no helper with web search answered, so no research is possible for this topic."
 PROMPT = (
@@ -334,15 +338,22 @@ def parse_lines(reply: str) -> list:
     return out[:MAX_LINES]
 
 
-def tried_today(root, topic: str, today: str) -> bool:
-    """True when a collection for this topic already found nothing possible today: it is not repeated on every plan of a slice."""
+def tried_today(root, topic: str, today: str, now=None) -> bool:
+    """True when a collection for this topic stored nothing today AND less than RETRY_AFTER_S seconds ago: it is not repeated on every
+    plan of a slice, but a failed try is repeated after a short wait (G-0670h, Q-1346; a retry with backoff as job schedulers do).
+    A row with no time stamp (an older state file) still blocks for the day."""
     try:
         d = json.loads((folder(root) / STATE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
     key = " ".join(sorted(words(topic)))[:MAX_TOPIC]
     row = d.get(key) if isinstance(d, dict) else None
-    return isinstance(row, dict) and row.get("possible") is False and row.get("date") == today
+    if not (isinstance(row, dict) and row.get("possible") is False and row.get("date") == today):
+        return False
+    at = row.get("at")
+    if not isinstance(at, (int, float)):
+        return True
+    return (time.time() if now is None else now) - at < RETRY_AFTER_S
 
 
 def collect(root, topic: str, today: str, run, agents, out=print, environ=None, search=None) -> bool:

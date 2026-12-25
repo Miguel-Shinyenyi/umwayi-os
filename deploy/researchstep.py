@@ -25,6 +25,19 @@ WHO = research.WHO
 parse_lines = research.parse_lines
 
 
+def _timed_run(root, name, prompt):
+    """G-0670h (Q-1343): one helper web search turn. A judge turn is cut at shadow.JUDGE_TIMEOUT_S (90 s), too short for a web search:
+    the limit is raised to research.RESEARCH_TIMEOUT_S for this call only. The slice deadline still caps it (ask_timeout takes the
+    smaller of the two). The step runs before the judges start, so no judge turn sees the raised limit."""
+    from deploy import shadow
+    old = shadow.JUDGE_TIMEOUT_S
+    shadow.JUDGE_TIMEOUT_S = max(old, research.RESEARCH_TIMEOUT_S)
+    try:
+        return shadow._agent_run(root, name, prompt)
+    finally:
+        shadow.JUDGE_TIMEOUT_S = old
+
+
 def ensure(root, topic: str, today: str, run=None, agents=None, out=print, environ=None, search=None) -> bool:
     """True when research exists for the topic (stored now or before), False when none is possible. With the check off
     (UMWAYI_RESEARCH=0) it does nothing and returns True. Never raises. `agents` are agent NAMES; None reads them from the roster."""
@@ -39,8 +52,7 @@ def ensure(root, topic: str, today: str, run=None, agents=None, out=print, envir
             from umwayi import agents as roster
             agents = research.search_agents(roster.load(root))
         if run is None:
-            from deploy import shadow
-            run = shadow._agent_run
+            run = _timed_run
         return research.collect(root, topic, today, run, agents, out=out, environ=env, search=search)
     except Exception:  # noqa: BLE001  the step never stops a talk
         out(LINE_NONE)
