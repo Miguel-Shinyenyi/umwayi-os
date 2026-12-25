@@ -28,6 +28,7 @@ from deploy import snapshot
 
 STORE = "sessions"
 DB_CAP = 20 * 1024 * 1024
+FILE_CAP = 20 * 1024 * 1024  # G-0666c (e2e31, Q-1352: the store grew from 24 MB to 81 MB): one file of a folder unit over this is not saved; the pass says which
 UNIT_CAP = 50 * 1024 * 1024
 TOTAL_CAP = 400 * 1024 * 1024
 LINE_RESTORED = "Session store: restored %d agents (%d KB)."
@@ -35,6 +36,8 @@ LINE_SAVED = "Session store: saved %s (%d KB)."  # kept for the record; a pass n
 LINE_SUMMARY = "Session store: saved %d changed, %d unchanged, %d KB."  # G-0613: one line per pass (Buildkite style fold of repeated lines)
 BIG_UNIT = 1024 * 1024  # G-0613: a unit over 1 MB is copied at most once in BIG_EVERY_S unless the slice ends
 BIG_EVERY_S = 300
+LINE_LARGEST = "Session store: largest saved: %s."  # G-0666c: folder or agent names and sizes in KB, never a file name
+LINE_SKIPPED = "Session store: %d file(s) over the %d MB file cap were not saved, in %s: %s."  # G-0666c: the unit, then each file name and its size in KB
 LINE_REFUSED = "Session store: %s not saved (it holds a sign in table with rows)."
 VOLATILE_FILES = (".log", ".lock", ".tmp", ".pid")  # G-0642: a file the CLI rewrites on every run; it never makes a unit "changed" by itself
 VOLATILE_DIRS = ("logs", "log", "cache", "caches", "tmp", "debug")
@@ -240,11 +243,13 @@ def _copy_db(src: Path, dest: Path) -> bool:
     return _write_atomic(dest, writer)
 
 
-def _copy_tree(src: Path, dest: Path, cap: int) -> int:
-    """Copy the plain files of a folder (no link, no file over the unit cap, a file named like a credential never). Bytes copied, or -1 over the cap."""
+def _copy_tree(src: Path, dest: Path, cap: int, skipped: list | None = None, base: Path | None = None) -> int:
+    """Copy the plain files of a folder (no link, no file over the unit cap or FILE_CAP, a file named like a credential never). Bytes copied, or -1 over the cap.
+    A file over FILE_CAP is added to `skipped` as `(name, size)`. G-0666c: a file that the source no longer holds is deleted from `dest` only by `_prune`."""
     total = 0
     files = []
-    for dirpath, dirs, names in os.walk(src, followlinks=False):
+    unreadable = []
+    for dirpath, dirs, names in os.walk(src, followlinks=False, onerror=unreadable.append):
         dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(dirpath, d))]
         for n in names:
             full = Path(dirpath) / n
@@ -253,6 +258,10 @@ def _copy_tree(src: Path, dest: Path, cap: int) -> int:
             except OSError:
                 continue
             if not stat_regular(st) or st.st_size > snapshot.SESSION_MAX_FILE:
+                continue
+            if st.st_size > FILE_CAP:
+                if skipped is not None:
+                    skipped.append((n, st.st_size))
                 continue
             files.append((full, st.st_size))
             total += st.st_size
@@ -271,22 +280,42 @@ def _copy_tree(src: Path, dest: Path, cap: int) -> int:
             pass
         _write_atomic(target, lambda tmp, f=full: (shutil.copyfile(f, tmp), shutil.copystat(f, tmp)))
         written += size
+    if (files or skipped) and not unreadable:  # G-0666c: a source that is empty or could not be read deletes nothing (it would have emptied the copy)
+        _prune(dest, keep, base)
+    return written
+
+
+def _prune(dest: Path, keep: set, base: Path | None) -> int:
+    """G-0666c (the guide's ask 1): delete from the stored copy `dest` the plain files that the source no longer holds (`keep` is the set of paths, relative to
+    `dest`, that it holds). It deletes only inside `base` (the store's `sessions` folder), only files and links (a link is unlinked, never followed), and
+    never when `dest` is a link or lies outside `base`. It never touches `/logins`, the ledger, the logbook or rules.yaml: those are not under the store.
+    Returns how many files were deleted."""
+    if base is None:
+        return 0
+    try:
+        real_base = os.path.realpath(base)
+        if dest.is_symlink() or not dest.is_dir() or not (os.path.realpath(dest) + os.sep).startswith(real_base + os.sep):
+            return 0
+    except OSError:
+        return 0
+    gone = 0
     for dirpath, _dirs, names in os.walk(dest, followlinks=False):  # a file the source no longer holds goes, as the old rmtree did
         for n in names:
-            gone = Path(dirpath) / n
-            if gone.relative_to(dest) not in keep:
+            old = Path(dirpath) / n
+            if old.relative_to(dest) not in keep:
                 try:
-                    gone.unlink()
+                    old.unlink()
+                    gone += 1
                 except OSError:
                     pass
-    return written
+    return gone
 
 
 def stat_regular(st) -> bool:
     return _stat.S_ISREG(st.st_mode)
 
 
-def _save_unit(store, unit):
+def _save_unit(store, unit, skipped: list | None = None):
     key, kind, src, rel = unit
     dest = Path(store) / STORE / rel
     if kind == "db":
@@ -303,7 +332,7 @@ def _save_unit(store, unit):
     if kind == "file":
         _write_atomic(dest, lambda tmp: shutil.copyfile(src, tmp))
         return dest.stat().st_size
-    got = _copy_tree(src, dest, UNIT_CAP)  # G-0655: no rmtree first: a file that did not change is not written again
+    got = _copy_tree(src, dest, UNIT_CAP, skipped, Path(store) / STORE)  # G-0655: no rmtree first: a file that did not change is not written again
     if got < 0:
         shutil.rmtree(dest, ignore_errors=True)  # over the cap: nothing of it is kept, as before
     return None if got < 0 else got
@@ -317,6 +346,7 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
     last copied (the slice end resaved 189 MB that had not changed), and a folder whose files were only touched is not copied. With a `tag`
     each line gets the time and `[tag]`. Never raises: a unit that cannot be copied is left as the store had it."""
     saved, unchanged, kb = 0, 0, 0
+    sizes, over = [], []  # G-0666c: (unit name, KB) of what was saved, and (unit name, [(file, bytes)]) of what the file cap left out
     say = lambda line: out(stamped(line, tag, clock))  # noqa: E731
     try:
         stamp = now()
@@ -341,10 +371,13 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
                 continue
             if digest is None:
                 digest = tree_digest(src) if kind == "tree" else file_digest(src)  # G-0655: read before the copy, so a change during it is saved next pass
+            skipped = []
             try:
-                got = _save_unit(store, unit)
+                got = _save_unit(store, unit, skipped)
             except (OSError, sqlite3.Error, ValueError):
                 continue
+            if skipped:
+                over.append((key, skipped))
             seen[str(rel)] = sig
             seen["t:" + str(rel)] = stamp
             seen["d:" + str(rel)] = digest
@@ -353,8 +386,15 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
             elif got is not None:
                 saved += 1
                 kb += max(1, int(got) // 1024)
+                sizes.append((key, max(1, int(got) // 1024)))
         if saved:
             say(LINE_SUMMARY % (saved, unchanged, kb))
+            top = sorted(sizes, key=lambda item: -item[1])[:3]
+            if kb >= 1024 and top:  # G-0666c: only a pass that wrote a megabyte or more says where it went
+                say(LINE_LARGEST % ", ".join(f"{name} {size} KB" for name, size in top))
+        for name, files in over:
+            say(LINE_SKIPPED % (len(files), FILE_CAP >> 20, name, ", ".join(f"{n} {size // 1024} KB" for n, size in files[:5])
+                                + (f" and {len(files) - 5} more" if len(files) > 5 else "")))
         _trim(store)
     except Exception:  # noqa: BLE001  a copy that cannot be made never stops a slice
         pass
@@ -382,6 +422,17 @@ def _trim(store) -> None:
             total -= size
         except OSError:
             pass
+
+
+def _unit_of(rel: Path) -> str:
+    """G-0666c (e2e31 F10: `restored 268 agents` while the saves counted 132 units): the unit a stored file belongs to, as `_units` makes them:
+    a folder of `snapshot.SESSION_PATHS` is one unit, every other stored file is one unit."""
+    inside = "/".join(rel.parts[1:]) if rel.parts and rel.parts[0] == _PREFIX_HOME else None
+    if inside is not None:
+        for path in snapshot.SESSION_PATHS:
+            if inside == path or inside.startswith(path + "/"):
+                return _PREFIX_HOME + "/" + path
+    return rel.as_posix()
 
 
 def restore(store, home, owner=None, chown=None, out=print, tag=None, clock=time.time, seen=None) -> int:
@@ -416,7 +467,7 @@ def restore(store, home, owner=None, chown=None, out=print, tag=None, clock=time
                     total += dest.stat().st_size
                 except OSError:
                     continue
-        agents = {p.name.split(".", 1)[0] for p in base.rglob("*") if p.is_file() and not p.name.endswith(".tmp")}
+        agents = {_unit_of(p.relative_to(base)) for p in base.rglob("*") if p.is_file() and not p.name.endswith(".tmp")}  # G-0666c: units, the same ones `save_changed` counts
         if count:
             out(stamped(LINE_RESTORED % (len(agents), max(1, total // 1024)), tag, clock))
         if seen is not None:

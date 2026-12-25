@@ -723,16 +723,53 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
 
 SIGNIN_MARK_LINE = "Sign in check: %s is not signed in: its agents are not drawn until you sign in again"
 SIGNIN_UNREAD_LINE = "project %s: Sign-in check: the agents file could not be read (%s), the probes run after the seed step"
+SIGNIN_NOT_PLACED_LINE = "project %s: Sign-in check: the agents file is not placed yet (the seed step places it), the probes run after the seed step"  # G-0666c (e2e31 F2): the early check before the seed is not a fault
+REFUSED_ENV = "UMWAYI_LOGIN_REFUSED"  # G-0666c: the container tells the driver which CLIs had their login files refused at the copy: `agy=symlink,grok=too_many` or `-`
+SIGNIN_REFUSED_LINE = "project %s: Sign-in check: %s login files refused: %s (a copy fault, not a sign in problem; no sign in is asked of the owner for it)"
+SIGNIN_ABSENT_LINE = "project %s: Sign-in check: %s not installed%s (not probed)"
+HERMES_HASH_WORDS = " (installer hash changed)"  # G-0666c (e2e31 F7)
+
+
+def refused_word(reasons) -> str:
+    """G-0666c: `{cli: reason}` as `agy=symlink,grok=too_many` (CLI names and the fixed reason words only), or `-`."""
+    return ",".join(f"{cli}={why}" for cli, why in sorted((reasons or {}).items()) if why in login_store.REASONS) or "-"
+
+
+def refused_of(environ) -> dict:
+    """The other way: the refused CLIs of the environment word, `{cli: reason}`. A bad piece is skipped."""
+    found = {}
+    for piece in ((environ or {}).get(REFUSED_ENV) or "").split(","):
+        cli, _, why = piece.partition("=")
+        if cli and why in login_store.REASONS:
+            found[cli] = why
+    return found
+
+
+def hermes_hash_changed(path=None) -> bool:
+    """G-0666c: True when the image build wrote that the Hermes installer's sha256 changed (deploy/imagecmds.py HERMES_HASH_MARK)."""
+    from deploy import imagecmds
+    try:
+        with open(path or imagecmds.BUILD_INFO, encoding="utf-8", errors="replace") as f:
+            return imagecmds.HERMES_HASH_MARK in f.read()
+    except OSError:
+        return False
 SIGNIN_FIX_LINE = ("Sign in needed for: %s. Fix: open `modal shell deploy/modal_projects.py::login_shell` and run `python3 -m deploy.signin_assist`; "
                   "the next slice reads the sign ins and goes on by itself (docs/modal-deploy.md)")
 
 
-def signin_lines(project, states, by_cli, out) -> None:
+def signin_lines(project, states, by_cli, out, refused=None, absent=()) -> None:
     """G-0585: one `Sign-in check: NAME signed in|not signed in|not known` line for each CLI the slice looked at: a CLI in `states` (the exit code of its
     own status command, no output read) says signed in or not signed in; a CLI that has agents but no state (no status command, a late or refused
     answer) says not known. Names and fixed words only."""
     from umwayi import signincheck
-    for cli in sorted(set(states) | set(by_cli)):
+    refused = refused or {}
+    for cli in sorted(set(states) | set(by_cli) | set(refused)):
+        if cli in refused:  # G-0666c (e2e31 F1): the copy was refused, so no probe can say anything about a sign in
+            out(SIGNIN_REFUSED_LINE % (project.id, cli, refused[cli]))
+            continue
+        if cli in absent:  # G-0666c (e2e31 B2): one word for a helper whose program is not in the image
+            out(SIGNIN_ABSENT_LINE % (project.id, cli, HERMES_HASH_WORDS if cli == "hermes" and hermes_hash_changed() else ""))
+            continue
         if isinstance(states.get(cli), str):  # G-0655: a probe that answered 402: signed in, out of free usage
             out(f"project {project.id}: Sign-in check: {cli} {states[cli]} (not a sign in problem)")
             continue
@@ -754,8 +791,10 @@ def signin_probe(project, environ, which, runner=None, direct=False):
     def runner_as_user(argv, **kw):
         return run_one(list(argv) if direct else _found(as_user(project, list(argv))), **kw)
 
+    refused = refused_of(environ)
+
     def probe(cli):
-        if cli.startswith("bedrock") or cli not in signin_assist.ORDER:
+        if cli.startswith("bedrock") or cli not in signin_assist.ORDER or cli in refused:  # G-0666c: a refused copy is not probed
             return None
         env = status_env(cli, environ or {}, project)
         env.update(signin_assist.PROBE_ENV)
@@ -766,7 +805,7 @@ def signin_probe(project, environ, which, runner=None, direct=False):
     return probe
 
 
-def signin_marks(project, states, out, load=None, chown=os.chown, now=None, probe=None, environ=None, direct=False) -> list:
+def signin_marks(project, states, out, load=None, chown=os.chown, now=None, probe=None, environ=None, direct=False, absent=()) -> list:
     """G-0578 (owner: the rotator checks for a missing sign in and does not assign it). `states` is the answer `signin_report` already
     got from each CLI's own status command (exit code only, no model call, no output read): False marks every agent of that CLI
     `sign_in` in the readiness record (`roleseats.mark_not_ready`), True removes a `sign_in` mark of those agents, a CLI that is
@@ -777,6 +816,8 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None, prob
     driver already runs as the project user, so no chown."""
     marked = []
     shown = False
+    refused = refused_of(environ)  # G-0666c (e2e31 F1): a CLI whose login copy was refused is neither marked nor asked of the owner
+    states = {cli: state for cli, state in (states or {}).items() if cli not in refused}
     try:
         from pathlib import Path
         from umwayi import agents as agent_file, clienable, roleseats
@@ -798,7 +839,9 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None, prob
                     seen = None
                 if seen is not None:
                     states[cli] = seen
-        signin_lines(project, states, by_cli, out)  # G-0585: the owner sees one line per checked CLI
+        if not absent and "hermes" in by_cli and not os.path.isdir(HERMES_DIR):  # G-0666c: the driver's call names none; the same test as `hermes_handoff`
+            absent = ("hermes",)
+        signin_lines(project, states, by_cli, out, refused, absent)  # G-0585: the owner sees one line per checked CLI
         shown = True
         wrote = False
         for cli, state in states.items():
@@ -828,8 +871,11 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None, prob
                     pass
     except Exception as err:  # noqa: BLE001  no readable agents file or record: no mark, the slice goes on
         if not shown:
-            signin_lines(project, states, {}, out)
-            out(SIGNIN_UNREAD_LINE % (project.id, type(err).__name__))
+            signin_lines(project, states, {}, out, refused, absent)
+            if isinstance(err, (OSError, ValueError)) or type(err).__name__ == "ConfigError":  # G-0666c (e2e31 F2): no agents file yet is a state, not a fault
+                out(SIGNIN_NOT_PLACED_LINE % project.id)
+            else:
+                out(SIGNIN_UNREAD_LINE % (project.id, type(err).__name__))
     return marked
 
 
@@ -1058,7 +1104,7 @@ def hermes_handoff(project, run=_run, out=print) -> str:
     and never says what a file holds. A slice goes on after any answer."""
     try:
         if not os.path.isdir(HERMES_DIR):
-            out(HERMES_LINE_ABSENT % project.id)
+            out(HERMES_LINE_ABSENT % project.id + (HERMES_HASH_WORDS if hermes_hash_changed() else ""))  # G-0666c: the build said why
             return "absent"
         problem = None
         placed = 0
@@ -1172,9 +1218,12 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     on_volume = login_store.present(login_base) if logins else {}
     said_before = {}  # G-0660: what was said once, so the second login line is not a repeat
     final_report = report  # G-0578: the report after the login files are installed is the one the marks come from
+    refused_logins = {}  # G-0666c: CLI -> the fixed reason word, for the login files the copy refused
     if logins:
-        say_changed(out, said_before, "logins", login_store.line(project.id, {"present": [c for c, v in on_volume.items() if v],
-                                                                              "absent": [c for c, v in on_volume.items() if not v]}))
+        early = login_store.precheck(login_base)  # G-0666c (e2e31 F1): a CLI that the copy will refuse is not said to be present before it
+        say_changed(out, said_before, "logins", login_store.line(project.id, {"present": [c for c, v in on_volume.items() if v and c not in early],
+                                                                              "absent": [c for c, v in on_volume.items() if not v],
+                                                                              "refused": [c for c in early], "reasons": early}))
         if login_base is None:
             out(f"project {project.id}: no owner is set for this project (the key `owner` of its entry in deploy/projects.json "
                 "is missing, empty or not 16 lowercase hex characters), so no sign in file is copied from anyone.")
@@ -1209,6 +1258,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             result["seed"] = staged
         if logins:
             installed = login_store.install(login_base, project.home, (owner_of or _owner_of)(project), chown, off=logins_off(environ))
+            refused_logins = {c: installed["reasons"].get(c) for c in installed.get("refused", ())}  # G-0666c
+            for c in refused_logins:
+                on_volume[c] = False  # the helper count below must not call a CLI with refused login files working
             say_changed(out, said_before, "logins", login_store.line(project.id, installed))  # G-0660: not said twice with the same words
             imported = import_opencode(project, run, capture, out, which)
             if imported is not None:
@@ -1225,7 +1277,11 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             if sign_in_problem(again) is not None:
                 out(f"Ask me first: project {project.id} cannot start: {HELPER_TEXT[NO_SIGN_IN]}. Nothing was started.")
                 return dict(result, exit=3, why=NO_SIGN_IN)
-        marked = signin_marks(project, final_report.get("states") or {}, out, chown=chown, probe=signin_probe(project, environ, which), environ=environ)  # G-0578: before the loops start, no model call
+        if refused_logins:  # G-0666c: the probes (here and in the driver) leave these CLIs alone and say why
+            environ = dict(environ or {})
+            environ[REFUSED_ENV] = refused_word(refused_logins)
+        marked = signin_marks(project, final_report.get("states") or {}, out, chown=chown, probe=signin_probe(project, environ, which), environ=environ,
+                              absent=tuple(c for c in ("hermes",) if not (which or shutil.which)(c)))  # G-0578: before the loops start, no model call
         if marked:  # G-0596: one fixed line says how to sign in, and that the next slice goes on by itself
             out(SIGNIN_FIX_LINE % ", ".join(marked))
         hermes_handoff(project, run, out)  # G-0404: before anything starts as the project user
@@ -1267,6 +1323,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         out(_hs.mode_line(os.path.join(project.home, "root"), environ))  # G-0390: one line, the mode and its record count
         if probing_on(environ):  # G-0605: the driver runs the marks and the probes again once agents.yaml is readable
             env[driver.SIGNIN_ENV] = signin_states_word(final_report.get("states"))
+            env[REFUSED_ENV] = refused_word(refused_logins)
         env[driver.WARM_ENV] = "0" if os.environ.get("UMWAYI_OPENCODE_OWN_DB") == "0" else "1"  # G-0468: the driver warms each OpenCode agent's database after its seed step
         env["UMWAYI_SEED_GOAL"] = "1" if states["seed_goal"] else "0"  # the driver child reads these two (the seed steps)
         env["UMWAYI_SEED_QUEUE"] = "1" if states["seed_queue"] else "0"
@@ -1906,7 +1963,10 @@ def helpers_in_use(project, on_volume, which, environ, out, now=None) -> None:
         pass
     off = tuple(c for c in COUNT_CLIS if not cli_on(c, environ))
     missing = tuple(c for c in count_clis(environ) if c not in installed)
-    out(probecount.line(project.id, working, unprobed, out_, off, missing, pending=pending))
+    said = probecount.line(project.id, working, unprobed, out_, off, missing, pending=pending)
+    if pending:  # G-0666c (e2e31 F12): printed before the sign in probes, so a login file still counts as working; the line says so
+        said = said.replace("helpers in use:", "helpers in use (counted before the sign in probes, from login files):", 1)
+    out(said)
     for cli in working:
         route = route_of.get(cli)
         if route is None:
