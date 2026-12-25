@@ -2,7 +2,7 @@
 
 Before a main goal talk turn, a module or goal creation, a plan vote and a loop build, `ensure(root, topic, today)` looks in the
 store (`umwayi/research.py`). When no stored item matches the topic words, or the newest matching one is older than
-research.MAX_AGE_DAYS, it asks one read only helper WITH web search to read the web for the topic. The helper returns JSON lines
+research.MAX_AGE_DAYS, it first runs the free search tool (`deploy/websearch.py`, G-0665, no model call); only when that returns nothing it asks one read only helper WITH web search to read the web for the topic. The helper returns JSON lines
 `{"url": "https://...", "excerpt": "..."}`. The step stores each valid line. No paid search API: the helper CLI's own search.
 
 If no helper with search answers, the step says so in one line, records `no research possible` for the topic and returns
@@ -25,20 +25,23 @@ WHO = research.WHO
 parse_lines = research.parse_lines
 
 
-def ensure(root, topic: str, today: str, run=None, agents=None, out=print, environ=None) -> bool:
+def ensure(root, topic: str, today: str, run=None, agents=None, out=print, environ=None, search=None) -> bool:
     """True when research exists for the topic (stored now or before), False when none is possible. With the check off
     (UMWAYI_RESEARCH=0) it does nothing and returns True. Never raises. `agents` are agent NAMES; None reads them from the roster."""
     env = os.environ if environ is None else environ
     if not research.enabled(env):
         return True
     try:
+        if search is None:  # G-0665: the free tool first; without the `ddgs` library it returns nothing and the helpers answer
+            from deploy import websearch
+            search = websearch.search
         if agents is None:
             from umwayi import agents as roster
             agents = research.search_agents(roster.load(root))
         if run is None:
             from deploy import shadow
             run = shadow._agent_run
-        return research.collect(root, topic, today, run, agents, out=out, environ=env)
+        return research.collect(root, topic, today, run, agents, out=out, environ=env, search=search)
     except Exception:  # noqa: BLE001  the step never stops a talk
         out(LINE_NONE)
         return False

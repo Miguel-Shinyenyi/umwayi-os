@@ -345,9 +345,11 @@ def tried_today(root, topic: str, today: str) -> bool:
     return isinstance(row, dict) and row.get("possible") is False and row.get("date") == today
 
 
-def collect(root, topic: str, today: str, run, agents, out=print, environ=None) -> bool:
+def collect(root, topic: str, today: str, run, agents, out=print, environ=None, search=None) -> bool:
     """True when research exists for the topic (stored now or before), False when none is possible. Never raises. `run(root, name, prompt)`
-    returns the helper's text ("" when it failed); `agents` are names (see search_agents). Off with UMWAYI_RESEARCH=0 (True)."""
+    returns the helper's text ("" when it failed); `agents` are names (see search_agents). Off with UMWAYI_RESEARCH=0 (True).
+    G-0665: `search(topic)` (None = off) returns [{"url", "excerpt"}] from a free search tool; it is tried FIRST, with no model call, and the
+    helpers only when it stored nothing. Its results are untrusted: `append` refuses a secret and a source that is not https."""
     import os
     if not enabled(os.environ if environ is None else environ):
         return True
@@ -356,6 +358,24 @@ def collect(root, topic: str, today: str, run, agents, out=print, environ=None) 
             return True
         if tried_today(root, topic, today):
             return False
+        if search is not None:
+            stored = 0
+            try:
+                found = search(" ".join(str(topic).split())[:MAX_TOPIC]) or []
+            except Exception:  # noqa: BLE001  a failed tool falls through to the helpers
+                found = []
+            for row in found[:MAX_LINES]:
+                try:
+                    if not isinstance(row, dict) or not str(row.get("url", "")).startswith("https://"):
+                        continue
+                    append(root, topic, row["url"], row["excerpt"], "web search tool", today)
+                    stored += 1
+                except (ResearchError, KeyError):
+                    continue
+            if stored:
+                set_state(root, topic, True, "", today)
+                out(f"Research: {stored} items stored for the topic (web search tool).")
+                return True
         for name in agents:
             try:
                 reply = run(str(root), name, PROMPT.format(topic=" ".join(str(topic).split())[:MAX_TOPIC], n=MAX_LINES))

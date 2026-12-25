@@ -64,6 +64,9 @@ HELPER_VERSION = "2.1.346"  # G-0263: what `claude --version` said on the owner'
 EXTRA_HELPERS = (("@openai/codex", "0.178.0"), ("@github/copilot", "1.0.128"), ("@moonshot-ai/kimi-code", "2.10.1"),
                  ("@sourcegraph/amp", "0.0.1797508834-gd564a8"), ("@xai-official/grok", "1.0.116"))
 EXTRA_PIP = (("mistral-vibe", "3.2.4"),)
+# G-0665 (owner yes 2026-12-25): the free web search of the research step and of every agent with a shell: `ddgs` (a metasearch library, no key),
+# exact version read on PyPI 2026-12-25. `deploy/websearch.py` is the one wrapper that calls it.
+SEARCH_PIP = (("ddgs", "9.16.1"),)
 REPO = pathlib.Path(__file__).resolve().parent.parent
 PROJECTS = pj.load()
 
@@ -77,6 +80,8 @@ if HELPER_VERSION:
 for _package, _version in EXTRA_HELPERS:
     _base = _base.run_commands(f"npm install --global {_package}@{_version}")
 for _package, _version in EXTRA_PIP:
+    _base = _base.run_commands(f"pip install {_package}=={_version}")
+for _package, _version in SEARCH_PIP:  # G-0665
     _base = _base.run_commands(f"pip install {_package}=={_version}")
 # G-0380: the hashed install set of Aider is copied into the image (copy=True, so a later command may read it); its line is in imagecmds.AIDER_COMMANDS
 _base = _base.add_local_file(str(pathlib.Path(__file__).resolve().parent / "bedrock-aider-requirements.txt"), imagecmds.AIDER_REQUIREMENTS, copy=True)

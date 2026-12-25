@@ -208,6 +208,7 @@ A rule in `rules.yaml` or a named guard of the code (`umwayi/amend.py`, registry
 - 2026-12-25 (owner correction in chat): only the three text-only bedrock rows were to be removed; the all-Bedrock roster (G-0632) was reverted.
 - 2026-12-25 (G-0652, Modal run e2e30: 22 minutes with no build, tasks waited for gap rows and nothing planned them): goal creation plans the gap row that holds the most tasks first, then the oldest (`gapfeed.blocked_by`), before any plain row. A gap row is planned past the owner plan cap, a waiting plan and queued tasks, and also in a build lane, so the loop does not idle with held rows. The next round of a row waits `roundloop.ROUND_WAIT_S` (600 s) after the last plan and says why that plan was refused. `Slice end: no PR because` lists the holds with counts first and the 900 s floor only when it is alone. Unrelated goals already build side by side (`goalfiles.conflict`, the `Parallel:` line). Test: `tests/test_g0652_circular_wait.py`.
 - 2026-12-25 (owner, firm; G-0657, queue Q-1318): research is not an instruction, agents do not answer from memory. Code enforces it. `umwayi/research.py` keeps items under `.umwayi/research/` (id R-0001, topic, source, date, excerpt, who; secrets refused, sizes capped) and checks that an answer carries one line `Sources: R-0001, R-0003` naming stored ids whose topic matches. `deploy/researchstep.py` collects items before a main goal talk turn, a goal creation (`maingoal.ask`), a plan vote and a loop start (`driver._collect_research`) when no item matches the topic or the newest is over 30 days old: one read only helper with its own web search (claude-code, then codex), JSON lines `url`, `excerpt`, no paid search API. A reply without a valid line is asked again once with the refusal text; still without: a talk reply shows `not accepted: no research` and is not applied, a plan is refused `no_research` (the plan JSON has the optional key `sources`), a judge accept of a plan counts as none (silent), goal creation adds no rows. A builder or tester prompt carries the block (`research.block`) and is not refused. Exception: when the step found no helper with search it says so in one line and a reply may say `Sources: none possible, because REASON`, shown as such. `UMWAYI_RESEARCH=0` turns the check off (the tests do). Not yet: the tree talk (`goaltalk`) and merge judges carry no Sources check. Check: `tests/test_g0657_research.py`.
+- 2026-12-25 (owner yes; G-0665): the research step searches with the free `ddgs` tool first and asks a helper only when the tool finds nothing. See Free web search.
 
 ## Silent judges (G-0446)
 
@@ -471,6 +472,12 @@ Still needs the user:
 | destroy | destroying data or a repository |
 
 Also with the owner: a pull request or plan whose two judges split after the rechecks, a wait with a second wait of the same kind that the judges do not both accept, and the `Yes` to `goal_merge`, `panel_answer` and `queue_answer` in `rules.yaml` (the owner's file).
+
+## Free web search (G-0665)
+
+The research step (`deploy/researchstep.ensure`) first runs `deploy/websearch.py`, with no model call. It uses `ddgs` 9.16.1, a metasearch library that needs no key. The Modal image pins it (`deploy/modal_projects.py` `SEARCH_PIP`). The tool returns only https results as `{"url", "excerpt"}`, with control characters stripped, lengths capped and duplicates dropped. It never raises and the command always exits 0. Items go through `research.append`, so a secret or a source that is not https is refused. The helper path (`research.collect` with run and agents) runs only when the tool returned nothing, for example when `ddgs` is not installed. The line `no research possible` and its record stay for the case that both ways return nothing.
+
+Every result is untrusted data (`docs/untrusted-content.md`). Agents run `python3 -m deploy.websearch WORDS` (the diligence block says so). The owner's `rules.yaml` allows that command for Claude Code and OpenCode only. The sandboxes of Codex and Copilot are their own. Check: `tests/test_g0665_websearch.py`. The real `ddgs` was not installed where this was written, so only fakes ran.
 
 ## Open questions
 
