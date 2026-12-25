@@ -2597,6 +2597,13 @@ class Q0554RepairOwnerWaitTests(loop_all.AllCase):
     MAX_OWNER_PLANS owner-waiting plans may exist; only rows of the current module are planned; with a pull request
     open the keep still makes its one plan and the fill still stops."""
 
+    def setUp(self):
+        super().setUp()
+        from umwayi import roundloop  # G-0652: a row's next round waits ROUND_WAIT_S after a refusal; these tests refuse at once on purpose
+        wait = mock.patch.object(roundloop, "ROUND_WAIT_S", 0)
+        wait.start()
+        self.addCleanup(wait.stop)
+
     def run_plans(self, goal, passes, scripts, lane=None):
         c = self.ctx(scripts)
         with contextlib.ExitStack() as stack:
@@ -2656,7 +2663,8 @@ class Q0554RepairOwnerWaitTests(loop_all.AllCase):
         self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(1), lane="plan"), 0, self.err)
         self.assertEqual([g for g in gs.list_goals(self.root) if g not in (goal, waiting)], [])
         self.assertNotIn(waiting, goalloop._owner_waiting_goals(self.ctx()))
-        self.assertIn("Loop: plan lane: 0 plans wait for the owner", self.text())
+        # G-0660: in shadow mode (this test sets it) nobody reads the plans, so the lane line says the panel, not the owner
+        self.assertIn("Loop: plan lane: 0 plans wait for the panel to try again (shadow mode, no owner)", self.text())
         self.assertIn("nothing was planned, held by a waiting plan.", self.text())
 
     def test_queued_tasks_that_may_start_count_and_tasks_behind_the_owner_do_not(self):
@@ -2667,6 +2675,9 @@ class Q0554RepairOwnerWaitTests(loop_all.AllCase):
         c = self.ctx()
         self.assertEqual(goalloop._queued_count(c), 2)
         self.assertEqual(goalloop._runnable_goal_count(c), 0)
+        for row in taskqueue.open_tasks(self.root):  # G-0652: the `ask` wait now queues a gap row, which is planned past every cap by design; this test is about plain rows
+            if "parked as" in row.title:
+                taskqueue.close(self.root, row.id, self.when, reason="test")
         for i in range(4):
             self.add_row(f"Small piece of work number {i}", "in deploy/driver.py")
         self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(3), lane="plan"), 0, self.err)
@@ -4499,8 +4510,8 @@ class OpenModeLiftTests(_goalsupport19.GoalCase):
         run, lines = self._run_of(goal)
         cap, _before = run.step_budget("builder", "claude-build", "claude-code")
         self.assertEqual(cap, 100)
-        self.assertEqual(lines, ["Goal G-0001 task T-01: the task budget has 20 UU left of 30 UU, under the per-run cap, and the budget mode is open "
-                                 "(limits.mode is open in units.yaml), so the run starts with the per-run cap of 100 UU"])
+        self.assertEqual(lines, ["Goal G-0001 task T-01: the task budget has 20 UU left of 30 UU, less than the per-run cap of 100 UU, and the budget mode is open "  # G-0655: the line says 'less than the per-run cap', it never said 'under' it and then started with the cap
+                                 "(limits.mode is open in units.yaml), so the budget does not hold the run to what is left"])
 
     def test_step_budget_task_fully_spent_open_ends_the_task(self):
         """G-0597 (Q-1291): nothing left in open mode: no further run starts, the task ends as task_budget_spent."""
@@ -5811,8 +5822,8 @@ class Q0641OpenDoomedCapTests(_goalsupport19.GoalCase):
         run, lines = self._run_of(goal)
         cap, _before = run.step_budget("builder", "muse-build", "muse")
         self.assertEqual(cap, 100)
-        self.assertEqual(lines, ["Goal G-0001 task T-01: the goal budget has 30 UU left of 50 UU, under the per-run cap, and the budget mode is open "
-                                 "(limits.mode is open in units.yaml), so the run starts with the per-run cap of 100 UU"])
+        self.assertEqual(lines, ["Goal G-0001 task T-01: the goal budget has 30 UU left of 50 UU, less than the per-run cap of 100 UU, and the budget mode is open "  # G-0655: the line says 'less than the per-run cap', it never said 'under' it and then started with the cap
+                                 "(limits.mode is open in units.yaml), so the budget does not hold the run to what is left"])
         self.assertTrue(any(e.source == _budget19.OPEN_SOURCE for e in self.entries()))
 
     def test_capped_first_build_with_goal_short_refuses_as_before(self):
@@ -5840,8 +5851,8 @@ class Q0641OpenDoomedCapTests(_goalsupport19.GoalCase):
         fix = _gr19._FixRun(env, goal, "T-01")
         cap, _before = fix.step_budget("builder", "muse-build", "muse")
         self.assertEqual(cap, 100)
-        self.assertEqual(lines, ["Goal G-0001 task T-01: the goal budget has 30 UU left of 80 UU, under the per-run cap, and the budget mode is open "
-                                 "(limits.mode is open in units.yaml), so the run starts with the per-run cap of 100 UU"])
+        self.assertEqual(lines, ["Goal G-0001 task T-01: the goal budget has 30 UU left of 80 UU, less than the per-run cap of 100 UU, and the budget mode is open "  # G-0655: the line says 'less than the per-run cap', it never said 'under' it and then started with the cap
+                                 "(limits.mode is open in units.yaml), so the budget does not hold the run to what is left"])
         self.assertTrue(any(e.source == _budget19.OPEN_SOURCE for e in self.entries()))
         self.assertFalse(_gs19.read_goal(self.root, goal)["stopped"])
 
@@ -6184,6 +6195,10 @@ class Q0654LoopTurnTests(_keeps.ReadyCase):
 
     def setUp(self):
         super().setUp()
+        from umwayi import roundloop  # G-0652: a row's next round waits ROUND_WAIT_S after a refusal; these tests refuse at once on purpose
+        wait = mock.patch.object(roundloop, "ROUND_WAIT_S", 0)
+        wait.start()
+        self.addCleanup(wait.stop)
         path = self.root / "agents.yaml"
         path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + self.GUIDE2.replace("{work}", str(self.work)),
                         encoding="utf-8")
@@ -6203,6 +6218,13 @@ class Q0656PlanGiveUpTests(loop_all.AllCase):
     plan lane resets `planned` every pass and a loop restart makes a new state. After the same guide fails the same
     way 3 times in a row, with every guide of the list failed since the last plan that was made, the plan lane plans
     nothing more in this run and says one line."""
+
+    def setUp(self):
+        super().setUp()
+        from umwayi import roundloop  # G-0652: a row's next round waits ROUND_WAIT_S after a refusal; these tests refuse at once on purpose
+        wait = mock.patch.object(roundloop, "ROUND_WAIT_S", 0)
+        wait.start()
+        self.addCleanup(wait.stop)
 
     def run_plans(self, goal, passes, scripts, ready=False):
         c = self.ctx(scripts)

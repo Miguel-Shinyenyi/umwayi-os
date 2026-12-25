@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from umwayi import goalpacket as gp, goalrun, goalstate as gs, goalwhy, needsyou
+from umwayi import agents, goalpacket as gp, goalrun, goalstate as gs, goalwhy, needsyou
 
 COPILOT = "I couldn't edit or commit a.txt: both the patch and shell write were denied because interactive approval isn't available."
 CURLY = COPILOT.replace("'", "’")
@@ -54,6 +54,13 @@ class Detector(unittest.TestCase):
 
 
 class Run(unittest.TestCase):
+    def setUp(self):
+        # `goalrun._exit_class_of` reads the module wide last route (`agents._LAST_ROUTE`): an earlier test of the same process (test_g0449 leaves
+        # `limit=True`) made this run read as a usage limit and end with no denial (seen in a CI shard after the shards were reassigned).
+        saved = dict(agents._LAST_ROUTE)
+        agents._LAST_ROUTE.clear()
+        self.addCleanup(lambda: (agents._LAST_ROUTE.clear(), agents._LAST_ROUTE.update(saved)))
+
     def go(self, code, lines):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

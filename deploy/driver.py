@@ -594,6 +594,8 @@ class Driver:
                 stopped.append(goal)
                 if goal in unplanned:
                     self.out(f"Project {self.p.id}: goal {goal} had no plan for more than {NO_PLAN_DAYS} day, so the panel stopped it.")
+                else:  # G-0660: the reason of an old plan, in a line of its own (e2e30 read1 #17)
+                    self.out(f"Project {self.p.id}: goal {goal} had a plan that waited for approval, and a goal with a higher number was approved since, so the panel stopped it.")
                 try:
                     logbook.append(self.root, logbook.Entry(
                         shadow.log_today(self.root, self.today()), "umwayi deploy",
@@ -745,6 +747,19 @@ class Driver:
             while proc.poll() is None and self.mono() < end:
                 self.sleep(1)
 
+    def _collect_research(self) -> None:
+        """G-0657: the research step for the project's main goal text, before the loops start (a plan and a build carry the
+        stored research). It never stops a slice; with UMWAYI_RESEARCH=0 it does nothing."""
+        try:
+            from deploy import maingoal, researchstep
+            text = (self.root / maingoal.FILE).read_text(encoding="utf-8") if (self.root / maingoal.FILE).is_file() else ""
+            if text:
+                today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+                researchstep.ensure(self.root, maingoal._research_topic(text), today,
+                                    out=lambda line: self.out(f"[{self.p.id}] {line}"), environ=self.environ)
+        except Exception:  # noqa: BLE001
+            pass
+
     def _start(self, env, argv=None):
         stop = getattr(self, "_loop_deadline", None)
         if stop is not None:  # G-0501: the loop does not start a build it has no time to finish (MIN_BUILD_START_S there)
@@ -795,6 +810,7 @@ class Driver:
         if lanes:
             envs.append(dict(env, **{LANE_ENV: "plan", LOOP_ENV: "plan-1"}))
         self._loop_deadline = deadline
+        self._collect_research()  # G-0657: research is stored before a loop plans or builds
         kids = [self._start(e) for e in envs]
         for e in envs:
             self.out(f"[{self.p.id}] Loop {e[LOOP_ENV]} started")
@@ -906,6 +922,19 @@ class Driver:
         except Exception:  # noqa: BLE001
             pass
 
+    def agent_results(self) -> None:
+        """G-0659 (owner 2026-12-25): the table of the agents that worked in this slice, from the run records, and the same table in
+        `.umwayi/agent-results/DATE.md`. Fixed words and numbers only. A failure never stops the slice."""
+        try:
+            from umwayi import agentresults, agents
+            roster = [(a.name, a.platform) for a in agents.load(self.root)]
+            lines = agentresults.slice_lines(self.root, roster)
+            for line in lines:
+                self.out(line)
+            agentresults.write_file(self.root, lines, self.today())
+        except Exception:  # noqa: BLE001
+            pass
+
     def _timed(self, phase, fn):
         """G-0485: run `fn` and add its seconds (this driver's clock) to the panel phase `phase`."""
         start = self.mono()
@@ -979,7 +1008,6 @@ class Driver:
         self._slice_why = result.reason  # G-0468: `queue_turn` reads how the loop ended
         self._queued_before = self.queued_tasks()  # G-0556: what the panel step makes startable is told from this
         self.seat_summary()
-        self.cost_summary()
         self.review_wait()  # the review lane of this slice ends before the steps after it: never two at once
         self.make_clip()
         again = 0
@@ -1002,6 +1030,22 @@ class Driver:
         self.maybe_scan()  # muse try 6, step 15: at most one scan a day, in an idle pass only, code only
         self.maybe_scan_dead()  # G-0505: the daily dead code scan feeds queue rows to goal creation
         return result
+
+    def shadow_fix_wait(self, goal, task, voted, file) -> bool:
+        """G-0653: in shadow mode a wait that the panel cannot answer by a vote goes to the fix path (`panelstep.shadow_fix`). True when the
+        panel took it. A wait that stays with the user says why once (`shadowresolve.LINE_STAYS`)."""
+        from deploy import panelstep
+        from umwayi import shadowresolve
+        got = panelstep.shadow_fix(str(self.root), goal, task, voted=voted, auto=bool(getattr(self.p, "panel_approves", False)), environ=self.environ,
+                                   out=self.out, rows=shadow.read_rows(file), needed=self.p.panel_after)
+        if got is None:
+            return False
+        if got[0] == "user":
+            if (goal, task) not in self.__dict__.setdefault("_stays_said", set()):
+                self._stays_said.add((goal, task))
+                self.out(shadowresolve.LINE_STAYS % (goal, task, panelstep.reason_of(str(self.root), goal, task), got[1]))
+            return False
+        return True
 
     def slice_early_line(self, result) -> None:
         """Q-1258: the loop ended by itself with loop time left, and no restart follows: one fixed line says why the slice has nothing more to start.
@@ -1032,11 +1076,13 @@ class Driver:
                  + (f", {slice_turns} in this slice" if slice_turns > self._answer_turns[0] else ""))
         skips = getattr(self, "_answer_skips", [])
         if skips:  # G-0525: e2e 16 said `answers 0 of 2` and not why
-            self.out("Panel answers not taken: " + ", ".join(skips[:8]) + ".")
+            self.out("Panel answers not taken: " + ", ".join(skips[:8]) + (f", and {len(skips) - 8} more" if len(skips) > 8 else "") + ".")  # G-0653: none is dropped
             whys = getattr(self, "_answer_whys", [])
             if whys:  # G-0610: why a voted wait stays with the owner, one fixed phrase per task
-                self.out("Panel answers left to the owner, why: " + "; ".join(whys[:8]) + ".")
+                self.out("Panel answers left to the owner, why: " + "; ".join(whys[:8]) + (f"; and {len(whys) - 8} more" if len(whys) > 8 else "") + ".")
             self._answer_whys = []
+        self.cost_summary()  # G-0655: with the slice summary above, not between the loop end and the panel steps
+        self.agent_results()  # G-0659: after the slice summary, the table of each agent's runs
 
     def loop_has_work(self) -> bool:
         """G-0496: True when a goal task is queued or an open task row waits in the queue, what `goal next` would take. Read only."""
@@ -1812,7 +1858,7 @@ class Driver:
                 jl = judgelog.JudgeLog(self.out)  # G-0385 (Q-1129): what each judge did is said, for the default judge run only
                 what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw, **more_of(guide, also),
                                                 **({"run": jl.run, "recheck_ok": rc} if plan is None else {}))
-                self.out(f"Panel plan {goal}: {what}.")  # G-0538: what the vote of a plan ended in, one fixed word
+                self.out(panelstep.plan_verdict_line(str(self.root), goal, what))  # G-0538, G-0653: one line, the verdict and where the plan went
                 jl.summary(f"goal {goal}")
                 if auto and what == "replan":
                     self.stop_refused_plan(goal, why="its plan was refused and is made again from its row")  # G-0437
@@ -1856,11 +1902,17 @@ class Driver:
                         self._answer_skips.append(f"{goal} {task} handed_to_goal_creation")
                         continue
                     if not (auto and self.silent_retry_due(file, goal, task)):  # G-0536: a silent vote is no vote
+                        if self.shadow_fix_wait(goal, task, True, file):  # G-0653: shadow mode: a voted wait that still waits goes to the fix path
+                            self._answer_skips.append(f"{goal} {task} handed_to_goal_creation")
+                            continue
                         self._answer_skips.append(f"{goal} {task} already_voted")
                         self.__dict__.setdefault("_answer_whys", []).append(f"{goal} {task} {panelstep.owner_why_of(str(self.root), goal, task)}")  # G-0610
                         continue
                 if (only := panelstep.owner_only(str(self.root), goal, task, auto=auto, environ=self.environ, rows=shadow.read_rows(file),
                                                  needed=self.p.panel_after)) is not None:  # G-0618: no judge run on a wait the panel can never answer
+                    if self.shadow_fix_wait(goal, task, False, file):  # G-0653: shadow mode: it goes to the fix path, not to the owner
+                        self._answer_skips.append(f"{goal} {task} handed_to_goal_creation")
+                        continue
                     self._answer_skips.append(f"{goal} {task} owner_decides")
                     self._answer_whys.append(f"{goal} {task} {only[1]}")
                     if (goal, task) not in self.__dict__.setdefault("_owner_only_said", set()):

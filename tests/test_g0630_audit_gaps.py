@@ -23,7 +23,7 @@ class GuideRepeatOnce(unittest.TestCase):
                 mock.patch("umwayi.roleseats.mark_guide_tried"):
             goalloop._note_guide(ctx, "u-guide")
             goalloop._note_guide(ctx, "u-guide")
-        self.assertEqual(said, ["Role rotation: u-guide held guide last time and is the only candidate left."])
+        self.assertEqual(said, [rolerotation.LINE_REPEAT % ("u-guide", "guide")])
 
 
 if __name__ == "__main__":

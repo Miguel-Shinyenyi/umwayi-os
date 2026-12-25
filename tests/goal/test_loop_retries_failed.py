@@ -6,6 +6,7 @@ from unittest import mock
 
 from tests.goal import cmdsupport as cs
 from tests.goal import runsupport as rs
+from umwayi import goal as gl
 from umwayi import goalfix, goallog, goalloop, needsyou
 from umwayi import goalstate as gs
 
@@ -84,7 +85,7 @@ class WaitingListTests(cs.CmdCase):
         with mock.patch.object(needsyou, "enabled", lambda environ=None: False):  # G-0619: with the panel on, a plan no vote has read is the panel's
             lines = goalloop.waiting_for_owner(self.ctx())
         self.assertEqual(lines, [
-            f"the plan of goal {waiting}: umwayi goal show {waiting}, then umwayi goal approve {waiting} ...",
+            f"the plan of goal {waiting}: umwayi goal show {waiting}, then {gl.APPROVE_COMMAND % waiting} (reason: no_panel_line)",  # G-0653
             f"goal {goal} task T-01 is in review and not published yet",
             f"goal {goal} task T-02 needs you (dirty): umwayi goal answer {goal} T-02 yes|no"])
 

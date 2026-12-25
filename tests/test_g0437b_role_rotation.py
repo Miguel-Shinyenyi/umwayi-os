@@ -64,7 +64,7 @@ class SeatTests(Planted):
         r = self.vote(names=names)
         self.assertEqual(r.judges, ("p-opencode", "p-muse"))
         self.assertEqual(r.repeats, ("judge2",), "judge2 had only muse left to take")
-        self.assertEqual(shadow.rotation_lines(r), ["Role rotation: p-muse held judge2 last time and is the only candidate left."])
+        self.assertEqual(shadow.rotation_lines(r), [rolerotation.LINE_REPEAT % ("p-muse", "judge2")])
         again = self.vote(names=names, key="k2")
         self.assertEqual(again.judges, ("p-muse", "p-opencode"))
         self.assertEqual(again.repeats, (), "with two helpers the seats swap and nobody sits twice")

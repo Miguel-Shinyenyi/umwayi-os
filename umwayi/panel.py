@@ -97,7 +97,7 @@ def owner_path_block(blocked) -> bool:
             and blocked.get("type") in NO_RULE_WRITE_TYPES)
 
 
-def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False, swap=False, unanimous=False, shadow=False) -> bool:
+def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False, swap=False, unanimous=False, shadow=False, retest=False) -> bool:
     """May the panel answer a task that needs the owner? A retry (busy, stale) as before; once for a task, an
     `ask` whose block is `read_only_block`; and, once for a task, a `leftover` wait that is `plain`: the caller looked
     and nothing is left over but the task's own branch (`panelstep.plain_leftover`), so a yes only starts the task again
@@ -109,13 +109,16 @@ def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False
     G-0620 (the owner in chat, 2026-12-25): an `unclear` wait with a passed tester is also answered on a later wait when
     `unanimous` (both judges said accept), and, once for a task, an `ask` wait is answered when `no_rule_write(blocked)`.
     G-0631 (the owner in chat, 2026-12-25): in shadow mode (`shadow` True) an owner path block is answered too, after a backup
-    (`panelbackup`). A block with the answer No (a rule) is never answered here, in shadow mode or not."""
+    (`panelbackup`). A block with the answer No (a rule) is never answered here, in shadow mode or not.
+    G-0653: in shadow mode an `unclear` wait is also answered once (`earlier` 0) when `retest`: the caller found every recorded check unclear and
+    another tester on another route (`needsyou.next_tester`); the yes starts the task again with that tester."""
     if reason == "fix_cap":
         return swap is True and earlier == 0
     if reason == PLAIN_REASON:
         return plain is True and earlier == 0
     if reason == "unclear":
-        return (tester_passed is True and (earlier == 0 or unanimous is True)) or (shadow is True and shadowresolve.unclear_ok(earlier, unanimous))  # G-0646
+        return ((tester_passed is True and (earlier == 0 or unanimous is True)) or (shadow is True and shadowresolve.unclear_ok(earlier, unanimous))  # G-0646
+                or (shadow is True and retest is True and earlier == 0))  # G-0653
     return reason in ANSWER_REASONS or (reason == "ask" and earlier == 0 and (read_only_block(blocked) or no_rule_write(blocked)
                                                                       or (shadow is True and (owner_path_block(blocked)
                                                                                               or shadowresolve.ask_ok(blocked)))))  # G-0646
@@ -580,6 +583,21 @@ def may_turn_on(rows, cls: str, needed: int = SHADOW_NEEDED) -> tuple:
     newest = mine[-needed:]
     fixed = any(r.get("panel") == MERGE and r.get("fixed_later") for r in mine)  # G-0418: a merge that needed a fix stays a block
     return (len(mine) >= needed and not fixed and all(r.get("match") is True for r in newest)), len(good)
+
+
+def shadow_gate_open(rows, cls: str, needed: int = SHADOW_NEEDED, shadow: bool = False) -> bool:
+    """G-0651 (the owner, 2026-12-25: shadow mode should iterate and solve, not wait for rows): the one test of the track
+    record gate. In shadow mode no owner decision ever arrives, so the rows never settle and the gate would hold for ever:
+    it is open there, and every other condition of the act (two accepts, backup, veto window, CI, Yes rule, kill switch)
+    still holds. Outside shadow mode it is `may_turn_on`."""
+    return True if shadow else may_turn_on(rows, cls, needed)[0]
+
+
+def gate_words(rows, cls: str, needed: int = SHADOW_NEEDED) -> str:
+    """The plain words of a closed track record gate (G-0651): how many agreeing rows there are and when the panel acts alone."""
+    if not needed_ok(needed):
+        needed = SHADOW_NEEDED
+    return f"the panel has {may_turn_on(rows, cls, needed)[1]} of {needed} agreeing {cls} rows, it acts alone after {needed}"  # G-0658: a comma, not a semicolon: `notify.safe` refuses a semicolon and the notice was never sent
 
 
 def votes_of(roles: Roles, first, second) -> list:

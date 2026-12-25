@@ -27,7 +27,7 @@ MONTH_SPAN_S = 30 * 86400  # the calendar month window counts a month back, not 
 RESERVE_SHARE = 0.7  # another helper must have less than this share of the most used helper's runs
 MIN_FOR_RESERVE = 3  # helpers needed before the reserve rule applies
 LINE_USE = "Helper window use: "
-LINE_KEPT = "Draw: %s kept in reserve (%d runs in its window, others have less)"
+LINE_KEPT = "Draw: %s is last in the draw order, so it sits in only when no other helper can (%d runs in its window, others have less)"  # G-0654: not the word reserve, which is the third judge seat
 MAX_LINES = 12
 
 

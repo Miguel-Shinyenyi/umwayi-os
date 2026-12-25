@@ -14,10 +14,10 @@ from umwayi import goalpacket as gp
 from umwayi import goalrun as gr
 from umwayi import goalstate as gs
 
-# The paths of tools/generated_files.json (tests/test_g0564_cross_goal.py keeps this list equal to it).
-GENERATED = ("docs/status-log.md", "docs/status-log-archive.md", "docs/KNOWN-LIMITS.md", "tools/ci_map.json",
-             "tools/ci_shards.json", "tools/ci_map_table.md", "ui/src/data/cli-map.json", "ui/dist/build.json")
-LOCK_FILES = ("package-lock.json", "yarn.lock", "poetry.lock", "uv.lock", "Pipfile.lock")
+# G-0656: ONE list for both checks. goalrun owns it (goalrun.SERIAL_SHARED is the paths of tools/generated_files.json, pinned by
+# tests/test_g0564_cross_goal.py); goalfiles reads it, because goalfiles imports goalrun and not the other way round.
+GENERATED = gr.SERIAL_SHARED
+LOCK_FILES = gr.SERIAL_LOCK_NAMES
 BUSY_STATES = ("running", "in review")  # a task of another goal that has not merged: its files are still in use
 MAX_NAMED = 3  # the most files a skip line names
 
@@ -27,7 +27,7 @@ def shared(path) -> bool:
     if not isinstance(path, str):
         return False
     norm = path.replace("\\", "/").lstrip("/")
-    if norm in GENERATED or norm.rsplit("/", 1)[-1] in LOCK_FILES:
+    if norm in GENERATED or norm.endswith(".lock") or norm.rsplit("/", 1)[-1] in LOCK_FILES:
         return True
     return gp.protected_entry(norm) is not None
 

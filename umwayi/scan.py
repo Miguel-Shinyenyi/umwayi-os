@@ -1510,8 +1510,10 @@ def maybe_scan(root, home, today: str, out=print, is_idle=None) -> bool:
             atomic_write(stamp, json.dumps({"day": today, "scan": report["id"]}).encode("utf-8"))
         except OSError:
             pass
-        out(f"Project scan {report['id']}: {len(report.get('findings', []))} findings, "
-            f"{len(report.get('rows_added', []))} new rows.")
+        found, added = len(report.get("findings", [])), len(report.get("rows_added", []))
+        rest = (f" The other {found - added} have no new row: a row exists already, the finding is not a queue row, or "
+                f"at most {SCAN_ROWS_MAX} rows are made a scan.") if found > added else ""  # G-0655: say why most findings have no row
+        out(f"Project scan {report['id']}: {found} findings, {added} new rows.{rest}")
         return True
     except Exception as e:  # noqa: BLE001  a failed scan never stops the slice
         try:

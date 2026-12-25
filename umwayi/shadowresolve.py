@@ -45,6 +45,32 @@ def unclear_ok(earlier, unanimous) -> bool:
     return earlier == 0 and unanimous is True
 
 
+# G-0653 (owner, 2026-12-25: "shadow mode should not require the user at all"): a wait that the panel cannot answer by a vote (a second wait, a
+# tester that did not pass, an ask the panel already voted on) is not sent to the owner. It goes to the fix path: a gap row for goal creation, which
+# plans the missing step. Only these reasons, and only when no rule said No and no owner cause is on the task.
+GAP_WAITS = ("ask", "unclear")
+LINE_TO_FIX = ("Panel (shadow mode, no user): goal %s task %s, reason %s, goes to the fix path (%s), not to the owner; "
+               "gap row %s is with goal creation (round %d of %d).")
+LINE_STAYS = "Panel (shadow mode, no user): goal %s task %s, reason %s, stays with the user: %s."
+
+
+def gap_wait_ok(reason, blocked) -> bool:
+    """True for a wait of `GAP_WAITS` that the fix path may take: not an ask where a rule said No or where the rule is a named action (publish,
+    money, push). Those stay with the user (`STILL_USER`)."""
+    if reason == "unclear":
+        return True
+    if reason != "ask":
+        return False
+    if blocked is None:
+        return True
+    return isinstance(blocked, dict) and blocked.get("answer") != "No" and ask_ok(blocked)
+
+
+def unclear_retry_ok(earlier, verdicts) -> bool:
+    """G-0653: an `unclear` wait whose recorded checks were ALL unclear gets one more tester, on another route, once (`earlier` 0)."""
+    return earlier == 0 and len(verdicts) > 0 and all(v == "unclear" for v in verdicts)
+
+
 # Queue words that are rules about the project and its guards, not a named action. In shadow mode a row with only these is answered by two
 # matching judges with a backup of queue.md. Every other word of `queuedecide.NEVER` (secret, key, token, password, money, public, post,
 # publish, delete, destroy) stays a recommendation.

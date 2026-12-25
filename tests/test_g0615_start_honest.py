@@ -9,7 +9,7 @@ from umwayi import budget, goal, goalloop
 class WordingTest(unittest.TestCase):
     def test_plan_budget_with_something_left_is_not_spent(self):
         line = budget.open_pass_text("plan", 20, 20, 600)
-        self.assertIn("the plan budget has 20 UU left of 20 UU, under the per-run cap", line)
+        self.assertIn("the plan budget has 20 UU left of 20 UU, less than the per-run cap of", line)  # G-0655: the line says 'less than the per-run cap', it never said 'under' it and then started with the cap
         self.assertNotIn("is spent", line)
 
     def test_plan_budget_at_zero_is_spent(self):
@@ -29,8 +29,7 @@ class ReportTest(unittest.TestCase):
 class SliceEndTest(unittest.TestCase):
     def test_reasons_are_named(self):
         text = goalloop.slice_end_text(0, 747, 3, 2)
-        self.assertEqual(text, "Slice end: no PR because: no build could start (747 s left, a build needs 900 s); "
-                               "3 task(s) wait for your answer at ask; 2 wait for gap rows")
+        self.assertEqual(text, "Slice end: no PR because: 3 task(s) wait for your answer at ask; 2 wait for gap rows")  # G-0652: holds first, no clock
 
     def test_plain_reason_when_nothing_is_known(self):
         self.assertEqual(goalloop.slice_end_text(0, None, 0, 0), "Slice end: no PR because: no task could start")

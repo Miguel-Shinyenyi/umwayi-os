@@ -51,7 +51,7 @@ class ParserTests(unittest.TestCase):
     def test_every_shape_word_has_a_rule_text_and_no_other_word_does(self):
         self.assertEqual(set(gp.SHAPE_RULES), {"type", "field", "goal", "checks", "files", "prior_art_missing", "prior_art_name",
                                                "prior_art_where", "prior_art_copy", "prior_art_repeated",
-                                               "check_module_missing"})  # G-0395 added five, G-0611 one
+                                               "check_module_missing", "no_research"})  # G-0395 added five, G-0611 one, G-0657 one (no_research)
         for text in gp.SHAPE_RULES.values():
             self.assertTrue(text and "—" not in text)
 

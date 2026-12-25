@@ -11,7 +11,7 @@ from unittest import mock
 from tests.goal import cmdsupport as cs
 from tests.goal import test_goal_loop as tl
 from umwayi import goal as gl
-from umwayi import goalbudget, goalloop
+from umwayi import goalbudget, goalloop, roundloop
 from umwayi import goalstate as gs
 from umwayi import kill, taskqueue
 
@@ -55,7 +55,7 @@ class PlansOnceTests(ReadyCase):
         goal = self.g_ready(1)
         self.task_row()
         refuse = {"steps": [], "spend": 1, "exit": 2}
-        with mock.patch.object(goalloop, "PLAN_AGAIN_PASSES", 2):
+        with mock.patch.object(goalloop, "PLAN_AGAIN_PASSES", 2), mock.patch.object(roundloop, "ROUND_WAIT_S", 0):  # G-0652: a row's next round waits ROUND_WAIT_S after a refusal; this test is about the pass wait
             self.run_loop(goal, passes=12, scripts=[refuse] * 12)
         # pass 1 calls; the wait is then 4 passes (one miss), then 8 (two misses)
         self.assertEqual(len(self.calls), 2, self.calls)

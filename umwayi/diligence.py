@@ -16,9 +16,11 @@ BLOCK = (
     "1. Read the context file and the code map you are given first. Name the files you read. Do not guess a path or a name "
     "that the code map lists.\n"
     "2. Before you design a mechanism, look at how a current proven system solves the same problem (for example Linux, a "
-    "scheduler, a merge queue, a circuit breaker, git, or an open source tool this machine has). Use the CLIs here and your web "
-    "search. Do not rebuild what a tool already does.\n"
+    "scheduler, a merge queue, a circuit breaker, git, or an open source tool this machine has). Use the CLIs here. Web search: "
+    "`python3 -m deploy.websearch WORDS`. Do not rebuild what a tool already does.\n"
     "3. Do the small steps in order, run the checks and report their real output.\n"
+    "4. Build with the tests in mind: read the tests under tests/ that pin what you change and fit the change to them. Run only the "
+    "one test module you wrote. CI runs the rest.\n"
     "{tail}"
 )
 REPORT_TAIL = ("Near the end of your report print two lines: `Read: FILE, FILE` and "
@@ -42,10 +44,20 @@ JUDGE_BLOCK_PLAN = (
     "check can be run and would fail without the change. Never accept a plan only because it sounds right.\n"
 )
 
+# G-0656: the main goal talk. A member answers from research of current proven systems that fit what the owner wants, and says so.
+TALK_BLOCK = (
+    "Diligence of a panel member (fixed words from umwayi): before you answer, look at how current efficient systems solve what "
+    "the owner wants (a CLI on this machine or web search, only if you have one, and only to read). Name them and say what to "
+    "copy. Start `why` with `Prior art: SYSTEM, copied: WHAT` (or `Prior art: none found, because REASON`). Do not ask the owner "
+    "what you can find out yourself.\n"
+)
+
 
 def block(role: str = "builder") -> str:
     """The block of a role. The guide's answer is a plan that is parsed, so it gets no report lines; a builder and a tester do.
     A judge gets JUDGE_BLOCK instead, which the prompt of a vote adds outside its capped data blocks."""
     if role == "judge":
         return JUDGE_BLOCK
+    if role == "talk":
+        return TALK_BLOCK
     return BLOCK.format(tail=GUIDE_TAIL if role == "guide" else REPORT_TAIL)

@@ -303,6 +303,24 @@ def held_rows(root) -> list:
     return [r for r in taskqueue.open_tasks(root) if MARK in r.title and r.id not in free]
 
 
+def blocked_by(root, row_title) -> int:
+    """G-0652 (C1): how many tasks wait behind the gap row of this title: the unfinished tasks of the goal it names (nothing more of a
+    halted goal starts until the row is built). At least 1 for a row of a goal, 0 for a title with no goal. Reads only; never raises."""
+    try:
+        from umwayi import goalstate as gs
+        goal = str(row_title).split(" ", 1)[0]
+        if not _ID[0].match(goal):
+            return 0
+        n = 0
+        for task in gs.list_tasks(root, goal):
+            t = gs.read_task(root, goal, task)
+            if not t["dropped"] and t["state"] != "merged":
+                n += 1
+        return max(1, n)
+    except Exception:  # noqa: BLE001  no answer keeps the old order
+        return 0
+
+
 BLOCKED_WORD = "gap_rows_blocked"
 
 

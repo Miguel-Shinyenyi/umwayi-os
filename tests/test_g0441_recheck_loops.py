@@ -133,9 +133,12 @@ class QueueDecisionTests(RoundCase):
     def test_a_split_is_a_recheck_and_five_leave_it_to_the_owner(self):
         self.verdicts = {"muse-code": "accept", "opencode": "reject"}
         row = self.row("Rename the helper file")
+        cache = Path(self.root) / ".umwayi" / "judge-cache.json"
         for n in range(1, 5):
+            cache.unlink(missing_ok=True)  # G-0654: a recheck needs a new slice (another input); inside one slice a replay counts no round
             self.assertEqual(self.run_rows(), ["recheck"], (n, self.out))
             self.assertEqual(queuedecide.count(self.root, row.id), n)
+        cache.unlink(missing_ok=True)
         self.assertEqual(self.run_rows(), ["owner"])
         self.assertTrue(any(l == "Queue decision %s: goes to the owner (the judges did not agree in 5 rechecks)." % row.id for l in self.out))
         self.assertEqual(self.run_rows(), [])

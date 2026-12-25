@@ -72,6 +72,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/budget/test_status.py` | `adapters` |
 | `tests/budget/test_telemetry.py` | `adapters` |
 | `tests/budget/test_units.py` | `adapters` |
+| `tests/goal/test_already_done.py` | `umwayi.json` |
 | `tests/goal/test_answer_allowance.py` | `umwayi.json` |
 | `tests/goal/test_answer_rerun.py` | `umwayi.json` |
 | `tests/goal/test_answered_kept_branch.py` | `umwayi.json` |
@@ -340,6 +341,21 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0644_unanswered_ask.py` | `umwayi.json` |
 | `tests/test_g0645_handover_report.py` | `umwayi.json` |
 | `tests/test_g0646_shadow_no_user.py` | `docs`, `umwayi.json` |
+| `tests/test_g0648_panel_write_table.py` | `docs`, `rules.yaml`, `umwayi.json` |
+| `tests/test_g0648_shadow_default_and_backup.py` | `.github`, `jobs.yaml` |
+| `tests/test_g0649_goal_merge_shipped.py` | `adapters`, `rules.yaml`, `serve.rules.example.yaml` |
+| `tests/test_g0651_shadow_gate.py` | `umwayi.json` |
+| `tests/test_g0652_circular_wait.py` | `umwayi.json` |
+| `tests/test_g0653_shadow_no_wait.py` | `umwayi.json` |
+| `tests/test_g0654_panel_judges.py` | `umwayi.json` |
+| `tests/test_g0655_log_once.py` | `umwayi.json` |
+| `tests/test_g0655_loop_lines.py` | `umwayi.json` |
+| `tests/test_g0656_small_fixes.py` | `tools`, `umwayi.json` |
+| `tests/test_g0658_halt_words.py` | `umwayi.json` |
+| `tests/test_g0658_tester_retry_e2e.py` | `umwayi.json` |
+| `tests/test_g0660_budget_line_shadow.py` | `umwayi.json` |
+| `tests/test_g0660_lane_line_shadow.py` | `umwayi.json` |
+| `tests/test_g0660_slice_end_once.py` | `umwayi.json` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |

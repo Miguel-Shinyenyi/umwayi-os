@@ -316,5 +316,23 @@ def main(argv=None, out=print) -> int:
     return 0
 
 
+def result_text(result, now=None) -> str:
+    """G-0655: the end of a manual slice as lines with a time, not the raw dict of the project function. A result that is no dict
+    is shown as it is, after the time. Words, ids and numbers only (the dict holds nothing else)."""
+    import time as _time
+    stamp = _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime(now))
+    if not isinstance(result, dict):
+        return f"{stamp} Slice ended: {result}"
+    why = f", why {result['why']}" if result.get("why") else ""
+    lines = [f"{stamp} Project {result.get('project')} ({result.get('label')}): slice ended, exit {result.get('exit')}{why}; "
+             f"snapshot restored {result.get('restored')}, saved {result.get('saved')}"]
+    if result.get("helpers"):
+        lines.append(f"{stamp} Helpers: {result['helpers']}")
+    rest = {k: v for k, v in result.items() if k not in ("project", "label", "exit", "restored", "saved", "why", "helpers") and v not in (None, "")}
+    for key in sorted(rest):
+        lines.append(f"{stamp} {key}: {rest[key]}")
+    return "\n".join(lines)
+
+
 if __name__ == "__main__":
     sys.exit(main())

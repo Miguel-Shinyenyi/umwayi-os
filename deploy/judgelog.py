@@ -141,6 +141,7 @@ class JudgeLog:
     def __init__(self, out, inner=None, clock=time.monotonic, retry=True):
         self.out, self.inner, self.clock = out, inner, clock
         self.asks, self.last, self.root = 0, {}, None
+        self.order = []  # G-0654: the order the judges of a round are named in, so two judges that run at once are still said in that order
         self.per, self.mark = {}, judgecache.reused()  # G-0640 (f): asks per judge in this vote; the cache reuses at its start
         self.retry, self.retried, self._again = retry, set(), None  # G-0415: one more ask per silent judge per vote
         self.unavailable, self.one_word = set(), set()  # G-0446: judges out for this vote; judges asked for one word
@@ -153,7 +154,9 @@ class JudgeLog:
         (`deploy/judgeslice.py`); one that answered starts its count again."""
         self.bad.pop(agent, None)
         self.hard.discard(agent)
+        asks_before, began = self.per.get(agent, 0), time.monotonic()  # G-0659: not self.clock(): a test clock is a fixed list that a second read would run out
         text = self._run(root, agent, prompt, *args, **kw)
+        self._record_result(root, agent, asks_before, began)
         try:
             if isinstance(root, (str, bytes)) or hasattr(root, "__fspath__"):
                 if self.bad.get(agent) is True:
@@ -164,6 +167,26 @@ class JudgeLog:
         except Exception:  # noqa: BLE001  the count never breaks a vote
             pass
         return text
+
+    def _record_result(self, root, agent, asks_before, began) -> None:
+        """G-0659: one record line of this judge run for the slice's agent results table. A seat that was not asked leaves none."""
+        try:
+            if self.per.get(agent, 0) <= asks_before or not (isinstance(root, (str, bytes)) or hasattr(root, "__fspath__")):
+                return
+            from umwayi import agentresults
+            if self.last.get(agent) is not None and self.bad.get(agent) is not True:
+                word = agentresults.OK
+            elif agent in judgelimit.out_today(root):
+                word = "usage_limit"
+            elif agent in self.hard:
+                word = "sign_in"
+            elif self.bad.get(agent) is True:
+                word = "timeout" if agent in self.unavailable else "exit_nonzero"
+            else:
+                word = "unclear"
+            agentresults.record(root, agent, "judge", word, time.monotonic() - began)
+        except Exception:  # noqa: BLE001  a record never breaks a vote
+            pass
 
     def _run(self, root, agent, prompt, *args, **kw):
         self._again = None
@@ -414,13 +437,20 @@ class JudgeLog:
         except Exception:  # noqa: BLE001  a line about a judge never breaks a vote
             pass
 
+    def expect(self, *agents) -> None:
+        """G-0654: name the judges of a round before they run, in the order the vote says them. Never raises."""
+        for a in agents:
+            if a not in self.order:
+                self.order.append(a)
+
     def summary(self, subject: str) -> None:
         """One line with every judge asked and what each said; nothing when no judge was asked through this wrapper."""
         try:
             if not self.asks:
                 return
             parts = []
-            for agent, v in self.last.items():
+            rank = {a: i for i, a in enumerate(self.order)}
+            for agent, v in sorted(self.last.items(), key=lambda kv: rank.get(kv[0], len(rank))):
                 parts.append(f"{agent} silent" if v is None else f"{agent} {v.verdict} ({_codes(v) or 'no code'})")
             more = []  # G-0640 (f): why the number is what it is
             if self.asks > 3 and len(self.per) > 1:

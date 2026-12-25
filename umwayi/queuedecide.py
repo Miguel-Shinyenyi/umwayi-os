@@ -63,6 +63,8 @@ LINE_RULE_CLOSED = "Queue decision %s: closed, a rule now allows agent_run of %s
 CLOSE_REASON = "a rule in rules.yaml now says Yes to agent_run of this agent"
 _START_TITLE = re.compile(r"Start agent ([A-Za-z0-9][A-Za-z0-9_.-]{0,63}) \((run|chat)\)\?")
 LINE_RECHECK = "Queue decision %s: the judges did not agree or did not answer, recheck %d of %d."
+LINE_RECHECK_SPLIT = "Queue decision %s: the judges did not agree (one accept, one reject), recheck %d of %d."  # G-0654
+LINE_RECHECK_SILENT = "Queue decision %s: a judge gave no verdict, recheck %d of %d."  # G-0654
 ENV = "UMWAYI_NEEDS_YOU_PANEL"
 
 
@@ -260,7 +262,7 @@ def settle(root, row, first, second, judges, when, out, allowed=lambda row_id: F
         if used is None or used >= MAX_RECHECKS:
             out(LINE_OWNER % (row.id, f"the judges did not agree in {MAX_RECHECKS} rechecks"))
             return "owner"
-        out(LINE_RECHECK % (row.id, used, MAX_RECHECKS))
+        out((LINE_RECHECK_SILENT if first is None or second is None else LINE_RECHECK_SPLIT) % (row.id, used, MAX_RECHECKS))  # G-0654: the cause
         return "recheck"
     word = kept_word(row, shadow)  # G-0646
     if word is not None:  # the loop ran; the result is a recommendation only

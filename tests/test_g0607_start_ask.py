@@ -21,7 +21,7 @@ class OpenPassWordTests(unittest.TestCase):
     def test_left_above_zero_says_left_not_spent(self):
         line = budget.open_pass_text("task", 120, 120, 600)
         self.assertNotIn("is spent", line)
-        self.assertIn("task budget has 120 UU left of 120 UU, under the per-run cap", line)
+        self.assertIn("task budget has 120 UU left of 120 UU, less than the per-run cap of 600 UU", line)  # G-0655: the line says 'less than the per-run cap', it never said 'under' it and then started with the cap
         self.assertIn("per-run cap of 600 UU", line)
         self.assertIn("budget mode is open", line)
 
@@ -31,7 +31,7 @@ class OpenPassWordTests(unittest.TestCase):
 
     def test_day_figure_without_a_budget(self):
         line = budget.open_pass_text("day", 40, None, 100)
-        self.assertIn("day budget has 40 UU left, under the per-run cap", line)
+        self.assertIn("day budget has 40 UU left, less than the per-run cap of", line)
 
 
 class StepBudgetLineTests(goalsupport.GoalCase):
@@ -45,7 +45,7 @@ class StepBudgetLineTests(goalsupport.GoalCase):
         cap, _before = run.step_budget("builder", "claude-build", "claude-code")
         self.assertEqual(cap, 100)
         self.assertEqual(len(lines), 1)
-        self.assertIn("has 20 UU left of 30 UU, under the per-run cap", lines[0])
+        self.assertIn("has 20 UU left of 30 UU, less than the per-run cap of", lines[0])
         self.assertNotIn("is spent", lines[0])
 
 

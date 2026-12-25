@@ -33,7 +33,7 @@ from pathlib import Path
 
 from deploy import judgeprime, notify, testmode
 from deploy.shadow_report import append_run_record, run_record  # noqa: F401  one JSONL run record per task run
-from umwayi import diligence, panel
+from umwayi import diligence, panel, panelbackup
 
 TOOL = str(Path(__file__).resolve().parent.parent)
 RESULTS = "panel-shadow.jsonl"
@@ -869,6 +869,43 @@ def headroom_ticks(root, helpers, ticks) -> dict:
         return ticks
 
 
+def _gets_main_goal(root, name) -> bool:
+    """G-0654: True when the data rule lets the helper read the main goal (`datarule.reads_user_text`). A fault says True: nothing moves."""
+    try:
+        from umwayi.datarule import reads_user_text
+        return bool(reads_user_text(root, name))
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def prefer_informed(roles, members, author_platform, informed) -> panel.Roles:
+    """G-0654 (e2e30: u-copilot sat as judge without the main goal, its `not_the_goal` rejects were thrown away, and a guide that has the
+    main goal sat out). A seated judge without the main goal (`informed(name)` False) gives its seat to the reserve, or else to another
+    member (a name of `members`, pairs of name and platform) that has it, never one of the author's helper and never of the helper of the
+    other judge. The data rule is not loosened: nobody gets the goal who did not get it before. With no such member the roles stay.
+    A swap that cannot be made keeps the draw as it was. Pure but for `informed`."""
+    try:
+        plat = dict(members)
+        judges = list(roles.judges)
+        reserve = roles.reserve
+        for pos in (0, 1):
+            if informed(judges[pos]):
+                continue
+            other = judges[1 - pos]
+            pool = ([reserve] if reserve else []) + [n for n, p in members if n not in judges and n != reserve]
+            for cand in pool:
+                if informed(cand) and plat.get(cand) not in (author_platform, plat.get(other)):
+                    if cand == reserve:  # the reserve moves up, the judge that gave up its seat waits in reserve
+                        reserve = judges[pos]
+                    judges[pos] = cand
+                    break
+        if tuple(judges) == tuple(roles.judges):
+            return roles
+        return panel.Roles(roles.builder, tuple(judges), roles.same_helper, reserve, roles.vote, roles.constant, roles.repeats)
+    except Exception:  # noqa: BLE001
+        return roles
+
+
 def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Roles:
     """The roles when the author is already known (a pull request, a plan, a task that waits). With `root` the judges are
     found by helper (`panel.pick`): the author's helper gives none, each other helper gives one of its agents on the
@@ -900,6 +937,7 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
     roles = panel.pick(seed, key, builder, mine, members, pool=judge_pool(), vote=next_vote(root, seed),
                        last=rolerotation.last_helpers(root),  # G-0437: no constant seat; no helper twice in a row in one seat
                        used=headroom_ticks(root, [p for _n, p in members], rolerotation.used(root, "judge")))  # G-0446: the helper that held any judge seat longest ago sits first; G-0546: after the fewest runs in its window
+    roles = prefer_informed(roles, members, mine, lambda n: _gets_main_goal(root, n))  # G-0654: a judge with the main goal sits before one without
     if roles.vote is not None:
         plat = dict(members)
         for seat, name in (("judge1", roles.judges[0]), ("judge2", roles.judges[1]), ("reserve", roles.reserve)):
@@ -1568,6 +1606,17 @@ def append_row(file, row: dict) -> None:
         f.write(json.dumps(row, sort_keys=True) + "\n")
 
 
+def _plan_outcome(root, goal):
+    """G-0651 (canary analysis: promote or roll back on the measured outcome, not on a person's click): what the owner would
+    have said about a plan the panel approved, read from its tasks. Any task `failed` or `stopped` is a No; every task
+    `merged` is a Yes; else None, so the row stays pending until the tasks end."""
+    from umwayi import goalstate as gs
+    states = [gs.read_task(Path(root), goal, t)["state"] for t in gs.list_tasks(root, goal)]
+    if any(x in ("failed", "stopped") for x in states):
+        return False
+    return True if states and all(x == "merged" for x in states) else None
+
+
 def settle(root, file=RESULTS) -> int:
     """Fill in what the owner really did for the vote rows that still wait for it: a plan that is approved now is a yes,
     one that was stopped, refused or timed out is a no; a task that left `needs owner` for `queued` was answered yes,
@@ -1587,6 +1636,8 @@ def settle(root, file=RESULTS) -> int:
             g = gs.read_goal(Path(root), parts[1])
             if parts[0] == "plan":
                 yes = True if g.get("approved") else (False if g.get("stopped") or g.get("refused") or g.get("plan") is None else None)
+                if yes and panelbackup.shadow_on(root):
+                    yes = _plan_outcome(root, parts[1])  # G-0651: no owner decision comes in shadow mode, the outcome is the match
             else:
                 state = gs.read_task(Path(root), parts[1], parts[2])["state"]
                 yes = None if state == "needs owner" else state != "stopped"
