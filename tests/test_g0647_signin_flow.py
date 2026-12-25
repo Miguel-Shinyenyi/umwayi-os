@@ -150,7 +150,7 @@ class Flow(unittest.TestCase):
 
     def test_e_own_notice_is_not_read_as_an_answer(self):
         self.mark()
-        self.run_step(lambda c: False, fetch=self.fetch_of(signinwatch.TEXT % ("droid", "droid")))
+        self.run_step(lambda c: False, fetch=self.fetch_of(signinwatch.TEXT % ("droid", "droid", "droid")))
         self.assertEqual(self.drawn() != {}, True)
 
     # f: continue

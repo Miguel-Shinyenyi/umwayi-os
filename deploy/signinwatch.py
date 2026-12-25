@@ -29,19 +29,20 @@ SKIP_S = 2 * 3600  # `skip` pauses the notice and the probe of a helper for this
 MAX_PROBES = 3  # helpers probed in one step
 MAX_REPLIES = 50
 STATE_FILE = "signin-watch.json"
-_WORD = re.compile(r"(?i)\s*(done|skip)(?:\s+([a-z0-9-]{2,24}))?\s*")
+_WORD = re.compile(r"(?i)(done|skip)(?:[ \t]+([a-z0-9-]{2,24}))?")  # one line: spaces and tabs only, no newline between the words
 _CLI = re.compile(r"[a-z0-9-]{2,24}")
 LINE_TOLD = "Sign in watch: told the owner once about %s (next notice after %d hours)."
 LINE_BACK = "Sign in watch: %s is signed in again, its agents are drawn again."
 LINE_STILL = "Sign in watch: %s still not signed in (checked by the probe)."
 LINE_REPLY = "Sign in watch: reply %s read for %s."
 TEXT = ("Sign in needed for %s. In the Modal login shell, or on the Mac, run python3 -m deploy.signin_assist --only %s. "
-        "Reply done when finished, or skip to pause. Umwayi checks by itself too.")
+        "Reply done when finished, or skip to stop asking about %s for 2 hours. Nothing pauses: umwayi keeps working "
+        "with the other agents and checks by itself too.")
 
 
 def parse_reply(text, clis) -> tuple | None:
     """(word, cli or None) for a reply of one word `done` or `skip`, optionally with the name of one helper in `clis`; None otherwise."""
-    m = _WORD.fullmatch(text) if isinstance(text, str) and len(text) <= 60 else None
+    m = _WORD.fullmatch(text.strip()) if isinstance(text, str) and len(text) <= 60 else None
     if not m:
         return None
     word, cli = m.group(1).lower(), (m.group(2) or "").lower() or None
@@ -174,7 +175,7 @@ def _step(root, state_path, environ, now, probe, out, post, fetch, home, just_ch
     waiting = [c for c in out_clis if c in rows]
     ask = [c for c in waiting if rows[c].get("skip_until", 0) <= now and now - rows[c].get("asked", -COOLDOWN_S) >= COOLDOWN_S]
     for cli in ask:  # one notice for each helper, so the command names it
-        text = TEXT % (cli, cli)
+        text = TEXT % (cli, cli, cli)
         sent = notify.send(notify.Message(f"signin:{cli}:{int(now) // COOLDOWN_S}", "owner", text), environ,
                            **({} if post is None else {"post": post}))
         rows[cli]["asked"] = int(now)  # remembered even when no topic is set, so the log is not filled

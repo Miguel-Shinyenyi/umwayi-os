@@ -38,6 +38,9 @@ USER_ID = re.compile(r"[0-9a-f]{16}")
 TIMEOUT_S = 60
 PROBE_TIMEOUT_S = 150
 SIGNED, NOT_SIGNED, UNKNOWN = "signed in", "not signed in", "not known"
+OUT_OF_USAGE = "out of free usage"  # G-0655: the probe's answer is a 402: the sign in is fine, the free usage is spent
+USAGE_402 = re.compile(r"(?i)\b402\b|free usage|payment required")
+SIGNIN_WORDS = re.compile(r"(?i)not\s+(?:logged|signed)\s*in|log ?in (?:again|required)|unauthori[sz]ed|\b401\b")
 MAX_TEXT = 16 * 1024
 PROGRAM = {"cursor": "agent", "bedrock": "aws"}  # the program of a CLI when its name is not the program's
 
@@ -179,6 +182,8 @@ def state_of(cli, home, env, runner=subprocess.run, which=None) -> str:
         return SIGNED if code == 0 else NOT_SIGNED
     if cli in PROBE:
         code, text, timed = run_status([path, *PROBE[cli]], env, runner, timeout=PROBE_TIMEOUT_S)
+        if code not in (0, None) and not timed and USAGE_402.search(text or "") and not SIGNIN_WORDS.search(text or ""):
+            return OUT_OF_USAGE  # G-0655: a helper that answers 402 is signed in and out of free usage: no sign in notice helps it
         return judge(code, text, timed)
     return UNKNOWN  # no probe for this CLI here: never signed in by a file
 

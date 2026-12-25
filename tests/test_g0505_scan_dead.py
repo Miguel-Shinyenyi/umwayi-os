@@ -72,7 +72,7 @@ class QueueTests(Case):
         self.add_dead(8)
         n, m = sd.run(self.root, WHEN, out=self.said.append)
         self.assertEqual((n, m), (9, 3))
-        self.assertEqual(self.said, ["Scan: 9 candidates, 3 rows queued"])
+        self.assertEqual(self.said, ["Dead code scan: 9 candidates, 3 rows queued"])  # G-0655: named apart from the project scan
         sd.run(self.root, WHEN, out=self.said.append)
         self.assertEqual(len(self.rows()), 5)
         sd.run(self.root, WHEN, out=self.said.append)
@@ -105,7 +105,7 @@ class DayTests(Case):
         self.add_dead(1)
         self.assertTrue(sd.maybe_run(self.root, self.home, WHEN, out=self.said.append))
         self.assertFalse(sd.maybe_run(self.root, self.home, WHEN, out=self.said.append))
-        self.assertEqual(self.said[-1], "Scan: skipped, done today")
+        self.assertEqual(self.said[-1], sd.LINE_SKIPPED)  # G-0655: the text names the dead code scan
         self.assertTrue(sd.maybe_run(self.root, self.home, "2026-12-24", out=self.said.append))
 
 

@@ -153,6 +153,12 @@ class GoalNextChecksTests(NextCase):
 class NoDuplicateWorkTests(NextCase):
     """The owner, 2026-12-12: a task that is already done is recognised, and no row is planned over and over."""
 
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(roundloop, "ROUND_WAIT_S", 0)  # G-0652: these rounds follow each other in one second
+        p.start()
+        self.addCleanup(p.stop)
+
     def covered(self):
         return [{"steps": [{"result": "UMWAYI-PLAN", "body": {"covered": True}}], "spend": 5}]
 

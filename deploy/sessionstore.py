@@ -115,8 +115,7 @@ def prime(home, store, seen: dict, now=time.monotonic) -> int:
                 continue
             seen[str(rel)] = sig
             seen["t:" + str(rel)] = stamp
-            if kind == "tree":
-                seen["d:" + str(rel)] = tree_digest(src)
+            seen["d:" + str(rel)] = tree_digest(src) if kind == "tree" else file_digest(src)  # G-0655: a database or file has a digest too
             count += 1
     except Exception:  # noqa: BLE001
         pass
@@ -143,6 +142,24 @@ def _signature(path: Path, kind: str):
         return (size, newest, total % (1 << 62))
     except OSError:
         return None
+
+
+def file_digest(path: Path):
+    """G-0655: a hash of the bytes of a database or file unit, with its `-wal` file when there is one (a SQLite change may sit there).
+    rsync reads only a file whose size or mtime moved; this is that second look: a unit whose metadata moved but whose bytes did
+    not (a database opened and closed, a `touch`) is not copied. None when it cannot be read."""
+    h = hashlib.sha256()
+    try:
+        for p in (path, path.with_name(path.name + "-wal")):
+            if not p.is_file():
+                continue
+            with open(p, "rb") as fh:
+                for block in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(block)
+            h.update(b"\0")
+    except OSError:
+        return None
+    return h.hexdigest()
 
 
 def credential_rows(db: Path) -> int:
@@ -241,10 +258,28 @@ def _copy_tree(src: Path, dest: Path, cap: int) -> int:
             total += st.st_size
     if total > cap:
         return -1
-    for full, _size in files:
+    written, keep = 0, set()
+    for full, size in files:
         rel = full.relative_to(src)
-        _write_atomic(dest / rel, lambda tmp, f=full: (shutil.copyfile(f, tmp), shutil.copystat(f, tmp)))
-    return total
+        keep.add(rel)
+        target = dest / rel
+        try:  # G-0655: the copy keeps the mtime (`copystat`), so a file with the same size and mtime is the one already stored
+            have, now = target.stat(), full.stat()
+            if have.st_size == now.st_size and have.st_mtime_ns == now.st_mtime_ns:
+                continue
+        except OSError:
+            pass
+        _write_atomic(target, lambda tmp, f=full: (shutil.copyfile(f, tmp), shutil.copystat(f, tmp)))
+        written += size
+    for dirpath, _dirs, names in os.walk(dest, followlinks=False):  # a file the source no longer holds goes, as the old rmtree did
+        for n in names:
+            gone = Path(dirpath) / n
+            if gone.relative_to(dest) not in keep:
+                try:
+                    gone.unlink()
+                except OSError:
+                    pass
+    return written
 
 
 def stat_regular(st) -> bool:
@@ -268,9 +303,9 @@ def _save_unit(store, unit):
     if kind == "file":
         _write_atomic(dest, lambda tmp: shutil.copyfile(src, tmp))
         return dest.stat().st_size
-    if dest.exists():
-        shutil.rmtree(dest, ignore_errors=True)
-    got = _copy_tree(src, dest, UNIT_CAP)
+    got = _copy_tree(src, dest, UNIT_CAP)  # G-0655: no rmtree first: a file that did not change is not written again
+    if got < 0:
+        shutil.rmtree(dest, ignore_errors=True)  # over the cap: nothing of it is kept, as before
     return None if got < 0 else got
 
 
@@ -294,8 +329,8 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
                 unchanged += 1
                 continue
             digest = None
-            if kind == "tree" and "d:" + str(rel) in seen:  # the metadata differs: read the bytes before copying 50 MB
-                digest = tree_digest(src)
+            if "d:" + str(rel) in seen:  # the metadata differs: read the bytes before copying 50 MB (G-0655: also a database or file)
+                digest = tree_digest(src) if kind == "tree" else file_digest(src)
                 if digest is not None and digest == seen["d:" + str(rel)]:
                     seen[str(rel)] = sig
                     unchanged += 1
@@ -304,14 +339,15 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
             if not force and last is not None and sig[0] > BIG_UNIT and stamp - last < BIG_EVERY_S:
                 unchanged += 1  # changed, but copied a moment ago: the next pass or the slice end takes it
                 continue
+            if digest is None:
+                digest = tree_digest(src) if kind == "tree" else file_digest(src)  # G-0655: read before the copy, so a change during it is saved next pass
             try:
                 got = _save_unit(store, unit)
             except (OSError, sqlite3.Error, ValueError):
                 continue
             seen[str(rel)] = sig
             seen["t:" + str(rel)] = stamp
-            if kind == "tree":
-                seen["d:" + str(rel)] = digest if digest is not None else tree_digest(src)
+            seen["d:" + str(rel)] = digest
             if got == "refused":
                 say(LINE_REFUSED % key)
             elif got is not None:

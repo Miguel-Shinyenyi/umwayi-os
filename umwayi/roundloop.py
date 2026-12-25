@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 
 ROUNDS = 6  # the same number as goalstate.MAX_PLAN_ROUNDS (a test pins it); this module imports nothing; owner 2026-12-23: 6 for every row
+ROUND_WAIT_S = 600  # G-0652: the next round of a row starts at least this long after the plan of the last one was made (a controller back off)
 AGAIN, DISCARD = "again", "discard"
 LINE_ROUND = "Goal creation: row %s round %d of %d"
 LINE_CLOSE = "Goal creation: row %s closed after %d rounds (reason %s)"  # G-0511: the one logbook line of a closed row

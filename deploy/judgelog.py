@@ -153,7 +153,9 @@ class JudgeLog:
         (`deploy/judgeslice.py`); one that answered starts its count again."""
         self.bad.pop(agent, None)
         self.hard.discard(agent)
+        asks_before, began = self.per.get(agent, 0), self.clock()
         text = self._run(root, agent, prompt, *args, **kw)
+        self._record_result(root, agent, asks_before, began)
         try:
             if isinstance(root, (str, bytes)) or hasattr(root, "__fspath__"):
                 if self.bad.get(agent) is True:
@@ -164,6 +166,26 @@ class JudgeLog:
         except Exception:  # noqa: BLE001  the count never breaks a vote
             pass
         return text
+
+    def _record_result(self, root, agent, asks_before, began) -> None:
+        """G-0659: one record line of this judge run for the slice's agent results table. A seat that was not asked leaves none."""
+        try:
+            if self.per.get(agent, 0) <= asks_before or not (isinstance(root, (str, bytes)) or hasattr(root, "__fspath__")):
+                return
+            from umwayi import agentresults
+            if self.last.get(agent) is not None and self.bad.get(agent) is not True:
+                word = agentresults.OK
+            elif agent in judgelimit.out_today(root):
+                word = "usage_limit"
+            elif agent in self.hard:
+                word = "sign_in"
+            elif self.bad.get(agent) is True:
+                word = "timeout" if agent in self.unavailable else "exit_nonzero"
+            else:
+                word = "unclear"
+            agentresults.record(root, agent, "judge", word, self.clock() - began)
+        except Exception:  # noqa: BLE001  a record never breaks a vote
+            pass
 
     def _run(self, root, agent, prompt, *args, **kw):
         self._again = None

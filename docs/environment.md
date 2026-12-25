@@ -70,6 +70,7 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 - `UMWAYI_REVIEW_BESIDE`: `0` runs the guide's check after the tester, not beside it. The owner sets it. Default beside.
 - `UMWAYI_ORIENT`: `0` adds nothing to any helper prompt. Tests use it. Default on.
 - `UMWAYI_PRIOR_ART`: `0` turns off the plan check of prior art. Tests use it. Default on.
+- `UMWAYI_RESEARCH`: `0` turns off the research check (`Sources:` line, research step, research block). Tests use it. Default on.
 
 ### Secrets, paths and the web part
 

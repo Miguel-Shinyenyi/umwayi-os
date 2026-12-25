@@ -171,6 +171,10 @@ def helper_denied(lines) -> bool:
     return False
 
 
+ALREADY_DONE_SENTENCE = ("already_done: the builder changed no file of the task and every file the task lists was already there, "
+                         "so nothing was built; umwayi did not check that those files are right")
+
+
 def reason_for(cause):
     """(new state, reason word) for a cause. An unknown cause is a ValueError, never a guess."""
     try:
@@ -390,6 +394,7 @@ SHAPE_RULES = {
     "prior_art_where": "the prior art WHERE is a path that exists in the repo or an https address with a dot in its host",
     "prior_art_copy": "the prior art WHAT TO COPY is at least 4 words",
     "prior_art_repeated": "two tasks carry the same prior_art line",
+    "no_research": "the plan has a sources line (Sources: R-0001, R-0003) naming stored research whose topic matches the goal",  # G-0657
 }
 
 
@@ -653,7 +658,7 @@ def parse_plan(data, file_size=None, is_private=None, kind=None, allow=(), trimm
         # the guide found that the repository already does what the goal text asks for: no plan, and nothing to build.
         # `goal next` then closes the queue row the goal was planned from (the owner, 2026-12-12: no duplicate work).
         raise PlanError(COVERED)
-    if set(obj) != {"tasks"}:
+    if set(obj) not in ({"tasks"}, {"tasks", "sources"}) or not isinstance(obj.get("sources", ""), str):  # G-0657: `sources` is the plan's `Sources:` line
         raise PlanError("field")
     tasks = obj["tasks"]
     if not isinstance(tasks, list):

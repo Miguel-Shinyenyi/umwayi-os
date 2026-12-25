@@ -39,8 +39,8 @@ STALE_DAYS = 30
 DIRS_A = ("umwayi", "deploy")
 DOC_DIR = "docs"
 STAMP = "scan-dead-day.json"
-LINE = "Scan: %d candidates, %d rows queued"
-LINE_SKIPPED = "Scan: skipped, done today"
+LINE = "Dead code scan: %d candidates, %d rows queued"  # G-0655: named, so it is not read as the project scan of the same pass
+LINE_SKIPPED = "Dead code scan: skipped, it already ran today (the project scan is another scan)"
 RECOMMENDATION = "Plan this as a task: check the candidate and say whether it is still needed. Answering this queue item starts nothing."
 SUFFIX = "; plan whether it is still needed"
 # G-0512: the guard files and never-panel paths the scan never names. The list of `goalpacket.PROTECTED` (the goal guard) and

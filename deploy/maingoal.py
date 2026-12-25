@@ -331,7 +331,25 @@ def ask(root, guide: str, when: str, run=None, out=print, nonce=lambda: secrets.
     others = [m for m in modules(text) if m.lower() != module.lower()]
     open_t, closed_t = _titles(root)
     n = nonce()
-    answer = parse((run or shadow._agent_run)(str(root), guide, prompt(text, open_t, closed_t, n)), n)
+    from deploy import researchstep
+    from umwayi import research
+    topic, today = _research_topic(text), str(when)[:10]
+    researchstep.ensure(root, topic, today, run=run, out=out)  # G-0657: collect before the guide answers
+    box = {}
+
+    def _ask(p):
+        box["reply"] = (run or shadow._agent_run)(str(root), guide, p)
+        return box["reply"]
+    base = prompt(text, open_t, closed_t, n)
+    if research.enabled(os.environ):
+        base = research.put_in(base, research.block(root, topic, today))
+    _r, ok, line = research.ask_checked(_ask, base, root, topic, today, os.environ)  # G-0657: no Sources line, no task rows
+    if not ok:
+        out(f"Main goal: the guide {guide}: {line}. Nothing was added.")
+        return None
+    if line:
+        out(f"Main goal: {line}")
+    answer = parse(box.get("reply", ""), n)
     if answer is None:
         out(f"Main goal: the guide {guide} gave no answer that could be read. Nothing was added.")
         return None
@@ -1415,10 +1433,11 @@ class View:
     ask: tuple
 
 
-def view_prompt(text: str, said, nonce: str) -> str:
+def view_prompt(text: str, said, nonce: str, research_text: str = "") -> str:
     """What one panel member is asked about a draft. `said` is the talk so far, oldest first: lines of the owner and of
     the members. All of it is data between marker lines."""
     from deploy import shadow
+    from umwayi import diligence
     lines = ["You are one of three panel members. The owner of a project wants to agree its main goal with the panel "
              "before any work starts. You only read: change no file, run nothing that writes. You may use your own read "
              "tools to look at the repository.",
@@ -1426,7 +1445,10 @@ def view_prompt(text: str, said, nonce: str) -> str:
              "the date it names if it names one. Look at each line under 'Where this ends': can it be checked, and can "
              "it be reached? Say what you would change in the draft, and ask the owner what you need to know. Things only "
              "the owner can do (a sign-in, a payment, a recording of the owner) are fine when the draft says the owner "
-             "does them."]
+             "does them.",
+             diligence.block("talk").rstrip("\n")]  # G-0656: research of current proven systems first, the Prior art line
+    if research_text:  # G-0657: the stored research, from the one helper of umwayi/research.py
+        lines.append(research_text.rstrip("\n"))
     lines += shadow.data_block(nonce, "The draft of the main goal", text)
     lines += shadow.data_block(nonce, "The talk so far", "\n".join(said) or "(nothing yet)")
     lines += [f'End with exactly one line: {VIEW_TAG} {nonce} {{"feasible": "yes" or "partly" or "no", "why": "one or two '
@@ -1459,6 +1481,11 @@ def parse_view(text: str, nonce: str) -> View | None:
             return None
         lists.append(tuple(_one_line(x) for x in d[k]))
     return View(d["feasible"], _one_line(d["why"]), lists[0], lists[1])
+
+
+def _research_topic(text: str) -> str:
+    """The topic of a draft for the research store: its first 300 characters, one line (G-0657)."""
+    return " ".join(str(text).split())[:300]
 
 
 def _one_line(text: str) -> str:
@@ -1511,10 +1538,29 @@ def talk(root, draft, names, when: str, run=None, read_line=input, out=print, tt
         current_module(text)  # refused here, before the members read, so a bad module spends nothing
         out(f"Round {round_n} of at most {MAX_ROUNDS}: the three panel members read the draft.")
         views = []
+        today = when[:10]
+        topic = _research_topic(text)
+        from deploy import researchstep
+        from umwayi import research
+        researchstep.ensure(root, topic, today, run=run, out=out)  # G-0657: collect before the members answer
         for name in names:
             n = nonce()
-            v = parse_view((run or shadow._agent_run)(str(root), name, view_prompt(text, said, n)), n)
+            box = {}
+
+            def ask(prompt, name=name, box=box):
+                box["reply"] = (run or shadow._agent_run)(str(root), name, prompt)
+                return box["reply"]
+
+            def prompt_for(n=n):
+                return view_prompt(text, said, n, research.block(root, topic, today) if research.enabled(os.environ) else "")
+            _reply, ok, line = research.ask_checked(ask, prompt_for(), root, topic, today, os.environ)  # G-0657: no Sources line, no view
+            v = parse_view(box.get("reply", ""), n) if ok else None
             views.append(v)
+            if not ok:
+                out(f"  {name}: {line}")
+                continue
+            if line:
+                out(f"  {name}: {line}")
             if v is None:
                 out(f"  {name}: gave no view that could be read.")
                 continue

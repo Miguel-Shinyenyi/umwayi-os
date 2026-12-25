@@ -63,7 +63,7 @@ class RealWord(Waits):
 
     def test_the_owners_causes_stay_the_owners(self):  # 5)
         goal = self.parked(self.cap_goal, "exit_code", "exit_code")
-        with mock.patch.object(needsyou, "owner_cause", lambda *a: "budget_said_ask"):
+        with mock.patch.object(needsyou, "owner_cause", lambda *a, **k: "budget_said_ask"):  # G-0653: owner_cause takes shadow=, the mock must accept it
             self.assertFalse(self.hand(goal))
             self.assertEqual(self.out, ["Panel: %s T-01 reason fix_cap is left to the owner: owner_cause" % goal])
         self.assertEqual((self.given, self.gaps(), gapfeed.waits(Path(self.root))), ([], [], {}))

@@ -19,7 +19,8 @@ from umwayi.errors import UmwayiError
 FILE = ".umwayi/role-rotation.json"
 ROLES = ("judge1", "judge2", "reserve", "builder", "tester", "guide")
 MAX_BYTES = 8192
-LINE_REPEAT = "Role rotation: %s held %s last time and is the only candidate left."
+LINE_REPEAT = ("Role rotation: %s held %s last time and is the only candidate left "
+               "(every other helper is the author's, at its usage limit, switched off, not signed in, or has no agent for this seat).")  # G-0654: the why
 
 
 KINDS = ("judge", "reserve", "builder", "tester", "guide")  # G-0446: a kind is a pool of seats; judge1, judge2 and reserve count as one `judge` pool

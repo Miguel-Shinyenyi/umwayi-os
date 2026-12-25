@@ -119,10 +119,17 @@ def user_exists(name: str) -> bool:
         return False
 
 
+def say_changed(out, memo, key, text) -> None:
+    """G-0660: say `text` unless it is the text last said under `key` in `memo` (a repeat with the same words adds nothing)."""
+    if memo.get(key) != text:
+        memo[key] = text
+        out(text)
+
+
 def ensure_user(project, run=_run, exists=user_exists) -> bool:
     """The project's user, its home owned by it and closed to others."""
     if not exists(project.user):
-        if run(["useradd", "--create-home", "--home-dir", project.home, "--shell", "/bin/sh", project.user]) != 0:
+        if run(["useradd", "--no-create-home", "--home-dir", project.home, "--shell", "/bin/sh", project.user]) != 0:  # G-0660: the home exists on the Volume; makedirs below creates it, so no skel warning
             return False
     try:
         os.makedirs(project.home, exist_ok=True)
@@ -694,7 +701,7 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
         elif state is None:
             if name in panel_helpers:
                 unchecked += 1
-            lines.append(f"project {project.id}: helper {name}: installed, {UNCHECKED} (it has no status command).")
+            lines.append(f"project {project.id}: helper {name}: installed, {UNCHECKED} (it has no status command; the sign in probe below checks it).")  # G-0655: the later "Sign-in check" line is that probe
         elif state:
             lines.append(f"project {project.id}: helper {name}: signed in.")
             if name in panel_helpers:
@@ -704,6 +711,7 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
             if not seen and notes.get(f"{name}_fault"):  # the first check could not start: the same fault, names only
                 seen = f"could not run: {notes[f'{name}_fault']}"
             if seen and "usage refresh failed" in seen:  # G-0647 (e2e29): Muse's usage call failed; that alone does not prove a sign in problem
+                states.pop(name, None)  # G-0655: so it is not marked, not told to the owner and not said "not signed in": it is not known
                 lines.append(f"project {project.id}: helper {name}: usage check failed ({seen}); a sign in problem is not proven (repair if it is: "
                              f"{SIGNIN_REPAIR[name]}).")
             else:
@@ -725,6 +733,9 @@ def signin_lines(project, states, by_cli, out) -> None:
     answer) says not known. Names and fixed words only."""
     from umwayi import signincheck
     for cli in sorted(set(states) | set(by_cli)):
+        if isinstance(states.get(cli), str):  # G-0655: a probe that answered 402: signed in, out of free usage
+            out(f"project {project.id}: Sign-in check: {cli} {states[cli]} (not a sign in problem)")
+            continue
         word = signincheck.UNKNOWN if cli not in states else (signincheck.SIGNED if states[cli] else signincheck.NOT_SIGNED)
         out(f"project {project.id}: " + (signincheck.UNKNOWN_LINE % cli if word == signincheck.UNKNOWN else f"Sign-in check: {cli} {word}"))
 
@@ -749,6 +760,8 @@ def signin_probe(project, environ, which, runner=None, direct=False):
         env = status_env(cli, environ or {}, project)
         env.update(signin_assist.PROBE_ENV)
         word = signin_assist.state_of(cli, project.home, env, runner_as_user, which)
+        if word == signin_assist.OUT_OF_USAGE:
+            return word  # G-0655: not a sign in problem: `signin_marks` marks a usage limit, and no sign in notice goes out
         return True if word == signin_assist.SIGNED else (False if word == signin_assist.NOT_SIGNED else None)
     return probe
 
@@ -789,7 +802,14 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None, prob
         shown = True
         wrote = False
         for cli, state in states.items():
-            if state is False:
+            if isinstance(state, str):  # G-0655: out of free usage (a 402): a usage limit mark, never a sign in mark or a notice
+                done = [roleseats.mark_not_ready(root, n, "usage_limit", now=now, cli=cli, home=project.home) for n in by_cli.get(cli, ())]
+                if any(done):
+                    wrote = True
+                    out(f"Sign in check: {cli} is {state}: its agents are not drawn until the usage comes back (no sign in needed)")
+            elif state is False and not clienable.is_on(cli, environ):
+                continue  # G-0655: the owner switched this helper off: no mark, so no notice to sign in
+            elif state is False:
                 done = [roleseats.mark_not_ready(root, n, "sign_in", now=now, cli=cli, home=project.home) for n in by_cli.get(cli, ())]
                 if any(done):
                     wrote = True
@@ -1150,10 +1170,11 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     # the owner's own folder, or none: a project never reads another user's folder, and has no fallback to the admin's
     login_base = login_store.owner_base(logins, getattr(project, "owner", None)) if logins else None
     on_volume = login_store.present(login_base) if logins else {}
+    said_before = {}  # G-0660: what was said once, so the second login line is not a repeat
     final_report = report  # G-0578: the report after the login files are installed is the one the marks come from
     if logins:
-        out(login_store.line(project.id, {"present": [c for c, v in on_volume.items() if v],
-                                          "absent": [c for c, v in on_volume.items() if not v]}))
+        say_changed(out, said_before, "logins", login_store.line(project.id, {"present": [c for c, v in on_volume.items() if v],
+                                                                              "absent": [c for c, v in on_volume.items() if not v]}))
         if login_base is None:
             out(f"project {project.id}: no owner is set for this project (the key `owner` of its entry in deploy/projects.json "
                 "is missing, empty or not 16 lowercase hex characters), so no sign in file is copied from anyone.")
@@ -1188,7 +1209,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             result["seed"] = staged
         if logins:
             installed = login_store.install(login_base, project.home, (owner_of or _owner_of)(project), chown, off=logins_off(environ))
-            out(login_store.line(project.id, installed))
+            say_changed(out, said_before, "logins", login_store.line(project.id, installed))  # G-0660: not said twice with the same words
             imported = import_opencode(project, run, capture, out, which)
             if imported is not None:
                 result["opencode_import"] = imported
@@ -1872,9 +1893,12 @@ def helpers_in_use(project, on_volume, which, environ, out, now=None) -> None:
         signed.add("claude")
     route_of = {cli: route for cli, route in slice_routes(environ).items() if routetable.get(route) is not None}
     working, unprobed, out_ = probecount.groups(root, installed, route_of, signed, now)
+    pending = False
     try:  # G-0647 (e2e29: droid was counted working and not signed in): a helper whose probe said not signed in is not working
         from deploy import signinwatch
-        marked = set(signinwatch.signed_out(root, signinwatch.agents_by_cli(root), now=now, home=project.home))
+        by_cli = signinwatch.agents_by_cli(root)
+        pending = not by_cli  # G-0655: no readable agents file yet (before the seed step): no mark can exist, so "0 not signed in" is not a check
+        marked = set(signinwatch.signed_out(root, by_cli, now=now, home=project.home))
         working = tuple(c for c in working if c not in marked)
         unprobed = tuple(c for c in unprobed if c not in marked)
         out_ = tuple(dict.fromkeys(out_ + tuple(c for c in installed if c in marked)))
@@ -1882,7 +1906,7 @@ def helpers_in_use(project, on_volume, which, environ, out, now=None) -> None:
         pass
     off = tuple(c for c in COUNT_CLIS if not cli_on(c, environ))
     missing = tuple(c for c in count_clis(environ) if c not in installed)
-    out(probecount.line(project.id, working, unprobed, out_, off, missing))
+    out(probecount.line(project.id, working, unprobed, out_, off, missing, pending=pending))
     for cli in working:
         route = route_of.get(cli)
         if route is None:
