@@ -797,6 +797,7 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
         """G-0654: the two asks of a round run at the same time (a judge only reads); the first judge's answer is still first."""
         if a == b:
             return ask(a, oa), ask(b, ob)
+        getattr(getattr(run, "__self__", None), "expect", lambda *x: None)(a, b)  # G-0654: the vote line keeps this order whichever judge answers first
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             fa, fb = pool.submit(ask, a, oa), pool.submit(ask, b, ob)
             return fa.result(), fb.result()

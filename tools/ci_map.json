@@ -645,6 +645,7 @@
   "tests/test_g0661_probe_usage.py": [],
   "tests/test_g0662_helper_pwd.py": [],
   "tests/test_g0663_research_parse.py": [],
+  "tests/test_g0664_tests_in_mind.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

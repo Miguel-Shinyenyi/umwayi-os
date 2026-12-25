@@ -19,6 +19,8 @@ BLOCK = (
     "scheduler, a merge queue, a circuit breaker, git, or an open source tool this machine has). Use the CLIs here and your web "
     "search. Do not rebuild what a tool already does.\n"
     "3. Do the small steps in order, run the checks and report their real output.\n"
+    "4. Build with the tests in mind: read the tests under tests/ that pin what you change and fit the change to them. Run only the "
+    "one test module you wrote. CI runs the rest.\n"
     "{tail}"
 )
 REPORT_TAIL = ("Near the end of your report print two lines: `Read: FILE, FILE` and "
