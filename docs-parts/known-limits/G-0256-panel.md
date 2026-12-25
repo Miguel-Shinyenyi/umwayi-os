@@ -15,3 +15,4 @@ number: 405
 - The veto is a file in the root or the kill switch. An owner who cannot reach the root in 30 minutes cannot stop a merge of a class they turned on.
 - A fix try after two rejects is given the task's own fix packet. The judges' codes are in the line the step prints, not in the builder's prompt.
 - The draw is not read by `goal approve`: a person types the names the draw printed.
+- G-0669: the self panel is at the cap of six names (`panel.MAX_PANEL`, also the fallback of `maingoal` and `projects.py`). `u-agy` is a reader (guide, tester) but has no panel seat; `u-cursor` and `u-grok` stay off while out of free usage; `u-hermes` has no reader row (hermes has no read only word). A stand-in seat is a reserve more often than a judge seat: the rotation gives two judge seats per vote.

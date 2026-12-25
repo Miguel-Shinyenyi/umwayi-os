@@ -12,7 +12,7 @@
       "schedule": "0 */6 * * *",
       "enabled": false,
       "owner": "b763290f3fab2d3d",
-      "panel": ["u-guide", "u-opencode", "u-copilot", "u-droid"],
+      "panel": ["u-guide", "u-opencode", "u-copilot", "u-droid", "u-codex", "u-vibe"],
       "loops": 3,
       "lanes": true,
       "panel_approves": true,

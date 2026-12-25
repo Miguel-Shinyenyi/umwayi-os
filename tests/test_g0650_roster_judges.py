@@ -22,7 +22,7 @@ BUILD_ROWS += [(f"u-bedrock-opencode-{m}", OC) for m in BEDROCK] + [(f"u-bedrock
 # u-builder and u-opencode-build and the bedrock opencode rows write through their own platform rules in the owner's file; here only `writes: true` rows are listed
 WRITES = {n for n, p in BUILD_ROWS if n == "u-muse-build" or n not in ("u-builder", "u-opencode-build") and not n.startswith("u-bedrock-opencode-")}
 
-PANEL = ["u-guide", "u-opencode", "u-copilot", "u-droid"]
+PANEL = ["u-guide", "u-opencode", "u-copilot", "u-droid", "u-codex", "u-vibe"]  # G-0669: the shipped self panel; u-codex and u-vibe are the stand-ins
 GUIDES = ["u-guide2", "u-copilot", "u-opencode", "u-droid", "u-codex", "u-vibe", "u-agy", "u-cursor", "u-grok",
           "u-bedrock-read-gptoss120b", "u-bedrock-read-qwen-coder", "u-bedrock-read-qwen-next", "u-bedrock-read-minimax"]
 TESTERS = ["u-tester"] + GUIDES[1:]
