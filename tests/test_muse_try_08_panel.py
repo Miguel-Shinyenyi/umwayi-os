@@ -92,7 +92,8 @@ class EnvTests(unittest.TestCase):
         from deploy import shadow
         with mock.patch.object(shadow, "_agent_run", return_value="Hello.") as run, \
                 mock.patch.object(wire, "reads_user_text", return_value=True):  # the data rule has its own tests (G-0306)
-            fn = wire.panel_reply_from_env({wire.PANEL_AGENT_ENV: "u-guide, u-tester"})
+            # G-0682c: the chat path checks research (chatwire); UMWAYI_RESEARCH=0 keeps this test about the wiring only
+            fn = wire.panel_reply_from_env({wire.PANEL_AGENT_ENV: "u-guide, u-tester", "UMWAYI_RESEARCH": "0"})
             self.assertEqual(fn({"project": "P", "goal": None, "outline": {}, "recent": [], "blocked_agents": []})["text"], "Hello.")
             self.assertEqual(run.call_args[0][1], "u-guide")
 
