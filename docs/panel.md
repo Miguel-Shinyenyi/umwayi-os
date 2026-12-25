@@ -217,6 +217,7 @@ A rule in `rules.yaml` or a named guard of the code (`umwayi/amend.py`, registry
 - 2026-12-25 (G-0677q): the research behind the no commit line, fix rotation after no_commit, goal lock wait, leftover branch parking, agy run cap and patch reuse is in [research-g0677q.md](research-g0677q.md).
 - 2026-12-25 (G-0674b): the research behind the last log text fixes (plan lock holder, gap wait once, slice summary, sign in and switch lines) is in [research-g0674b.md](research-g0674b.md).
 - 2026-12-25 (G-0677s): the research behind the goal creation row batch and the absorb of a project with no README is in [research-g0677s.md](research-g0677s.md).
+- 2026-12-25 (G-0679c): the research behind the worktree cap fix try line, the reclaim rounds test and the denied builder bench is in [research-g0679c.md](research-g0679c.md).
 - 2026-12-25 (G-0676x): the research behind the 400 not retried line and the seat table is in [research-g0676x.md](research-g0676x.md).
 - 2026-12-25 (G-0674c): the research behind the session store facts, the measured shard seconds, the role seat line and the cap meter is in [research-g0674c.md](research-g0674c.md).
 - 2026-12-25 (G-0675): the research behind the metered day cap and the umwayi commit for Aider builders is in [research-g0675.md](research-g0675.md).

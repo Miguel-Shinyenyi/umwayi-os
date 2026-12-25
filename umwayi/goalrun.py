@@ -4230,6 +4230,7 @@ class _Run:
                      "no automatic path exists, because an allow flag is the owner's decision).")
             _note_result(self, "builder", "helper_denied", amend=True)
             self.keep_why([f"{gp.HELPER_DENIED_TEXT}.  builder {self.builder_now()} was stopped at its first denial line"])
+            self.bench_denied_builder()
             self.finish("helper_denied")
         if res.why == "agy_time_cap":
             self.say(f"Goal {self.goal} task {self.task}: the agy builder changed nothing in {AGY_BUILD_RUN_CAP_S} s, so the run was cut "
@@ -4667,6 +4668,19 @@ class _Run:
         except Exception:  # noqa: BLE001  a note never changes a run
             pass
 
+    def bench_denied_builder(self):
+        """G-0679c (RC12): a builder that ended `helper_denied` is out for the rest of the UTC day through the readiness mark (`roleseats.mark_out`
+        with the end of the day), so the next fix try draws another builder. One fixed line. The allow flag stays the owner's decision, and
+        nothing waits on it. Never raises."""
+        try:
+            from umwayi import limitwindows, roleseats
+            name = self.builder_now()
+            if roleseats.mark_out(self.root, name, until=limitwindows.end_of_day(str(self.env.when())[:10]), now=int(self.env.now())):
+                self.say(f"Goal {self.goal} task {self.task}: builder {name} was denied, so it is out as a builder for the rest of the day. "
+                         "The next fix try draws another builder.")
+        except Exception:  # noqa: BLE001  a note never changes a run
+            pass
+
     def note_helper_denied(self):
         """G-0626: a builder that exited 0, made no commit and printed a denial (words of `gp.DENIAL_PHRASES`) was not allowed to write: the
         route CLI has no allow flag. That is no 'no change': the task waits on the owner with the plain text, whatever the run's length.
@@ -4689,6 +4703,7 @@ class _Run:
         self.say(line)
         _note_result(self, "builder", "helper_denied", amend=True)  # G-0659
         self.keep_why([f"{gp.HELPER_DENIED_TEXT}.  builder {self.builder_now()} exited 0 with no commit"])
+        self.bench_denied_builder()
         self.finish("helper_denied")
 
     def note_scope_out(self, bad, diff, head):
