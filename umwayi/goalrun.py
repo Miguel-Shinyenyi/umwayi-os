@@ -7648,14 +7648,19 @@ def sweep_idle(root):
             if (g["stopped"] or g.get("refused") or g["approved"]) and gg.remove_plan(root, goal).removed:
                 out.append((goal, None, "plan"))
             for task in gs.list_tasks(root, goal):
-                t = gs.read_task(root, goal, task)
                 path = GIT.worktree_path(root, goal, task)
-                if t["state"] == "running" or not os.path.lexists(path) or not gs.task_free(root, goal, task):
+                if not os.path.lexists(path) or not gs.task_free(root, goal, task):
                     continue
-                if gg.remove_idle(root, goal, task).removed:
-                    out.append((goal, task, "given back"))
-                elif GIT.status(root, path) and goalworktree.set_aside(root, goal, task):
-                    out.append((goal, task, "saved"))
+                try:
+                    with gs.task_lock(root, goal, task):  # G-0684c: held to the end, so no run starts on the task while its tree goes
+                        if gs.read_task(root, goal, task)["state"] == "running":
+                            continue
+                        if gg.remove_idle(root, goal, task).removed:
+                            out.append((goal, task, "given back"))
+                        elif GIT.status(root, path) and goalworktree.set_aside(root, goal, task):
+                            out.append((goal, task, "saved"))
+                except gs.GoalLockBusy:
+                    continue
         except (UmwayiError, ValueError, OSError, KeyError, gg.GitError, gg.Refused):
             continue
     try:

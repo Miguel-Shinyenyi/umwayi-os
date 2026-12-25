@@ -187,6 +187,8 @@ def set_aside(root, goal: str, task: str) -> str:
             return ""
         wt = gg.worktree_path(gg.real_root(root), goal, task)
         gg.check_path(root, wt, must_exist=True)
+        if gg.own_head(root, goal, task, wt) is None:
+            return ""  # G-0684c: another branch is checked out, or the head holds a commit the task branch lacks: a patch would lose it
         st = gg.run_git("status", root, worktree=wt)
         diff = gg.run_git("dirty_diff", root, worktree=wt)
         if not st.ok or st.cut or not diff.ok or diff.cut:
@@ -219,10 +221,10 @@ def set_aside(root, goal: str, task: str) -> str:
             if len(data) != size:
                 return ""
             fsutil.atomic_write(dest, data, 0o600)
-            if dest.stat().st_size != size:
+            if dest.read_bytes() != data:  # G-0684c: read back, same bytes, not only the same size
                 return ""
         fsutil.atomic_write(base / name, diff.out, 0o600)
-        if (base / name).stat().st_size != len(diff.out):
+        if (base / name).read_bytes() != diff.out:
             return ""
         shutil.rmtree(wt)  # the changes are saved and checked above
         try:
