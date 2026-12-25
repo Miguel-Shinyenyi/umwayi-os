@@ -863,6 +863,8 @@ def signin_probe(project, environ, which, runner=None, direct=False):
     refused = refused_of(environ)
 
     def probe(cli):
+        if cli == "copilot" and (environ or {}).get(COPILOT_ENV) == "fail":
+            return None  # G-0681e (e2e33 A1): the check of this slice failed, so a probe cannot say signed in in the same slice
         if cli.startswith("bedrock") or cli not in signin_assist.ORDER or cli in refused:  # G-0666c: a refused copy is not probed
             return None
         env = status_env(cli, environ or {}, project)
@@ -881,30 +883,56 @@ COPILOT_CHECK_S = 60
 _NOT_AUTHENTICATED = re.compile(r"(?i)not authenticated")
 
 
-def copilot_check(project, environ, which, marked=(), runner=None) -> str:
-    """G-0673t (Copilot judge: exit 3, 0 chars in a real slice while a root shell was signed in): one fact line of one `copilot -p hi
-    --no-auto-update` run as the project user, run once per slice with a hard cap of `COPILOT_CHECK_S` s. Facts only: the exit code, the line
-    count, a yes or no for the fixed phrase `not authenticated`, and how many files sit under the copilot login paths of the project home. No
-    output text and no value is kept. "" when probing is off, copilot is off, refused, absent, or marked not signed in by `signin_marks`."""
+COPILOT_ENV = "UMWAYI_COPILOT_CHECK"  # G-0681e (e2e33 A1): `fail` when the check of this slice did not exit 0, else `ok`; the sign in probe of the container and of the driver read it
+COPILOT_DISAGREE_LINE = "project %s: Copilot: the check of this slice ended with exit %s, so Copilot is not known as signed in in this slice (one result for the check and the sign in verdict)"
+
+
+def copilot_run(project, environ, which, runner=None):
+    """G-0681e: the ONE run of `copilot -p hi --no-auto-update` of a slice, as `(code, text, timed)`, or None when it is skipped (probing off, copilot off,
+    refused, absent) or cannot start. The check line and the sign in verdict both read this result."""
     try:
         from umwayi import clienable
         from deploy import signin_assist
         if not probing_on(environ) or "copilot" in refused_of(environ) or not clienable.is_on("copilot", environ):
-            return ""
+            return None
         path = (which or shutil.which)("copilot")
         if path is None:
-            return ""
+            return None
         from umwayi import agents
         env = status_env("copilot", environ or {}, project)
         env.update(signin_assist.PROBE_ENV)
         base_run = runner or subprocess.run
 
-        def run_one(argv, **kw):  # G-0681e (e2e33 A1): the same working folder as the sign in probe, so the two answers agree
+        def run_one(argv, **kw):  # the same working folder as the sign in probe, so the two answers agree
             if "cwd" not in kw and _enterable(project):
                 kw["cwd"] = project.home
             return base_run(argv, **kw)
         argv = _found(as_user(project, [path, "-p", "hi", "--no-auto-update"]))
-        code, text, timed = signin_assist.run_status(argv, agents.route_env(env), run_one, timeout=COPILOT_CHECK_S)
+        return signin_assist.run_status(argv, agents.route_env(env), run_one, timeout=COPILOT_CHECK_S)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def copilot_word(result) -> str:
+    """`ok` for exit 0, `fail` for anything else (a non zero exit, a timeout, no code); `` for no result."""
+    if result is None:
+        return ""
+    code, _text, timed = result
+    return "ok" if code == 0 and not timed else "fail"
+
+
+def copilot_check(project, environ, which, marked=(), runner=None, result=None) -> str:
+    """G-0673t (Copilot judge: exit 3, 0 chars in a real slice while a root shell was signed in): one fact line of one `copilot -p hi
+    --no-auto-update` run as the project user, run once per slice with a hard cap of `COPILOT_CHECK_S` s. Facts only: the exit code, the line
+    count, a yes or no for the fixed phrase `not authenticated`, and how many files sit under the copilot login paths of the project home. No
+    output text and no value is kept. "" when probing is off, copilot is off, refused, absent, or marked not signed in by `signin_marks`."""
+    try:
+        from deploy import signin_assist
+        if result is None:
+            result = copilot_run(project, environ, which, runner)
+        if result is None:
+            return ""
+        code, text, timed = result
         files = sum(len(names) for rel in snapshot.LOGIN_PATHS.get("copilot", ()) for _b, _d, names in os.walk(os.path.join(project.home, rel)))
         shown = "timeout" if timed else ("none" if code is None else str(int(code)))
         said = "yes" if _NOT_AUTHENTICATED.search(text or "") else "no"
@@ -1430,15 +1458,22 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             environ = dict(environ or {})
             environ[REFUSED_ENV] = refused_word(refused_logins)
         probe_from = now()
+        cop_result = copilot_run(project, environ, which)  # G-0681e (e2e33 A1): the one run of this slice, before the probes, so the verdict and the check line agree
+        cop_word = copilot_word(cop_result)
+        if cop_word:
+            environ = dict(environ or {})
+            environ[COPILOT_ENV] = cop_word
         early_told = []  # G-0681e (e2e33 A3): True once this early pass said its lines; with no agents file placed yet it says none and the driver says all of them after the seed step
         marked = signin_marks(project, final_report.get("states") or {}, out, chown=chown, probe=signin_probe(project, environ, which), environ=environ,
                               absent=tuple(c for c in ("hermes",) if not (which or shutil.which)(c)), early=True, told=early_told)  # G-0578: before the loops start, no model call
         took = signin_probe_line(project.id, now() - probe_from)  # G-0671 (e2e31 B6): 93 s of probes passed with no line; the time is said
         if took:
             out(took)
-        cop = copilot_check(project, environ, which, marked)  # G-0673t: one fact line, once per slice
+        cop = copilot_check(project, environ, which, marked, result=cop_result)  # G-0673t: one fact line, once per slice
         if cop:
             out(cop)
+            if cop_word == "fail":
+                out(COPILOT_DISAGREE_LINE % (project.id, "timeout" if cop_result[2] else cop_result[0]))
         if marked:  # G-0596: one fixed line says how to sign in, and that the next slice goes on by itself
             out(SIGNIN_FIX_LINE % ", ".join(marked))
         hermes_handoff(project, run, out)  # G-0404: before anything starts as the project user
@@ -1482,6 +1517,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             env[driver.SIGNIN_ENV] = signin_states_word(final_report.get("states"))
             env[driver.SIGNIN_SAID_ENV] = "1" if early_told else "0"  # G-0681e: the driver repeats nothing the early pass said
             env[REFUSED_ENV] = refused_word(refused_logins)
+            if cop_word:
+                env[COPILOT_ENV] = cop_word  # the driver's probe reads the same result
         env[driver.WARM_ENV] = "0" if os.environ.get("UMWAYI_OPENCODE_OWN_DB") == "0" else "1"  # G-0468: the driver warms each OpenCode agent's database after its seed step
         env["UMWAYI_SEED_GOAL"] = "1" if states["seed_goal"] else "0"  # the driver child reads these two (the seed steps)
         env["UMWAYI_SEED_QUEUE"] = "1" if states["seed_queue"] else "0"

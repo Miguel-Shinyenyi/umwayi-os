@@ -31,6 +31,36 @@ class WorkingFolder(unittest.TestCase):
             self.assertEqual(seen, [home, home])
 
 
+class CopilotOneResult(unittest.TestCase):
+    def test_a_failing_check_cannot_give_signed_in_in_the_same_slice(self):
+        def run(argv, **kw):
+            return subprocess.CompletedProcess(argv, 1, stdout=b"Failed to initialize session", stderr=b"")
+        with tempfile.TemporaryDirectory() as home:
+            p = project(home)
+            env = {"UMWAYI_PROBE": "1"}
+            result = container.copilot_run(p, env, lambda c: "/c", run)
+            self.assertEqual(container.copilot_word(result), "fail")
+            env[container.COPILOT_ENV] = "fail"
+            calls = []
+            probe = container.signin_probe(p, env, lambda n: "/bin/" + n,
+                                           runner=lambda argv, **kw: calls.append(argv) or subprocess.CompletedProcess(argv, 0, stdout=b"ok", stderr=b""))
+            self.assertIsNone(probe("copilot"))  # not True: the probe was not even asked
+            self.assertEqual(calls, [])
+            line = container.copilot_check(p, env, lambda c: "/c", (), result=result)
+            self.assertIn("exit 1", line)
+
+    def test_a_passing_check_leaves_the_probe_to_decide(self):
+        ok = (0, "hi", False)
+        self.assertEqual(container.copilot_word(ok), "ok")
+        self.assertEqual(container.copilot_word((None, "", True)), "fail")
+        self.assertEqual(container.copilot_word(None), "")
+
+    def test_the_slice_runs_the_check_once_and_both_read_it(self):
+        src = __import__("pathlib").Path(container.__file__).read_text(encoding="utf-8")
+        self.assertEqual(src.count("copilot_run(project, environ, which)"), 1)
+        self.assertIn("result=cop_result", src)
+
+
 class UsageRetry(unittest.TestCase):
     which = staticmethod(lambda n: "/bin/" + n if n == "muse" else None)
 

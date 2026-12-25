@@ -8,9 +8,10 @@ Fix the e2e33 faults of the container start: a Copilot check that failed because
 
 - Recreated on the Mac (copilot 1.0.128): started in a folder the process cannot enter, copilot fails at once with a working-folder error (`process.cwd failed ... permission denied`); started in an enterable folder it reaches the sign-in message. In the container the folder is `/root`, which the project user cannot enter (log line: `Directory cannot be entered: /root`). The check and the sign-in probe now start in the project home.
 - Muse: the failed refresh is asked again twice (3 s apart, real runs only). The owner switch, not this state, put muse in "sitting out (off)" in e2e33 (`sit_out_words` tests the switch first). No owner step is named for it.
-- Bedrock routes: no probe. The credentials sit with the credential proxy, not with the project user, so a probe as the project user would say "no credentials" falsely. The line names no owner step.
+- Bedrock routes: no probe, accepted by the coordinator. The credentials sit with the credential proxy, not with the project user, so a probe as the project user would say "no credentials" falsely, and a probe through the proxy is a paid model call. The line names no owner step.
+- Copilot: the check runs once per slice (`copilot_run`); the check line and the sign in verdict read that one result. A check that does not exit 0 makes the verdict not known (`UMWAYI_COPILOT_CHECK=fail`, read by the container's and the driver's probe) and one fixed line says so.
 - Old plans younger than one day are kept for the panel vote (voted after the newer plans) instead of being stopped.
-- The summary names a cause word for each agent that did not run. Builder, tester and guide runs are already recorded by `umwayi/goalrun.py` (`_note_result`); why they were missing in e2e33 could not be shown without a Modal run (open question).
+- The summary names a cause word for each agent that did not run. Builder, tester and guide rows were missing because the task finished before the record line was written; builder F fixed that in `goalrun._note_unrecorded`.
 
 ## Decisions log
 
@@ -21,5 +22,5 @@ Fix the e2e33 faults of the container start: a Copilot check that failed because
 
 ## Open questions
 
-- Why builder, tester and guide runs did not reach the results table in e2e33 (record root or slice stamp). Needs a Modal run; until then a seat drawn without a run record is named in the summary.
+- None on the results table: the missing rows are explained above. A seat drawn without a run record is still named in the summary.
 - Whether a free Bedrock list call can run through the proxy (owned by another builder).
