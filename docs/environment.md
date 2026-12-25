@@ -71,6 +71,7 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 - `UMWAYI_ORIENT`: `0` adds nothing to any helper prompt. Tests use it. Default on.
 - `UMWAYI_PRIOR_ART`: `0` turns off the plan check of prior art. Tests use it. Default on.
 - `UMWAYI_RESEARCH`: `0` turns off the research check (`Sources:` line, research step, research block). Tests use it. Default on.
+- `UMWAYI_LOGIN_REFUSED`: a list such as `agy=symlink,grok=too_many`. The container sets it after the login copy so the driver child knows which helpers had their login files refused, and says a copy fault instead of `not signed in`.
 
 ### Secrets, paths and the web part
 
