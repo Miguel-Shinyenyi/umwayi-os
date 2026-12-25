@@ -45,7 +45,7 @@ class PanelPlatformTests(unittest.TestCase):
         self.assertIn("1 not checkable", container.panel_short_line("self", 2, 1, ("claude", "opencode")))
 
     def test_the_default_line_is_as_before(self):
-        self.assertIn("one helper each of bedrock-gptoss, bedrock-qwen and bedrock-nova", container.panel_short_line("p", 1))  # G-0632: the Bedrock model families
+        self.assertIn("one helper each of claude, muse and opencode", container.panel_short_line("p", 1))
 
 
 class CloseByMergeTests(unittest.TestCase):

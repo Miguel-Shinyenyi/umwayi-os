@@ -46,7 +46,7 @@ HELPER_COMMANDS = ("claude", "muse", "opencode", "codex", "copilot", "kimi", "am
 # (opencode: `auth list` exits 0 with no account; the route CLIs: none was read) and is reported as
 # `sign_in_unchecked`, never as signed in.
 STATUS_COMMANDS = {"claude": ("auth", "status"), "codex": ("login", "status"), "muse": ("usage",)}
-PANEL_HELPERS = ("bedrock-gptoss", "bedrock-qwen", "bedrock-nova")  # Q-1254, G-0632: only the fallback, when the project's panel names cannot be read; the Bedrock model families (no CLI sign in: the credential proxy holds the AWS login); see panel_helpers_of
+PANEL_HELPERS = ("claude", "muse", "opencode")  # Q-1254: only the fallback, when the project's panel names cannot be read; see panel_helpers_of
 STATUS_S = 60  # a status command starts no model turn and must answer within this
 UNCHECKED = "sign_in_unchecked"
 HELPER_MISSING, NO_SIGN_IN = "helper_missing", "no_sign_in_variable"
@@ -645,11 +645,11 @@ def panel_helpers_of(project, load=None) -> tuple:
         from pathlib import Path
         from umwayi import agents as agent_file, routeplatform
         loaded = load() if load is not None else agent_file.load(Path(getattr(project, "home", "")) / "root")
-        platforms = [routeplatform.helper_of(agent_file.find(loaded, n)) for n in names]  # G-0632: a Bedrock row's helper is its model family
+        platforms = [agent_file.find(loaded, n).platform for n in names]
         words = []
         for plat in platforms:
-            word = plat if plat in routeplatform.FAMILY_HELPERS else ("claude" if plat == "claude-code" else (routeplatform.command_of(plat) or plat))
-            if (word in HELPER_COMMANDS or word in routeplatform.FAMILY_HELPERS) and word not in words:
+            word = "claude" if plat == "claude-code" else (routeplatform.command_of(plat) or plat)
+            if word in HELPER_COMMANDS and word not in words:
                 words.append(word)
         return tuple(words) or PANEL_HELPERS
     except Exception:  # noqa: BLE001  no readable agents.yaml yet (the first slice): the default stands
@@ -709,11 +709,6 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
             else:
                 lines.append(f"project {project.id}: helper {name}: not signed in" + (f" ({seen})" if seen else "")
                              + f" (repair: {SIGNIN_REPAIR[name]}).")
-    from umwayi import routeplatform
-    for fam in panel_helpers:  # G-0632: a Bedrock model family needs no CLI sign in (the credential proxy holds the AWS login), only the OpenCode program
-        if fam in routeplatform.FAMILY_HELPERS and which("opencode"):
-            lines.append(f"project {project.id}: helper {fam}: no CLI sign in needed (Amazon Bedrock through the credential proxy).")
-            signed += 1
     return {"lines": lines, "signed": signed, "installed": installed, "unchecked": unchecked, "deferred": deferred,
             "panel": tuple(panel_helpers), "states": states}
 

@@ -77,8 +77,7 @@ class OpenCodeTests(unittest.TestCase):
     def report(self, ok):
         project = types.SimpleNamespace(id="toy", user="umwayi-toy", home="/h", enabled=True, owner=None)
         which = lambda name: "/bin/opencode" if name == "opencode" else None  # noqa: E731
-        return container.signin_report(project, {}, which, lambda argv, **kw: 0, None, opencode_ok=ok,
-                                     panel_helpers=("claude", "muse", "opencode"))  # G-0632: the CLI path, for a panel of CLI helpers
+        return container.signin_report(project, {}, which, lambda argv, **kw: 0, None, opencode_ok=ok)
 
     def test_login_files_and_a_good_import_count_it_as_signed_in(self):
         report = self.report(True)

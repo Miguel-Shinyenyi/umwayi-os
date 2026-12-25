@@ -2800,13 +2800,13 @@ class _Run:
         platform = None  # set before anything can fail, so the fault line always has a seat name (G-0330 point 2)
         try:
             all_agents = agents.load(self.root)
-            platform = routeplatform.helper_of(agents.find(all_agents, name))  # G-0632: a Bedrock row's helper is its model family
+            platform = agents.find(all_agents, name).platform
             skip = {self.g.get("guide"), self.g.get("tester")} | set(_goal_judge_names(self.root, self.goal))
             by_platform = {platform: name}
             for other in _known_builder_names(self.root) or ():
                 if other in skip or other == name:
                     continue
-                by_platform.setdefault(routeplatform.helper_of(agents.find(all_agents, other)), other)
+                by_platform.setdefault(agents.find(all_agents, other).platform, other)
             now = int(self.env.now()) if hasattr(self.env, "now") else int(time.time())
             got = seats.builder_choice(self.root, name, platform, by_platform, now)
         except Exception as exc:  # a fault in the seat code never stops a builder: it runs as named, and says so (G-0327 point 2)
@@ -3748,7 +3748,7 @@ class _Run:
                 self.say(line)
         for name in roleseats.eligible(self.root, "guide" if role in ("guide", "check") else role):
             other = agents.find(loaded, name)
-            if name == agent or routeplatform.helper_of(other) == routeplatform.helper_of(old) or name in keep:
+            if name == agent or other.platform == old.platform or name in keep:
                 continue
             if role == "tester" and name == self.agent_of("builder"):
                 continue
@@ -3757,7 +3757,7 @@ class _Run:
             names.append(name)
         if not names:
             return None
-        helper_of = {a.name: routeplatform.helper_of(a) for a in loaded}.get
+        helper_of = {a.name: a.platform for a in loaded}.get
         kind = "guide" if role in ("guide", "check") else role
         ordered = roleseats.lru(self.root, kind, names, helper_of)
         if kind == "guide":  # a proven guide first; the lru order breaks a tie
@@ -5572,9 +5572,9 @@ def next_fix_builder(all_agents, last, avoid=(), known=None):
     turn = [n for n in names[start:] + names[:start] if n not in left_out]
     if not turn:
         return None
-    last_platform = routeplatform.helper_of(by_name[last]) if last in by_name else None
+    last_platform = by_name[last].platform if last in by_name else None
     for n in turn:
-        if last_platform is not None and routeplatform.helper_of(by_name[n]) != last_platform:
+        if last_platform is not None and by_name[n].platform != last_platform:
             return n
     return turn[0]
 

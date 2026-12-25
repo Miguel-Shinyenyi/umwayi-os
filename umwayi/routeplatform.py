@@ -27,36 +27,6 @@ TRIAL = ("cursor", "grok", "hermes", "bedrock", "bedrock-aider")  # G-0548: Bedr
 # G-0398 (Q-1163): the Mac test of 2026-12-21 showed three CLIs that cannot run on the free rule. They stay declared, a start is refused
 # with the fixed words `not usable on the free rule (REASON)`, and the reason is one fact of that test, never a guess.
 FREE_RULE = {"amp": "needs paid credits", "kimi": "no read only turn", "gemini": "client retired for individuals"}
-HELPER_FAMILIES = (("gpt-oss", "bedrock-gptoss"), ("qwen", "bedrock-qwen"), ("minimax", "bedrock-minimax"), ("nova", "bedrock-nova"),
-                    ("kimi", "bedrock-kimi"), ("glm", "bedrock-glm"), ("gemma", "bedrock-gemma"))
-FAMILY_HELPERS = tuple(h for _w, h in HELPER_FAMILIES)
-def bedrock_family_of(model) -> str | None:
-    """The family helper word of a Bedrock model id (`amazon-bedrock/openai.gpt-oss-20b-1:0` is `bedrock-gptoss`), or None for an id of no family."""
-    if not isinstance(model, str):
-        return None
-    low = model.lower()
-    for word, helper in HELPER_FAMILIES:
-        if word in low:
-            return helper
-    return None
-
-
-def helper_of(agent) -> str | None:
-    """The helper of an agent: its platform word, except a Bedrock harness row (OpenCode on `amazon-bedrock`, or `bedrock-aider`), whose helper is the
-    family word of its model (`bedrock-gptoss`, `bedrock-qwen`, ...). A Bedrock row with no known family keeps its platform word."""
-    platform = getattr(agent, "platform", None)
-    if platform == "opencode" and getattr(agent, "provider", None) == "amazon-bedrock":
-        return bedrock_family_of(getattr(agent, "model", None)) or platform
-    if platform == "bedrock-aider":
-        models = getattr(agent, "models", None) or ()
-        return bedrock_family_of(models[0] if models else None) or platform
-    return platform
-
-
-def real_platform(helper) -> str | None:
-    """The platform word behind a helper word: a family word is OpenCode (the reader rows) and nothing else. Any other word is its own platform."""
-    return "opencode" if helper in FAMILY_HELPERS else helper
-
 NO_READ_ONLY = ("amp", "hermes", "bedrock-aider")  # G-0557: Aider edits files, so only a builder may start it  # their --help has no word that makes a run read only: only a builder (writes: true) may start
 # G-0451 (hermes as a reader, owner 2026-12-22): `hermes chat --help` has `-t TOOLSETS` and `hermes tools list` names the toolsets (terminal, file,
 # code_execution, browser, web, vision, skills, todo, memory ...). `file` holds reads and writes together and `terminal` and `code_execution`

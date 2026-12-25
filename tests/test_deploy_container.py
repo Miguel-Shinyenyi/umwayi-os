@@ -191,9 +191,7 @@ class HelperTests(Case):
         self.assertIn("no AI helper is installed in this container", self.out[-1])
         secret = "v" * 30
         self.status_exit = 1  # G-0304 PR 4: `claude auth status` says not signed in (no API key variable is read any more)
-        from unittest import mock
-        with mock.patch.object(container, "PANEL_HELPERS", ("claude", "muse", "opencode")):  # G-0632: the fallback panel is Bedrock families (no CLI sign in); this test is about the CLI path, so the CLI panel is named
-            r = self.slice(environ={"GH_TOKEN": secret})
+        r = self.slice(environ={"GH_TOKEN": secret})
         self.assertEqual((r["exit"], r["why"]), (3, "no_sign_in_variable"))
         self.assertTrue(self.calls and all(a[-1] in ("usage", "status", "whoami") for a, _kw in self.calls))  # only the probe ran
         self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", self.out[-1])  # the names, so the owner knows what to set

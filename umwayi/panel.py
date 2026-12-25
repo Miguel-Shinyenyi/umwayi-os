@@ -127,7 +127,7 @@ def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False
 # (`umwayi/routeplatform.py`, one real smoke passed) may sit on a panel too. A route CLI that is only declared is refused.
 # G-0446 (the owner, 2026-12-22: every helper that is on by default takes part in all role rotations): the trial CLIs (cursor, grok, hermes)
 # may sit on a panel too. A CLI with no read only word (`routeplatform.NO_READ_ONLY`: amp, hermes) builds, but is never a judge.
-PANEL_PLATFORMS = ("claude-code", "muse", "opencode") + tuple(routeplatform.BUILT) + tuple(routeplatform.TRIAL) + tuple(routeplatform.FAMILY_HELPERS)  # G-0632: the Bedrock model families are helpers too
+PANEL_PLATFORMS = ("claude-code", "muse", "opencode") + tuple(routeplatform.BUILT) + tuple(routeplatform.TRIAL)
 MIN_PANEL = 2
 SHADOW_NEEDED = 20
 VETO_MINUTES = 3  # the owner, 2026-12-12: "the veto window is too long for now make 3 minutes" (it was 30)

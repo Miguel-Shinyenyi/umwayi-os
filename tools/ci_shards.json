@@ -2276,10 +2276,6 @@
    "seconds": 7.0,
    "shard": 6
   },
-  "tests/test_g0632_bedrock_only_roster.py": {
-   "seconds": 7.0,
-   "shard": 2
-  },
   "tests/test_g0633_story_analogy.py": {
    "seconds": 7.0,
    "shard": 3

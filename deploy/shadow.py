@@ -209,7 +209,7 @@ def context_block(root, agent, cache, say=None) -> str:
         if judgecache.first_said(root, agent, line):  # G-0640 (d): once per slice per judge
             say(line)
     try:  # G-0472: the same short block as the queue and plan votes (G-0455) for a helper that takes its prompt as one argv word
-        text = judgeprime.cap_data(text, _real(platforms_of(root, [agent])[0])) if text else text
+        text = judgeprime.cap_data(text, platforms_of(root, [agent])[0]) if text else text
     except Exception:  # noqa: BLE001  a platform that cannot be read leaves the block whole, as before
         pass
     return text
@@ -451,7 +451,7 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
     ready = None
     try:  # G-0580: only the error stream and umwayi's own lines; the helper's answer on stdout never marks an agent
         from umwayi import roleseats
-        found = roleseats.error_why(_real(platforms_of(root, [helper])[0]), (p.stderr or "").splitlines()[-20:], p.returncode, own=(p.stdout or "").splitlines()[-20:])
+        found = roleseats.error_why(platforms_of(root, [helper])[0], (p.stderr or "").splitlines()[-20:], p.returncode, own=(p.stdout or "").splitlines()[-20:])
         ready = found[0] if found else None
     except Exception:  # noqa: BLE001  a note never changes a run
         pass
@@ -757,13 +757,8 @@ def checks_wait(facts) -> bool:
     return (checks_running(checks) or checks_not_started(checks)) and not checks_failed(checks)
 
 
-def _real(helper):
-    return panel.routeplatform.real_platform(helper)
-
-
 def platforms_of(root, names) -> list:
-    """The helper of each agent name, read from the root's agents.yaml: its platform word, or for a Bedrock harness row the word of its
-    model family (`routeplatform.helper_of`). A name that is not there is None. Use `routeplatform.real_platform` for the CLI platform."""
+    """The platform of each agent name, read from the root's agents.yaml. A name that is not there is None."""
     from umwayi import agents
     try:
         loaded = agents.load(Path(root))
@@ -772,7 +767,7 @@ def platforms_of(root, names) -> list:
     out = []
     for name in names:
         try:
-            out.append(panel.routeplatform.helper_of(agents.find(loaded, name)))  # G-0632: the helper (a Bedrock row: its model family), `routeplatform.real_platform` gives the CLI platform
+            out.append(agents.find(loaded, name).platform)
         except Exception:  # noqa: BLE001
             out.append(None)
     return out
@@ -787,8 +782,8 @@ def panel_problem(root, names) -> str | None:
     return panel.platforms_problem(platforms_of(root, names))
 
 
-PANEL_TEXT = ("The panel is two to six agents of agents.yaml, of at least two different helpers. Every agent runs on Amazon "
-              "Bedrock (G-0632), so its helper is its model family: gpt-oss, Qwen, MiniMax or Nova. The author's family never judges its work.")
+PANEL_TEXT = ("The panel is two to six agents of agents.yaml, of at least two of the helpers Claude Code, Muse Code and "
+              "OpenCode.")
 
 
 def writers_of(root, names) -> set:
@@ -1119,15 +1114,7 @@ def retry_due(file, number, head, day_left, today=None, environ=None) -> bool:
 
 
 # The owner, 2026-12-21 (Q-1145): a judge is called in only from the platforms proven to resume their session.
-JUDGE_ORDER = ("claude-code", "muse", "opencode") + tuple(panel.routeplatform.BUILT) + tuple(panel.routeplatform.TRIAL) + tuple(panel.routeplatform.FAMILY_HELPERS)
-
-
-def _helper_on(helper, environ=None) -> bool:
-    """A family helper (G-0632) is on when the Bedrock OpenCode switch is on; any other helper asks its own switch."""
-    from umwayi import clienable
-    if helper in panel.routeplatform.FAMILY_HELPERS:
-        return clienable.agent_is_on("opencode", environ, "amazon-bedrock")
-    return clienable.agent_is_on(helper, environ)
+JUDGE_ORDER = ("claude-code", "muse", "opencode") + tuple(panel.routeplatform.BUILT) + tuple(panel.routeplatform.TRIAL)
 
 
 def judge_pool(environ=None) -> tuple:
@@ -1137,10 +1124,10 @@ def judge_pool(environ=None) -> tuple:
     whether a separate primer turn is possible."""
     from umwayi import clienable
     ro = panel.routeplatform.NO_READ_ONLY
-    return tuple(p for p in JUDGE_ORDER if p not in ro and _helper_on(p, environ))
+    return tuple(p for p in JUDGE_ORDER if p not in ro and clienable.agent_is_on(p, environ))
 
 
-JUDGE_RESUME_PLATFORMS = ("claude-code", "muse", "opencode", "copilot", "droid", "codex", "antigravity", "vibe") + tuple(panel.routeplatform.FAMILY_HELPERS)  # G-0398: the Mac test of 2026-12-21 resumed codex, agy and vibe too; hermes has no read only word, amp, kimi and gemini are off the free rule
+JUDGE_RESUME_PLATFORMS = ("claude-code", "muse", "opencode", "copilot", "droid", "codex", "antigravity", "vibe")  # G-0398: the Mac test of 2026-12-21 resumed codex, agy and vibe too; hermes has no read only word, amp, kimi and gemini are off the free rule
 
 
 def _limit_names(root, names=()) -> set:

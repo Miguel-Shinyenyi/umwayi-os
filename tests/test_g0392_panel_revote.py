@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from deploy import panelstep, shadow
-from umwayi import panel, routeplatform
+from umwayi import panel
 
 TABLE = (("claude", "claude-code"), ("muse", "muse"), ("opencode", "opencode"), ("copilot", "copilot"), ("droid", "droid"),
          ("kiro", "kiro"), ("codex", "codex"))
@@ -97,7 +97,7 @@ class PlanRevoteTests(Case):
 
     def test_the_constant_names_the_platforms_that_resume(self):
         self.assertEqual(shadow.JUDGE_RESUME_PLATFORMS,
-                         ("claude-code", "muse", "opencode", "copilot", "droid", "codex", "antigravity", "vibe") + tuple(routeplatform.FAMILY_HELPERS))  # G-0398 (Q-1164); G-0632: the Bedrock model families resume too
+                         ("claude-code", "muse", "opencode", "copilot", "droid", "codex", "antigravity", "vibe"))  # G-0398 (Q-1164)
 
     def test_a_revote_that_is_silent_again_ends_as_judge_silent_and_is_the_only_one(self):
         self.silent = {"opencode", "copilot-judge"}

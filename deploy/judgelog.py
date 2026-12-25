@@ -260,14 +260,14 @@ class JudgeLog:
         """G-0575: the readiness record (`roleseats.mark_not_ready`) of a judge whose run showed a fact the same ask will meet again. A fault here never changes the vote."""
         try:
             from umwayi import roleseats
-            return roleseats.mark_not_ready(self.root, agent, why, reply, now=time.time(), cli=shadow._real(shadow.platforms_of(self.root, [agent])[0]))
+            return roleseats.mark_not_ready(self.root, agent, why, reply, now=time.time(), cli=shadow.platforms_of(self.root, [agent])[0])
         except Exception:  # noqa: BLE001
             return False
 
     def _mark_limit(self, agent, reply, until=None) -> bool:
         """G-0456: the agent is out until the time its limit message names, else its helper's window, else one hour (a probe that failed again: one hour)."""
         try:
-            plat = shadow._real(shadow.platforms_of(self.root, [agent])[0])
+            plat = shadow.platforms_of(self.root, [agent])[0]
         except Exception:  # noqa: BLE001
             plat = None
         now = time.time()

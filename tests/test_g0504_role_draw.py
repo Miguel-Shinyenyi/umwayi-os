@@ -30,9 +30,6 @@ BEDROCK_MODELS = {"gptoss20b": "openai.gpt-oss-20b-1:0", "gptoss120b": "openai.g
 def bedrock_rows(name, work):
     harness, key = name[len("u-bedrock-"):].split("-", 1)
     mid = BEDROCK_MODELS[key]
-    if harness == "read":  # G-0632: a read only OpenCode row (guide, tester, judge)
-        return [f"  - name: {name}", "    platform: opencode", "    command: opencode", f"    workdir: {work}", "    provider: amazon-bedrock",
-                f"    model: amazon-bedrock/{mid}", "    read_only: true", "    timeout_minutes: 10"]
     if harness == "opencode":
         return [f"  - name: {name}", "    platform: opencode", "    command: opencode", f"    workdir: {work}", "    provider: amazon-bedrock",
                 f"    model: amazon-bedrock/{mid}", "    timeout_minutes: 140"]
@@ -47,7 +44,7 @@ def rows(work):
         if name in seen:
             continue
         seen.add(name)
-        if name.startswith(("u-bedrock-opencode-", "u-bedrock-aider-", "u-bedrock-read-")):  # G-0559: the 16 Bedrock harness builders, rows as the owner's agents.yaml holds them
+        if name.startswith(("u-bedrock-opencode-", "u-bedrock-aider-")):  # G-0559: the 16 Bedrock harness builders, rows as the owner's agents.yaml holds them
             out += bedrock_rows(name, work)
             continue
         build = name.endswith("-build")
@@ -77,37 +74,36 @@ class RealNames(Case):
             out.append((ok, g.get("builder"), g.get("tester")))
         return out
 
-    def test_eight_approvals_in_a_row_give_all_four_families_in_both_seats(self):  # G-0632: the helper is the model family
+    def test_nine_approvals_in_a_row_give_nine_different_helpers_in_both_seats(self):
         self.g_approved()
-        got = self.draws(8)
+        got = self.draws(9)
         self.assertTrue(all(ok for ok, _b, _t in got), got)
         plat = needsyou._platforms(self.root).get
-        self.assertEqual({plat(b) for _ok, b, _t in got}, {"bedrock-gptoss", "bedrock-qwen", "bedrock-minimax", "bedrock-nova"}, got)
-        self.assertEqual({plat(t) for _ok, _b, t in got}, {"bedrock-gptoss", "bedrock-qwen", "bedrock-minimax", "bedrock-nova"}, got)
+        self.assertEqual(len({plat(b) for _ok, b, _t in got}), 9, got)
+        self.assertEqual(len({plat(t) for _ok, _b, t in got}), 9, got)
         for _ok, b, t in got:
-            self.assertNotEqual(b, t)  # the same family may hold both seats (the draw keeps the old rule: only the same agent is refused)
+            self.assertNotEqual(plat(b), plat(t))
 
     def test_a_tester_the_approval_refuses_passes_to_the_next_in_turn_not_to_the_last_goals_tester(self):
         self.g_approved()
         real = self.gate
-        refused = ("u-bedrock-read-gptoss20b", "u-bedrock-read-gptoss120b")
 
         def gate(root, name, workdir=None):
-            return type("R", (), {"code": 1, "problems": []})() if name in refused else real(root, name, workdir)
+            return type("R", (), {"code": 1, "problems": []})() if name in ("u-copilot", "u-droid") else real(root, name, workdir)
         self.gate = gate
-        got = self.draws(4, builders=("u-bedrock-aider-qwen-coder", "u-bedrock-aider-minimax", "u-bedrock-aider-nova-lite", "u-bedrock-opencode-qwen-next"))
+        got = self.draws(4, builders=("u-codex-build", "u-vibe-build", "u-agy-build", "u-cursor-build"))
         self.assertTrue(all(ok for ok, _b, _t in got), got)
-        self.assertFalse({t for _ok, _b, t in got} & set(refused), got)
-        self.assertGreaterEqual(len({t for _ok, _b, t in got}), 3, got)
+        self.assertNotIn("u-tester", [t for _ok, _b, t in got][1:], got)
+        self.assertEqual(len({t for _ok, _b, t in got}), 4, got)
 
     def test_with_no_list_and_the_container_word_the_draw_is_from_every_free_helper(self):
         self.g_approved()
         got = self.draws(3, builders=(), testers=())
         self.assertEqual({b for _ok, b, _t in got}, {"claude-build"}, "no word: the last builder stays, as before")
         with mock.patch.dict("os.environ", {roleseats.ALL_ENV: "1"}):
-            got = self.draws(8, builders=(), testers=())
-        self.assertGreaterEqual(len({b for _ok, b, _t in got}), 3, got)
-        self.assertGreaterEqual(len({t for _ok, _b, t in got}), 3, got)
+            got = self.draws(6, builders=(), testers=())
+        self.assertGreaterEqual(len({b for _ok, b, _t in got}), 5, got)
+        self.assertGreaterEqual(len({t for _ok, _b, t in got}), 5, got)
 
     def test_the_draw_line_and_the_use_line(self):
         self.g_approved()
@@ -137,13 +133,13 @@ class RealNames(Case):
         self.assertEqual(bed({}), set(names))
         self.assertEqual(bed({"UMWAYI_CLI_BEDROCK_OPENCODE": "0"}), {n for n in names if "-aider-" in n})
         self.assertEqual(bed({"UMWAYI_CLI_BEDROCK_AIDER": "0"}), {n for n in names if "-opencode-" in n})
-        self.assertIn("claude-build", roleseats.eligible(self.root, "builder", {"UMWAYI_CLI_BEDROCK_OPENCODE": "0"}))  # a row of another platform is not touched
+        self.assertIn("u-opencode-build", roleseats.eligible(self.root, "builder", {"UMWAYI_CLI_BEDROCK_OPENCODE": "0"}))  # the other OpenCode rows are not touched
 
     def test_the_owners_own_names_stay(self):
         goal = self.g_start()
-        self.assertEqual(self.g_approve(goal, builder="u-bedrock-aider-nova-micro", tester="u-bedrock-read-nova-lite", model=None, effort=None), 0, self.err)
+        self.assertEqual(self.g_approve(goal, builder="u-codex-build", tester="u-vibe", model=None, effort=None), 0, self.err)
         g = gs.read_goal(self.root, goal)
-        self.assertEqual((g["builder"], g["tester"]), ("u-bedrock-aider-nova-micro", "u-bedrock-read-nova-lite"))
+        self.assertEqual((g["builder"], g["tester"]), ("u-codex-build", "u-vibe"))
 
 
 if __name__ == "__main__":

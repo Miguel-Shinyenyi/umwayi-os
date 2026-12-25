@@ -600,7 +600,6 @@
   "tests/test_g0629_opencode_other_tools.py": ["rules.yaml"],
   "tests/test_g0630_audit_gaps.py": [],
   "tests/test_g0631_shadow_backups.py": [".gitignore", "rules.yaml"],
-  "tests/test_g0632_bedrock_only_roster.py": [],
   "tests/test_g0633_story_analogy.py": [],
   "tests/test_g0634_print_once.py": [],
   "tests/test_g0635_status_text.py": [],

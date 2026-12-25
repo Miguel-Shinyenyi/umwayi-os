@@ -2847,9 +2847,6 @@ class Q0595Case(unittest.TestCase):
         home.mkdir()
         import types
         self.p = types.SimpleNamespace(id="toy", user="umwayi-toy", home=str(home), enabled=True)
-        patch = mock.patch.object(slice_container, "PANEL_HELPERS", ("claude", "muse", "opencode"))  # G-0632: these tests are about the CLI sign in paths; the real fallback is the Bedrock families
-        patch.start()
-        self.addCleanup(patch.stop)
         self.calls, self.out, self.usage_envs = [], [], []
         self.usage_exit = 1
         self.usage_raise = None

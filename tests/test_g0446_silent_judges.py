@@ -467,10 +467,8 @@ class RotationTests(unittest.TestCase):
 
     def test_the_pool_is_every_helper_that_is_on_and_can_read(self):
         every = shadow.judge_pool({})
-        self.assertEqual(set(every), {"claude-code", "muse", "opencode", "copilot", "codex", "droid", "vibe", "antigravity", "cursor", "grok", *routeplatform.FAMILY_HELPERS})  # G-0632: the Bedrock model families sit in the pool too
+        self.assertEqual(set(every), {"claude-code", "muse", "opencode", "copilot", "codex", "droid", "vibe", "antigravity", "cursor", "grok"})
         self.assertNotIn("hermes", every)
-        off_bedrock = shadow.judge_pool({clienable.env_name("bedrock-opencode"): "0"})  # the family helpers follow the bedrock-opencode switch
-        self.assertFalse(set(routeplatform.FAMILY_HELPERS) & set(off_bedrock))
         off = shadow.judge_pool({clienable.env_name("cursor"): "0", clienable.env_name("claude"): "0"})
         self.assertNotIn("cursor", off)
         self.assertNotIn("claude-code", off)

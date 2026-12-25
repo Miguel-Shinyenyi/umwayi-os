@@ -583,14 +583,3 @@ Check after step 3: exit 0 for each (or exit 2 with the fixed credential line, w
 6. `bedrock:InvokeModel` for Converse with these two ids is assumed allowed; `InvokeModelWithResponseStream` is not asked for.
 7. Not checked: whether `qwen.qwen3-coder-next` answers well in the `whole` format, and whether LiteLLM 1.81.10 accepts the id (`bedrock/converse/` with an id it does not know is passed through; a real call is the only proof).
 8. Money bound in the 5 s between stop line writes (G-0570): at a full window and largest output one call costs up to 46 UU, so the call caps do not bound the spend. The check runs every 5 s (G-0573, was 30 s). G-0582 added the body cap and the output cap per call (item 5 above), so one call is bounded by a stated number. Still open: the input side still dominates (see item 5), so the owner may want a body cap below the window.
-
-## The all Bedrock roster (G-0632, owner decision in chat 2026-12-25)
-
-Every agent of agents.yaml is a Bedrock harness agent. 23 rows: 8 OpenCode builders, 8 Aider builders, 7 OpenCode readers (`read_only: true`: guide, tester, judge, reserve). Planner and fix tries use the builders. No row needs a CLI sign in: the credential proxy holds the AWS login. The panel helper of a row is its model family (`agents.helper_of`).
-
-| agent names | harness | model | families | out US$ per 1M | gate |
-| --- | --- | --- | --- | --- | --- |
-| `u-bedrock-opencode-*`, `u-bedrock-read-*` | OpenCode 2.3.0 | gpt-oss-20b / 120b, qwen3-coder-next, qwen3-next-80b, minimax-m2.5, nova-lite, nova-micro (builders only), nova-2-lite | gptoss, qwen, minimax, nova | 0.14 to 2.50 | hook (umwayi plugin + inline deny list); readers also deny edit and write |
-| `u-bedrock-aider-*` | Aider | the same 8 | the same | the same | cooperative (no hook; Aider has no shell tool; umwayi checks the diff at the commit) |
-
-Roles. Builder, planner, fix: OpenCode builders first, Aider builders as the second helper. Guide, tester, judge, reserve: the 7 readers (a gate and read only). Aider has `--chat-mode ask` (no edits) but no gate and no way to run tests, so it is not a reader until it has a route row (queue Q-1309). Researched and not added (no install here, no hook): Goose (`GOOSE_MODE=chat` has no tools, Q-1308), Cline CLI and OpenHands (Bedrock through LiteLLM only, Q-1310), Crush, Strands, Kiro and Amazon Q CLI (not on the proxy). Owner rules kept: only gpt-oss, Qwen, Kimi, GLM, Gemma, MiniMax, Nova, Ergo; none Legacy; builder output at most US$2.50 per 1M (kimi-k3.1, ergo, nova-pro stay out); US$120 credits; 5 percent stop. `amazon.nova-lite-v1:0` has no list price row yet and is booked at the 2.50 worst case.

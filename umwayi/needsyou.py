@@ -291,10 +291,10 @@ def _providers(root) -> dict:
 
 
 def _platforms(root) -> dict:
-    """agent name -> helper word (its platform, or for a Bedrock row its model family, G-0632), from the project's agent list. Empty when it cannot be read."""
+    """agent name -> platform word, from the project's agent list. Empty when it cannot be read."""
     try:
-        from umwayi import agents, routeplatform
-        return {a.name: routeplatform.helper_of(a) for a in agents.load(root)}
+        from umwayi import agents
+        return {a.name: a.platform for a in agents.load(root)}
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
         return {}
 

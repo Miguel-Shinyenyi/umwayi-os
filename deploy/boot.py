@@ -193,16 +193,15 @@ def start_argv(root: str, guide: str) -> list:
 
 
 def pick_guide(root, listed) -> str | None:
-    """The first guide the project names, else the first reader agent of the root's agents.yaml (G-0632: a read only Bedrock row, else the first row)."""
+    """The first guide the project names, else the first claude-code agent of the root's agents.yaml."""
     for name in listed or ():
         if first_goal._NAME.fullmatch(str(name)):
             return str(name)
     from umwayi import agents
-    found = [a for a in agents.load(Path(root)) if first_goal._NAME.fullmatch(a.name)]
-    for a in found:
-        if getattr(a, "read_only", False) is True or a.platform == "claude-code":
+    for a in agents.load(Path(root)):
+        if a.platform == "claude-code" and first_goal._NAME.fullmatch(a.name):
             return a.name
-    return found[0].name if found else None
+    return None
 
 
 def settled_goal(root, name, g=None) -> bool:
