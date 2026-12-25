@@ -54,8 +54,7 @@ class RowBatchTests(unittest.TestCase):
         with mock.patch.object(gl, "_row_goals", side_effect=OSError("x")):
             self.assertEqual(goalloop._row_batch(Ctx(), St(), None), set())
 
-    def test_next_row_leaves_out_the_skipped_rows(self):
-        self.assertEqual(gl._BATCH_SKIP, {})
+    # The real check of `goal._next_row` leaving out the skipped rows is in tests/test_g0679b_close.py (G-0679b).
 
 
 class AbsorbWireTests(unittest.TestCase):
