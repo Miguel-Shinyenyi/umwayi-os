@@ -2060,6 +2060,13 @@ class Driver:
                         self._owner_only_said.add((goal, task))
                         self.out(panelstep.LINE_NO_JUDGE % (goal, task, only[0], only[1]))
                     continue
+                from umwayi import gapfeed  # late, as the other uses of this module here
+                if (full := gapfeed.cannot_move(str(self.root), goal, task)) is not None:  # G-0681c (RC-15): a vote on a wait whose gap slots are all held changes nothing
+                    self._answer_skips.append(f"{goal} {task} {full}")
+                    if (goal, task) not in self.__dict__.setdefault("_cannot_move_said", set()):
+                        self._cannot_move_said.add((goal, task))
+                        self.out(gapfeed.LINE_CANNOT_MOVE % (goal, task, gapfeed.open_count(self.root), gapfeed.MAX_OPEN, gapfeed.holders(self.root)))
+                    continue
                 if not self.vote_time_ok():
                     break
                 done += 1

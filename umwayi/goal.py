@@ -392,12 +392,33 @@ def _split_goals(ctx, goals):
         return goals, []
     spare, kept, free = roundloop.ROUNDS, [], []
     for name, g in goals:
+        if spare > 0 and is_ghost(ctx, g):  # G-0681c: a start that made no plan (no worktree free) is no round
+            spare -= 1
+            free.append((name, g))
+            continue
         if spare > 0 and g.get("refused") and roleseats.round_free(plat.get(g.get("guide")), g["refused"]):
             spare -= 1
             free.append((name, g))
             continue
         kept.append((name, g))
     return kept, free
+
+
+GHOST_AGE_S = 300  # G-0681c: a goal with no plan that is older than this has no planning run in it any more (a run ends in minutes, `goal next` holds the plan lock)
+
+
+def is_ghost(ctx, g) -> bool:
+    """G-0681c (e2e33: five gap rows sat at `round 1 of 6` for a whole slice; every planning start ended `worktree_cap` and left a goal with no
+    plan). True for a goal that has no plan, no refusal, no approval and no stop, made at least GHOST_AGE_S ago: its planning run did not
+    start or died, so it was not a plan that was judged. It uses no goal creation round (bounded: at most ROUNDS per row, see `_split_goals`),
+    and it is not progress of the row. Method of a work queue retry: a failed attempt that never ran is not an attempt. Reads only."""
+    try:
+        if g.get("approved") or g.get("refused") or g.get("stopped") or g.get("plan") is not None:
+            return False
+        now = getattr(ctx, "now", None)
+        return int(now if now is not None else time.time()) - int(g.get("created")) >= GHOST_AGE_S
+    except (TypeError, ValueError):
+        return False
 
 
 def _counted_goals(ctx, goals):
@@ -531,6 +552,8 @@ def _row_words(ctx, goals):
     for name, g in goals:
         if g["refused"]:
             words.append("refused")
+        elif is_ghost(ctx, g):
+            words.append("ghost")  # G-0681c: no plan ever ran: the row may be planned again
         elif _parked_goal(ctx, name) and parked == 0:
             parked += 1
             words.append("parked")
@@ -539,7 +562,7 @@ def _row_words(ctx, goals):
     return words
 
 
-REPLAN_WORDS = ("refused", "stopped", "parked")
+REPLAN_WORDS = ("refused", "stopped", "parked", "ghost")
 
 
 def expire_gap_row(root, when, say=None):
@@ -585,11 +608,12 @@ def _stale_state(ctx, row, goals, total=0):
     state text is fixed words and ids; it changes when anything of the row moves (a plan, a refusal, the task, the goal) and, for a row
     nobody planned yet, when goal creation planned any row (`total` goals): a plan lane that works is progress, not a stall."""
     words = _row_words(ctx, goals)
-    bits = [] if goals else [f"planned {total}"]
+    bits = [] if any(w != "ghost" for w in words) else [f"planned {total}"]
     for (name, g), w in zip(goals, words):
         if w not in REPLAN_WORDS and not _goal_halted(ctx, name):
             return None
-        bits.append(f"{name}:{'halted' if w not in REPLAN_WORDS else w}")
+        if w != "ghost":  # G-0681c: a start that made no plan is no change of the row (a new ghost must not reset its rounds)
+            bits.append(f"{name}:{'halted' if w not in REPLAN_WORDS else w}")
     origin, _sep, rest = row.title.partition(" ")
     task = rest.split(" ", 1)[0]
     word = "gap_no_progress"
@@ -616,12 +640,13 @@ def park_stale_rows(ctx) -> list:
     parked = []
     try:
         planned = _row_goals(ctx)
-        total = sum(len(v) for v in planned.values())
+        total = sum(1 for v in planned.values() for _n, g in v if g.get("plan") is not None)  # G-0681c: plans made, not starts
         for row in taskqueue.open_tasks(ctx.root):
             if gapfeed.MARK not in row.title:
                 continue
             state = _stale_state(ctx, row, planned.get(row.id, []), total)
             if state is None:
+                gapfeed.stale_clear(ctx.root, row.id)  # G-0681c: a row that works has renewed its lease
                 continue
             rounds = gapfeed.stale_rounds(ctx.root, row.id, state[1], ctx.now)
             if rounds < gapfeed.ROUNDS_BEFORE_PARK:
@@ -774,7 +799,7 @@ def _next_row(ctx, sweep=False):
             continue
         if counted and _round_waits(ctx, row, counted, cap):  # G-0652: no round 2 seconds after a refusal with nothing changed
             continue
-        if free and free[-1][0] == goals[-1][0]:  # G-0527: the newest plan was refused by an unproven guide and uses no round: said once, as it is new
+        if free and free[-1][0] == goals[-1][0] and free[-1][1].get("refused"):  # G-0527: the newest plan was refused by an unproven guide and uses no round: said once, as it is new
             name, g = free[-1]
             ctx.say(roundloop.free_line(row.id, len(counted) + 1, cap, name, g.get("guide"), g["refused"], refusalnote.cause_of(ctx.root, name)))  # Q-1256
         if counted:  # G-0652: the cause of the last refusal in words, so a round says why it is made
