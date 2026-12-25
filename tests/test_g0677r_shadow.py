@@ -55,6 +55,22 @@ class GapTests(unittest.TestCase):
         with mock.patch.object(gapfeed, "shadow_on_root", lambda r: False):
             self.assertIsNone(gapfeed.feed("r", "G-M0120", "T-01", "config", [("cause", {"word": "helper_denied"})], "d"))
 
+    def test_an_unclear_wait_with_no_cause_is_a_gap_row_only_in_shadow_mode(self):  # RC15
+        added = []
+        patches = (mock.patch.object(gapfeed, "closed_gap", lambda r, t: False), mock.patch.object(gapfeed, "is_full", lambda r: False),
+                   mock.patch.object(gapfeed.taskqueue, "find_open", lambda *a: None), mock.patch.object(gapfeed, "say_row", lambda *a: None),
+                   mock.patch.object(gapfeed, "settle_gap_of_gap", lambda *a: False), mock.patch.object(gapfeed, "cause_word", lambda r, f: None),
+                   mock.patch.object(gapfeed.taskqueue, "add_row", lambda root, kind, text, *a: (added.append(text), (SimpleNamespace(id="Q-2"), True))[1]))
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        with mock.patch.object(gapfeed, "shadow_on_root", lambda r: False):
+            self.assertIsNone(gapfeed.feed("r", "G-M0130", "T-01", "unclear", [], "d"))
+        self.assertEqual(added, [])
+        with mock.patch.object(gapfeed, "shadow_on_root", lambda r: True):
+            self.assertEqual(gapfeed.feed("r", "G-M0130", "T-01", "unclear", [], "d"), "Q-2")
+        self.assertEqual(len(added), 1)
+
     def test_the_cap_counts_waiting_rows_too(self):
         rows = [row(i) for i in range(10)]
         with mock.patch.object(gapfeed.taskqueue, "open_tasks", lambda r: rows), mock.patch.object(gapfeed, "plan_waiting_rows", lambda r: {x.id for x in rows[:5]}):
