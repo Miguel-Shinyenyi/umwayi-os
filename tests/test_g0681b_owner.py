@@ -3,8 +3,9 @@ import types
 import unittest
 from unittest import mock
 
-from deploy import container, panelstep
-from umwayi import gapfeed, goalloop, needsyou
+from deploy import container, driver, panelstep
+from tests.goal import cmdsupport as cs
+from umwayi import gapfeed, goal as gl, goalloop, goalrun as gr, goalstate as gs, needsyou
 
 
 class OwnerCauseTests(unittest.TestCase):
@@ -143,6 +144,108 @@ class PlanStartTests(unittest.TestCase):
         src = inspect.getsource(goal)
         self.assertIn("the next plan pass tries again", src)
         self.assertIn("if _shadow_run(ctx):  # G-0681b (N7-B4)", src)
+
+
+class AnswerTextTests(cs.CmdCase):
+    """L7-04, N7-B2, RB-29: the text of a yes in shadow mode, and that the answered task is startable by the loop's next pass."""
+
+    def answer_yes(self, shadow, reason="unclear"):
+        goal = self.g_approved()
+        gs.change_state(self.root, goal, "T-01", "needs owner", reason, when=self.when, now=self.clock())
+        with mock.patch.object(gl, "_shadow_run", return_value=shadow):
+            self.assertEqual(self.call("answer", goal, "T-01", "yes"), 0, self.err)
+        return goal, "\n".join(self.out)
+
+    def test_shadow_mode_says_the_loop_starts_it_and_names_no_command(self):
+        goal, out = self.answer_yes(True)
+        out = out[out.index("Goal %s task T-01 is queued again" % goal):]  # what the answer said, not the set up lines
+        self.assertIn("is queued again (shadow mode, no user): the loop starts it by itself.", out)
+        for old in ("Answering starts nothing", "umwayi goal run", "git worktree remove", "git branch -d"):
+            self.assertNotIn(old, out)
+        # RB-29: the answer queued the task, so the loop's next pass (same slice) starts it; no command of a person is between.
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "queued")
+        self.assertEqual(gr.next_queued(self.root, goal), "T-01")
+
+    def test_outside_shadow_mode_the_text_is_as_it_was(self):
+        _goal, out = self.answer_yes(False)
+        self.assertIn("Answering starts nothing", out)
+        self.assertNotIn("shadow mode", out)
+
+    def test_an_answered_line_is_never_followed_by_an_owner_line(self):
+        """RB-04: `answered by the panel. Nothing is asked of you` and `Waiting for you` for the same task cannot both be said in shadow mode."""
+        goal = self.g_approved()
+        gs.change_state(self.root, goal, "T-01", "needs owner", "ask", when=self.when, now=self.clock())
+        t = gs.read_task(self.root, goal, "T-01")
+        ctx = types.SimpleNamespace(root=self.root, now=0.0, when=self.when)
+        with mock.patch.object(gl, "_shadow_run", return_value=True), mock.patch.object(needsyou, "owner_cause", return_value=None), \
+                mock.patch.object(goalloop, "_split_waiting", return_value=([], [])):
+            said = gl._needs_you_lines(ctx, goal, t, "x")
+            gate = goalloop._gate_all(ctx)[0]
+            owner = goalloop.waiting_for_owner(ctx)
+            handled = goalloop.handled_lines(ctx)
+        self.assertIn("is answered by the panel. Nothing is asked of you.", said[0])
+        self.assertFalse([line for line in gate if "Waiting for you" in line or "umwayi goal answer" in line])
+        self.assertFalse([line for line in owner if "umwayi goal answer" in line])
+        self.assertTrue([line for line in handled if goal in line])  # the task is on the handled list instead (its gap row, or the fixed phrase)
+
+    def test_an_accepted_fix_cap_vote_stays_off_the_owner_list(self):
+        """RB-24: a fix_cap wait the panel accepted (its gap row not yet written) was back on the owner list; in shadow mode it is the panel's."""
+        goal = self.g_approved()
+        gs.change_state(self.root, goal, "T-01", "needs owner", "fix_cap", when=self.when, now=self.clock())
+        ctx = types.SimpleNamespace(root=self.root, now=0.0, when=self.when)
+        with mock.patch.object(gl, "_shadow_run", return_value=True), mock.patch.object(needsyou, "owner_cause", return_value=None), \
+                mock.patch.object(goalloop, "_split_waiting", return_value=([], [])):
+            self.assertFalse([x for x in goalloop.waiting_for_owner(ctx) if goal in x])
+            self.assertTrue([x for x in goalloop.handled_lines(ctx) if goal in x])
+        with mock.patch.object(gl, "_shadow_run", return_value=True), mock.patch.object(needsyou, "owner_cause", return_value="budget_said_ask"), \
+                mock.patch.object(goalloop, "_split_waiting", return_value=([], [])):
+            self.assertTrue([x for x in goalloop.waiting_for_owner(ctx) if goal in x])  # an owner only cause stays on the list
+
+
+class RetryTailTests(unittest.TestCase):
+    """RC-16: the kept worktree line says the retry waits for its gap row in shadow mode, for the owner elsewhere."""
+
+    def test_retry_tail(self):
+        d = driver.Driver.__new__(driver.Driver)
+        d.root = "r"
+        with mock.patch("umwayi.panelbackup.shadow_on", return_value=True):
+            self.assertEqual(d._retry_tail(), "The retry waits for its gap row (shadow mode, no user).")
+        with mock.patch("umwayi.panelbackup.shadow_on", return_value=False):
+            self.assertEqual(d._retry_tail(), "The retry waits for the owner.")
+
+
+class LaneLineTests(unittest.TestCase):
+    """L7-09, N7-B5: the cap limits new plans, not goals that already run; the number before `of at most` never passes the cap."""
+
+    def line(self, ready):
+        ctx = types.SimpleNamespace(root="r")
+        with mock.patch.object(goalloop, "_owner_waiting_count", return_value=0), mock.patch.object(goalloop, "_ready_total", return_value=ready), \
+                mock.patch.object(goalloop, "_max_ready_plans", return_value=3), mock.patch.object(goalloop.gl, "_main_module", return_value=None), \
+                mock.patch.object(goalloop.gl, "_shadow_run", return_value=True), mock.patch.object(goalloop, "_file_stuck", return_value={}):
+            return goalloop._lane_line(ctx, "nothing", ["the drain"])
+
+    def test_four_runnable_goals_print_three_of_three_and_the_rest_apart(self):
+        line = self.line(4)
+        self.assertNotIn("4 of at most 3", line)
+        self.assertIn("3 of at most 3 ready (+1 already runnable, over the cap, no new plan is made)", line)
+
+    def test_under_the_cap_the_line_is_as_it_was(self):
+        self.assertIn("2 of at most 3 ready;", self.line(2))
+
+
+class StaleTextTests(unittest.TestCase):
+    """ST-1: no text says a helper is benched for the day, or that the owner chooses which worktree to remove."""
+
+    def test_no_stale_words(self):
+        import pathlib
+        repo = pathlib.Path(__file__).resolve().parent.parent
+        texts = {n: (repo / n).read_text(encoding="utf-8") for n in ("umwayi/needsyou.py", "docs/research-g0679c.md", "docs/panel.md")}
+        for name, text in texts.items():
+            self.assertNotIn("benched for the day", text, name)
+            self.assertNotIn("owner chooses which to remove", text, name)
+        self.assertIn("benched for 4 hours", texts["umwayi/needsyou.py"])
+        self.assertIn("the bench uses the existing out mark with HARD_FAULT_S (4 hours)", texts["docs/research-g0679c.md"])
+        self.assertIn("a vote there is not read only", texts["docs/panel.md"])
 
 
 if __name__ == "__main__":

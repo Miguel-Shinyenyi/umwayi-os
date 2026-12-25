@@ -3340,7 +3340,11 @@ def _lane_line(ctx, prior, held=()):
     stuck = _file_stuck(ctx)
     if stuck:  # G-0677t: what was done about ready goals that cannot build: they are parked, so the count holds and planning goes on
         did += "; " + _stuck_line(stuck)
-    return (f"Loop: plan lane: {owner} {plans} for {who}, {ready} of at most {most} ready{where}; {did}.")
+    over = ""
+    if ready > most:  # G-0681b (N7-B5, e2e33 `4 of at most 3 ready`): the cap limits NEW plans, never the goals that already have a runnable task
+        over = f" (+{ready - most} already runnable, over the cap, no new plan is made)"  # so the number before `of at most` never passes the cap
+        ready = most
+    return (f"Loop: plan lane: {owner} {plans} for {who}, {ready} of at most {most} ready{over}{where}; {did}.")
 
 
 def _ended_by(ctx, what):
