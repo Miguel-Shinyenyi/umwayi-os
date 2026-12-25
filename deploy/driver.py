@@ -1043,12 +1043,26 @@ class Driver:
                                    out=self.out, rows=shadow.read_rows(file), needed=self.p.panel_after)
         if got is None:
             return False
+        self._fix_word = got[0]  # G-0666b: `handed` (a gap row is open) or `waits` (no free row yet) or an answer: the skip label says which
         if got[0] == "user":
-            if (goal, task) not in self.__dict__.setdefault("_stays_said", set()):
+            if (goal, task) not in self.__dict__.setdefault("_stays_said", set()) and self.said_once(f"stays:{goal}:{task}"):  # G-0666b: once per slice, across programs
                 self._stays_said.add((goal, task))
                 self.out(shadowresolve.LINE_STAYS % (goal, task, panelstep.reason_of(str(self.root), goal, task), got[1]))
             return False
         return True
+
+    def said_once(self, key) -> bool:
+        """G-0666b: True the first time `key` is asked in this slice, across the programs of the slice (`judgeslice.said_once`). Never raises."""
+        try:
+            from deploy import judgeslice
+            return judgeslice.said_once(self.root, key)
+        except Exception:  # noqa: BLE001  a line said twice is better than a slice that stops
+            return True
+
+    def fix_label(self) -> str:
+        """G-0666b (e2e 31: `handed_to_goal_creation` for eight goals that had no gap row, only `waits for a free gap row`): the skip word that is
+        true. `handed_to_goal_creation` only when the gap row is open; `gap_slots_full` when the panel took the wait but no row is free."""
+        return "gap_slots_full" if getattr(self, "_fix_word", None) == "waits" else "handed_to_goal_creation"
 
     def slice_early_line(self, result) -> None:
         """Q-1258: the loop ended by itself with loop time left, and no restart follows: one fixed line says why the slice has nothing more to start.
@@ -1080,7 +1094,7 @@ class Driver:
         skips = getattr(self, "_answer_skips", [])
         if skips:  # G-0525: e2e 16 said `answers 0 of 2` and not why
             self.out("Panel answers not taken: " + ", ".join(skips[:8]) + (f", and {len(skips) - 8} more" if len(skips) > 8 else "") + ".")  # G-0653: none is dropped
-            whys = getattr(self, "_answer_whys", [])
+            whys = [w for w in getattr(self, "_answer_whys", []) if self.said_once("why:" + w)]  # G-0666b: each reason once per slice, not again in every pass
             if whys:  # G-0610: why a voted wait stays with the owner, one fixed phrase per task
                 self.out("Panel answers left to the owner, why: " + "; ".join(whys[:8]) + (f"; and {len(whys) - 8} more" if len(whys) > 8 else "") + ".")
             self._answer_whys = []
@@ -1705,8 +1719,8 @@ class Driver:
                 for line in lines:
                     self.out(line)
             return voted
-        except Exception as e:  # noqa: BLE001  the class only, never the text
-            self.out(f"Project {self.p.id}: the waiting plans could not be voted again (fault {type(e).__name__}).")
+        except Exception as e:  # noqa: BLE001  the class only, never the text (G-0666b: but a PanelError, whose text is a fixed umwayi sentence)
+            self.out(f"Project {self.p.id}: the waiting plans could not be voted again ({_fault_words(e)}).")
             return 0
 
     def start_judge_slice(self) -> None:
@@ -1906,18 +1920,20 @@ class Driver:
                         continue
                     if not (auto and self.silent_retry_due(file, goal, task)):  # G-0536: a silent vote is no vote
                         if self.shadow_fix_wait(goal, task, True, file):  # G-0653: shadow mode: a voted wait that still waits goes to the fix path
-                            self._answer_skips.append(f"{goal} {task} handed_to_goal_creation")
+                            self._answer_skips.append(f"{goal} {task} {self.fix_label()}")
                             continue
                         self._answer_skips.append(f"{goal} {task} already_voted")
-                        self.__dict__.setdefault("_answer_whys", []).append(f"{goal} {task} {panelstep.owner_why_of(str(self.root), goal, task)}")  # G-0610
+                        if not panelstep.with_goal_creation(str(self.root), goal, task):  # G-0666b: a wait whose gap row is open is not left to the owner
+                            self.__dict__.setdefault("_answer_whys", []).append(f"{goal} {task} {panelstep.owner_why_of(str(self.root), goal, task)}")  # G-0610
                         continue
                 if (only := panelstep.owner_only(str(self.root), goal, task, auto=auto, environ=self.environ, rows=shadow.read_rows(file),
                                                  needed=self.p.panel_after)) is not None:  # G-0618: no judge run on a wait the panel can never answer
                     if self.shadow_fix_wait(goal, task, False, file):  # G-0653: shadow mode: it goes to the fix path, not to the owner
-                        self._answer_skips.append(f"{goal} {task} handed_to_goal_creation")
+                        self._answer_skips.append(f"{goal} {task} {self.fix_label()}")
                         continue
                     self._answer_skips.append(f"{goal} {task} owner_decides")
-                    self._answer_whys.append(f"{goal} {task} {only[1]}")
+                    if not panelstep.with_goal_creation(str(self.root), goal, task):  # G-0666b
+                        self._answer_whys.append(f"{goal} {task} {only[1]}")
                     if (goal, task) not in self.__dict__.setdefault("_owner_only_said", set()):
                         self._owner_only_said.add((goal, task))
                         self.out(panelstep.LINE_NO_JUDGE % (goal, task, only[0], only[1]))
@@ -2012,8 +2028,8 @@ class Driver:
                     vote_plan(goal, who[0], self.vote_time_ok, who[1])
                 else:
                     vote_answer(goal, task, who, self.vote_time_ok)
-        except Exception:  # noqa: BLE001
-            self.out(f"Project {self.p.id}: the panel could not vote on what waits.")
+        except Exception as e:  # noqa: BLE001
+            self.out(f"Project {self.p.id}: the panel could not vote on what waits ({_fault_words(e)}).")  # G-0666b: the same words in both lines
         self.step_until(None)
         total = self._tally("votes", done) or done  # G-0618: the slice total over every pass and program, as the words say
         self.out(f"Panel: {total} votes this slice" + (f" ({done} in this pass)" if total != done else ""))  # G-0344 point 4: each vote spends helper allowance, so the count is said
@@ -3032,6 +3048,16 @@ class Driver:
             self.out(f"Project {self.p.id}: {sent} message(s) sent, {failed} not sent.")
         except Exception:  # noqa: BLE001  telling the owner never changes how the slice ended
             self.out(f"Project {self.p.id}: the owner could not be told.")
+
+
+def _fault_words(e) -> str:
+    """G-0666b (e2e 31: `could not vote` six times with no cause): `fault CLASS`, and for a PanelError also the first 80 characters of its
+    text. Its messages are fixed umwayi sentences (`umwayi/panel.py`, `deploy/shadow.py`), never a path, a secret or an agent's output. Any
+    other class says its name only."""
+    from umwayi import panel
+    if isinstance(e, panel.PanelError):
+        return f"fault {type(e).__name__}: {str(e)[:80]}"
+    return f"fault {type(e).__name__}"
 
 
 class _Args(argparse.ArgumentParser):

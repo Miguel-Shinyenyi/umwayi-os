@@ -117,7 +117,8 @@ def events(project: str, day: str, old, new, cap_uu: int, open_mode: bool = Fals
     p = f"Project {project}"
     if new.kill:
         out.append(Message(f"kill:{day}", "kill", f"{p}: the kill switch is on. Nothing runs."))
-    rows = set(new.owner_rows or ())
+    shadow = getattr(new, "shadow", False) is True  # G-0666b: no user in shadow mode; the panel and goal creation hold plans and queue decisions
+    rows = set(new.owner_rows or ()) if not shadow else set()
     if rows:
         out.append(Message("rows:" + ",".join(sorted(rows)), "owner",
                            f"{p}: {len(rows)} queue decision(s) wait for you ({', '.join(sorted(rows)[:5])})."))
@@ -155,7 +156,7 @@ def events(project: str, day: str, old, new, cap_uu: int, open_mode: bool = Fals
             if reason is not None:
                 key += f":{reason}"
             out.append(Message(key, kind, text))
-    plans = {g for g in set(new.plans or ()) - set((old.plans or ()) if old is not None else ()) if goal_ok(g)}
+    plans = {g for g in set(new.plans or ()) - set((old.plans or ()) if old is not None else ()) if goal_ok(g)} if not shadow else set()
     plan_reasons = getattr(new, "plan_reasons", None)
     if not isinstance(plan_reasons, dict):
         plan_reasons = {}
