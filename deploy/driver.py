@@ -34,6 +34,7 @@ import datetime
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -77,6 +78,7 @@ MERGE_WAITS = "merge-wait.json"  # pull request -> the head the panel accepted a
 MERGE_ASK_COUNTS = "merge-ask-counts.json"  # Q-0506: pull request -> the day and how often the merge lane asked about it
 MAX_MERGE_ASKS_PER_DAY = 3  # Q-0506: at most this many judging asks per pull request and day, however its head moves
 OUTSIDE_ASKED = "outside-asked.json"  # Q-0463: outside pull request -> the head told to the owner (`Owner stop: yes`)
+SIGNIN_ENV = "UMWAYI_SIGNIN_STATES"  # G-0605: set by the container: the early sign-in states (`claude=1,codex=0` or `-`); the driver marks and probes after the seed step
 WARM_ENV = "UMWAYI_WARM_OPENCODE"  # G-0468: "1" from the container: warm each OpenCode agent's database once the seed has placed agents.yaml
 LOOP_ENV = "UMWAYI_LOOP"  # G-0564: the name of one loop of a project (build-1, plan-1); umwayi/goalloop.py names it in its task start line
 LANE_ENV = "UMWAYI_LANE"  # umwayi/goalloop.py: "plan" or "build"; the driver of a project with `lanes` names it
@@ -107,6 +109,7 @@ LOOP_MIN_SHARE = 0.5
 # processor back after an interrupt handler: when the panel step is done, time is left and the project has work, the loop starts again.
 MIN_LOOP_RESTART_S = 120  # less loop time than this left in the slice: no restart
 MAX_LOOP_RESTARTS = 3  # restarts of the loop in one slice, so a loop that exits at once cannot spin
+BUILD_MIN_S = 900  # G-0615: the loop's MIN_BUILD_START_S (umwayi/goalloop.py): fewer seconds left and no build starts
 LEFT_ENV = "UMWAYI_LOOP_LEFT_S"  # G-0501: umwayi/goalloop.py reads it: the seconds left before the loop's deadline when the loop starts
 LINE_LOOP_NO_AGAIN = "Loop: not started again, the day's budget is spent (open mode is off)"  # G-0499
 LINE_LOOP_AGAIN = "Loop: started again for the rest of the slice ({n} s left)"
@@ -250,6 +253,7 @@ class Driver:
         self.slice_s, self.out = slice_s, out
         self.spawn, self.clone, self.mono, self.sleep, self.today = spawn, clone, mono, sleep, today
         self.environ = dict(os.environ if environ is None else environ)
+        self.environ.setdefault(notify.STATE_ENV, str(self.home / STATE_FILE))  # G-0619: the panel step and `tell` share one sent store
         self.post, self.fetch = post, fetch
         self.tail = collections.deque(maxlen=KEPT_LINES)
         self.seat_counts = collections.Counter()  # G-0327 point 2: the seat lines of the loops, by their fixed text
@@ -351,6 +355,22 @@ class Driver:
             return done
         except Exception:  # noqa: BLE001
             return 0
+
+    def signin_marks(self, marks=None, probe_of=None) -> list:
+        """G-0605 (e2e28): the container's sign-in marks ran before the seed step, with no readable agents.yaml, so no CLI was probed. They run
+        here, right after `warm_opencode`, with the early states of the container (`SIGNIN_ENV`, names and booleans) and the real probe,
+        direct (this driver is the project user). Only when the container asked; a failure never stops a slice. Returns the marked CLIs."""
+        word = self.environ.get(SIGNIN_ENV)
+        if word is None:
+            return []
+        try:
+            from deploy import container
+            env = dict(self.environ)
+            env[container.PROBE_ENV] = "1"
+            probe = (probe_of or container.signin_probe)(self.p, env, shutil.which, direct=True)
+            return (marks or container.signin_marks)(self.p, container.signin_states_of(word), self.out, probe=probe, environ=env, direct=True)
+        except Exception:  # noqa: BLE001
+            return []
 
     def _behind_count(self) -> int:
         """How many slices in a row the root care step left the root behind, from a small file of the home."""
@@ -785,8 +805,9 @@ class Driver:
                     elif lanes and tick % PANEL_LOOK_S == 0:
                         if not self.review_going() and self.panel_work():
                             if self.review_beside(env):
-                                self.out(f"Project {self.p.id}: the panel has something to do. It acts now, in the review "
-                                         "lane, while the loops go on.")
+                                self._review_starts = getattr(self, "_review_starts", 0) + 1  # G-0618: each start is its own pass, said as such
+                                self.out(f"Project {self.p.id}: the panel has something to do (review pass {self._review_starts} of this slice). "
+                                         "It acts now, in the review lane, while the loops go on.")
                             else:  # the review lane cannot be started: as without lanes, the loops end and the panel acts
                                 why = "panel_work"
                     elif tick % PANEL_LOOK_S == 0 and self.loop_interrupted(self.mono() - begun):
@@ -916,6 +937,7 @@ class Driver:
         self.print_boot_today()
         self.print_budget_mode()
         self.warm_opencode()
+        self.signin_marks()
         self.start_judge_slice()
         self.care_root()
         self.record_merged()
@@ -941,10 +963,10 @@ class Driver:
         self.seat_summary()
         self.cost_summary()
         self.review_wait()  # the review lane of this slice ends before the steps after it: never two at once
-        self.tell(before)
         self.make_clip()
         again = 0
         self.panel_steps(loop_s, panel_from, again)
+        self.tell(before)  # G-0618: after the panel step, so a wait the panel just answered or handed on is not announced as needing the owner
         while again < MAX_LOOP_RESTARTS and self.loop_restart_wanted(result):  # G-0496: the slice is not left idle while work waits
             again += 1
             left = int(self._reserve_start - self.mono())
@@ -956,6 +978,7 @@ class Driver:
             self._slice_why = result.reason
             self.review_wait()
             self.panel_steps(loop_s, panel_from, again)
+            self.tell(before)  # G-0618: the same order after a restart; a message already sent is not sent again (its key is kept)
         self.slice_early_line(result)
         self.maybe_scan()  # muse try 6, step 15: at most one scan a day, in an idle pass only, code only
         self.maybe_scan_dead()  # G-0505: the daily dead code scan feeds queue rows to goal creation
@@ -979,16 +1002,22 @@ class Driver:
         self.vote_waiting(phase="first")  # G-0476: then the plans and the queue decisions (G-0485: it times both itself)
         self._timed("late", lambda: self.vote_waiting(phase="late"))  # the rechecks last
         self.out(f"Slice: loop {loop_s} s, panel {int(self.mono() - panel_from)} s, loop restarts {restarts}")  # G-0483, G-0499
-        self.out(judgelog.counts_line())  # G-0499: judge runs of the slice so far, with the slow_start and timeout lines
+        self.out(judgelog.counts_line(self.root))  # G-0618: the slice file, not this program only; G-0499: judge runs of the slice so far, with the slow_start and timeout lines
         self.out(self.phases_line())  # G-0485
         self.out(rolerotation.use_line(self.root))  # G-0504: who held a builder, tester or guide seat today
         for line in [headroom.use_line(self.root), *headroom.kept_lines(self.root, getattr(self, "_slice_from", 0))]:
             if line:
                 self.out(line)  # G-0546: runs per helper inside its usage window, and a helper kept in reserve
-        self.out(f"Panel turns: answers {self._answer_turns[0]} of {self._answer_turns[1]}")
+        slice_turns = self._tally("turns", 0)  # G-0618: the last pass says its own turns, the slice says all of them
+        self.out(f"Panel turns: answers {self._answer_turns[0]} of {self._answer_turns[1]} in the last pass"
+                 + (f", {slice_turns} in this slice" if slice_turns > self._answer_turns[0] else ""))
         skips = getattr(self, "_answer_skips", [])
         if skips:  # G-0525: e2e 16 said `answers 0 of 2` and not why
             self.out("Panel answers not taken: " + ", ".join(skips[:8]) + ".")
+            whys = getattr(self, "_answer_whys", [])
+            if whys:  # G-0610: why a voted wait stays with the owner, one fixed phrase per task
+                self.out("Panel answers left to the owner, why: " + "; ".join(whys[:8]) + ".")
+            self._answer_whys = []
 
     def loop_has_work(self) -> bool:
         """G-0496: True when a goal task is queued or an open task row waits in the queue, what `goal next` would take. Read only."""
@@ -1566,6 +1595,10 @@ class Driver:
                     for rest in waiting[pos:]:
                         self.skip_say("plan", rest, "vote_time")
                     break
+                if not self.build_time_ok():  # G-0615: an approved plan draws roles that no build can use now
+                    for rest in waiting[pos:]:
+                        self.skip_say("plan", rest, "no_build_time")
+                    break
                 guide, also = self.plan_author(goal)
                 if not self.author_ok(guide):
                     self.skip_say("plan", goal, "author_unknown")
@@ -1614,6 +1647,7 @@ class Driver:
             from deploy import judgeslice
             judgeslice.begin(self.root, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.now())))
             judgelog.reset_counts()  # G-0499
+            self._review_starts = 0  # G-0618
         except Exception:  # noqa: BLE001  a record of judges never stops a slice
             pass
 
@@ -1676,6 +1710,15 @@ class Driver:
         if not (isinstance(author, str) and author):
             return False
         return self.seated(author) or shadow.platforms_of(self.root, [author])[0] in shadow.panel.PANEL_PLATFORMS
+
+    def build_time_ok(self) -> bool:
+        """G-0615: False when fewer seconds are left in this slice than a build needs to start (the loop's MIN_BUILD_START_S): a plan
+        approved now draws a builder and a tester that nothing can use before the slice ends, and the draw burns a rotation turn. The
+        plan then waits for the next slice. True when the slice end is not known."""
+        stop = getattr(self, "_slice_deadline", None)
+        if stop is None or getattr(self, "slice_s", 0) < 3 * BUILD_MIN_S:  # a slice under three build minimums is no build slice
+            return True
+        return stop - self.mono() >= BUILD_MIN_S
 
     def vote_time_ok(self) -> bool:
         """G-0453: True while the vote steps of this slice have time: VOTE_SHARE of slice_seconds, counted from the first call.
@@ -1770,12 +1813,14 @@ class Driver:
 
             def hold():  # G-0453: the first pass never rechecks a split vote: that comes last
                 return False
+            hold.later = True  # G-0618: `panelstep` says `the rechecks of this slice` for this gate, not `the slice time is used up`
 
             asked_n = 0
             answers_from = self.mono()  # G-0485
             if do_answers:
                 self._answer_turns = (0, sum(1 for st in (state.tasks or {}).values() if st == "needs owner"))  # G-0485
                 self._answer_skips = []  # G-0525
+                self._answer_whys = []
             for (goal, task), st in (sorted((state.tasks or {}).items(), key=lambda kv: (self.answer_rank(*kv[0]), kv[0])) if do_answers else ()):
                 builder = gs.builder_of(self.root, goal, task) if st == "needs owner" else None
                 if st != "needs owner":
@@ -1793,7 +1838,16 @@ class Driver:
                         continue
                     if not (auto and self.silent_retry_due(file, goal, task)):  # G-0536: a silent vote is no vote
                         self._answer_skips.append(f"{goal} {task} already_voted")
+                        self.__dict__.setdefault("_answer_whys", []).append(f"{goal} {task} {panelstep.owner_why_of(str(self.root), goal, task)}")  # G-0610
                         continue
+                if (only := panelstep.owner_only(str(self.root), goal, task, auto=auto, environ=self.environ, rows=shadow.read_rows(file),
+                                                 needed=self.p.panel_after)) is not None:  # G-0618: no judge run on a wait the panel can never answer
+                    self._answer_skips.append(f"{goal} {task} owner_decides")
+                    self._answer_whys.append(f"{goal} {task} {only[1]}")
+                    if (goal, task) not in self.__dict__.setdefault("_owner_only_said", set()):
+                        self._owner_only_said.add((goal, task))
+                        self.out(panelstep.LINE_NO_JUDGE % (goal, task, only[0], only[1]))
+                    continue
                 if not self.vote_time_ok():
                     break
                 done += 1
@@ -1804,6 +1858,7 @@ class Driver:
             if do_answers:
                 ph = self.__dict__.setdefault("_phase_s", {})
                 ph["answers"] = ph.get("answers", 0) + (self.mono() - answers_from)
+                self._tally("turns", asked_n)  # G-0618
             self.step_until(STEP_PLANS if do_rest else None)
             if phase == "answers":  # G-0476: the pull requests are judged next; plans and queue decisions follow
                 self._later_pending, self._done_first = later, done
@@ -1839,6 +1894,11 @@ class Driver:
                     for rest in waiting_plans[pos:]:
                         if f"plan:{rest}" not in voted:
                             self.skip_say("plan", rest, "vote_time")
+                    break
+                if not self.build_time_ok():  # G-0615
+                    for rest in waiting_plans[pos:]:
+                        if f"plan:{rest}" not in voted:
+                            self.skip_say("plan", rest, "no_build_time")
                     break
                 done += 1
                 plans_n += 1
@@ -1881,9 +1941,18 @@ class Driver:
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel could not vote on what waits.")
         self.step_until(None)
-        self.out(f"Panel: {done} votes this slice")  # G-0344 point 4: each vote spends helper allowance, so the count is said
+        total = self._tally("votes", done) or done  # G-0618: the slice total over every pass and program, as the words say
+        self.out(f"Panel: {total} votes this slice" + (f" ({done} in this pass)" if total != done else ""))  # G-0344 point 4: each vote spends helper allowance, so the count is said
         self._rows_line()
         return done
+
+    def _tally(self, key, n) -> int:
+        """G-0618: add `n` to the slice count `key` (`deploy/judgeslice.py`) and return the slice total; with no file, `n`."""
+        try:
+            from deploy import judgeslice
+            return judgeslice.tally(self.root, key, n) if n else judgeslice.tallies(self.root).get(key, 0)
+        except Exception:  # noqa: BLE001  a count never breaks a slice
+            return n
 
     def queue_skips(self, word) -> None:
         """G-0538: one skip line for each open decision row of the queue when the panel takes none of them in this slice. Reads only."""

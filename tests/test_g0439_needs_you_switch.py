@@ -212,7 +212,7 @@ class RepeatLineTests(tpa.BuilderTurnTests):
         rolerotation.save(self.root, "builder", "claude-build", "claude-code")
         ok, builder, *_ = self.approve(("claude-build2",))
         self.assertEqual((ok, builder), (True, "claude-build2"))
-        self.assertEqual(self.repeat_lines(), ["Role rotation: claude-build2 held builder last time and is the only candidate left."])
+        self.assertEqual(self.repeat_lines(), ["Role rotation: one candidate for builder: claude-build2."])  # G-0614: a pool of one
 
 
 if __name__ == "__main__":

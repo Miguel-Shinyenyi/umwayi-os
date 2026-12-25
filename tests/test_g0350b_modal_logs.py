@@ -43,7 +43,13 @@ class VersionWords(unittest.TestCase):
 
 class PanelLine(unittest.TestCase):
     def test_a_checkable_count_keeps_the_old_words(self):
-        self.assertIn("will do nothing in this container", container.panel_short_line("self", 1))
+        self.assertIn("will do nothing in this container", container.panel_short_line("self", 0))
+
+    def test_some_signed_in_the_panel_goes_on_not_nothing(self):  # G-0619 1j
+        text = container.panel_short_line("self", 2)
+        self.assertIn("2 of 3 panel platforms signed in", text)
+        self.assertNotIn("will do nothing", text)
+        self.assertIn("sits out its seats", text)
 
     def test_an_unchecked_helper_is_not_called_out(self):
         text = container.panel_short_line("self", 2, 1)

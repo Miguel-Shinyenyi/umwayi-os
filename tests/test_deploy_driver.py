@@ -424,6 +424,7 @@ class LaneTests(Case):
         # in this program the steps run only after a slice: during it they are the review program's, never a thread's
         self.assertEqual(steps, ["vote", "judge", "merge", "vote", "vote"] * 2)  # G-0476: the answers, the pull requests, the plans and queue, the rechecks
         self.assertEqual(len([line for line in self.out if "in the review lane, while the loops go on" in line]), 1)
+        self.assertTrue(any("(review pass 1 of this slice)" in line for line in self.out), self.out)  # G-0618 7h: each start says its own pass
 
     @needs_usr1
     def test_with_no_projects_file_the_review_lane_cannot_start_and_the_loops_end_as_without_lanes(self):

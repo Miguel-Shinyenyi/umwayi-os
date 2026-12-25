@@ -111,12 +111,10 @@ class FactsTests(TreeCase):
     def test_test_files_docs_and_bad_paths_give_no_line(self):
         self.assertEqual(self.facts(["tests/test_x.py", "docs/a.md", "bad path.py", 7, "../../etc/x.py\n"], text="Add."), [])
 
-    def test_a_long_file_is_cut_with_the_count_of_the_rest(self):
+    def test_a_long_file_is_told_by_its_count_not_a_cut_list(self):
         (self.root / "umwayi" / "big.py").write_text("".join(f"def fn_{i}():\n    pass\n" for i in range(60)), encoding="utf-8")
         line = self.facts(["umwayi/big.py"], text="Add.")[0]
-        self.assertIn("fn_39", line)
-        self.assertNotIn("fn_40,", line)
-        self.assertTrue(line.endswith("and 20 more."), line)
+        self.assertEqual(line, "umwayi/big.py defines 60 names: too many to list.")
 
     def test_a_task_with_nothing_to_say_has_no_entry(self):
         self.assertEqual(pf.facts(self.root, [("T-01", "Add.", ["docs/a.md"], ())]), {})

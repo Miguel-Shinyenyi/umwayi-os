@@ -106,7 +106,7 @@ class QueueDecisionTests(RoundCase):
         row = self.row("Rotate the key of the deploy", "Do it.")
         self.assertEqual(self.run_rows(), ["recommended"], self.out)
         self.assertEqual([r.status for r in taskqueue.list_rows(self.root) if r.id == row.id], ["open"])
-        self.assertTrue(any(l.startswith("Queue decision %s: panel recommends accept the recommendation after 1 rechecks (judges " % row.id)
+        self.assertTrue(any(l.startswith("Queue decision %s: panel recommends accept the recommendation after 1 recheck (judges " % row.id)
                             and l.endswith("the answer stays with the owner (never-panel: key, a key).") for l in self.out), self.out)
         self.assertEqual(self.run_rows(), [], "the recommendation is given once")
 
@@ -117,7 +117,7 @@ class QueueDecisionTests(RoundCase):
         row = self.row("Rotate the key of the deploy", "Do it.")
         self.assertEqual(self.run_rows(), ["recommended"], self.out)
         self.assertEqual(len(asked), 1, asked)
-        self.assertTrue(any(l.startswith("Queue decision %s: panel recommends accept the recommendation after 1 rechecks (judges " % row.id)
+        self.assertTrue(any(l.startswith("Queue decision %s: panel recommends accept the recommendation after 1 recheck (judges " % row.id)
                             and l.endswith("the answer stays with the owner (never-panel: key, a key).") for l in self.out), self.out)
         asked.clear()
         self.judge = lambda root, agent, prompt: (asked.append(agent), "")[1]  # silent: one ask, no seat change, a counted recheck

@@ -127,13 +127,15 @@ def ledger_side(root, today) -> dict:
             continue
         s = ledger.settles.get(run)
         key = ", ".join(s.models) if s is not None and s.models else (r.model or "none")
-        row = by_model.setdefault(key, {"runs": 0, "settled": 0, "micros": 0, "tokens_in": 0, "tokens_out": 0})
+        row = by_model.setdefault(key, {"runs": 0, "settled": 0, "micros": 0, "tokens_in": 0, "tokens_out": 0, "list_micros": 0})
         row["runs"] += 1
         row["micros"] += s.micros if s is not None else r.micros
         if s is not None:
             row["settled"] += 1
             row["tokens_in"] += s.tokens[0]
             row["tokens_out"] += s.tokens[1]
+            if len(s.models) == 1:  # Q-1297: the tokens of the run at the list price, for the gap to the ledger UU
+                row["list_micros"] += bedrockgate.list_micros({(s.models[0], "input"): s.tokens[0], (s.models[0], "output"): s.tokens[1]}) or 0
     return {"read": reading.read, "total_uu": reading.total_uu, "reading_left_uu": reading.left_uu, "ledger_uu": spent, "left_uu": left,
             "stop_at_uu": reading.total_uu * bedrockgate.STOP_PERCENT // 100, "status_left_uu": got[0] if got else None, "by_model": by_model,
             "total_usd": reading.total_uu * units.MICROS_PER_UU / MICROS_PER_USD}
@@ -190,10 +192,10 @@ def render(r) -> list:
                 f"   Bedrock ledger spend since the reading: {lg['ledger_uu']} UU = US${lg['ledger_uu'] / 100:.2f}",
                 f"   left now: {lg['left_uu']} UU = US${lg['left_uu'] / 100:.2f}; the 5 percent stop line is {lg['stop_at_uu']} UU = US${lg['stop_at_uu'] / 100:.2f} (stop when left is at or under it)",
                 "   ledger by model (settled rows hold the model list and the agent's own token report; an open row is its reservation):",
-                f"    {'model(s)':<40} {'runs':>5} {'settled':>8} {'tok_in':>10} {'tok_out':>10} {'UU':>7} {'US$':>8}"]
+                f"    {'model(s)':<40} {'runs':>5} {'settled':>8} {'tok_in':>10} {'tok_out':>10} {'UU':>7} {'US$':>8} {'tokens at list US$':>19}"]
         for name, b in sorted(lg["by_model"].items()):
             uu = -(-b["micros"] // units.MICROS_PER_UU)
-            out.append(f"    {name:<40} {b['runs']:>5} {b['settled']:>8} {b['tokens_in']:>10} {b['tokens_out']:>10} {uu:>7} {b['micros'] / MICROS_PER_USD:>8.4f}")
+            out.append(f"    {name:<40} {b['runs']:>5} {b['settled']:>8} {b['tokens_in']:>10} {b['tokens_out']:>10} {uu:>7} {b['micros'] / MICROS_PER_USD:>8.4f} {b['list_micros'] / MICROS_PER_USD:>19.4f}")
     return out
 
 

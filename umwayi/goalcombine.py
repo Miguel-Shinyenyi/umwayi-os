@@ -532,7 +532,6 @@ def _book_spend(root, goal: str, task: str, uu: int) -> bool:
 
 
 class _CombinedTester(gr._Run):
-    ENDS_AT_TASK_CAP = False  # G-0597: the goal's combined tip runs after every task spent its budget and must still run
     """One tester (or guide) run on the combined tip: the same start, cap and
     record as a task's own run (`tester_run` / `check_ask` are not rewritten).
     The branch is the goal branch, never the task branch; the verdicts are
@@ -540,6 +539,7 @@ class _CombinedTester(gr._Run):
     combined run (`"combined": True`). A task in review or failed may be
     rechecked: a failed fix try leaves a failed task behind, and the loop
     still runs the checks again."""
+    ENDS_AT_TASK_CAP = False  # G-0597: the goal's combined tip runs after every task spent its budget and must still run
 
     def __init__(self, env, goal, task, tip, worktree):
         super().__init__(env, goal, task)

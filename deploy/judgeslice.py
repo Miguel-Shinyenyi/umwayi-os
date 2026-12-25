@@ -18,6 +18,9 @@ FILE = ".umwayi/judges-out-slice.json"
 LINE = "Panel: judge %s gave no answer twice in a row, it is out for this slice."
 LIMIT = 2  # bad runs in a row that put a judge out for the slice
 MAX_NAMES = 32
+# G-0618 (e2e 28: `Judge runs: 5` after ten answered votes, `4 votes` and `2 votes` for one slice): the review lane is a program of its own, so a
+# counter in memory counts one program. These counts live in the slice file, the one place every program of the slice reads and writes.
+TALLY_KEYS = ("runs", "slow_start", "timeout", "votes", "turns")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
@@ -27,14 +30,18 @@ def _read(root) -> dict:
         count = {n: c for n, c in (data.get("count") or {}).items()
                  if isinstance(n, str) and _NAME.fullmatch(n) and isinstance(c, int) and not isinstance(c, bool) and 0 < c < 1000}
         names = [n for n in (data.get("out") or []) if isinstance(n, str) and _NAME.fullmatch(n)]
-        return {"slice": str(data.get("slice") or ""), "count": count, "out": sorted(set(names))[:MAX_NAMES]}
+        tally = {k: v for k, v in (data.get("tally") or {}).items()
+                 if k in TALLY_KEYS and isinstance(v, int) and not isinstance(v, bool) and 0 < v < 10 ** 6}
+        return {"slice": str(data.get("slice") or ""), "count": count, "out": sorted(set(names))[:MAX_NAMES], "tally": tally}
     except (OSError, ValueError, AttributeError, TypeError):
-        return {"slice": "", "count": {}, "out": []}
+        return {"slice": "", "count": {}, "out": [], "tally": {}}
 
 
 def _write(root, record: dict) -> bool:
     try:
         path = Path(root) / FILE
+        if not record.get("tally"):  # G-0618: the file keeps its old shape until a count is in it
+            record = {k: v for k, v in record.items() if k != "tally"}
         path.parent.mkdir(parents=True, exist_ok=True)
         fsutil.atomic_write(path, (json.dumps(record, sort_keys=True) + "\n").encode("utf-8"), 0o600)
         return True
@@ -46,7 +53,7 @@ def begin(root, stamp) -> bool:
     """A new slice: with another stamp than the file holds, the counts and the out names start again. The same stamp changes nothing."""
     if _read(root)["slice"] == str(stamp):
         return False
-    return _write(root, {"slice": str(stamp), "count": {}, "out": []})
+    return _write(root, {"slice": str(stamp), "count": {}, "out": [], "tally": {}})
 
 
 def out_slice(root) -> set:
@@ -77,3 +84,19 @@ def ok(root, name) -> None:
     if name in record["count"]:
         del record["count"][name]
         _write(root, record)
+
+
+def tally(root, key, n=1) -> int:
+    """G-0618: add `n` to the slice count `key` (one of TALLY_KEYS) and return the total of the slice. 0 when the file cannot be written."""
+    if key not in TALLY_KEYS or not isinstance(n, int) or isinstance(n, bool) or n < 0:
+        return 0
+    record = _read(root)
+    total = record["tally"].get(key, 0) + n
+    if total:
+        record["tally"][key] = total
+    return total if _write(root, record) else 0
+
+
+def tallies(root) -> dict:
+    """G-0618: the counts of the slice, by key. Unreadable: no counts."""
+    return dict(_read(root)["tally"])

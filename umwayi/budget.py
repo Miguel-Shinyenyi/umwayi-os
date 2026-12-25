@@ -294,7 +294,11 @@ def open_pass_text(limit: str, have_uu, budget_uu, cap_uu: int) -> str:
     the figure has no single budget (the day's left, the smallest of three limits)."""
     have = max(0, int(have_uu))
     of = f" of {int(budget_uu)} UU" if budget_uu is not None else ""
-    return (f"the {limit} budget is spent ({have} UU left{of}), and the budget mode is open (limits.mode is open in "
+    if have > 0:  # Q-0623 review: some of it is left, so it is not spent; it only sits under the per-run cap
+        head = f"the {limit} budget has {have} UU left{of}, under the per-run cap"
+    else:
+        head = f"the {limit} budget is spent ({have} UU left{of})"
+    return (f"{head}, and the budget mode is open (limits.mode is open in "
             f"units.yaml), so the run starts with the per-run cap of {int(cap_uu)} UU")
 
 

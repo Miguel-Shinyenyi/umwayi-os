@@ -111,11 +111,11 @@ class BlockedBuilderTests(rs.RunCase):
         self.assertEqual(gs.view(self.root)[goal].tasks["T-01"].blocked, b)
         rows = [r for r in taskqueue.list_rows(self.root) if r.status == "open" and r.title.startswith(f"Goal {goal}")]
         self.assertEqual(len(rows), 1)
-        self.assertIn(f"asked for action type {kind}, and {sentence}.", rows[0].recommendation)
+        self.assertIn(f"asked for action type {kind}, and {sentence}", rows[0].recommendation)  # G-0619: the helper words follow it only when the row fits 400 characters
         status = "\n".join(gl.status_lines(self.ctx()))
-        self.assertIn(f"  Blocked: {sentence}. Add a Yes rule for it, or answer no.", status)
-        self.assertIn(f"  Task T-01  needs owner (ask)\n  Blocked: {sentence}.", status)
-        self.assertIn(f"- Blocked: {sentence}", gl.report_lines(self.ctx(), goal))
+        self.assertIn(f"  Blocked: {sentence}, builder claude-build on claude-code. Add a Yes rule for it, or answer no.", status)
+        self.assertIn(f"  Task T-01  needs owner (ask)\n  Blocked: {sentence}, builder claude-build on claude-code.", status)
+        self.assertIn(f"- Blocked: {sentence}, builder claude-build on claude-code", gl.report_lines(self.ctx(), goal))
         self.assertNotIn(SECRET, self.everything(goal))
 
     def test_an_ask_and_no_commit_needs_the_owner_and_names_the_rule(self):

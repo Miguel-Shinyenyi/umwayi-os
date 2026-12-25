@@ -253,6 +253,15 @@ def open_count(root) -> int:
         return MAX_OPEN
 
 
+def holders(root) -> str:
+    """G-0616: the ids of the open gap rows that hold the slots, as `Q-0603, Q-0615`, so a wait for a free row names who holds it
+    (method of a merge queue that shows which entry blocks the train). Reads only; never raises."""
+    try:
+        return ", ".join(r.id for r in taskqueue.open_tasks(root) if MARK in r.title) or "none"
+    except Exception:  # noqa: BLE001
+        return "unknown"
+
+
 def diagnose(root, goal, task, reason) -> str | None:
     """Why a feedable wait has no open gap row: CLOSED (the same title went round goal creation and its row is closed, never fed again),
     FULL (MAX_OPEN rows are open), else NO_ROW (the row could not be written). None when the row is open. Reads only."""

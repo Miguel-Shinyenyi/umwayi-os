@@ -12,7 +12,7 @@ place that already sees the home while the driver runs), on the half hour and at
 Caps: a database 20 MB, a folder unit 50 MB, the whole store 400 MB (the oldest unit goes first). Never a login: nothing under
 `snapshot.LOGIN_PATHS` that is not a session path is copied, and an OpenCode database with a `credential` or `account` table that has a
 row is refused (the table names and a row count are read, never a value). Files are 0600, folders 0700. Fixed lines:
-`Session store: restored N agents (X KB).` and `Session store: saved NAME (X KB).`"""
+`Session store: restored N agents (X KB).` and `Session store: saved N changed, M unchanged, K KB.`"""
 from __future__ import annotations
 
 import os
@@ -20,6 +20,7 @@ import re
 import shutil
 import sqlite3
 import stat as _stat
+import time
 from pathlib import Path
 
 from deploy import snapshot
@@ -29,7 +30,10 @@ DB_CAP = 20 * 1024 * 1024
 UNIT_CAP = 50 * 1024 * 1024
 TOTAL_CAP = 400 * 1024 * 1024
 LINE_RESTORED = "Session store: restored %d agents (%d KB)."
-LINE_SAVED = "Session store: saved %s (%d KB)."
+LINE_SAVED = "Session store: saved %s (%d KB)."  # kept for the record; a pass now prints LINE_SUMMARY
+LINE_SUMMARY = "Session store: saved %d changed, %d unchanged, %d KB."  # G-0613: one line per pass (Buildkite style fold of repeated lines)
+BIG_UNIT = 1024 * 1024  # G-0613: a unit over 1 MB is copied at most once in BIG_EVERY_S unless the slice ends
+BIG_EVERY_S = 300
 LINE_REFUSED = "Session store: %s not saved (it holds a sign in table with rows)."
 _CRED_TABLES = ("credential", "account", "control_account")
 _PREFIX_ROOT, _PREFIX_HOME = "root", "home"
@@ -210,26 +214,39 @@ def _save_unit(store, unit):
     return None if got < 0 else got
 
 
-def save_changed(store, home, seen: dict, out=print, force: bool = False) -> int:
+def save_changed(store, home, seen: dict, out=print, force: bool = False, now=time.monotonic) -> int:
     """Copy every unit whose signature changed since `seen` (a dict the caller keeps), or all with `force`. Returns how many were saved.
-    Never raises: a unit that cannot be copied is left as the store had it."""
-    saved = 0
+    G-0613: one summary line per pass that saved something (`saved N changed, M unchanged, K KB`), a
+    refused unit still gets its own line, and a unit over BIG_UNIT that changed again within BIG_EVERY_S waits for a later pass (the
+    slice end, `force`, never waits). Never raises: a unit that cannot be copied is left as the store had it."""
+    saved, unchanged, kb = 0, 0, 0
     try:
+        stamp = now()
         for unit in _units(home):
             key, kind, src, rel = unit
             sig = _signature(src, kind)
-            if sig is None or (not force and seen.get(str(rel)) == sig):
+            if sig is None:
+                continue
+            if not force and seen.get(str(rel)) == sig:
+                unchanged += 1
+                continue
+            last = seen.get("t:" + str(rel))
+            if not force and last is not None and sig[0] > BIG_UNIT and stamp - last < BIG_EVERY_S:
+                unchanged += 1  # changed, but copied a moment ago: the next pass or the slice end takes it
                 continue
             try:
                 got = _save_unit(store, unit)
             except (OSError, sqlite3.Error, ValueError):
                 continue
             seen[str(rel)] = sig
+            seen["t:" + str(rel)] = stamp
             if got == "refused":
                 out(LINE_REFUSED % key)
             elif got is not None:
                 saved += 1
-                out(LINE_SAVED % (key, max(1, int(got) // 1024)))
+                kb += max(1, int(got) // 1024)
+        if saved:
+            out(LINE_SUMMARY % (saved, unchanged, kb))
         _trim(store)
     except Exception:  # noqa: BLE001  a copy that cannot be made never stops a slice
         pass

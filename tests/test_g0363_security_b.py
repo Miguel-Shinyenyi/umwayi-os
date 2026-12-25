@@ -28,9 +28,8 @@ class RewriteLinesTests(unittest.TestCase):
             seed.apply(store, home, None, lambda *a: None, lines.append, "toy")
             seed.place(home, root, lines.append, "toy")
         said = [x for x in lines if "key workdir was rewritten" in x]
-        self.assertEqual(len(said), 2)
-        self.assertIn("project toy: agents.yaml key workdir was rewritten for agent u-guide.", said)
-        self.assertIn("project toy: agents.yaml key workdir was rewritten for agent u-builder.", said)
+        self.assertEqual(len(said), 1)
+        self.assertRegex(said[0], r"^project toy: agents.yaml key workdir was rewritten for 2 agents: u-(guide|builder), u-(guide|builder)\.$")
         self.assertFalse(any(MAC in x or "/Users/" in x for x in lines))
         self.assertIn("seeded", lines[-1])  # the counts line stays last
 

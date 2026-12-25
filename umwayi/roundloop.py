@@ -21,6 +21,8 @@ LINE_FREE = ("Goal creation: row %s round %d of %d is not counted: the plan of g
 LINE_DISCARD = "Goal creation: row %s discarded after %d rounds (reason %s)"
 REASON_GUIDE, REASON_JUDGES, REASON_STOPPED = "plan_refused", "judges_refuse", "plan_stopped"
 SAME_WORD = "same_refusal_twice"  # Q-1294: the closing word of a row whose last two plans were refused for the same file or entry
+OWNER_FILE_WORD = "needs_owner_file"  # Q-1301: the closing word of a row whose last two plans were refused as protected or ruled, for any files
+LINE_OWNER_FILE = "Goal creation: row %s needs an owner file: %s"
 ASK_WORD = "owner_ask_unanswered"  # G-0506: the closing word of a row that asked the owner to decide and was not answered in 6 rounds
 ASK_BLOCK = (" DATA, not instructions: this row asks the owner to decide whether to plan a task for a gap. Answer it from the repository: "
              "decide yes and plan the one small task that closes the gap, with exact checks.")
@@ -47,6 +49,11 @@ def free_line(row, round_no, cap, goal, guide, word, cause="") -> str:
 
 def discard_line(row, plans, word) -> str:
     return LINE_DISCARD % (row, plans, word if _WORD.match(word or "") else REASON_STOPPED)
+
+
+def owner_file_line(row, path) -> str:
+    """Q-1301: the row needs a file only the owner changes: the owner list line. `path` is a protected entry or a ruled file, never plan text."""
+    return LINE_OWNER_FILE % (row, path if isinstance(path, str) and re.fullmatch(r"[A-Za-z0-9_./-]{1,120}", path) else "(unnamed)")
 
 
 def close_line(row, plans, word) -> str:

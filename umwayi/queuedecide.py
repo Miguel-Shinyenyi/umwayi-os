@@ -55,7 +55,7 @@ ANSWER_ACCEPT = "accept the recommendation"
 ANSWER_REJECT = "reject"
 LINE_ANSWERED = "Queue decision %s: the panel answered %s (judges %s and %s, recheck %d)."
 LINE_OWNER = "Queue decision %s: goes to the owner (%s)."
-LINE_RECOMMENDS = ("Queue decision %s: panel recommends %s after %d rechecks (judges %s and %s); the answer stays with the owner "
+LINE_RECOMMENDS = ("Queue decision %s: panel recommends %s after %d %s (judges %s and %s); the answer stays with the owner "
                    "(never-panel: %s).")
 LINE_CLOSED = "Queue decision %s: the panel closed it as stale (judges %s and %s, recheck %d)."
 STALE = "stale"
@@ -162,7 +162,8 @@ def owner_lines(root, limit=50) -> list:
         elif used.get(r.id, 0) >= MAX_RECHECKS and told.get(r.id) != fp:
             told[r.id] = fp
             changed = True
-            out.append(LINE_OWNER % (r.id, f"{MAX_RECHECKS} rechecks used"))
+            word = never_word(r)  # the recommendation path fills the count itself: say the real cause, not a count that was never voted
+            out.append(LINE_OWNER % (r.id, f"never-panel: {word}, {NEVER[word]}; the panel only recommends" if word else f"{MAX_RECHECKS} rechecks used"))
     if changed:
         _write(Path(root) / TOLD, told)
     return out
@@ -256,7 +257,7 @@ def settle(root, row, first, second, judges, when, out, allowed=lambda row_id: F
         for _i in range(MAX_RECHECKS):
             if bump(root, row.id) is None or count(root, row.id) >= MAX_RECHECKS:
                 break
-        out(LINE_RECOMMENDS % (row.id, ANSWER_ACCEPT if what == "accept" else ANSWER_REJECT, n, judges[0], judges[1],
+        out(LINE_RECOMMENDS % (row.id, ANSWER_ACCEPT if what == "accept" else ANSWER_REJECT, n, "recheck" if n == 1 else "rechecks", judges[0], judges[1],
                                f"{word}, {NEVER[word]}"))
         return "recommended"
     if kill.stopped(kill.state(Path(root))) or not allowed(row.id):

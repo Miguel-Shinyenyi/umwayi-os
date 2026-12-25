@@ -60,10 +60,38 @@ def read_only_block(blocked) -> bool:
     return kind in READ_TYPES or (kind in SHELL_TYPES and blocked.get("command") in READ_COMMANDS)
 
 
+NO_RULE_WRITE_TYPES = ("tool_write", "tool_edit", "tool_multiedit")
+
+
+def no_rule_write(blocked) -> bool:
+    """G-0620 (the owner in chat, 2026-12-25): True for the fixed words of a block where NO rule matched (`rule` is `none`) and the
+    answer was Ask me first, on a write or edit. A guard file, a secret file and an owner command each have a No rule, so a block with
+    a rule id never reaches here: `none` means no guard rule matched either. Anything else is False."""
+    return (isinstance(blocked, dict) and blocked.get("rule") == "none" and blocked.get("answer") == "Ask me first"
+            and blocked.get("type") in NO_RULE_WRITE_TYPES)
+
+
+def owner_why(reason, blocked=None, earlier=0, tester_passed=False) -> str:
+    """G-0610: one fixed plain phrase of why `may_answer` left a wait to the owner, from the same fields it reads. Names only."""
+    if reason == "ask":
+        if earlier:
+            return "a second wait of this kind"
+        if isinstance(blocked, dict) and blocked.get("answer") == "No":
+            return "a rule blocks a tool that is not a read"
+        return "a rule asks the owner"
+    if reason == "unclear":
+        return "a second wait of this kind" if earlier else ("the tester did not pass" if not tester_passed else "the owner decides")
+    if reason == "fix_cap":
+        return "the fix cap is reached"
+    if reason == "leftover":
+        return "work is left over"
+    return "the owner decides"
+
+
 PLAIN_REASON = "leftover"  # the owner, 2026-12-14 (fewer asks): a leftover wait with nothing in the way is a retry too
 
 
-def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False, swap=False) -> bool:
+def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False, swap=False, unanimous=False) -> bool:
     """May the panel answer a task that needs the owner? A retry (busy, stale) as before; once for a task, an
     `ask` whose block is `read_only_block`; and, once for a task, a `leftover` wait that is `plain`: the caller looked
     and nothing is left over but the task's own branch (`panelstep.plain_leftover`), so a yes only starts the task again
@@ -71,14 +99,16 @@ def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False
     (`panelstep.tester_all_passed`), so a yes only answers a result the tester already passed. `earlier`: how many
     votes on an answer this task already had. A second such wait goes to the owner: a task that stops the same way
     twice needs a person. G-0437: and, once for a task, a `fix_cap` wait when `swap` is True: the caller found that the last tries
-    ended in a helper fault and that another builder can go on (`needsyou.infra_failure`, `needsyou.next_builder`)."""
+    ended in a helper fault and that another builder can go on (`needsyou.infra_failure`, `needsyou.next_builder`).
+    G-0620 (the owner in chat, 2026-12-25): an `unclear` wait with a passed tester is also answered on a later wait when
+    `unanimous` (both judges said accept), and, once for a task, an `ask` wait is answered when `no_rule_write(blocked)`."""
     if reason == "fix_cap":
         return swap is True and earlier == 0
     if reason == PLAIN_REASON:
         return plain is True and earlier == 0
     if reason == "unclear":
-        return tester_passed is True and earlier == 0
-    return reason in ANSWER_REASONS or (reason == "ask" and earlier == 0 and read_only_block(blocked))
+        return tester_passed is True and (earlier == 0 or unanimous is True)
+    return reason in ANSWER_REASONS or (reason == "ask" and earlier == 0 and (read_only_block(blocked) or no_rule_write(blocked)))
 # The helpers that may sit on a panel. A panel is the agents the owner names: of two or more of these helpers (the owner,
 # 2026-12-12: "switch the panel number dynamically, in case later on I add other helpers, it is easy to add and remove
 # helpers from the panel list"). To let a new helper sit, add its platform word here; to seat or unseat one, change the

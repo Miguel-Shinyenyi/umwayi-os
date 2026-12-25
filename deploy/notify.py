@@ -369,6 +369,65 @@ def credit_notes(project: str, day: str, provider: str, age_days, none_day) -> l
     return [m for m in out if safe(m.text)]
 
 
+ROWS_KEY = "rows:"
+
+
+def rows_once(todo, sent, project: str) -> list:
+    """G-0618 (e2e 28: 15 queue decisions announced in one message, then a longer list at the next look): the `rows:` message is keyed by the
+    whole set of rows, so one more row sent all of them again. Here a row that an earlier message named (`row:ID` in `sent`) is left out of
+    it, and a message with no new row is dropped. Pure."""
+    out, known = [], set(sent)
+    for m in todo:
+        if not m.key.startswith(ROWS_KEY):
+            out.append(m)
+            continue
+        ids = [i for i in m.key[len(ROWS_KEY):].split(",") if i and f"row:{i}" not in known]
+        if ids:
+            out.append(Message(ROWS_KEY + ",".join(ids), m.kind,
+                               f"Project {project}: {len(ids)} queue decision(s) wait for you ({', '.join(ids[:5])})."))
+    return out
+
+
+PLANS_KEY = "plans:"
+STATE_ENV = "UMWAYI_NOTIFY_STATE"  # G-0619: the path of the sent store; the driver sets it so the panel step shares the store of `tell`
+
+
+def _plan_goals(m) -> list:
+    """The goals a `plans:` message names (its key is `plans:G-1,G-2` or `plans:G-1:reason`)."""
+    if not m.key.startswith(PLANS_KEY):
+        return []
+    return [g for g in m.key[len(PLANS_KEY):].split(":")[0].split(",") if g]
+
+
+def plans_once(todo, sent) -> list:
+    """G-0619 (e2e 28: the plan of G-M0111 was told twice, by the panel step and by `tell`; emulates a merge queue that notifies once per
+    state): a `plans:` message whose goals all have a `plan:ID` key in `sent` (the panel told the owner, or an earlier `plans:` message did)
+    is dropped. Pure."""
+    known = set(sent)
+    return [m for m in todo if not (_plan_goals(m) and all(f"plan:{g}" in known for g in _plan_goals(m)))]
+
+
+def tell_once(key, message, environ=None, post=None, log=_print, clock=_now) -> bool:
+    """G-0619: send `message` unless `key` is already in the sent store named by `STATE_ENV`; then remember the key. With no store named
+    the message is sent as before. True when it was sent now."""
+    env = os.environ if environ is None else environ
+    path = env.get(STATE_ENV, "")
+    state = load_sent(path) if path else None
+    if state is not None and key in state["sent"]:
+        return False
+    ok = send(message, environ, **({} if post is None else {"post": post}), log=log, clock=clock)
+    if ok and state is not None:
+        state["sent"].append(key)
+        save_sent(path, state)
+    return ok
+
+
+def _row_keys(m) -> list:
+    if m.key.startswith(PLANS_KEY):
+        return [f"plan:{g}" for g in _plan_goals(m)]
+    return [f"row:{i}" for i in m.key[len(ROWS_KEY):].split(",") if i] if m.key.startswith(ROWS_KEY) else []
+
+
 def tell(project: str, day: str, old, new, cap_uu: int, state_path, environ=None, post=_post, show=None, extra=(),
          open_mode: bool = False, log=_print, clock=_now) -> tuple:
     """Send what is new and the day's digest when it has not gone yet. (sent, failed) counts. A message that failed is not
@@ -383,7 +442,7 @@ def tell(project: str, day: str, old, new, cap_uu: int, state_path, environ=None
     if not isinstance(topic_value, str):
         topic_value = ""
     if show is not None and not has_topic(environ):
-        todo = fresh(events(project, day, old, new, cap_uu, open_mode=open_mode) + list(extra), state["sent"])
+        todo = plans_once(rows_once(fresh(events(project, day, old, new, cap_uu, open_mode=open_mode) + list(extra), state["sent"]), state["sent"], project), state["sent"])
         if state["digest"] != day:
             todo.append(digest(project, day, new, cap_uu, open_mode=open_mode))
         for m in todo:
@@ -394,11 +453,12 @@ def tell(project: str, day: str, old, new, cap_uu: int, state_path, environ=None
                 state["digest"] = day
             else:
                 state["sent"].append(m.key)
+                state["sent"].extend(_row_keys(m))
         if todo:
             state["records"] = _clean_records(state.get("records", []))
             save_sent(state_path, state)
         return 0, 0
-    todo = fresh(events(project, day, old, new, cap_uu, open_mode=open_mode) + list(extra), state["sent"])
+    todo = plans_once(rows_once(fresh(events(project, day, old, new, cap_uu, open_mode=open_mode) + list(extra), state["sent"]), state["sent"], project), state["sent"])
     if state["digest"] != day:
         todo.append(digest(project, day, new, cap_uu, open_mode=open_mode))
     no_topic = not has_topic(environ)
@@ -417,6 +477,7 @@ def tell(project: str, day: str, old, new, cap_uu: int, state_path, environ=None
                 state["digest"] = day
             else:
                 state["sent"].append(m.key)
+                state["sent"].extend(_row_keys(m))
         else:
             bad += 1
             state.setdefault("records", []).append(

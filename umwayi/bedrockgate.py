@@ -25,6 +25,32 @@ HARNESS_PROVIDER = "amazon-bedrock"  # from a free one: the rows of agents.yaml 
 NO_READING = "Bedrock: no credit reading in credits.yaml, route off"
 BYTES_PER_TOKEN = 4  # G-0566: the proxy sees bytes, not tokens; four bytes a token, so JSON framing makes the count high (the safe side)
 WORST_MICROS_PER_MTOK = 2_500_000  # G-0566: the owner's price rule of the builder models (output at most US$2.50 per 1M), the floor of the unknown price
+# Q-1297: the list price in micros per 1M tokens (input, output) of the models of the Bedrock route. The same numbers as deploy/bedrock_bench.PRICES
+# (a test holds the two equal; umwayi/ may not import deploy). A model with no units.yaml rate row settles at these, never at a flat run price.
+LIST_MICROS_PER_MTOK = {
+    "openai.gpt-oss-120b-1:0": (150_000, 600_000), "openai.gpt-oss-20b-1:0": (70_000, 300_000), "qwen.qwen3-32b-v1:0": (150_000, 600_000),
+    "qwen.qwen3-coder-next": (500_000, 1_200_000), "qwen.qwen3-next-80b-a3b": (140_000, 1_200_000), "minimax.minimax-m2.5": (300_000, 1_200_000),
+    "amazon.nova-pro-v1:0": (800_000, 3_200_000), "amazon.nova-micro-v1:0": (35_000, 140_000), "global.amazon.nova-2-lite-v1:0": (300_000, 2_500_000),
+    "global.amazon.ergo-1.0": (1_000_000, 3_000_000), "global.moonshotai.kimi-k3.1": (4_000_000, 20_000_000), "global.zai.glm-5.4": (1_400_000, 4_400_000),
+}
+MIN_SETTLE_MICROS = 10_000  # one UU: a run that spent tokens never settles below it
+
+
+def list_micros(tokens) -> int | None:
+    """Q-1297: micros of `{(model, type): count}` at the list price, rounded up, at least one UU when any token was spent. None when the dict has no
+    token, a model has no list price or a type is not input or output (the caller keeps its own reading then)."""
+    total, any_tokens = 0, False
+    for (model, t), n in (tokens or {}).items():
+        if not n:
+            continue
+        price = LIST_MICROS_PER_MTOK.get(model)
+        if price is None or t not in ("input", "output"):
+            return None
+        total += n * price[0 if t == "input" else 1]
+        any_tokens = True
+    if not any_tokens:
+        return None
+    return max(MIN_SETTLE_MICROS, -(-total // 1_000_000))
 
 
 def stop_line(left: int, total: int) -> str:

@@ -87,9 +87,9 @@ class RetryTests(unittest.TestCase):
     def test_the_no_verdict_line_names_the_word_and_no_reply_text(self):
         fake = Fake([f"{SECRET} prose only", f"{SECRET} more prose"])
         self.log(fake).run("/r", "u-copilot", prompt())
-        first = self.lines[0]
         # G-0441: text with no verdict line is a reject (unclear) with a fixed line; the reply text is never printed
-        self.assertIn("gave no verdict line, counted as reject (unclear)", first)
+        # G-0618: the count is said after the last ask, not before the retry
+        self.assertIn("gave no verdict line on this ask, it is asked again", self.lines[0])
         self.assertNotIn(SECRET, " ".join(self.lines))
 
     def test_one_more_ask_with_the_shape_and_its_answer_is_used(self):
