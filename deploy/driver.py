@@ -1008,6 +1008,10 @@ class Driver:
         skips = getattr(self, "_answer_skips", [])
         if skips:  # G-0525: e2e 16 said `answers 0 of 2` and not why
             self.out("Panel answers not taken: " + ", ".join(skips[:8]) + ".")
+            whys = getattr(self, "_answer_whys", [])
+            if whys:  # G-0610: why a voted wait stays with the owner, one fixed phrase per task
+                self.out("Panel answers left to the owner, why: " + "; ".join(whys[:8]) + ".")
+            self._answer_whys = []
 
     def loop_has_work(self) -> bool:
         """G-0496: True when a goal task is queued or an open task row waits in the queue, what `goal next` would take. Read only."""
@@ -1795,6 +1799,7 @@ class Driver:
             if do_answers:
                 self._answer_turns = (0, sum(1 for st in (state.tasks or {}).values() if st == "needs owner"))  # G-0485
                 self._answer_skips = []  # G-0525
+                self._answer_whys = []
             for (goal, task), st in (sorted((state.tasks or {}).items(), key=lambda kv: (self.answer_rank(*kv[0]), kv[0])) if do_answers else ()):
                 builder = gs.builder_of(self.root, goal, task) if st == "needs owner" else None
                 if st != "needs owner":
@@ -1812,6 +1817,7 @@ class Driver:
                         continue
                     if not (auto and self.silent_retry_due(file, goal, task)):  # G-0536: a silent vote is no vote
                         self._answer_skips.append(f"{goal} {task} already_voted")
+                        self.__dict__.setdefault("_answer_whys", []).append(f"{goal} {task} {panelstep.owner_why_of(str(self.root), goal, task)}")  # G-0610
                         continue
                 if not self.vote_time_ok():
                     break

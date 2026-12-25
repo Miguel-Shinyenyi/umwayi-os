@@ -451,6 +451,7 @@ def make_handler(proxy: Proxy):
             wire = "/" + self.path[len(PREFIX):].partition("/")[2]
             sent = {k.lower(): v for k, v in self.headers.items()}
             status, n_out, err = 502, 0, b""
+            written = False  # G-0609: the usage line goes down BEFORE the reply is complete, so a crash after the reply never loses a count
             try:
                 host, port, tls = proxy.upstream
                 conn = (http.client.HTTPSConnection if tls else http.client.HTTPConnection)(host, port, timeout=300)
@@ -473,17 +474,22 @@ def make_handler(proxy: Proxy):
                         err += chunk[:ERR_READ - len(err)]
                     self.wfile.write(b"%x\r\n" % len(chunk) + chunk + b"\r\n")
                     self.wfile.flush()
+                proxy.record(model, op, status, len(body), n_out, run)
+                written = True
                 self.wfile.write(b"0\r\n\r\n")
                 conn.close()
                 if status >= 400:
                     proxy.log(f"call {proxy.calls} {error_line(status, err, resp.getheader('x-amzn-ErrorType'))}")
             except (OSError, http.client.HTTPException):
                 if n_out == 0 and status == 502:
+                    proxy.record(model, op, status, len(body), n_out, run)
+                    written = True
                     self._fail(502, LINES["upstream"])
                 proxy.log(f"call {proxy.calls} upstream error")
             finally:
                 self.close_connection = True
-                proxy.record(model, op, status, len(body), n_out, run)
+                if not written:
+                    proxy.record(model, op, status, len(body), n_out, run)
             proxy.log(f"call {proxy.calls} {model} {op} {status}")
 
     return Handler

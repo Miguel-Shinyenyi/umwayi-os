@@ -65,7 +65,7 @@ class TaskBudgetModeTests(_Case):
         run, lines = self.run_of(goal)
         cap, _ = run.step_budget("builder", "claude-build", "claude-code")
         self.assertEqual(cap, 100)  # G-0597: the per-run cap, not the 20 UU left; at 0 left the task ends (tests.test_muse_try_06)
-        self.assertEqual(lines, ["Goal G-0001 task T-01: the task budget is spent (20 UU left of 30 UU), and the budget mode is open "
+        self.assertEqual(lines, ["Goal G-0001 task T-01: the task budget has 20 UU left of 30 UU, under the per-run cap, and the budget mode is open "
                                  "(limits.mode is open in units.yaml), so the run starts with the per-run cap of 100 UU"])
 
     def test_open_mode_logs_the_overrun_as_the_last_line_of_the_task_report(self):

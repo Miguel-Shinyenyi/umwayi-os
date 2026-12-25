@@ -1647,6 +1647,16 @@ def _settle_gap(root, goal: str, task: str, reason: str, when, out, give=_answer
     return _ended(r, goal, task, reason, _gap_answer(root, goal, task, reason, "yes", when, out, give, environ, judges, vote_ok))
 
 
+def owner_why_of(root, goal: str, task: str) -> str:
+    """G-0610: the plain why a voted wait stays with the owner, read from the task's record. Never raises; names only."""
+    try:
+        from umwayi import goalstate as gs
+        rec = gs.read_task(Path(root), goal, task)
+        return panel.owner_why(rec.get("reason"), rec.get("blocked"), 0, tester_all_passed(root, goal, task))
+    except Exception:  # noqa: BLE001  a line about a skip never breaks a slice
+        return "the owner decides"
+
+
 def hand_voted(root, goal: str, task: str, row, when=None, out=print, environ=None, give=_answer_for) -> bool:
     """G-0545: a `fix_cap` or `leftover` wait whose vote row was kept (both judges agreed, nothing was done, as in e2e18) is handed to goal
     creation in the next slice with no new vote, once its gap row is not open. G-0556: and when the row cannot be fed, `_settle_gap` holds,
@@ -1853,6 +1863,8 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
             if left in ("answered_yes", "answered_no"):
                 return left
             word_why = left
+        if word_why == "not_a_panel_reason":  # G-0610: the plain why, on its own line so the fixed line stays as it was
+            out(f"Panel: goal {goal} task {task} stays with the owner: {panel.owner_why(reason, blocked, earlier, tester_ok)}.")
         out(LINE_LEFT % (goal, task, reason or "unknown", word_why))
         return word
     if what == "approve" and _ask(root, "panel_answer", goal, task, when):

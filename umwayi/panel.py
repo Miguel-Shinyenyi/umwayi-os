@@ -60,6 +60,23 @@ def read_only_block(blocked) -> bool:
     return kind in READ_TYPES or (kind in SHELL_TYPES and blocked.get("command") in READ_COMMANDS)
 
 
+def owner_why(reason, blocked=None, earlier=0, tester_passed=False) -> str:
+    """G-0610: one fixed plain phrase of why `may_answer` left a wait to the owner, from the same fields it reads. Names only."""
+    if reason == "ask":
+        if earlier:
+            return "a second wait of this kind"
+        if isinstance(blocked, dict) and blocked.get("answer") == "No":
+            return "a rule blocks a tool that is not a read"
+        return "a rule asks the owner"
+    if reason == "unclear":
+        return "a second wait of this kind" if earlier else ("the tester did not pass" if not tester_passed else "the owner decides")
+    if reason == "fix_cap":
+        return "the fix cap is reached"
+    if reason == "leftover":
+        return "work is left over"
+    return "the owner decides"
+
+
 PLAIN_REASON = "leftover"  # the owner, 2026-12-14 (fewer asks): a leftover wait with nothing in the way is a retry too
 
 

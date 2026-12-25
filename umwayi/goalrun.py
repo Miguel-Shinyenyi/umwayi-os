@@ -1106,6 +1106,7 @@ REFUSAL_HINTS = {
     "goal": "a task goal was not one sentence of the allowed length",
     "checks": "a check was not one sentence of the allowed length, or a task had none or too many",
     gp.UNRUNNABLE: "a check could only be answered by the task's own live run, such as the task reaching review: write a check that a test can answer",
+    gp.CHECK_MODULE: "a check ran python3 -m unittest on a test module that does not exist: list that test file in the files of the same task, or name a module that exists",
     "size": "a task size was outside 15 to 90 minutes",
     "total": "the tasks were too many minutes in all",
     "count": "the plan did not have 1 to 8 tasks",
@@ -6959,6 +6960,8 @@ class _PlanRun(_Run):
                                          "limit_kb": gp.MAX_CONTEXT_BYTES // 1024}
                 if err.word == "protected" and err.protected:  # the protected list's own entry that matched, not the path
                     self.refused_protected = {"task": err.index, "entry": err.protected}
+                if err.word == gp.CHECK_MODULE and err.module:  # G-0611: name the module and the task (a plan name, not a path read)
+                    self.say(f"plan refused: task {err.index} has a check that runs {err.module}, which does not exist and is not in its files")
                 if err.index and err.word in gp.SHAPE_RULES:  # G-M0004 T-01: the task and the shape rule, never the plan text
                     self.refused_shape = {"task": err.index, "rule": err.word}
                 return err.word

@@ -2168,6 +2168,26 @@
    "seconds": 7.0,
    "shard": 6
   },
+  "tests/test_g0607_start_ask.py": {
+   "seconds": 7.0,
+   "shard": 3
+  },
+  "tests/test_g0608_bedrock_settle.py": {
+   "seconds": 7.0,
+   "shard": 5
+  },
+  "tests/test_g0609_proxy_usage_before_reply.py": {
+   "seconds": 7.0,
+   "shard": 4
+  },
+  "tests/test_g0610_panel_stale_vote.py": {
+   "seconds": 7.0,
+   "shard": 7
+  },
+  "tests/test_g0611_check_names_listed_module.py": {
+   "seconds": 7.0,
+   "shard": 1
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 7

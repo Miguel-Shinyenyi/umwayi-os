@@ -3392,6 +3392,10 @@ class _Run:
         reading = units.reading(u, lp, report, self.proc is not None, b["micros"])
         if oc_bedrock and report is None and self.proc is not None:
             reading = units.Reading(reading.tag, reading.micros, "no token report of the answer: settled at the unknown worst case, never at 0 or at a run rate")
+        if lp == bedrockgate.PLATFORM and reading.tag == units.UNKNOWN and report is not None and not report.get("invalid"):
+            listed = bedrockgate.list_micros(report.get("tokens"))  # Q-1297: tokens known but no units.yaml rate row: the list price of the model, not the flat worst case
+            if listed is not None:
+                reading = units.Reading(units.DECLARED, listed, "token counts of the agent's own report at the list price of the model (no models rate row in units.yaml)")
         shared = reading
         fast = getattr(self, "fast_end", None)  # Q-1278: a test builds a _Run without go(), so the word may be missing
         if fast is not None and not oc_bedrock:

@@ -330,6 +330,29 @@ def unrunnable_check(check):
     return _LIVE_RUN.match(check) is not None
 
 
+# G-0611: a check of the form `python3 -m unittest tests.X passes` runs a module. A module that neither exists nor is created by
+# the plan can only fail with ModuleNotFoundError (run e2e28, G-M0094 T-01), so the plan check refuses it up front.
+CHECK_MODULE = "check_module_missing"
+_CHECK_MODULE = re.compile(r"python3?\s+-m\s+unittest\s+(?:-\w+\s+)*(tests?(?:\.\w+)+)")
+
+
+def check_module_problem(checks, files, earlier, file_size):
+    """None, or the first module (`tests.x.y`) that a check of `checks` runs with `python3 -m unittest` and that is not
+    found: `tests/x/y.py` (or a package `tests/x/y/__init__.py`) is not a regular file of the repo (`file_size(path)` is
+    None) and not in `files` (the task's own) or `earlier` (files of earlier tasks of the same plan, built first).
+    With no `file_size` nothing can be looked up and None is returned. Pure."""
+    if file_size is None:
+        return None
+    listed = set(f for f in files if isinstance(f, str)) | set(earlier)
+    for check in checks:
+        for m in _CHECK_MODULE.finditer(check):
+            base = m.group(1).replace(".", "/")
+            paths = (base + ".py", base + "/__init__.py")
+            if not any(p in listed or file_size(p) is not None for p in paths):
+                return m.group(1)
+    return None
+
+
 # G-M0004 T-01: the shape rules of one guide task, by the fixed word of the refusal. A refused plan keeps the task number and
 # this word (never the plan's text); `goal show` and `goal status` print both with the rule in plain words. `size` (the
 # minutes of a task) is left out on purpose: its plain word `refused (size)` is pinned by tests/goal/test_goal_words.py.
@@ -339,6 +362,7 @@ SHAPE_RULES = {
     "goal": f"the goal is one sentence of {TEXT_MIN} to {TEXT_MAX} characters",
     "checks": f"1 to {MAX_CHECKS} checks, each one sentence of {TEXT_MIN} to {TEXT_MAX} characters",
     "files": f"1 to {MAX_FILES} files",
+    CHECK_MODULE: "a check runs python3 -m unittest on a test module that does not exist and that the task does not list in its files",
     # G-0395 (Q-1147, owner 2026-12-21: every plan names an existing efficient system to copy from, so the guide does not plan lazily)
     "prior_art_missing": "each task has a prior_art line: NAME -- WHERE -- WHAT TO COPY",
     "prior_art_name": "the prior art NAME is 2 to 80 characters naming a system, library or pattern, not none or n/a",
@@ -354,8 +378,11 @@ class PlanError(ValueError):
     of CONTEXT_WHYS; otherwise 0 and None. For a context over MAX_CONTEXT_BYTES, `total` is its size in bytes;
     otherwise 0. Never the path text."""
 
-    def __init__(self, word, index=0, entry=0, why=None, protected=None, total=0):
-        super().__init__(f"plan refused: {word}" + (f" (packet {index})" if index else ""))
+    def __init__(self, word, index=0, entry=0, why=None, protected=None, total=0, module=None):
+        super().__init__(f"plan refused: {word}" + (f" (packet {index})" if index else "")
+                         + (f": a check of task {index} runs {module}, which does not exist and is not in the files of the task"
+                            if module else ""))
+        self.module = module  # for CHECK_MODULE: the module the check names (a name the plan made, shown on purpose)
         self.word = word
         self.index = index
         self.entry = entry
@@ -612,9 +639,13 @@ def parse_plan(data, file_size=None, is_private=None, kind=None, allow=(), trimm
         raise PlanError("type")
     if not 1 <= len(tasks) <= MAX_TASKS:
         raise PlanError("count")
-    packets, total = [], 0
+    packets, total, built = [], 0, set()
     for i, t in enumerate(tasks, 1):
         packets.append(_guide_task(t, i, file_size, is_private, allow, trimmed))
+        missing = check_module_problem(packets[-1].checks, packets[-1].files, built, file_size)
+        if missing:
+            raise PlanError(CHECK_MODULE, i, module=missing)
+        built.update(packets[-1].files)
         total += packets[-1].size
         word = layout_problem(packets[-1].files, packets[-1].context, kind, packets[-1].goal) if kind is not None else None
         if word:
