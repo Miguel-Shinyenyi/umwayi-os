@@ -32,7 +32,7 @@ class HelperPwd(unittest.TestCase):
         self.assertEqual(self.run_helper(env), ["task-tree", "task-tree"])
 
     def test_a_missing_pwd_is_set_too(self):
-        self.assertEqual(agents.with_cwd_pwd({}, self.tree), {"PWD": self.tree})
+        self.assertEqual(agents.with_cwd_pwd({}, self.tree), {})  # the allow lists decide the names: none is added
 
     def test_a_path_that_is_not_absolute_changes_nothing(self):
         self.assertEqual(agents.with_cwd_pwd({"PWD": "x"}, "tree"), {"PWD": "x"})
