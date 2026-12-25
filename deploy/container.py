@@ -184,6 +184,21 @@ SIGNIN_REPAIR = {
 }
 
 
+SIGNIN_AUTO = "shadow mode, no user: the sign in check runs again next slice by itself; a sign in that stays missing is one gap row for goal creation"
+
+
+def signin_repair(project, name) -> str:
+    """G-0681b (e2e33: `muse login` and `aws configure` told a person in a run with no user): in shadow mode the repair sentence is the fixed
+    cause line `SIGNIN_AUTO` (an automatic retry of the check, then a gap row); elsewhere it is the owner's step in `SIGNIN_REPAIR`."""
+    try:
+        from umwayi import panelbackup
+        if panelbackup.shadow_on(project.root):
+            return SIGNIN_AUTO
+    except Exception:  # noqa: BLE001  closed: the owner's step as before
+        pass
+    return SIGNIN_REPAIR[name]
+
+
 CLAUDE_FALLBACK = ("-p", "reply ok", "--no-session-persistence")  # flags read from `claude --help` (2026-12-18); --max-turns is
 # NOT in that help text, so it is not used. One short call, as the project user, bounded by FALLBACK_S.
 FALLBACK_S = 90
@@ -714,10 +729,10 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
                 states.pop(name, None)  # G-0655: so it is not marked, not told to the owner and not said "not signed in": it is not known
                 seen = re.sub(r"\s*\(<redacted>\)", "", seen)  # G-0674a (F3): the scrubbed rest of the usage text says nothing; the state word below does
                 lines.append(f"project {project.id}: helper {name}: usage check failed ({seen}), state {STATE_NOT_KNOWN}; a sign in problem is not proven "
-                             f"(repair if it is: {SIGNIN_REPAIR[name]}).")
+                             f"(repair if it is: {signin_repair(project, name)}).")
             else:
                 lines.append(f"project {project.id}: helper {name}: not signed in" + (f" ({seen})" if seen else "")
-                             + f" (repair: {SIGNIN_REPAIR[name]}).")
+                             + f" (repair: {signin_repair(project, name)}).")
     return {"lines": lines, "signed": signed, "installed": installed, "unchecked": unchecked, "deferred": deferred,
             "panel": tuple(panel_helpers), "states": states}
 
@@ -781,7 +796,7 @@ def signin_lines(project, states, by_cli, out, refused=None, absent=(), said=Non
             continue
         if cli.startswith("bedrock") and cli not in states:  # G-0671 (e2e31 Q-1321): a Bedrock route is never probed, so say why and what to do
             out(f"project {project.id}: Sign-in check: {cli} not known (never probed: a probe is a paid call; the first real call shows it); "
-                + SIGNIN_REPAIR["bedrock"])
+                + signin_repair(project, "bedrock"))
             continue
         word = signincheck.UNKNOWN if cli not in states else (signincheck.SIGNED if states[cli] else signincheck.NOT_SIGNED)
         out(f"project {project.id}: " + (signincheck.UNKNOWN_LINE % cli if word == signincheck.UNKNOWN else f"Sign-in check: {cli} {word}"))
@@ -881,6 +896,68 @@ def copilot_check(project, environ, which, marked=(), runner=None) -> str:
         return ""
 
 
+SIGNIN_SINCE_FILE = ".umwayi/signin-since.json"  # {"since": {cli: epoch of the first slice that saw it not signed in}, "queued": {cli: epoch of its gap row}}
+SIGNIN_GAP_S = 24 * 3600
+SIGNIN_AGAIN_S = 7 * 24 * 3600  # a gap row closed with no renewed sign in is queued again after this long
+LINE_SIGNIN_GAP = "Gap queued: %s for helper %s (reason config): not signed in for 24 hours (shadow mode, no user)."
+
+
+def signin_gap(project, root, missing, now, out, chown=os.chown, owner=None) -> list:
+    """G-0681b (e2e33: `muse login` told a person in a run with no user): in shadow mode a helper that stays not signed in over 24 hours,
+    across slices, becomes one gap row for goal creation (cause word `config`, `gapfeed.SHADOW_CAUSES`), one row per helper at a time. A row
+    that was closed with the helper still not signed in is queued again 7 days after it was queued (`SIGNIN_AGAIN_S`), same title. The
+    helper is already benched by its `sign_in` mark for 24 hours (`roleseats.LOGIN_S`), so nothing is benched here. `missing` is the CLIs
+    that are not signed in now; a CLI that is signed in loses its times. Returns the row ids queued. Never raises."""
+    queued = []
+    try:
+        import json
+        from pathlib import Path
+        from umwayi import gapfeed, panelbackup, taskqueue
+        if not panelbackup.shadow_on(root):
+            return queued
+        path = Path(root, SIGNIN_SINCE_FILE)
+        try:
+            old = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            old = {}
+        old = old if isinstance(old, dict) else {}
+
+        def clean(key):
+            got = old.get(key)
+            return {k: v for k, v in (got if isinstance(got, dict) else {}).items() if k in missing and isinstance(v, (int, float))}
+        seen, was = clean("since"), clean("queued")
+        for cli in sorted(missing):
+            seen.setdefault(cli, int(now))
+            if now - seen[cli] < SIGNIN_GAP_S:
+                continue
+            text = "helper %s sign in%s: sign in again or bench it for good; its sign in stayed missing over 24 hours" % (cli, gapfeed.MARK)
+            if len(text) > taskqueue.MAX_TITLE or "|" in text:
+                continue
+            if gapfeed.closed_gap(root, text) and now - was.get(cli, 0) < SIGNIN_AGAIN_S:
+                continue
+            if gapfeed.is_full(root) and taskqueue.find_open(root, "task", text) is None:
+                continue
+            from deploy import shadow
+            row, added = taskqueue.add_row(Path(root), "task", text, "Plan this gap as a task. Answering this queue item starts nothing.",
+                                           shadow.log_today(root, None), True)
+            if added:
+                was[cli] = int(now)
+                out(LINE_SIGNIN_GAP % (row.id, cli))
+                queued.append(row.id)
+        new = {"since": seen, "queued": was}
+        if new != old:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(new, sort_keys=True), encoding="utf-8")
+            if owner:
+                try:
+                    chown(str(path), *owner)
+                except OSError:
+                    pass
+    except Exception:  # noqa: BLE001  the slice goes on
+        pass
+    return queued
+
+
 def signin_marks(project, states, out, load=None, chown=os.chown, now=None, probe=None, environ=None, direct=False, absent=(), said=None) -> list:
     """G-0578 (owner: the rotator checks for a missing sign in and does not assign it). `states` is the answer `signin_report` already
     got from each CLI's own status command (exit code only, no model call, no output read): False marks every agent of that CLI
@@ -935,6 +1012,8 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None, prob
                     if live.get(n) == "sign_in" and roleseats.mark_ready(root, n):
                         wrote = True
         owner = None if direct else _user_ids(project)
+        signin_gap(project, root, {c for c, st in states.items() if st is False and clienable.is_on(c, environ)}, now if now is not None else time.time(), out,
+                   chown=chown, owner=owner)  # G-0681b
         if wrote and owner:  # the record was written as root (0600): the project user and umwayi read and write it
             for path in (os.path.join(root, ".umwayi"), os.path.join(root, roleseats.READY_FILE)):
                 try:

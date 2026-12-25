@@ -190,8 +190,10 @@ class TableTests(Base):
 
     def test_the_owners_causes_stay_the_owners(self):
         for cause in ("budget_said_ask", "broker_lost", "guard_file_changed", "unchecked_tool_call", "worktree_not_clean",
-                      "pull_request_closed", "provenance_not_recorded", "worktree_cap"):
+                      "pull_request_closed", "provenance_not_recorded"):
             self.assertEqual(needsyou.who(cause), needsyou.OWNER, cause)
+        # G-0681b (on purpose): worktree_cap left this list. The loop reclaims clean worktrees and a gap row takes the rest; no person chooses.
+        self.assertEqual(needsyou.who("worktree_cap"), needsyou.PANEL)
         self.assertEqual(needsyou.who("a cause nobody wrote"), needsyou.OWNER)
 
     def test_only_helper_faults_are_infrastructure(self):

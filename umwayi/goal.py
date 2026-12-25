@@ -291,7 +291,10 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
     except UmwayiError:
         pass
     if o.exit == ASK:
-        ctx.warn(f"{rules.ASK}: the planning run of goal {goal} did not start ({word}). Nothing was planned.")
+        if _shadow_run(ctx):  # G-0681b (N7-B4): no user to ask; the row stays and the next plan pass starts it again
+            ctx.warn(f"The planning run of goal {goal} did not start ({word}). Nothing was planned; the queue row stays and the next plan pass tries again.")
+        else:
+            ctx.warn(f"{rules.ASK}: the planning run of goal {goal} did not start ({word}). Nothing was planned.")
     else:
         tail = "The goal stays without packets; start a new goal."
         try:
@@ -1779,6 +1782,8 @@ def _answer(ctx, goal, task, word):
         lock.__exit__(None, None, None)
     if word == "yes":
         queued = f"Goal {goal} task {task} is queued again. Answering starts nothing: run it with umwayi goal run {goal}."
+        if _shadow_run(ctx):  # G-0681b: no user runs a command; the loop starts the queued task by itself
+            queued = f"Goal {goal} task {task} is queued again (shadow mode, no user): the loop starts it by itself."
         t = gs.read_task(ctx.root, goal, task)
         if gr.resume_point(ctx.root, goal, task) is not None:  # G-0091
             ctx.say(queued, *resume_lines(t), *allowance_note)
@@ -1810,10 +1815,18 @@ def _answer(ctx, goal, task, word):
                     leftover = gg.leftover(ctx.root, goal, task)
                 except (UmwayiError, ValueError, OSError):
                     leftover = None
-                # G-0681a: the start clears its own task's leftover itself (`goalrun.clear_own_leftover`, `park_leftover_branch`); no command for the owner
-                ctx.say(queued, *rerun_lines(t), *allowance_note,
-                        "If the task's worktree or branch is still there, the start clears it by itself first: a clean tree is removed, "
-                        "changes are saved beside the task file, a branch is parked under a kept name. Nothing is deleted.")
+                if _shadow_run(ctx):  # G-0681a, G-0681b: shadow mode: the start clears its own leftover (`goalrun.clear_own_leftover`, `park_leftover_branch`); no command for a person
+                    ctx.say(queued, *rerun_lines(t), *allowance_note,
+                            "If the task's worktree or branch is still there, the start clears it by itself first: a clean tree is removed, "
+                            "changes are saved beside the task file, a branch is parked under a kept name. Nothing is deleted.")
+                elif leftover is not None and len(leftover) == 1 and leftover[0][0] == "task-branch":
+                    ctx.say(queued, *rerun_lines(t), *allowance_note,
+                            f"If the branch {leftover[0][1]} is still there, the next start stops as leftover until "
+                            f"you remove it with git branch -d {leftover[0][1]}.")
+                else:
+                    ctx.say(queued, *rerun_lines(t), *allowance_note,
+                            "If the task's worktree or branch is still there, the next start stops as leftover until you remove it "
+                            "with git worktree remove.")
     else:
         ctx.say(f"Goal {goal} task {task} is stopped. Its worktree stays until you remove it.")
     return OK
@@ -2831,6 +2844,9 @@ def fix_run(ctx, goal, task):
         raise AskFirst(f"Fix try of task {task} of goal {goal} was NOT counted (worktree_cap: eight task worktrees exist and none could be "
                        f"given back, every one is being worked on). Fix tries: {len(after)} ({failed} failed)")
     lead = rules.ASK if code == ASK else "No"
+    if _shadow_run(ctx):  # G-0681b: no user to ask; and say plainly that no try was used
+        ctx.warn(f"Fix try of task {task} of goal {goal} was NOT counted ({o.word or 'refused'}). It starts again by itself. Fix tries: {len(after)} ({failed} failed).")
+        return code
     ctx.warn(f"{lead}: no fix try of task {task} of goal {goal} was counted ({o.word or 'refused'}). "
              f"Fix tries: {len(after)} ({failed} failed).")
     return code

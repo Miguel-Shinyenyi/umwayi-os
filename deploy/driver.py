@@ -2272,6 +2272,17 @@ class Driver:
         except Exception:  # noqa: BLE001
             pass
 
+    def _retry_tail(self) -> str:
+        """G-0681b (e2e33: `The retry waits for the owner` in a run with no user): in shadow mode the kept work goes to a gap row, no person is
+        waited for. Elsewhere the sentence is as it was."""
+        try:
+            from umwayi import panelbackup
+            if panelbackup.shadow_on(self.root):
+                return "The retry waits for its gap row (shadow mode, no user)."
+        except Exception:  # noqa: BLE001  closed: the old sentence
+            pass
+        return "The retry waits for the owner."
+
     def clear_task(self, goal, task) -> bool:
         """After the acting panel answers a task with a retry: clear what the last try left, so the next start does not
         stop as leftover (seen with a real helper, 2026-12-12). The worktree is removed only when it is clean, with
@@ -2286,11 +2297,13 @@ class Driver:
                 status = self.git(str(path), "status", "--porcelain")
                 if status.returncode != 0 or status.stdout.strip() or \
                         self.git(str(self.root), "worktree", "remove", str(path)).returncode != 0:
-                    self.out(f"Project {self.p.id}: the worktree of goal {goal} task {task} has changes and was kept. The retry waits for the owner.")
+                    self.out(f"Project {self.p.id}: the worktree of goal {goal} task {task} has changes and was kept. "
+                             + self._retry_tail())  # G-0681b
                     return False
             if self.git(str(self.root), "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0 and \
                     self.git(str(self.root), "branch", "-d", branch).returncode != 0:
-                self.out(f"Project {self.p.id}: the branch of goal {goal} task {task} holds a commit and was kept. The retry waits for the owner.")
+                self.out(f"Project {self.p.id}: the branch of goal {goal} task {task} holds a commit and was kept. "
+                             + self._retry_tail())  # G-0681b
                 return False
             return True
         except Exception:  # noqa: BLE001

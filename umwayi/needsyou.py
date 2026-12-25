@@ -45,6 +45,10 @@ LINE_RECHECK = "Panel answer: recheck %d of %d for goal %s task %s cause %s: %s"
 LINE_RECHECKED = "Needs you: goal %s task %s cause %s went through %d rechecks, it goes to the owner."
 
 OWNER, PANEL, MECHANICAL = "owner only", "panel vote", "loop"
+# G-0681b: in shadow mode (no user) these OWNER causes are a gap row, not a wait for a person: a config fault of a helper or a route (the gap row
+# allows nothing: no allow flag is set by it) and a worktree left over. The rest of OWNER stays: money, a key, a security control, a guard file,
+# a closed pull request. `gapfeed.SHADOW_CAUSES` is a subset (a test pins it).
+SHADOW_ROUTED = ("helper_denied", "agent_exit_64", "worktree_cap")
 # cause word -> (who answers, what the answer is, why that who). Every cause that moves a task to `needs owner` has a row:
 # `test_g0437` pins that, so a new cause cannot wait on the owner without a decision here.
 TABLE = {
@@ -65,7 +69,10 @@ TABLE = {
     "budget_said_ask": (OWNER, "none", "money is the owner's"),
     "agent_exit_3": (OWNER, "none", "an Ask me first of the helper"),
     "worktree_not_clean": (OWNER, "none", "uncommitted work may exist only there"),
-    "worktree_cap": (OWNER, "none", "eight worktrees: the owner chooses which to remove"),
+    # G-0681b (e2e33: `leftover` and `worktree_cap` waits sat on the owner list in shadow mode): the loop gives back clean worktrees of idle tasks
+    # itself (`goalrun` reclaim, its line says so); what it cannot give back goes to a gap row. No person chooses.
+    "worktree_cap": (PANEL, "a gap row for goal creation (`gapfeed.SHADOW_CAUSES` files it under `leftover`); the loop reclaims clean worktrees itself",
+                     "the loop reclaims clean worktrees of idle tasks; a tree that holds work needs a plan, not a person to choose"),
     "broker_lost": (OWNER, "none", "a security control ended"),
     "provenance_not_recorded": (OWNER, "none", "the owner's own setting"),
     "unchecked_tool_call": (OWNER, "none", "a security control saw something it could not check"),
@@ -262,6 +269,8 @@ def owner_cause(root, goal, task, reason, shadow=False) -> str | None:
         return "unreadable"
     if cause is None:
         return "unreadable" if reason == "unclear" and shadow is not True else None
+    if shadow is True and cause in SHADOW_ROUTED:
+        return None  # G-0681b: in shadow mode these go to a gap row (gapfeed.feed / panelstep.shadow_fix), never to a person
     return cause if who(cause) == OWNER else None
 
 
