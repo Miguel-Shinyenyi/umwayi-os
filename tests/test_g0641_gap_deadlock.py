@@ -110,6 +110,7 @@ class BlockedHasARow(Deadlock):
         rows = [r for r in taskqueue.open_tasks(self.root) if goal in r.title and gapfeed.MARK not in r.title]
         self.assertEqual(len(rows), 1, [r.title for r in taskqueue.open_tasks(self.root)])
         self.assertIn("gap_rows_blocked", rows[0].title)
-        self.assertEqual(said, ["Gap queued: %s for goal %s task T-01 (reason gap_rows_blocked)" % (rows[0].id, goal)])
+        queued = [x for x in said if x.startswith("Gap queued")]  # G-0666d: the full once line ("Gap not queued ... N of 5 are open") is said as well, once
+        self.assertEqual(queued, ["Gap queued: %s for goal %s task T-01 (reason gap_rows_blocked)" % (rows[0].id, goal)])
         self.hand(goal)  # a later pass adds no second row
         self.assertEqual(len([r for r in taskqueue.open_tasks(self.root) if goal in r.title and gapfeed.MARK not in r.title]), 1)

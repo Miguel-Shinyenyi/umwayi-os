@@ -435,11 +435,18 @@ def _unit_of(rel: Path) -> str:
     return rel.as_posix()
 
 
+def _agent_key(rel: Path) -> str:
+    """G-0666c (e2e31 F10: `restored 268 agents` while the saves counted 132 units): a file inside a session folder of `snapshot.SESSION_PATHS`
+    counts as that folder, any other stored file as its name before the first dot (the old rule: `oc-a.db` and `oc-a.json` are one agent)."""
+    unit = _unit_of(rel)
+    return unit if unit != rel.as_posix() else rel.name.split(".", 1)[0]
+
+
 def restore(store, home, owner=None, chown=None, out=print, tag=None, clock=time.time, seen=None) -> int:
     """Copy the store into `home` over whatever the snapshot gave, at the start of a slice and before any helper runs. Returns how many
     agents (units) came back. `owner` is (uid, gid) for `chown`, both optional. Never raises."""
     base = Path(store) / STORE
-    count, total = 0, 0
+    count, total, units = 0, 0, set()
     try:
         if not base.is_dir():
             return 0
@@ -464,10 +471,11 @@ def restore(store, home, owner=None, chown=None, out=print, tag=None, clock=time
                             chown(part, *owner)
                             part = part.parent
                     count += 1
+                    units.add(_agent_key(rel))  # G-0666c: the agents that really came back (one session folder is one agent; other files by their stem as before)
                     total += dest.stat().st_size
                 except OSError:
                     continue
-        agents = {_unit_of(p.relative_to(base)) for p in base.rglob("*") if p.is_file() and not p.name.endswith(".tmp")}  # G-0666c: units, the same ones `save_changed` counts
+        agents = units
         if count:
             out(stamped(LINE_RESTORED % (len(agents), max(1, total // 1024)), tag, clock))
         if seen is not None:

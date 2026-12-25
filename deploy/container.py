@@ -872,7 +872,7 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None, prob
     except Exception as err:  # noqa: BLE001  no readable agents file or record: no mark, the slice goes on
         if not shown:
             signin_lines(project, states, {}, out, refused, absent)
-            if isinstance(err, (OSError, ValueError)) or type(err).__name__ == "ConfigError":  # G-0666c (e2e31 F2): no agents file yet is a state, not a fault
+            if isinstance(err, FileNotFoundError) or type(err).__name__ == "ConfigError":  # G-0666c (e2e31 F2): no agents file yet is a state, not a fault
                 out(SIGNIN_NOT_PLACED_LINE % project.id)
             else:
                 out(SIGNIN_UNREAD_LINE % (project.id, type(err).__name__))

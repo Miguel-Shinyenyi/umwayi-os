@@ -87,7 +87,7 @@ class DriverPassTests(Fixture):
         probe_of, _ = self.asked({})
         d = self.driver({driver.SIGNIN_ENV: "claude=1"})
         self.assertEqual(d.signin_marks(probe_of=probe_of), [])
-        self.assertIn("the agents file could not be read", self.out[-1])
+        self.assertIn("the agents file is not placed yet", self.out[-1])  # G-0666c (e2e31 F2): a missing agents file is a state, not a fault; a real fault keeps the old line (test above)
         self.assertEqual(d.signin_marks(marks=lambda *a, **k: 1 / 0, probe_of=probe_of), [])
 
     def test_the_direct_probe_starts_no_runuser(self):

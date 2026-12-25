@@ -159,7 +159,7 @@ _HERMES_CHAIN = (
     f"useradd --system --no-create-home --home-dir {HERMES_DIR} --shell /usr/sbin/nologin {HERMES_USER} && "
     f"mkdir -p {HERMES_DIR} && chown -R {HERMES_USER} {HERMES_DIR} && "
     f"curl -fsSLo /tmp/hermes-install.sh {HERMES_INSTALLER_URL} && "
-    f'echo "{HERMES_INSTALLER_SHA256}  /tmp/hermes-install.sh" | sha256sum -c - || {HERMES_HASH_FAILED} && chmod a+r /tmp/hermes-install.sh && '
+    f'{{ echo "{HERMES_INSTALLER_SHA256}  /tmp/hermes-install.sh" | sha256sum -c - && chmod a+r /tmp/hermes-install.sh || {HERMES_HASH_FAILED}; }} && '
     f"sha256sum /tmp/hermes-install.sh >> {BUILD_INFO} && "
     f"{_AS_HERMES} bash /tmp/hermes-install.sh --commit {HERMES_COMMIT} --dir {HERMES_DIR}/hermes-agent "
     f"--hermes-home {HERMES_HOME_DIR} --non-interactive --skip-browser --skip-computer-use --no-gateway-service && "
