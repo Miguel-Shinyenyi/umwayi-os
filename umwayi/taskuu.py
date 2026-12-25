@@ -18,6 +18,7 @@ SHOWN = 5
 CEILING_UU = 600
 STATES = ("in review", "merged")
 CLASSES = ("1-3", "4-8", "9+")
+SIZE_FALLBACK_UU = {"1-3": 150, "4-8": 300, "9+": 500}  # G-0681f (RB-28; e2e33: 149 UU for any size from one past task): the budget by size class when no finished task of any class exists yet
 
 
 def size_class(files_count) -> str:
@@ -125,7 +126,10 @@ def suggest(root, files_count, role="task", floor=1, ceiling=CEILING_UU) -> tupl
         every = pool(root)
         if every:
             return fallback(every, floor, ceiling), len(vals), size_class(files_count), every
-    return choose(vals, floor, ceiling), len(vals), size_class(files_count), vals
+    cls = size_class(files_count)
+    if not vals and role == "task":  # G-0681f: no history at all; the size class table, never under the floor, never over the ceiling (the floor wins over a lower ceiling)
+        return max(floor, min(SIZE_FALLBACK_UU[cls], ceiling)), 0, cls, []
+    return choose(vals, floor, ceiling), len(vals), cls, vals
 
 
 def log_line(goal, task, uu, n, cls, floor, vals=()) -> str:
@@ -134,6 +138,8 @@ def log_line(goal, task, uu, n, cls, floor, vals=()) -> str:
         how = "highest" if len(vals) < MIN_SAMPLE else "median"
         return (f"Panel: task budget {goal} {task} {uu} UU (the {how} of {len(vals)} past tasks of any size class; "
                 f"{n} of size class {cls}, {MIN_SAMPLE} are needed)")
+    if n < MIN_SAMPLE and n == 0 and uu == max(floor, min(SIZE_FALLBACK_UU.get(cls, 0), CEILING_UU)) and uu != floor:  # G-0681f
+        return f"Panel: task budget {goal} {task} {uu} UU (the size class table: no past task has a measured cost yet, class {cls})"
     if n < MIN_SAMPLE:
         return (f"Panel: task budget {goal} {task} {uu} UU (the approval template's value: {n} past tasks of size class "
                 f"{cls}, {MIN_SAMPLE} are needed)")

@@ -360,6 +360,16 @@ class Proxy:
         words = ", ".join(f"{m} {n}" for m, n in sorted(calls.items())[:5])
         self.log(f"{LOG_TAG}{stamp} {sum(calls.values())} call(s) answered 200 in the last {int(max(0, now - (since or now)))} s: {words}")
 
+    def late_label(self, number, run=None, label=None):
+        """G-0681f (e2e33: `call 27 (19:45:54)` printed after a 19:46:20 line): the label of a call whose time is the time it is formatted, so a line
+        written when the call ends carries the end time and the log stays in time order."""
+        proxy = self
+
+        class Late:
+            def __str__(self):
+                return proxy.call_label(number, run, label)
+        return Late()
+
     def stop_line(self):
         if not self.stop_file:
             return None
@@ -499,7 +509,7 @@ def make_handler(proxy: Proxy):
             refused = proxy.reserve_call(run)
             if refused:
                 return self._fail(*refused)
-            tag = proxy.call_label(getattr(proxy.local, "number", proxy.calls), run, proxy.label_of(self.path))
+            tag = proxy.late_label(getattr(proxy.local, "number", proxy.calls), run, proxy.label_of(self.path))  # G-0681f: the time is read when a line is written, not when the call began
             wire = "/" + self.path[len(PREFIX):].partition("/")[2]
             sent = {k.lower(): v for k, v in self.headers.items()}
             status, n_out, err = 502, 0, b""

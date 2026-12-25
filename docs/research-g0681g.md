@@ -23,6 +23,10 @@ E2E 33 showed three kinds of noise and one unclear figure: 35 proxy lines `call 
 - Allowance: it is not added while the worktree cap is met or a leftover blocks the start, and the next yes adds it (`umwayi/goal.py`, `_cannot_start_now`).
 - Agent results: a task that finishes before `after_exit` (a rule blocked a tool, a denial, a stop) now leaves a line for each role that ran (`umwayi/goalrun.py`, `_note_unrecorded`). This was the cause for the G-M0128 builder: `after_block` finished the task first.
 
+- Copilot `events.jsonl` (N7-E4, RB-17, RC-21): a `.jsonl` log over the 20 MB file cap is saved as its last 8 MB, cut at a line start, and said once (`deploy/sessionstore.py`, `TAIL_BYTES`, `_copy_tail`). A log is read line by line, so the tail keeps what a resume needs; any other file over the cap is still left out. The guide's `.claude/projects` unit goes first in every pass (`FIRST_UNITS`).
+- Proxy line time (N7-E6): a call's label takes its time when the line is written (`late_label`), so a call that ends late prints its end time and the log stays in order. A line that is not 200 carries the `Bedrock proxy:` tag.
+- Task budget with no history (RB-28): `taskuu.SIZE_FALLBACK_UU` gives 150, 300 and 500 UU for the size classes 1-3, 4-8 and 9+, never under the floor and never over the ceiling. Pin changed on purpose: `tests/test_g0509_task_uu.py` no history case (was the floor, 30).
+
 ## Open questions
 
 - A Bedrock aider run with no `Tokens:` line settles as unknown (worst case). The proxy usage file would price it, but the launcher runs as root and the project user cannot read that file (`deploy/proxylaunch.py`, `separated`). A usage reply from the proxy would change its guard (POST only), which is an owner decision. Not built.

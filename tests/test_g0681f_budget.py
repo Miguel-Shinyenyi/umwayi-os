@@ -74,6 +74,99 @@ class StoreQuietTests(unittest.TestCase):
         self.assertEqual(run(), 1, "a small change is copied after the quiet wait")
 
 
+class StoreLogTailTests(unittest.TestCase):
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.base, ignore_errors=True))
+        self.home, self.store = self.base / "home", self.base / "store"
+        self.tree = self.home / snapshot.SESSION_PATHS[0]
+        self.tree.mkdir(parents=True)
+        self.lines, self.seen = [], {}
+
+    def save(self, force=False):
+        return sessionstore.save_changed(self.store, self.home, self.seen, self.lines.append, force=force, now=lambda: 0.0)
+
+    def test_a_jsonl_log_over_the_file_cap_is_kept_as_its_last_lines_and_said_once(self):
+        rows = b"".join(b'{"n": %05d}\n' % i for i in range(200))  # 13 bytes a line, 2600 bytes
+        (self.tree / "events.jsonl").write_bytes(rows)
+        (self.tree / "big.bin").write_bytes(b"x" * 2600)
+        with mock.patch.object(sessionstore, "FILE_CAP", 1000), mock.patch.object(sessionstore, "TAIL_BYTES", 500):
+            self.assertEqual(self.save(), 1)
+            kept = (self.store / sessionstore.STORE / "home" / snapshot.SESSION_PATHS[0] / "events.jsonl").read_bytes()
+            self.save(force=True)
+        self.assertLessEqual(len(kept), 500)
+        self.assertTrue(kept.startswith(b"{") and kept.endswith(b"}\n"), "cut at a line start")
+        self.assertTrue(rows.endswith(kept))
+        said = "\n".join(self.lines)
+        self.assertEqual(said.count("saved as their last"), 1, said)
+        self.assertIn("events.jsonl 2 KB", said)
+        self.assertIn("big.bin", said)  # a file that is not a log is still left out, as before
+        self.assertFalse((self.store / sessionstore.STORE / "home" / snapshot.SESSION_PATHS[0] / "big.bin").exists())
+
+    def test_a_cut_log_that_did_not_change_is_not_copied_again(self):
+        (self.tree / "events.jsonl").write_bytes(b"x\n" * 1000)
+        with mock.patch.object(sessionstore, "FILE_CAP", 1000), mock.patch.object(sessionstore, "TAIL_BYTES", 500):
+            self.save()
+            dest = self.store / sessionstore.STORE / "home" / snapshot.SESSION_PATHS[0] / "events.jsonl"
+            first = dest.stat().st_mtime_ns
+            written = sessionstore._copy_tree(self.tree, dest.parent, sessionstore.UNIT_CAP)
+        self.assertEqual(written, 0)
+        self.assertEqual(dest.stat().st_mtime_ns, first)
+
+    def test_the_guide_unit_goes_first_in_every_pass(self):
+        order = []
+        other = self.home / "root" / ".umwayi" / "sessions"
+        other.mkdir(parents=True)
+        (other / "a.json").write_text("{}")
+        (self.tree / "x.bin").write_bytes(b"y")
+        real = sessionstore._save_unit
+        with mock.patch.object(sessionstore, "_save_unit", lambda store, unit, *a, **k: (order.append(unit[0]), real(store, unit, *a, **k))[1]):
+            self.seen["q:waiting"] = {"root/.umwayi/sessions/a.json"}  # another unit waited last pass, and still goes after the guide
+            self.save()
+        self.assertEqual(order, [snapshot.SESSION_PATHS[0], "a"])
+
+
+class ProxyOrderTests(unittest.TestCase):
+    def test_a_late_non_200_line_has_its_own_time_the_tag_and_comes_after_the_summary(self):
+        logs, t = [], [1766620800.0]
+        p = bp.Proxy("AKIAZZZZZZZZZZZZZZZZ", "Z" * 40, "Q9" * 10, models=("m",), clock=lambda: t[0], log=logs.append, fold_s=300)
+        label_a = p.call_label(1)  # call 1 started at 00:00:00
+        t[0] += 100
+        p.call_done(label_a, "m", "converse", 200)
+        t[0] += 50
+        label_b = p.call_label(2)
+        t[0] += 400  # call 2 ends late, as call 27 did in e2e33
+        p.call_done(label_b, "m", "converse", 429)
+        p.flush_summary()
+        self.assertEqual(len(logs), 2)
+        self.assertTrue(all(x.startswith(bp.LOG_TAG) for x in logs), logs)
+        self.assertIn("call 2", logs[0])  # the failure is printed when it ends
+        self.assertIn("answered 200", logs[1])  # the folded line follows at the flush; each carries its own clock
+        self.assertRegex(logs[1], r"^Bedrock proxy: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d 1 call")
+
+    def test_the_label_takes_its_time_when_the_line_is_written(self):
+        logs, t = [], [1766620800.0]
+        p = bp.Proxy("AKIAZZZZZZZZZZZZZZZZ", "Z" * 40, "Q9" * 10, models=("m",), clock=lambda: t[0], log=logs.append, fold_s=300)
+        late = p.late_label(3, "runA", "u-nova")
+        t[0] += 3600  # the call took an hour
+        p.call_done(late, "m", "converse", 500)
+        self.assertEqual(logs, ["Bedrock proxy: 2025-12-25 01:00:00 call 3 run runA agent u-nova m converse 500"])
+
+
+class SizeTableTests(unittest.TestCase):
+    def test_no_history_gives_the_size_class_table_between_floor_and_ceiling(self):
+        from umwayi import taskuu
+        root = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(root, ignore_errors=True))
+        self.assertEqual(taskuu.SIZE_FALLBACK_UU, {"1-3": 150, "4-8": 300, "9+": 500})
+        for files, want in ((2, 150), (6, 300), (12, 500)):
+            self.assertEqual(taskuu.suggest(Path(root), files, "task", 30)[:3], (want, 0, taskuu.size_class(files)))
+        self.assertEqual(taskuu.suggest(Path(root), 12, "task", 700)[0], 700, "the floor wins")
+        self.assertEqual(taskuu.suggest(Path(root), 12, "task", 30, ceiling=200)[0], 200, "the ceiling holds")
+        self.assertIn("size class table", taskuu.log_line("G", "T-01", 150, 0, "1-3", 30, []))
+        self.assertIn("approval template's value", taskuu.log_line("G", "T-01", 120, 0, "1-3", 120, []))
+
+
 class MoneyLineTests(unittest.TestCase):
     METER = {"spent": 15993, "measured": 23, "declared": 14370, "unknown": 1000, "in_flight": 600, "metered": 1623}
 
