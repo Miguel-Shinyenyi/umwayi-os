@@ -839,6 +839,38 @@ def signin_probe(project, environ, which, runner=None, direct=False):
     return probe
 
 
+COPILOT_CHECK_LINE = "Copilot check in this slice: exit %s, %d output lines, says not authenticated %s, login files copied %d"
+COPILOT_CHECK_S = 60
+_NOT_AUTHENTICATED = re.compile(r"(?i)not authenticated")
+
+
+def copilot_check(project, environ, which, marked=(), runner=None) -> str:
+    """G-0673t (Copilot judge: exit 3, 0 chars in a real slice while a root shell was signed in): one fact line of one `copilot -p hi
+    --no-auto-update` run as the project user, run once per slice with a hard cap of `COPILOT_CHECK_S` s. Facts only: the exit code, the line
+    count, a yes or no for the fixed phrase `not authenticated`, and how many files sit under the copilot login paths of the project home. No
+    output text and no value is kept. "" when probing is off, copilot is off, refused, absent, or marked not signed in by `signin_marks`."""
+    try:
+        from umwayi import clienable
+        from deploy import signin_assist
+        if not probing_on(environ) or "copilot" in marked or "copilot" in refused_of(environ) or not clienable.is_on("copilot", environ):
+            return ""
+        path = (which or shutil.which)("copilot")
+        if path is None:
+            return ""
+        from umwayi import agents
+        env = status_env("copilot", environ or {}, project)
+        env.update(signin_assist.PROBE_ENV)
+        run_one = runner or subprocess.run
+        argv = _found(as_user(project, [path, "-p", "hi", "--no-auto-update"]))
+        code, text, timed = signin_assist.run_status(argv, agents.route_env(env), run_one, timeout=COPILOT_CHECK_S)
+        files = sum(len(names) for rel in snapshot.LOGIN_PATHS.get("copilot", ()) for _b, _d, names in os.walk(os.path.join(project.home, rel)))
+        shown = "timeout" if timed else ("none" if code is None else str(int(code)))
+        said = "yes" if _NOT_AUTHENTICATED.search(text or "") else "no"
+        return COPILOT_CHECK_LINE % (shown, len((text or "").strip().splitlines()), said, files)
+    except Exception:  # noqa: BLE001  a check that fails says nothing and never stops a slice
+        return ""
+
+
 def signin_marks(project, states, out, load=None, chown=os.chown, now=None, probe=None, environ=None, direct=False, absent=()) -> list:
     """G-0578 (owner: the rotator checks for a missing sign in and does not assign it). `states` is the answer `signin_report` already
     got from each CLI's own status command (exit code only, no model call, no output read): False marks every agent of that CLI
@@ -1316,6 +1348,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         took = signin_probe_line(project.id, now() - probe_from)  # G-0671 (e2e31 B6): 93 s of probes passed with no line; the time is said
         if took:
             out(took)
+        cop = copilot_check(project, environ, which, marked)  # G-0673t: one fact line, once per slice
+        if cop:
+            out(cop)
         if marked:  # G-0596: one fixed line says how to sign in, and that the next slice goes on by itself
             out(SIGNIN_FIX_LINE % ", ".join(marked))
         hermes_handoff(project, run, out)  # G-0404: before anything starts as the project user
