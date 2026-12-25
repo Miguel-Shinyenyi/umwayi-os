@@ -1065,12 +1065,23 @@ def _version_of(path: str) -> str:
     return m.group(1) if r.returncode == 0 and m else "unknown"
 
 
+def imagecmds_listed() -> tuple:
+    from deploy import imagecmds
+    return imagecmds.ALWAYS_LISTED
+
+
 def helper_versions(which=None, version_of=_version_of) -> dict:
     """The installed version of each AI helper that is on the path, by command name (G-0263). Read at every slice start
     and written to the logbook, so a later break can be traced to a version change."""
     import shutil
     which = which or shutil.which
-    return {name: version_of(found) for name in HELPER_COMMANDS for found in [which(name)] if found}
+    from deploy import imagecmds
+    found = {name: version_of(path) for name in HELPER_COMMANDS for path in [which(name)] if path}
+    for word, command in imagecmds.EXTRA_VERSION_COMMANDS:  # G-0677u: Cursor, Grok and Hermes are helpers too
+        path = which(command)
+        if path and word not in found:
+            found[word] = version_of(path)
+    return found
 
 
 def pin_note(pin, versions: dict) -> str | None:
@@ -1082,8 +1093,10 @@ def pin_note(pin, versions: dict) -> str | None:
     return None if versions.get(PINNED_COMMAND) == pin else CHANGED
 
 
-def versions_text(versions: dict) -> str:
-    return ", ".join(f"{name} {versions[name]}" for name in sorted(versions)) or "none"
+def versions_text(versions: dict, listed=()) -> str:
+    """`NAME VERSION, ...`; a name of `listed` that has no version reads `NAME not found` (G-0677u: Cursor and Grok are always named)."""
+    got = {**{n: "not found" for n in listed}, **versions}
+    return ", ".join(f"{name} {got[name]}" for name in sorted(got)) or "none"
 
 
 PINNED_COMMAND = "claude"
@@ -1326,7 +1339,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         return dict(result, exit=3, why=problem)
     versions = helper_versions(which, version_of)
     note = pin_note(pin, versions)
-    result["helpers"], result["helper_note"] = versions_text(versions), note
+    result["helpers"], result["helper_note"] = versions_text(versions, imagecmds_listed()), note
     out(f"project {project.id}: helper versions: {result['helpers']}; pin: {pin or 'none'}.")
     if note:
         out(f"Heads up: project {project.id}: {PIN_TEXT[note]} ({note}). The slice goes on.")

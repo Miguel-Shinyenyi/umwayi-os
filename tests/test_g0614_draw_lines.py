@@ -25,7 +25,7 @@ class SkipLine(unittest.TestCase):
     def test_one_line_for_builders_only_and_no_duplicates(self):
         agents = [agent("b1", 10), agent("b2", 10), agent("good", 90), agent("guide", 10, writes=False, read_only=True)]
         got, said = self.fit(("b1", "b2", "guide", "b1", "good"), agents)
-        self.assertEqual(said, ["Draw: skipped 2 builders for timeout (b1, b2), need 68 min"])
+        self.assertEqual(said, ["Draw: skipped 2 builders: their timeout is under the 68 min this goal needs (b1, b2)"])  # G-0677u: wording changed on purpose, the old one read as if the builders had timed out
         self.assertEqual(got, ("guide", "good"))
 
     def test_the_same_result_is_said_once_per_slice(self):
@@ -38,7 +38,7 @@ class SkipLine(unittest.TestCase):
     def test_a_long_list_is_cut(self):
         agents = [agent(f"b{i}", 10) for i in range(9)] + [agent("good", 90)]
         _g, said = self.fit(tuple(a.name for a in agents), agents)
-        self.assertEqual(said, ["Draw: skipped 9 builders for timeout (b0, b1, b2, b3, b4, b5 and 3 more), need 68 min"])
+        self.assertEqual(said, ["Draw: skipped 9 builders: their timeout is under the 68 min this goal needs (b0, b1, b2, b3, b4, b5 and 3 more)"])  # G-0677u: same
 
 
 class RepeatLine(unittest.TestCase):

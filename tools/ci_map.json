@@ -676,6 +676,7 @@
   "tests/test_g0676w_asks.py": [],
   "tests/test_g0676x_owed.py": [],
   "tests/test_g0677p_judges.py": ["adapters"],
+  "tests/test_g0677u_labels.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

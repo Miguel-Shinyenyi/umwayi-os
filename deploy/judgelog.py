@@ -283,11 +283,11 @@ class JudgeLog:
         self.last[agent] = panel.Verdict(panel.REJECT, ("unclear",), panel.UNCLEAR_LINE)
         return GAVE_NOTHING
 
-    def _not_ready(self, agent, why, reply="") -> bool:
+    def _not_ready(self, agent, why, reply="", code=None) -> bool:
         """G-0575: the readiness record (`roleseats.mark_not_ready`) of a judge whose run showed a fact the same ask will meet again. A fault here never changes the vote."""
         try:
             from umwayi import roleseats
-            return roleseats.mark_not_ready(self.root, agent, why, reply, now=time.time(), cli=shadow.platforms_of(self.root, [agent])[0])
+            return roleseats.mark_not_ready(self.root, agent, why, reply, now=time.time(), cli=shadow.platforms_of(self.root, [agent])[0], code=code)
         except Exception:  # noqa: BLE001
             return False
 
@@ -403,7 +403,7 @@ class JudgeLog:
                 self.bad[agent] = True
                 self.unavailable.add(agent)  # out for this vote: asking again meets the same exit
                 self._again = None
-                self._not_ready(agent, "exit_2")  # G-0672: the readiness mark draws it out of the roles for the cool time, as a builder that exits 2
+                self._not_ready(agent, "exit_2", code=code if isinstance(code, int) else None)  # G-0677u: the real exit code is kept for the seat line; G-0672: the readiness mark draws it out of the roles for the cool time, as a builder that exits 2
             if fault == verdictwhy.TIMEOUT_FAULT:  # G-0481: a timeout, said once with where the seconds went; the judge is not asked again in this vote
                 _bump(self.root, "timeout")  # G-0499
                 sp = note.get("split") if isinstance(note.get("split"), dict) else {}

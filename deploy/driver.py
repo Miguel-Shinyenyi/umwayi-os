@@ -1094,7 +1094,18 @@ class Driver:
             pass
 
     def panel_steps(self, loop_s, panel_from, restarts=0) -> None:
-        """The panel's steps after the loop of a slice (G-0496: also after a loop that was started again)."""
+        """The panel's steps after the loop of a slice (G-0496: also after a loop that was started again).
+        G-0677u (e2e 32): its `Panel` lines carry the project tag like the lines of the loop, and the seat lines the time too."""
+        raw_out, tag = self.out, f"[{self.p.id}] "
+        say = lambda line: raw_out(line if not str(line).startswith("Panel") else tag + str(line))  # noqa: E731
+        seat_say, shadow.SAY = shadow.SAY, lambda line: raw_out(tag + str(line))
+        self.out = say
+        try:
+            self._panel_steps(loop_s, panel_from, restarts)
+        finally:
+            self.out, shadow.SAY = raw_out, seat_say
+
+    def _panel_steps(self, loop_s, panel_from, restarts=0) -> None:
         self.out("Panel steps: after the loop" if not restarts else f"Panel steps: after loop restart {restarts}")  # G-0671m (B40): each pass has a header, the last ones had none
         self.vote_waiting(phase="answers")  # G-0476: the needs you answers first: a builder waits on each
         self._timed("pull requests", lambda: (self.judge_new(), self.merge_judged()))

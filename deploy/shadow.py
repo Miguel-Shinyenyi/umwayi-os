@@ -898,8 +898,32 @@ def seats_line(roles) -> str | None:
 
 
 SEAT_LINE = "Panel seat: %s not drawn: %s."
-SEAT_WORDS = ("usage_limit", "sign_in", "payment_required", "exit_2", "off")  # G-0670i (F3, B1, X14): the readiness words of `roleseats.READY_WHYS`, and `off` for a switched off row; one word set for every state
+SEAT_WORDS = ("usage_limit", "slow_start", "sign_in", "payment_required", "exit_2", "off")  # G-0670i (F3, B1, X14): the readiness words of `roleseats.READY_WHYS`, and `off` for a switched off row; one word set for every state
 _SEAT_SAID: set = set()  # (root, name, word) said in this process: one line for each state change, as a controller logs it
+SEAT_SAID_FILE = ".umwayi/seat-said.json"  # G-0677u: the same, kept for the whole slice (the loops and the panel are separate programs)
+SAY = print  # G-0677u: the driver sets this in its panel steps so the line carries the time and the project tag like every other line
+
+
+def _said_in_slice(root, key) -> bool:
+    """G-0677u (e2e 32 said the seat block 79 times): True when `key` (name, word) is already said in this slice; else it is recorded and False.
+    The slice stamp is read as data (`agentresults.slice_id`); a new slice starts a new list. Never raises: a file that fails says the line."""
+    try:
+        from umwayi import agentresults, fsutil
+        path = Path(root) / SEAT_SAID_FILE
+        stamp = agentresults.slice_id(root)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        said = data.get("said") if isinstance(data, dict) and data.get("slice") == stamp and isinstance(data.get("said"), list) else []
+        text = "|".join(key)
+        if text in said:
+            return True
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fsutil.atomic_write(path, (json.dumps({"slice": stamp, "said": (said + [text])[-200:]}, sort_keys=True) + "\n").encode("utf-8"), 0o600)
+        return False
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def seat_words(root, names, writers, off, limit, slice_out) -> dict:
@@ -915,6 +939,10 @@ def seat_words(root, names, writers, off, limit, slice_out) -> dict:
                 found[n] = "exit_2"
             if n in limit:
                 found[n] = "usage_limit"
+        from deploy import judgelog
+        for n in judgelog.slow_marked(root):  # G-0677u (e2e 32): a slow start is marked in the usage limit file; its true word is kept
+            if n in names and found.get(n) == "usage_limit":
+                found[n] = "slow_start"
         from umwayi import roleseats
         for n, why in roleseats.not_ready(root).items():
             if n in names and why in SEAT_WORDS:
@@ -928,11 +956,15 @@ def _say_not_drawn(root, names, writers, off, limit, slice_out) -> None:
     """One line `Panel seat: NAME not drawn: WORD.` for each candidate that is left out, once per state (G-0670i, e2e 31: Muse and Claude
     never sat and nothing said why). Never raises."""
     try:
+        from umwayi import roleseats
         for n, w in seat_words(root, names, writers, off, limit, slice_out).items():
             key = (str(root), n, w)
             if key not in _SEAT_SAID:
                 _SEAT_SAID.add(key)
-                print(SEAT_LINE % (n, w))
+                if _said_in_slice(root, (n, w)):
+                    continue
+                code = roleseats.exit_codes(root).get(n) if w == "exit_2" else None  # G-0677u: the helper's real exit code, named once
+                SAY(SEAT_LINE % (n, w + (f" (the helper exited with code {code})" if code else "")))
     except Exception:  # noqa: BLE001
         pass
 
