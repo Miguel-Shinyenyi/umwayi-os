@@ -1038,7 +1038,7 @@ class Driver:
         from umwayi import clienable, rolerotation, roleseats
         by_name = {a.name: a for a in loaded}
         marks = roleseats.not_ready(self.root)
-        drawn = {kind: rolerotation.used_today(self.root, kind) for kind in ("builder", "tester", "guide")}
+        drawn = {kind: rolerotation.used_agents_today(self.root, kind) for kind in ("builder", "tester", "guide")}  # G-0686d (R3-09): per agent, not per helper
         found = {}
         for name in idle:
             agent = by_name.get(name)
@@ -1048,8 +1048,8 @@ class Driver:
             elif cli and not clienable.is_on(cli, self.environ):
                 found[name] = "off"
             else:
-                roles = [k for k, seats in drawn.items() if agent is not None and (seats.get(agent.platform) or seats.get(cli))]
-                found[name] = f"seat drawn as {'/'.join(roles)}, no run record" if roles else "no seat"
+                roles = [k for k, seats in drawn.items() if seats.get(name)]
+                found[name] = f"seat drawn as {'/'.join(roles)}, no run record" if roles else "not drawn"
         return found
 
     def agent_results(self) -> None:
@@ -2300,6 +2300,8 @@ class Driver:
             for kind, goal, task, who in later:  # G-0453: the rechecks last; they stop when the vote time is used up and go on next slice
                 if not self.vote_time_ok():
                     break
+                if kind == "answer" and self.skip_full_wait(goal, task):  # G-0686d (R2-17): a recheck of a wait whose gap slots are all held changes nothing either
+                    continue
                 done += 1
                 if kind == "plan":
                     vote_plan(goal, who[0], self.vote_time_ok, who[1])
@@ -2346,6 +2348,21 @@ class Driver:
         if not (isinstance(builder, str) and builder):
             return False
         return self.seated(builder) or shadow.platforms_of(self.root, [builder])[0] is not None
+
+    def skip_full_wait(self, goal, task) -> bool:
+        """G-0686d (R2-17, e2e 34: G-M0116 was voted twice by two judges, then `waits for a free gap row`): the recheck loop took votes the first
+        pass already refuses (`gapfeed.cannot_move`). True (with the one fixed line, once per wait) when every gap slot is held. Never raises."""
+        try:
+            from umwayi import gapfeed
+            if gapfeed.cannot_move(str(self.root), goal, task) is None:
+                return False
+            self._answer_skips.append(f"{goal} {task} {gapfeed.WORD_CANNOT_MOVE}")
+            if (goal, task) not in self.__dict__.setdefault("_cannot_move_said", set()):
+                self._cannot_move_said.add((goal, task))
+                self.out(gapfeed.LINE_CANNOT_MOVE % (goal, task, gapfeed.open_count(self.root), gapfeed.MAX_OPEN, gapfeed.holders(self.root)))
+            return True
+        except Exception:  # noqa: BLE001  a help: with a fault the vote is taken as before
+            return False
 
     def silent_retry_due(self, file, goal, task) -> bool:
         """G-0536: True when the newest vote row of this answer is unsettled and silent (a judge gave no verdict: out at its limit, or no

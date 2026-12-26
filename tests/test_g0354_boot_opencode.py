@@ -83,7 +83,8 @@ class OpenCodeTests(unittest.TestCase):
         report = self.report(True)
         self.assertEqual(report["signed"], 1)
         self.assertEqual(report["unchecked"], 0)
-        self.assertIn("project toy: helper opencode: signed in (login files present, credentials import ok).",
+        # G-0686d (R1-09): `assumed`, not `signed in`, until the sign in probe has run
+        self.assertIn("project toy: helper opencode: assumed signed in (login files present, credentials import ok; no status command, so the sign in probe has not proven it yet).",
                       report["lines"])
 
     def test_without_them_it_stays_installed_and_unchecked(self):

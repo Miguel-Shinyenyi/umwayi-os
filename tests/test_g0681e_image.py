@@ -176,7 +176,10 @@ class SummaryWords(unittest.TestCase):
         tab = agentresults.table([], [("a", "x"), ("b", "y")])
         tab["why"] = {"a": "off", "b": "seat drawn as builder, no run record"}
         text = "\n".join(agentresults.render(tab))
-        self.assertIn("Did not run: a (off), b (seat drawn as builder, no run record).", text)
+        # G-0686d (R3-09): the counts per cause first, then each cause once with its names (the old line repeated the cause for every name)
+        self.assertIn("Did not run: 2 agents. By cause: off 1, seat drawn as builder, no run record 1.", text)
+        self.assertIn("Did not run, off: a.", text)
+        self.assertIn("Did not run, seat drawn as builder, no run record: b.", text)
 
     def test_the_driver_words(self):
         from tests import test_deploy_driver as base
@@ -192,9 +195,9 @@ class SummaryWords(unittest.TestCase):
             agents = [SimpleNamespace(name="u-a", platform="opencode", provider=None), SimpleNamespace(name="u-b", platform="droid", provider=None),
                       SimpleNamespace(name="u-c", platform="vibe", provider=None)]
             with mock.patch.object(roleseats, "not_ready", lambda root: {"u-b": "usage_limit"}), \
-                    mock.patch("umwayi.rolerotation.used_today", lambda root, kind: {"opencode": 2} if kind == "builder" else {}):
+                    mock.patch("umwayi.rolerotation.used_agents_today", lambda root, kind: {"u-a": 2} if kind == "builder" else {}):  # G-0686d (R3-09): the seats are counted per agent
                 got = d.idle_whys(["u-a", "u-b", "u-c"], agents)
-            self.assertEqual(got, {"u-a": "seat drawn as builder, no run record", "u-b": "usage_limit", "u-c": "no seat"})
+            self.assertEqual(got, {"u-a": "seat drawn as builder, no run record", "u-b": "usage_limit", "u-c": "not drawn"})
         finally:
             case.tearDown()
 

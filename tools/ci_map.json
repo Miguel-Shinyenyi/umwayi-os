@@ -703,6 +703,7 @@
   "tests/test_g0684b_budget_abstain.py": ["*", "adapters", "autonomy.example.yaml", "docs", "umwayi.json"],
   "tests/test_g0684c_saved_before_removed.py": ["*", "umwayi.json"],
   "tests/test_g0684d_closing.py": ["umwayi.json"],
+  "tests/test_g0686d_judges_limits.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

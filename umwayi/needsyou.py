@@ -398,7 +398,7 @@ def swap_builder(root, goal, task, name) -> bool:
         new["builder"] = name
         gs.write_task(root, goal, task, dict(t, **{gs.ROLES_KEY: new}))
         rolerotation.save(root, "builder", name, _platforms(root).get(name, ""))
-        roleseats.mark(root, "builder", _platforms(root).get(name, ""))  # G-0447
+        roleseats.mark(root, "builder", _platforms(root).get(name, ""), name)  # G-0447; G-0686d: the agent name too
         return True
     except (UmwayiError, OSError, KeyError, TypeError, ValueError):
         return False

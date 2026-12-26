@@ -27,7 +27,7 @@ MONTH_SPAN_S = 30 * 86400  # the calendar month window counts a month back, not 
 RESERVE_SHARE = 0.7  # another helper must have less than this share of the most used helper's runs
 MIN_FOR_RESERVE = 3  # helpers needed before the reserve rule applies
 LINE_USE = "Helper window use: "
-LINE_KEPT = "Draw: %s is last in the draw order, so it sits in only when no other helper can (%d runs in its window, others have less)"  # G-0654: not the word reserve, which is the third judge seat
+LINE_KEPT = "Draw: %s is last in the draw order, so it sits in only when no other helper can (%d runs in its usage window now, the same count as the Helper window use line)"  # G-0654: not the word reserve, which is the third judge seat
 MAX_LINES = 12
 
 
@@ -166,6 +166,10 @@ def kept_lines(root, since) -> list:
     """One `Draw: NAME kept in reserve` line per helper whose reserve skip was written at or after `since` (the slice start)."""
     try:
         data = _read(root)
-        return [LINE_KEPT % (h, int(v[0])) for h, v in sorted(data["kept"].items()) if isinstance(v[1], (int, float)) and v[1] >= since][:MAX_LINES]
+        t = time.time()
+        # G-0686d (R3-17, e2e 34: `15 runs in the last 5 h` beside `11 runs in its window` for one helper): one definition, the runs in the window
+        # now (the same count as `use_line`); the count stored when the skip was noted is the fallback for a helper with no live run.
+        return [LINE_KEPT % (h, len(_live(data, h, t)) or int(v[0])) for h, v in sorted(data["kept"].items())
+                if isinstance(v[1], (int, float)) and v[1] >= since][:MAX_LINES]
     except Exception:  # noqa: BLE001
         return []

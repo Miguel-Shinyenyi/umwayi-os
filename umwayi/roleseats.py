@@ -142,6 +142,27 @@ def mark_out(root, name, day=None, until=None, now=None, window=None) -> bool:
     return isinstance(name, str) and _NAME.fullmatch(name) is not None and set_mark(root, LIMIT_FILE, "names", name, until, day, now, window)
 
 
+def mark_out_shared(root, name, day=None, until=None, now=None, window=None) -> bool:
+    """G-0686d (R1-23, e2e 34: u-agy-build hit its limit and u-agy was drawn as a judge nine minutes later, 34 s wasted): a usage limit is the
+    quota of one login and model, not of one agent name. Marks `name` as `mark_out` does, then every other agent of the same platform, provider
+    and model(s) with the same return time, so the builder, tester, guide and judge draws all leave it out. Only for a usage limit: a slow start
+    or a hard fault marks the one agent. Never raises."""
+    ok = mark_out(root, name, day, until, now, window)
+    try:
+        from umwayi import agents
+        t = time.time() if now is None else now
+        back = read_until(root, LIMIT_FILE, "names").get(name)
+        loaded = agents.load(Path(root))
+        me = agents.find(loaded, name)
+        if ok and back and back > t:
+            for a in loaded:
+                if a.name != name and a.platform == me.platform and a.provider == me.provider and a.model == me.model and a.models == me.models:
+                    set_mark(root, LIMIT_FILE, "names", a.name, until=back, now=t)
+    except Exception:  # noqa: BLE001  the mark of the one agent stands
+        pass
+    return ok
+
+
 def out_today_names(root, day=None, now=None) -> set:
     return live(read_until(root, LIMIT_FILE, "names"), _clock(day, now))
 
@@ -450,6 +471,24 @@ def _said_in_slice(root, lines) -> list:
     return fresh
 
 
+def _off_why(root, name, environ=None) -> str:
+    """G-0686d (R1-08, e2e 34: `the CLI is switched off` named nobody): the same words with who switched it off, from `clienable.state`: the
+    environment word of the owner's switch (`UMWAYI_CLI_MUSE=0`, which the slice exports from the owner's flag file), a CLI that is off by default,
+    or, when the state says it is on, the plain `owner's switch`. Never raises."""
+    try:
+        from umwayi import agents
+        row = next(a for a in agents.load(Path(root)) if a.name == name)
+        cli = clienable.cli_of(row.platform, getattr(row, "provider", None))
+        on, source = clienable.state(cli, environ)
+        if not on and source == "env":
+            return f"{LINE_OFF_WHY} (by the owner's switch {clienable.env_name(cli)}=0)"
+        if not on and source == "default":
+            return f"{LINE_OFF_WHY} (off by default, nobody switched it on)"
+    except Exception:  # noqa: BLE001
+        pass
+    return f"{LINE_OFF_WHY} (by the owner's switch)"
+
+
 def skip_lines(root, names, now=None, home=None, environ=None, once=None) -> list:
     """G-0677u (e2e 32 said seven identical lines per draw): ONE line per reason, the names grouped, `Draw: A, B skipped: REASON`. One
     name gives the old `Draw: NAME skipped: REASON`. A name that has a live readiness mark, or whose own CLI is switched off (G-0585:
@@ -462,7 +501,7 @@ def skip_lines(root, names, now=None, home=None, environ=None, once=None) -> lis
     groups: dict = {}
     for n in names:
         if n in off or n in got:
-            groups.setdefault(LINE_OFF_WHY if n in off else READY_TEXT[got[n]], []).append(n)
+            groups.setdefault(_off_why(root, n, environ) if n in off else READY_TEXT[got[n]], []).append(n)
     lines = [SKIP_LINE % (", ".join(who), why) for why, who in groups.items()]
     if once is False:
         return lines
@@ -767,6 +806,7 @@ def prefer_bedrock(names, last_agent, bedrock, clear) -> list:
     return out
 
 
-def mark(root, kind, helper) -> bool:
-    """The helper now holds a seat of `kind`: it is the most recently used one."""
-    return bool(helper) and rolerotation.mark_used(root, kind, [helper])
+def mark(root, kind, helper, agent=None) -> bool:
+    """The helper now holds a seat of `kind`: it is the most recently used one. G-0686d (R3-09): `agent` is the name drawn, kept for the day so
+    the slice summary can say which agent held a seat, not which helper."""
+    return bool(helper) and rolerotation.mark_used(root, kind, [helper], [agent] if isinstance(agent, str) and agent else [])

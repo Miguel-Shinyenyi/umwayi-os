@@ -28,11 +28,12 @@ def out_today(root, day=None, now=None) -> set:
     return roleseats.out_today(root, day, now)
 
 
-def mark(root, name, day=None, until=None, now=None, window=None) -> bool:
+def mark(root, name, day=None, until=None, now=None, window=None, share=False) -> bool:
     """Mark `name` out until `until` (epoch). With none: a probe that failed again waits one hour, else `window` seconds (default one hour).
+    G-0686d (R1-23): `share=True` (a usage limit) marks every agent of the same platform, provider and model too.
     False when it cannot be written."""
     from umwayi import roleseats
-    return roleseats.mark_out(root, name, day, until, now, window)
+    return (roleseats.mark_out_shared if share else roleseats.mark_out)(root, name, day, until, now, window)
 
 
 def line(root, name) -> str:
