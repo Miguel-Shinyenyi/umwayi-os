@@ -263,6 +263,14 @@ def test_names(log):
 # ----------------------------------------------------------------------------------------------- the records
 
 
+def _cap_who(ctx) -> str:
+    """G-0687b: the end of the cap line. With an owner the task needs the owner. In shadow mode nobody reads it: the task goes back to
+    goal creation as a gap row (as `goal fix` does there, `LINE_CAP_SHADOW`) and the panel handles it."""
+    if gl._shadow_run(ctx):
+        return "this task builds no more by itself: the panel handles it as a gap row (cause fix_cap), nothing is asked of you."
+    return "the task needs you (cause fix_cap)."
+
+
 def _published(ctx):
     """[(goal, task, number, branch)] of the tasks in review, of goals that are not stopped, with a pull request that the
     logbook says umwayi opened. Reads the logbook only."""
@@ -966,7 +974,7 @@ def _second_goal_failure(ctx, say, held, said, gh, repo, goal, task, number, bra
         return True
     if word == "cap":
         say(f"CI: the fix try of goal {goal} task {task} failed. The cap of {goalfix.MAX_TRIES} failed tries is "
-            "reached, so the task needs you (cause fix_cap).")
+            "reached, so " + _cap_who(ctx))
         return True
     say(f"CI: the fix try of goal {goal} task {task} ended as {word or 'unknown'}.")
     return True
@@ -1047,7 +1055,7 @@ def _second_failure(ctx, say, held, said, gh, repo, goal, task, number, branch, 
         own = goalfix.last_cause(gl._events(ctx, goal, task)[0])  # the try's own cause, not the cap that hides it
         if own:
             say(f"CI: the fix try of goal {goal} task {task} failed ({own}). The cap of {goalfix.MAX_TRIES} failed "
-                "tries is reached, so the task needs you (cause fix_cap).")
+                "tries is reached, so " + _cap_who(ctx))
             return True
     say(f"CI: the fix try of goal {goal} task {task} ended as {o.state or 'unknown'} ({o.word or 'unknown'}).")
     return True

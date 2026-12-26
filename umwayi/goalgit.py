@@ -68,6 +68,16 @@ SENTENCES = {
     "dirty": "the worktree is not clean, or its tip moved: look at it, then answer",
     "config": "the worktree could not be made or checked: check the repo and the worktree root, then answer",
 }
+# G-0687b (e2e34 fixes): the same reasons in shadow mode, where no person reads the line and nobody answers. The panel and the sweep clear
+# each one; the words name no command for a person. `SENTENCES` stays for a run with an owner.
+SHADOW_SENTENCES = {
+    "stale": "main is behind origin/main: the next start brings main up first, nothing is asked of you",
+    "leftover": "a worktree, branch or folder of this task is left over, or the worktree root is full: the sweep and the panel clear it, "
+                "nothing is asked of you",
+    "no_branch": "the task branch does not exist: the panel checks the task, nothing is asked of you",
+    "dirty": "the worktree is not clean, or its tip moved: the panel looks at it, nothing is asked of you",
+    "config": "the worktree could not be made or checked: the panel checks the repo and the worktree root, nothing is asked of you",
+}
 PATH_SENTENCE = ("agent: --workdir takes only a worktree that umwayi made under its worktree root. "
                  "Nothing was started.")
 
@@ -92,6 +102,12 @@ class Refused(UmwayiError):
             super().__init__(SENTENCES[reason])
         self.reason = reason
         self.found = found
+
+    def panel_text(self) -> str:
+        """G-0687b: the words of this refusal for a run with no person (shadow mode). A branch-only leftover keeps its branch name."""
+        if self.reason == "leftover" and len(self.found) == 1 and self.found[0][0] == "task-branch":
+            return f"the branch {self.found[0][1]} of this task is left over: the sweep and the panel clear it, nothing is asked of you"
+        return SHADOW_SENTENCES[self.reason]
 
 
 class PathRefused(UsageError):
