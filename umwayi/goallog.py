@@ -161,6 +161,7 @@ MAIN_MERGE_KIND = "main_merge"  # G-0081: how the goal loop ended the merge of m
 MAIN_MERGE_RESULTS = ("pushed", "asked", "try")  # `try` (G-0127): written before the one fix try of a conflict
 PR_CLOSED_KIND = "pr_closed"  # Q-0646: the loop found the task's pull request CLOSED on GitHub without a merge
 NO_CHANGE_FREE_KIND = "no_change_free"  # G-0688a: one fix try that ended with no change and was not counted (`goalrun.NO_CHANGE_FREE` bounds them)
+NOT_CLEAN_FREE_KIND = "not_clean_free"  # G-0692a: one fix try refused at `worktree_not_clean` and not counted (`goalrun.NOT_CLEAN_FREE` bounds them in a row)
 SOURCE_REFUSED_KIND = "source_refused"  # G-0689b (Q-1374): one refusal of a builder report that cites no stored research id; two make the line a note only
 STORY_REFUSED_KIND = "story_refused"  # G-0688b: one refusal of the builder's story (no analogy, or under 100 words); two make umwayi use its fixed story
 STORY_FALLBACK_KIND = "story_fallback"  # G-0688b: umwayi used its fixed story after the second refusal; the pull request names it
@@ -213,6 +214,7 @@ ADDED_KINDS = {
     # G-0592: the flag of a status part that umwayi wrote at the scope check: the fixed word `umwayi` only
     STATUS_BY_UMWAYI_KIND: ({"by": lambda v: v == "umwayi"}, True),
     NO_CHANGE_FREE_KIND: ({"n": lambda v: _int(v) and v >= 1}, True),
+    NOT_CLEAN_FREE_KIND: ({"n": lambda v: _int(v) and v >= 1}, True),
     STORY_REFUSED_KIND: ({"n": lambda v: _int(v) and v >= 1}, True),
     SOURCE_REFUSED_KIND: ({"n": lambda v: _int(v) and v >= 1}, True),
     STORY_FALLBACK_KIND: ({"by": lambda v: v == "umwayi"}, True),

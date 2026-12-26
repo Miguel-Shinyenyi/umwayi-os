@@ -2848,7 +2848,11 @@ def _audit(ctx, st):
     try:
         from umwayi import auditor
         n = _runnable_goal_count(ctx)
-        auditor.audit(ctx.root, ctx.when, say=ctx.say, runnable=n, plan_free=n < _max_ready_plans())
+        def say_once(text, *more):  # G-0692a (e2e35: two lanes at the same second printed the same Audit line): said once per run
+            shown = saidmemo.once(ctx.root, "audit", text, getattr(ctx, "now", None))
+            if shown is not None:
+                ctx.say(shown, *more)
+        auditor.audit(ctx.root, ctx.when, say=say_once, runnable=n, plan_free=n < _max_ready_plans())
     except Exception:  # noqa: BLE001  an audit never fails the loop
         return
 
