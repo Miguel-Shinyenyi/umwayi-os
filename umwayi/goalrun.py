@@ -8102,6 +8102,15 @@ class _PlanRun(_Run):
             self.say(f"Plan round {n}: {name} missing")
         return ("\n" + text + "\n") if text else ""
 
+    def replan_data_once(self, agent):
+        """G-0708 (CI of PR 575): `replan_data` read once for each guide in one planning run. The second ask of a plan (`replan_extras`, G-0706c) reuses the
+        block of the first ask and does not read the files again, so a missing block is said once for the plan (as G-0440 pinned), not once for each ask."""
+        seen = self.__dict__.setdefault("_replan_data_seen", {})
+        key = getattr(agent, "name", agent)
+        if key not in seen:
+            seen[key] = self.replan_data(agent)
+        return seen[key]
+
     def run(self):
         e = self.env
         agent = self.agent_of("guide")
@@ -8124,7 +8133,7 @@ class _PlanRun(_Run):
         places = plan_places(str(self.worktree), self.g["text"])
         prompt = planning_prompt(self.g["text"], nonce, repo, feedback, sizes, places,
                                    own=_planning_own_display(self.root), test_command=_project_command(self.root),
-                                   failures=failurectx.text(self.root) + self.replan_data(agent),
+                                   failures=failurectx.text(self.root) + self.replan_data_once(agent),
                                    research_text=self.research_text())
         self.guide_mark = logbook_mark(self.root)  # G-0095: the entries of the guide run start here
         started = time.monotonic()
@@ -8326,7 +8335,7 @@ class _PlanRun(_Run):
                  "refused_requests", "refused_max_turns", "refused_last")}
         word = self.plan_word(res, nonce)
         if word is not None:
-            said = self.second_answer_line(word, "the first valid plan stands")  # G-0706c (E37-19): read before the first refusal's words are put back
+            said = self.second_reply_line(word, "the first valid plan stands")  # G-0706c (E37-19): read before the first refusal's words are put back
             self.packets = first
             for name, value in kept.items():
                 if value is None:
@@ -8368,7 +8377,7 @@ class _PlanRun(_Run):
         spent = int(first_res.spent_uu or 0) + int(res.spent_uu or 0)
         word = self.plan_word(res, nonce)
         if word is not None:
-            said = self.second_answer_line(word, "the first valid plan stands")  # G-0706c (E37-19, Q-1489): the refusal word of the second answer
+            said = self.second_reply_line(word, "the first valid plan stands")  # G-0706c (E37-19, Q-1489): the refusal word of the second answer
             self.packets = first
             for name, value in kept.items():
                 if value is None:
@@ -8385,11 +8394,11 @@ class _PlanRun(_Run):
         left both out, so a good second plan had no `sources` line and `plan_word` refused it as `no_research`. The replans now carry the same two parts
         as the first prompt. A fault in reading either part gives none (the replan goes on as before). Never raises."""
         try:
-            return {"failures": failurectx.text(self.root) + self.replan_data(agent), "research_text": self.research_text()}
+            return {"failures": failurectx.text(self.root) + self.replan_data_once(agent), "research_text": self.research_text()}
         except Exception:  # noqa: BLE001  a replan goes on without the extras
             return {}
 
-    def second_answer_line(self, word, stands) -> str:
+    def second_reply_line(self, word, stands) -> str:
         """G-0706c (E37-19, Q-1489: `The guide's second answer was not usable` four times in e2e37 and no word of why): the fixed word that refused the second
         answer, and for a helper that ended with an exit code its exit code and the last line as plain words (`refused_exit`, `refused_last`, set by
         `plan_word` for the second run). Fixed words and numbers only. Never raises."""

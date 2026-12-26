@@ -81,7 +81,7 @@ class PlanFieldTests(unittest.TestCase):
 
         root = tempfile.mkdtemp()
         run = Stub(g={"text": "Add a thing."}, root=Path(root), goal="G-0001", refused_shape={"task": 1, "rule": "field", "key": "rule"},
-                   current_guide=lambda a, p, v: (a, p, v), replan_cap=lambda *a, **k: (5, {}), run_child=run_child, plan_word=plan_word)
+                   current_guide=lambda a, p, v: (a, p, v), replan_cap=lambda *a, **k: (5, {}), replan_extras=lambda agent: {}, run_child=run_child, plan_word=plan_word)
         return run, asked
 
     def call(self, run):

@@ -215,10 +215,6 @@ class OwnerListInShadowMode(FlowCase):
         self.assertEqual(treesync.file_replan_rows(self.root, WHEN), [])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class OneLeafOnce(FlowCase):
     def test_a_stopped_goal_and_its_stopped_task_send_one_leaf_back_once(self):
         """DF report: `applied` held the leaf twice (two goals of one leaf, different stop words), so the log said `2 sent back`."""
@@ -229,3 +225,7 @@ class OneLeafOnce(FlowCase):
         make_goal_files(self.root, "G-0002", row.id, "Do the first part again", "stopped", "owner")
         found = treesync.run(self.root)
         self.assertEqual([(a["node"], a["word"]) for a in found["applied"]], [("1.1", "back")], found)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -403,17 +403,15 @@ def _gap_task_done(ctx, row) -> str | None:
 
 def _files_on_main(root, files) -> str | None:
     """The tip of `main` (12 characters) when every plain file in `files` is in that commit, else None. Reads git only; any doubt is None."""
-    import subprocess
     try:
-        tip = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "main"], cwd=str(root), capture_output=True, text=True, timeout=20, check=False)
-        sha = tip.stdout.strip()
-        if tip.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40,64}", sha) or not files:
+        sha = gg.read_base(root)
+        if not files:
             return None
         for f in files:
-            if subprocess.run(["git", "cat-file", "-e", f"{sha}:{f}"], cwd=str(root), capture_output=True, timeout=20, check=False).returncode != 0:
+            if not gg.file_in_commit(root, sha, f):
                 return None
         return sha
-    except (OSError, subprocess.SubprocessError):
+    except Exception:  # noqa: BLE001
         return None
 
 
