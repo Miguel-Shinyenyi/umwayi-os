@@ -2752,6 +2752,10 @@
    "seconds": 6.7,
    "shard": 2
   },
+  "tests/test_g0689b_partials.py": {
+   "seconds": 6.7,
+   "shard": 4
+  },
   "tests/test_g0689c_modulechat.py": {
    "seconds": 6.7,
    "shard": 5
@@ -2759,6 +2763,10 @@
   "tests/test_g0689d_open_source_gemini.py": {
    "seconds": 6.7,
    "shard": 7
+  },
+  "tests/test_g0689e_rates_fresh.py": {
+   "seconds": 6.7,
+   "shard": 3
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
