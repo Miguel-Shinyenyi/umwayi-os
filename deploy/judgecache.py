@@ -47,13 +47,11 @@ def get_accept(root, k):
     """G-0674a: the accept (never a reject) a judge gave in this slice to this exact input (`plan_key`), or None. Counts one reuse. A reject, a
     silent judge and an unclear one are asked again: only a verdict that cannot change is kept (as a merge queue keeps a passed check for the
     same head commit)."""
-    before = _REUSED[0]
-    got = get(root, k)
-    if got is not None and got.verdict == panel.ACCEPT:
+    with _LOCK:  # G-0697b: the save and the restore of the count are one step (the lock is re-entrant, as `get` takes it too)
+        before = _REUSED[0]
+        got = get(root, k)
         _REUSED[0] = before  # the recheck loop counts replays of the same input; a note-only change is not one (G-0441)
-        return got
-    _REUSED[0] = before
-    return None
+        return got if got is not None and got.verdict == panel.ACCEPT else None
 
 
 def _read(root) -> dict:
@@ -93,7 +91,8 @@ def get(root, k):
     try:
         if isinstance(got, list) and len(got) == 3 and got[0] in (panel.ACCEPT, panel.REJECT):
             codes = tuple(c for c in got[1] if c in panel.CODES)
-            _REUSED[0] += 1
+            with _LOCK:  # G-0697b
+                _REUSED[0] += 1
             return panel.Verdict(got[0], codes, str(got[2])[:300])
     except (TypeError, ValueError):
         pass
@@ -103,10 +102,11 @@ def get(root, k):
 def peek(root, k):
     """G-0677t: the verdict stored under `k` as a `panel.Verdict`, or None. Counts no reuse (the log reads it before a changed verdict
     replaces it)."""
-    before = _REUSED[0]
-    got = get(root, k)
-    _REUSED[0] = before
-    return got
+    with _LOCK:  # G-0697b: as `get_accept`
+        before = _REUSED[0]
+        got = get(root, k)
+        _REUSED[0] = before
+        return got
 
 
 def changed_line(agent, subject, before, after) -> str:

@@ -380,6 +380,8 @@ class Proxy:
         now = self.clock()
         stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now))
         words = ", ".join(f"{m} {n}" for m, n in sorted(calls.items())[:5])
+        if len(calls) > 5:  # G-0697b (Q-1407): a sixth model is named by its count, never dropped without a word
+            words += f", and {len(calls) - 5} more model(s) with {sum(n for _, n in sorted(calls.items())[5:])} call(s)"
         self.log(f"{LOG_TAG}{stamp} {sum(calls.values())} call(s) answered 200 in the last {int(max(0, now - (since or now)))} s: {words}")
 
     def late_label(self, number, run=None, label=None):
