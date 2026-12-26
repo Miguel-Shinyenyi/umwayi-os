@@ -51,6 +51,36 @@ class FastFailureTests(unittest.TestCase):
         u = load(SHARE)
         self.assertEqual(units.fast_failure(u, declared(u), {"requests": 2}, 1, 5).micros, 1000000)
 
+    def test_unknown_reading_cut_for_a_very_fast_failure(self):
+        u = load(SHARE)
+        unk = units.Reading(units.UNKNOWN, 1000000, "no report arrived")
+        r = units.fast_failure(u, unk, None, 1, 3)
+        self.assertEqual((r.tag, r.micros), (units.UNKNOWN, 100000))
+        r = units.fast_failure(u, unk, {"requests": 0}, 1, 3)
+        self.assertEqual((r.tag, r.micros), (units.UNKNOWN, 100000))
+
+    def test_unknown_reading_unchanged_at_5_s_or_more(self):
+        u = load(SHARE)
+        unk = units.Reading(units.UNKNOWN, 1000000, "no report arrived")
+        for s in (5, 6, 60):
+            self.assertIs(units.fast_failure(u, unk, None, 1, s), unk)
+
+    def test_unknown_reading_unchanged_with_exit_zero_or_requests(self):
+        u = load(SHARE)
+        unk = units.Reading(units.UNKNOWN, 1000000, "no report arrived")
+        self.assertIs(units.fast_failure(u, unk, None, 0, 3), unk)
+        self.assertIs(units.fast_failure(u, unk, {"requests": 2}, 1, 3), unk)
+
+    def test_unknown_reading_unchanged_without_the_share(self):
+        u = load(FILE)
+        unk = units.Reading(units.UNKNOWN, 1000000, "no report arrived")
+        self.assertIs(units.fast_failure(u, unk, None, 1, 3), unk)
+
+    def test_declared_reading_still_cut_under_90_s(self):
+        u = load(SHARE)
+        self.assertEqual(units.fast_failure(u, declared(u), None, 1, 60).micros, 100000)
+        self.assertEqual(units.fast_failure(u, declared(u), None, 1, 90).micros, 1000000)
+
     def test_a_measured_reading_is_never_lowered(self):
         u = load(SHARE)
         m = units.Reading(units.MEASURED, 800000, "x")
