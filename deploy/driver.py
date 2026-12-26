@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
 import datetime
 import json
 import os
@@ -262,6 +263,29 @@ def _tagged_print(tag):
 
 SEED_GOAL_IDLE = {"none": "nothing to seed (no seeded main goal waits)", "same": "nothing to push (this main goal was pushed before)"}
 SEED_QUEUE_IDLE = {"none": "nothing to start (no seeded queue waits)", "stopped": "not started (a stop flag or the kill flag is set)"}
+
+
+_SEAT_SAY_LOCK = threading.Lock()
+_SEAT_SAY = {"depth": 0, "base": None}
+
+
+@contextlib.contextmanager
+def _seat_say(fn):
+    """`shadow.SAY` is `fn` while a panel step runs. Two projects that run their panel steps at the same time (threads) each swap it:
+    the first one in keeps the original and the last one out puts it back, so no project's lambda stays behind as the default
+    (tests.test_g0681d_judges lost its lines to such a leftover after tests.test_deploy_proof)."""
+    with _SEAT_SAY_LOCK:
+        if _SEAT_SAY["depth"] == 0:
+            _SEAT_SAY["base"] = shadow.SAY
+        _SEAT_SAY["depth"] += 1
+        shadow.SAY = fn
+    try:
+        yield
+    finally:
+        with _SEAT_SAY_LOCK:
+            _SEAT_SAY["depth"] -= 1
+            if _SEAT_SAY["depth"] == 0:
+                shadow.SAY = _SEAT_SAY["base"]
 
 
 class Driver:
@@ -1388,12 +1412,12 @@ class Driver:
         G-0677u (e2e 32): its `Panel` lines carry the project tag like the lines of the loop, and the seat lines the time too."""
         raw_out, tag = self.out, f"[{self.p.id}] "
         say = lambda line: raw_out(line if not str(line).startswith("Panel") else tag + str(line))  # noqa: E731
-        seat_say, shadow.SAY = shadow.SAY, lambda line: raw_out(tag + str(line))
         self.out = say
         try:
-            self._panel_steps(loop_s, panel_from, restarts)
+            with _seat_say(lambda line: raw_out(tag + str(line))):
+                self._panel_steps(loop_s, panel_from, restarts)
         finally:
-            self.out, shadow.SAY = raw_out, seat_say
+            self.out = raw_out
 
     def _panel_steps(self, loop_s, panel_from, restarts=0) -> None:
         self.out("Panel steps: after the loop" if not restarts else f"Panel steps: after loop restart {restarts}")  # G-0671m (B40): each pass has a header, the last ones had none
