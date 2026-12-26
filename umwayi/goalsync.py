@@ -120,6 +120,23 @@ def helper_run_going(root) -> bool:
         return False
 
 
+FETCH_LINE = "main could not be updated now, so origin/main was fetched alone; the start sees how far main is behind."
+
+
+def refresh_origin(root) -> bool:
+    """G-0687b (R2-26, e2e34): `take_main` does nothing while a goal run holds the lock, so a task could start on an older main than the
+    remote had, and `stale` was judged from an old `origin/main`. This is the read-only part: the one fetch of `take_main`
+    (`refs/remotes/origin/main` only), with no merge, no change to `main`, the index or any work tree, and no lock (a fetch moves
+    one remote-tracking ref). The kill switch is respected. True when git ran the fetch; False for any doubt. It never raises."""
+    try:
+        if _switched_off(root) or not gg.run_git("has_origin_main", root).ok:
+            return False
+        helper = goalpush.credential_args(goalpush._gh_path())
+        return _git([_PREFIX[0], *helper, *_PREFIX[1:], gg.real_root(root), *_FETCH], home=True)[0] == 0
+    except (UmwayiError, OSError, gg.GitError, ValueError):
+        return False
+
+
 def take_main(root) -> Taken:
     """Fast-forward the root's clean `main` to a freshly fetched `origin/main`, or change nothing. It raises for no git
     or lock problem: the answer says why."""

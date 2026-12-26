@@ -1087,6 +1087,10 @@ def _print_show(ctx, goal, proposal=None, builder=None, tester=None):
                     "budget changes.")
     elif g["plan"] is not None and not _shadow_run(ctx):  # G-0668 (B39): in shadow mode no user adds roles, the panel does
         ctx.say(PROPOSAL_HINT)
+    if not g["approved"] and packets:  # G-0687b (R2-23): the plan step names a goal that shares a file with this plan
+        from umwayi import goalfiles  # late: goalfiles reads goalrun, which imports this module through goalci
+        for other, files in goalfiles.plan_overlap(ctx.root, goal)[:3]:
+            ctx.say(goalfiles.plan_share_line(goal, other, files))
 
 
 def show(ctx, goal, builder=None, tester=None, model=None, effort=None, tester_model="", tester_effort=""):

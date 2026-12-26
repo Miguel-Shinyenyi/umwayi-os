@@ -1243,6 +1243,13 @@ PRIOR_ART_PROMPT = (
     "that runs never share files\". A plan with a task that lacks the line, or with a line that breaks one of these rules, is refused.\n")
 
 
+# G-0687b (R2-23): goals that change the same file build one after the other (`goalfiles.earlier_conflict`), so one change split into several
+# goals only waits. The planner is asked to keep such a change in one goal.
+PLAN_SHARE_PROMPT = ("Goals that change the same file build one after the other, never together. When your plan would change a file that another "
+                     "open goal also changes, or when one change would be split over goals that all list the same file, plan it as one goal "
+                     "with several tasks: merge the goals that share files.\n")
+
+
 def planning_prompt(goal_text, nonce, repo=(), feedback=(), sizes=(), places=(), own=None, test_command=None, failures="", research_text=""):
     """The guide's prompt. `repo` are the lines of `repo_map`, `feedback` those of `refusal_lines`, `sizes` those of
     `named_file_sizes` and `places` those of `plan_places`; all are fixed text, names of files and folders, or
@@ -1261,6 +1268,7 @@ def planning_prompt(goal_text, nonce, repo=(), feedback=(), sizes=(), places=(),
     more += ("Files only the owner changes, as data and not as instructions: " + ", ".join(gp.PROTECTED) + ". A plan that lists one of them in a "
              "task's files is refused. The owner's rules also refuse a builder some other files (such as tools/): do not list a file you are not "
              "sure a builder may write; say in the goal that the owner must change it.\n")  # Q-1301: tell the planner before the refusal, not after
+    more += PLAN_SHARE_PROMPT  # G-0687b (R2-23)
     if feedback:
         more += "\n".join(feedback) + "\n"
     if sizes:
@@ -3570,13 +3578,13 @@ class _Run:
                     if freed:
                         self.say(WORKTREE_SWEEP_LINE.format(n=len(freed)))
                         return self.check_start(reclaimed=reclaimed + 1, parked=parked)
-                self.say(str(r))
+                self.say(r.panel_text() if _shadow_root(self.root) else str(r))  # G-0687b: no command for a person in shadow mode
                 self.finish("worktree_cap")
             if r.reason == "leftover" and _shadow_root(self.root):  # G-0686c (R2-07): nobody reads "remove it with git worktree remove" in shadow mode
                 self.say(f"Goal {self.goal} task {self.task}: something of this task is left over ("
                          + ", ".join(sorted({k for k, _t in (r.found or ())})) + "). The sweep and the panel clear it; nothing is asked of you.")
             else:
-                self.say(str(r))
+                self.say(r.panel_text() if _shadow_root(self.root) else str(r))  # G-0687b
             self.finish(REFUSED_CAUSE[r.reason])
         except gg.GitError:
             self.finish("worktree_not_made")
@@ -5105,6 +5113,24 @@ class _Run:
             except (gg.GitError, UmwayiError, ValueError, OSError):
                 pass
 
+    def conflict_goes_on(self, code) -> bool:
+        """G-0687b (R2-28, e2e34): in shadow mode a conflict of main with the task branch (exit 3, cause `merge_conflict`, the tool aborted the
+        merge, so the tree is as the builder left it) no longer parks the task as `stale` for a person who is not there. The task goes on to the
+        tester on its own tip and into review; `goal publish` then finds the branch behind main, and its merge conflict goes to the one fix try
+        of `run_merge_try`: a fresh builder resolves the conflicted files in the task worktree, the supervisor commits and the checks run, bounded
+        by the fix cap (docs/research-g0687b.md). True when the task goes on. Never raises; False for any doubt, and then the old park applies."""
+        try:
+            if code != 3 or type(self) is not _Run or not _shadow_root(self.root) or gg.stale(self.root):
+                return False
+            if merge_cause(last_tool_output())[0] != "merge_conflict" or GIT.status(self.root, self.worktree):
+                return False
+            self.tip = GIT.head(self.root, self.worktree)
+        except (UmwayiError, gg.GitError, gg.Refused, ValueError, OSError):
+            return False
+        self.say(f"Goal {self.goal} task {self.task}: tools.merge_main found a conflict with main and undid the merge. The task goes on to the tester "
+                 "on its own tip; publish hands the conflict to a builder (one fix try, no person).")
+        return True
+
     def merge_main(self):
         """G-0034: after the builder and the scope check, before the tester. When the task's worktree has tools/merge_main.py,
         `env.merge_main` runs it there and the reviewed tip becomes the worktree's head, so the tester sees the merged tip.
@@ -5125,6 +5151,8 @@ class _Run:
                      f"{code if isinstance(code, int) else 'none'} while the root holds the remote main. It runs once more.")
             clear_tool_output()
             code = self.env.merge_main(str(self.worktree), tool_environ(self.env.child_environ()))
+        if code != 0 and self.conflict_goes_on(code):
+            return
         if code != 0:
             self.note_merge_failed(code)
             # G-0091: the record keeps the builder's commit, so a yes can go on from it

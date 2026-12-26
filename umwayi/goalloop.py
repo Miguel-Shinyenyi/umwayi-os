@@ -3640,6 +3640,8 @@ def _pass_steps(ctx, goal, st):
     _note_past(ctx, st, picked_goal, task)
     goalpr.memo_end()  # a task may run from here on, and it takes long
     taken = goalsync.take_main(ctx.root)
+    if taken.busy and not taken.moved and goalsync.refresh_origin(ctx.root):  # G-0687b (R2-26): a run holds the lock, so main stays; origin/main is current
+        st.note_once(ctx, ("fetch_origin", picked_goal, task), f"Loop: before goal {picked_goal} task {task}, {goalsync.FETCH_LINE}")
     st.note(ctx, f"Loop: before goal {picked_goal} task {task}, {taken.line}"
                  + (" The task builds on main as it is (the next start after the run ends brings main up first)."  # G-0686c (R2-26): say which base the task has
                     if taken.busy and not taken.moved and not _main_is_behind(ctx) else ""))

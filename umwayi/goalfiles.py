@@ -191,6 +191,38 @@ def parallel_line(goal, number, other) -> str:
             "and neither waits for the other")
 
 
+def plan_overlap(root, goal, views=None) -> list:
+    """G-0687b (R2-23, e2e34 lines 343, 344, 441, 468, 491: one change split into four goals that all list umwayi/gapfeed.py): [(other goal,
+    [files up to MAX_NAMED])] for each other goal that is not stopped and still has a queued, running or in review task whose plan files
+    overlap the plan files of `goal`, in goal order. The order rule is the one that already holds at the start (`earlier_conflict`: the lower
+    goal id builds first); this is its plan time view, so the planner and the panel see at once that the two goals are one change. Reads
+    only; never raises, and a plan that cannot be read adds nothing."""
+    try:
+        views = gs.view(root) if views is None else views
+        mine = set()
+        for task in gs.list_tasks(root, goal):
+            mine |= set(held_files(root, goal, task))
+        found = []
+        for other in sorted(views):
+            if other == goal or views[other].stopped:
+                continue
+            theirs = set()
+            for task, tv in views[other].tasks.items():
+                if tv.state in WAITING_STATES:
+                    theirs |= set(held_files(root, other, task))
+            hit = overlap(sorted(mine), theirs) or overlap(sorted(theirs), mine)
+            if hit:
+                found.append((other, hit[:MAX_NAMED]))
+        return found
+    except (UmwayiError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
+def plan_share_line(goal, other, files) -> str:
+    return (f"Plan: goal {goal} and goal {other} change the same file ({', '.join(files)}). They build one after the other, the lower goal id "
+            "first. When they are one change, merge them into one goal.")
+
+
 def skip_line(goal, task, other, otask, files) -> str:
     # Q-1325: the rule is part of the line, so near duplicate goals that share files are seen as ordered, not lost
     return (f"Loop: goal {goal} task {task} waits: its files overlap goal {other} task {otask} "
