@@ -104,7 +104,8 @@ class GateTests(Case):
         self.assertEqual(len(got), 1, self.out)
         self.assertEqual(got[0], "Budget mode: open (limits.mode in units.yaml); a task may end over its limit by up to one run, "
                                  "the per run ceiling is 600 UU; worst case of panel renewals: 6594 UU for one task of 500 UU "
-                                 "(6 allowances, each ends at most one run of 600 UU over), 32970 UU for a slice with 5 open gap rows")  # G-0676v: on purpose; G-0684b: the old figure, 3000, left the task budget out
+                                 "(6 allowances, each ends at most one run of 600 UU over), 32970 UU for a slice with 5 open gap rows; "
+                                 "with 3 free fix tries in each allowance (a yes of the panel starts them again): 26376 UU")  # G-0690h: the figure now also says the fix tries; G-0676v: on purpose; G-0684b: the old figure, 3000, left the task budget out
         self.out.clear()
         got = self.budget_line("capped")
         self.assertEqual(len(got), 1, self.out)

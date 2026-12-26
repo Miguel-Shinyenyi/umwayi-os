@@ -1520,7 +1520,7 @@ class Driver:
         """G-0510 (guide G-0371 point 1): one fixed line per slice that says the budget mode, so an open mode is not forgotten. The
         per run ceiling is the owner's `limits.per_run`. A report line never stops the slice."""
         try:
-            from umwayi import gapfeed, needsyou, units
+            from umwayi import gapfeed, goalfix, needsyou, units
             ceiling = units.load(self.root, self.today()).limits["per_run"]
             self.out(self.worst_case_line(units.load(self.root, self.today()).limits, budget.open_mode(self.root, self.today())))  # G-0684b
             if budget.open_mode(self.root, self.today()):
@@ -1532,10 +1532,18 @@ class Driver:
                 self.out(f"Budget mode: open (limits.mode in units.yaml); a task may end over its limit by up to one run, "
                          f"the per run ceiling is {ceiling} UU; worst case of panel renewals: {task_worst} UU for one task of {big} UU "
                          f"({needsyou.MAX_RECHECKS + 1} allowances, each ends at most one run of {ceiling} UU over), {task_worst * gapfeed.MAX_OPEN} UU for a slice "
-                         f"with {gapfeed.MAX_OPEN} open gap rows")
+                         f"with {gapfeed.MAX_OPEN} open gap rows; with {goalfix.MAX_TRIES} free fix tries in each allowance "
+                         f"(a yes of the panel starts them again): {budget.task_worst_case_uu(big, ceiling, needsyou.MAX_RECHECKS, True, None, goalfix.MAX_TRIES)} UU")  # G-0690h (G-0397 ask 1)
             else:
+                # G-0690h (guide G-0397 ask 1): the capped line states its worst case too, from the same function as the open one
+                from umwayi import bedrockgate, taskuu
+                big = min(taskuu.SIZE_FALLBACK_UU["9+"], taskuu.CEILING_UU)
+                day, k = units.load(self.root, self.today()).limits["per_day"], goalfix.MAX_TRIES
                 self.out(f"Budget mode: capped (limits.mode in units.yaml); every counted limit stops a run, "
-                         f"the per run ceiling is {ceiling} UU")
+                         f"the per run ceiling is {ceiling} UU; worst case: {budget.task_worst_case_uu(big, ceiling, needsyou.MAX_RECHECKS, False, day)} UU "
+                         f"for one task of {big} UU ({budget.task_worst_case_uu(big, ceiling, needsyou.MAX_RECHECKS, False, day, k)} UU with {k} fix tries), "
+                         f"never more than the day cap of {day} UU; open mode would allow {budget.task_worst_case_uu(big, ceiling, needsyou.MAX_RECHECKS, True)} UU; "
+                         f"the Bedrock stop at {bedrockgate.STOP_PERCENT} percent of the credits ends Bedrock runs first")
         except Exception:  # noqa: BLE001
             pass
 

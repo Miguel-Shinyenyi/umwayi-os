@@ -3481,7 +3481,7 @@
    "shard": 3
   },
   "tests/test_shadow_person_scenario.py": {
-   "seconds": 7.5,
+   "seconds": 0.2,
    "shard": 1
   },
   "tests/test_shadow_report.py": {
