@@ -49,6 +49,19 @@ class LeafBackOnce(unittest.TestCase):
         said = self.sync([{"node": "1.1", "word": "back"}], passes=2)
         self.assertEqual(len([s for s in said if "is back" in s]), 1)
 
+    def test_a_second_send_back_after_a_vetting_says_the_line_again(self):
+        with tempfile.TemporaryDirectory() as root:
+            ctx, st = SayCtx(root), goalloop._State()
+            applied = {"applied": [{"node": "1.1", "word": "back"}]}
+            for vets in (0, 0, 1, 1):  # pass 1 and 2: the first send back; the grow pass vets once; pass 3 and 4: sent back again
+                if vets and not (Path(root) / ".umwayi" / "back-revets.json").exists():
+                    (Path(root) / ".umwayi").mkdir()
+                    (Path(root) / ".umwayi" / "back-revets.json").write_text('{"1.1": 1}', encoding="utf-8")
+                st.begin()
+                with mock.patch.object(goalloop.treesync, "run", return_value=applied), mock.patch.object(goalloop.logbook, "append"):
+                    goalloop._tree_sync(ctx, st)
+            self.assertEqual(len([s for s in ctx.said if "is back" in s]), 2, ctx.said)  # old key: one line for the whole run
+
     def test_the_line_promises_no_split_that_no_pass_makes(self):
         said = self.sync([{"node": "1.1", "word": "back"}])
         self.assertFalse([s for s in said if "is back" in s and "split" in s])

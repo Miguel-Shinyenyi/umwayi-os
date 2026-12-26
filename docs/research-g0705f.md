@@ -20,5 +20,5 @@ Flow place: goals build in parallel by lanes; fix try handles what slips; the lo
 - Test, old code fails: tests/test_g0705f_loop.py (6 failures and 6 errors on old goalloop.py, none on new). Edited pin: tests/test_g0702c_tree_halted.py (wording and real loop state).
 
 ## Open questions
-- A leaf that is sent back, vetted, and sent back again in one loop run says its line once only. Say it again after vetting?
+- Answered by the owner: a leaf sent back again after a vetting says its line again. The key holds the vet count (.umwayi/back-revets.json).
 - Live lines for the next Modal run: `Loop: leaf N is back` once per leaf; one `Fix try K of 3 starts by itself` per try with no `another lane of this loop works on it`; `no longer holds the file line (no helper and no event for N minutes)`; `Loop: slice end held: N fix try(s) ready` followed by a fix try start; `Lane build-N busy S s of T s`.
