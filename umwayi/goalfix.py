@@ -204,6 +204,10 @@ def _history_command(commands, n):
 # packet of the next try (a try that such a block ended is not counted: no code check ran, `free_block_lines`).
 ONE_COMMAND_FORM = ("Run one command per call: no `&&`, no `;`, no `|`, no redirect (`>` or `<`) and no `cd` (your working folder is already "
                     "the task worktree). To look at a file use the read tool, to search use the search tool. Split a chain into separate calls.")
+# G-0707b (E37-09): an OpenCode `execute` call (Code Mode, JavaScript) is read as a shell call, so a `;` or `|` in its code hits the chain rule. The
+# rule ids of OpenCode start with `oc-`; the sentence is added for them only.
+EXECUTE_FORM = ("If the call was the `execute` tool (Code Mode): it is the execute tool that is refused here, not your idea. Do not use `execute`; "
+                "use the read and search tools, or one shell command per call.")
 CHAIN_RULE_WORD = "no-chain"
 
 
@@ -218,7 +222,7 @@ def block_form(b):
         return ""
     cmd = b.get("command")
     call = f"The call `{cmd}` was refused because it was chained, piped or redirected. " if isinstance(cmd, str) and cmd else ""
-    return call + ONE_COMMAND_FORM
+    return call + ONE_COMMAND_FORM + (" " + EXECUTE_FORM if b["rule"].startswith("oc-") else "")
 
 
 def free_block_lines(events):

@@ -84,7 +84,7 @@ def main(argv, stdin, stdout, stderr) -> int:
         return _deny(stdout, stderr, f"umwayi adapter: blocked, {e}.")
     umwayi_src = opts["umwayi_src"] or gate.find_umwayi_src(here.parent)
 
-    verdict = gate.decide(gate.run_check(action, opts["root"], umwayi_src, opts["timeout"]))
+    verdict = gate.decide(gate.run_check(action, opts["root"], umwayi_src, opts["timeout"]), action)
     answer = {"decision": verdict.decision, "reason": verdict.reason}
     if verdict.decision == gate.ASK and opts.get("--no-ask"):
         label = f"The {platform} platform"
