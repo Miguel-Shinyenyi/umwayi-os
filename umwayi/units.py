@@ -666,6 +666,11 @@ def load(root: Path, today: str) -> Units:
     if problems:
         raise ConfigError(f"budget: {UNITS_FILE} has {len(problems)} problem(s), see 'umwayi budget validate'. "
                           "Nothing was started.")
+    if units.public:  # G-0691a: the mark is honoured only in a public root (umwayi/publicroot.py); a copied units.yaml in a private root is not public
+        from dataclasses import replace
+        from umwayi import publicroot
+        if not publicroot.may_be_public(root):
+            units = replace(units, public=False)
     return units
 
 
