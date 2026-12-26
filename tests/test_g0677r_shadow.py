@@ -148,7 +148,9 @@ class RoundTwoTests(unittest.TestCase):
             self.assertIn("Q-7", gl.shadow_failed("r", "G-M0011", "T-02", "failed", "scope"))
         with mock.patch.object(gapfeed, "shadow_on_root", lambda r: True), mock.patch.object(gl.taskqueue, "find_open", lambda *a: None):
             self.assertIn("next slice", gl.shadow_failed("r", "G-M0011", "T-02", "failed", "budget"))
-            self.assertIsNone(gl.shadow_failed("r", "G-M0011", "T-02", "stopped", "x"))
+            # G-0705g (E37-04) changed this pin on purpose: a stopped task is the panel's in shadow mode too (leaf or replan row); only `kill` is the owner's
+            self.assertIn("replan row", gl.shadow_failed("r", "G-M0011", "T-02", "stopped", "x"))
+            self.assertIsNone(gl.shadow_failed("r", "G-M0011", "T-02", "stopped", "kill"))
         with mock.patch.object(gapfeed, "shadow_on_root", lambda r: False):
             self.assertIsNone(gl.shadow_failed("r", "G-M0011", "T-02", "failed", "scope"))
 

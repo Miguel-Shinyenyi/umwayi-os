@@ -516,6 +516,16 @@ def shadow_failed(root, goal, task, state, reason):
     Its gap row is open (`gapfeed.feed_failed`), or the row waits for a free slot or the next slice, when the loop feeds it again. Reads only;
     never raises."""
     try:
+        if state == "stopped" and gapfeed.shadow_on_root(root):  # G-0705g (E37-04): a stopped task is the panel's too: its leaf is refined or split, or a replan row is filed
+            if str(reason).split()[:1] == ["kill"]:
+                return None  # the kill switch is the owner's
+            from umwayi import treesync
+            leaf = treesync.leaf_of_goal(root, goal)
+            if leaf is not None:
+                return SHADOW_FAILED % ("leaf %s goes back to goal creation, which refines or splits it" % leaf)
+            row = treesync.replan_row(root, goal, task, reason)
+            return SHADOW_FAILED % (("replan row %s is with goal creation" % row.id) if row is not None
+                                    else "its replan row is filed on the next tree pass")
         if state != "failed" or not gapfeed.shadow_on_root(root):
             return None
         for word in ("failed_" + str(reason), "fix_cap"):
