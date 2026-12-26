@@ -34,6 +34,7 @@ MAX_NEW = 3  # new rows of one read
 KEEP = 200  # finding keys remembered
 DONE, PARTIAL, IDLE, BLOCKED = "done", "partial", "idle", "blocked"
 LINE = "Audit: done %d, partial %d%s, idle %d%s, blocked with cause %d. Gaps queued: %s."
+LINE_WAITING = " (%d waiting in %s: queued oldest first when a slot frees)"  # G-0700a, shadow mode
 LINE_FAILED = "Audit: the read failed, so no finding is queued. The next slice reads again."
 _ROW_OF = re.compile(r"Plan the queue task (Q-[A-Z]?\d{4,}):")
 _SETTLED = ("merged", "failed", "stopped")
@@ -135,13 +136,19 @@ def audit(root, when, say=gapfeed.say, views=None, runnable=0, plan_free=False, 
         fed = [x for x in st.get("fed", []) if isinstance(x, str)][-KEEP:]
         seen = {k: seen.get(k, 0) + 1 for k in found}
         queued, held = [], 0
-        for key in sorted(found):
+        # G-0700a (owner order 2026-12-26: umwayi-os must not be limited to do its work): in shadow mode a finding the cap holds is not dropped, it waits
+        # in this file, and the oldest waiting finding gets the next free slot (a ticket queue serves the oldest ticket first). Outside shadow mode: as before.
+        shadow = gapfeed.shadow_on_root(root)
+        before = [x for x in st.get("waiting", []) if isinstance(x, str)] if shadow else []
+        waiting = []
+        for key in sorted(found, key=lambda k: (before.index(k), k) if k in before else (len(before), k)):
             text, need = found[key]
             if seen[key] < need or key in fed or len(text) > taskqueue.MAX_TITLE or "|" in text:
                 continue
             own = sum(1 for r in taskqueue.open_tasks(root) if r.title.startswith(PREFIX))
             if len(queued) >= MAX_NEW or own >= gapfeed.MAX_OPEN or gapfeed.is_full(root):
                 held += 1
+                waiting.append(key)
                 continue
             if gapfeed.closed_gap(root, text):
                 fed.append(key)
@@ -149,9 +156,9 @@ def audit(root, when, say=gapfeed.say, views=None, runnable=0, plan_free=False, 
             row, _added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
             fed.append(key)
             queued.append(row.id)
-        _save(root, {"seen": seen, "fed": fed[-KEEP:]})
+        _save(root, dict({"seen": seen, "fed": fed[-KEEP:]}, **({"waiting": waiting[-KEEP:]} if shadow else {})))
         say(LINE % (len(done), len(partial), _names(k.split(" ", 1)[1] for k in sorted(partial)), idle_goals + len(idle_rows),
-                    _names(idle_rows), len(blocked), (", ".join(queued) if queued else "none") + (" (%d held back by the cap)" % held if held else "")))
+                    _names(idle_rows), len(blocked), (", ".join(queued) if queued else "none") + ((LINE_WAITING % (held, FILE) if shadow else " (%d held back by the cap)" % held) if held else "")))
         return queued
     except Exception:  # noqa: BLE001  an audit never stops a slice
         try:
