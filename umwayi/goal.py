@@ -1772,6 +1772,10 @@ def _grant_allowance(ctx, goal, task, prev_reason=None):
     return [grant_line]
 
 
+LINE_NO_ROOM = ("Goal %s task %s: nothing is left of the task budget and no allowance was added, so a rerun would stop at once. "
+                "It is not started; it waits for the panel's allowance.")  # G-0687c (R2-10)
+
+
 def _free_for_yes(ctx, goal, task):
     """G-0686c (R3-05, e2e34 lines 593, 630, 639, 720, 747): the panel's yes on a task whose start meets the worktree cap restarted nothing:
     the task ended as `worktree_cap` at once, or the allowance was held back, and the loop said "queued again" for a start that could not
@@ -1828,6 +1832,8 @@ def _answer(ctx, goal, task, word):
         pending = any("not added yet" in n for n in allowance_note)  # G-0686e (R2-11): the allowance comes at the start, so the rerun lines say neither "added once" nor "stops at once"
         if _shadow_run(ctx):  # G-0686e (R1-12, R2-11): no person reads the steps; one line for the queue and one for the allowance
             only = list(allowance_note) or [x for x in (_allowance_line(t),) if x]
+            if word == "yes" and not pending and gr.task_budget_spent(ctx.root, goal, task):  # G-0687c (R2-10): the allowance could not be added, so the pick passes the task over (`_next_runnable`); say it
+                only.append(LINE_NO_ROOM % (goal, task))
             ctx.say(queued, *only)
             return OK
         if gr.resume_point(ctx.root, goal, task) is not None:  # G-0091

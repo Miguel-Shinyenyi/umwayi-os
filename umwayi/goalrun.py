@@ -2811,6 +2811,28 @@ def _note_result(run, role, outcome, amend=False):
         pass
 
 
+REFUSED_BENCH = 2  # G-0687c (R3-10): a builder that was refused this many times in one slice is not drawn again for a while
+
+
+def _bench_refused_repeats(run, role, outcome):
+    """G-0687c (R3-10, e2e34: u-bedrock-opencode-gptoss120b `refused after 498 s` again and again): after the second `refused` result of one
+    builder in a slice it gets a readiness mark (`roleseats.mark_not_ready`, as a sign in or an exit 2 does), so the next draw takes another
+    builder. One fixed line. Bounded by the builders: each one is marked once its count is reached. Never raises."""
+    try:
+        if role != "builder" or outcome != "refused":
+            return
+        agent = run.agent_of(role)
+        n = sum(1 for r in agentresults.read(run.root) if r["a"] == agent and r["r"] == "builder" and r["o"] == "refused")
+        if n < REFUSED_BENCH:
+            return
+        from umwayi import roleseats
+        if roleseats.mark_not_ready(run.root, agent, "exit_2", "", now=int(run.env.now()), cli=run.platform_of(agent)):
+            run.say(f"Goal {run.goal} task {run.task}: builder {agent} was refused {n} times in this slice, so it is not drawn as a builder "
+                    "until its readiness mark ends.")
+    except Exception:  # noqa: BLE001
+        return
+
+
 def _note_unrecorded(run, cause):
     """G-0681f (e2e33: the 305 s builder run of G-M0128 ended `tool_blocked_by_rule` before `after_exit` ran, so the agent results table said `Did not run`):
     a run that ended its role without a result line gets one when the task finishes, `refused` for a rule or a denial, `unclear` for any other end.
@@ -4484,7 +4506,9 @@ class _Run:
             klass = _exit_class_of(res)
             self.keep_why([f"{role} helper ended with exit code {res.code if isinstance(res.code, int) else 'none'} ({cause})",
                            f"{role} helper exit class {klass}"])  # G-0437: our own line, the panel reads the fixed word (`needsyou.exit_classes`)
-            _note_result(self, role, "timeout" if cause == "agent_timeout" else {"usage_limit": "usage_limit", "no_login": "sign_in", "refused": "refused"}.get(klass, "exit_nonzero"))  # G-0659
+            outcome = "timeout" if cause == "agent_timeout" else {"usage_limit": "usage_limit", "no_login": "sign_in", "refused": "refused"}.get(klass, "exit_nonzero")
+            _note_result(self, role, outcome)  # G-0659
+            _bench_refused_repeats(self, role, outcome)  # G-0687c (R3-10)
             self.say(f"Goal {self.goal} task {self.task}: the {role} run ended with exit code "
                      f"{res.code if isinstance(res.code, int) else 'none'} ({cause}, exit class {klass}).")  # G-0430: the class word, never the text
             word = refusalnote.exit_word(res.code, list(getattr(res.reader, "tail", None) or []) + list(getattr(res.reader, "err_tail", None) or []), getattr(res.reader, "usage", None) is not None) if res.code == 2 else None
@@ -4957,6 +4981,7 @@ class _Run:
                 self.say(f"Goal {self.goal} task {self.task}: builder {self.builder_now()} changed nothing because every file the task lists is "
                          "there and every check of the task that umwayi can run passes, so the task is already satisfied. The builder stays in the draw.")
                 _note_result(self, "builder", agentresults.OK, amend=True)
+                self.satisfied_swap = True  # G-0687c (R1-05): a fix try that ends this way is not a failed try (`_FixRun.move`)
                 self.finish("already_done")
             self.note_fast_no_commit(git, path, root)
             self.note_helper_denied()  # G-0659: a denial records itself and ends the task
@@ -5547,6 +5572,7 @@ def run_task(env, goal, task):
 # fix_scope included) is a failed try; the third one leaves the task `needs owner` with the cause `fix_cap`. A try that
 # ends `needs owner` or `stopped` for another cause is not counted.
 
+SATISFIED_FREE = 2  # G-0687c: a task found satisfied is a free (not counted) fix try while its log holds fewer than this many `failed (empty)` moves
 FIX_DATA_BEGIN = "-----BEGIN FIX DATA-----"
 FIX_DATA_END = "-----END FIX DATA-----"
 FIX_MAX_NAMES = 20
@@ -6084,6 +6110,13 @@ class _FixRun(_Run):
         except OSError:
             return []
 
+    def satisfied_runs(self):
+        """G-0687c (R1-05): how many times the task already moved to `failed` with the reason `empty` (a build or a free fix try that found
+        it satisfied). Read from the task's own log (`read_fix_events`; an unreadable log reads as empty)."""
+        events = self.read_fix_events()
+        return sum(1 for e in events if isinstance(e, dict) and e.get("kind") == "state" and isinstance(e.get("data"), dict)
+                   and e["data"].get("to") == "failed" and e["data"].get("reason") == "empty")
+
     def rotated_builder(self):
         """The builder of this fix try when it goes to another helper, else None. The last two failed tries share a
         repeatable cause and detail (goalfix.repeat_cause) and some other known builder may build: the next one in
@@ -6244,6 +6277,16 @@ class _FixRun(_Run):
             # state and reason it had. Each such run marks one builder out, so the number of these tries is bounded by the builders.
             self.try_done = True
             return super().move("failed", self.origin[1], facts=[("cause", {"word": "no_commit"})])
+        if (self.fix_started and new == "failed" and not self.try_done and getattr(self, "satisfied_swap", False)
+                and self.origin[0] == "failed" and self.origin[1] in gp.REASONS["failed"]
+                and next((d.get("word") for name, d in kw.get("facts") or () if name == "cause"), None) == "already_done"
+                and self.satisfied_runs() < SATISFIED_FREE):
+            # G-0687c (R1-05): the builder found the task satisfied (its files are there and every check that umwayi can run passes). No
+            # builder is at fault, so this try is not counted and the task keeps its state. Bounded: the failed outcomes of the task that
+            # ended `empty` so far (the build and the free tries) are counted, and from SATISFIED_FREE on a try counts as any other.
+            self.try_done = True
+            self.say(f"Goal {self.goal} task {self.task}: the task is already satisfied, so this fix try is NOT counted (already_done).")
+            return super().move("failed", self.origin[1], facts=[("cause", {"word": "already_done"})])
         b = kw.get("blocked") if isinstance(kw.get("blocked"), dict) else None  # the live block of this try, if any
         said = next((d.get("word") for name, d in kw.get("facts") or () if name == "cause"), None)
         if (self.fix_started and new == "needs owner" and said == BLOCKED_CAUSE and b is not None and not self.try_done

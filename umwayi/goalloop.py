@@ -3189,13 +3189,17 @@ def settle_notes(root, before, environ=None):
         notes = budget.new_settle_notes(budget.read_ledger(root), before)
         # G-0686e (R2-13: the same four run ids with the same numbers after each of three runs; `before` is what ONE loop saw at its start, so a run that
         # another loop settled meanwhile looked new to each): a run id is said once in a slice
+        # G-0687c: the cap of four is applied while the notes are marked as said, newest first. The old order marked every note, kept the
+        # first four (the oldest) and lost the newer ones for good.
         out = []
-        for note in notes:
+        for note in reversed(notes):
+            if len(out) >= 4:
+                break
             got = re.match(r"Budget: run (\S+) ", note)
             if got and saidmemo.once(root, "settle:" + got[1], note, int(time.time()), environ=environ) is None:
                 continue
             out.append(note)
-        return out[:4]
+        return out[::-1]
     except Exception:  # noqa: BLE001
         return []
 
@@ -3899,7 +3903,10 @@ def _short_items(items, limit=12):
     out = []
     for line in items[:limit]:
         m = _ITEM_ID.match(line)
-        out.append(f"{m.group(1)} {m.group(2)}" + (f" ({m.group(3)})" if m.group(3) else "") if m else line[:60])
+        # G-0687c (R3-01, e2e34 line 689: `G-M0090 T-01 (is)`): a line `goal G task T is in review ...` or `is failed (reason) ...` named the word `is`
+        state = re.match(r"goal \S+ task \S+ is (in review|failed|stopped)(?: \((\w+)\))?", line)
+        word = (state.group(1) + (f" {state.group(2)}" if state.group(2) else "")) if state else (m.group(3) if m else None)
+        out.append(f"{m.group(1)} {m.group(2)}" + (f" ({word})" if word else "") if m else line[:60])
     return ", ".join(out) + (f", and {len(items) - limit} more" if len(items) > limit else "")
 
 

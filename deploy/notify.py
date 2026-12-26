@@ -185,7 +185,8 @@ def events(project: str, day: str, old, new, cap_uu: int, open_mode: bool = Fals
     for (goal, task), number in sorted((k, v) for k, v in new.pulls.items()
                                        if isinstance(k, tuple) and len(k) == 2 and pair_ok(*k) and type(v) is int
                                        and v not in owned):
-        out.append(Message(f"pull:{number}", "done", f"{p}: pull request #{number} is open for {goal} {task}."))
+        out.append(Message(f"pull:{number}", "done", f"{p}: pull request #{number} is open for {goal} {task}."
+                           + (" Its checks run and the panel merges it when they pass." if shadow else "")))  # G-0687c (R3-19): in shadow mode the notice names the checks and who merges
     if tasks and all(s == "merged" for s in tasks.values()) and not all(s == "merged" for s in was.values() or ("",)):
         out.append(Message(f"merged:{len(tasks)}:{day}", "done", f"{p}: every task is merged ({len(tasks)})."))
     left = percent_left(new.spent_uu, cap_uu)

@@ -976,6 +976,29 @@ class Driver:
         except Exception:  # noqa: BLE001
             pass
 
+    @staticmethod
+    def _flow_names(tasks, reasons) -> str:
+        """G-0687c (R3-19, e2e34 line 809: `6 done, 27 waiting, 2 failed` named nothing): the waiting and the failed tasks by step, and a
+        step that has reason words by those words, as counts: ` Waiting: queued 3, needs owner 24 (ask 2, fix_cap 5). Failed: failed 2 (tests 2).`
+        Fixed state words and reason words only. Empty when nothing waits or failed."""
+        def part(states):
+            found = {}
+            for key, state in tasks.items():
+                if state in states:
+                    found.setdefault(state, {})
+                    word = reasons.get(key) if isinstance(reasons, dict) else None
+                    if isinstance(word, str) and word:
+                        found[state][word] = found[state].get(word, 0) + 1
+                    found[state][None] = found[state].get(None, 0) + 1
+            out = []
+            for state in sorted(found):
+                by = {k: v for k, v in found[state].items() if k is not None}
+                out.append(f"{state} {found[state][None]}" + (" (" + ", ".join(f"{k} {v}" for k, v in sorted(by.items(), key=lambda kv: (-kv[1], kv[0]))[:6]) + ")" if by else ""))
+            return ", ".join(out)
+        waiting = part({v for v in tasks.values() if v not in ("merged", "failed", "stopped")})
+        failed = part({"failed", "stopped"})
+        return (f" Waiting: {waiting}." if waiting else "") + (f" Failed: {failed}." if failed else "")
+
     def flow_counts(self) -> str:
         """G-0681e (ledger RB-23): one line per slice, the steps of the owner flow as task counts: done (merged), waiting (queued, running, in review,
         needs owner), failed (failed or stopped), and the plans that wait for approval. Numbers only. Returns the line; never raises."""
@@ -996,7 +1019,8 @@ class Driver:
                         used += 1
             line = (f"Project {self.p.id}: Owner flow steps: {done} done, {waiting} waiting, {failed} failed; "
                     f"{len(state.plans or ())} plan(s) wait for approval. "
-                    f"Failed goals: {ready} with a fix try ready, {used} with all {goalfix.MAX_TRIES} fix tries used.")
+                    f"Failed goals: {ready} with a fix try ready, {used} with all {goalfix.MAX_TRIES} fix tries used."
+                    + self._flow_names(tasks, getattr(state, "task_reasons", None) or {}))  # G-0687c (R3-19): the steps and the causes by name
             self.out(line)
             return line
         except Exception:  # noqa: BLE001
@@ -2814,7 +2838,8 @@ class Driver:
         try:
             if (running or shadow.ci_running)(str(self.root), number) is True and self.wait_for_checks(number, running):
                 self.out(f"Project {self.p.id}: the checks of pull request #{number} still run. It is passed over for now "
-                         "and looked at again after the next slice; other work goes on.")
+                         "and looked at again after the next slice; other work goes on."
+                         + (" The panel merges it when the checks pass." if __import__("umwayi.panelbackup", fromlist=["x"]).shadow_on(self.root) else ""))  # G-0687c (R3-19)
                 try:  # G-0501: the loop is not interrupted again for this head in this slice
                     from deploy import panelstep
                     self.__dict__.setdefault("_passed_over", {})[number] = panelstep._gh_head(str(self.root), number)
