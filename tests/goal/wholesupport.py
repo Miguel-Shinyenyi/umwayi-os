@@ -137,7 +137,8 @@ guidance:
     tier: 3
     source_hash: "2f0405e879b6615f34c5168161153363896e26eab43981dc6db1d96b0c1f6bc0"
 """
-STATUS_PART = "date: 2026-11-13\npr: none\nwhat: Did the piece.\ntests: none\n"
+from tests.goal.runsupport import STORY  # G-0688b: a helper-written part carries a story of 100 words or more with one analogy
+STATUS_PART = "date: 2026-11-13\npr: none\nwhat: Did the piece.\ntests: none\n\n" + STORY + "\n"
 
 
 def plan_line(tasks=1, size=40):

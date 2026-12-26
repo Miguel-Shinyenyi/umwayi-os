@@ -5040,6 +5040,18 @@ class _Run:
         # G-0043: the builder's own diff, kept before the merge step, so the tester and the check judge only it
         self.own_diff = (self.base, self.resume_tip or self.tip, tuple(changed))
 
+    def story_refusals(self):
+        """G-0688b: how many times the builder's story of the task was refused (`story_refused` events of its own log, read fresh;
+        an unreadable log reads as none)."""
+        path = gs.events_path(self.root, self.goal, self.task)
+        try:
+            if os.path.islink(path) or not os.path.lexists(path):
+                return 0
+            events = goallog.read(fsutil.read_regular(path, goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
+        except OSError:
+            return 0
+        return sum(1 for e in events if isinstance(e, dict) and e.get("kind") == goallog.STORY_REFUSED_KIND)
+
     def story_check(self, part):
         """G-0687i (owner, 2026-12-26: a story with no analogy is refused; this reverses the withdrawal of 2025-12-25): the builder's
         story is the free text of its status part. A usable story (100 words or more, in the limits of `goalpr.story_of`) with no analogy
@@ -5049,11 +5061,21 @@ class _Run:
         not refused here: the fixed story stands for it, as before."""
         from umwayi import goalpr  # late: goalpr imports this module's neighbours
         text = getattr(part, "text", None)
+        # G-0688b: a part umwayi wrote itself (it says so in `what`) is not the builder's story: never refused
+        if "written by umwayi, not the helper" in (getattr(part, "what", "") or ""):
+            return
         line = goalpr.story_refusal(text)
         if line:
+            refused = self.story_refusals()
+            if refused >= STORY_REFUSALS_MAX:
+                # the owner, 2026-12-26: after the second refusal umwayi tells its fixed story, so a hands-off run is never stalled
+                self.record_event(goallog.STORY_FALLBACK_KIND, {"by": "umwayi"})
+                self.say(f"Goal {self.goal} task {self.task}: {goalpr.STORY_FALLBACK_LINE}")
+                return
+            self.record_event(goallog.STORY_REFUSED_KIND, {"n": refused + 1})
             self.say(f"Goal {self.goal} task {self.task}: {line} The task goes to a fix try with a fresh builder.")
             self.keep_why([f"story: {line}"])
-            self.finish("status_file_invalid", error=_part_error_line(self.own[0], line))
+            self.finish("story_no_analogy", error=_part_error_line(self.own[0], line))
         more = goalpr.story_advice(text)
         if more:
             self.say(f"Goal {self.goal} task {self.task}: {more}")
@@ -5593,6 +5615,7 @@ def run_task(env, goal, task):
 # ends `needs owner` or `stopped` for another cause is not counted.
 
 NO_CHANGE_FREE = 3  # G-0688a: a task has at most this many fix tries that end with no change and are not counted (the builder is benched each time); the next one counts as any other
+STORY_REFUSALS_MAX = 2  # G-0688b: the builder's story of a task is refused this many times; the next bad story is replaced by umwayi's fixed one
 SATISFIED_FREE = 2  # G-0687c: a task found satisfied is a free (not counted) fix try while its log holds fewer than this many `failed (empty)` moves
 FIX_DATA_BEGIN = "-----BEGIN FIX DATA-----"
 FIX_DATA_END = "-----END FIX DATA-----"

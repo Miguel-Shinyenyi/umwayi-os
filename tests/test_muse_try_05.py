@@ -2183,7 +2183,7 @@ class Step12RepairOpenCodeBuilderTests(Step12Base):
 
 NEW_VIDEO_TEST = ("import unittest\n\n\nclass VideoVp(unittest.TestCase):\n"
                   "    def test_video_flag(self):\n        self.assertTrue(True)\n")
-STATUS_AFTER_CUTOFF = "date: 2026-12-15\npr: none\nwhat: Did the piece.\ntests: none\n"
+STATUS_AFTER_CUTOFF = "date: 2026-12-15\npr: none\nwhat: Did the piece.\ntests: none\n\n" + rs.STORY + "\n"  # G-0688b: a story is required
 
 
 class Step13TestsMissingBlockTests(RunCmdCase):

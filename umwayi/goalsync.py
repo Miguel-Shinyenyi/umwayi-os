@@ -26,6 +26,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import os
+import time
 from pathlib import Path
 
 from umwayi import goalgit as gg, goalpush, goalrun as gr, goalstate as gs, kill, runlock
@@ -123,16 +124,42 @@ def helper_run_going(root) -> bool:
 FETCH_LINE = "main could not be updated now, so origin/main was fetched alone; the start sees how far main is behind."
 
 
-def refresh_origin(root) -> bool:
+REFRESH_MIN_S = 300  # G-0688b: one fetch per task and per origin/main head in this many seconds (a slice); a fetch can take 20 s on a busy start pass
+_FETCHED: dict = {}  # (real root, task) -> (the origin/main head after the last fetch, monotonic time of that fetch)
+
+
+def _head_of(result) -> str:
+    """The head sha a `has_origin_main` read printed, or '' for any doubt."""
+    out = getattr(result, "out", b"")
+    text = out.decode("ascii", "replace") if isinstance(out, bytes) else ""
+    return text.strip() if getattr(result, "ok", False) else ""
+
+
+def refresh_origin(root, task=None, clock=time.monotonic) -> bool:
     """G-0687b (R2-26, e2e34): `take_main` does nothing while a goal run holds the lock, so a task could start on an older main than the
     remote had, and `stale` was judged from an old `origin/main`. This is the read-only part: the one fetch of `take_main`
     (`refs/remotes/origin/main` only), with no merge, no change to `main`, the index or any work tree, and no lock (a fetch moves
-    one remote-tracking ref). The kill switch is respected. True when git ran the fetch; False for any doubt. It never raises."""
+    one remote-tracking ref). The kill switch is respected. True when git ran the fetch; False for any doubt. It never raises.
+    G-0688b: with a `task`, the same task is not fetched again while `origin/main` still holds the head of its last fetch and fewer
+    than REFRESH_MIN_S seconds (by `clock`) have passed: the answer is True with no git fetch (the ref is as current as that fetch)."""
     try:
-        if _switched_off(root) or not gg.run_git("has_origin_main", root).ok:
+        if _switched_off(root):
             return False
+        have = gg.run_git("has_origin_main", root)
+        if not have.ok:
+            return False
+        directory = gg.real_root(root)
+        key = (directory, task)
+        before = _head_of(have)
+        last = _FETCHED.get(key) if task else None
+        if last and before and last[0] == before and 0 <= clock() - last[1] < REFRESH_MIN_S:
+            return True
         helper = goalpush.credential_args(goalpush._gh_path())
-        return _git([_PREFIX[0], *helper, *_PREFIX[1:], gg.real_root(root), *_FETCH], home=True)[0] == 0
+        done = _git([_PREFIX[0], *helper, *_PREFIX[1:], directory, *_FETCH], home=True)[0] == 0
+        if done and task:
+            after = gg.run_git("has_origin_main", root)
+            _FETCHED[key] = (_head_of(after), clock())
+        return done
     except (UmwayiError, OSError, gg.GitError, ValueError):
         return False
 

@@ -26,7 +26,13 @@ from umwayi.errors import UmwayiError
 
 FAKE_AGENT = REPO / "tests" / "goal" / "fake_agent.py"
 U = units.MICROS_PER_UU
-STATUS_PART = "date: 2026-11-13\npr: none\nwhat: Did the piece.\ntests: none\n"
+# G-0688b: a helper-written status part must carry a story of 100 words or more with one analogy (else the build is refused), so the
+# shared fake part carries one
+STORY = ("Before this change a stopped task said nothing about why it stopped, so the owner had to read the whole log to find out. "
+         "Now each stopped task carries one plain reason that names the cause in a few words. It is like a smoke alarm that says which room has the smoke. "
+         "The owner reads the line, knows where to look, and does not search every room. The change touches one small piece, adds no new setting, "
+         "and leaves every other rule as it was, so a reader of the diff has little to check beyond that single line of reasoning.")
+STATUS_PART = "date: 2026-11-13\npr: none\nwhat: Did the piece.\ntests: none\n\n" + STORY + "\n"
 RULES = """rules:
   - id: goal-yes
     title: goals may start helpers

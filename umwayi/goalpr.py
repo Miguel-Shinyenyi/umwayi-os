@@ -107,9 +107,23 @@ STORY_REFUSAL = ("The story has no analogy and one is required: add one sentence
 STORY_ONE_ADVICE = "The builder's story has more than one analogy sentence: keep exactly one."
 
 
+STORY_SHORT_REFUSAL = ("The story is missing or has under 100 words: write 100 words or more with one analogy sentence "
+                       "(It is like ..., Think of ..., Imagine ...).")
+STORY_FALLBACK_LINE = ("The builder's story was refused twice (no analogy, or under 100 words), so umwayi told this fixed story "
+                       "instead (fallback: story by umwayi, not the builder).")
+# The fixed story's one analogy sentence, used only by the fallback (G-0688b)
+STORY_FALLBACK_ANALOGY = ("It is like a shop that keeps a fixed receipt for every sale: the receipt says what was sold, who made it and "
+                          "who checked it, even when the clerk wrote no note of their own.")
+
+
 def story_refusal(text) -> str | None:
-    """The one fixed line that refuses a usable story with no analogy marker, else None. A story that is too short or too long is
-    not refused here (`story_of` gives the fixed story for it). One printable ASCII line, so it can be a task's error line. Pure."""
+    """The one fixed line that refuses the builder's story, else None. G-0688b (owner, 2026-12-26): a story under STORY_MIN_WORDS words,
+    or none, is refused too (the line asks for 100 words and an analogy); a usable story with no analogy marker is refused with
+    STORY_REFUSAL. A story over the limits (too long, too many paragraphs) is not refused here (`story_of` gives the fixed story for it).
+    A fixed fallback part written by umwayi is not a story: the caller skips it. One printable ASCII line, so it can be a task's
+    error line. Pure."""
+    if not isinstance(text, str) or len(text.split()) < STORY_MIN_WORDS:
+        return STORY_SHORT_REFUSAL
     return STORY_REFUSAL if story_of(text) is not None and story_marker(text) is None else None
 
 
@@ -269,7 +283,8 @@ def closes_line(g, t) -> str | None:
 
 
 def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int, story=None, video=False,
-            builder=None, tester=None, project="umwayi-os", header=None, branch=None, status_umwayi=False) -> tuple:
+            builder=None, tester=None, project="umwayi-os", header=None, branch=None, status_umwayi=False,
+            story_fallback=False) -> tuple:
     """(title, body) of the draft pull request of one task. Pure. `t` is the task file, `g` the goal file, `verdicts` the tester's
     (number, word) pairs and `files` the number of files changed. Fixed words, ids, counts and the packet's own sentences;
     and, the owner, 2026-12-12, the builder's own story of the change when it wrote a usable one (`story`, the free
@@ -298,7 +313,9 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
     tip = (t.get("tip") or "")[:12]
     spent, budget = int(t.get("spent_uu") or 0), p.get("budget_uu")
     title = _clean(f"{goal} {task}: {sentence}", 120)
-    told = story_of(story)
+    # G-0688b: after the second refusal umwayi tells its fixed story (with one analogy) and says so; a story that is no longer refusable stands
+    fallback = bool(story_fallback) and story_refusal(story) is not None and not status_umwayi
+    told = None if fallback else story_of(story)
     say = anyproject.say  # say(project, text): another project's name takes the place of umwayi-os
     fixed = [
         say(project, f"umwayi-os built this change itself, as task {task} of goal {goal}. The goal was planned by the guide {guide} and approved "
@@ -314,7 +331,9 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
         "",
         "What the owner checks by hand: the diff, the checks below, and whether the change is what the goal asked for.",
     ]
-    if told is None:
+    if fallback:
+        story = [*fixed, "", STORY_FALLBACK_ANALOGY, "", STORY_FALLBACK_LINE]
+    elif told is None:
         story = fixed
     else:
         story = [f"Told by the builder {builder}, an AI helper, about its own change:", "", *told, "",
@@ -345,6 +364,15 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
             "", "- [ ] The owner read the diff (umwayi cannot tick this)", "",
             say(project, f"Built-by: umwayi-os goal {goal} task {task}")]
     return title, "\n".join(body) + "\n"
+
+
+def story_fallback_used(root, goal: str, task: str) -> bool:
+    """G-0688b: True when the task's event log holds the flag that umwayi told its fixed story after two refusals. Reads only; any doubt is False."""
+    try:
+        events, _skipped = goallog.read(fsutil.read_regular(gs.events_path(root, goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1))
+        return any(isinstance(e, dict) and e.get("kind") == goallog.STORY_FALLBACK_KIND for e in events)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, UmwayiError):
+        return False
 
 
 def status_by_umwayi(root, goal: str, task: str) -> bool:
@@ -1024,11 +1052,14 @@ def open_draft(root, goal: str, task: str, repo: str, *, when: str, verdicts=(),
                               story=builder_story(root, goal, task), video=video_word(root, when) == "within_cap",
                               builder=made[0], tester=made[1],
                               project=mark["name"], header=mark["header"], branch=branch,
-                              status_umwayi=status_by_umwayi(root, goal, task))
+                              status_umwayi=status_by_umwayi(root, goal, task),
+                              story_fallback=story_fallback_used(root, goal, task))
     except (UmwayiError, KeyError, TypeError, ValueError):
         return "state", None
     told = builder_story(root, goal, task)
-    advice = story_refusal(told) or story_advice(told)
+    # a fixed part by umwayi or the fallback is not the builder's story: nothing to refuse (G-0688b)
+    advice = None if status_by_umwayi(root, goal, task) or story_fallback_used(root, goal, task) \
+        else story_refusal(told) or story_advice(told)
     if advice:
         print(advice)  # the build refuses it before review (`scope_check`); here it only says so, for a task built earlier
     if not _log(root, when, goal, task, "draft pull request attempt starts", "Pull requests to open: 1.", "None was opened yet."):
