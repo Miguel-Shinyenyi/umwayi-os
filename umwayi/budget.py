@@ -23,7 +23,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from umwayi import bedrockgate, credits, logbook, runlock, units
+from umwayi import bedrockgate, bedrockrates, credits, logbook, runlock, units
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 try:
@@ -544,6 +544,7 @@ def status(root: Path, day: str, today: str) -> tuple:
         lines.append(f"{e}. The reading is ignored.")
     if "bedrock" in u.providers:  # G-0551: the 5 percent stop of the Bedrock route
         lines += bedrockgate.line(readings, led, today, harness_names(root)) or [bedrockgate.NO_READING]
+        lines += bedrockrates.lines(u.models)  # Q-1341: one line for each rate more than 10 percent from the AWS list price
     if pending_change(u, led) is not None:
         lines.append("units.yaml changed since the last logged change; the change is logged before the next start")
     if not u.present:
