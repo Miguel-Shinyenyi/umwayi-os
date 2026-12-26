@@ -403,12 +403,7 @@ class ShadowTests(unittest.TestCase):
             for author, want in (("claude-build", {"claude-guide", "muse-a"}), ("claude-other", None), ("muse-b", None)):
                 roles = shadow.judges_for(author, names, seed, "pr 7", root=self.tmp.name)
                 self.assertNotIn(author, roles.judges)
-                if roles.same_platform:
-                    # G-0710c (S1): the agent that held a seat last time does not hold it again while another agent is free, so two agents of
-                    # one other helper may sit; the roles then say `same_platform` (only two yes decide) and no judge is of the author's helper
-                    self.assertFalse(roles.same_helper)
-                    self.assertEqual(len(set(fake_platforms(None, roles.judges))), 1)
-                    continue
+                self.assertFalse(roles.same_platform, roles)  # G-0712a: helper diversity wins, so never two agents of one helper while another helper has a free agent
                 self.assertTrue(roles.same_helper)
                 self.assertEqual(sorted(fake_platforms(None, roles.judges)), ["claude-code", "muse"])
                 if want:
