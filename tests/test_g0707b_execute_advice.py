@@ -42,8 +42,9 @@ class TheGateAdviceFitsAnExecuteCall(unittest.TestCase):
     def test_an_execute_call_is_told_it_is_the_execute_tool_and_the_allowed_form(self):
         reason = self.hook(EXECUTE)
         self.assertIn("rule oc-build-no-chain", reason)
-        self.assertIn("Allowed next: you called the `execute` tool (Code Mode)", reason)
-        self.assertIn("use the read and search tools, or one shell command per call", reason)
+        # G-0708n1 shortened the step to fit the 100 character refusal shape rule.
+        self.assertIn("Allowed next: `execute` code may not chain (&& ; | >)", reason)
+        self.assertIn("use read and search tools, or one shell command per call", reason)
         self.assertNotIn("no cd", reason)
 
     def test_a_shell_call_keeps_the_chain_advice(self):
