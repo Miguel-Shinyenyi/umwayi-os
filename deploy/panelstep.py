@@ -2028,7 +2028,9 @@ def _cited(root, goal, kind="answer") -> str:
     """G-0689b (R1-24): the words a rule answer line ends with: the stored research ids of the goal's topic, or `Rule: no research needed (rule ID)`."""
     from deploy import autocount
     return autocount.cite(root, f"goal {goal}", kind)
-LINE_FULL = "Handled, no action for you: goal %s task %s waits for a free gap row (%d of %d open, held by %s)"
+LINE_FULL = "Handled, no action for you: goal %s task %s %s"  # G-0706c: the last words are `gapfeed.wait_clause`
+LINE_BLOCKED_BEHIND = ("Blocked, the panel cannot free it: goal %s task %s %s (%d passes). An older wait that is not taken again for %d s is skipped. "
+                       "Said again only when the cause changes.")
 LINE_BLOCKED = ("Blocked, the panel cannot free it: goal %s task %s waits for a gap row held by %s (%d of %d open, %d passes). "
                 "A held row that shows no progress for %d passes is parked and its slot goes to the oldest waiter. Said again only when the holders change.")
 LINE_NEW_TIP = "Handled, no action for you: goal %s task %s waits for a new main tip before the panel retries it (%d of %d rechecks used)"
@@ -2187,11 +2189,15 @@ def _settle_gap(root, goal: str, task: str, reason: str, when, out, give=_answer
                 return "handed"
         if left == gapfeed.FULL:
             if n >= gapfeed.MAX_FULL_PASSES:  # G-0616: the dead letter found no row to close: say plainly who holds the slots
-                if gapfeed.said_change(r, f"blocked {goal} {task}", gapfeed.holders(r)):  # G-0686b (R3-14): once per goal and change of the holders, not each pass
-                    out(LINE_BLOCKED % (goal, task, gapfeed.holders(r), gapfeed.open_count(r), gapfeed.MAX_OPEN, n, gapfeed.PASSES_BEFORE_PARK))
+                clause = gapfeed.wait_clause(r, goal, task, reason)  # G-0706c (E37-02): the true cause, never `held by none` beside a refusal
+                if gapfeed.said_change(r, f"blocked {goal} {task}", clause + "|" + gapfeed.holders(r)):  # G-0686b (R3-14): once per goal and change of the holders, not each pass
+                    if not clause.startswith("waits for a free gap row"):  # no full table: an older wait (or the next pass) is the cause
+                        out(LINE_BLOCKED_BEHIND % (goal, task, clause, n, gapfeed.WAIT_STALE_S))
+                    else:
+                        out(LINE_BLOCKED % (goal, task, gapfeed.holders(r), gapfeed.open_count(r), gapfeed.MAX_OPEN, n, gapfeed.PASSES_BEFORE_PARK))
                 gapfeed.feed_blocked(r, goal, task, when)  # G-0641: every gap becomes a queue task row
             elif judgeslice.said_once(r, f"full {goal} {task}"):  # G-0667: once per goal in a slice (e2e 31 said it about 70 times)
-                out(LINE_FULL % (goal, task, gapfeed.open_count(r), gapfeed.MAX_OPEN, gapfeed.holders(r)))
+                out(LINE_FULL % (goal, task, gapfeed.wait_clause(r, goal, task, reason)))
             return "waits"
     if left not in (gapfeed.CLOSED, gapfeed.NO_ROW) or not needsyou.recheckable(reason):
         return left

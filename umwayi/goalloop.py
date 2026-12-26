@@ -1745,6 +1745,9 @@ def _retry_failed_claimed(ctx, goal, st, claims):
                     st.note(ctx, f"Loop: the fix try of goal {g} task {t['id']} waits: another umwayi goal run works on it."
                                  + (" It is asked for again after a wait." if n <= RETRY_BUSY_MAX else ""))
                     return True
+                if t["state"] == "failed" and gl.close_satisfied(ctx, g, t["id"]):  # G-0706c (NEW-C-06): already satisfied on main: closed, no builder run
+                    st.held.add(key)
+                    continue
                 if gr.worktrees_full(ctx.root):
                     # G-0681a (e2e33: "starts again after the cleanup" 13 times, no cleanup ever ran): sweep first, announce the start only
                     # when a slot is free. A full root that nothing can free backs off (2, 4, 8 passes) and says so once per goal.
@@ -3143,8 +3146,10 @@ def _fill_ready(ctx, goal, st, prior):
             if outcome == "made":
                 continue
             if outcome == "nothing" and module is not None:
+                waiting = gl.off_module_count(ctx, module)  # G-0706c (NEW-A-03): untitled rows never join the module; say how many and what to do
                 st.note(ctx, f"Loop: no open queue task row of module {module} is left to plan. "
-                             f"A row is marked for the module when its title starts with \"{gl._module_mark(module)}\".")
+                             f"A row is marked for the module when its title starts with \"{gl._module_mark(module)}\"."
+                             + (f" {waiting} other open row(s) have no such title and are not planned. {gl.RETITLE_HINT}" if waiting else ""))
             return
     finally:
         gl._BATCH_SKIP.pop(str(ctx.root), None)

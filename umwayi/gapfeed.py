@@ -371,6 +371,7 @@ LINE_FULL_ONCE = ("Gap not queued for goal %s task %s (reason %s): %d of %d gap 
                   "It is queued when a slot frees; a row with no progress for %d passes is parked.")
 LINE_BEHIND = ("Gap not queued for goal %s task %s (reason %s): waits behind older %s, which is fed first; "
                "it is skipped when it is not taken again for %d s.")
+LINE_NEXT = "Gap not queued for goal %s task %s (reason %s): %s."
 _FULL_SAID: set = set()  # (root, goal, task, word) said in this process: one line, as a controller logs a state change
 
 
@@ -387,6 +388,9 @@ def _say_full_once(root, goal, task, word) -> None:
         return
     if not full and held != "none" and "(" in held:
         say(LINE_BEHIND % (goal, task, word, held, WAIT_STALE_S))
+        return
+    if not full:  # G-0706c (E37-02): no full table and no older wait ahead: the line never prints `0 of 5 ... held by none` beside a refusal
+        say(LINE_NEXT % (goal, task, word, WAIT_NEXT))
         return
     say(LINE_FULL_ONCE % (goal, task, word, open_count(root), MAX_OPEN, held, PASSES_BEFORE_PARK))
 
@@ -643,17 +647,17 @@ def diagnose(root, goal, task, reason) -> str | None:
 
 GAP_VOTE_REASONS = ("fix_cap", "leftover")  # the waits whose answer is a gap row (the same two words as `panelstep.GAP_REASONS`)
 WORD_CANNOT_MOVE = "gap_slots_full"
-LINE_CANNOT_MOVE = "Vote skipped: goal %s task %s waits for a free gap row (%d of %d open, held by %s). It is voted when a slot frees."
 
 
 def say_cannot_move_once(root, goal, task, out) -> bool:
-    """G-0694b (e2e35 S3-03: `Vote skipped` x12 for one goal): say `LINE_CANNOT_MOVE` once for this wait and holders, across passes and programs
-    (the record is a file, `said_change`); again only when the holders change. True when said. Never raises."""
+    """G-0694b (e2e35 S3-03: `Vote skipped` x12 for one goal): say `cannot_move_line` once for this wait and state, across passes and programs
+    (the record is a file, `said_change`); again only when the line or the holders change. G-0706c: the line names the true cause, not
+    `held by none`. True when said. Never raises."""
     try:
-        held = holders(root)
-        if not said_change(root, "skip %s %s" % (goal, task), held):
+        line = cannot_move_line(root, goal, task)
+        if not said_change(root, "skip %s %s" % (goal, task), line + "|" + holders(root)):
             return False
-        out(LINE_CANNOT_MOVE % (goal, task, open_count(root), MAX_OPEN, held))
+        out(line)
         return True
     except Exception:  # noqa: BLE001
         return False
@@ -733,6 +737,41 @@ def behind(root, goal, task, reason) -> str | None:
     if key is None:
         return None
     return "%s %s (%s)" % tuple(key.split(" ", 2))
+
+
+WAIT_BEHIND = "waits behind older %s, which is fed first"
+WAIT_NEXT = "waits for the next pass to take it (no gap row is held and no older wait is ahead)"
+WAIT_FULL = "waits for a free gap row (%d of %d open, held by %s)"
+
+
+def wait_clause(root, goal, task, word) -> str:
+    """G-0706c (E37-02): the one sentence that says WHY a task waits for a gap row, so no line prints `0 of 5 open, held by none` beside a refusal.
+    A full table names its holders; no full table and an older wait ahead names that wait (head of line, `behind`); neither is the next pass
+    (the refusal was a moment ago). Fixed words, ids and numbers. Reads only; never raises."""
+    try:
+        if not is_full(root):
+            older = behind(root, goal, task, word)
+            return WAIT_BEHIND % older if older else WAIT_NEXT
+        return WAIT_FULL % (open_count(root), MAX_OPEN, holders(root))
+    except Exception:  # noqa: BLE001  a notice never fails for this
+        return WAIT_FULL % (MAX_OPEN, MAX_OPEN, "unknown")
+
+
+def cannot_move_line(root, goal, task, word=None) -> str:
+    """G-0706c (E37-02): the `Vote skipped` line of a wait whose vote can change nothing yet, with the true cause (`wait_clause`). The word is the
+    task's own reason unless given. Never raises."""
+    try:
+        if word is None:
+            from umwayi import goalstate as gs
+            try:
+                word = gs.read_task(Path(root), goal, task).get("reason") or ""
+            except Exception:  # noqa: BLE001  no record of the task: the table alone says it
+                word = ""
+        clause = wait_clause(root, goal, task, word)
+        tail = "that wait is fed or skipped" if clause.startswith("waits behind") else "the next pass takes it" if clause == WAIT_NEXT else "a slot frees"
+        return "Vote skipped: goal %s task %s %s. It is voted when %s." % (goal, task, clause, tail)
+    except Exception:  # noqa: BLE001
+        return "Vote skipped: goal %s task %s waits for a gap row. It is voted when a slot frees." % (goal, task)
 
 
 def _unfed(root, parts, got) -> bool:

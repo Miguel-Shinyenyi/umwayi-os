@@ -8117,7 +8117,7 @@ class _PlanRun(_Run):
         argv[argv.index("--cap-uu") + 1] = str(cap)
         argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
         prompt = planning_prompt(self.g["text"], nonce, repo, feedback + lines, sizes, places,
-                                   own=_planning_own_display(self.root), test_command=_project_command(self.root))
+                                   own=_planning_own_display(self.root), test_command=_project_command(self.root), **self.replan_extras(agent))
         res = self.run_child("guide", argv, prompt, None, cap, before, agent, None)
         spent = int(first_res.spent_uu or 0) + int(res.spent_uu or 0)
         word = self.plan_word(res, nonce)
@@ -8166,7 +8166,7 @@ class _PlanRun(_Run):
             except AttributeError:
                 pass
         prompt = planning_prompt(self.g["text"], nonce, repo, list(feedback) + [line], sizes, places,
-                                 own=_planning_own_display(self.root), test_command=_project_command(self.root))
+                                 own=_planning_own_display(self.root), test_command=_project_command(self.root), **self.replan_extras(agent))
         second = self.run_child("guide", argv, prompt, None, cap, before, agent, None)
         spent = int(res.spent_uu or 0) + int(second.spent_uu or 0)
         word = self.plan_word(second, nonce)
@@ -8221,13 +8221,14 @@ class _PlanRun(_Run):
         argv[argv.index("--cap-uu") + 1] = str(cap)
         argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
         prompt = planning_prompt(self.g["text"], nonce, repo, feedback + lines, sizes, places,
-                                   own=_planning_own_display(self.root), test_command=_project_command(self.root))
+                                   own=_planning_own_display(self.root), test_command=_project_command(self.root), **self.replan_extras(agent))
         res = self.run_child("guide", argv, prompt, None, cap, before, agent, None)
-        kept = {name: getattr(self, name, None) for name in
+        kept ={name: getattr(self, name, None) for name in
                 ("refused_context", "refused_protected", "refused_ruled", "refused_shape", "refused_ask", "refused_size", "refused_exit",
                  "refused_requests", "refused_max_turns", "refused_last")}
         word = self.plan_word(res, nonce)
         if word is not None:
+            said = self.second_answer_line(word, "the first valid plan stands")  # G-0706c (E37-19): read before the first refusal's words are put back
             self.packets = first
             for name, value in kept.items():
                 if value is None:
@@ -8237,7 +8238,7 @@ class _PlanRun(_Run):
                         pass
                 else:
                     setattr(self, name, value)
-            self.say("The guide's second answer was not usable, so the first valid plan stands.")
+            self.say(said)
             return dataclasses.replace(first_res, spent_uu=int(first_res.spent_uu or 0) + int(res.spent_uu or 0)), None
         return dataclasses.replace(res, spent_uu=int(first_res.spent_uu or 0) + int(res.spent_uu or 0)), None
 
@@ -8261,22 +8262,47 @@ class _PlanRun(_Run):
         argv[argv.index("--cap-uu") + 1] = str(cap)
         argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
         prompt = planning_prompt(self.g["text"], nonce, repo, list(feedback) + lines, sizes, places,
-                                 own=_planning_own_display(self.root), test_command=_project_command(self.root))
+                                 own=_planning_own_display(self.root), test_command=_project_command(self.root), **self.replan_extras(agent))
         res = self.run_child("guide", argv, prompt, None, cap, before, agent, None)
         kept = {name: getattr(self, name, None) for name in
                 ("refused_context", "refused_protected", "refused_ruled", "refused_shape", "refused_ask", "refused_size", "refused_exit",
                  "refused_requests", "refused_max_turns", "refused_last")}
         spent = int(first_res.spent_uu or 0) + int(res.spent_uu or 0)
-        if self.plan_word(res, nonce) is not None:
+        word = self.plan_word(res, nonce)
+        if word is not None:
+            said = self.second_answer_line(word, "the first valid plan stands")  # G-0706c (E37-19, Q-1489): the refusal word of the second answer
             self.packets = first
             for name, value in kept.items():
                 if value is None:
                     self.__dict__.pop(name, None)
                 else:
                     setattr(self, name, value)
-            self.say("The guide's second answer was not usable, so the first valid plan stands.")
+            self.say(said)
             return dataclasses.replace(first_res, spent_uu=spent), None
         return dataclasses.replace(res, spent_uu=spent), None
+
+    def replan_extras(self, agent) -> dict:
+        """G-0706c (E37-19, Q-1489: the second guide answer of `replan_for_overlap` and `replan_for_faults` was never usable, four times of four in e2e37): the
+        FIRST plan prompt carries the stored research block (and the line that asks for the key `sources`) and the failure context; the replan prompts
+        left both out, so a good second plan had no `sources` line and `plan_word` refused it as `no_research`. The replans now carry the same two parts
+        as the first prompt. A fault in reading either part gives none (the replan goes on as before). Never raises."""
+        try:
+            return {"failures": failurectx.text(self.root) + self.replan_data(agent), "research_text": self.research_text()}
+        except Exception:  # noqa: BLE001  a replan goes on without the extras
+            return {}
+
+    def second_answer_line(self, word, stands) -> str:
+        """G-0706c (E37-19, Q-1489: `The guide's second answer was not usable` four times in e2e37 and no word of why): the fixed word that refused the second
+        answer, and for a helper that ended with an exit code its exit code and the last line as plain words (`refused_exit`, `refused_last`, set by
+        `plan_word` for the second run). Fixed words and numbers only. Never raises."""
+        try:
+            more = ""
+            if word == "builder":
+                code, last = getattr(self, "refused_exit", None), getattr(self, "refused_last", None)
+                more = (f", exit {code}" if code is not None else "") + (f", last line: {last}" if last else "")
+            return f"The guide's second answer was not usable ({word}{more}), so {stands}."
+        except Exception:  # noqa: BLE001  a line never stops a plan
+            return f"The guide's second answer was not usable, so {stands}."
 
     def replan_cap(self, agent, platform, spent_uu, stands="the first valid plan stands"):
         """(cap, before) for the one replan run, or (None, None) when the plan budget left does not cover it. The cap
