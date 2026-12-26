@@ -836,7 +836,13 @@ SIGNIN_FIX_LINE = ("Sign in needed for: %s. Fix: open `modal shell deploy/modal_
                   "the next slice reads the sign ins and goes on by itself (docs/modal-deploy.md)")
 
 
-def signin_lines(project, states, by_cli, out, refused=None, absent=(), said=None) -> None:
+def cause_line(project_id, cli, cause, detail, seconds=None) -> str:
+    """G-0706g: the `Sign-in check` line of a CLI whose probe failed for a reason that is not a missing sign in: the exact issue, never `not signed in`."""
+    from umwayi import failcause
+    return f"project {project_id}: Sign-in check: " + failcause.line(cli, cause, detail, seconds)
+
+
+def signin_lines(project, states, by_cli, out, refused=None, absent=(), said=None, causes=None) -> None:
     """G-0585: one `Sign-in check: NAME signed in|not signed in|not known` line for each CLI the slice looked at: a CLI in `states` (the exit code of its
     own status command, no output read) says signed in or not signed in; a CLI that has agents but no state (no status command, a late or refused
     answer) says not known. Names and fixed words only.
@@ -854,8 +860,14 @@ def signin_lines(project, states, by_cli, out, refused=None, absent=(), said=Non
         if cli in absent:  # G-0666c (e2e31 B2): one word for a helper whose program is not in the image
             out(SIGNIN_ABSENT_LINE % (project.id, cli, HERMES_HASH_WORDS if cli == "hermes" and hermes_hash_changed() else ""))
             continue
+        why = (causes or {}).get(cli)
+        if why and why[0] not in ("signed_in_ok", "not_signed_in", "out_of_usage", "not_installed") and not cli.startswith("bedrock"):  # G-0706g: timeout, crash, model, network, rate limit, bare failure: its own line
+            out(cause_line(project.id, cli, why[0], why[1], why[2]))
+            continue
         if isinstance(states.get(cli), str):  # G-0655: a probe that answered 402: signed in, out of free usage
-            out(f"project {project.id}: Sign-in check: {cli} {states[cli]} (not a sign in problem); its agents are not drawn until the usage comes back")
+            back = f"resets {why[1]}" if why and why[0] == "out_of_usage" and why[1] else "no reset time given" if why and why[0] == "out_of_usage" else ""  # G-0706g: say when it comes back
+            out(f"project {project.id}: Sign-in check: {cli} {states[cli]} (not a sign in problem"
+                + (f"; {back}" if back else "") + "); its agents are not drawn until the usage comes back")
             continue
         if cli.startswith("bedrock") and cli not in states:  # G-0671 (e2e31 Q-1321): a Bedrock route is never probed, so say why and what to do
             out(f"project {project.id}: Sign-in check: {cli} not known (never probed by the project user: its credentials sit with the Bedrock credential "
@@ -927,10 +939,11 @@ def signin_probe(project, environ, which, runner=None, direct=False):
             return None
         env = status_env(cli, environ or {}, project)
         env.update(signin_assist.PROBE_ENV)
-        word = signin_assist.state_of(cli, project.home, env, runner_as_user, which, wait=time.sleep)
+        word = signin_assist.state_of(cli, project.home, env, runner_as_user, which, wait=time.sleep, causes=probe.causes)  # G-0706g: the cause is kept for the exact line
         if word == signin_assist.OUT_OF_USAGE:
             return word  # G-0655: not a sign in problem: `signin_marks` marks a usage limit, and no sign in notice goes out
         return True if word == signin_assist.SIGNED else (False if word == signin_assist.NOT_SIGNED else None)
+    probe.causes = {}  # G-0706g: `{cli: (cause, detail, seconds)}` of `umwayi/failcause.py`, read by `signin_lines`
     return probe
 
 
@@ -1097,7 +1110,7 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None, prob
                     states[cli] = seen
         if not absent and "hermes" in by_cli and not os.path.isdir(HERMES_DIR):  # G-0666c: the driver's call names none; the same test as `hermes_handoff`
             absent = ("hermes",)
-        signin_lines(project, states, by_cli, out, refused, absent, said)  # G-0585: the owner sees one line per checked CLI (G-0674b: not again what the early pass said)
+        signin_lines(project, states, by_cli, out, refused, absent, said, causes=getattr(probe, "causes", None))  # G-0585: the owner sees one line per checked CLI (G-0674b: not again what the early pass said)
         shown = True
         if told is not None:
             told.append(True)

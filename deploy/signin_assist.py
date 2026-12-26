@@ -32,6 +32,7 @@ import subprocess
 import sys
 
 from deploy import snapshot
+from umwayi import failcause
 
 LOGINS = "/logins"
 USER_ID = re.compile(r"[0-9a-f]{16}")
@@ -45,6 +46,9 @@ USAGE_402 = re.compile(r"(?i)\b402\b|free usage|payment required|usage limit rea
 SIGNIN_WORDS = re.compile(r"(?i)not\s+(?:logged|signed)\s*in|log ?in (?:again|required)|unauthori[sz]ed|\b401\b")
 RESETS_IN = re.compile(r"(?i)resets? in\s+(?:(\d+)\s*d(?:ays?)?\s*)?(?:(\d+)\s*h(?:ours?)?)?\s*(?:(\d+)\s*m(?:in\w*)?)?")  # E37-25: "Resets in 123h33m30s"
 MAX_TEXT = 16 * 1024
+# G-0706g: the state of each cause of `failcause.classify`. Only not_signed_in gives NOT_SIGNED, so only it may mark a CLI `sign_in` or delete login files.
+STATE_OF_CAUSE = {failcause.SIGNED_IN_OK: SIGNED, failcause.NOT_SIGNED_IN: NOT_SIGNED, failcause.OUT_OF_USAGE: OUT_OF_USAGE,
+                  failcause.MODEL_UNAVAILABLE: OUT_OF_USAGE}  # G-0661 pin: "Model unavailable on Free" is a plan limit: a usage mark, never a sign in mark
 PROGRAM = {"cursor": "agent", "bedrock": "aws"}  # the program of a CLI when its name is not the program's
 
 # CLI -> argv words after the program for the interactive login (each from the CLI's own help or the docs of docs/modal-deploy.md).
@@ -162,51 +166,59 @@ def run_status(argv, env, runner=subprocess.run, timeout=TIMEOUT_S):
 
 
 def judge(code, text, timed_out=False) -> str:
-    """SIGNED only for exit 0 with the word ok in the answer; NOT_SIGNED for a non-zero exit; else UNKNOWN. Pure."""
-    if timed_out or code is None:
-        return UNKNOWN
-    if code != 0:
-        return NOT_SIGNED
-    return SIGNED if OK_WORD.search(text or "") else UNKNOWN
+    """G-0706g: by `umwayi/failcause.py`. SIGNED for exit 0 with the word ok; NOT_SIGNED only when the text holds a real sign in word (a bare
+    non-zero exit, a timeout, a crash or a usage limit is never NOT_SIGNED); OUT_OF_USAGE for a usage limit; else UNKNOWN. Pure."""
+    return STATE_OF_CAUSE.get(failcause.classify("", code, text, timed_out)[0], UNKNOWN)
 
 
 def reset_hours(text):
     """E37-25: whole hours from a `Resets in 123h33m30s` phrase of a usage limit text, or None. Pure."""
-    m = RESETS_IN.search(text or "")
-    if not m or not any(m.groups()):
-        return None
-    d, h, mi = (int(g) if g else 0 for g in m.groups())
-    return d * 24 + h + (1 if mi >= 30 else 0)
+    return failcause.reset_hours(text)
 
 
-def state_of(cli, home, env, runner=subprocess.run, which=None, wait=None, notes=None) -> str:
-    """SIGNED, NOT_SIGNED or UNKNOWN for one CLI, by a real probe. A file is never read as proof. Prints nothing. `wait(seconds)` is the pause between the
-    asks of a failed usage refresh (G-0681e)."""
+def _say(cli, code, text, timed, notes, causes, seconds):
+    """G-0706g: classify one finished call, keep the cause for the printed line, return the state of the cause."""
+    cause, detail = failcause.classify(cli, code, text, timed)
+    if causes is not None:
+        causes[cli] = (cause, detail, seconds)
+    if cause == failcause.OUT_OF_USAGE and notes is not None:
+        notes[cli] = reset_hours(text)  # E37-25: the hours to the reset, for the printed line
+    return STATE_OF_CAUSE.get(cause, UNKNOWN)
+
+
+def state_of(cli, home, env, runner=subprocess.run, which=None, wait=None, notes=None, causes=None) -> str:
+    """SIGNED, NOT_SIGNED, OUT_OF_USAGE or UNKNOWN for one CLI, by a real probe. A file is never read as proof. Prints nothing. `wait(seconds)` is the
+    pause between the asks of a failed usage refresh (G-0681e). G-0706g: the state comes from `failcause.classify`; `causes[cli]` receives
+    `(cause, detail, seconds)` so a caller can print the exact issue. Only the cause not_signed_in gives NOT_SIGNED."""
     program = PROGRAM.get(cli, cli)
     path = (which or _which)(program)
     if path is None:
+        if causes is not None:
+            causes[cli] = (failcause.NOT_INSTALLED, "program not found", None)
         return UNKNOWN  # not installed in this image: nothing to sign in
     if cli in EXIT_STATUS:
         for attempt in range(1 + USAGE_RETRIES):  # G-0681e (e2e33 A2): a failed usage refresh is asked again by itself, then it stays not known
             code, _text, timed = run_status([path, *EXIT_STATUS[cli]], env, runner)
             if timed or code is None:
-                return UNKNOWN
+                return _say(cli, code, _text, timed, notes, causes, TIMEOUT_S)
             if code != 0 and "usage refresh failed" in (_text or "").lower() and not re.search(r"(?i)not\s+(?:logged|signed)\s*in|login", _text or ""):
                 if attempt < USAGE_RETRIES:
                     if wait is not None:
                         wait(USAGE_RETRY_S)  # the caller of a real probe passes `time.sleep`; a test passes nothing
                     continue
+                if causes is not None:
+                    causes[cli] = (failcause.UNKNOWN, "usage refresh failed (the vendor did not answer)", None)
                 return UNKNOWN  # G-0647: a failed usage call is not proof of a missing sign in
             break
-        return SIGNED if code == 0 else NOT_SIGNED
+        if code == 0:
+            if causes is not None:
+                causes[cli] = (failcause.SIGNED_IN_OK, "", None)
+            return SIGNED
+        return _say(cli, code, _text, False, notes, causes, None)  # G-0706g: a non-zero `muse usage` is not signed in only when its text says so
     if cli in PROBE:
         from umwayi import agents  # G-0668 (Q-1357): the probe runs with the environment of a real run: no GH_TOKEN, GITHUB_TOKEN or other credential name
         code, text, timed = run_status([path, *PROBE[cli]], agents.route_env(env), runner, timeout=PROBE_TIMEOUT_S)
-        if code not in (0, None) and not timed and USAGE_402.search(text or "") and not SIGNIN_WORDS.search(text or ""):
-            if notes is not None:
-                notes[cli] = reset_hours(text)  # E37-25: the hours to the reset, for the printed line
-            return OUT_OF_USAGE  # G-0655: a helper that answers 402 is signed in and out of free usage: no sign in notice helps it
-        return judge(code, text, timed)
+        return _say(cli, code, text, timed, notes, causes, PROBE_TIMEOUT_S)
     return UNKNOWN  # no probe for this CLI here: never signed in by a file
 
 
@@ -257,14 +269,17 @@ def main(argv=None, environ=None, out=print, ask=input, tty=None, runner=subproc
     env = dict(env0, HOME=home, NO_OPEN_BROWSER="1", VIBE_TOKEN_STORE="file", FACTORY_DISABLE_KEYRING="1")  # `agent login --help`: Cursor opens no browser with it
     interactive = (sys.stdin.isatty() if tty is None else tty) and not check_only
     names = [c for c in ORDER if only is None or c in only]
-    notes = {}
-    rows = [(c, state_of(c, home, env, runner, which, notes=notes)) for c in names]
+    notes, causes = {}, {}
+    rows = [(c, state_of(c, home, env, runner, which, notes=notes, causes=causes)) for c in names]
     for line in report(rows):
         out(line)
     for cli, state in rows:
-        if state == OUT_OF_USAGE:  # E37-25: a usage limit is not a sign in problem: say so, with the reset time when the text has it
+        if state == OUT_OF_USAGE and causes.get(cli, (None,))[0] == failcause.OUT_OF_USAGE:  # E37-25: a usage limit is not a sign in problem: say so, with the reset time when the text has it
             hours = notes.get(cli)
             out(f"{cli}: out of usage" + (f", resets in about {hours} h" if hours is not None else "") + ". Signed in: no sign in and no login file change is needed.")
+        elif cli in causes and causes[cli][0] not in (failcause.SIGNED_IN_OK, failcause.NOT_SIGNED_IN):  # G-0706g: every other cause says its own exact issue
+            cause, detail, seconds = causes[cli]
+            out(failcause.line(cli, cause, detail, seconds))
     for cli, why in NO_LOGIN.items():
         if cli in names:
             out(f"{cli}: {why}.")
