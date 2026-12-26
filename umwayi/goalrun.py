@@ -2906,6 +2906,9 @@ PROXY_BODY_HAS = "is missing or too big"  # the old line for every body refusal;
 CAP_PARK_CAUSE = "worktree_cap_wait"  # G-0703b (Q-1434): in shadow mode a task met the cap of worktrees: it stays queued for the next slice
 ROUTE_PAUSE_ROLE = "bedrock route"  # G-0703b (Q-1444): the role word of the one pause entry of a throttled Bedrock route
 _ROUTE_PAUSE = {"until": 0}  # one deadline for the whole process: a second task that meets the same throttle waits for it and prints no second line
+ROUTE_WORD = "bedrock_route"  # G-0706a (NEW-A-01, NEW-C-01): the redraw word of a builder whose Bedrock route is throttled: another platform takes the work on at once
+ROUTE_PAUSE_BASE_S, ROUTE_PAUSE_MAX_S = 60, 600  # G-0706a: the first shared wait is a minute and doubles for each pause with no answer 200 between (Kubernetes Job back-off, capped at ten minutes as the proxy caps its own wait)
+END_ASK = threading.Event()  # G-0706a (NEW-C-02): set by the loop's end ask (SIGUSR1, `goalloop._drain_signal`): a paused build is released at once
 
 
 def proxy_body_line(reader):
@@ -4009,7 +4012,14 @@ class _Run:
                 # and the restart counts no try.
                 throttles += 1
                 earlier += res.spent_uu
-                stopped = self.route_pause(role, throttles)
+                wait = self.route_open(role, throttles)
+                # G-0706a (NEW-C-01, NEW-A-01): while the route is paused another platform builds. The task goes on at once with the next agent
+                # that is not on Bedrock (same worktree, no try counted); only with none to draw does this run wait out the pause.
+                took = self.limit_swap(role, agent, res, redraw=ROUTE_WORD) if role in ("builder", "tester") else None
+                if took is not None:
+                    argv, prompt, cap, before, agent = took
+                    continue
+                stopped = self.route_wait(wait)
                 if stopped:
                     return dataclasses.replace(res, why=stopped, spent_uu=earlier)
                 cap, before = self.step_budget(role, agent, self.platform_of(agent))
@@ -4017,6 +4027,8 @@ class _Run:
                 argv[argv.index("--cap-uu") + 1] = str(cap)
                 argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
                 continue
+            if res.code == 0 and role in ("builder", "tester") and self.bedrock_run_ok(agent):
+                self.route_clear()  # G-0706a (NEW-C-01): an answer 200 of the proxy ends the route pause now, not after a fixed wait
             if usage is not None and role == "builder" and n == 0:
                 self.seat_limited(agent)  # G-0332: no effect unless the builders are seated
             elif (role == "builder" and n == 0 and res.code not in (0, 3) and res.why is None
@@ -4107,7 +4119,10 @@ class _Run:
             self.__dict__["_seat_changed"] = True
             self.__dict__["_seat_from"] = agent
             self.__dict__.pop("_seated", None)
-        if redraw is not None:  # G-0585: not a swap of the builder and not a usage limit: the role is drawn again from the agents that are ready
+        if redraw == ROUTE_WORD:  # G-0706a (NEW-C-01): the Bedrock route is paused; the work goes on with an agent of another platform
+            self.say(f"Route swap: the Bedrock route is paused, so {new} takes the {role} work of goal {self.goal} task {self.task} from {agent} at once "
+                     "in the same worktree. No try is counted.")
+        elif redraw is not None:  # G-0585: not a swap of the builder and not a usage limit: the role is drawn again from the agents that are ready
             self.say(f"Role re-draw: the {role} helper {agent} of goal {self.goal} task {self.task} was refused ({redraw}), so {new} takes the {role} "
                      "work, drawn from the agents that are ready. No try is counted.")
         else:
@@ -4140,7 +4155,7 @@ class _Run:
         from umwayi import datarule, modelturn, rolerotation, roleseats
         loaded = agents.load(self.root)
         old = agents.find(loaded, agent)
-        if redraw is not None:
+        if redraw is not None and redraw != ROUTE_WORD:  # G-0706a: a paused route marks no agent (nothing is wrong with it)
             now = int(self.env.now())
             roleseats.mark_not_ready(self.root, agent, redraw if redraw != "not_started" else "exit_2", "", now=now, cli=old.platform)
         tail = "\n".join(str(x) for x in list(getattr(res.reader, "tail", []) or [])[-20:])
@@ -4148,7 +4163,7 @@ class _Run:
         if isinstance(named, int) and 10**9 <= named < 10**10:
             tail += "\nreset at %d" % named
         now = int(self.env.now()) if hasattr(self.env, "now") else int(time.time())
-        if redraw is None:
+        if redraw is None:  # a usage limit only (a refusal or a paused route notes none)
             modelturn.note_usage_limit(self.root, agent, str(self.env.when())[:10], platform=old.platform, text=tail, now=now)
         taken = {self.canon(self.g.get("guide")), self.canon(self.g.get("tester")), self.canon(self.g.get("builder"))}
         taken |= {self.__dict__.get("_limit_agents", {}).get(r) for r in ("builder", "tester")}
@@ -4168,6 +4183,8 @@ class _Run:
             other = agents.find(loaded, name)
             if name == agent or other.platform == old.platform or name in keep:
                 continue
+            if redraw == ROUTE_WORD and name in roleseats.bedrock_names(self.root):
+                continue  # G-0706a: the whole Bedrock route is throttled, so no Bedrock agent takes the work
             if role == "tester" and name == self.agent_of("builder"):
                 continue
             if not datarule.reads_user_text(self.root, name):
@@ -4209,29 +4226,67 @@ class _Run:
         except Exception:  # noqa: BLE001
             return False
 
+    def bedrock_run_ok(self, agent):
+        """G-0706a: True in shadow mode for a Bedrock agent while a route pause is set (so the check costs one file read only then). Never raises."""
+        try:
+            from umwayi import roleseats
+            if _ROUTE_PAUSE["until"] == 0 and roleseats.route_pause_read(self.root) == (0, 0):
+                return False
+            return _shadow_root(self.root) and agent in roleseats.bedrock_names(self.root)
+        except Exception:  # noqa: BLE001
+            return False
+
     def route_pause(self, role, n):
-        """G-0703b (Q-1444): one pause for the whole Bedrock route, in the manner of `usage_pause`: one logbook entry (`usagepause.entry`, role word
-        `bedrock route`), ONE line, a wait in slices of a second, no try counted. The deadline is shared (`_ROUTE_PAUSE`): a task that meets the same
-        throttle while the pause runs waits for it and writes no second entry or line, as every model waits behind one breaker. Returns None when
-        the wait is over, or the word of what ended it (as `usage_pause`)."""
+        """G-0703b (Q-1444): one pause for the whole Bedrock route (`route_open`, then `route_wait`). Returns None when the wait is over, or the word of
+        what ended it (as `usage_pause`)."""
+        return self.route_wait(self.route_open(role, n))
+
+    def route_open(self, role, n):
+        """G-0703b (Q-1444), G-0706a (NEW-C-01): the pause of the whole Bedrock route, in the manner of `usage_pause`: one logbook entry (`usagepause.entry`,
+        role word `bedrock route`) and ONE line. The deadline is shared by every loop process of the root (`roleseats.ROUTE_PAUSE_FILE`, and `_ROUTE_PAUSE`
+        in this process): a task that meets the same throttle while the pause runs waits for it and writes no second entry or line, as every model
+        waits behind one breaker. The wait is a back-off, not a fixed 30 minutes: 60 s, 120 s, 240 s ... capped at ten minutes, for each pause with no
+        answer 200 between (`route_clear`). While it runs the draws leave the Bedrock agents out (`roleseats.route_paused_names`). Returns the seconds."""
+        from umwayi import roleseats
         e = self.env
         now = int(e.now())
-        if now < _ROUTE_PAUSE["until"]:
-            wait = _ROUTE_PAUSE["until"] - now
-        else:
-            wait = usagepause.wait_s(0, now)
-            _ROUTE_PAUSE["until"] = now + wait
-            with self.locked():
-                try:
-                    logbook.append(self.root, usagepause.entry(e.when(), now, self.goal, self.task_or_none(), ROUTE_PAUSE_ROLE, n, wait))
-                except UmwayiError:
-                    self.say(RECORD_FAILED)
-                    raise _Done(Outcome(2, "", "", "record")) from None
-            self.say(f"Bedrock route paused: the proxy still answered 429 after its own retries, so the account is throttled and every model waits. "
-                     f"Pause {n} of {usagepause.MAX_PAUSES}: the {role} helper of goal {self.goal} starts again in {wait // 60} min. "
-                     "No model is benched and no try is counted.")
-        for _ in range(wait):
-            if e.stop.is_set():
+        until, level = roleseats.route_pause_read(self.root)
+        until = max(until, _ROUTE_PAUSE["until"])
+        if now < until:
+            return until - now
+        level += 1
+        wait = min(ROUTE_PAUSE_MAX_S, ROUTE_PAUSE_BASE_S * 2 ** (level - 1))
+        _ROUTE_PAUSE["until"] = now + wait
+        roleseats.route_pause_write(self.root, now + wait, level)
+        with self.locked():
+            try:
+                logbook.append(self.root, usagepause.entry(e.when(), now, self.goal, self.task_or_none(), ROUTE_PAUSE_ROLE, n, wait))
+            except UmwayiError:
+                self.say(RECORD_FAILED)
+                raise _Done(Outcome(2, "", "", "record")) from None
+        self.say(f"Bedrock route paused: the proxy still answered 429 after its own retries, so the account is throttled and every Bedrock model waits. "
+                 f"Pause {n} of {usagepause.MAX_PAUSES}: the {role} helper of goal {self.goal} starts again in {wait} s, or when the proxy answers 200 "
+                 "again. Other platforms build meanwhile. No model is benched and no try is counted.")
+        return wait
+
+    def route_clear(self):
+        """G-0706a (NEW-C-01): a Bedrock run ended with code 0, so the proxy answers 200 again: the pause and its level end for every waiter and every draw.
+        True when a pause was cleared (one line)."""
+        from umwayi import roleseats
+        if _ROUTE_PAUSE["until"] == 0 and roleseats.route_pause_read(self.root) == (0, 0):
+            return False
+        _ROUTE_PAUSE["until"] = 0
+        roleseats.route_pause_write(self.root, 0, 0)
+        self.say("Bedrock route open again: the proxy answered 200, so the pause ended and the Bedrock agents are drawn again.")
+        return True
+
+    def route_wait(self, wait):
+        """Wait out a route pause in slices of a second. Ends early when a run clears it (`route_clear`), or at the loop's end ask (`END_ASK`: the build
+        is released and kept, NEW-C-02). Returns None when the wait is over, or the word of what ended it."""
+        from umwayi import roleseats
+        e = self.env
+        for _ in range(int(wait)):
+            if e.stop.is_set() or END_ASK.is_set():
                 return "signal"
             if kill.stopped(kill.state(self.root)):
                 return "kill"
@@ -4239,6 +4294,8 @@ class _Run:
                 return "owner"
             if _time_up():
                 return "repair_time"
+            if _ROUTE_PAUSE["until"] == 0 and roleseats.route_pause_read(self.root)[0] == 0:
+                return None  # cleared by a run that got an answer 200
             e.sleep(1)
         return None
 
@@ -4256,7 +4313,7 @@ class _Run:
         self.say(f"Usage limit: the {role} helper of goal {self.goal} stopped at its usage limit. Pause {n} of "
                  f"{usagepause.MAX_PAUSES}: it starts again in {wait // 60} min. No try is counted.")
         for _ in range(wait):
-            if e.stop.is_set():
+            if e.stop.is_set() or END_ASK.is_set():  # G-0706a (NEW-C-02): the loop's end ask releases a paused build
                 return "signal"
             if kill.stopped(kill.state(self.root)):
                 return "kill"
