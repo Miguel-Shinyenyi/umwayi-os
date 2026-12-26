@@ -2950,6 +2950,9 @@ def _fix_blocked_line(head, events, n, who=(None, None), shadow=False):
             return (f"{head}: a tool was blocked: {what}{by}: no rule of that platform matches the call, so the default {rules.ASK} applied "
                     "and no person is there to answer; the call never ran. The builder is out for the slice and the next try draws another.",)
         return (f"{head}: a tool was blocked: {what}{by}: no rule matched, so the default {rules.ASK} applies; the builder was told.",)
+    if goalfix.is_chain_block(b):  # G-0705a (E37-06): name the allowed form, not only that the builder was told
+        return (f"{head}: a tool was blocked: {what} by rule {b['rule']}{by}: the builder was told the allowed form, one command per call with no cd, "
+                "no pipe and no &&.",)
     return (f"{head}: a tool was blocked: {what} by rule {b['rule']}{by}: the builder was told.",)  # G-0696a (S2-04): the named form names the builder too
 
 
