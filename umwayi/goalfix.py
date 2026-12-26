@@ -605,6 +605,10 @@ def exit_cause_lines(root, goal, task, role, agent, cause, code, tail, usage=Fal
             said = [w for w in (gs.last_line_words([x], 120, slash=True) for x in (own or [x for x in (err or ()) if isinstance(x, str)])[-3:]) if w]
             if said:
                 last = " / ".join(said)
+        if not last:  # G-0711b (E38-20, e2e38 `last line: ` empty): the helper printed no line to stdout, so its error lines say what happened
+            said = [w for w in (gs.last_line_words([x], 120, slash=True) for x in [x for x in (err or ()) if isinstance(x, str) and x.strip()][-2:]) if w]
+            if said:
+                last = " / ".join(said)
         why = refusalnote.exit_word(code, list(tail or ()) + list(err or ()), usage) if code == 2 else None  # G-0574: a fixed word for exit 2, never helper text
         lines = [f"Goal {goal} task {task}: the {role} run refused: "
                  + refusalnote.describe(agent, platform, cause, code if isinstance(code, int) else None, last, why=why)]

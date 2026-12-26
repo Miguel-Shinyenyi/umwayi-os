@@ -1323,6 +1323,22 @@ def plan_share_lines(root, goal, packets) -> list:
             "goals build one after the other." for other, files in found[:3] if all(isinstance(f, str) and f.isprintable() for f in files)]
 
 
+def plan_only_gap_text(goal_text, packets) -> bool:
+    """G-0711b (E38-30, e2e38: five plans from gap rows only reworded `gapfeed.py` and `goalloop.py`, none made the stuck task pass): True when the
+    goal text is a gap row whose task ended as `already_done` (`gapfeed.ALREADY_DONE_MARK`) and every file of every task of the plan is one of
+    `gapfeed.GAP_TEXT_FILES` or a test file of them. Such a plan cannot close the task. False for any other plan and for a plan with no file. Never raises."""
+    try:
+        from umwayi import gapfeed  # late
+        if not isinstance(goal_text, str) or gapfeed.ALREADY_DONE_MARK not in goal_text:
+            return False
+        files = [f for p in packets or () for f in p.files]
+        if not files:
+            return False
+        return all(f in gapfeed.GAP_TEXT_FILES or (f.startswith("tests/") and any(o in Path(f).name for o in ("gapfeed", "goalloop", "gap_"))) for f in files)
+    except Exception:  # noqa: BLE001  a plan the rule cannot read stands
+        return False
+
+
 def plan_fault_lines(worktree, packets, goal_text=""):
     """The data block that sends a plan back to the planner once: the fixed fault lines (`planfiles.faults`) of its
     tasks, or [] when the plan has no hard fault. Only a listed file that is not in the tree and that the task does
@@ -2106,10 +2122,14 @@ def _cap_reading(u, platform, cap):
     return budget.cap_doomed_reading(u, platform, units.limit_micros(cap))
 
 
-def cause_of_exit(code, saw_timeout=False, saw_budget=False, role="builder"):
+def cause_of_exit(code, saw_timeout=False, saw_budget=False, role="builder", why=None):
     """The cause for the exit code of `agent run` that is not 0 (W9.R7.8): 3 asks the owner, 2 fails the run, 64 is a
     config problem. Anything else (a signal, 1, a code that `agent run` never gives) fails the run: closed. A failing exit
-    of the tester or the check is named by its role (F2 of G-0012), so it is not reported as the builder's."""
+    of the tester or the check is named by its role (F2 of G-0012), so it is not reported as the builder's.
+    G-0711b (E38-20, e2e38: `exit cause: log_fault` was counted as `agent_exit_2` and used the third fix try): `why` is the fixed word of
+    `refusalnote.exit_word`; exit 2 with `log_fault` is the cause `log_fault`, an uncounted fix try (`_FixRun.move`) that restarts free."""
+    if code == 2 and why == "log_fault" and role == "builder":
+        return "log_fault"
     if code == 3:
         return "task_budget_spent" if saw_budget else "agent_exit_3"
     if code == 64:
@@ -4897,7 +4917,8 @@ class _Run:
     def after_exit(self, res, role="builder"):
         if res.code != 0:
             self.end_on_proxy_body(role, res)  # G-0703b (Q-1443): a refused body is the proxy's limit; no readiness mark, no network class
-            cause = cause_of_exit(res.code, res.reader.saw_timeout, res.reader.saw_budget, role)
+            word = refusalnote.exit_word(res.code, list(getattr(res.reader, "tail", None) or []) + list(getattr(res.reader, "err_tail", None) or []), getattr(res.reader, "usage", None) is not None) if res.code == 2 else None
+            cause = cause_of_exit(res.code, res.reader.saw_timeout, res.reader.saw_budget, role, why=word)  # G-0711b (E38-20)
             # Q-0189: the exit code itself, which the cause word hides (2, 1, a signal), in the owner's why file
             klass = _exit_class_of(res)
             self.keep_why([f"{role} helper ended with exit code {res.code if isinstance(res.code, int) else 'none'} ({cause})",
@@ -4907,7 +4928,6 @@ class _Run:
             _bench_refused_repeats(self, role, outcome)  # G-0687c (R3-10)
             self.say(f"Goal {self.goal} task {self.task}: the {role} run ended with exit code "
                      f"{res.code if isinstance(res.code, int) else 'none'} ({cause}, exit class {klass}).")  # G-0430: the class word, never the text
-            word = refusalnote.exit_word(res.code, list(getattr(res.reader, "tail", None) or []) + list(getattr(res.reader, "err_tail", None) or []), getattr(res.reader, "usage", None) is not None) if res.code == 2 else None
             if word:  # G-0574: why umwayi gave exit 2, a fixed word; `goal report` shows it
                 self.keep_why([refusalnote.EXIT_CAUSE_LINE % (role, word)])
             for line in gf.exit_cause_lines(self.root, self.goal, self.task, role, self.agent_of(role), cause, res.code, getattr(res.reader, "tail", None),
@@ -6924,6 +6944,13 @@ class _FixRun(_Run):
             return super().move("failed", self.origin[1], facts=[("cause", {"word": "already_done"})])
         b = kw.get("blocked") if isinstance(kw.get("blocked"), dict) else None  # the live block of this try, if any
         said = next((d.get("word") for name, d in kw.get("facts") or () if name == "cause"), None)
+        if (self.fix_started and new == "failed" and said == "log_fault" and not self.try_done
+                and self.origin[0] == "failed" and self.origin[1] in gp.REASONS["failed"]):
+            # G-0711b (E38-20, e2e38 G-M0129 T-01: the logbook lock failed a 60 s run and the try counted as the third `agent_exit_2`, so the task went to
+            # goal creation): umwayi's own logbook is not the builder's fault. No `fix_try` event; `run_fix_try` bounds the restarts with FREE_RESTARTS.
+            self.try_done = True
+            self.say(f"Goal {self.goal} task {self.task}: the logbook could not be written (log_fault), so this fix try is NOT counted and starts again by itself.")
+            return super().move("failed", self.origin[1], facts=[("cause", {"word": "log_fault"})])
         if (self.fix_started and new == "needs owner" and said == BLOCKED_CAUSE and b is not None and not self.try_done
                 and self.origin[0] == "failed" and self.origin[1] in gp.REASONS["failed"] and self.unmatched_in_shadow(b)):
             # R1-03, R2-01, R3-04 (e2e34: `sed`, `unlink`, `git` of builders on platforms with no rules ended fix tries 1 to 3): no rule blocked
@@ -8159,6 +8186,8 @@ class _PlanRun(_Run):
         if word is None:
             res, word = self.replan_for_faults(res, nonce, argv, agent, platform, repo, feedback, sizes, places)
         if word is None:
+            res, word = self.replan_for_gap_text(res, nonce, argv, agent, platform, repo, feedback, sizes, places)  # G-0711b (E38-30)
+        if word is None:
             res, word = self.replan_for_overlap(res, nonce, argv, agent, platform, repo, feedback, sizes, places)  # G-0689a (R2-23)
         if word is None:
             self.note_run_ok("guide")  # G-0575: a plan that parsed ends the readiness mark of its guide
@@ -8364,29 +8393,97 @@ class _PlanRun(_Run):
         cap, before = self.replan_cap(agent, platform, res.spent_uu)
         if cap is None:
             return first_res, None
-        self.say("The plan changes a file that another open goal changes. Asking the guide once more to make it one goal.")
-        argv = list(argv)
-        argv[argv.index("--cap-uu") + 1] = str(cap)
-        argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
-        prompt = planning_prompt(self.g["text"], nonce, repo, list(feedback) + lines, sizes, places,
-                                 own=_planning_own_display(self.root), test_command=_project_command(self.root), **self.replan_extras(agent))
-        res = self.run_child("guide", argv, prompt, None, cap, before, agent, None)
+        named = self.overlap_goals(first)
+        self.say(f"The plan changes a file that {named} changes. Asking the guide once more to make it one goal.")  # G-0711b (E38-32): the line names the goal
+        spent = int(first_res.spent_uu or 0)
         kept = {name: getattr(self, name, None) for name in
                 ("refused_context", "refused_protected", "refused_ruled", "refused_shape", "refused_ask", "refused_size", "refused_exit",
                  "refused_requests", "refused_max_turns", "refused_last")}
-        spent = int(first_res.spent_uu or 0) + int(res.spent_uu or 0)
-        word = self.plan_word(res, nonce)
-        if word is not None:
-            said = self.second_reply_line(word, "the first valid plan stands")  # G-0706c (E37-19, Q-1489): the refusal word of the second answer
+        third = False
+        asks = (("make it one goal", list(feedback) + lines),
+                ("add it as a task of the open goal", list(feedback) + lines + self.overlap_add_lines(first)))  # G-0711b (E38-32): a third ask when the second answer is unusable
+        for number, (_what, extra) in enumerate(asks):
+            if number:
+                cap, before = self.replan_cap(agent, platform, spent)
+                if cap is None:
+                    break
+                self.say(said.replace("so the first valid plan stands", f"so it is asked a third time to add the change as a task of {named}"))
+            argv = list(argv)
+            argv[argv.index("--cap-uu") + 1] = str(cap)
+            argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
+            prompt = planning_prompt(self.g["text"], nonce, repo, extra, sizes, places,
+                                     own=_planning_own_display(self.root), test_command=_project_command(self.root), **self.replan_extras(agent))
+            res = self.run_child("guide", argv, prompt, None, cap, before, agent, None)
+            spent += int(res.spent_uu or 0)
+            word = self.plan_word(res, nonce)
+            if word is None:
+                return dataclasses.replace(res, spent_uu=spent), None
+            said = self.second_reply_line(word, "the first valid plan stands")  # G-0706c (E37-19, Q-1489): the refusal word of the answer
             self.packets = first
             for name, value in kept.items():
                 if value is None:
                     self.__dict__.pop(name, None)
                 else:
                     setattr(self, name, value)
-            self.say(said)
-            return dataclasses.replace(first_res, spent_uu=spent), None
-        return dataclasses.replace(res, spent_uu=spent), None
+            third = bool(number)
+        self.say(said.replace("second answer", "third answer") if third else said)
+        return dataclasses.replace(first_res, spent_uu=spent), None
+
+    def replan_for_gap_text(self, res, nonce, argv, agent, platform, repo, feedback, sizes, places):
+        """G-0711b (E38-30): a plan from a gap row whose task ended as `already_done` that only changes gapfeed or goalloop text (`plan_only_gap_text`)
+        goes back to the guide ONCE, with the stuck task named and the ask to make it pass or close it. A second plan that is still only text, or a
+        second answer that is not usable, refuses the plan as `unclear` (no plan, no goal for nothing). The budget left must cover the second run, else the
+        plan is refused at once. Returns (res, word)."""
+        first, first_res = getattr(self, "packets", None), res
+        text = self.g.get("text") or ""
+        if not first or not plan_only_gap_text(text, first):
+            return res, None
+        agent, platform, argv = self.current_guide(agent, platform, argv)
+        cap, before = self.replan_cap(agent, platform, res.spent_uu, stands="the plan is refused")
+        if cap is None:
+            self.say("The plan only changes gapfeed or goalloop text and the stuck task is already done, so it is refused.")
+            return first_res, "unclear"
+        self.say("The plan only changes gapfeed or goalloop text, but the stuck task ended as already_done. Asking the guide once more to close that task or make it pass.")
+        line = ("The plan only rewords gapfeed or goalloop text. The stuck task of the row ended as already_done: the builder changed nothing and every file "
+                "is there. Plan one task that closes the stuck task, or that makes the check which still fails pass. Do not list only umwayi/gapfeed.py or umwayi/goalloop.py.")
+        argv = list(argv)
+        argv[argv.index("--cap-uu") + 1] = str(cap)
+        argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
+        prompt = planning_prompt(text, nonce, repo, list(feedback) + [line], sizes, places,
+                                 own=_planning_own_display(self.root), test_command=_project_command(self.root), **self.replan_extras(agent))
+        second = self.run_child("guide", argv, prompt, None, cap, before, agent, None)
+        spent = int(first_res.spent_uu or 0) + int(second.spent_uu or 0)
+        word = self.plan_word(second, nonce)
+        if word is None and not plan_only_gap_text(text, getattr(self, "packets", None)):
+            return dataclasses.replace(second, spent_uu=spent), None
+        self.packets = None
+        self.say("The guide's second plan again only changes gapfeed or goalloop text, so the plan is refused (unclear)." if word is None else
+                 f"The guide's second answer was not usable ({word}), so the plan is refused (unclear).")
+        return dataclasses.replace(second, spent_uu=spent), "unclear"
+
+    def overlap_goals(self, packets) -> str:
+        """G-0711b (E38-32): `goal G-M0142 (umwayi/gapfeed.py)` for the open goals the plan shares a file with, up to three, else `another open goal`. Never raises."""
+        try:
+            from umwayi import goalfiles  # late: goalfiles imports this module
+            mine = goalfiles.counted({f for p in packets or () for f in p.files}) or set()
+            found = goalfiles.plan_overlap_of(self.root, self.goal, mine, gs.view(self.root)) if mine else []
+            parts = [f"goal {other} ({', '.join(files)})" for other, files in found[:3] if all(isinstance(f, str) and f.isprintable() for f in files)]
+            return " and ".join(parts) if parts else "another open goal"
+        except Exception:  # noqa: BLE001
+            return "another open goal"
+
+    def overlap_add_lines(self, packets) -> list:
+        """G-0711b (E38-32): the third ask: one fixed line for each open goal that shares a file with the plan, asking to plan the change as one more
+        task of that goal (its files stay with that goal; this plan lists the task and nothing the goal does not already change). Never raises."""
+        try:
+            from umwayi import goalfiles  # late
+            mine = goalfiles.counted({f for p in packets or () for f in p.files}) or set()
+            found = goalfiles.plan_overlap_of(self.root, self.goal, mine, gs.view(self.root)) if mine else []
+        except Exception:  # noqa: BLE001
+            return []
+        return [f"The last two plans listed {', '.join(files)}, which goal {other} still changes. Do not make another goal for it: plan this change as ONE more "
+                f"task of goal {other}, naming goal {other} in the task, and list in it only the files of that change." for other, files in found[:3]
+                if all(isinstance(f, str) and f.isprintable() for f in files)]
 
     def replan_extras(self, agent) -> dict:
         """G-0706c (E37-19, Q-1489: the second guide answer of `replan_for_overlap` and `replan_for_faults` was never usable, four times of four in e2e37): the

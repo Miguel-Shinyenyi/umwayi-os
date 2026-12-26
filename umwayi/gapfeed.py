@@ -40,6 +40,7 @@ _ID = re.compile(r"^G-[A-Z]?\d{4,}$"), re.compile(r"^T-\d{2}$")
 FIX = {
     "worktree_leftover": "remove its clean leftover worktree itself before a task starts",
     "leftover": "remove its clean leftover worktree itself before a task starts",
+    "already_done": "close the task: every file is there and the checks pass",
     "fix_cap": "make the task smaller or its checks exact so three fix tries are enough",
     "check_unclear": "make its checks decisive so a tester can say pass or fail",
     "guide_unclear": "make its packet and checks plain so the guide can judge the result",
@@ -164,6 +165,54 @@ def failed_tries(root, goal, task) -> int | None:
         return goalfix.failed_tries(events)
     except Exception:  # noqa: BLE001  no count is no line about tries
         return None
+
+
+# G-0711b (E38-30, e2e38: five plans from gap rows reworded gapfeed and the loop, none made the stuck task pass): the row body names the stuck task,
+# its last causes, its last report line and its branch, and says what a plan from it must do. `ALREADY_DONE_MARK` is how the plan check
+# (`goalrun.plan_only_gap_text`) knows the row's task ended as already_done.
+ALREADY_DONE_MARK = "Cause already_done."
+MUST = ("Plan one task that makes %s %s pass, or closes it when every file is there and its checks pass. "
+        "Do not plan a change that only rewords gapfeed or goalloop text.")
+GAP_TEXT_FILES = ("umwayi/gapfeed.py", "umwayi/goalloop.py")
+
+
+def task_events(root, goal, task) -> list:
+    """The events of a task, or [] when they cannot be read. Reads only."""
+    try:
+        from umwayi import goallog, goalstate as gs
+        return goallog.read(fsutil.read_regular(gs.events_path(root, goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def stuck_detail(root, goal, task, word=None) -> str:
+    """The row body (under taskqueue.MAX_RECOMMENDATION): the stuck task and its branch, its last 3 cause words, the last report line and the
+    one thing a plan must do. Fixed words and recorded names only, never helper text. A task that cannot be read gives `DETAIL`. Never raises."""
+    try:
+        from umwayi import goalfix, goalpacket as gp, goalstate as gs
+        events = task_events(root, goal, task)
+        causes = [c for _n, c, _i in goalfix.earlier_failures(events, 99) if c != goalfix.UNKNOWN_CAUSE]
+        try:
+            now = gs.view(root)[goal].tasks[task].cause
+        except Exception:  # noqa: BLE001
+            now = None
+        if isinstance(now, str) and _WORD.match(now) and (not causes or causes[-1] != now):
+            causes.append(now)
+        causes = [c for c in causes[-3:] if isinstance(c, str) and _WORD.match(c)]
+        last = goalfix.last_failure(events)
+        t = gs.read_task(root, goal, task)
+        parts = ["Stuck task %s %s, branch %s, state %s (%s)." % (goal, task, gp.branch_name(goal, task), t["state"], t["reason"])]
+        if causes:
+            parts.append("Last causes: %s." % ", ".join(causes))
+        if causes and causes[-1] == "already_done":
+            parts.append(ALREADY_DONE_MARK)
+        if isinstance(last, str) and last.isprintable():
+            parts.append("Last report line: %s" % last[:90])
+        parts.append(MUST % (goal, task))
+        out = " ".join(parts)
+        return out if len(out) <= taskqueue.MAX_RECOMMENDATION else out[:taskqueue.MAX_RECOMMENDATION - 1].rstrip() + "."
+    except Exception:  # noqa: BLE001  the plain text stands
+        return DETAIL
 
 
 def say_row(root, row_id, goal, task, word) -> None:
@@ -364,7 +413,7 @@ def feed(root, goal, task, reason, facts, when):
             return None  # G-0503: this gap went round goal creation and the row is closed (done or discarded): it is not fed again
         if (is_full(root) or older_waiter(root, goal, task, word)) and taskqueue.find_open(root, "task", text) is None:
             return None
-        row, added = taskqueue.add_row(root, "task", text, gate_detail(root, goal, task) if cause == "agent_cannot_be_gated" else DETAIL, when, True)
+        row, added = taskqueue.add_row(root, "task", text, gate_detail(root, goal, task) if cause == "agent_cannot_be_gated" else stuck_detail(root, goal, task, word), when, True)
         if added:
             say_row(root, row.id, goal, task, word)
             return row.id
@@ -427,7 +476,7 @@ def feed_failed(root, goal, task, reason, capped, when):
             if word != "fix_cap":  # a capped goal is taken by the hand over (panelstep) that calls this, which counts the pass once
                 take(root, goal, task, word, FULL)  # G-0670i (B20): and it is a recorded wait for a free row (a Pending pod of a full quota), not a task for the owner
             return None
-        row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
+        row, added = taskqueue.add_row(root, "task", text, stuck_detail(root, goal, task, word), when, True)
         if added:
             drop(root, goal, task, word)
             say_row(root, row.id, goal, task, word)
@@ -864,6 +913,56 @@ DELIVER_WINDOW = 3
 
 def _whole(v) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
+
+
+# G-0711b (E38-53): the deadline of a whole row. `ROW_SLICES` slices of `row_slice_seconds()` from the first time the row was seen, or at once
+# when the task it names is merged. The driver sets UMWAYI_SLICE_SECONDS; with no value the e2e slice (2600 s) stands.
+ROW_SLICES = 2
+DEFAULT_SLICE_S = 2600
+AGED_WORD, MERGED_WORD = "gap_row_aged", "gap_task_merged"
+AGE_FILE = ".umwayi/gap-row-age.json"
+LINE_AGED = "Gap row %s parked (%s): it waited %d min, the limit is %d min (2 slices), so its slot is free. The row stays listed as closed and is not fed again."
+
+
+def row_slice_seconds() -> int:
+    """The slice length in seconds from UMWAYI_SLICE_SECONDS, else DEFAULT_SLICE_S. Never raises."""
+    try:
+        import os
+        n = int(os.environ.get("UMWAYI_SLICE_SECONDS", ""))
+        return n if 60 <= n <= 23 * 3600 else DEFAULT_SLICE_S
+    except ValueError:
+        return DEFAULT_SLICE_S
+
+
+def row_age(root, row_id, now) -> int:
+    """Seconds since the row was first seen open; the first sight is recorded now. 0 when the record cannot be written. Never raises."""
+    try:
+        path = Path(root) / AGE_FILE
+        try:
+            data = json.loads(fsutil.read_regular(path, MAX_FILE + 1).decode("utf-8"))
+        except (OSError, UmwayiError, ValueError):
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        born = data.get(row_id)
+        if not _whole(born):
+            data[row_id] = born = int(now)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fsutil.atomic_write(path, (json.dumps(data, sort_keys=True) + "\n").encode("utf-8"), mode=0o600)
+        return max(0, int(now) - born)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def row_age_forget(root, keep) -> None:
+    """Drop the age records of rows that are not in `keep`. Never raises."""
+    try:
+        path = Path(root) / AGE_FILE
+        data = json.loads(fsutil.read_regular(path, MAX_FILE + 1).decode("utf-8"))
+        if isinstance(data, dict) and any(k not in keep for k in data):
+            fsutil.atomic_write(path, (json.dumps({k: v for k, v in data.items() if k in keep}, sort_keys=True) + "\n").encode("utf-8"), mode=0o600)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def stale_age(root, row_id, now) -> tuple:
