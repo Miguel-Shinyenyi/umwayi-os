@@ -416,6 +416,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0705_cwd_rules.py` | `adapters`, `rules.yaml` |
 | `tests/test_g0705a_chain_block.py` | `adapters`, `umwayi.json` |
 | `tests/test_g0705d_never_shapes.py` | `adapters`, `rules.yaml` |
+| `tests/test_g0705e_slice_end.py` | `umwayi.json` |
 | `tests/test_g0705f_loop.py` | `tools`, `umwayi.json` |
 | `tests/test_g0705g_flow_chat_to_pr.py` | `tools`, `umwayi.json` |
 | `tests/test_g0705g_stopped_exit.py` | `tools`, `umwayi.json` |

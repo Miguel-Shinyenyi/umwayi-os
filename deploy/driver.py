@@ -335,6 +335,7 @@ class Driver:
         self.seat_counts = collections.Counter()  # G-0327 point 2: the seat lines of the loops, by their fixed text
         self.run_log, self.lane_busy, self.vote_asks, self.vote_count, self._loop_total = [], collections.Counter(), 0, 0, 0  # G-0705e: the slice end lines
         self.same_platform_votes = 0  # G-0709p2
+        self._repairs_before = 0  # G-0711e: the repair lines the logbook held at the start of the slice
         self.now = time.time  # the wall clock of a veto window; it is kept in a file, so it outlives a restart
         self.code_root = Path(__file__).resolve().parent.parent  # where this driver's own code was loaded from
         self.restart, self.started_head = _restart, None
@@ -1385,6 +1386,14 @@ class Driver:
         except Exception:  # noqa: BLE001
             return ""
 
+    def _repairs_now(self) -> int:
+        """G-0711e: the repair lines in the logbook now (`goalstate.repairs_logged`). Never raises."""
+        try:
+            from umwayi import goalstate
+            return goalstate.repairs_logged(self.root)
+        except Exception:  # noqa: BLE001
+            return 0
+
     def lane_names(self) -> list:
         """G-0705e (Q-1442 item 3): the loop names of this project as `_start` gives them (build-1.. with lanes, loop-1.. without, plan-1 as the plan lane)."""
         lanes = getattr(self.p, "lanes", False) is True
@@ -1408,6 +1417,9 @@ class Driver:
             pass
         if getattr(self, "same_platform_votes", 0) > 0:  # G-0709p2 (G-0402 ask 4): votes where two judges of one platform sat
             lines.append(f"Same platform votes: {self.same_platform_votes} (both judges had to say yes).")
+        repairs = self._repairs_now() - getattr(self, "_repairs_before", 0)  # G-0711e (guide G-0403 ask 1): repair lines of this slice, read from the logbook
+        if repairs > 0:
+            lines.append(f"Repairs: {repairs} (a task file ahead of the logbook; the logbook won).")
         total = int(self._loop_total)
         if total > 0:
             for name in self.lane_names():
@@ -1446,6 +1458,7 @@ class Driver:
         self._merged_before = self.merged_keys()  # G-0706d (NEW-A-04): the tasks merged before this slice, so the slice end line counts only the new ones
         self._phase_s, self._answer_turns = {}, (0, 0)  # G-0485: the seconds of each panel phase and the answers that got a turn
         self.run_log, self.lane_busy, self.vote_asks, self.vote_count, self._loop_total = [], collections.Counter(), 0, 0, 0  # G-0705e: counted again for each slice
+        self._repairs_before = self._repairs_now()  # G-0711e
         if not getattr(self, "_out_noted", False):  # G-0705e (Q-1459): every line the driver prints is read once for the vote asks; the loops' lines are read in `_read`
             self._out_noted, plain = True, self.out
             self.out = lambda line="": (self.note_vote(line), plain(line))[1]

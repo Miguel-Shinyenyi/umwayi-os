@@ -14,8 +14,9 @@ from unittest import mock
 
 from deploy import driver, judgelog, rootstate
 from tests import test_deploy_driver as base
+from tests.goal import fakeroot
 from tests.test_g0702f_driver_budget import Case
-from umwayi import amend, budget, logbook, units
+from umwayi import amend, budget, goalstate as gs, logbook, units
 
 END_A = ("2026-12-26T07:46:44Z [self] Loop: goal G-M0118 task T-01 run ended after 486 s: failed (builder). "
          "Spent 700 UU: builder aaaaaaaaaaaaaaaa 600 UU, tester bbbbbbbbbbbbbbbb 100 UU. (loop build-3) [UU slice 700, day 9000]")
@@ -88,6 +89,16 @@ class SliceEndTests(Case):
         d.run()  # not enabled: it prints one line and ends, after it set up the counting printer
         d.out("Panel vote of goal G-M0002: u-codex accept (ok), u-vibe accept (ok); 2 asks.")
         self.assertEqual((d.vote_asks, d.vote_count), (2, 1))
+
+    def test_the_repairs_of_the_slice_are_counted_from_the_logbook_lines(self):  # G-0711e (guide G-0403 ask 1)
+        d = self.make()
+        d._repairs_before = d._repairs_now()
+        self.assertFalse(any(x.startswith("Repairs:") for x in d.slice_end_lines()))
+        for pos in (2, 5):
+            logbook.append(d.root, gs.repair_entry(fakeroot.today(), "G-M0001", "T-01", pos, 1))
+        self.assertIn("Repairs: 2 (a task file ahead of the logbook; the logbook won).", d.slice_end_lines())
+        d._repairs_before = d._repairs_now()  # the next slice counts from here
+        self.assertFalse(any(x.startswith("Repairs:") for x in d.slice_end_lines()))
 
     def test_each_lane_says_its_busy_seconds_of_the_loop_time(self):  # Q-1442 item 3, E36-20
         d = self.make()

@@ -1318,6 +1318,23 @@ def counts_entry(when, goal, task, no, ask, guard):
                   [("counted", {"no": str(no), "ask": str(ask), "guard": str(guard)})], "counts")
 
 
+def repair_entry(when, goal, task, file_pos, log_pos):
+    """G-0711e (guide G-0403 ask 1): one line for each repair of a task file that is ahead of the logbook. It names the task, the position
+    (`seq`) of the file, the position of the logbook and the side that won (always the logbook, W9.R13.5). The state of the task is not changed by it."""
+    return _entry(when, f"Goal {_gid(goal)} task {_tid(task)}: repair, file position {_need(_N, str(file_pos))}, logbook position "
+                        f"{_need(_N, str(log_pos))}, logbook won", [("none", {})], "nothing")
+
+
+def repairs_logged(root):
+    """G-0711e: how many repair lines (`repair_entry`) the logbook holds. The slice end line `Repairs: N` is the growth of this count over a
+    slice, as `Same platform votes` counts its lines. Reads only; never raises (an unreadable logbook counts none)."""
+    try:
+        return sum(1 for e in logbook.read_checked(root)
+                   if getattr(e, "source", None) == SOURCE and _REPAIR_RX.fullmatch(e.added))
+    except Exception:  # noqa: BLE001
+        return 0
+
+
 def docs_entry(when, status_parts, limits_parts):
     return _entry(when, f"Docs built: {_need(_N, str(status_parts))} status parts, {_need(_N, str(limits_parts))} limits parts",
                   [("none", {})], "nothing")
@@ -1363,8 +1380,11 @@ _SHAPES = (
     ("worktree", re.compile(rf"Goal {_G} plan worktree removed")),
     ("docs_built", re.compile(rf"Docs built: (?P<status>{_N}) status parts, (?P<limits>{_N}) limits parts")),
     ("counts", re.compile(rf"Goal {_G} task {_T}: counts")),
+    ("repair", re.compile(rf"Goal {_G} task {_T}: repair, file position (?P<file_pos>{_N}), logbook position (?P<log_pos>{_N}), "
+                          rf"logbook won")),
 )
 _NOT_DONE_VALUES = set(NOT_DONE.values())
+_REPAIR_RX = next(rx for kind, rx in _SHAPES if kind == "repair")
 
 
 def parse_entry(entry):
@@ -1485,7 +1505,7 @@ def parse_entries(entries):
             for a in ("role", "agent", "base", "branch", "tip", "commit"):
                 if getattr(r, a) is not None:
                     setattr(t, a, getattr(r, a))
-        elif k in ("worktree", "counts"):
+        elif k in ("worktree", "counts", "repair"):
             if r.task and r.task not in v.tasks:
                 raise bad
         elif k == "approval_requested":
@@ -2265,6 +2285,7 @@ def repair(root, *, when, now):
             if t is None:
                 continue
             if t["seq"] > tv.seq:
+                _run_step("entry", _append_entry, root, repair_entry(when, goal, task, t["seq"], tv.seq))  # G-0711e: the logbook wins, and says so
                 fixed = dict(t, state=tv.state, reason=tv.reason, seq=tv.seq)
                 fixed.pop(BLOCKED_KEY, None)
                 _run_step("file", _write_file, goal_dir(root, goal) / f"{task}.json", _dump(fixed, MAX_TASK_FILE))
