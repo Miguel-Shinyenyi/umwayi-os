@@ -171,11 +171,12 @@ class GuideAndJudgeTests(GuideSwapCase):
 
     def test_every_seat_draw_leaves_a_paused_bedrock_agent_out_judges_too(self):
         now = int(self.clock())
-        self.assertNotIn("claude-guide", roleseats.out_today(self.root, now=now))
+        self.assertNotIn("claude-guide", roleseats.draw_gone(self.root, "judge", now))
         roleseats.route_pause_write(self.root, now + 300, 1)
-        self.assertIn("claude-guide", roleseats.out_today(self.root, now=now))  # judge draws read out_today
+        self.assertIn("claude-guide", roleseats.draw_gone(self.root, "judge", now))  # G-0707a: every draw reads `draw_gone`, not `out_today`
+        self.assertNotIn("claude-guide", roleseats.out_today(self.root, now=now))  # a route pause is no usage limit
         roleseats.route_pause_write(self.root, 0, 0)
-        self.assertNotIn("claude-guide", roleseats.out_today(self.root, now=now))
+        self.assertNotIn("claude-guide", roleseats.draw_gone(self.root, "judge", now))
 
 
 if __name__ == "__main__":

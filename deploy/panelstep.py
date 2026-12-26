@@ -1420,7 +1420,8 @@ class Waits(Exception):
 
 LINE_DEFERRED = "Queue decision %s: no seat is free to finish the vote (%s), it is kept and asked first in the next slice."  # G-0705k
 _CAUSE_TEXT = {"no_seat": "no judge of another platform and no other model of a drawn platform is free",
-               "judge_at_limit": "a judge is at its usage limit and no other seat is free"}
+               "judge_at_limit": "a judge is at its usage limit and no other seat is free",
+               "logbook_failed": "the vote could not be written to the logbook"}  # G-0707a
 
 
 def _fallback_seats(root, builder, names, roles, silent):
@@ -2896,6 +2897,10 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                 shadow.undefer_vote(root, row.id)  # G-0705k: the vote got two verdicts
             said = queuedecide.meaning(first, second) or ("silent" if not (isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict)) else "split")  # G-0670i (F4, B8): a judge that gave no answer is `silent`, not a split; G-0463: the vote is in the logbook, naming the two judges, before any answer
             if not shadow.log_vote(root, f"queue decision {row.id}", roles, first, second, round_n, said, when):
+                if panelbackup.shadow_on(root) is True and shadow.defer_vote(root, row.id, "logbook_failed"):  # G-0707a: shadow mode has no owner; the row is retried first next slice
+                    out(LINE_DEFERRED % (row.id, _CAUSE_TEXT["logbook_failed"]))
+                    done.append("waits")
+                    continue
                 out(queuedecide.LINE_OWNER % (row.id, "the vote could not be written to the logbook"))
                 done.append("owner")
                 continue

@@ -1172,7 +1172,8 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
     writers = writers_of(root, names)
     from umwayi import rolerotation
     from deploy import judgelimit, judgeslice
-    gone = judgelimit.out_today(root) | judgeslice.out_slice(root) | judgeprime.hold_due(root, names, out=_say_line)  # G-0446: a judge at its usage limit today is not drawn; G-0453: nor one that is out for the slice; G-0618: nor one held out after a refusal
+    from umwayi import roleseats as _rs
+    gone = judgelimit.out_today(root) | _rs.draw_gone(root, "judge") | judgeslice.out_slice(root) | judgeprime.hold_due(root, names, out=_say_line)  # G-0707a: the one bench decider (platform limit, route pause); G-0446: a judge at its usage limit today is not drawn; G-0453: nor one that is out for the slice; G-0618: nor one held out after a refusal
     off = switched_off(root, names)  # G-0557: a row whose own switch is off is not drawn
     try:  # G-0647 (e2e29: u-droid was drawn right after its probe said not signed in): an agent with a live readiness mark is not drawn
         from umwayi import roleseats
@@ -1206,7 +1207,7 @@ def judges_fallback(root, builder, names, key=""):
     closed = writers_of(root, names) | _limit_names(root, names) | switched_off(root, names)
     try:
         from umwayi import roleseats
-        closed |= set(roleseats.not_ready(root)) | set(roleseats.out_today(root))
+        closed |= set(roleseats.not_ready(root)) | roleseats.draw_gone(root, "judge")  # G-0707a
     except Exception:  # noqa: BLE001
         pass
     pool = judge_pool()
@@ -1443,7 +1444,7 @@ def _limit_names(root, names=()) -> set:
     from deploy import judgelimit, judgeslice
     # G-0453: a judge out for the slice never sits in as a reserve; G-0618: nor one that is held out after a refusal (`judgeprime.hold_due`)
     from umwayi import roleseats
-    return judgelimit.out_today(root) | judgeslice.out_slice(root) | judgeprime.hold_due(root, names, out=_say_line) | roleseats.platform_limited(root)  # G-0705k: a platform at its usage limit seats no judge
+    return judgelimit.out_today(root) | judgeslice.out_slice(root) | judgeprime.hold_due(root, names, out=_say_line) | roleseats.draw_gone(root, "judge")  # G-0707a: the one decider (platform limit, route pause, cooling)
 
 
 def reseat_next(root, builder, names, roles: panel.Roles, silent: str):
@@ -1457,7 +1458,7 @@ def reseat_next(root, builder, names, roles: panel.Roles, silent: str):
         writers = writers_of(root, order) | _limit_names(root, order) | switched_off(root, order)  # G-0446: a judge at its limit today does not sit in; G-0557: nor a row whose switch is off
         try:  # G-0677p (e2e32: u-droid, u-cursor and u-grok sat in while out of usage): a readiness mark or a usage limit of the roles also closes a seat
             from umwayi import roleseats
-            writers = writers | (set(roleseats.not_ready(root)) | set(roleseats.out_today(root))) & set(order)
+            writers = writers | (set(roleseats.not_ready(root)) | roleseats.draw_gone(root, "judge")) & set(order)  # G-0707a
         except Exception:  # noqa: BLE001  a lookup that fails closes nothing more
             pass
         pool = judge_pool()
@@ -1506,7 +1507,7 @@ def reseat_fallback(root, builder, names, roles: panel.Roles, silent: str):
         closed = writers_of(root, order) | _limit_names(root, order) | switched_off(root, order)
         try:
             from umwayi import roleseats
-            closed = closed | (set(roleseats.not_ready(root)) | set(roleseats.out_today(root))) & set(order)
+            closed = closed | (set(roleseats.not_ready(root)) | roleseats.draw_gone(root, "judge")) & set(order)  # G-0707a
         except Exception:  # noqa: BLE001
             pass
         pool = judge_pool()
@@ -1538,7 +1539,7 @@ def reseated_fallback(root, builder, names, roles: panel.Roles, silent: list):
 
 
 DEFERRED_FILE = ".umwayi/votes-deferred.json"  # G-0705k: key (a queue row id) -> the cause word of a vote no seat could finish
-DEFERRED_CAUSES = ("no_seat", "judge_at_limit")
+DEFERRED_CAUSES = ("no_seat", "judge_at_limit", "logbook_failed")  # G-0707a: logbook_failed is a vote that could not be written to the logbook
 MAX_DEFERRED = 200
 _KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 

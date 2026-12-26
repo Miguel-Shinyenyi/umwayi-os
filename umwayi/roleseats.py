@@ -212,7 +212,23 @@ def out_today(root, day=None, now=None) -> set:
             names = names | {a.name for a in agents.load(Path(root)) if a.platform in helpers}
         except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
             pass
-    return names | route_paused_names(root, t)  # G-0706a (NEW-A-01): a paused Bedrock route is out for every seat: judges and guides too
+    return names  # G-0707a: a usage limit only; a route pause is no usage limit (see `draw_gone`)
+
+
+def draw_gone(root, kind, now=None, loaded=None) -> set:
+    """G-0707a (E37-13, L1): the ONE decider of who is left out of a draw of `kind` (builder, tester, guide, judge): usage limits (`out_today`), a
+    platform at its usage limit (`platform_limited`), agents cooling or not ready (`cooling`), unproven guides of the day (`guides_blocked`, guide
+    only) and every Bedrock agent while the route is paused (`route_paused_names`). Every draw path reads it. A route pause is not a usage limit:
+    it leaves agents out of the draw only and never counts as a judge at its limit. Never raises."""
+    try:
+        gone = set(out_today(root, now=now))
+        gone |= guides_blocked(root) if kind == "guide" else set()  # G-0524
+        gone |= cooling(root, now)  # G-0575: every role
+        gone |= platform_limited(root, loaded, now)  # G-0705k (E37-13)
+        gone |= route_paused_names(root, now)  # G-0706a (NEW-A-01)
+        return gone
+    except Exception:  # noqa: BLE001
+        return set()
 
 
 def fits(agent, kind) -> bool:
@@ -621,10 +637,7 @@ def eligible(root, kind, environ=None, now=None) -> list:
         loaded = agents.load(Path(root))
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
         return []
-    gone = out_today(root) | (guides_blocked(root) if kind == "guide" else set())  # G-0524
-    gone |= cooling(root, now)  # G-0575: every role
-    gone |= platform_limited(root, loaded, now)  # G-0705k (E37-13): a platform at its usage limit has no seat in any draw
-    gone |= route_paused_names(root, now)  # G-0706a (NEW-A-01): no Bedrock agent is drawn while the route is paused
+    gone = draw_gone(root, kind, now, loaded)  # G-0707a: the one decider
     out = []
     for a in loaded:
         if a.name in gone or not fits(a, kind) or not clienable.agent_is_on(a.platform, environ, getattr(a, "provider", None)):
@@ -658,7 +671,7 @@ def pool_counts(root, kind, environ=None, now=None) -> tuple:
         loaded = agents.load(Path(root))
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
         return 0, 0, {}
-    out, cool = out_today(root), cooling(root, now)
+    out, cool = out_today(root) | platform_limited(root, loaded, now) | route_paused_names(root, now), cooling(root, now)  # G-0707a: the same bench as `draw_gone`
     blocked = guides_blocked(root) if kind == "guide" else set()
     why, drawn = {}, 0
     for a in loaded:
@@ -717,9 +730,7 @@ def pool(root, kind, listed, environ=None, now=None) -> tuple:
     names = [n for n in (listed or ()) if isinstance(n, str)]
     if not names:
         return ()
-    gone = out_today(root) | (guides_blocked(root) if kind == "guide" else set())  # G-0524
-    gone |= cooling(root, now)  # G-0575: an agent with a readiness mark is not drawn for any role
-    gone |= route_paused_names(root, now)  # G-0706a (NEW-A-01): a paused Bedrock route is not drawn from the owner's list either
+    gone = draw_gone(root, kind, now)  # G-0707a: the one decider (usage limit, platform limit, cooling, route pause)
     env = os.environ if environ is None else environ
     gone = gone | switched_off(root, names, environ)  # G-0565: an agent whose CLI switch is off is not drawn from the owner's list either
     extra = [n for n in eligible(root, kind, environ, now) if n not in names] if len(names) >= 2 and str(env.get(ALL_ENV, "")).strip() == "1" else []

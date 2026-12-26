@@ -3033,7 +3033,7 @@ class _Run:
             from umwayi import datarule, roleseats
             now = int(self.env.now())
             why = roleseats.not_ready(self.root, now).get(name)
-            if why is None and name not in roleseats.out_today(self.root, now=now):
+            if why is None and name not in roleseats.draw_gone(self.root, role, now):  # G-0707a: the one decider
                 return name
             word = roleseats.READY_TEXT.get(why, "out for the hours its bench mark names")
             plat = {a.name: a.platform for a in agents.load(self.root)}
@@ -6738,7 +6738,7 @@ class _FixRun(_Run):
         events = self.read_fix_events()
         from umwayi import roleseats
         now = int(self.env.now())
-        cool = roleseats.cooling(self.root, now) | roleseats.out_today(self.root, now=now)  # G-0575: a builder that just ended with an exit code, or is out, does not take the next try
+        cool = roleseats.draw_gone(self.root, "builder", now)  # G-0707a: the one decider; G-0575: a builder that just ended with an exit code, or is out, does not take the next try
         try:
             names_all = [a.name for a in agents.load(self.root)]
         except UmwayiError:
