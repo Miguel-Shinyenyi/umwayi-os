@@ -2141,14 +2141,24 @@ def _settle_gap(root, goal: str, task: str, reason: str, when, out, give=_answer
     return _ended(r, goal, task, reason, _gap_answer(root, goal, task, reason, "yes", when, out, give, environ, judges, vote_ok))
 
 
+WHY_STALE = "the root is behind origin/main: the loop queues it again once the root is current"
+WHY_LOCK = "the run lock was busy: the panel retries it"
+RETRY_WHYS = (WHY_STALE, WHY_LOCK)  # G-0696b (S3-14, e2e35 line 1667): waits that the loop or the panel starts again by itself; they are not left to the owner
+
+
+def split_whys(whys) -> tuple:
+    """G-0696b: (the lines the loop or the panel starts again by itself, the lines left to the owner), each line `GOAL TASK why`. Order kept."""
+    again = [w for w in whys if str(w).endswith(RETRY_WHYS)]
+    return again, [w for w in whys if w not in again]
+
+
 def owner_why_of(root, goal: str, task: str) -> str:
     """G-0610: the plain why a voted wait stays with the owner, read from the task's record. Never raises; names only."""
     try:
         from umwayi import goalstate as gs
         rec = gs.read_task(Path(root), goal, task)
         if rec.get("reason") in panel.ANSWER_REASONS:  # G-0686b (R3-13, guard file `panel.py` stays as it is): a retry is the panel's and the loop's
-            return ("the root is behind origin/main: the loop queues it again once the root is current" if rec.get("reason") == "stale"
-                    else "the run lock was busy: the panel retries it")
+            return WHY_STALE if rec.get("reason") == "stale" else WHY_LOCK
         return panel.owner_why(rec.get("reason"), rec.get("blocked"), 0, tester_all_passed(root, goal, task))
     except Exception:  # noqa: BLE001  a line about a skip never breaks a slice
         return "the owner decides"

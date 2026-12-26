@@ -734,6 +734,7 @@
   "tests/test_g0694d_benched.py": [],
   "tests/test_g0694e_log_and_waits.py": [],
   "tests/test_g0694f_owner_flow.py": ["tools", "umwayi.json"],
+  "tests/test_g0696b_votes_image_draw.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

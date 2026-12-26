@@ -32,6 +32,7 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 - `UMWAYI_BEDROCK_PROXY_URL` and `UMWAYI_BEDROCK_PROXY_TOKEN`: set by the container for the driver while a Bedrock harness is on (G-0560): the local address of the credential proxy and its local token. `UMWAYI_PROXY_TOKEN` is the same token as the harness sees it, with dummy AWS words. None is an AWS secret. See `docs/bedrock-harnesses.md`.
 - `UMWAYI_BEDROCK_TOKENS_FILE`: set by the container for the driver beside the proxy words (G-0687e): the path of the file in which the proxy writes the token total of each run word (`{"RUN": [input, output]}`, no secret). The run reads it to measure its spend.
 - `UMWAYI_PROBE`: `0` or `1` turns the slice's probe of signed in route CLIs off or on. Default on inside a Modal container and off elsewhere.
+- `UMWAYI_VOTE_PARALLEL`: how many asks of one panel pass are voted at the same time (1 to 4, default 2; `1` is the old one after the other). G-0696b, `deploy/votepool.py`.
 - `UMWAYI_JUDGE_PRIMER`: `0` turns the judge primer off. The owner or a test sets it. Default on.
 
 ### Set by the container for the driver child

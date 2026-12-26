@@ -727,6 +727,14 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
         if not which(name):
             continue
         installed = True
+        from umwayi import clienable
+        if not clienable.state(name, environ)[0] and clienable.state(name, environ)[1] != "default":
+            # G-0696b (e2e35 S3-15): Muse is switched off by the owner (UMWAYI_CLI_MUSE=0), yet its usage check ran three times and printed
+            # `usage check failed ... state not_known`, which reads as a fault. A helper that the owner switched off is not checked: one fixed
+            # line says so. A helper that is off by default (kimi, amp) is checked as before.
+            lines.append(f"project {project.id if project is not None else ''}: helper {name}: switched off by the owner "
+                         f"({clienable.env_name(name)}=0), so it is not checked and sits out; this is not a fault and no sign in is asked.")
+            continue
         notes = {}
         state = _signed_in(name, environ, project, which, run, notes, fallback)
         if notes.get(f"{name}_deferred"):
