@@ -188,6 +188,8 @@ class Roles:
     vote: int | None = None  # the vote number of the rotation that gave the drawn seats (None: drawn by the seed alone)
     constant: str | None = None  # not used since G-0437 (the owner removed the constant seat, 2026-12-22): always None
     repeats: tuple = ()  # the seats (`rolerotation` words) held by the same helper as last time because no other candidate was left
+    same_platform: bool = False  # G-0709p2 (G-0402 ask 4), G-0710c: both judges are of one helper AND one model, so they are no independent voices: only two yes decide, a split waits
+    by_agent: bool = False  # G-0710c: the SHORT case, fewer free helpers than the two judge seats need: the seats were drawn over agents, two of one helper may sit
 
 
 @dataclass(frozen=True)
@@ -225,22 +227,25 @@ def platforms_problem(platforms) -> str | None:
     return None if ok else "not_three_platforms"
 
 
-def _drawn(by_helper, rank, closed, pool, vote, used=None) -> list:
+def _drawn(by_helper, rank, closed, pool, vote, used=None, agent_used=None) -> list:
     """The agents that may take the drawn seats, one per helper, in the order of the draw: by the seed alone when `vote`
     is None, else a rotation over the helpers (in the order of `pool`): the vote number moves the start by two places, so
     the next vote seats the next two helpers and every helper sits before one sits again."""
     helpers = [p for p in by_helper if p not in closed and (pool is None or p in pool)]
+    au = agent_used or {}
+    mine = lambda p: min(by_helper[p], key=lambda n: (au.get(n, -1), rank(n)))  # noqa: E731  G-0710c: inside a helper the agent seated longest ago (never seated first)
     if vote is None:
-        return sorted((min(by_helper[p], key=rank) for p in helpers), key=rank)
+        return sorted((mine(p) for p in helpers), key=rank)
     helpers.sort(key=lambda p: (list(pool).index(p) if pool is not None else 0, p))
     if used is not None:  # G-0446: least recently used first; a helper never seated comes before any that was
         helpers.sort(key=lambda p: used.get(p, -1))
-        return [min(by_helper[p], key=rank) for p in helpers]
+        return [mine(p) for p in helpers]
     start = (2 * vote) % len(helpers) if helpers else 0
-    return [min(by_helper[p], key=rank) for p in helpers[start:] + helpers[:start]]
+    return [mine(p) for p in helpers[start:] + helpers[:start]]
 
 
-def pick(seed: str, key: str, author: str, author_platform, members, constant=None, pool=None, vote=None, last=None, used=None) -> Roles:
+def pick(seed: str, key: str, author: str, author_platform, members, constant=None, pool=None, vote=None, last=None, used=None,
+         agent_used=None, last_agents=None) -> Roles:
     """The two judges of one vote, by helper. `members` are the panel's (name, platform) pairs that may judge. The author
     is never a judge. Each helper other than the author's gives at most one judge, drawn by the seed among its agents.
 
@@ -255,7 +260,15 @@ def pick(seed: str, key: str, author: str, author_platform, members, constant=No
     does that helper sit again, and the seat is named in `Roles.repeats`. `constant` is kept for old callers and is not used.
     G-0446: with `used` (helper word -> tick of its last judge seat, `rolerotation.used`) the helpers take the seats LEAST RECENTLY USED
     first, a helper never seated before any that was; the rule above (never the helper that held the same seat last) stays hard.
-    With no vote or too few helpers the draw is the plain one above."""
+    With no vote or too few helpers the draw is the plain one above.
+
+    G-0710c (owner, 2026-12-26: keep the work going when the helpers are not enough, rotations consider agents): this is the NORMAL case and
+    it stays as it is, except that the agent a helper gives is the one of that helper seated longest ago (`agent_used`, agent name -> tick
+    of `rolerotation.used_agents`), not always the same one. When fewer than two other helpers are free (usage limits, errors, switches) the
+    SHORT case draws over AGENTS: agents of a helper not yet seated in this vote first (another helper before the author's, the author's
+    before one already seated), then any other free agent, the one seated longest ago first, never the author, never the agent that held
+    the same seat last (`last_agents`) unless it is the only one left, never the same agent twice in a vote. `Roles.by_agent` is then
+    true, and `same_helper` is true when a judge is of the author's helper."""
     if not isinstance(seed, str) or not _SEED.fullmatch(seed):
         raise PanelError("the seed is 16 to 64 hex digits")
     if not isinstance(author, str) or not _NAME.fullmatch(author) or author_platform not in PANEL_PLATFORMS:
@@ -265,9 +278,10 @@ def pick(seed: str, key: str, author: str, author_platform, members, constant=No
     for n, p in members:
         if p in PANEL_PLATFORMS and p not in routeplatform.NO_READ_ONLY and n != author and isinstance(n, str) and _NAME.fullmatch(n):
             by_helper.setdefault(p, set()).add(n)
-    others = sorted((min(names, key=rank) for p, names in by_helper.items() if p != author_platform), key=rank)
+    au = agent_used or {}
+    others = sorted((min(names, key=lambda n: (au.get(n, -1), rank(n))) for p, names in by_helper.items() if p != author_platform), key=rank)
     if vote is not None and pool is not None:
-        drawn = _drawn(by_helper, rank, (author_platform,), pool, vote, used)
+        drawn = _drawn(by_helper, rank, (author_platform,), pool, vote, used, agent_used)
         if len(drawn) >= 2:
             plat = {n: p for n, p in members}
             helper_of = plat.get
@@ -284,11 +298,30 @@ def pick(seed: str, key: str, author: str, author_platform, members, constant=No
     if len(others) >= 2:
         reserve = others[2] if len(others) > 2 else None
         return Roles(author, (others[0], others[1]), False, reserve)
-    own = sorted(by_helper.get(author_platform, ()), key=rank)
-    if not others or not own:
+    return _by_agent(by_helper, rank, author, author_platform, pool, vote, agent_used, last_agents)
+
+
+def _by_agent(by_helper, rank, author, author_platform, pool, vote, agent_used, last_agents) -> Roles:
+    """G-0710c: the SHORT case of `pick`: two judges (and a reserve when a third agent is free) drawn over agents."""
+    au, la = agent_used or {}, last_agents or {}
+    plat = {n: p for p, names in by_helper.items() for n in names if pool is None or p in pool}
+    cand = sorted(plat, key=lambda n: (au.get(n, -1), rank(n)))
+    if len(cand) < 2:
         raise PanelWait("a helper of the panel has no agent that may judge", sorted(n for ns in by_helper.values() for n in ns))
-    judges = sorted((others[0], own[0]), key=rank)
-    return Roles(author, (judges[0], judges[1]), True)
+    seated, helpers, repeats = [], set(), []
+    for seat in ("judge1", "judge2", "reserve"):
+        free = [n for n in cand if n not in seated]
+        if not free:
+            break
+        fresh = [n for n in free if n != la.get(seat)] or free
+        tiers = (lambda n: plat[n] != author_platform and plat[n] not in helpers, lambda n: plat[n] not in helpers, lambda n: True)
+        got = next(n for t in tiers for n in fresh if t(n)) if any(t(n) for t in tiers for n in fresh) else fresh[0]
+        if got == la.get(seat):
+            repeats.append(seat)
+        seated.append(got)
+        helpers.add(plat[got])
+    return Roles(author, (seated[0], seated[1]), any(plat[j] == author_platform for j in seated[:2]), seated[2] if len(seated) > 2 else None,
+                 vote, None, tuple(repeats), False, True)
 
 
 def roles_problem(roles: Roles) -> str | None:

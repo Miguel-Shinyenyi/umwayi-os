@@ -359,7 +359,7 @@ def builder_walk(root, goal, task, builders, environ=None):
         names = names + [current]
     start = names.index(current)
     failed = listed.get(current)
-    fit = []
+    fit, sibs = [], []  # G-0710c: `sibs` are the other agents of the helper that failed: drawn only when no other helper has a ready builder (the SHORT case)
     for name in names[start + 1:] + names[:start]:
         plat = listed.get(name)
         if name in gone:
@@ -368,8 +368,6 @@ def builder_walk(root, goal, task, builders, environ=None):
             count["benched"] += 1
         elif not gp.roles_ok(guide, name, tester):
             count["same_role"] += 1
-        elif plat == failed:
-            count["same_helper"] += 1
         elif not datarule.reads_user_text(root, name):
             count["data_rule"] += 1
         else:
@@ -378,7 +376,15 @@ def builder_walk(root, goal, task, builders, environ=None):
             if probecount.not_working(root, cli, route):
                 count["benched"] += 1
             else:
-                fit.append(name)
+                (sibs if plat == failed else fit).append(name)
+    try:
+        login = "no_login" in exit_classes(root, goal, task)  # a login fault is the helper's: its sibling agents fail the same way
+    except Exception:  # noqa: BLE001
+        login = False
+    if fit or login:
+        count["same_helper"] += len(sibs)  # another helper has a builder, or the failure was the helper's login: its siblings wait (normal case)
+    else:
+        fit = sibs  # G-0710c: no other helper is ready, so another agent of the helper that failed takes the work (short case, by agent)
     # G-0437: not the helper that held the builder seat last time, unless it is the only one left
     ordered, _again = rolerotation.order(roleseats.lru(root, "builder", fit, listed.get), rolerotation.last_helpers(root).get("builder"), listed.get)  # G-0447
     return list(ordered), count
@@ -434,15 +440,19 @@ def next_tester(root, goal, task, names, environ=None):
         return None
     from umwayi import datarule
     listed, providers = _platforms(root), _providers(root)
+    siblings = []  # G-0710c: other agents of the tester's helper, taken only when no other helper has a fit tester (the short case)
     for name in names:
         plat = listed.get(name)
-        if not isinstance(name, str) or name in (builder, tester, guide) or plat is None or plat == listed.get(tester):
+        if not isinstance(name, str) or name in (builder, tester, guide) or plat is None:
             continue
         if not gp.roles_ok(guide, builder, name) or not clienable.agent_is_on(plat, environ, providers.get(name)):
             continue
         if datarule.reads_user_text(root, name):
-            return name
-    return None
+            if plat == listed.get(tester):
+                siblings.append(name)
+            else:
+                return name
+    return siblings[0] if siblings else None
 
 
 def swap_tester(root, goal, task, name) -> bool:

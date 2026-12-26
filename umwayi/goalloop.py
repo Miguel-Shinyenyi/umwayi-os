@@ -2577,6 +2577,9 @@ def _guide_turn(ctx, g, environ=None):
             return None  # every guide is marked: the caller starts nothing and nothing is charged
         names = roleseats.pool(ctx.root, "guide", names, environ) or names  # G-0447: every helper that is on and can read takes part
         names = tuple(roleseats.lru(ctx.root, "guide", names, lambda n: getattr(listed.get(n), "platform", None)))  # longest ago first
+        short = roleseats.short_line(ctx.root, "guide", names, lambda n: getattr(listed.get(n), "platform", None))  # G-0710c: every free guide is of one helper: drawn by agent
+        if short and rolerotation.once(("short", "guide")):
+            ctx.say(short)
         names = tuple(n for n in names if n != last) + ((last,) if last in names else ())  # the last guide sits only when no other is left
         start = 0
         held = rolerotation.last_helpers(ctx.root).get("guide")  # G-0439: the guide is drawn through the role record; no record, the old turn

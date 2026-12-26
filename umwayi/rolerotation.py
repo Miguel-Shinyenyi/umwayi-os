@@ -20,7 +20,8 @@ FILE = ".umwayi/role-rotation.json"
 ROLES = ("judge1", "judge2", "reserve", "builder", "tester", "guide")
 MAX_BYTES = 8192
 LINE_REPEAT = ("Role rotation: %s held %s last time and is the only candidate left "
-               "(every other helper is the author's, at its usage limit, switched off, not signed in, or has no agent for this seat).")  # G-0654: the why
+               "(every other helper is the author's, at its usage limit, switched off, not signed in, or has no agent for this seat; "
+               "helpers short, so the seat is drawn by agent).")  # G-0654: the why; G-0710c: the short case
 
 
 KINDS = ("judge", "reserve", "builder", "tester", "guide")  # G-0446: a kind is a pool of seats; judge1, judge2 and reserve count as one `judge` pool
@@ -53,6 +54,11 @@ def last_helpers(root) -> dict:
     return {role: rec["helper"] for role, rec in load(root).items()}
 
 
+def last_agents(root) -> dict:
+    """G-0710c: role -> the agent that held the seat last (the short case rotates over agents, never the same agent twice in a row)."""
+    return {role: rec["agent"] for role, rec in load(root).items()}
+
+
 def save(root, role, agent, helper) -> bool:
     """Write who holds `role` now. False when it cannot be written (the draw then has no memory, as before)."""
     if role not in ROLES or not isinstance(agent, str) or not isinstance(helper, str):
@@ -83,6 +89,14 @@ def used(root, kind) -> dict:
             if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0} if isinstance(raw, dict) else {}
 
 
+def used_agents(root, kind) -> dict:
+    """G-0710c: agent name -> the tick at which it last held ANY seat of this kind (a bigger tick is more recent), for the short case that
+    rotates over agents. The ticks come from the same counter as `used`. An agent never seated is not in it."""
+    raw = ((_all(root).get("used") or {}).get(kind) or {}).get("aseen") if kind in KINDS else None
+    return {k[:64]: v for k, v in (raw or {}).items()
+            if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0} if isinstance(raw, dict) else {}
+
+
 def mark_used(root, kind, helpers, agents=()) -> bool:
     """G-0446: the helpers (in seat order) that now hold the seats of `kind`: each gets the next tick, so the last one is the most
     recent. Helper words only. False when it cannot be written (the draw then has no memory of use, as before)."""
@@ -99,7 +113,13 @@ def mark_used(root, kind, helpers, agents=()) -> bool:
                 tick += 1
                 seen[h[:64]] = tick
         seen = dict(sorted(seen.items(), key=lambda kv: kv[1])[-MAX_SEEN:])
-        table[kind] = {"tick": tick, "seen": seen, "days": _bump(entry.get("days"), helpers),
+        aseen = used_agents(root, kind)  # G-0710c: the agent ticks, so the short case rotates fairly over the agents of one helper
+        for a in agents:
+            if isinstance(a, str) and a:
+                tick += 1
+                aseen[a[:64]] = tick
+        aseen = dict(sorted(aseen.items(), key=lambda kv: kv[1])[-MAX_SEEN * 2:])
+        table[kind] = {"tick": tick, "seen": seen, "aseen": aseen, "days": _bump(entry.get("days"), helpers),
                        "agents": _bump(entry.get("agents"), [a for a in agents if isinstance(a, str) and a])}  # G-0686d (R3-09): the agent names too, per UTC day
         return _write(root, load(root), table)
     except (OSError, UmwayiError, ValueError, TypeError):

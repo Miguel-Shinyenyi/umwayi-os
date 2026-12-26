@@ -4233,10 +4233,12 @@ class _Run:
         for line in roleseats.skip_lines(self.root, [a.name for a in loaded], now=now):  # G-0585: a switched off CLI is said once per draw (and never drawn: `eligible`)
             if roleseats.LINE_OFF_WHY in line:  # G-0686d: the words now carry who switched it off after them
                 self.say(line)
-        for name in roleseats.eligible(self.root, "guide" if role in ("guide", "check") else role):
+        for name in roleseats.eligible(self.root, "guide" if role in ("guide", "check") else role, now=now):  # G-0710c: the env clock, as the marks were written
             other = agents.find(loaded, name)
-            if name == agent or other.platform == old.platform or name in keep:
+            if name == agent or name in keep:
                 continue
+            if other.platform == old.platform and redraw in ("sign_in", "payment_required"):
+                continue  # G-0710c: a sign in or a payment is the login of the whole helper; every other cause leaves its sibling agents drawn (a usage limit has benched the ones that share its quota: `draw_gone`)
             if redraw == ROUTE_WORD and name in roleseats.bedrock_names(self.root):
                 continue  # G-0706a: the whole Bedrock route is throttled, so no Bedrock agent takes the work
             if role == "tester" and name == self.agent_of("builder"):
@@ -4248,7 +4250,9 @@ class _Run:
             return None
         helper_of = {a.name: a.platform for a in loaded}.get
         kind = "guide" if role in ("guide", "check") else role
-        ordered = roleseats.lru(self.root, kind, names, helper_of)
+        ordered = roleseats.swap_order(self.root, kind, names, helper_of, agent)  # G-0710c: another helper first, then another agent of the helper that stopped
+        if names and not [n for n in names if helper_of(n) != old.platform]:
+            self.say(f"Draw: helpers short: no other helper is free for the {kind} swap, so another agent of {old.platform} takes it (drawing by agent).")
         if kind == "builder" and redraw is None:  # G-0686d (R2-31, e2e 34: every limit swap went to a gpt-oss builder): a swap continues work in progress, so an agent that does not run on Bedrock goes first; a fresh draw keeps the Bedrock weight of G-0583
             spend = roleseats.bedrock_names(self.root)
             if old.name not in spend:
@@ -4968,7 +4972,7 @@ class _Run:
             why, tail = found if found else ("exit_2", "")
             if why == "usage_limit":
                 if roleseats.until_of(tail, now):
-                    roleseats.mark_out_shared(self.root, name, until=roleseats.until_of(tail, now), now=now)  # G-0686d: the limit is of the login and model
+                    roleseats.mark_out_shared(self.root, name, until=roleseats.until_of(tail, now), now=now, text=tail)  # G-0686d: the limit is of the login and model
                 else:
                     modelturn.note_usage_limit(self.root, name, str(self.env.when())[:10], platform=platform, text=tail, now=now)
             roleseats.mark_not_ready(self.root, name, why, tail, now=now, cli=platform)
