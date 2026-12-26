@@ -45,7 +45,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from deploy import judgelog, notify, projects as pj, rootstate, safety, seed, shadow, testmode, votepool
-from umwayi import budget, fsutil, headroom, logbook, rolerotation, trouble
+from umwayi import amend, budget, fsutil, headroom, logbook, rolerotation, trouble
 from umwayi.errors import UmwayiError
 
 TOOL = str(Path(__file__).resolve().parent.parent)
@@ -1076,8 +1076,8 @@ class Driver:
         return (f" Waiting: {waiting}." if waiting else "") + (f" Failed: {failed}." if failed else "")
 
     HOLD_LOOK_S = 15  # G-0702f: how often the drain hold reads the task states
-    LINE_DRAIN_HELD = ("Loop: slice end held: {n} fix try(s) ready and {left} s before the loop deadline; the end is asked {when} s before it "
-                       "(a build needs {when} s)")
+    LINE_DRAIN_HELD = ("Loop: slice end held: {n} fix try(s) ready, {left} s left; the end is asked {when} s before the loop deadline "
+                       "(a build needs {when} s)")  # G-0706d: the same first words as goalloop.LINE_SLICE_END_HELD
 
     def fix_ready_count(self) -> int:
         """G-0702f (E36-53): how many failed or stopped tasks have a fix try left (`gapfeed.failed_tries` below `goalfix.MAX_TRIES`). Never raises: 0."""
@@ -1281,6 +1281,13 @@ class Driver:
         except Exception:  # noqa: BLE001
             return frozenset()
 
+    def merged_keys(self) -> frozenset:
+        """G-0706d (NEW-A-04, NEW-C-04): the (goal, task) pairs the root state calls merged now. Never raises: an empty set."""
+        try:
+            return frozenset(k for k, v in (rootstate.read(self.root, self.today()).tasks or {}).items() if v == "merged")
+        except Exception:  # noqa: BLE001
+            return frozenset()
+
     def spent_line(self, minutes) -> str:
         """G-0702f (E36-52): one end of slice line from the ledger: the runs of this slice with the measured and declared UU, the UU reserved and the UU
         given back, and why the reserve is larger than the figure. Fixed words and numbers. Empty when the ledger cannot be read."""
@@ -1309,8 +1316,10 @@ class Driver:
             mode = "open" if budget.open_mode(self.root, self.today()) else "capped"
             state = rootstate.read(self.root, self.today())
             tasks = (state.tasks or {}).values()
+            merged_now = {k for k, v in (state.tasks or {}).items() if v == "merged"}  # G-0706d (NEW-A-04): this slice's merges beside the running total
+            merged_here = len(merged_now - set(getattr(self, "_merged_before", ())))
             text = (f"Slice spent: {runs} runs, measured {uu(measured)} UU, declared {uu(declared)} UU, unknown {uu(unknown)} UU, reserved {uu(reserved)} UU "
-                    f"(released {uu(released)} UU, {open_runs} not settled); merged {sum(1 for v in tasks if v == 'merged')}, "
+                    f"(released {uu(released)} UU, {open_runs} not settled); merged this slice {merged_here}, total {len(merged_now)}, "
                     f"in review {sum(1 for v in tasks if v == 'in review')}, minutes {int(minutes) // 60}. "
                     f"Each run reserves the per run cap of units.yaml ({mode} mode) and gives back what it did not use; the cap is an owner file.")
             try:  # Q-1452: a fast failure shows its raw reading beside the cut figure and keeps its tag
@@ -1351,12 +1360,9 @@ class Driver:
             for name in self.lane_names():
                 busy = min(int(self.lane_busy.get(name, 0)), total)
                 lines.append(f"Lane {name} busy {busy} s of {total} s ({busy * 100 // total} percent).")
-        try:
-            from umwayi import amend
-            applied = getattr(amend, "applied_lines", None)
-            if applied is not None:
-                got = list(applied(self.root))
-                lines.extend(got if got else [LINE_APPLIED_NONE])
+        try:  # G-0706d (Q-1460): a plain import and a direct call, so the slice end line has a caller that a test and a reader can see
+            got = list(amend.applied_lines(self.root))
+            lines.extend(got if got else [LINE_APPLIED_NONE])
         except Exception:  # noqa: BLE001
             pass
         return lines
@@ -1384,6 +1390,7 @@ class Driver:
         self._passed_over = {}  # G-0501: pull request number -> head the panel passed over this slice while its checks ran
         self._answer_skips = []
         self._hold_said, self._hold_read, self._ids_before = False, None, self.ledger_ids()  # G-0702f: the drain hold line once a slice; the runs before the slice
+        self._merged_before = self.merged_keys()  # G-0706d (NEW-A-04): the tasks merged before this slice, so the slice end line counts only the new ones
         self._phase_s, self._answer_turns = {}, (0, 0)  # G-0485: the seconds of each panel phase and the answers that got a turn
         self.run_log, self.lane_busy, self.vote_asks, self.vote_count, self._loop_total = [], collections.Counter(), 0, 0, 0  # G-0705e: counted again for each slice
         if not getattr(self, "_out_noted", False):  # G-0705e (Q-1459): every line the driver prints is read once for the vote asks; the loops' lines are read in `_read`

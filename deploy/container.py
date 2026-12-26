@@ -1477,6 +1477,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     the token variable). Only the folder of the project's owner is read (`project.owner`, a user id); with no owner, or
     no folder for it, no sign in file is copied and a CLI that needs one is not signed in. There is no fallback. `save_logins(payload)` keeps refreshed sign in files (default: write them into `logins`)."""
     environ = os.environ if environ is None else environ
+    SLICE_TIMES.clear()  # G-0706d: the timings of the steps of one slice
     if out is print:  # G-0686e (R1-07, R3-15): the lines of the container carry the time and `[project]` like the driver's lines, in one form
         out = tagged_print(project.id)
         os.environ.setdefault("UMWAYI_LOG_TAG", project.id)  # the credential proxy (a child of this process) reads it, so its lines carry the same tag
@@ -1675,8 +1676,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             result["exit"] = 0
             done.set()
             if logins:
-                _note_refused(result, _end_logins(project, login_base, save_logins, logins_commit, out))
-            result["saved"] = snapshot.save(project.home, store)
+                _note_refused(result, timed("sign in refresh", _end_logins, project, login_base, save_logins, logins_commit, out))
+            result["saved"] = timed("snapshot", snapshot.save, project.home, store)
             if result["saved"] is None:
                 result["why"], result["exit"] = "snapshot_not_saved", 2
             return result
@@ -1695,7 +1696,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
                 except Exception:  # noqa: BLE001  a Volume that cannot be read again leaves the flag as it was
                     pass
                 try:  # G-0450: a store a helper run changed is copied out within a minute, so a killed slice loses at most one run
-                    if sessionstore.save_changed(store, project.home, kept_stores, out, tag=project.id):
+                    if timed("session store save", sessionstore.save_changed, store, project.home, kept_stores, out, tag=project.id):
                         commit()
                 except Exception:  # noqa: BLE001
                     pass
@@ -1703,7 +1704,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
                 if waited >= LIVE_SNAPSHOT_S and not done.is_set():
                     waited = 0
                     try:  # a snapshot of the running slice; one that cannot be written leaves the earlier ones whole
-                        if snapshot.save(project.home, store) is not None:
+                        if timed("snapshot", snapshot.save, project.home, store) is not None:
                             commit()
                     except Exception:  # noqa: BLE001
                         pass
@@ -1718,16 +1719,16 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             result["exit"], result["why"] = 2, "driver_timeout"
         done.set()
         try:  # G-0450: the last copy of the session stores, whatever the snapshot does
-            if sessionstore.save_changed(store, project.home, kept_stores, out, force=True, tag=project.id):
+            if timed("session store save", sessionstore.save_changed, store, project.home, kept_stores, out, force=True, tag=project.id):
                 commit()
         except Exception:  # noqa: BLE001
             pass
         if logins:  # the sign ins leave the home before the snapshot is written
-            _note_refused(result, _end_logins(project, login_base, save_logins, logins_commit, out))
+            _note_refused(result, timed("sign in refresh", _end_logins, project, login_base, save_logins, logins_commit, out))
         skipped = snapshot.sessions_over_cap(project.home)  # G-0344 point 1: a session file over the cap is left out, and said
         if skipped:
             out(snapshot.SESSION_CAP_LINE % skipped)
-        result["saved"] = snapshot.save(project.home, store)
+        result["saved"] = timed("snapshot", snapshot.save, project.home, store)
         if result["saved"] is None:
             result["why"] = result["why"] or "snapshot_not_saved"
             result["exit"] = result["exit"] or 2
@@ -1740,10 +1741,11 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             else:
                 os.environ["UMWAYI_SHARED_SESSIONS"] = mode_prev[0]
         if logins:  # whatever way the slice ended (an error, a kill signal), no copy stays in the home
-            _end_logins(project, login_base, save_logins, logins_commit, out)
+            timed("sign in refresh", _end_logins, project, login_base, save_logins, logins_commit, out)
         _restore_term(previous)
         snapshot.release(store)
         commit()
+        out(times_line(project.id, SLICE_TIMES))  # G-0706d (Q-1441, Q-1487): the seconds of the three container steps, one line after the driver ended
         out(f"project {result['project']} ({LABEL}): exit {result['exit']}, snapshot restored {result['restored']}, "
             f"saved {result['saved']}")
 
@@ -3312,6 +3314,29 @@ def probe(volume_dir: str, run=_run) -> dict:
     except OSError:
         out["volume_keeps_owner"] = False
     return out
+
+
+SLICE_TIMES = {}  # G-0706d (Q-1441, Q-1487): step name -> [seconds, times], filled by `timed` during one `run_slice`
+_TIMES_LOCK = threading.Lock()
+
+
+def timed(name, fn, *args, **kw):
+    """G-0706d: call `fn` and add its seconds to `SLICE_TIMES[name]`, whatever way it ends (the session store save runs on a thread every minute and at the end)."""
+    began = time.monotonic()
+    try:
+        return fn(*args, **kw)
+    finally:
+        with _TIMES_LOCK:
+            row = SLICE_TIMES.setdefault(name, [0.0, 0])
+            row[0] += time.monotonic() - began
+            row[1] += 1
+
+
+def times_line(project_id, times) -> str:
+    """G-0706d: `project ID: container steps: session store save N s (K times), sign in refresh N s (K times), snapshot N s (K times).` Fixed words and numbers."""
+    parts = [f"{name} {int(round(times[name][0]))} s ({times[name][1]} time{'' if times[name][1] == 1 else 's'})"
+             for name in ("session store save", "sign in refresh", "snapshot") if name in times]
+    return f"project {project_id}: container steps: " + (", ".join(parts) if parts else "none ran") + "."
 
 
 if __name__ == "__main__":

@@ -781,10 +781,14 @@ def _unchanged(root: Path, data: bytes | None) -> bool:
 
 def _holder(fd: int) -> str:
     try:
-        words = os.pread(fd, 64, 0).decode("ascii", "replace").split()
+        raw = os.pread(fd, 64, 0).decode("ascii", "replace")
     except OSError:
         return "PID unknown"
-    return f"PID {words[0]}" if words and words[0].isdigit() else "PID unknown"
+    words = raw.split()
+    step = raw[32:52].strip() if raw[31:32] == " " else ""  # a line that ends at column 31 (a writer without a step) leaves old text behind it; E37-11: the step the holder named in its fixed width line (`_lock` writes it); an older line has none
+    if words and words[0].isdigit():
+        return f"PID {words[0]}, step {step}" if re.fullmatch(r"[a-z_]{1,20}", step) else f"PID {words[0]}"
+    return "PID unknown"
 
 
 @contextmanager
@@ -847,7 +851,7 @@ def _lock(root: Path, step: str = "write"):
     try:
         pid, start = _writer()
         try:
-            os.pwrite(fd, f"{pid:>10} {start:>20}\n".encode("ascii"), 0)  # fixed width: names the holder in messages
+            os.pwrite(fd, f"{pid:>10} {start:>20} {step[:20]:<20}\n".encode("ascii", "replace"), 0)  # fixed width: names the holder and its step in messages
         except OSError:
             pass
         held_from = time.monotonic()

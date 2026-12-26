@@ -4205,6 +4205,7 @@ def handled_lines(ctx):
 def blocked_lines(ctx):
     """G-0635: the tasks that wait for a gap row and that the panel's rule calls blocked (`goal.gap_blocked`). Reads only."""
     lines = []
+    from umwayi import gapfeed  # late, as the other calls here
     try:
         for goal in gs.list_goals(ctx.root):
             g = gs.read_goal(ctx.root, goal)
@@ -4214,7 +4215,8 @@ def blocked_lines(ctx):
                 t = gs.read_task(ctx.root, goal, task)
                 if t["dropped"] or t["state"] != "needs owner":
                     continue
-                if gl.handled_gap(ctx.root, goal, task, t["reason"]) is None and gl.gap_blocked(ctx.root, goal, task, t["reason"]):
+                if gl.handled_gap(ctx.root, goal, task, t["reason"]) is None and gl.gap_blocked(ctx.root, goal, task, t["reason"]) \
+                        and not gapfeed.said_blocked(ctx.root, goal, task):  # G-0706d (E37-20): a task the panel said blocked is not said again in this list
                     lines.append(f"goal {goal} task {task} ({t['reason']}): {gl.waiting_gap(ctx.root, goal, task, t['reason'])}")
     except (UmwayiError, OSError, KeyError, TypeError):
         pass
@@ -4535,7 +4537,7 @@ def _lane_busy_line(ctx, st):
         if lane() == PLAN_LANE or not word:
             return
         total = int(max(0, _mono() - _BEGUN[1]))
-        st.note_once(ctx, ("lane_busy",), f"Lane {word} busy {min(_BUSY[0], total)} s of {total} s")
+        st.note_once(ctx, ("lane_busy",), f"Lane {word} busy {min(_BUSY[0], total)} s of {total} s ({min(_BUSY[0], total) * 100 // max(total, 1)} percent).")  # G-0706d: the shape of the driver's slice end line
     except Exception:  # noqa: BLE001
         pass
 

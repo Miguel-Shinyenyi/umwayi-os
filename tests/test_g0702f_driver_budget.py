@@ -72,7 +72,7 @@ class SliceSpentTests(Case):
         with mock.patch.object(budget, "read_ledger", lambda root: self.ledger()), mock.patch.object(rootstate, "read", lambda r, day: state):
             line = d.spent_line(1800)
         self.assertIn("Slice spent: 3 runs, measured 0 UU, declared 300 UU, unknown 0 UU, reserved 1800 UU (released 1500 UU, 0 not settled)", line)
-        self.assertIn("merged 1, in review 1, minutes 30", line)
+        self.assertIn("merged this slice 1, total 1, in review 1, minutes 30", line)  # G-0706d (NEW-A-04): the slice count beside the total
         self.assertIn("per run cap of units.yaml", line)
 
     def test_an_unreadable_ledger_gives_no_line(self):

@@ -91,6 +91,7 @@ LINE_SLOW_PRIMER = "Panel judge %s: its primer took %s s and ended in a refusal,
 LINE_SLOW_PRIMER_LIMIT = "Panel judge %s: its primer took %s s and ended in a usage limit, the judge is out for this slice."  # G-0647 (e2e29)
 LINE_RESET_CUT = "Panel judge %s: its limit text names a reset in %s h, longer than the cap, so it is out for %s h and then probed again."  # G-0686d (R1-22)
 LINE_LOGBOOK_BUSY = "Panel judge %s: logbook_busy, the run ended but its end record met the logbook lock after %s s (no fault of the judge, nobody is benched)."  # G-0686d (R2-14)
+LINE_LOGBOOK_HOLDER = "Panel judge %s: logbook_busy, the run ended but its end record met the logbook lock after %s s, held by %s (no fault of the judge, nobody is benched)."  # E37-11 (E36-34)
 LINE_REFUSED = "Panel judge %s: its run was refused by agent run (%s)."  # G-0472: a fixed word of `verdictwhy.REFUSAL_WORDS`, never the sentence
 
 
@@ -517,7 +518,8 @@ class JudgeLog:
                 self.bad.pop(agent, None)
                 self.unavailable.add(agent)
                 self._again = None
-                self.out(LINE_LOGBOOK_BUSY % (agent, took) + self._on())
+                holder = (shadow.last_outcome() or {}).get("holder")
+                self.out((LINE_LOGBOOK_HOLDER % (agent, took, holder) if holder else LINE_LOGBOOK_BUSY % (agent, took)) + self._on())
                 return
             self.last[agent] = None
             note = shadow.last_outcome()

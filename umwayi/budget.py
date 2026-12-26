@@ -72,6 +72,7 @@ class Reserve:
     parent: str | None = None  # the run id that was given to this run and was taken already (a run inside a run, or a copied id)
     provider: str = ""  # G-0561: the provider word of the agent row when the run was reserved ("" for an older row or an agent with none)
     model: str = ""  # G-0561: the model id of the agent row then ("" when none)
+    role: str = ""  # G-0706d (E37-24): the role word of the run, written on the reserve entry's Checked line when the run started ("" for an older row)
 
 
 @dataclass(frozen=True)
@@ -116,7 +117,7 @@ def parse_ledger(entries: list) -> Ledger:
             if shown != units.uu(micros) or run in led.reserves:
                 raise _bad(number, "a reservation with a new run id and its UU")
             parent = logbook.supervised_run_of(getattr(e, "checked", ""))
-            led.reserves[run] = Reserve(run, agent, platform, micros, e.date, parent if parent != run else None, provider, model)
+            led.reserves[run] = Reserve(run, agent, platform, micros, e.date, parent if parent != run else None, provider, model, role_of(getattr(e, "checked", "")))
             continue
         m = _SETTLE.match(e.added)
         if m:
@@ -435,6 +436,21 @@ def cap_doomed_reading(u: units.Units, platform: str, need_micros: int):
     return reading if reading.micros > need_micros else None
 
 
+ROLE_ENV = "UMWAYI_RUN_ROLE"  # G-0706d (E37-24): a caller that starts `agent run` for the panel names the role here; `agents.py` writes it on the reserve entry
+_ROLE_MARK = re.compile(r"; role ([a-z]{3,16})(?=;|$)")
+
+
+def role_mark(role) -> str:
+    """G-0706d (E37-24): `; role WORD` for the Checked line of a reserve entry, or "" when the word is not 3 to 16 lowercase letters."""
+    return f"; role {role}" if isinstance(role, str) and re.fullmatch(r"[a-z]{3,16}", role) else ""
+
+
+def role_of(checked) -> str:
+    """G-0706d: the role word of a reserve entry's Checked line, or "" when it has none."""
+    m = _ROLE_MARK.search(str(checked or ""))
+    return m.group(1) if m else ""
+
+
 def reserve_text(run: str, agent: str, platform: str, micros: int, provider: str | None = None, model: str | None = None) -> str:
     """The reserve row. G-0561: `provider` and `model` of the agent row are written when they have the fixed shapes (anything else is left out)."""
     text = f"Reserved run {run} for agent {agent} ({platform}): {micros} micros ({units.uu(micros)} UU)"
@@ -544,7 +560,7 @@ def new_settle_notes(led: Ledger, before) -> list:
             note = settle_note(run, r.micros, units.Reading(s.tag, s.micros, ""))
             # G-0702f (E36-07): four notes with the same figures did not say what ran. Role and agent now follow the figures, and the line says
             # why the reserve is larger than the figure (the per run cap is reserved at the start, the unused part is given back).
-            note += f" Role {roles.get(run, 'not recorded')}, agent {r.agent}."
+            note += f" Role {roles.get(run) or r.role or 'not recorded'}, agent {r.agent}."
             if r.micros > s.micros:
                 note += " The reserve is the per run cap; the unused part is released."
             out.append(note)

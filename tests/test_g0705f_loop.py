@@ -223,7 +223,7 @@ class LaneBusyLine(unittest.TestCase):
                 mock.patch.object(goalloop, "_BEGUN", [None, time.monotonic() - 100]), mock.patch.object(goalloop, "lane", return_value=goalloop.BUILD_LANE):
             goalloop._lane_busy_line(ctx, st)
             goalloop._lane_busy_line(ctx, st)
-        self.assertEqual(ctx.said, ["Lane build-2 busy 40 s of 100 s"])
+        self.assertEqual(ctx.said, ["Lane build-2 busy 40 s of 100 s (40 percent)."])  # G-0706d: one shape with the driver's slice end line
 
     def test_the_plan_lane_says_none(self):
         ctx, st = SayCtx(), goalloop._State()
