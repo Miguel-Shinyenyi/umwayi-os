@@ -71,8 +71,10 @@ class FixCapTests(Base):
         t = gs.read_task(self.root, goal, "T-01")
         self.assertEqual(t[gs.ROLES_KEY]["builder"], "next-build", "the same platform and the switched off one are skipped")
         self.assertEqual(t[gs.AUTO_KEY], ["fix_cap"])
-        self.assertIn("Answered by the panel, nothing for you: goal %s task T-01 cause fix_cap: builder next-build in place of old-build, yes" % goal,  # G-0655: the panel answered it, so the line does not start with "Needs you:"
-                      self.out)
+        # G-0655: the panel answered it, so the line does not start with "Needs you:". R1-24 (G-0689): the line now ends with the research cite
+        # " Rule: no research needed (rule panel_answer)."
+        self.assertTrue(any(x.startswith("Answered by the panel, nothing for you: goal %s task T-01 cause fix_cap: builder next-build in place of old-build, yes" % goal)
+                            for x in self.out), self.out)
 
     def test_with_the_real_answer_command_the_task_is_queued_again_with_the_new_builder(self):
         goal = self.cap_goal("no_model", "no_model")

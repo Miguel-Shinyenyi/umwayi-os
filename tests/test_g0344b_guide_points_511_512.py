@@ -192,6 +192,9 @@ class RealGateTests(unittest.TestCase):
                 self.assertIn("personal file", line)
 
     def test_a_helper_that_may_not_read_user_text_gets_nothing(self):
+        # G-0689d (owner 2026-12-26): a public root sends the text to every known agent; the hard rule is for a root that is NOT public
+        units = self.root / "units.yaml"
+        units.write_text(units.read_text(encoding="utf-8").replace("public: true\n", ""), encoding="utf-8")
         out, line = designrun.prompt_for_tool(self.root, "u-muse", "A login screen.", None, self.env)
         self.assertIsNone(out)
         self.assertIn("data rule", line)

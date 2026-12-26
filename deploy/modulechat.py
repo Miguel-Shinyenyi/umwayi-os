@@ -118,7 +118,7 @@ def suggest_prompt(text, agreed, refused, remark, nonce, research_text="") -> st
 
 
 def assemble(text: str, mods, replace_existing=True) -> str:
-    """The main goal with its module sections replaced by `mods` ([(name, body, depends)]) and `## Current module` set to the
+    """The main goal with its module sections replaced by `mods` ([(name, body, depends)]) and the current module heading (`maingoal.MODULE_HEADING`) set to the
     first module in build order (`maingoal.module_order`, the order `advance_module` follows). Keeps the preamble, `Where this ends`,
     `Context`, the dated parts and `What the panel said`. The shape: end, modules, current module, the rest. Pure."""
     lines = text.rstrip("\n").split("\n")
@@ -140,7 +140,7 @@ def assemble(text: str, mods, replace_existing=True) -> str:
     out = list(pre)
     for s in first:
         out += s if out and out[-1] == "" else [""] + s
-    out += [""] + body + ["## Current module", "", order[0] if order else mods[0][0], ""]
+    out += [""] + body + [maingoal.MODULE_HEADING, "", order[0] if order else mods[0][0], ""]
     for s in rest:
         out += s if out[-1] == "" else [""] + s
     return "\n".join(out).rstrip("\n") + "\n"

@@ -2496,7 +2496,14 @@ class Q0554Step3Tests(loop_all.AllCase):
         return goal
 
     def plan_scripts(self, n):
-        return [{"steps": [cs.plan_line(1)], "spend": 5} for _ in range(n)]
+        # G-0689a (R2-23): the idle goal in review holds umwayi/piece1.py; a plan that lists it is asked for twice and uses up a script.
+        # The plans here list a committed folder of their own.
+        if not (self.root / "umwayi" / "zoneP").exists():
+            (self.root / "umwayi" / "zoneP").mkdir(parents=True)
+            (self.root / "umwayi" / "zoneP" / "notes.md").write_text("notes\n", encoding="utf-8")
+            rs.git(self.root, "add", "umwayi/zoneP")
+            rs.git(self.root, "commit", "-q", "-m", "zone P")
+        return [{"steps": [cs.plan_line(1, folder="umwayi/zoneP")], "spend": 5} for _ in range(n)]
 
     def test_plan_lane_starts_three_goals_from_three_rows(self):
         goal = self.idle_goal()

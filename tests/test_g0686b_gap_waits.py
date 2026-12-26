@@ -167,7 +167,8 @@ class Words(Deadlock):
         self.assertNotRegex(text, r"and \d+ more")
         for n in range(5):
             self.assertIn(f"G-M{n:04d} T-01", text)
-        for word in ("fix cap reached", "an ask the panel answers", "no gap row yet", "origin/main", "a plan that waits"):
+        # the stale words say "the remote main": the any host ratchet (tests/test_any_host_map.py) allows no new bare origin/main in umwayi/goal*.py
+        for word in ("fix cap reached", "an ask the panel answers", "no gap row yet", "the remote main", "a plan that waits"):
             self.assertIn(word, text)
 
     def test_stale_is_no_notice_to_the_owner_in_shadow_mode(self):  # R3-13

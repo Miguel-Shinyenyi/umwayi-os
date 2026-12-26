@@ -31,7 +31,13 @@ class ReadyCase(tl.LoopCase):
             self.calls.append(args)
             return real(ctx, *args)
         if scripts is None:
-            scripts = [{"steps": [cs.plan_line(1)], "spend": 5}]
+            # G-0689a (R2-23): a plan that lists a file of another open goal is asked for twice; the default plan has a committed folder of its own
+            if not (self.root / "umwayi" / "zoneR").exists():
+                (self.root / "umwayi" / "zoneR").mkdir(parents=True)
+                (self.root / "umwayi" / "zoneR" / "notes.md").write_text("notes\n", encoding="utf-8")
+                tl.rs.git(self.root, "add", "umwayi/zoneR")
+                tl.rs.git(self.root, "commit", "-q", "-m", "zone R")
+            scripts = [{"steps": [cs.plan_line(1, folder="umwayi/zoneR")], "spend": 5}]
         c = self.ctx(scripts, **env_kw)
         with contextlib.ExitStack() as stack:
             for p in self.patches() + [mock.patch.object(gl, "next_goal", spy)]:

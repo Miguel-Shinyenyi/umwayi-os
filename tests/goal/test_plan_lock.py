@@ -22,9 +22,9 @@ from umwayi import goalstate as gs
 from umwayi import logbook, taskqueue
 
 
-def plan_script(sleep=0.0):
+def plan_script(sleep=0.0, folder="umwayi"):
     steps = [{"sleep": sleep}] if sleep else []
-    return {"steps": steps + [cs.plan_line()], "spend": 5}
+    return {"steps": steps + [cs.plan_line(folder=folder)], "spend": 5}
 
 
 def task_scripts(sleep=0.0):
@@ -178,9 +178,14 @@ class OverlapTests(PlanLockCase):
     def test_a_planning_run_during_a_task_run_and_both_end_well(self):
         goal = self.g_approved()
         seen = {}
+        # G-0689a (R2-23): a plan that lists a file of another open goal is asked for twice; the planning run here lists a folder of its own
+        (self.root / "umwayi" / "zoneA").mkdir(parents=True, exist_ok=True)
+        (self.root / "umwayi" / "zoneA" / "notes.md").write_text("notes\n", encoding="utf-8")
+        rs.git(self.root, "add", "umwayi/zoneA")
+        rs.git(self.root, "commit", "-q", "-m", "zone A")
 
         def during():
-            ctx, children, err = self.side([plan_script()])
+            ctx, children, err = self.side([plan_script(folder="umwayi/zoneA")])
             seen["code"] = gl.dispatch(ctx, cs.ARGS["start"](cs.GOAL_TEXT, "claude-guide", 20))
             seen["err"] = err
             seen["guides"] = children.started()

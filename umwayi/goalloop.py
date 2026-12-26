@@ -1917,7 +1917,7 @@ def _end_all(ctx, st):
             tried = t["state"] == "failed" and goalfix.failed_tries(gl._events(ctx, goal, t["id"])[0])
         except (UmwayiError, OSError, KeyError, TypeError):
             tried = False
-        if tried is not False and tried < goalfix.MAX_TRIES and (goal, t["id"]) not in st.nostart:  # a refused or waiting try does not "start by itself"
+        if tried is not False and tried < goalfix.MAX_TRIES and (goal, t["id"]) not in (lambda n: n if isinstance(n, (set, frozenset)) else ())(getattr(st, "nostart", None)):  # a refused or waiting try does not "start by itself"
             tail = (f"Its fix try {tried + 1} of {goalfix.MAX_TRIES} starts by itself; no later task of goal {goal} starts before it "
                     "ends, and the other goals go on. ")
         else:

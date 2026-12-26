@@ -44,7 +44,8 @@ class FixCap(Stuck):
         self.assertIn("%s T-01 parked as fix_cap" % goal, row.title)
         self.assertEqual(gl.handled_gap(self.root, goal, "T-01", "fix_cap")[0], row.id)
         self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "needs owner")
-        self.assertIn(panelstep.LINE_HANDED % (goal, "T-01", "fix_cap", row.id, 1, 6), self.out)
+        # R1-24 (G-0689b): a rule answer line ends with the research cite (" Rule: no research needed (rule panel_answer)."), so match the start
+        self.assertTrue(any(x.startswith(panelstep.LINE_HANDED % (goal, "T-01", "fix_cap", row.id, 1, 6)) for x in self.out), self.out)
         self.assertEqual(self.left(), [])
         self.assertEqual(goalloop.waiting_for_owner(gl.make_ctx(self.root, out=lambda line: None)), [])
 

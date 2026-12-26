@@ -76,6 +76,17 @@ class CmdCase(rs.RunCase):
         self.assertEqual(code, 0, self.err)
         return gs.list_goals(self.root)[-1]
 
+    def g_zone(self, tasks=1):
+        """G-0689a (R2-23): a plan whose files are another open goal's makes the planner be asked once more, so a test that holds several open goals
+        gives each plan a committed folder of its own (as tests/test_g0564_cross_goal.py does). Returns the new goal, not yet approved."""
+        self.zones = getattr(self, "zones", 0) + 1
+        folder = f"umwayi/zone{self.zones}"
+        (self.root / folder).mkdir(parents=True, exist_ok=True)
+        (self.root / folder / "notes.md").write_text("notes\n", encoding="utf-8")
+        rs.git(self.root, "add", folder)
+        rs.git(self.root, "commit", "-q", "-m", f"zone {self.zones}")
+        return self.g_start(tasks, 40, folder)
+
     def g_approve(self, goal, **kw):
         a = dict(builder="claude-build", tester="kiro-test", model="sonnet", effort="high", task_budget_uu=30,
                  goal_budget_uu=100)
