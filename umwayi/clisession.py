@@ -216,6 +216,12 @@ def answer_text(cli, text):
     found = None
     for value in _json_values(text[:ANSWER_MAX]):
         items = value if isinstance(value, list) else [value]
+        if cli == "vibe" and isinstance(value, list):
+            # G-0702d (E36-05, e2e 36: u-vibe `wrong_nonce` three times): a resumed vibe session prints the whole history, so a turn that ended
+            # with no assistant text (a tool or reasoning turn) read the assistant text of an EARLIER vote, with that vote's nonce. Only the
+            # messages after the last user message (the echo of this prompt) are this turn's.
+            last_user = max((i for i, it in enumerate(items) if isinstance(it, dict) and it.get("role") == "user"), default=-1)
+            items = items[last_user + 1:]
         for item in items:
             if not isinstance(item, dict):
                 continue
