@@ -1,16 +1,11 @@
-"""G-0705i: E37-08 (judge u-vibe `wrong_nonce` three times: a resumed vibe session printed more history than a run keeps), Q-1455 (the
-`u-` agent name that skips the key mask is bounded) and E36-36 (a try that made a change is not failed for a missing source id).
+"""G-0705i: E37-08 (judge u-vibe `wrong_nonce` three times: a resumed vibe session printed more history than a run keeps) and Q-1455 (the
+`u-` agent name that skips the key mask is bounded).
 The vibe shape below is the shape `vibe --output json` and `--output streaming` printed on the Mac on 2026-12-26 (keys only, no login
 material). Real functions, fake roots."""
 import json
-import os
-import tempfile
 import unittest
-from pathlib import Path
-from unittest import mock
 
-from tests.test_g0689b_partials import ON, TOPIC, fake_run, report, Stop
-from umwayi import agents, clisession, goallog, goalrun, panel, pinning, refusalnote, research, routeplatform, verdictwhy
+from umwayi import agents, clisession, panel, refusalnote, routeplatform, verdictwhy
 
 SID = "05843b30-5bae-2a94-329f-10a11b66e1ba"
 NEW = "ffffffffffffffff"
@@ -107,48 +102,6 @@ class AgentName(unittest.TestCase):
     def test_a_short_name_is_shown(self):
         self.assertIn("agent u-codex, platform", self.line("u-codex"))
         self.assertIn("agent u-desk-build, platform", self.line("u-desk-build"))  # `desk` holds `sk` but is no key prefix
-
-
-class SourcesKeepAChange(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
-        research.append(self.root, TOPIC, "https://docs.example.org/widget", "a widget runner copies queues", "x", "2026-12-26")
-
-    def git(self, ahead, dirty):
-        return mock.patch.object(goalrun, "GIT", mock.Mock(count_ahead=lambda *a: ahead, status=lambda *a: ["x.py"] if dirty else []))
-
-    def run_it(self, ahead, dirty):
-        fake, said, events = fake_run(self.root)
-        fake.worktree, fake.base = "/w", "abc123"
-        with self.git(ahead, dirty):
-            report(fake, ["Research: none"])
-        return said, events
-
-    def test_a_try_with_a_commit_is_kept_with_a_note(self):  # old code: Stop("no_research_source"), the change was thrown away
-        said, events = self.run_it(1, False)
-        self.assertIn("Goal G-0001 task T-01: " + pinning.LINE_SOURCE_KEPT, said)
-        self.assertEqual(events, [(goallog.SOURCE_NOTE_KIND, {"by": "umwayi"})])
-
-    def test_a_try_with_a_dirty_tree_is_kept_too(self):
-        said, events = self.run_it(0, True)
-        self.assertIn("Goal G-0001 task T-01: " + pinning.LINE_SOURCE_KEPT, said)
-        self.assertEqual(events, [(goallog.SOURCE_NOTE_KIND, {"by": "umwayi"})])
-
-    def test_a_try_that_changed_nothing_still_fails(self):
-        fake, said, events = fake_run(self.root)
-        fake.worktree, fake.base = "/w", "abc123"
-        with self.git(0, False), self.assertRaises(Stop) as e:
-            report(fake, ["Research: none"])
-        self.assertEqual(str(e.exception), "no_research_source")
-        self.assertEqual(events, [(goallog.SOURCE_REFUSED_KIND, {"n": 1})])
-
-    def test_an_unreadable_worktree_keeps_the_old_refusal(self):
-        fake, _said, _events = fake_run(self.root)
-        fake.worktree, fake.base = "/w", "abc123"
-        with mock.patch.object(goalrun, "GIT", mock.Mock(count_ahead=mock.Mock(side_effect=OSError("x")))), self.assertRaises(Stop):
-            report(fake, ["Research: none"])
 
 
 if __name__ == "__main__":

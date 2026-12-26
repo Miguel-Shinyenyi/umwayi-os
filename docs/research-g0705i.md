@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Close three items. E37-08 (E36-05 seen again live: `judge u-vibe gave no usable answer 3 times in a row, out for one hour`). Q-1455 (bound the `u-` agent name that skips the key mask). E36-36 (the Sources check failed a try that had made a change).
+Close two items and leave one for the owner. E37-08 (E36-05 seen again live: `judge u-vibe gave no usable answer 3 times in a row, out for one hour`). Q-1455 (bound the `u-` agent name that skips the key mask). E36-36 (the Sources check failed a try that had made a change).
 
 ## Current state
 
@@ -14,19 +14,19 @@ Fix. A resumed vibe turn runs with `--output streaming` (`umwayi/routeplatform.p
 
 Q-1455. `refusalnote.agent_shaped`: shape `u-` and lower case words, at most 48 characters, and no segment that is a key prefix (`sk`, `akia...`, `asia...`, `ghp`, `gho`, `ghs`, `xox...`, `pk`, `rk`). Anything else goes through `scribe.scrub_message`.
 
-E36-36. `goalrun._Run.try_has_change` (a commit past the base, or a dirty tree). A try with a change and no research id is kept: the fixed line `pinning.LINE_SOURCE_KEPT` is printed, the source note event is recorded (the pull request text names it) and the tester judges the change. A try with no change still fails as before, bounded by `SOURCE_REFUSALS_MAX`.
+E36-36 is NOT built. It waits for an owner decision, because research is mandatory and a missing source fails the try (G-0689b). Option a: keep as is (a try with no source id fails, a fresh builder runs). Option b: keep a try that made a change but still mark the PR text with the missing source.
 
-Flow place. E37-08: panel votes (shadow mode stands in for the owner), the judge must answer without a bench. Q-1455: the refusal line the fix try packet reads. E36-36: builder tries, tester stage; the change is not thrown away.
+Flow place. E37-08: panel votes (shadow mode stands in for the owner), the judge must answer without a bench. Q-1455: the refusal line the fix try packet reads.
 
 ## Decisions log
 
 - Use the CLI's own per turn output mode and not a tolerant nonce read. Source: https://docs.mistral.ai/vibe/code/cli/work-with-cli (found by web search, the page text itself was not fetched): "--output ... text (the default), json, and streaming. Streaming emits newline-delimited JSON per message." Also read on the Mac: `vibe --help` lists `--output <OUTPUT> ... [possible values: text, json, streaming]`.
 - A circuit breaker with a cool down already exists (`LINE_SILENT_OUT`); it is kept. Source: https://resilience4j.readme.io/docs/circuitbreaker (fetched in round E36-05: an open state with a wait duration).
 - Secret masks match key shapes wherever they sit. Source: https://docs.github.com/en/code-security/secret-scanning/introduction/supported-secret-scanning-patterns (fetched): provider patterns are "Secrets tied to a specific service provider (such as AWS, Azure, Stripe)", detected by regex. The page names no `AKIA` prefix; our prefix list is our own and is labelled so. The agent registry check of the Q-1455 spec was not built: the shape plus prefix rule needs no file read in a pure function.
-- E36-36 emulates a merge queue that keeps a green change and records a note for a missing field. Not emulated: asking the same builder again (it costs a run and the change is already there).
+- E36-36: no code change; owner decision pending (see Current state).
 
 ## Open questions
 
 - Existing judge sessions on Modal already hold more than 1 MiB. Streaming does not read them, so they work again at once. The owner may still want a size cap on a resumed session; no rule was added.
 - The live vibe on Modal may differ from the Mac version. The next run must show the line below.
-- Live lines to look for: no `Panel: judge u-vibe gave no usable answer` and no `why wrong_nonce` for u-vibe; `agent u-bedrock-opencode-gptoss120b, platform` unchanged; where a try had a change and no source id, `Sources: ... the change is kept and goes to the tester`.
+- Live lines to look for: no `Panel: judge u-vibe gave no usable answer` and no `why wrong_nonce` for u-vibe; `agent u-bedrock-opencode-gptoss120b, platform` unchanged.
