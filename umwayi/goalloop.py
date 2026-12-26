@@ -1638,6 +1638,23 @@ def _fix_claim(root, goal, task):
 LINE_SLICE_END_HELD = "Loop: slice end held: {n} fix try(s) ready, {left} s left; they start before the loop ends, no new build starts."  # Q-1442 (G-0705f)
 
 
+def _free_note(ctx, goal, task) -> str:
+    """G-0711b (E38-40, e2e38: `Fix tries: 0 (0 failed)` after free restarts, so the cap of 3 never showed for G-M0137): the start line of a fix try says
+    ` (free restart N of 3, not counted)` when the task's log holds N `free_restart` events since its last counted `fix_try`. N is the free
+    restart the task has just had (the try that follows it is the one this line starts), at most `goalrun.FREE_RESTARTS`. Empty when no restart is on. Never raises."""
+    try:
+        from umwayi import goalfix
+        n = 0
+        for e in gl._events(ctx, goal, task)[0]:
+            if isinstance(e, dict) and e.get("kind") == goalfix.FIX_TRY_KIND:
+                n = 0
+            elif isinstance(e, dict) and e.get("kind") == goallog.FREE_RESTART_KIND:
+                n += 1
+        return f" (free restart {min(n, gr.FREE_RESTARTS)} of {gr.FREE_RESTARTS}, not counted)" if n else ""
+    except Exception:  # noqa: BLE001  a line never stops the loop
+        return ""
+
+
 def _ready_fix_tries(ctx, goal, st):
     """Q-1442 (G-0705f): how many fix tries could start now: a failed task (or one that holds a branch or pull request) with tries left,
     not asked for at this count yet and not waiting for a lock. Reads only; any fault says 0."""
@@ -1769,13 +1786,13 @@ def _retry_failed_claimed(ctx, goal, st, claims):
                 st.nostart.discard((g, t["id"]))
                 if holder:
                     ctx.say(f"Loop: goal {g} task {t['id']} was answered and its pull request is open. Fix try {failed + 1} of "
-                            f"{goalfix.MAX_TRIES} starts by itself, on the task's own branch, before anything that waits for it." + _loop_name())
+                            f"{goalfix.MAX_TRIES}{_free_note(ctx, g, t['id'])} starts by itself, on the task's own branch, before anything that waits for it." + _loop_name())
                 elif kept:
                     ctx.say(f"Loop: goal {g} task {t['id']} was answered and its work is on its branch, with no pull request "
-                            f"yet. Fix try {failed + 1} of {goalfix.MAX_TRIES} starts by itself, on the task's own branch, and "
+                            f"yet. Fix try {failed + 1} of {goalfix.MAX_TRIES}{_free_note(ctx, g, t['id'])} starts by itself, on the task's own branch, and "
                             "not a build from the start." + _loop_name())
                 else:
-                    ctx.say(f"Loop: goal {g} task {t['id']} failed. Fix try {failed + 1} of {goalfix.MAX_TRIES} starts by itself, "
+                    ctx.say(f"Loop: goal {g} task {t['id']} failed. Fix try {failed + 1} of {goalfix.MAX_TRIES}{_free_note(ctx, g, t['id'])} starts by itself, "
                             "on the task's own branch." + _loop_name())  # G-0702c (E36-54): a fix try names its lane as a build does
                 lane_started = _lane_text(g, t["id"])  # G-0706e (E36-17, Q-1480): a fix try is work of a lane, as a build is
                 if lane_started:
@@ -1944,7 +1961,13 @@ def _feed_stuck(ctx, goal, t):
         return
     try:
         from umwayi import gapfeed, goalfix
-        capped = goalfix.failed_tries(gl._events(ctx, goal, t["id"])[0]) >= goalfix.MAX_TRIES
+        used = goalfix.failed_tries(gl._events(ctx, goal, t["id"])[0])
+        capped = used >= goalfix.MAX_TRIES
+        # G-0711b (E38-19, e2e38: `Gap queued: Q-M0343 ... Fix tries: 2 of 3 failed` and then `Fix try 3 of 3 starts by itself`, and a plan from the row
+        # while the try still ran): a task with a fix try left is the loop's work. Only a task all 3 tries were used on, or one no try can start
+        # for (a rule refuses the builder a file, its check names a missing module), is a gap row.
+        if not capped and not (_rules_refuse(ctx, goal, t["id"]) or _check_module_missing(ctx, goal, t["id"])):
+            return
         gapfeed.feed_failed(ctx.root, goal, t["id"], t["reason"], capped, ctx.when)
     except Exception:  # noqa: BLE001  the loop never stops for a feed back
         pass
@@ -2939,7 +2962,8 @@ def _plan_once(ctx, goal, g, st):
                 if line.startswith(("Goal creation:", "Planning from queue row")):
                     ctx.say(line)
             if row is not None and new:
-                ctx.say(f"Loop: goal {new[-1]} was planned from queue row {row.id} ({row.title}) and no plan came of it.")
+                used = _row_used(ctx, said, row)  # G-0711b (E38-31)
+                ctx.say(f"Loop: goal {new[-1]} was planned from queue row {used.id} ({used.title}) and no plan came of it.")
             elif new:
                 _note_burned_id(ctx, before)  # G-0668 (B34): a goal id was taken and no line said so
             ctx.warn(f"Loop: no plan was made. {(warned or said or ['goal next refused.'])[-1]}")
@@ -2953,11 +2977,34 @@ def _plan_once(ctx, goal, g, st):
         else:
             ctx.say(f"Loop: {what} waits for your approval. The loop does not approve it.")
         if row is not None and new:
-            ctx.say(f"Loop: goal {new[-1]} was planned from queue row {row.id} ({row.title}).")
+            used = _row_used(ctx, said, row)  # G-0711b (E38-31): the row the plan call used, not the row this loop peeked at
+            ctx.say(f"Loop: goal {new[-1]} was planned from queue row {used.id} ({used.title}).")
         st.plan_misses = 0
         st.plan_fail_hist = []
         return "made"
     return "nothing"
+
+
+_PLANNING_ROW = re.compile(r"^Planning from queue row (Q-[A-Z]?\d{4,})\.")
+
+
+def _row_used(ctx, said, peeked):
+    """G-0711b (E38-31, e2e38: `Planning from queue row Q-M0345` and then `planned from queue row Q-M0346`): the row the plan call took is the one
+    its own line `Planning from queue row ID.` names; the peek before the call can pick another row. Returns that row, or the peeked row when the
+    line is missing or the row is not open any more. Never raises."""
+    try:
+        for line in reversed(said):
+            m = _PLANNING_ROW.match(line) if isinstance(line, str) else None
+            if m:
+                if m.group(1) == peeked.id:
+                    return peeked
+                for r in taskqueue.open_tasks(ctx.root):
+                    if r.id == m.group(1):
+                        return r
+                return dataclasses.replace(peeked, id=m.group(1)) if dataclasses.is_dataclass(peeked) else peeked
+    except Exception:  # noqa: BLE001  a line never stops the loop
+        pass
+    return peeked
 
 
 def _note_burned_id(ctx, before):

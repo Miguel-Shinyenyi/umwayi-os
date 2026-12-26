@@ -189,7 +189,9 @@ class SecondAnswer(Deadlock):
             run.run_child = lambda *a: Res()
             run.plan_word = lambda res, nonce: "no_research"
             run.replan_for_overlap(Res(), "n", ["--cap-uu", "1", "--run-id", "x"], "a", "p", (), [], (), ())
-        self.assertIn("The guide's second answer was not usable (no_research), so the first valid plan stands.", run.said)
+        # G-0711b (E38-32): the second word is said with the third ask, the last answer's word with the stand
+        self.assertIn("The guide's second answer was not usable (no_research), so it is asked a third time to add the change as a task of another open goal.", run.said)
+        self.assertIn("The guide's third answer was not usable (no_research), so the first valid plan stands.", run.said)
 
 
 class KillSwitch(Deadlock):

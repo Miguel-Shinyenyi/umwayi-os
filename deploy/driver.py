@@ -931,6 +931,7 @@ class Driver:
         env = dict(self.environ, PYTHONPATH=TOOL, PYTHONDONTWRITEBYTECODE="1")
         env["UMWAYI_PROJECT_KIND"] = self.p.kind  # umwayi/blocklist.py: a hackathon project with no blocklist pushes nothing
         env["UMWAYI_CLAIM"] = "1"  # G-0352: umwayi/goalclaim.py claims a goal on the remote first (a word, never a value)
+        env["UMWAYI_SLICE_SECONDS"] = str(int(self.slice_s))  # G-0711b (E38-53): umwayi/gapfeed.row_slice_seconds parks a gap row after 2 slices
         env["UMWAYI_QUEUE_SIDE"] = "M"  # G-0351: rows made on Modal read Q-M0969 (umwayi/taskqueue.py side_letter)
         env["UMWAYI_SEATS"] = "1"  # G-0332: umwayi/goalrun.py seats the builders (a word, never a value; docs/builder-seats.md)
         env.pop("UMWAYI_GUIDES", None)  # only the project's own list reaches the loop
