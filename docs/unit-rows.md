@@ -32,4 +32,4 @@ Which platforms made the 2,300 UU of unknown in the e2e20 log is not read from t
 - Should the platform word `agy` be an alias of `antigravity` in `umwayi/units.py`, so the row key and the agent word need not match? That is a code change and is not made here.
 - Does the owner's Google plan behind `agy` reach a card, and is the Claude Code seat a flat subscription? The repo does not say.
 
-The optional line `limits.failed_fast_share: 0.1` (Q-1278) cuts what a helper run that exits non-zero in under 90 seconds with no request is charged: declared reading times the share, never below what was measured. See [budget-governor.md](budget-governor.md). Add it only after the code that reads it is deployed.
+The optional line `limits.failed_fast_share: 0.1` (Q-1278) cuts what a helper run that exits non-zero in under 90 seconds with no request is charged: declared reading times the share, never below what was measured. An unknown reading is cut the same way when the run failed in under 5 seconds with no request (it stays tagged unknown). See [budget-governor.md](budget-governor.md). Add it only after the code that reads it is deployed.
