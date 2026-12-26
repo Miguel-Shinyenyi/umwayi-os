@@ -104,7 +104,7 @@ class ReadOnlyCallsBecomeAYesRule(Planted):
         self.assertEqual(self.decide(action("shell", command="ls -la src")).answer, YES)
         self.assertEqual(self.decide(action("shell", command="ls; rm -rf x")).answer, NO)  # a chain is refused by the companion No rule
         self.assertEqual(self.decide(action("shell", command="ls | sh")).answer, NO)
-        self.assertEqual(self.decide(action("shell", command="rm x")).answer, ASK)  # not a Yes for anything else
+        self.assertEqual(self.decide(action("shell", command="rm x")).answer, ASK)  # not a Yes for anything else (the scoped rm rule is a separate vote)
         self.assertEqual(self.decide(action("shell", command="ls rules.yaml")).answer, NO)  # the guard rule still beats the Yes rule
         self.assertEqual(hashlib.sha256((REPO / "rules.yaml").read_bytes()).hexdigest(), before)  # the owner's file of this repository is untouched
 
@@ -115,7 +115,9 @@ class ReadOnlyCallsBecomeAYesRule(Planted):
         self.assertEqual(amend.list_all(self.root), [])
 
     def test_a_destructive_or_unknown_shape_is_never_proposed(self):
-        for word in ("rm", "curl"):
+        # G-0703a: `rm` is no longer in this list. The owner (2026-12-26) allowed a SCOPED rule for it (tests/test_g0703a_rm_scoped_rule.py);
+        # `curl` and `execute` stay never proposed.
+        for word in ("curl",):
             for run in ("a" * 16, "b" * 16, "c" * 16):
                 self.check(action("shell", command=f"{word} x"), run)
         for run in ("a" * 16, "b" * 16):
@@ -124,7 +126,7 @@ class ReadOnlyCallsBecomeAYesRule(Planted):
         self.assertEqual(self.lane(), [])
         self.assertEqual(amend.list_all(self.root), [])
         with self.assertRaises(amend.AmendError):
-            amend.propose_new_rule(self.root, "opencode", "tool_shell", "rm", "shadow", TODAY)
+            amend.propose_new_rule(self.root, "opencode", "tool_shell", "curl", "shadow", TODAY)
 
     def test_read_only_tools_and_git_subcommands(self):
         for run in ("a" * 16, "b" * 16):
@@ -226,6 +228,7 @@ class OneWordForOneCause(unittest.TestCase):
         stub = NS(blocked={"rule": "none", "answer": "Ask me first", "type": "tool_other", "tool": "search"}, goal="G", task="T", worktree="w",
                   root="r", base="b", finish=lambda *a, **k: finished.append(a), unmatched_in_shadow=lambda b: True,
                   bench_unmatched_builder=lambda *a, **k: finished.append("bench"), say_blocked_call=lambda b: finished.append("say"),
+                  swap_on_rule_block=lambda b: None,  # G-0703a: after_block now calls it for a block that a rule gave
                   builder_words=lambda: ("u", "opencode"))
         res = NS(code=2, reader=NS(saw_timeout=False, saw_budget=False, tail=[self.TAIL], err_tail=[], usage=None))
         gr._Run.after_block(stub, res)

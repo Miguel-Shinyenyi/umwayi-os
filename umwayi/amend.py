@@ -936,9 +936,19 @@ SAFE_SHELL = {  # command word -> the starts of a command that the Yes rule allo
     "ls": ("ls",), "id": ("id",), "pwd": ("pwd",), "whoami": ("whoami",), "pytest": ("pytest",),
     "git": ("git status", "git log", "git diff", "git show", "git rev-parse", "git ls-files"),
 }
+# G-0703a (owner, 2026-12-26): `rm` is not read only, so it is not in SAFE_SHELL. It gets a SCOPED Yes rule: only in a task worktree (the `cwd`
+# of the call is below the fixed worktree folder of the root), only a relative path that cannot leave it, and two companion No rules.
+SCOPED_SHELL = {"rm": ("rm ",)}
+OWNER_WORDS = ("rules.yaml", "queue.md", "agents.yaml", "units.yaml", "autonomy.yaml", "guidance.yaml", "credits.yaml", "jobs.yaml",
+               "main-goal.md", "projects.json", "logbook.md", ".git", ".umwayi", ".opencode", "opencode.json")  # owner files and guard folders
+PATH_BAN = ("..", "/.", "~", "$", '"', "'", "\\", "*", "?", "[", "{")  # a parent, a hidden part, home, a variable, a quote, a glob, a brace
 SAFE_TYPES = ("tool_search", "tool_readdir", "tool_list", "tool_ls")  # read only tools that the platform names itself
 SHELL_FIELD = {"tool_bash": "command", "tool_powershell": "command"}  # any other shell type keeps its command in `input_command`
-CHAIN_PARTS = ("&&", "||", ";", "|", "`", "$(", ">", "<")
+CHAIN_PARTS = ("&&", "||", ";", "|", "`", "$(", ">", "<", "&")  # G-0703a: a single `&` runs a second command in the background, as a chain does
+_BANNED_CHARS = {c for c in PATH_BAN + CHAIN_PARTS if len(c) == 1}  # a character that is refused anywhere needs no "x /" value
+# `contains` values lose their outer spaces, so " /" would ban every slash. A space inside the value stays: "x /" is an argument that
+# starts with a slash (absolute) and "x ." one that starts with a dot (the folder itself, a hidden file), after any last character x.
+ARG_ABSOLUTE_OR_DOT = tuple(f"{c} {m}" for m in ("/", ".") for c in map(chr, range(33, 127)) if c not in _BANNED_CHARS)
 _UNMATCHED = re.compile(r"No rule gave Ask me first; action type: (?P<type>tool_[A-Za-z0-9_.:-]{1,40})"
                         r"(?:; command word: [a-z0-9_.+-]{1,24})?; Matcher fields: platform (?P<platform>[a-z0-9][a-z0-9_-]{0,39}); "
                         r"type (?P=type); folder [^;]*; command word (?P<word>[a-z0-9_.+-]{1,24}|none|other)")
@@ -950,8 +960,25 @@ def shape_eligible(platform, action_type, word) -> bool:
     if not isinstance(platform, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", platform) or not isinstance(action_type, str):
         return False
     if action_type in rules.SHELL_TYPES:
-        return word in SAFE_SHELL
+        return word in SAFE_SHELL or word in SCOPED_SHELL
     return action_type in SAFE_TYPES
+
+
+def votable(root, platform, action_type, word) -> bool:
+    """G-0703a (Q-1436): True when a vote can still resolve an unmatched call of this shape: the shape may be proposed and the Yes rule is not
+    in rules.yaml yet. When the rule is there and the call is still unmatched (an `rm` outside the task worktree), no vote can help."""
+    try:
+        if not shape_eligible(platform, action_type, word):
+            return False
+        return _rule_by_id(root, rule_id_for(platform, action_type, word)) is None
+    except Exception:  # noqa: BLE001  a doubt means the vote cannot help
+        return False
+
+
+def rule_id_for(platform, action_type, word) -> str:
+    """The id of the Yes rule of an eligible shape."""
+    shell = action_type in rules.SHELL_TYPES
+    return f"auto-yes-{_slug(platform)}-{_slug(word) if shell else _slug(action_type[len('tool_'):])}"
 
 
 def unmatched_shapes(root, today: str | None = None) -> list:
@@ -984,14 +1011,58 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")[:40]
 
 
-def new_rule_blocks(platform: str, action_type: str, word: str, today: str | None = None) -> tuple:
+def _worktrees_of(root) -> str:
+    """G-0703a: the fixed folder that holds the task worktrees of this root (`goalgit.worktree_root_of`, from the real path of the root)."""
+    import os
+    from umwayi import goalgit
+    return goalgit.worktree_root_of(os.path.realpath(str(root)))
+
+
+def _quoted(values) -> str:
+    """The values as one inline YAML list of double quoted scalars (a quote or a backslash is escaped)."""
+    return ", ".join('"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"' for v in values)
+
+
+def _scoped_blocks(root, platform: str, action_type: str, word: str, day: str, yes_id: str, tail: str) -> tuple:
+    """G-0703a: the Yes rule of a scoped shell word (`rm`) and its two No rules. The Yes rule needs the `cwd` of the call to be below the fixed
+    worktree folder and the command to start with the word and a space. No beats Yes: the chain rule refuses a chain, a pipe, a redirect and a
+    background `&`; the path rule refuses an absolute path, `..`, a path with a dot part, home, a variable, a quote, a glob, a brace and the
+    name of an owner file or a guard folder. What is left is a relative path with no way out of the folder the call runs in."""
+    if root is None:
+        raise AmendError("refused: a scoped rule needs the root of the run. Nothing was changed.")
+    field = SHELL_FIELD.get(action_type, "input_command")
+    starts = _quoted(SCOPED_SHELL[word])
+    wt = _worktrees_of(root)
+    chain_id, path_id = f"auto-no-chain-{tail}", f"auto-no-path-{tail}"
+    head = f"      platform: {platform}\n      type: {action_type}\n      cwd__prefix: [{_quoted([wt])}]\n      input_workdir__exists: false\n      {field}__startswith: [{starts}]\n"
+    text = (f"\n  - id: {yes_id}\n    title: {platform} may run {word} inside a task worktree\n"
+            f"    text: A {platform} helper may run the shell command {word} on a relative path inside the task worktree it runs in, one command at a time.\n"
+            f"    cause: Builders must delete their own scratch files. Written by the panel in shadow mode after a backup, with two No rules.\n"
+            f"    verdict: yes\n    review_by: {day}\n    matchers:\n{head}"
+            f"\n  - id: {chain_id}\n    title: {platform} {word} is never chained\n"
+            f"    text: A {platform} helper may not chain, pipe, redirect or background the shell command {word}.\n"
+            f"    cause: A chain could run a command that no rule allowed. Written with {yes_id} by the panel.\n"
+            f"    verdict: no\n    matchers:\n      platform: {platform}\n      type: {action_type}\n"
+            f"      {field}__startswith: [{starts}]\n      {field}__contains: [{_quoted(CHAIN_PARTS)}]\n"
+            f"\n  - id: {path_id}\n    title: {platform} {word} never leaves the task worktree\n"
+            f"    text: A {platform} helper may not run {word} on an absolute path, a parent folder, a dot part, home, a variable, a glob, a quoted path, an owner file or a .git path.\n"
+            f"    cause: The call must stay inside the folder it runs in. Written with {yes_id} by the panel.\n"
+            f"    verdict: no\n    matchers:\n      platform: {platform}\n      type: {action_type}\n"
+            f"      {field}__startswith: [{starts}]\n      {field}__contains: [{_quoted(PATH_BAN + OWNER_WORDS + ARG_ABSOLUTE_OR_DOT)}]\n")
+    return yes_id, [yes_id, chain_id, path_id], text
+
+
+def new_rule_blocks(platform: str, action_type: str, word: str, today: str | None = None, root=None) -> tuple:
     """(yes rule id, [rule ids written], the YAML text) of the Yes rule for an eligible shape, with its companion No rule for a shell call.
-    One line per field (the surgery of `apply` reads rules.yaml line by line). Raises AmendError for a shape that is not eligible."""
+    One line per field (the surgery of `apply` reads rules.yaml line by line). Raises AmendError for a shape that is not eligible.
+    G-0703a: a word of SCOPED_SHELL (`rm`) gets a rule that holds the worktree folder of `root` and two No rules."""
     if not shape_eligible(platform, action_type, word if action_type in rules.SHELL_TYPES else "none"):
-        raise AmendError("refused: only a read only shape can become a Yes rule this way. Nothing was changed.")
+        raise AmendError("refused: only a read only shape, or a scoped one, can become a Yes rule this way. Nothing was changed.")
     day = (_date.fromisoformat(today or _today()) + timedelta(days=AUTO_REVIEW_DAYS)).isoformat()
     tail = f"{_slug(platform)}-{_slug(word) if action_type in rules.SHELL_TYPES else _slug(action_type[len('tool_'):])}"
     yes_id, no_id = f"auto-yes-{tail}", f"auto-no-chain-{tail}"
+    if action_type in rules.SHELL_TYPES and word in SCOPED_SHELL:
+        return _scoped_blocks(root, platform, action_type, word, day, yes_id, tail)
     if action_type in rules.SHELL_TYPES:
         field = SHELL_FIELD.get(action_type, "input_command")
         starts = ", ".join(f'"{s}"' for s in SAFE_SHELL[word])
@@ -1037,7 +1108,7 @@ def propose_new_rule(root, platform: str, action_type: str, word: str, by: str =
     if stopped(root):
         raise AmendError(f"refused: {VETO_FILE} stops all amendments. Nothing was changed.")
     shell = action_type in rules.SHELL_TYPES
-    yes_id, ids, text = new_rule_blocks(platform, action_type, word if shell else "none", today)
+    yes_id, ids, text = new_rule_blocks(platform, action_type, word if shell else "none", today, root)
     if _rule_by_id(root, yes_id) is not None:
         raise AmendError(f"refused: {yes_id} is a rule of rules.yaml already. Nothing was changed.")
     _check_proposal("rule", yes_id, None, text, by)
