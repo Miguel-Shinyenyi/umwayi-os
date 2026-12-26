@@ -36,6 +36,25 @@ class Base:
             self.addCleanup(p.stop)
         end_ask_cleanup(self)
 
+    def timed_waits(self):
+        """CI 575: the fake clock also advances while the real fake helper starts and ends (one watch tick per poll), so on a slow machine the whole
+        run took 5 to 6 fake seconds before any pause began. The wait loops already check the end ask every second. Returns a list that gets the
+        fake seconds spent INSIDE `route_wait` and `usage_pause`, which is the release time this pin is about."""
+        spent = []
+        for name in ("route_wait", "usage_pause"):
+            orig = getattr(gr._Run, name)
+
+            def timed(run, *a, _orig=orig, **k):
+                began = self.clock()
+                try:
+                    return _orig(run, *a, **k)
+                finally:
+                    spent.append(self.clock() - began)
+            p = mock.patch.object(gr._Run, name, timed)
+            p.start()
+            self.addCleanup(p.stop)
+        return spent
+
     def route_file(self):
         return roleseats.route_pause_read(self.root) if hasattr(roleseats, "route_pause_read") else None
 
@@ -116,7 +135,7 @@ class WaitTests(Base, PauseCase):
 
     def test_the_end_ask_releases_a_paused_route_build_at_once(self):
         goal = self.approved(1)
-        start = self.clock()
+        spent = self.timed_waits()
 
         def sleep(seconds):
             if self.pauses():
@@ -124,14 +143,15 @@ class WaitTests(Base, PauseCase):
             self.sleep(seconds)
         with goalloop._drain_signal():
             out = self.run_task(goal, "T-01", [throttled()] + self.good_scripts(), sleep=sleep)
-        self.assertLess(self.clock() - start, 5, self.out)  # old code: the signal only set the drain flag and the wait ran its full length
+        self.assertTrue(spent, self.out)
+        self.assertLess(sum(spent), 5, self.out)  # old code: the signal only set the drain flag and the wait ran its full length
         self.assertEqual(self.children.started(), 1)
         self.assertNotEqual(self.task_state(goal), ("in review", "checked"))
         self.assertEqual(out.word, "signal_received", out)
 
     def test_the_end_ask_releases_a_usage_limit_pause_too(self):
         goal = self.approved(1)
-        start = self.clock()
+        spent = self.timed_waits()
         limit = {"steps": [{"print": "You've hit your limit · resets 3pm"}, {"exit": 1}], "spend": 1}
 
         def sleep(seconds):
@@ -140,7 +160,8 @@ class WaitTests(Base, PauseCase):
             self.sleep(seconds)
         with goalloop._drain_signal():
             self.run_task(goal, "T-01", [limit] + self.good_scripts(), sleep=sleep)
-        self.assertLess(self.clock() - start, 5, self.out)
+        self.assertTrue(spent, self.out)
+        self.assertLess(sum(spent), 5, self.out)
         self.assertEqual(self.children.started(), 1)
 
     def test_a_new_loop_starts_with_the_end_ask_cleared(self):

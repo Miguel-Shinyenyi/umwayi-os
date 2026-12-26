@@ -22,10 +22,11 @@ class TheEndAskAndTheDrainHold(Base, PauseCase):
 
     def test_a_paused_build_is_released_by_the_end_ask(self):
         goal = self.approved(1)
-        start = self.clock()
+        spent = self.timed_waits()  # CI 575: the whole run's fake time also holds the fake helper's own ticks; only the wait is the release time
         gr.END_ASK.set()
         out = self.run_task(goal, "T-01", [throttled()] + self.good_scripts())
-        self.assertLess(self.clock() - start, 5, self.out)
+        self.assertTrue(spent, self.out)
+        self.assertLess(sum(spent), 5, self.out)
         self.assertEqual((out.word, self.children.started()), ("signal_received", 1), out)
 
     def test_a_drain_held_fix_try_waits_out_the_pause_while_slice_time_is_left(self):
