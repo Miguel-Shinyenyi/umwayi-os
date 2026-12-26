@@ -59,10 +59,12 @@ HELPER_VERSION = "2.1.346"  # G-0263: what `claude --version` said on the owner'
 # `imagecmds.py`). Every line that installs a program is one of those kinds (`tests/test_g0304_logins.py` reads them).
 # G-0403 (owner's yes 2026-12-21): Cursor Agent (a checked download) and Grok (`@xai-official/grok`, an exact npm version, read
 # 2026-12-21) are added, and Hermes Agent is the second named exception (a checked installer script at one git commit); the
-# Cursor and Hermes lines are guarded so a failure leaves the program absent and cannot fail the build. Not used at all: Kiro CLI
-# and Gemini CLI.
+# Cursor and Hermes lines are guarded so a failure leaves the program absent and cannot fail the build. Not used at all: Kiro CLI.
+# G-0689d (e2e34: "gemini is not installed in this image"): Gemini CLI (`@google/gemini-cli`, exact npm version, the `latest` tag read on
+# registry.npmjs.org 2026-12-26, node >=20) is added LAST, so the layers of the other helpers keep their order. No key is set; it signs in later.
 EXTRA_HELPERS = (("@openai/codex", "0.178.0"), ("@github/copilot", "1.0.128"), ("@moonshot-ai/kimi-code", "2.10.1"),
-                 ("@sourcegraph/amp", "0.0.1797508834-gd564a8"), ("@xai-official/grok", "1.0.116"))
+                 ("@sourcegraph/amp", "0.0.1797508834-gd564a8"), ("@xai-official/grok", "1.0.116"),
+                 ("@google/gemini-cli", "0.74.1"))
 EXTRA_PIP = (("mistral-vibe", "3.2.4"),)
 # G-0665 (owner yes 2026-12-25): the free web search of the research step and of every agent with a shell: `ddgs` (a metasearch library, no key),
 # exact version read on PyPI 2026-12-25. `deploy/websearch.py` is the one wrapper that calls it.

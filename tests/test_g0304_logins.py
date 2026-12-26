@@ -773,11 +773,11 @@ class InstallLineTests(unittest.TestCase):
         lines += list(imagecmds.AGY_COMMANDS) + list(imagecmds.MUSE_COMMANDS)
         lines += list(imagecmds.CURSOR_COMMANDS) + list(imagecmds.HERMES_COMMANDS)  # G-0403
         lines += list(imagecmds.AWSCLI_COMMANDS)  # G-0548
-        self.assertEqual(len(lines), 15)
+        self.assertEqual(len(lines), 16)  # G-0689d: Gemini CLI is the sixteenth install line
         for line in lines:
             self.assertIsNone(bad_install(line), line)
         self.assertEqual(sorted(p for p, _v in constant("EXTRA_HELPERS")),
-                         ["@github/copilot", "@moonshot-ai/kimi-code", "@openai/codex", "@sourcegraph/amp", "@xai-official/grok"])
+                         ["@github/copilot", "@google/gemini-cli", "@moonshot-ai/kimi-code", "@openai/codex", "@sourcegraph/amp", "@xai-official/grok"])
         self.assertEqual(constant("EXTRA_PIP"), (("mistral-vibe", "3.2.4"),))
 
     def test_the_muse_exception_is_exactly_one_named_line_and_nothing_else_may_use_it(self):
@@ -824,7 +824,7 @@ class InstallLineTests(unittest.TestCase):
         image += list(imagecmds.NODE_COMMANDS + imagecmds.OPENCODE_COMMANDS + imagecmds.DROID_COMMANDS
                       + imagecmds.AGY_COMMANDS + imagecmds.MUSE_COMMANDS + imagecmds.CURSOR_COMMANDS)
         lower = " ".join(image).lower()
-        for word in ("hermes", "kiro", "gemini"):
+        for word in ("hermes", "kiro"):  # G-0689d: "gemini" left this list, Gemini CLI is in the image now (tests/test_g0689d_open_source_gemini.py)
             self.assertNotIn(word, lower, word)
         self.assertNotIn("kiro", " ".join(imagecmds.HERMES_COMMANDS).lower())
         for name in ("kiro-cli", "gemini", "hermes"):
