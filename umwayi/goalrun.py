@@ -2954,6 +2954,44 @@ class _Run:
             self.__dict__["_seat_from"] = name  # G-0335: whose work the incoming builder takes on
         return got["agent"]
 
+    def redraw_benched(self, role, name):
+        """G-0694d (e2e 35 S1-06, S2-07, S2-09, S3-05, S3-06, S3-13: u-bedrock-aider-gptoss20b was marked `out for the next 4 hours` at 03:33 and ran
+        again at 03:43 and 03:47; u-agy, u-grok and u-cursor were `not drawn` and still ran as builder or tester): the marks (`roleseats.mark_out`,
+        `mark_not_ready`) were read by the draws that make a NEW role list, but a role chosen in an earlier slice, or kept by a fix try that found no
+        other known builder, started with the name it had. The start now reads the marks as the draw does: a builder or tester that is out, or has a
+        readiness mark, is replaced by the next agent of the role pool that is ready, as a limit swap does (`_limit_agents`), with one fixed line and no
+        try counted. Nobody else ready: the name stays and one line says so. Never raises."""
+        try:
+            if role not in ("builder", "tester") or not isinstance(name, str):
+                return name
+            from umwayi import datarule, roleseats
+            now = int(self.env.now())
+            why = roleseats.not_ready(self.root, now).get(name)
+            if why is None and name not in roleseats.out_today(self.root, now=now):
+                return name
+            word = roleseats.READY_TEXT.get(why, "out for the hours its bench mark names")
+            plat = {a.name: a.platform for a in agents.load(self.root)}
+            held = {self.canon(self.g.get(k)) for k in ("guide", "tester", "builder")} | set(_goal_judge_names(self.root, self.goal))
+            held |= {v for v in self.__dict__.get("_limit_agents", {}).values() if v}
+            held -= {name}
+            if role == "builder":
+                held -= {self.canon(self.g.get("builder"))}
+            fit = [n for n in roleseats.eligible(self.root, role, now=now)
+                   if n != name and n not in held and not (role == "tester" and n == self.agent_of("builder")) and datarule.reads_user_text(self.root, n)]
+            fit = roleseats.lru(self.root, role, fit, plat.get)
+            if not fit:
+                self.say(f"Draw: the {role} {name} of goal {self.goal} task {self.task} is not drawn ({word}) and no other agent is ready for the {role} role, so it runs.")
+                return name
+            new = fit[0]
+            self.__dict__.setdefault("_limit_agents", {})[role] = new
+            if role == "builder":
+                self.__dict__["_seat_changed"] = True  # the packet's model words belong to the platform that was left (no hand over: no `_seat_from`)
+                self.__dict__.pop("_seated", None)
+            self.say(f"Draw: the {role} {name} of goal {self.goal} task {self.task} is not drawn ({word}), so {new} takes the {role} work. No try is counted.")
+            return new
+        except Exception:  # noqa: BLE001  a draw note never stops a start
+            return name
+
     def with_handover(self, role, agent, prompt):
         """G-0335: the prompt of a builder that took a task over from a helper that reached its usage limit, with the hand over
         text after it (`umwayi/handover.py`: notes, code map slice, diff so far, task). Every other start, and every run
@@ -3727,7 +3765,7 @@ class _Run:
     def prepare_role(self, role, prompt):
         """Steps 1 to 8 of a start. Returns what `run_child` takes after the role."""
         self._role_now = role
-        agent = self.agent_of(role)
+        agent = self.redraw_benched(role, self.agent_of(role))  # G-0694d: a builder or tester with a live bench mark is drawn again
         self.step_kill()
         self.step_state(role)
         platform = self.platform_of(agent)
