@@ -9,11 +9,12 @@ until the user decides. Shadow mode never agrees. Code: `umwayi/openq.py`. Resea
 
 ## Current state
 
-The module, the never word `owner-file-change` and the owner flow lines exist. The automatic trigger from the gap feed is not built (see the research file).
+The module, the never word `owner-file-change` and the owner flow lines exist. The trigger is built (G-0712c): `deploy/openqlane.py` runs in the driver's amend lane. For an open gap row with the cause `tool_blocked_by_rule`, `rules_said_ask`, `config` or `rule_blocks_tool` it asks the guide one question in a fixed one line shape (`UMWAYI-OWNERQ NONCE {json}` or `none`), runs the research step, files the question and says `Open question Q-nnnn filed for FILE: ...`. At most 2 new questions in a slice. A row is tried once (`.umwayi/open-questions/tried.json`). The gap row keeps going and nothing waits. Check: `tests/test_g0712c_open_question_trigger.py`.
 The owner flow prints `Open questions for you (owner files): N`, and the slice end prints `Open questions: N` when N is above 0.
 
 ## Decisions log
 
+- 2026-12-26 (G-0712c): the trigger is a lane next to the amend lane, not a hook in `gapfeed.feed` (a feed call must not wait for a model). It never calls `umwayi/amend.py`.
 - 2026-12-26: owner order; reuse the `decision` row kind and `queue answer`; a No that stands is not filed again.
 
 ## Open questions

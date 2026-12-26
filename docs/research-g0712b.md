@@ -24,11 +24,9 @@ recommendation, and the user agrees or disagrees. Meanwhile everything runs with
 - Row kind: the existing `decision` kind and the existing `queue answer`, no new command. A cause word was not added to `rootstate`.
 - Dedupe: the title holds a hash of file plus exact old and new text, so `taskqueue.add_once` and `kept_no` dedupe by file plus change.
 - Agree writes nothing; the owner applies it. `umwayi/panel.py` and `umwayi/amend.py` are refused as targets.
+- G-0712c: the trigger is `deploy/openqlane.py` (open gap rows with the cause `tool_blocked_by_rule`, `rules_said_ask`, `config`, `rule_blocks_tool`). Emulated: the amendment lane (a lane after the loop, one try per item, a fixed parsed answer as `panel.parse_verdict`) and the research step. The guide names the file and the exact change in one parsed line; no free prose is read. Cap of 2 new questions a slice is a count, not a limit on work. A row is tried once.
 
 ## Open questions
 
-- The trigger: nothing calls `openq.file_question` yet from `gapfeed.feed` or goal creation. The call needs the exact old and new text, which
-  a gap row does not hold. Smallest next step: a goal creation step that names the owner file and the change, runs `deploy/researchstep.ensure`
-  with `openq.research_topic(file, issue)`, then calls `file_question`. Recommendation: build it as its own goal.
 - The `umwayi view` JSON has a fixed schema of counts; it was not changed. The owner flow lines carry the list.
 - No env name was added, so `docs/environment.md` is unchanged.

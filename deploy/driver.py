@@ -336,6 +336,7 @@ class Driver:
         self.run_log, self.lane_busy, self.vote_asks, self.vote_count, self._loop_total = [], collections.Counter(), 0, 0, 0  # G-0705e: the slice end lines
         self.same_platform_votes = 0  # G-0709p2
         self._repairs_before = 0  # G-0711e: the repair lines the logbook held at the start of the slice
+        self._openq_filed = 0  # G-0712c: new open questions filed in this slice (the cap of 2)
         self.now = time.time  # the wall clock of a veto window; it is kept in a file, so it outlives a restart
         self.code_root = Path(__file__).resolve().parent.parent  # where this driver's own code was loaded from
         self.restart, self.started_head = _restart, None
@@ -1476,6 +1477,7 @@ class Driver:
         self._phase_s, self._answer_turns = {}, (0, 0)  # G-0485: the seconds of each panel phase and the answers that got a turn
         self.run_log, self.lane_busy, self.vote_asks, self.vote_count, self._loop_total = [], collections.Counter(), 0, 0, 0  # G-0705e: counted again for each slice
         self._repairs_before = self._repairs_now()  # G-0711e
+        self._openq_filed = 0  # G-0712c
         if not getattr(self, "_out_noted", False):  # G-0705e (Q-1459): every line the driver prints is read once for the vote asks; the loops' lines are read in `_read`
             self._out_noted, plain = True, self.out
             self.out = lambda line="": (self.note_vote(line), plain(line))[1]
@@ -1682,6 +1684,13 @@ class Driver:
         try:
             from deploy import amendlane
             amendlane.run(self.root, list(self.p.panel), today=self.today(), out=self.out)
+        except Exception:  # noqa: BLE001
+            pass
+        try:  # G-0712c: the trigger of the open questions for the owner files; at most 2 new ones in a slice, nothing waits
+            from deploy import openqlane
+            before = getattr(self, "_openq_filed", 0)
+            self._openq_filed = before + len(openqlane.run(self.root, list(self.p.panel), self.today(), out=self.out,
+                                                           cap=openqlane.MAX_PER_SLICE - before))
         except Exception:  # noqa: BLE001
             pass
 
