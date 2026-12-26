@@ -45,7 +45,7 @@ def proxy_form(line) -> str:
 
 def tagged(line, tag, now=None) -> str:
     """The time, then `[tag]`, then the text. A line that already has a time keeps it; one that already has a `[name]` keeps it. The older forms
-    `project TAG: text` and `Project TAG: text` lose their prefix (the tag says it). An empty line stays empty."""
+    `project TAG: text` and `Project TAG: text` lose their prefix (the tag says it). A blank line stays blank."""
     text = proxy_form(line)
     if not text.strip():
         return text

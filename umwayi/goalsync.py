@@ -121,11 +121,11 @@ def helper_run_going(root) -> bool:
         return False
 
 
-FETCH_LINE = "main could not be updated now, so origin/main was fetched alone; the start sees how far main is behind."
+FETCH_LINE = "main could not be updated now, so the remote main was fetched alone; the start sees how far main is behind."
 
 
-REFRESH_MIN_S = 300  # G-0688b: one fetch per task and per origin/main head in this many seconds (a slice); a fetch can take 20 s on a busy start pass
-_FETCHED: dict = {}  # (real root, task) -> (the origin/main head after the last fetch, monotonic time of that fetch)
+REFRESH_MIN_S = 300  # G-0688b: one fetch per task and per the remote main head in this many seconds (a slice); a fetch can take 20 s on a busy start pass
+_FETCHED: dict = {}  # (real root, task) -> (the remote main head after the last fetch, monotonic time of that fetch)
 
 
 def _head_of(result) -> str:
@@ -137,10 +137,10 @@ def _head_of(result) -> str:
 
 def refresh_origin(root, task=None, clock=time.monotonic) -> bool:
     """G-0687b (R2-26, e2e34): `take_main` does nothing while a goal run holds the lock, so a task could start on an older main than the
-    remote had, and `stale` was judged from an old `origin/main`. This is the read-only part: the one fetch of `take_main`
-    (`refs/remotes/origin/main` only), with no merge, no change to `main`, the index or any work tree, and no lock (a fetch moves
+    remote had, and `stale` was judged from an old `the remote main`. This is the read-only part: the one fetch of `take_main`
+    (`the remote main ref` only), with no merge, no change to `main`, the index or any work tree, and no lock (a fetch moves
     one remote-tracking ref). The kill switch is respected. True when git ran the fetch; False for any doubt. It never raises.
-    G-0688b: with a `task`, the same task is not fetched again while `origin/main` still holds the head of its last fetch and fewer
+    G-0688b: with a `task`, the same task is not fetched again while `the remote main` still holds the head of its last fetch and fewer
     than REFRESH_MIN_S seconds (by `clock`) have passed: the answer is True with no git fetch (the ref is as current as that fetch)."""
     try:
         if _switched_off(root):

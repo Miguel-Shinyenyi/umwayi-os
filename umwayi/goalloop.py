@@ -233,6 +233,7 @@ class _State:
         self.stops = []  # G-0666a: (goal, task) of runs that stopped on their own task budget, for the slice end line
         self.parallel = {}  # G-0686c (R2-25): (goal, task) -> the "builds beside" line, said once the start began
         self.opened = []  # G-0686c (R3-02): (goal, task) whose pull request this loop opened, so the slice end line does not say "no PR"
+        self.nostart = set()  # CI fix: (goal, task) pairs whose fix try was refused or waits in this pass: the halt line must not say it starts
         self.held = set()  # G-0077, G-0081: reruns and CI fix tries refused and main merges tried, not again in this loop
         # G-0634: loops of one slice pass the same `shared` set, so the second loop does not say what the first said
         self.said = set() if shared is None else shared  # G-0133: (cause, pull request, head) of the CI and main merge lines already said (`goalci.once`)
@@ -1568,18 +1569,22 @@ def _retry_failed(ctx, goal, st):
                     # Q-0401 (G-0180 T-01): a fix try cannot write a file that the rules refuse the builder. Three
                     # tries repeated the same refusal there. No try starts; the owner is told once.
                     st.held.add(key)
+                    st.nostart.add((g, t["id"]))
                     st.note(ctx, f"Loop: no fix try starts for goal {g} task {t['id']}: rule {rule} refuses the builder a "
                                  "file of the task, so a try would end the same way. It is for you.")
                     continue
                 module = _check_module_missing(ctx, g, t["id"])
                 if module:
                     st.held.add(key)
+                    st.nostart.add((g, t["id"]))
                     st.note(ctx, f"Loop: no fix try starts for goal {g} task {t['id']}: its check names the module {module}, which does not "
                                  "exist and which no task creates, so a try would end in ModuleNotFoundError. The plan needs a new check.")
                     continue
                 if not build_may_start(lambda line: st.note_once(ctx, ("no_build", "fix"), line), "fix try"):
+                    st.nostart.add((g, t["id"]))
                     return False  # G-0514: no builder starts, the try is not marked held and not counted
                 if not gs.task_free(ctx.root, g, t["id"]):
+                    st.nostart.add((g, t["id"]))
                     # G-0616: the task lock is held, so the try cannot start. Say it once (`st.note` drops a line said in the
                     # last pass), ask again after the same doubling wait, and do not announce a start that does not happen.
                     n = (busy[1] if busy else 0) + 1
@@ -1605,6 +1610,7 @@ def _retry_failed(ctx, goal, st):
                             continue
                         return True
                 st.held.add(key)
+                st.nostart.discard((g, t["id"]))
                 if holder:
                     ctx.say(f"Loop: goal {g} task {t['id']} was answered and its pull request is open. Fix try {failed + 1} of "
                             f"{goalfix.MAX_TRIES} starts by itself, on the task's own branch, before anything that waits for it.")
@@ -1904,7 +1910,7 @@ def _end_all(ctx, st):
             tried = t["state"] == "failed" and goalfix.failed_tries(gl._events(ctx, goal, t["id"])[0])
         except (UmwayiError, OSError, KeyError, TypeError):
             tried = False
-        if tried is not False and tried < goalfix.MAX_TRIES:
+        if tried is not False and tried < goalfix.MAX_TRIES and (goal, t["id"]) not in st.nostart:  # a refused or waiting try does not "start by itself"
             tail = (f"Its fix try {tried + 1} of {goalfix.MAX_TRIES} starts by itself; no later task of goal {goal} starts before it "
                     "ends, and the other goals go on. ")
         else:
@@ -3690,7 +3696,7 @@ def _pass_steps(ctx, goal, st):
     _note_past(ctx, st, picked_goal, task)
     goalpr.memo_end()  # a task may run from here on, and it takes long
     taken = goalsync.take_main(ctx.root)
-    if taken.busy and not taken.moved and goalsync.refresh_origin(ctx.root, task=f"{picked_goal}-{task}"):  # G-0688b: once per task and head in a slice; G-0687b (R2-26): a run holds the lock, so main stays; origin/main is current
+    if taken.busy and not taken.moved and goalsync.refresh_origin(ctx.root, task=f"{picked_goal}-{task}"):  # G-0688b: once per task and head in a slice; G-0687b (R2-26): a run holds the lock, so main stays; the remote main is current
         st.note_once(ctx, ("fetch_origin", picked_goal, task), f"Loop: before goal {picked_goal} task {task}, {goalsync.FETCH_LINE}")
     st.note(ctx, f"Loop: before goal {picked_goal} task {task}, {taken.line}"
                  + (" The task builds on main as it is (the next start after the run ends brings main up first)."  # G-0686c (R2-26): say which base the task has
@@ -3966,7 +3972,7 @@ CAUSE_WORDS = {
     "config": "a helper or route fault: its gap row is with goal creation",
     "config_no_row": "a helper or route fault with no gap row yet: the panel files one on its next pass (config is no panel cause without a row)",
     "other": "a plan that waits for the panel",
-    "stale": "the root was behind origin/main: the loop queues it again when the root is current",
+    "stale": "the root was behind the remote main: the loop queues it again when the root is current",
     "failed": "a failed task: waits for a free gap row",
 }
 

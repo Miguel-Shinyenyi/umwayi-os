@@ -2720,7 +2720,7 @@ def _who_merges(ctx, owner_text: str) -> str:
 
 def _said_once(ctx, key, text):
     """G-0686e: `text`, or None when the same words were said under `key` in this slice (`saidmemo.once`); a plain run says it every time."""
-    return saidmemo.once(ctx.root, key, text, ctx.now)
+    return saidmemo.once(ctx.root, key, text, getattr(ctx, "now", None))  # a ctx without `now` (a fake, a plain call) says it every time
 
 
 def _shadow_run(ctx) -> bool:

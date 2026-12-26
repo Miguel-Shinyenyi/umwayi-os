@@ -4630,8 +4630,9 @@ class _Run:
             got = pinning.pinning_tests(self.root, self.packet.files)
             if got and research.enabled(os.environ):
                 research.keep_pins(self.root, self.research_topic(), got, self.env.when()[:10])
-            self.say(f"Goal {self.goal} task {self.task}: {len(got)} test file(s) pin the files of this task"
-                     + (f", first {got[0]['test']}:{got[0]['line']}." if got else "."))
+            if got:  # CI fix: no pin files, no line (a "0 test file(s)" line led the output of a fix try and hid its result)
+                self.say(f"Goal {self.goal} task {self.task}: {len(got)} test file(s) pin the files of this task"
+                         f", first {got[0]['test']}:{got[0]['line']}.")
         except Exception:  # noqa: BLE001
             got = []
         self.__dict__["_pins"] = got

@@ -71,7 +71,7 @@ SENTENCES = {
 # G-0687b (e2e34 fixes): the same reasons in shadow mode, where no person reads the line and nobody answers. The panel and the sweep clear
 # each one; the words name no command for a person. `SENTENCES` stays for a run with an owner.
 SHADOW_SENTENCES = {
-    "stale": "main is behind origin/main: the next start brings main up first, nothing is asked of you",
+    "stale": "main is behind the remote main: the next start brings main up first, nothing is asked of you",
     "leftover": "a worktree, branch or folder of this task is left over, or the worktree root is full: the sweep and the panel clear it, "
                 "nothing is asked of you",
     "no_branch": "the task branch does not exist: the panel checks the task, nothing is asked of you",
