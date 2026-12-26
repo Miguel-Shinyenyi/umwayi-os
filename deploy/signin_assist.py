@@ -41,8 +41,9 @@ USAGE_RETRIES = 2  # G-0681e (e2e33 A2): extra asks of a failed `muse usage` ref
 USAGE_RETRY_S = 3
 SIGNED, NOT_SIGNED, UNKNOWN = "signed in", "not signed in", "not known"
 OUT_OF_USAGE = "out of free usage"  # G-0655: the probe's answer is a 402: the sign in is fine, the free usage is spent
-USAGE_402 = re.compile(r"(?i)\b402\b|free usage|payment required|usage limit reached|model unavailable on free|out of credits|spending-limit")  # G-0661: cursor "Weekly usage limit reached", "Model unavailable on Free" and grok "run out of credits" are signed in and out of usage
+USAGE_402 = re.compile(r"(?i)\b402\b|free usage|payment required|usage limit reached|model unavailable on free|out of credits|spending-limit|quota reached|individual quota|resource_exhausted|\b429\b")  # G-0661: cursor "Weekly usage limit reached", "Model unavailable on Free" and grok "run out of credits" are signed in and out of usage
 SIGNIN_WORDS = re.compile(r"(?i)not\s+(?:logged|signed)\s*in|log ?in (?:again|required)|unauthori[sz]ed|\b401\b")
+RESETS_IN = re.compile(r"(?i)resets? in\s+(?:(\d+)\s*d(?:ays?)?\s*)?(?:(\d+)\s*h(?:ours?)?)?\s*(?:(\d+)\s*m(?:in\w*)?)?")  # E37-25: "Resets in 123h33m30s"
 MAX_TEXT = 16 * 1024
 PROGRAM = {"cursor": "agent", "bedrock": "aws"}  # the program of a CLI when its name is not the program's
 
@@ -169,7 +170,16 @@ def judge(code, text, timed_out=False) -> str:
     return SIGNED if OK_WORD.search(text or "") else UNKNOWN
 
 
-def state_of(cli, home, env, runner=subprocess.run, which=None, wait=None) -> str:
+def reset_hours(text):
+    """E37-25: whole hours from a `Resets in 123h33m30s` phrase of a usage limit text, or None. Pure."""
+    m = RESETS_IN.search(text or "")
+    if not m or not any(m.groups()):
+        return None
+    d, h, mi = (int(g) if g else 0 for g in m.groups())
+    return d * 24 + h + (1 if mi >= 30 else 0)
+
+
+def state_of(cli, home, env, runner=subprocess.run, which=None, wait=None, notes=None) -> str:
     """SIGNED, NOT_SIGNED or UNKNOWN for one CLI, by a real probe. A file is never read as proof. Prints nothing. `wait(seconds)` is the pause between the
     asks of a failed usage refresh (G-0681e)."""
     program = PROGRAM.get(cli, cli)
@@ -193,6 +203,8 @@ def state_of(cli, home, env, runner=subprocess.run, which=None, wait=None) -> st
         from umwayi import agents  # G-0668 (Q-1357): the probe runs with the environment of a real run: no GH_TOKEN, GITHUB_TOKEN or other credential name
         code, text, timed = run_status([path, *PROBE[cli]], agents.route_env(env), runner, timeout=PROBE_TIMEOUT_S)
         if code not in (0, None) and not timed and USAGE_402.search(text or "") and not SIGNIN_WORDS.search(text or ""):
+            if notes is not None:
+                notes[cli] = reset_hours(text)  # E37-25: the hours to the reset, for the printed line
             return OUT_OF_USAGE  # G-0655: a helper that answers 402 is signed in and out of free usage: no sign in notice helps it
         return judge(code, text, timed)
     return UNKNOWN  # no probe for this CLI here: never signed in by a file
@@ -245,14 +257,21 @@ def main(argv=None, environ=None, out=print, ask=input, tty=None, runner=subproc
     env = dict(env0, HOME=home, NO_OPEN_BROWSER="1", VIBE_TOKEN_STORE="file", FACTORY_DISABLE_KEYRING="1")  # `agent login --help`: Cursor opens no browser with it
     interactive = (sys.stdin.isatty() if tty is None else tty) and not check_only
     names = [c for c in ORDER if only is None or c in only]
-    rows = [(c, state_of(c, home, env, runner, which)) for c in names]
+    notes = {}
+    rows = [(c, state_of(c, home, env, runner, which, notes=notes)) for c in names]
     for line in report(rows):
         out(line)
+    for cli, state in rows:
+        if state == OUT_OF_USAGE:  # E37-25: a usage limit is not a sign in problem: say so, with the reset time when the text has it
+            hours = notes.get(cli)
+            out(f"{cli}: out of usage" + (f", resets in about {hours} h" if hours is not None else "") + ". Signed in: no sign in and no login file change is needed.")
     for cli, why in NO_LOGIN.items():
         if cli in names:
             out(f"{cli}: {why}.")
     states = dict(rows)
     for cli in todo(rows):
+        if states.get(cli) == OUT_OF_USAGE:  # E37-25: never offer a sign in, and never delete login files, of a CLI that is out of usage
+            continue
         if not interactive:
             continue
         program = PROGRAM.get(cli, cli)
