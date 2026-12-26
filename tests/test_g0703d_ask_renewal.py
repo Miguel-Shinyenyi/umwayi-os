@@ -81,5 +81,5 @@ class AskRenewalTests(GoalCase):
         self.deny()
         t = gs.read_task(self.root, goal, "T-01")
         again = gs.approval_renewed_entry(self.when, goal, "T-01", t["reason"], gs._dt(self.clock() + H))
-        with self.assertRaises(Exception):
+        with self.assertRaises(gs.EntryError):
             gs.parse_entries(list(logbook.read_checked(self.root)) + [again])
