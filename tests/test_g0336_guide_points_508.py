@@ -165,8 +165,8 @@ class SeatSummaryTests(td.Case):
 
     def test_the_summary_is_called_after_the_slice(self):
         text = (REPO / "deploy" / "driver.py").read_text(encoding="utf-8")
-        self.assertLess(text.index("result = self.slice()"), text.index("self.seat_summary()"))
-        self.assertLess(text.index("self.seat_summary()"), text.index("self.review_wait()"))
+        self.assertLess(text.index("result = self.slice()"), text.index("self.seat_summary)"))  # G-0703: `self._timed("seats", self.seat_summary)`
+        self.assertLess(text.index("self.seat_summary)"), text.index("self.review_wait)"))
 
 
 class SeedReasonTests(unittest.TestCase):

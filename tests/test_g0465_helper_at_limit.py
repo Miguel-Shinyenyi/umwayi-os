@@ -44,7 +44,8 @@ class QueueVoteTests(unittest.TestCase):
                                  data="Queue decision Q-1: t\nRecommendation of the guide: r", changed=None, planned=[], out=lambda line: None)
         self.assertTrue(seen)
         for prompt in seen:
-            self.assertIn(diligence.JUDGE_BLOCK.rstrip("\n"), prompt)
+            # G-0699: a queue decision has no report, so its judge gets JUDGE_BLOCK_QUEUE, not the report block
+            self.assertIn(diligence.JUDGE_BLOCK_QUEUE.rstrip("\n"), prompt)
             self.assertLess(len(prompt.encode("utf-8")), judgeprime.ARGV_DATA_CAP + 3000)
 
 

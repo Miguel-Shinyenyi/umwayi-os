@@ -37,6 +37,15 @@ JUDGE_BLOCK = (
 
 # G-0494: a plan has no report, so no `Read:` or `Research:` line to check. A judge of a plan checks the plan itself. The first
 # run after PR 544 (e2e twelve) saw judges refuse plans for "no Research line", which a plan cannot hold.
+# G-0702d (E36-02): the local codex run on a queue decision rejected it for "no Read line, no Research line, no context": a queue row has no
+# report either. The row is judged on its recommendation. A reject names its reason in words, one sentence.
+JUDGE_BLOCK_QUEUE = (
+    "Diligence of a judge of a queue decision (fixed words from umwayi): a queue row has no report, so do not ask it for `Read:` or "
+    "`Research:` lines. Judge the recommendation against the main goal and the context you are given. Use the code `unsafe` only when "
+    "the recommendation would spend money, expose a secret, push to main, publish, or change a guard file, and say which in your reason. "
+    "A reject always gives its reason.\n"
+)
+
 JUDGE_BLOCK_PLAN = (
     "Diligence of a judge of a plan (fixed words from umwayi): read the context file and the code map you are given. A plan has "
     "no report, so do not ask it for `Read:` or `Research:` lines. Check that the files the task lists can hold the change: reject "

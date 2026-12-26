@@ -451,7 +451,7 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
         out(f"Panel: the vote on pull request #{number} was kept for this head. No judge was asked again.")
     conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
                   "chain_whole": review.chain(root)[0]}
-    result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles)
+    result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles, shadow=panelbackup.shadow_on(root))  # G-0699: in shadow mode no file class holds the panel back (owner, 2026-12-26: umwayi-os must not be limited)
     shadow.log_vote(root, f"pull request #{number} (merge step)", roles, first, second, round_n, result, when)
     codes, rejects = reject_codes(first, second)
     split = result == panel.OWNER and rejects == 1 and round_n == 2 and first is not None and second is not None
@@ -907,7 +907,8 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
                  judgeprime.TOP_LINE,  # G-0455: the verdict line instruction at the top too, for a prompt that is cut
                  question, f"Codes you may use: {', '.join(panel.CODES)}. An accept has exactly the code ok.",
                  "A reject with the code scope must name a file it judges in its one short sentence.",
-                 (diligence.JUDGE_BLOCK_PLAN if subject.startswith("the plan of goal") else diligence.JUDGE_BLOCK).rstrip("\n")]  # G-0464, G-0494: outside the capped context blocks; a plan has no report
+                 (diligence.JUDGE_BLOCK_PLAN if subject.startswith("the plan of goal") else diligence.JUDGE_BLOCK_QUEUE if subject.startswith("queue decision")
+                  else diligence.JUDGE_BLOCK).rstrip("\n")]  # G-0464, G-0494: outside the capped context blocks; a plan has no report
         if data:
             lines += shadow.data_block(n, "What you judge", data)
         if rtopic is not None:  # G-0657: the one research block, next to the code map
@@ -2310,6 +2311,42 @@ def _gap_used_up(root, goal: str, task: str, when, out, give, environ):
         return None
 
 
+LINE_CHAIN_END = ("Chain end: goal %s task %s cause %s used its %d panel answers, so the panel answers no (G-0700a, shadow mode): the task is stopped, "
+                  "its goal is halted, and nobody waits for it. Goal creation plans the work again from its gap row.")
+
+
+def _chain_end(root, goal: str, task: str, when, out, give, environ):
+    """G-0700a (owner order 2026-12-26: umwayi-os must not be limited to do its work; shadow mode, the panel stands in for the owner): in shadow mode a
+    wait whose automatic answers are used (`needsyou.recheck_limit`) is not handed to a person. The panel gives ONE last named answer, no, with the
+    gates of every automatic answer (the owner's rule `panel_answer`, the day ceiling), and one fixed line. A cause that is the owner's (money, keys,
+    guard files, a closed pull request) stays the owner's. Outside shadow mode this returns None and `_rechecks_used` hands the wait over as before.
+    Method of a Kubernetes Job (`backoffLimit`): the retries end in a terminal state, never in a wait for a human. Returns `answered_no` or None."""
+    try:
+        from umwayi import goalstate as gs
+        if not _no_user(root):
+            return None
+        reason = gs.read_task(Path(root), goal, task).get("reason")
+        if not needsyou.recheckable(reason) or needsyou.recheck_left(root, goal, task, reason) or needsyou.recheck_count(root, goal, task, reason) is None:
+            return None
+        if needsyou.owner_cause(root, goal, task, reason, shadow=True) is not None:
+            return None
+        if not (_day_gate(root, environ, out, ids=[goal, task]) and _yes_rule(root, "panel_answer", goal, task)):
+            return None
+        if not give(root, goal, task, "no", out):
+            return None
+        from umwayi import gapfeed
+        gapfeed.drop(Path(root), goal, task, reason)
+        out(LINE_CHAIN_END % (goal, task, reason, needsyou.recheck_limit(root, reason)) + _cited(root, goal))
+        try:
+            logbook.append(root, logbook.Entry(shadow.log_today(root, when), "umwayi panel", "answered %s %s %s no" % (goal, task, reason),
+                                               "chain end, rechecks used", "nothing"))
+        except Exception:  # noqa: BLE001 the entry is visibility only
+            pass
+        return "answered_no"
+    except Exception:  # noqa: BLE001  closed: the old path hands it over
+        return None
+
+
 def _rechecks_used(root, goal: str, task: str, out) -> bool:
     """G-0441: True (and one line said) when this task's reason is one the panel rechecks and it already used all of its
     MAX_RECHECKS. Any other reason, or one with rechecks left, is False. The caller sends it to the owner with no vote."""
@@ -2395,6 +2432,8 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
     when = shadow.log_today(root, when)
     if auto and needsyou.enabled(environ) and (ended := _gap_used_up(root, goal, task, when, out, give, environ)) is not None:
         return ended  # G-0556: the retries of a closed or unwritten gap row are used: the panel answers no, it does not hand the task to a person
+    if auto and needsyou.enabled(environ) and (ended := _chain_end(root, goal, task, when, out, give, environ)) is not None:
+        return ended  # G-0700a: shadow mode, the rechecks are used: the chain ends by a named answer, not by a person
     if auto and needsyou.enabled(environ) and _rechecks_used(root, goal, task, out):  # G-0441: 5 rechecks went by, no more votes
         return "owner"
     roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"answer {goal} {task}", root=root)

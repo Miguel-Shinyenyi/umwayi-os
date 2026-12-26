@@ -16,6 +16,23 @@ _REFUSED = ("GIT binary patch", "new file mode", "deleted file mode", "rename ",
             "\\ No newline")
 
 
+class Reason(str):
+    """G-0702a (E36-10): a fixed reason word that also names the file and the cause of a `path_refused`. It equals the plain word, so every
+    caller and test that compares words is unchanged."""
+    path = None
+    cause = None
+
+
+def _refuse(path, cause):
+    r = Reason("path_refused")
+    r.path, r.cause = path, cause
+    return r
+
+
+CAUSE_SCOPE = "the file is outside the task's files or protected"
+CAUSE_LINK = "a link in the path leads out of the tree"
+
+
 def _safe(rel):
     return isinstance(rel, str) and bool(rel) and not rel.startswith("/") and ".." not in rel.split("/") and "\\" not in rel \
         and rel.isprintable()
@@ -102,10 +119,10 @@ def plan(patch, worktree, ok):
         if any(line.startswith(_REFUSED) for line in body):
             return "unsupported"
         if not ok(a):
-            return "path_refused"
+            return _refuse(a, CAUSE_SCOPE)
         path = Path(worktree).joinpath(*a.split("/"))
         if not _inside(worktree, path):
-            return "path_refused"
+            return _refuse(a, CAUSE_LINK)
         try:
             if path.is_symlink() or not path.is_file():
                 return "no_match"
@@ -132,10 +149,10 @@ def untracked_plan(folder, worktree, ok):
             if not _safe(rel) or src.is_symlink():
                 return "unsupported"
             if not ok(rel):
-                return "path_refused"
+                return _refuse(rel, CAUSE_SCOPE)
             dest = Path(worktree).joinpath(*rel.split("/"))
             if not _inside(worktree, dest):
-                return "path_refused"
+                return _refuse(rel, CAUSE_LINK)
             if dest.exists() or dest.is_symlink():
                 return "no_match"
             try:

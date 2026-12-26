@@ -19,6 +19,7 @@ HEAD = 300
 MAX_BYTES = 32 * 1024
 LINE_MAX = 400
 _NAME = re.compile(r"[A-Za-z0-9_.-]{1,60}")
+_AGENT = re.compile(r"u-[a-z][a-z0-9]*(?:-[a-z0-9]+){0,8}")  # a registered agent name: `u-codex`, `u-bedrock-opencode-gptoss120b`
 _GOAL = re.compile(r"G-[A-Z]?[0-9]{4,}")
 # What an exit code means, by platform; "" is every other route. Fixed words only.
 EXIT_WORDS = {
@@ -48,7 +49,7 @@ _EXIT_PICKS = (  # first match wins; fixed umwayi sentences of agents.py
     ("budget_stop", re.compile(r"passed its budget of|settled at the full reservation|credit stop")),
     ("payment_required", re.compile(r"requires a payment method|payment required|add a payment method", re.I)),  # Muse Code, Modal run e2e21
     ("usage_limit", re.compile(r"every model is used up|is used up|no further model is left|usage limit|limit reached|quota|resets in|"
-                               r"allowance unavailable|out of credits", re.I)),  # Cursor `Weekly usage limit reached. It resets in 2 days.`; Droid; Muse `subscription allowance unavailable`
+                               r"allowance unavailable|out of credits|rate[-_ ]?limit", re.I)),  # G-0702b (E36-32): `provider.rate-limit` is a usage limit  # Cursor `Weekly usage limit reached. It resets in 2 days.`; Droid; Muse `subscription allowance unavailable`
     ("sign_in", re.compile(r"\blogin for agent\b|not signed in|no sign in|sign in|log ?in\b|unauthori[sz]ed", re.I)),  # Grok `Error: Not signed in ... grok login`
     ("hook_not_confirmed", re.compile(r"hook_not_confirmed")),  # umwayi's own refusal: the layer 9 hook was not confirmed
     ("log_fault", re.compile(r"could not be logged|logbook can no longer be written|credential_in_log|outside_edit")),
@@ -94,7 +95,11 @@ def describe(agent, platform, word, exit_code=None, last=None, detail=None, why=
         cause.append(f"exit cause: {why}")
     if isinstance(last, str) and last:
         cause.append(f"last line: {last}")
-    return scribe.scrub_message(f"agent {who}, platform {plat}, cause: " + ", ".join(cause), LINE_MAX)
+    # G-0702g (E36-30): a registered agent name is placed AFTER the scrub. A name of 20 or more characters (`u-bedrock-opencode-gptoss120b`)
+    # matched the key mask and printed `agent <redacted>`. Only the shape `u-` and lower case words skips the mask; any other name is masked.
+    named = who if _AGENT.fullmatch(who) else scribe.scrub_message(who, LINE_MAX)
+    head = f"agent {named}, platform {scribe.scrub_message(plat, LINE_MAX)}, cause: "
+    return (head + scribe.scrub_message(", ".join(cause), LINE_MAX))[:LINE_MAX]
 
 
 def protected_words(c) -> str:

@@ -125,6 +125,12 @@ def unasked_lines(root) -> list:
         return []
 LINE_LOCK_BUSY = "Panel judge %s: the run lock was busy twice (%s s), so it was not asked. This is no verdict and no fault, and no mark is written."  # G-0677p
 UNAVAILABLE = ("usage_limit", "refused", "catalog_not_ready", "no_login", "no_model", "bad_args", "timed_out")
+# G-0702d (E36-02: u-codex rejected queue decisions with `unsafe` and no reason, one split vote after another): a reject with one of these codes needs a reason.
+REASON_CODES = ("unsafe", "not_the_goal")
+REASON_REMINDER = ("Your last reply rejected with no reason. Reply again with the same verdict line as before, and as the last line "
+                   "`reason: why`, one sentence of at most 200 characters, naming the fact or file that decides it.")
+LINE_REASON_ASK = "Panel judge %s: reject (%s) without a reason, asking once more for the reason."
+LINE_NO_REASON = "Panel judge %s: reject without a reason, counted as unclear, another helper is asked in its place"
 ONE_WORD = "Answer with exactly one word: accept or reject, then a reason word."
 GAVE_NOTHING = "Judge gave nothing usable."  # `panel.parse_lenient` reads it as a reject with the code unclear
 _NONCE = re.compile(r"^Nonce: ([0-9a-f]+)\s*$", re.MULTILINE)
@@ -174,6 +180,7 @@ class JudgeLog:
         self.order = []  # G-0654: the order the judges of a round are named in, so two judges that run at once are still said in that order
         self.per, self.mark = {}, judgecache.reused()  # G-0640 (f): asks per judge in this vote; the cache reuses at its start
         self.retry, self.retried, self._again = retry, set(), None  # G-0415: one more ask per silent judge per vote
+        self.reasoned = set()  # G-0702d: judges asked once for the reason of a reject in this vote
         self.unavailable, self.one_word = set(), set()  # G-0446: judges out for this vote; judges asked for one word
         self.subject = ""  # G-0681d (N7-C6): what the vote is on, from the first fixed lines of the prompt, said at the end of the lines that name no verdict
         self.silent = set()  # G-0681d: judges that gave no usable answer in this vote: an abstention, re-asked on another helper
@@ -322,7 +329,37 @@ class JudgeLog:
         if agent in self.unavailable:
             self.last[agent] = None
             return text if isinstance(text, str) else ""
+        text = self._reason_gate(root, agent, prompt, text, args, kw)
+        if agent in self.silent:
+            return ""
+        if agent in self.unavailable:
+            self.last[agent] = None
+            return text if isinstance(text, str) else ""
         return self._repair(root, agent, prompt, text, args, kw)
+
+    def _no_reason(self, text, nonce) -> bool:
+        """G-0702d: the reply holds a well formed reject with a code of REASON_CODES and no reason."""
+        v = panel.parse_verdict(text, nonce) if isinstance(text, str) else None
+        return v is not None and v.verdict == panel.REJECT and not v.reason and any(c in REASON_CODES for c in v.codes)
+
+    def _reason_gate(self, root, agent, prompt, text, args, kw):
+        """G-0702d (E36-02, Q-1412): a reject that gives no reason is asked once more for it. Still none: an abstention (unclear), so one
+        judge that always says `unsafe` cannot split a vote. A reject with a reason, an accept and a reply with no verdict pass unchanged."""
+        found = _NONCE.findall(prompt) if isinstance(prompt, str) else []
+        if not found or not self.retry or not self._no_reason(text, found[-1]):
+            return text
+        if agent not in self.reasoned:
+            self.reasoned.add(agent)
+            self.out(LINE_REASON_ASK % (agent, ", ".join(c for c in (panel.parse_verdict(text, found[-1]).codes) if c in REASON_CODES)) + self._on())
+            try:
+                tail = REASON_REMINDER
+                text = self._call(root, agent, self._short(root, agent, found[-1], tail) or prompt + "\n\n" + tail, *args, **kw)
+            except Exception:  # noqa: BLE001  the extra ask never loses the first answer
+                return text
+            if not self._no_reason(text, found[-1]):
+                return text
+        self.out(LINE_NO_REASON % agent + self._on())
+        return self._abstain(agent)
 
     def _short(self, root, agent, nonce, tail) -> str | None:
         """G-0477: the short repair prompt (`SAME_VOTE`, the tail, the nonce line) when the judge's last run left the vote in a resumed

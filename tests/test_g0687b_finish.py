@@ -140,11 +140,15 @@ class PersonTextTests(unittest.TestCase):
             raise StopIteration(cause)
 
         ns = types.SimpleNamespace(root="r", goal="G-0001", task="T-01", say=said.append, finish=finish, task_or_none=lambda: "T-01",
-                                   clear_own_leftover=mock.Mock(), park_leftover_branch=mock.Mock())
+                                   clear_own_leftover=mock.Mock(), park_leftover_branch=mock.Mock(),
+                                   discard_unused_worktree=mock.Mock(), move=mock.Mock())
         ns.check_start = lambda **kw: gr._Run.check_start(ns, **kw)
+        ns.park_for_cap = lambda: gr._Run.park_for_cap(ns)  # G-0703b: in shadow mode the cap parks the task (the real method says its one line)
+        # shadow mode ends in `_Done` (parked, queued again), a run with a person in `finish` (worktree_cap)
         with mock.patch.object(gg, "start_check", side_effect=gg.Refused("leftover", [("cap", "8")])), \
-                mock.patch.object(gr, "free_worktrees", return_value=[]), mock.patch.object(gr, "_shadow_root", return_value=shadow):
-            with self.assertRaises(StopIteration):
+                mock.patch.object(gr, "free_worktrees", return_value=[]), mock.patch.object(gr, "_shadow_root", return_value=shadow), \
+                mock.patch.object(gr, "_note_unrecorded"), mock.patch.object(gr.gs, "read_task", return_value={"state": "queued"}):
+            with self.assertRaises(gr._Done if shadow else StopIteration):
                 ns.check_start()
         return said
 

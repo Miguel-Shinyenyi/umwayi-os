@@ -1669,7 +1669,7 @@ def judge(root: str, number: int, builder: str, names, file=RESULTS, seed=None, 
             out(f"Shadow: the vote on pull request #{number} was kept for this head. No judge was asked again.")
         conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
                       "chain_whole": True}
-        result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles)
+        result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles, shadow=panelbackup.shadow_on(root))  # G-0699: in shadow mode no file class holds the panel back (owner, 2026-12-26: umwayi-os must not be limited)
     row = dict(panel.shadow_row(number, panel.classify(facts["paths"]), result, facts["merged"], roles=roles,
                                    first=first, second=second, round_n=round_n),
                word=word, seed=seed)
@@ -1813,7 +1813,7 @@ def judge_outside(root, number: int, names, file=RESULTS, seed=None, run=_code_r
             out(f"Shadow: the vote on pull request #{number} was kept for this head. No judge was asked again.")
         conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
                       "chain_whole": True}
-        result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles)
+        result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles, shadow=panelbackup.shadow_on(root))  # G-0699: in shadow mode no file class holds the panel back (owner, 2026-12-26: umwayi-os must not be limited)
     cls = panel.classify(facts["paths"])
     row = dict(panel.shadow_row(number, cls, result, facts["merged"], roles=roles,
                                 first=first, second=second, round_n=round_n), word=word, seed=seed)

@@ -44,6 +44,7 @@ import json
 import re
 import shutil
 import time
+from pathlib import Path
 
 from umwayi import fsutil, ghwhy, goal as gl, goalfix, goalgit as gg, goallog, goalpacket as gp, goalpr, goalpublish, goalpush
 from umwayi import goalrun as gr, goalstate as gs, kill, logbook
@@ -614,9 +615,37 @@ def _killed(ctx):
     return kill.stopped(kill.state(ctx.root))
 
 
+CI_FIRST_FILE, CI_FIRST_LOCK = ".ci-first.json", ".ci-first.lock"  # G-0702d
 _CI_FIRST: dict = {}  # G-0686c (R3-07): (pull request, head) -> the monotonic time of the first look at its unfinished CI
-CI_SAY_EVERY_S = 300  # G-0686c: the unfinished CI of one pull request is said again only after this many seconds
 
+
+def _shared_first_look(root, number, head):
+    """G-0702d (E36-18, E36-33, e2e 36: `first looked at 416 s ago` and `251 s ago` in one second, then `0 s`, then `467 s`): the seconds since the
+    FIRST look at the unfinished CI of this pull request head. One wall clock in one small file of the goals folder, read and claimed under one
+    lock, so every loop process, and a process or slice that starts later, reads the same first look. None when the folder or the lock is
+    unusable: the caller keeps its own process clock. Entries older than a day are dropped."""
+    now = int(time.time())
+    folder = Path(root) / ".umwayi" / "goals"
+    try:
+        if not folder.is_dir() or folder.is_symlink():
+            return None
+        path = folder / CI_FIRST_FILE
+        with fsutil.file_lock(folder / CI_FIRST_LOCK, wait_s=3):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                data = {}
+            data = {k: v for k, v in (data.items() if isinstance(data, dict) else ())
+                    if isinstance(v, (int, float)) and 0 <= now - v < 86400}
+            key = f"{number}:{head}"
+            first = data.setdefault(key, now)
+            fsutil.atomic_write(path, json.dumps(data).encode("utf-8"))
+    except Exception:  # noqa: BLE001  a clock that cannot be shared is the process clock
+        return None
+    return max(0, int(now - first))
+
+
+CI_SAY_EVERY_S = 300  # G-0686c: the unfinished CI of one pull request is said again only after this many seconds
 
 def once(say, said, cause, number, head, line):
     """Says `line` unless `said` already has this cause for this pull request and head."""
@@ -761,7 +790,11 @@ def _step(ctx, say, held, repair_s, said, at):
         pending = sorted({str(r.get("workflowName") or "a workflow") for r in runs if r["status"] != "completed"})
         first = _CI_FIRST.setdefault((number, head), time.monotonic())
         gone = int(time.monotonic() - first)
-        from umwayi import saidmemo  # G-0696a (S3-17, e2e35 lines 1581, 1582): two loop processes said it 5 s apart, each with its own first look
+        from umwayi import saidmemo
+        shared = _shared_first_look(ctx.root, number, head)  # G-0702d (E36-18, E36-33): ONE first look for all processes, so two loops say the same age
+        if shared is not None:
+            gone = shared
+        # G-0696a (S3-17, e2e35 lines 1581, 1582): two loop processes said it 5 s apart, each with its own first look
         if saidmemo.once(ctx.root, f"ci_going:{number}", f"{head}:{gone // CI_SAY_EVERY_S}", int(time.time())) is None:
             return False
         once(say, said, "ci_going", number, f"{head}:{gone // CI_SAY_EVERY_S}",

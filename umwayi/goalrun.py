@@ -59,7 +59,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from umwayi import agentresults, agents, anyproject, budget, fsutil, goalbudget, goaldocs, goalfix as gf, goalgit as gg, goallog
+from umwayi import agentresults, agents, anyproject, budget, fsutil, goalbudget, loopspend, goaldocs, goalfix as gf, goalgit as gg, goallog
 from umwayi import diligence, goalci, goalclaim
 from umwayi import goalpacket as gp
 from umwayi import goalstate as gs, goalwatch as gw, goalwhy, goalworktree
@@ -1674,6 +1674,8 @@ COOL_CAUSES = ("agent_exit_2", "agent_exit_nonzero")  # G-0575: a builder that e
 COOL_ROLE_CAUSES = ("tester_exit_2", "tester_exit_nonzero", "check_exit_2", "check_exit_nonzero")  # the same for a tester or a check run
 REDRAW_WORDS = ("sign_in", "payment_required", "not_started")  # G-0585: a tester or guide run refused for one of these causes is re-drawn from the agents that are ready (a usage limit has its own limit swap)
 REDRAW_TRIES = 3  # at most this many role re-draws in one run of one role
+AMEND_BENCH_S = 20 * 60  # G-0702b (E36-01): a builder refused a read only call that no rule matched is out this long (the panel votes on a Yes rule), not HARD_FAULT_S
+RULE_SWAP_S = 5 * 60  # G-0703a (Q-1436): a builder refused a call that no vote can resolve is swapped out this long (the next draw takes another builder at once), not HARD_FAULT_S
 HARD_FAULT_S = 4 * 3600  # G-0517: how long a builder that changed nothing in that time stays out of the role draw
 
 
@@ -1872,6 +1874,7 @@ def child_argv(name, cap_uu, workdir, model_effort=(), scope_file=None, run_id=N
 # Fix 4b Q-0682: a no-rule entry ends with the Matcher fields line (rules.matcher_fields), which is not a group.
 _BLOCK_ADDED = re.compile(r"(?:Rule (?P<rule>[a-z0-9][a-z0-9_-]{0,99}) gave|No rule gave) (?P<answer>No|Ask me first); "
                           r"action type: (?P<type>tool_[A-Za-z0-9_.:-]{1,40})(?:; command word: (?P<word>[a-z0-9_.+-]{1,24}))?"
+                          r"(?:; matched word: (?P<hit>[a-z0-9.][a-z0-9_. /+-]{0,38}[a-z0-9_/]))?"  # G-0702b: the owner's word of the rule that the call held
                           r"(?:; Matcher fields: .*)?")
 BLOCK_SOURCE = "umwayi check"
 # W78 5(g): every No and Ask me first answer to a tool call or a permission request of a helper, counted and nothing else
@@ -2018,6 +2021,25 @@ def block_since(root, mark, only=None):
     if found.string.endswith("; owner path"):  # G-0621: no rule matched, but the write names a path the owner decides
         return gs.block_words("owner-path", found.group("answer"), found.group("type"), ids | {"owner-path"}, found.group("word"))
     return gs.block_words(found.group("rule"), found.group("answer"), found.group("type"), ids, found.group("word"))
+
+
+def block_hit_since(root, mark):
+    """G-0702b (E36-01, e2e36 line 1237: `tool_shell (git) by rule oc-no-guard-shell` named no reason): the owner's word of the rule that the
+    last blocked call after `mark` held (`rules.yaml`), from the `matched word` of its check entry, or None. Never a word of the call."""
+    if mark is None:
+        return None
+    try:
+        entries = logbook.read_checked(root)
+    except UmwayiError:
+        return None
+    hit = None
+    for e in own_entries(entries, mark):
+        if getattr(e, "source", None) != BLOCK_SOURCE:
+            continue
+        m = _BLOCK_ADDED.fullmatch(getattr(e, "added", "") or "")
+        if m:
+            hit = m.group("hit")
+    return hit
 
 
 def guide_run_requests(root, mark, agent):
@@ -2876,6 +2898,30 @@ def _helper_last_words(reader):
         return None
 
 
+PROXY_BODY_CAUSE = "proxy_body"  # G-0703b (Q-1443): a run that ended on the Bedrock proxy's refusal of its request body
+PROXY_BODY_START = "Bedrock proxy: the body is over"  # the lines of `deploy/bedrockproxy.py` for a body over the outer limit or the model cap
+PROXY_BODY_HAS = "is missing or too big"  # the old line for every body refusal; Aider prints it as its last error
+CAP_PARK_CAUSE = "worktree_cap_wait"  # G-0703b (Q-1434): in shadow mode a task met the cap of worktrees: it stays queued for the next slice
+ROUTE_PAUSE_ROLE = "bedrock route"  # G-0703b (Q-1444): the role word of the one pause entry of a throttled Bedrock route
+_ROUTE_PAUSE = {"until": 0}  # one deadline for the whole process: a second task that meets the same throttle waits for it and prints no second line
+
+
+def proxy_body_line(reader):
+    """G-0703b (Q-1443, e2e36 line 1013: Aider gpt-oss-20b ended exit 0 and its last line was `body is missing or too big`): the last line of the
+    helper that names the Bedrock proxy, when it is a body refusal, as plain words cut at 200 characters. Only the last such line counts: an
+    older refusal that the helper then got past is not the cause of the end. None when there is none. Never raises."""
+    try:
+        lines = [str(x).strip() for x in (list(getattr(reader, "out", None) or []) + list(getattr(reader, "tail", None) or [])
+                                          + list(getattr(reader, "err_tail", None) or []))]
+        for text in reversed(lines):
+            refusal = PROXY_BODY_START in text or PROXY_BODY_HAS in text
+            if refusal or "bedrock proxy:" in text.lower():
+                return (gs.last_line_words([text], 200) or text[:200]) if refusal else None
+        return None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 class _Run:
     """The state of one task through its runs: the builder, the scope check, the tester and the guide's check."""
     ENDS_AT_TASK_CAP = True  # G-0597: the runs of one task end with its cap in open mode; the fix, merge, plan and combined runs have their own budgets
@@ -3675,7 +3721,9 @@ class _Run:
                     if freed:
                         _say_sweep(self, len(freed))
                         return self.check_start(reclaimed=reclaimed + 1, parked=parked)
-                self.say(r.panel_text() if _shadow_root(self.root) else str(r))  # G-0687b: no command for a person in shadow mode
+                if _shadow_root(self.root):
+                    self.park_for_cap()  # G-0703b (Q-1434): shadow mode parks the task for the next slice; it never says needs owner
+                self.say(str(r))
                 self.finish("worktree_cap")
             if r.reason == "leftover" and _shadow_root(self.root):  # G-0686c (R2-07): nobody reads "remove it with git worktree remove" in shadow mode
                 self.say(f"Goal {self.goal} task {self.task}: something of this task is left over ("
@@ -3685,6 +3733,19 @@ class _Run:
             self.finish(REFUSED_CAUSE[r.reason])
         except gg.GitError:
             self.finish("worktree_not_made")
+
+    def park_for_cap(self):
+        """G-0703b (Q-1434, owner 2026-12-26: nothing may limit umwayi-os from working; docs/limits-audit.md row `Worktree cap 8`): in shadow mode a start
+        that met the cap of eight worktrees, after the sweep gave back every tree nobody works on, is not a hand off. The task stays `queued` (a task
+        that was `running` goes back to `queued`, as a lost one does) with the cause `worktree_cap_wait`, and the next slice starts it again, as a
+        scheduler leaves a pod pending until a node has room. The cap itself stays (KNOWN-LIMITS 229 is disk). One line; no `needs owner`. Ends the run."""
+        self.say(f"Goal {self.goal} task {self.task}: eight task worktrees exist and none could be given back, because each is being worked on. "
+                 "The task stays queued and starts again in the next slice. Nothing is asked of anyone.")
+        _note_unrecorded(self, CAP_PARK_CAUSE)
+        self.discard_unused_worktree()
+        if gs.read_task(self.root, self.goal, self.task)["state"] != "queued":
+            self.move("queued", "resumed", facts=[("cause", {"word": CAP_PARK_CAUSE})])
+        raise _Done(Outcome(0, "queued", "resumed", CAP_PARK_CAUSE))
 
     def task_or_none(self):
         return self.task
@@ -3931,12 +3992,26 @@ class _Run:
         """One helper run, and again after a pause each time the helper stopped at its usage limit (G-0256,
         `umwayi/usagepause.py`): at most MAX_PAUSES times. Each new start has its own budget step, cap and run id. A run
         with a finding of its own (a stop, a guard file, a lost broker, an unchecked call, over its cap) is not repeated."""
-        n = earlier = races = lock_races = redraws = 0
+        n = earlier = races = lock_races = redraws = throttles = 0
         if role in ("guide", "check"):  # G-0532: a guide that takes the role over after a usage limit reads the same prompt
             self.__dict__.setdefault("_redo_prompt", {})[role] = lambda text=prompt: text
         while True:
             res = self.run_child_once(role, argv, prompt, fp_fn, cap, before, agent, nonce_tag)
             usage = getattr(res.reader, "usage", None)
+            if throttles < usagepause.MAX_PAUSES and self.bedrock_throttled(role, agent, res):
+                # G-0703b (Q-1444, e2e36: four Bedrock models ended usage_limit within two minutes): the proxy kept answering 429 after its own
+                # retries, so the account is throttled, not one model. The route waits once (one pause line); no model is benched or swapped,
+                # and the restart counts no try.
+                throttles += 1
+                earlier += res.spent_uu
+                stopped = self.route_pause(role, throttles)
+                if stopped:
+                    return dataclasses.replace(res, why=stopped, spent_uu=earlier)
+                cap, before = self.step_budget(role, agent, self.platform_of(agent))
+                argv = list(argv)
+                argv[argv.index("--cap-uu") + 1] = str(cap)
+                argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
+                continue
             if usage is not None and role == "builder" and n == 0:
                 self.seat_limited(agent)  # G-0332: no effect unless the builders are seated
             elif (role == "builder" and n == 0 and res.code not in (0, 3) and res.why is None
@@ -4114,6 +4189,54 @@ class _Run:
                 pass
         return pick
 
+    def bedrock_throttled(self, role, agent, res):
+        """G-0703b (Q-1444): True in shadow mode for a run of a Bedrock agent (`roleseats.bedrock_names`) that ended by itself with a code that is
+        not 0 and whose output reads as a usage limit class (`ThrottlingException`, `Too many requests`, `rate-limit`: what the harness prints
+        when the credential proxy still answers 429 after its own retries, the `answered 429 (upstream)` of the proxy's summary line). A run with a
+        finding of its own (a stop, a guard file, a lost broker, an unchecked call, over its cap) is not one. Never raises."""
+        try:
+            if res.code in (0, 3, None) or res.why is not None or res.guard or res.broker_lost or res.unchecked or res.over:
+                return False
+            if not _shadow_root(self.root) or _exit_class_of(res) != "usage_limit":
+                return False
+            from umwayi import roleseats
+            return agent in roleseats.bedrock_names(self.root)
+        except Exception:  # noqa: BLE001
+            return False
+
+    def route_pause(self, role, n):
+        """G-0703b (Q-1444): one pause for the whole Bedrock route, in the manner of `usage_pause`: one logbook entry (`usagepause.entry`, role word
+        `bedrock route`), ONE line, a wait in slices of a second, no try counted. The deadline is shared (`_ROUTE_PAUSE`): a task that meets the same
+        throttle while the pause runs waits for it and writes no second entry or line, as every model waits behind one breaker. Returns None when
+        the wait is over, or the word of what ended it (as `usage_pause`)."""
+        e = self.env
+        now = int(e.now())
+        if now < _ROUTE_PAUSE["until"]:
+            wait = _ROUTE_PAUSE["until"] - now
+        else:
+            wait = usagepause.wait_s(0, now)
+            _ROUTE_PAUSE["until"] = now + wait
+            with self.locked():
+                try:
+                    logbook.append(self.root, usagepause.entry(e.when(), now, self.goal, self.task_or_none(), ROUTE_PAUSE_ROLE, n, wait))
+                except UmwayiError:
+                    self.say(RECORD_FAILED)
+                    raise _Done(Outcome(2, "", "", "record")) from None
+            self.say(f"Bedrock route paused: the proxy still answered 429 after its own retries, so the account is throttled and every model waits. "
+                     f"Pause {n} of {usagepause.MAX_PAUSES}: the {role} helper of goal {self.goal} starts again in {wait // 60} min. "
+                     "No model is benched and no try is counted.")
+        for _ in range(wait):
+            if e.stop.is_set():
+                return "signal"
+            if kill.stopped(kill.state(self.root)):
+                return "kill"
+            if self.goal_stopped():
+                return "owner"
+            if _time_up():
+                return "repair_time"
+            e.sleep(1)
+        return None
+
     def usage_pause(self, role, n, reset):
         """Write the pause entry, say one line and wait in slices of a second. Returns None when the wait is over, or the
         word of what ended it (kill, signal, owner, repair_time), which `after_stop` then handles as for a stopped child."""
@@ -4277,12 +4400,14 @@ class _Run:
         counted = goalbudget.own_before(before, after, agent, run)  # W9.R15.2: this child's run, when the ledger has it
         uu = goalbudget.spent_uu(counted, after, agent)
         self.spent[role] = self.spent.get(role, 0) + uu
+        loopspend.note_run(role, run, uu)  # G-0698b (Q-1408): the loop prints each run's UU with its role and id
         measured = getattr(self, "measured", None)  # W54: a task's runs only; the planning run keeps none
         if measured is not None:
             uu0, ok0 = measured.get(role, (0, True))
             measured[role] = (uu0 + uu, ok0 and goalbudget.window_measured(counted, after, agent))
         if role == "builder":
             self.blocked = block_since(self.root, mark)
+            self.blocked_hit = block_hit_since(self.root, mark) if self.blocked else None  # G-0702b: the owner's word of the rule that the call held
         guard = tuple(watched.changed(guard_before, watched.snapshot(self.root)))
         if helper_started(self.root, c2_mark, before, after, agent):
             self.after_started(code, reader)
@@ -4564,11 +4689,49 @@ class _Run:
             from umwayi import roleseats
             name, platform = self.builder_words()
             call = b["type"] + (f" ({b['command']})" if "command" in b else f" (tool {b['tool']})" if "tool" in b else "")
-            roleseats.mark_out(self.root, name, until=int(self.env.now()) + HARD_FAULT_S, now=int(self.env.now()))
+            from umwayi import amend
+            votable = amend.votable(self.root, platform, "tool_" + b["tool"] if b.get("type") == "tool_other" and "tool" in b else b.get("type"), b.get("command"))  # G-0702b (E36-01): a call that may become a Yes rule is counted and voted; G-0703a: not when the rule is in rules.yaml already
+            bench_s = AMEND_BENCH_S if votable else RULE_SWAP_S  # G-0703a (Q-1436): a call that no vote can resolve swaps the builder at once, it does not bench it for 4 hours
+            roleseats.mark_out(self.root, name, until=int(self.env.now()) + bench_s, now=int(self.env.now()))
             self.say(f"Goal {self.goal} task {self.task}: builder {name} (platform {platform}) was refused the call {call}: no rule of that "
                      f"platform matches it, so the default {rules.ASK} applied and nobody answers in shadow mode; the call never ran. "
-                     f"The builder is out for the next {HARD_FAULT_S // 3600} hours and the next draw takes another builder"
+                     + (f"The call is counted, and when it repeats on {amend.MIN_TASKS} runs the panel votes on a new Yes rule for it (`umwayi amend`). "
+                        f"The builder is out for the next {bench_s // 60} minutes and the next draw takes another builder"
+                        if votable else
+                        f"No vote can resolve this call, so the task swaps to the next builder now (this builder is out for {bench_s // 60} minutes only)")
                      + ("; the panel's answer then starts the task again with another builder." if counted else "; a fix try is not counted for this."))
+        except Exception:  # noqa: BLE001  a note never changes a run
+            pass
+
+    def swap_on_rule_block(self, b):
+        """G-0703a (Q-1436): in shadow mode a call that a RULE refused (answer No, or Ask by a named rule) cannot be resolved by a vote: a Yes rule
+        never beats a No rule. The builder is out for RULE_SWAP_S only (`roleseats.mark_out`), so the next draw takes another builder at once,
+        and one fixed line names the call. Not for a usage limit (its own bench) and not outside shadow mode. Never raises."""
+        try:
+            from umwayi import gapfeed, roleseats
+            if b.get("rule") in (None, "none") or not gapfeed.shadow_on_root(self.root):
+                return
+            name, platform = self.builder_words()
+            if not name:
+                return
+            call = b["type"] + (f" ({b['command']})" if "command" in b else f" (tool {b['tool']})" if "tool" in b else "")
+            roleseats.mark_out(self.root, name, until=int(self.env.now()) + RULE_SWAP_S, now=int(self.env.now()))
+            self.say(f"Goal {self.goal} task {self.task}: builder {name} (platform {platform}) is swapped out for {RULE_SWAP_S // 60} minutes after the call {call} "
+                     f"that rule {b['rule']} refused; no vote can change a No, so the next draw takes another builder now (not {HARD_FAULT_S // 3600} hours).")
+        except Exception:  # noqa: BLE001  a note never changes a run
+            pass
+
+    def say_blocked_call(self, b):
+        """G-0702b (E36-01, e2e36 line 1237: `tool_shell (git) by rule oc-no-guard-shell` and no reason): one line with the builder, its platform,
+        the call (action type and command word), the rule and, when the check entry holds it, the word of that rule that the call held
+        (`rules.yaml`: a git call that names a guard file is refused by design). Fixed words only. Never raises."""
+        try:
+            name, platform = self.builder_words()
+            call = b["type"] + (f" ({b['command']})" if "command" in b else f" (tool {b['tool']})" if "tool" in b else "")
+            hit = getattr(self, "blocked_hit", None)
+            self.say(f"Goal {self.goal} task {self.task}: builder {name} (platform {platform}) was refused the call {call}: "
+                     + (f"no rule matched it, so the default {rules.ASK} applied" if b["rule"] == "none" else f"rule {b['rule']} gave {b['answer']}")
+                     + (f"; the call holds the word `{hit}` that the rule keeps for the owner" if hit else "") + ".")
         except Exception:  # noqa: BLE001  a note never changes a run
             pass
 
@@ -4597,13 +4760,19 @@ class _Run:
         elif cause_of_exit(res.code, res.reader.saw_timeout, res.reader.saw_budget) not in (
                 "agent_exit_2", "agent_exit_3", "agent_exit_nonzero"):
             return
+        if res.code != 0 and _exit_class_of(res) == "usage_limit":
+            return  # G-0702b (E36-32): the run ended at a provider limit (`provider.rate-limit`), not at the rule: one cause, one word. `after_exit` says usage_limit and swaps the builder.
         if self.unmatched_in_shadow(b) and not self.__dict__.get("blocked_failed") and type(self) is _Run:
             self.bench_unmatched_builder(b, counted=True)  # R1-03: the panel's restart then draws a builder of a platform that has rules
+        else:
+            self.say_blocked_call(b)  # G-0702b (E36-01): the line names the call and the word of the rule that it held
+            self.swap_on_rule_block(b)  # G-0703a (Q-1436): a rule block that no vote can resolve swaps the builder now
         self.finish("tool_blocked_by_rule", facts=[gs.blocked_fact(b)], blocked=b,
                     recommendation=block_recommendation(self.goal, self.task, b, *self.builder_words()))
 
     def after_exit(self, res, role="builder"):
         if res.code != 0:
+            self.end_on_proxy_body(role, res)  # G-0703b (Q-1443): a refused body is the proxy's limit; no readiness mark, no network class
             cause = cause_of_exit(res.code, res.reader.saw_timeout, res.reader.saw_budget, role)
             # Q-0189: the exit code itself, which the cause word hides (2, 1, a signal), in the owner's why file
             klass = _exit_class_of(res)
@@ -4629,6 +4798,25 @@ class _Run:
         else:
             _note_result(self, role, agentresults.OK)  # G-0659
             self.note_run_ok(role)  # G-0575: a run that succeeded ends the readiness mark of its agent
+
+    def end_on_proxy_body(self, role, res=None):
+        """G-0703b (Q-1443, e2e36 line 1013): when the last line the helper printed about the Bedrock proxy is a refusal of the request body
+        (`Bedrock proxy: the body is over ...` or `... is missing or too big`), the run ends with the cause `proxy_body`. The line stays in the
+        cause text (the log and the owner's why file). The builder is not benched (no 4 h mark, no readiness mark) and the end is not read as
+        `no_commit` or as a network fault: the fault is the size of the request, which the next try can change. Does nothing, and returns, when
+        no such line stands. `res` is the run; the last builder run is read when it is not given."""
+        if res is None:
+            began = self.__dict__.get("_last_run", {}).get(role)
+            res = began[1] if began else None
+        line = proxy_body_line(getattr(res, "reader", None)) if res is not None else None
+        if not line:
+            return
+        agent = self.agent_of(role)
+        _note_result(self, role, "exit_nonzero" if getattr(res, "code", 0) not in (0, None) else "unclear")
+        self.say(f"Goal {self.goal} task {self.task}: the {role} run of {agent} ended on the Bedrock proxy's refusal of its request ({PROXY_BODY_CAUSE}): "
+                 f"{line}. It is not benched and not counted as no_commit; the next try sends a smaller request.")
+        self.keep_why([f"{role} run cause {PROXY_BODY_CAUSE}: {line}"])
+        self.finish(PROXY_BODY_CAUSE)
 
     def note_result(self, role, outcome, amend=False):
         _note_result(self, role, outcome, amend)
@@ -5116,6 +5304,7 @@ class _Run:
                 _note_result(self, "builder", agentresults.OK, amend=True)
                 self.satisfied_swap = True  # G-0687c (R1-05): a fix try that ends this way is not a failed try (`_FixRun.move`)
                 self.finish("already_done")
+            self.end_on_proxy_body("builder")  # G-0703b (Q-1443): the proxy refused the request body; not a no_commit, no bench
             self.note_fast_no_commit(git, path, root)
             self.note_helper_denied()  # G-0659: a denial records itself and ends the task
             _note_result(self, "builder", "no_commit", amend=True)  # G-0659: exit 0 and no commit is a failed builder run
@@ -5318,9 +5507,19 @@ class _Run:
         """G-0689a: True for the one case of R2-28: exit 3, cause `merge_conflict`, a clean tree, a root that is not behind origin, a shadow
         root and a plain task run (the tool aborted the merge, so the tree is as the builder left it). Never raises; False for any doubt."""
         try:
-            if code != 3 or type(self) is not _Run or not _shadow_root(self.root) or gg.stale(self.root):
+            if code != 3 or type(self) not in (_Run, _FixRun):  # G-0702a (E36-04): a fix try ends the same way; `_MergeRun` is the resolution itself
                 return False
-            return merge_cause(last_tool_output())[0] == "merge_conflict" and not GIT.status(self.root, self.worktree)
+            if merge_cause(last_tool_output())[0] != "merge_conflict":
+                return False
+            if not _shadow_root(self.root):
+                return False  # a person is there: the old park applies, and says nothing new
+            clause = ("the root is behind origin" if gg.stale(self.root) else "the tree is not clean" if GIT.status(self.root, self.worktree) else None)
+            if clause:  # G-0702a: name the clause that kept the conflict from a builder, once per run
+                if not self.__dict__.get("_conflict_clause_said"):
+                    self.__dict__["_conflict_clause_said"] = True
+                    self.say(f"Goal {self.goal} task {self.task}: the conflict with main is not handed to a builder: {clause}.")
+                return False
+            return True
         except (UmwayiError, gg.GitError, gg.Refused, ValueError, OSError):
             return False
 
@@ -5833,6 +6032,9 @@ SOURCES_LAST_NOTE = (f"Print the `Sources:` line (and `Pins read:`) as the very 
                      f"umwayi reads only the last {TAIL_KEPT} lines, and a try whose last lines name no research id above fails.")  # G-0694c
 SOURCE_REFUSALS_MAX = 2  # G-0689b (Q-1374): a task has at most this many tries refused for a builder report with no research id; the next one is a note
 STORY_REFUSALS_MAX = 2  # G-0688b: the builder's story of a task is refused this many times; the next bad story is replaced by umwayi's fixed one
+FREE_RESTARTS = 3  # G-0702a (E36-09): a task has at most this many fix tries in a row that end uncounted (any cause) and start again by itself; the next one counts as failed
+FREE_WAIT_S = 10  # G-0702a: the wait before a free restart, doubled each time (10, 20, 40 s), as a Kubernetes Job doubles its back-off
+FREE_NOT_RESTARTS = ("", "state", "record", "worktree_cap", gf.CAP_CAUSE, "worktree_not_clean", "tree_not_clean", "no_commit", "kill_switch", "signal_received", "usage_limit")  # not a restart, or bounded by its own count
 SATISFIED_FREE = 2  # G-0687c: a task found satisfied is a free (not counted) fix try while its log holds fewer than this many `failed (empty)` moves
 FIX_DATA_BEGIN = "-----BEGIN FIX DATA-----"
 FIX_DATA_END = "-----END FIX DATA-----"
@@ -6574,6 +6776,8 @@ class _FixRun(_Run):
             # next try can start and the third one is `needs owner (fix_cap)`. The rule still said No: nothing ran.
             new, reason = "failed", "builder"
             self.blocked_failed = True
+            if b is not None:
+                self.swap_on_rule_block(b)  # G-0703a (Q-1436): a rule No cannot be voted away, so the next try draws another builder now
             kw = {k: v for k, v in kw.items() if k not in ("blocked", "recommendation", "question")}
             kw["facts"] = [f for f in (kw.get("facts") or []) if f[0] == "cause"] or [("cause", {"word": BLOCKED_CAUSE})]
             if b is not None:
@@ -6720,6 +6924,9 @@ class _FixRun(_Run):
                         _say_sweep(self, len(freed))
                         continue
                 if capped:
+                    if _shadow_root(self.root):  # G-0703b (Q-1434): the line of a parked task; the try is not counted and the task keeps its state
+                        self.say(f"Goal {self.goal} task {self.task}: eight task worktrees exist and none could be given back, because each is being worked on. "
+                                 "This fix try is not counted. The task keeps its state and the try starts again in the next slice. Nothing is asked of anyone.")
                     self.finish("worktree_cap")
                 self.finish(REFUSED_CAUSE.get(r.reason, "worktree_not_made"))
             except (gg.GitError, UmwayiError, ValueError):
@@ -6748,9 +6955,18 @@ class _FixRun(_Run):
             return
         line = (f"Goal {self.goal} task {self.task}: {n} file(s) of the saved changes {name} were put into the tree, so this try starts from them."
                 if why is None else
-                f"Goal {self.goal} task {self.task}: the saved changes {name} were not put into the tree ({why}); this try starts from the branch.")
+                f"Goal {self.goal} task {self.task}: the saved changes {name} were not put into the tree ({why}{self.refused_file(why)}); this try starts from the branch.")
         self.say(line)
         self.keep_why([line])
+
+    @staticmethod
+    def refused_file(why):
+        """G-0702a (E36-10): `: FILE, CAUSE` for a `path_refused` that names its file (`goalpatch.Reason`), else ''. A path with a space or a control
+        character is left out (the fixed line holds printable text only)."""
+        path, cause = getattr(why, "path", None), getattr(why, "cause", None)
+        if isinstance(path, str) and isinstance(cause, str) and path.isprintable():
+            return f": {path}, {cause}"
+        return ""
 
     def drop_tracked_noise(self):
         """G-0535 (e2e 17, G-M0044 T-01): the branch tracks files of the loop's own (`goalgit.is_noise`, for example `root/.umwayi/...`). Once
@@ -6819,6 +7035,35 @@ class _FixRun(_Run):
                 n += 1
         return n
 
+    def free_restart_streak(self):
+        """G-0702a: how many `free_restart` events the task's own log holds since its last `fix_try` event. Never raises."""
+        n = 0
+        for e in self.read_fix_events():
+            if isinstance(e, dict) and e.get("kind") == gf.FIX_TRY_KIND:
+                n = 0
+            elif isinstance(e, dict) and e.get("kind") == goallog.FREE_RESTART_KIND:
+                n += 1
+        return n
+
+    def bound_free_restart(self, o):
+        """G-0702a (e2e36: already_done, tool_blocked_by_rule, check_unclear and main_behind_origin each restarted the same task over and over,
+        600 UU reserved at every start): one ledger over every uncounted cause. The first FREE_RESTARTS ends in a row are free (one `free_restart`
+        event and one fixed line each, then a doubling wait by the caller). The next one is a failed try with the same cause word, so the
+        cap of fix tries ends the loop. Returns the Outcome to give back."""
+        n, word = self.free_restart_streak(), o.word
+        if n < FREE_RESTARTS:
+            self.record_event(goallog.FREE_RESTART_KIND, {"n": n + 1, "cause": word[:60]})
+            self.say(f"Goal {self.goal} task {self.task}: free restarts {n + 1} of {FREE_RESTARTS} ({word}), this try is not counted.")
+            return o
+        self.say(f"Goal {self.goal} task {self.task}: free restarts {FREE_RESTARTS} of {FREE_RESTARTS} ({word}), this try is counted.")
+        if self.t["state"] == "failed":
+            try:
+                self.end_as_failed_try(word, o)
+            except _Done as d:
+                return d.outcome
+        self.record_event(gf.FIX_TRY_KIND, {"try_n": self.try_n, "result": "failed", "cause": word})  # a task not `failed` keeps its state; the count ends the loop
+        return o
+
     def set_aside_wanted(self):
         reason = self.fix.get("reason")
         if reason in self.SET_ASIDE_REASONS:
@@ -6842,10 +7087,14 @@ class _FixRun(_Run):
                      f"(worktree_not_clean, {n + 1} of at most {NOT_CLEAN_FREE} in a row).")
             return
         self.say(f"Goal {self.goal} task {self.task}: the tree stayed not clean after {NOT_CLEAN_FREE} restarts, so this fix try is counted as failed.")
-        # No move to `running` was made, so the state is not changed here: one `fix_try` event, and at the cap the same end as any third try.
+        self.end_as_failed_try("tree_not_clean", Outcome(2, self.t["state"], self.t["reason"], "tree_not_clean"))
+
+    def end_as_failed_try(self, cause, outcome):
+        """G-0692a, G-0702a: end a try that never started as a counted failed try. No move to `running` was made, so the state is not
+        changed here: one `fix_try` event, and at the cap the same end as any third try. Raises `_Done` always."""
         self.try_done = True
-        self.record_event(gf.FIX_TRY_KIND, {"try_n": self.try_n, "result": "failed", "cause": "tree_not_clean"})
-        self.note_failed_try("tree_not_clean", None)
+        self.record_event(gf.FIX_TRY_KIND, {"try_n": self.try_n, "result": "failed", "cause": cause})
+        self.note_failed_try(cause, None)
         if self.try_n >= gf.MAX_TRIES:
             state, reason = gp.reason_for(gf.CAP_CAUSE)
             # a failed task reaches `needs owner` only through `running` (the pinned table): the same two entries as a try that started
@@ -6858,7 +7107,7 @@ class _FixRun(_Run):
             self.queue_gap("fix_cap")
             self.close_failed_row()
             raise _Done(_outcome(gf.CAP_CAUSE))
-        raise _Done(Outcome(2, self.t["state"], self.t["reason"], "tree_not_clean"))
+        raise _Done(outcome)
 
     def set_aside_dirty(self, dirty):
         """G-0523 (e2e 15 and 16, G-M0044 T-01): the tree of the task holds a change that is not the loop's own noise. The line that
@@ -6877,9 +7126,26 @@ class _FixRun(_Run):
                         "same name) beside the task file, and the tree is made again from the task branch.")
                 self.say(said)
                 self.keep_why([said])
+                self.scope_note(dirty, name)
                 return
         self.bound_not_clean()
         self.finish("worktree_not_clean")
+
+    def scope_note(self, dirty, name):
+        """G-0702a (E36-10): a dirty file outside the task's files (or a protected one) is a scope fault of whoever wrote it, not work to carry.
+        One fixed line names the first three such paths and the patch that keeps them as evidence; they are not put back into the tree. A
+        same-content save adds no new patch (`goalworktree.set_aside`), so the line is said once per distinct set. Never raises."""
+        try:
+            files, own = self.packet.files, tuple(self.own or ())
+            bad = [p for _c, p in dirty if isinstance(p, str) and p.isprintable()
+                   and (gp.scope_violations([p], files, own=own) or gp.is_protected(p))]
+            if bad:
+                said = (f"Goal {self.goal} task {self.task}: scope: file {', '.join(bad[:3])}{' and more' if len(bad) > 3 else ''} "
+                        f"{'is' if len(bad) == 1 else 'are'} outside the task. Kept only as evidence in {name}; not put back into the tree.")
+                self.say(said)
+                self.keep_why([said])
+        except Exception:  # noqa: BLE001  a note never changes a run
+            return
 
     def _prune_missing_folder(self):
         """G-0520 (owner yes, 2026-12-23, case d): the folder of this task's worktree is gone and git still lists it. One
@@ -7160,7 +7426,42 @@ class _FixRun(_Run):
         return Outcome(0, "in review", "checked", "in_review")
 
 
+def _fix_try_events(root, goal, task):
+    """The number of `fix_try` events of the task's log (0 when it cannot be read)."""
+    try:
+        path = gs.events_path(root, goal, task)
+        if os.path.islink(path) or not os.path.lexists(path):
+            return 0
+        evs = goallog.read(fsutil.read_regular(path, goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
+    except (OSError, gs.GoalError):
+        return 0
+    return sum(1 for e in evs if isinstance(e, dict) and e.get("kind") == gf.FIX_TRY_KIND)
+
+
 def run_fix_try(env, goal, task, fix_budget_uu=None, ci_head=None):
+    """Run one fix try (G-0702a: an uncounted end is bounded by FREE_RESTARTS, then it counts)"""
+    before = _fix_try_events(env.root, goal, task)
+    o = _run_fix_try_once(env, goal, task, fix_budget_uu, ci_head)
+    if o.word in FREE_NOT_RESTARTS or o.exit == 0 or _fix_try_events(env.root, goal, task) != before:
+        return o
+    try:
+        run = _FixRun(env, goal, task, fix_budget_uu, ci_head)
+    except (_Done, gs.GoalError, ValueError):
+        return o
+    with _Signals(env):
+        try:
+            o = run.bound_free_restart(o)
+        except _Done as d:
+            return d.outcome
+        except gs.RecordFailed:
+            env.out(RECORD_FAILED)
+            return Outcome(2, "", "", "record")
+    if _fix_try_events(env.root, goal, task) == before:  # still free: wait, doubling, before the loop starts the same task again
+        env.sleep(FREE_WAIT_S * 2 ** max(0, run.free_restart_streak() - 1))
+    return o
+
+
+def _run_fix_try_once(env, goal, task, fix_budget_uu=None, ci_head=None):
     """Run one fix try of a failed or in review task (docs/goal-fix-loop-design.md, part 2) and return its Outcome. The
     caller holds the run lock and not the goal lock, as for `run_task`. `fix_budget_uu` is the budget of this try (default: the task budget),
     counted in the goal budget. A task at the cap, in another state, or whose fix packet cannot be read is refused with

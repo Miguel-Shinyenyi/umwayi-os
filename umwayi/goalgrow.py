@@ -58,6 +58,7 @@ from umwayi import goaltree
 from umwayi import goalorder
 from umwayi import goalpacket
 from umwayi import goalproven
+from umwayi import goalrefine
 from umwayi import goalsplit
 from umwayi import goalvet
 from umwayi import goalvote
@@ -832,6 +833,12 @@ def _stage_lines(found) -> list:
                "kept %d" % len(kept)]
     if isinstance(cut, int) and not isinstance(cut, bool) and cut > 0:
         lines.append("root claims cut: %d root files left out." % cut)
+    refined = found.get("refined") if isinstance(found.get("refined"), dict) else {}
+    if refined:  # G-0703c: the stopped goals' leaves the pass refined, and which the judges then kept
+        made = sorted(k for k, v in refined.items() if v == "refined")
+        lines.append("refined %d leaf(s) of stopped goals (%s); judges kept %s" % (
+            len(made), ", ".join(made) or "none",
+            ", ".join(k for k in made if k in kept) or "none"))
     return lines
 
 
@@ -1457,6 +1464,42 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
             return None
         return made
 
+    def _refine_back(cur):
+        """G-0703c (owner 2026-12-26): each `back` leaf whose goal stopped gets one refine ask (smaller or changed, knowing the stop
+        reason). The refined text goes on through vet and the two judge vote; a judge refusal drops the leaf as for any leaf. An
+        ask that fails or reads badly leaves the leaf text as it was. The stopped goal itself is never changed here."""
+        made = cur
+        for leaf in list(goaltree.leaves(cur)):
+            if not goalrefine.wants_refine(leaf):
+                continue
+            if calls["n"] >= max_asks or (paused is None and calls_today + calls["n"] >= MAX_CALLS_PER_DAY):
+                break
+            try:
+                reply = _panel("refine", goalrefine.prompt(leaf))
+            except _Stop:
+                break
+            got = goalrefine.parse(reply, leaf.get("title"), leaf.get("aim"))
+            if got is None:
+                found.setdefault("refined", {})[leaf["id"]] = "same"
+                continue
+            title, aim, checks = got
+            try:
+                trial = copy.deepcopy(made)
+                for item in trial.get("nodes", ()):
+                    if isinstance(item, dict) and item.get("id") == leaf["id"]:
+                        item["title"], item["aim"] = title, aim
+                        parsed = repair_checks(checks) if checks else None
+                        if parsed:
+                            item["checks"] = list(parsed)
+                        break
+                goaltree.validate(trial)
+            except Exception:  # noqa: BLE001  any doubt keeps the old text
+                found.setdefault("refined", {})[leaf["id"]] = "same"
+                continue
+            made = trial
+            found.setdefault("refined", {})[leaf["id"]] = "refined"
+        return made
+
     try:
         if tree is None:
             claims = _full_claims
@@ -1579,6 +1622,8 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                                     if isinstance(prow, dict) and "area" in prow
                                     and prow.get("reason") != "skipped"})
         _save_checkpoint()
+
+        tree = _refine_back(tree)  # G-0703c: a stopped goal's leaf is refined before it is split, vetted and voted on
 
         tree, deeps = goalsplit.split_all(tree, code_map,
                                           lambda prompt: _panel("split",

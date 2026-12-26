@@ -50,6 +50,8 @@ class ShadowDeadlineTests(GoalCase):
         self.clock.advance(gs.PANEL_GRACE_S)
         for r in taskqueue.open_tasks(self.root):
             taskqueue.close(self.root, r.id, self.when, reason="test: no panel work")
+        self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [])  # Q-1437 (on purpose): the first expiry renews once
+        self.clock.advance(2 * 3600 + gs.PANEL_GRACE_S)
         self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [(goal, "T-01")])  # no person: the panel's time ends in a denial
 
 
@@ -97,7 +99,8 @@ class WorktreeCapTests(GoalCase):
         ctx, st = Ctx(self.root, self.clock(), self.when), goalloop._State()
         with mock.patch.object(gr, "free_worktrees", return_value=[]), mock.patch.object(gr, "worktrees_full", return_value=False):
             goalloop._requeue_capped(ctx, st)
-        self.assertEqual(self.state(goal, "T-01"), "needs owner")
+        self.assertEqual(self.state(goal, "T-01"), "stopped")  # G-0703c (Q-1435): the used retries end by a named panel answer, not a wait for a person
+        self.assertIn("The panel answered no", ctx.said[0])
 
     def test_outside_shadow_mode_nothing_is_retried(self):
         goal = self.capped()

@@ -222,9 +222,12 @@ def _housekeeping(ctx, holding=False, supervisor=False):
     G-0120: the run lock is probed only when a task is running, because the probe holds it for a moment and a task run that
     starts just then would be refused."""
     gs.repair(ctx.root, when=ctx.when, now=ctx.now)
-    for goal, task in gs.deny_expired(ctx.root, when=ctx.when, now=ctx.now):
+    notes = []
+    for goal, task in gs.deny_expired(ctx.root, when=ctx.when, now=ctx.now, notes=notes):
         if not task:
             gr.remove_plan_worktree(ctx.env(), goal)
+    for line in notes:  # Q-1437: one named line per ask renewed once and per ask that ended after its renewal
+        ctx.say(line)
     if supervisor or (gs.find_lost(ctx.root, holding=True) and gr.run_free(ctx.root)):
         lost = gs.mark_lost(ctx.root, when=ctx.when, now=ctx.now, holding=holding)
         taskqueue.add_lost(ctx.root, gs.stopped_of(ctx.root, lost), ctx.when)  # a task that goes on needs no row
@@ -1725,6 +1728,29 @@ def _cannot_start_now(ctx, goal, task):
     return None
 
 
+def _pending_path(ctx, goal, task):
+    return gs.goal_dir(ctx.root, goal) / f"{gs._task_id(task)}.allowance-pending.json"
+
+
+def _pending_note(ctx, goal, task, on) -> bool:
+    """Q-1446 (e2e36: `not added yet` was said and the later grant said nothing about it): a small file beside the task file marks the
+    `not added yet` line of this goal and task. `on` True writes it, False removes it and returns whether it was there. Never raises."""
+    try:
+        path = _pending_path(ctx, goal, task)
+        if on:
+            fsutil.atomic_write(path, b'{"pending": true}\n', 0o600)
+            return True
+        found = path.exists()
+        if found:
+            path.unlink()
+        return found
+    except Exception:  # noqa: BLE001  a note about a note never stops an answer
+        return False
+
+
+LINE_ADDED_AFTER = "Allowance: goal %s task %s: the allowance that was not added yet is added now, because the task can start."
+
+
 def _grant_allowance(ctx, goal, task, prev_reason=None):
     """Muse try 7, budget: the one allowance of a task answered yes with its budget spent.
 
@@ -1753,6 +1779,7 @@ def _grant_allowance(ctx, goal, task, prev_reason=None):
         return []
     why = _cannot_start_now(ctx, goal, task)
     if why:  # G-0681f (e2e33 C3: 120 UU added to tasks that then died at once as leftover): the allowance is one per task, so it waits for a start that can happen
+        _pending_note(ctx, goal, task, True)  # Q-1446: the grant that follows says so once
         return [f"Allowance: goal {goal} task {task}: not added yet, the task cannot start now ({why}). It is added by the next yes, once the task can start."]
     goal_budget = g.get("goal_budget_uu")
     left = (goal_budget - _spent(ctx, goal)) if (isinstance(goal_budget, int) and not isinstance(goal_budget, bool)) else 0
@@ -1776,6 +1803,8 @@ def _grant_allowance(ctx, goal, task, prev_reason=None):
     except Exception:  # noqa: BLE001 the task grant stands; a goal record that cannot be written does not undo it
         write_failed = True
     grant_line = f"Allowance: goal {goal} task {task}: {added} UU added, goal budget left {left} UU."
+    if _pending_note(ctx, goal, task, False):  # Q-1446: said once, for the same goal and task
+        grant_line = LINE_ADDED_AFTER % (goal, task) + " " + grant_line[len("Allowance: "):]
     if write_failed:
         return [grant_line, "Allowance: the goal record could not be written, so the grant is not recorded there."]
     if added < budget:
@@ -2991,6 +3020,10 @@ def fix_run(ctx, goal, task):
                 "failed tries.", *why, nxt)
         return OK
     code = o.exit if o.exit in (NO, ASK) else NO
+    if o.word in ("worktree_cap", "worktree_cap_wait") and _shadow_run(ctx):  # G-0703d (coordinator, with G-0703b Q-1434): shadow mode parks a fix try at the cap as the first run does
+        ctx.warn(f"Fix try of task {task} of goal {goal} was NOT counted ({o.word}: eight task worktrees exist and none could be given back). "
+                 f"The task waits for a free worktree and starts again in the next slice (shadow mode, no user). Fix tries: {len(after)} ({failed} failed).")
+        return OK
     if o.word == "worktree_cap":  # G-0679c, G-0681a: the try swept before it said this, so nothing could be given back: no promise of a cleanup
         raise AskFirst(f"Fix try of task {task} of goal {goal} was NOT counted (worktree_cap: eight task worktrees exist and none could be "
                        f"given back, every one is being worked on). Fix tries: {len(after)} ({failed} failed)")
@@ -3327,7 +3360,7 @@ MAP_ROLES = ("builder", "tester", "guide")
 MAP_EVENT_TEXT = {
     "state": "state changed", "started": "a helper started", "output": "the helper wrote output",
     "error": "the helper hit an error", "fingerprint": "the work tree changed",
-    "approval_requested": "the owner was asked", "approval_answered": "the owner answered",
+    "approval_requested": "the owner was asked", "approval_renewed": "the ask was renewed once", "approval_answered": "the owner answered",
     "check_result": "a check gave its verdict", "skipped": "a log line was skipped", "stopped": "the task was stopped",
     "worktree": "a worktree was made or removed",
 }

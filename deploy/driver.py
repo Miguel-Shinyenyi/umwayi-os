@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
 import datetime
 import json
 import os
@@ -159,6 +160,7 @@ SEAT_SHOWN = 5
 STALE_DAYS = 14  # a goal with a stopped or failed task and no logbook event for this long is stale
 MAX_STOPS = 20  # goals stopped in one slice
 READING_FILE = "credits.yaml"  # the one tracked file the owner changes in the root between slices
+EXTRA_PHASES = ("seats", "review wait", "clip", "amendments")  # Q-1441 (E36-51): timed parts of the panel window, printed in `Panel phases` when above 0 s
 MAX_SLICES = 24  # `run --slices N`: slices one after another in one call
 KEEP_PAUSE_S, MIN_KEEP_PAUSE_S, MAX_KEEP_PAUSE_S = 600, 60, 3600  # `keep`: the wait between two rounds of slices
 KEEP_STEP_S = 15       # how often the stop flag is looked at during that wait
@@ -262,6 +264,29 @@ def _tagged_print(tag):
 
 SEED_GOAL_IDLE = {"none": "nothing to seed (no seeded main goal waits)", "same": "nothing to push (this main goal was pushed before)"}
 SEED_QUEUE_IDLE = {"none": "nothing to start (no seeded queue waits)", "stopped": "not started (a stop flag or the kill flag is set)"}
+
+
+_SEAT_SAY_LOCK = threading.Lock()
+_SEAT_SAY = {"depth": 0, "base": None}
+
+
+@contextlib.contextmanager
+def _seat_say(fn):
+    """`shadow.SAY` is `fn` while a panel step runs. Two projects that run their panel steps at the same time (threads) each swap it:
+    the first one in keeps the original and the last one out puts it back, so no project's lambda stays behind as the default
+    (tests.test_g0681d_judges lost its lines to such a leftover after tests.test_deploy_proof)."""
+    with _SEAT_SAY_LOCK:
+        if _SEAT_SAY["depth"] == 0:
+            _SEAT_SAY["base"] = shadow.SAY
+        _SEAT_SAY["depth"] += 1
+        shadow.SAY = fn
+    try:
+        yield
+    finally:
+        with _SEAT_SAY_LOCK:
+            _SEAT_SAY["depth"] -= 1
+            if _SEAT_SAY["depth"] == 0:
+                shadow.SAY = _SEAT_SAY["base"]
 
 
 class Driver:
@@ -817,6 +842,11 @@ class Driver:
         stop = getattr(self, "_loop_deadline", None)
         if stop is not None:  # G-0501: the loop does not start a build it has no time to finish (MIN_BUILD_START_S there)
             env = dict(env, **{LEFT_ENV: str(max(0, int(stop - self.mono())))})
+        try:
+            from deploy import bedrockproxy
+            env = dict(env, UMWAYI_PROXY_CAPS=f"{bedrockproxy.RUN_CALLS} calls a run, {bedrockproxy.SLICE_CALLS} a slice")  # G-0698b: the loop prints the caps (umwayi/loopspend.py)
+        except Exception:  # noqa: BLE001  a notice never stops a slice
+            pass
         env = dict(env, PYTHONUNBUFFERED="1")  # G-0672p (B36, e2e28: many lines shared one stamp): the child's lines come as it prints them, so `_read` stamps each at its own time
         proc = self.spawn(argv or loop_argv(str(self.root)), env)
         tail = collections.deque(maxlen=KEPT_LINES)
@@ -879,7 +909,7 @@ class Driver:
                 if why is None:
                     if self.stop_asked():
                         why = "stop_flag"
-                    elif self.mono() >= drain_at:
+                    elif self.mono() >= drain_at and not self.hold_drain(deadline):  # G-0702f (E36-53): not while a fix try is ready and can finish
                         why = "slice_end"
                     elif tick % 60 == 0 and self.over_cap():
                         why = "daily_cap"
@@ -978,7 +1008,7 @@ class Driver:
             pass
 
     @staticmethod
-    def _flow_names(tasks, reasons) -> str:
+    def _flow_names(tasks, reasons, shadow=False) -> str:
         """G-0687c (R3-19, e2e34 line 809: `6 done, 27 waiting, 2 failed` named nothing): the waiting and the failed tasks by step, and a
         step that has reason words by those words, as counts: ` Waiting: queued 3, needs owner 24 (ask 2, fix_cap 5). Failed: failed 2 (tests 2).`
         Fixed state words and reason words only. Empty when nothing waits or failed."""
@@ -986,8 +1016,10 @@ class Driver:
             found = {}
             for key, state in tasks.items():
                 if state in states:
-                    found.setdefault(state, {})
                     word = reasons.get(key) if isinstance(reasons, dict) else None
+                    if shadow and state == "needs owner" and word in notify.SHADOW_ROUTED:
+                        state = "panel holds"  # G-0702g (E36-19): shadow mode, the panel stands in for the owner: only the kept causes are `needs owner`
+                    found.setdefault(state, {})
                     if isinstance(word, str) and word:
                         found[state][word] = found[state].get(word, 0) + 1
                     found[state][None] = found[state].get(None, 0) + 1
@@ -999,6 +1031,44 @@ class Driver:
         waiting = part({v for v in tasks.values() if v not in ("merged", "failed", "stopped")})
         failed = part({"failed", "stopped"})
         return (f" Waiting: {waiting}." if waiting else "") + (f" Failed: {failed}." if failed else "")
+
+    HOLD_LOOK_S = 15  # G-0702f: how often the drain hold reads the task states
+    LINE_DRAIN_HELD = ("Loop: slice end held: {n} fix try(s) ready and {left} s before the loop deadline; the end is asked {when} s before it "
+                       "(a build needs {when} s)")
+
+    def fix_ready_count(self) -> int:
+        """G-0702f (E36-53): how many failed or stopped tasks have a fix try left (`gapfeed.failed_tries` below `goalfix.MAX_TRIES`). Never raises: 0."""
+        try:
+            from umwayi import gapfeed, goalfix
+            n = 0
+            for key, v in (rootstate.read(self.root, self.today()).tasks or {}).items():
+                if v in ("failed", "stopped"):
+                    tries = gapfeed.failed_tries(self.root, key[0], key[1])
+                    if tries is None or tries < goalfix.MAX_TRIES:
+                        n += 1
+            return n
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def hold_drain(self, deadline) -> bool:
+        """G-0702f (E36-53, e2e36: the loop was told to end at 1953 s of 2460 s with 6 fix tries ready, and the panel then ran 378 s with three lanes
+        idle). The drain only keeps work from running past the loop deadline, and the loop starts nothing with fewer than `BUILD_MIN_S` left anyway.
+        So while a fix try is ready and `BUILD_MIN_S` or more are left before the deadline, the drain is held and the lane may build the fix try
+        (the Kubernetes Job deadline stops new starts, not the work in hand). True while held. The goal loop's own pick of a fix try is in
+        `umwayi/goalloop.py`, a separate lane."""
+        now = self.mono()
+        left = int(deadline - now)
+        if left <= BUILD_MIN_S:
+            return False
+        last = getattr(self, "_hold_read", None)
+        if last is None or now - last[0] >= self.HOLD_LOOK_S:
+            self._hold_read = last = (now, self.fix_ready_count())
+        if not last[1]:
+            return False
+        if not getattr(self, "_hold_said", False):
+            self._hold_said = True
+            self.out(self.LINE_DRAIN_HELD.format(n=last[1], left=left, when=BUILD_MIN_S))
+        return True
 
     def flow_counts(self) -> str:
         """G-0681e (ledger RB-23): one line per slice, the steps of the owner flow as task counts: done (merged), waiting (queued, running, in review,
@@ -1021,11 +1091,41 @@ class Driver:
             line = (f"Project {self.p.id}: Owner flow steps: {done} done, {waiting} waiting, {failed} failed; "
                     f"{len(state.plans or ())} plan(s) wait for approval. "
                     f"Failed goals: {ready} with a fix try ready, {used} with all {goalfix.MAX_TRIES} fix tries used."
-                    + self._flow_names(tasks, getattr(state, "task_reasons", None) or {}))  # G-0687c (R3-19): the steps and the causes by name
+                    + self._flow_names(tasks, getattr(state, "task_reasons", None) or {}, getattr(state, "shadow", False) is True))  # G-0687c (R3-19): the steps and the causes by name
             self.out(line)
+            more = self.owner_causes_line(tasks, getattr(state, "task_reasons", None) or {})  # G-0702f (E36-19)
+            if more:
+                self.out(f"Project {self.p.id}: {more}")
             return line
         except Exception:  # noqa: BLE001
             return ""
+
+    OWNER_WHO = {  # G-0702f (E36-19): each `needs owner` reason word and who answers it in shadow mode (from the code named in docs/panel.md)
+        "ask": "the panel votes; a named action (money, keys, publish, push to main) stays with the user",
+        "unclear": "the panel votes, then a gap row for goal creation",
+        "busy": "the loop tries again when the run lock is free",
+        "dirty": "the loop clears the worktree and queues the task again",
+        "leftover": "the loop clears the leftover and queues the task again",
+        "stale": "the loop queues the task again when the root is current",
+        "config": "the panel takes it as a gap row; a key or a sign in stays with the user",
+        "fix_cap": "the panel takes it as a gap row for a fresh builder",
+        "pr_closed": "the panel reopens or replaces the pull request",
+    }
+
+    def owner_causes_line(self, tasks, reasons) -> str:
+        """G-0702f (E36-19, e2e36: `9 needs owner` and `nothing is asked of you`): one line that names each cause of the tasks in `needs owner`, the
+        count, the word and who answers it. Fixed words. Empty when no task waits for the owner."""
+        found = {}
+        for key, state in tasks.items():
+            if state == "needs owner":
+                word = reasons.get(key) if isinstance(reasons, dict) else None
+                word = word if isinstance(word, str) and word else "unknown"
+                found[word] = found.get(word, 0) + 1
+        if not found:
+            return ""
+        parts = [f"{word} {n} ({self.OWNER_WHO.get(word, 'no reader names this cause; it is a gap')})"
+                 for word, n in sorted(found.items(), key=lambda kv: (-kv[1], kv[0]))]
+        return f"Needs owner by cause, {sum(found.values())} task(s): " + "; ".join(parts) + "."
 
     def builder_lines(self) -> list:
         """G-0681e (ledger RB-22): beside the judge line `Panel: judge A has context ..`, one line for each builder that ran in this slice: what the
@@ -1118,10 +1218,60 @@ class Driver:
         finally:
             self._phase_s[phase] = self._phase_s.get(phase, 0) + (self.mono() - start)
 
-    def phases_line(self) -> str:
+    def phases_line(self, wall=None) -> str:
+        """`wall` (G-0702f, E36-51: panel 378 s, phases named 115 s): the panel's own seconds. With it the line ends with `other N s`, what no phase
+        names (the votes' waits, the pull request reads, the session save), so the parts add up to the wall time. Without it the line is as before."""
         s = getattr(self, "_phase_s", {})
-        return ("Panel phases: " + ", ".join(f"{name} {int(s.get(name, 0))} s" for name in
-                                             ("answers", "pull requests", "plans", "queue", "late")))
+        names = ("answers", "pull requests", "plans", "queue", "late")
+        text = "Panel phases: " + ", ".join(f"{name} {int(s.get(name, 0))} s" for name in names)
+        extra = [(name, int(s[name])) for name in EXTRA_PHASES if int(s.get(name, 0)) > 0]  # Q-1441: the parts of the panel window that no phase named
+        text += "".join(f", {name} {sec} s" for name, sec in extra)
+        if wall is not None:
+            named = sum(int(s.get(name, 0)) for name in names) + sum(sec for _n, sec in extra)
+            text += f", other {max(0, int(wall) - named)} s (of {int(wall)} s)"
+        return text
+
+    def ledger_ids(self) -> frozenset:
+        """G-0702f: the run ids in the ledger now, for the end of slice spend line. Empty when it cannot be read."""
+        try:
+            return frozenset(budget.read_ledger(self.root).reserves)
+        except Exception:  # noqa: BLE001
+            return frozenset()
+
+    def spent_line(self, minutes) -> str:
+        """G-0702f (E36-52): one end of slice line from the ledger: the runs of this slice with the measured and declared UU, the UU reserved and the UU
+        given back, and why the reserve is larger than the figure. Fixed words and numbers. Empty when the ledger cannot be read."""
+        try:
+            from umwayi import units
+            led = budget.read_ledger(self.root)
+            before = getattr(self, "_ids_before", frozenset())
+            reserved = measured = declared = unknown = released = runs = open_runs = 0
+            for run, r in led.reserves.items():
+                if run in before:
+                    continue
+                runs += 1
+                reserved += r.micros
+                st = led.settles.get(run)
+                if st is None:
+                    open_runs += 1
+                    continue
+                released += max(0, r.micros - st.micros)
+                if st.tag == "measured":
+                    measured += st.micros
+                elif st.tag == "declared":
+                    declared += st.micros
+                else:
+                    unknown += st.micros
+            uu = units.uu
+            mode = "open" if budget.open_mode(self.root, self.today()) else "capped"
+            state = rootstate.read(self.root, self.today())
+            tasks = (state.tasks or {}).values()
+            return (f"Slice spent: {runs} runs, measured {uu(measured)} UU, declared {uu(declared)} UU, unknown {uu(unknown)} UU, reserved {uu(reserved)} UU "
+                    f"(released {uu(released)} UU, {open_runs} not settled); merged {sum(1 for v in tasks if v == 'merged')}, "
+                    f"in review {sum(1 for v in tasks if v == 'in review')}, minutes {int(minutes) // 60}. "
+                    f"Each run reserves the per run cap of units.yaml ({mode} mode) and gives back what it did not use; the cap is an owner file.")
+        except Exception:  # noqa: BLE001
+            return ""
 
     def print_role_candidates(self) -> None:
         """G-0485: one line with the candidates of each role from the project's agents.yaml, and one fixed warning line when a role has
@@ -1145,6 +1295,7 @@ class Driver:
         self._reserve_start, self._reserve_s, self._step_until, self._later_pending, self._done_first = None, 0, None, [], 0
         self._passed_over = {}  # G-0501: pull request number -> head the panel passed over this slice while its checks ran
         self._answer_skips = []
+        self._hold_said, self._hold_read, self._ids_before = False, None, self.ledger_ids()  # G-0702f: the drain hold line once a slice; the runs before the slice
         self._phase_s, self._answer_turns = {}, (0, 0)  # G-0485: the seconds of each panel phase and the answers that got a turn
         if not self.p.enabled:
             self.out(f"Ask me first: project {self.p.id} is not enabled in the projects file. Nothing was started. "
@@ -1186,14 +1337,14 @@ class Driver:
         # G-0666a (e2e 31): read BEFORE the loop. The review lane queued a task during the loop; read after it, that task was "before" and no restart
         # followed. As a work queue wakes a worker for a job added after it went idle, a task queued from now on is new work for a restart.
         self._queued_before = self.queued_tasks()
-        loop_from = self.mono()
+        loop_from = slice_from = self.mono()
         result = self.slice()
         loop_s = int(self.mono() - loop_from)
         panel_from = self.mono()
         self._slice_why = result.reason  # G-0468: `queue_turn` reads how the loop ended
-        self.seat_summary()  # G-0556: `_queued_before` (read before the loop, G-0666a) is what the restart is told from
-        self.review_wait()  # the review lane of this slice ends before the steps after it: never two at once
-        self.make_clip()
+        self._timed("seats", self.seat_summary)  # G-0556: `_queued_before` (read before the loop, G-0666a) is what the restart is told from; Q-1441: timed
+        self._timed("review wait", self.review_wait)  # the review lane of this slice ends before the steps after it: never two at once
+        self._timed("clip", self.make_clip)
         again = 0
         self.panel_steps(loop_s, panel_from, again)
         self.tell(before)  # G-0618: after the panel step, so a wait the panel just answered or handed on is not announced as needing the owner
@@ -1208,10 +1359,13 @@ class Driver:
             loop_s = int(self.mono() - loop_from)
             panel_from = self.mono()
             self._slice_why = result.reason
-            self.review_wait()
+            self._timed("review wait", self.review_wait)
             self.panel_steps(loop_s, panel_from, again)
             self.tell(before)  # G-0618: the same order after a restart; a message already sent is not sent again (its key is kept)
         self.slice_early_line(result)
+        line = self.spent_line(self.mono() - slice_from)  # G-0702f (E36-52): one spend line at the end of the slice
+        if line:
+            self.out(f"Project {self.p.id}: {line}")
         self.maybe_scan()  # muse try 6, step 15: at most one scan a day, in an idle pass only, code only
         self.maybe_scan_dead()  # G-0505: the daily dead code scan feeds queue rows to goal creation
         return result
@@ -1262,16 +1416,17 @@ class Driver:
         G-0677u (e2e 32): its `Panel` lines carry the project tag like the lines of the loop, and the seat lines the time too."""
         raw_out, tag = self.out, f"[{self.p.id}] "
         say = lambda line: raw_out(line if not str(line).startswith("Panel") else tag + str(line))  # noqa: E731
-        seat_say, shadow.SAY = shadow.SAY, lambda line: raw_out(tag + str(line))
         self.out = say
         try:
-            self._panel_steps(loop_s, panel_from, restarts)
+            with _seat_say(lambda line: raw_out(tag + str(line))):
+                self._panel_steps(loop_s, panel_from, restarts)
         finally:
-            self.out, shadow.SAY = raw_out, seat_say
+            self.out = raw_out
 
     def _panel_steps(self, loop_s, panel_from, restarts=0) -> None:
         self.out("Panel steps: after the loop" if not restarts else f"Panel steps: after loop restart {restarts}")  # G-0671m (B40): each pass has a header, the last ones had none
         self.vote_waiting(phase="answers")  # G-0476: the needs you answers first: a builder waits on each
+        self._timed("amendments", self.amend_lane)  # G-0702b (E36-01): a call that no rule matches, counted, becomes a vote on a new Yes rule; Q-1441: timed
         self._timed("pull requests", lambda: (self.judge_new(), self.merge_judged()))
         self.vote_waiting(phase="first")  # G-0476: then the plans and the queue decisions (G-0485: it times both itself)
         self._timed("late", lambda: self.vote_waiting(phase="late"))  # the rechecks last
@@ -1279,7 +1434,7 @@ class Driver:
         for line in judgelog.unasked_lines(self.root):
             self.out(line)  # G-0684d (RC-07): a refused ask that no later vote re-asked
         self.out(judgelog.counts_line(self.root))  # G-0618: the slice file, not this program only; G-0499: judge runs of the slice so far, with the slow_start and timeout lines
-        self.out(self.phases_line())  # G-0485
+        self.out(self.phases_line(self.mono() - panel_from))  # G-0485; G-0702f: with the remainder, so the parts add up to the panel's seconds
         self.out(rolerotation.use_line(self.root))  # G-0504: who held a builder, tester or guide seat today
         if not getattr(self, "_seat_table_said", False):  # G-0676x: the table of seats per helper, once per slice
             self._seat_table_said = True
@@ -1307,6 +1462,16 @@ class Driver:
         self.flow_counts()  # G-0681e (RB-23)
         self.helper_gaps()  # G-0681e (RA-4, RA-13)
         self.agent_results()  # G-0659: after the slice summary, the table of each agent's runs
+
+    def amend_lane(self) -> None:
+        """G-0702b (E36-01, e2e36): the amendment lane of the panel (`deploy/amendlane.py`): count the calls that no rule matched, file a
+        proposal for a new read only Yes rule, vote it with two judges of two platforms, and write it to the root's rules.yaml in shadow mode
+        after a backup. One fixed line per step. A fault never stops the panel steps."""
+        try:
+            from deploy import amendlane
+            amendlane.run(self.root, list(self.p.panel), today=self.today(), out=self.out)
+        except Exception:  # noqa: BLE001
+            pass
 
     def loop_has_work(self) -> bool:
         """G-0496: True when a goal task is queued or an open task row waits in the queue, what `goal next` would take. Read only."""

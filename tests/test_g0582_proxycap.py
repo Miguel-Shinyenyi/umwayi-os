@@ -92,7 +92,7 @@ class WireTests(base.ProxyBase):
         try:
             status, data = self.call(f"/model/{GPT_PATH}/converse", body=big)
             self.assertEqual(status, 413)
-            self.assertEqual(json.loads(data)["message"], bp.LINES["too_big"])
+            self.assertTrue(json.loads(data)["message"].startswith(bp.LINES["too_big"]))  # G-0702e: the sizes follow the fixed line
         except (BrokenPipeError, ConnectionResetError):  # answered before the body was sent: also a refusal
             pass
         self.assertEqual(self.up.seen, [])

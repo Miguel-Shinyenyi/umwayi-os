@@ -66,6 +66,10 @@ class UnansweredTests(GoalCase):
         self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "needs owner")
         for r in taskqueue.open_tasks(self.root):
             taskqueue.close(self.root, r.id, self.when, reason="test: the panel no longer works on it")
+        # Q-1437 (on purpose): in shadow mode the first expiry renews the ask once; the second one is the old denial
+        self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [])
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "needs owner")
+        self.clock.advance(48 * H)
         self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [(goal, "T-01")])
         t = gs.read_task(self.root, goal, "T-01")
         self.assertEqual((t["state"], t["reason"]), ("stopped", "unanswered"))

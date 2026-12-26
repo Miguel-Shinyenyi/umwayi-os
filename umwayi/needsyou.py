@@ -48,7 +48,7 @@ OWNER, PANEL, MECHANICAL = "owner only", "panel vote", "loop"
 # G-0681b: in shadow mode (no user) these OWNER causes are a gap row, not a wait for a person: a config fault of a helper or a route (the gap row
 # allows nothing: no allow flag is set by it) and a worktree left over. The rest of OWNER stays: money, a key, a security control, a guard file,
 # a closed pull request. `gapfeed.SHADOW_CAUSES` is a subset (a test pins it).
-SHADOW_ROUTED = ("helper_denied", "agent_exit_64", "worktree_cap")
+SHADOW_ROUTED = ("helper_denied", "agent_exit_64", "worktree_cap", "worktree_not_made", "agent_cannot_be_gated")  # G-0702g (E36-19): a worktree the loop could not make is a gap, not a person's choice
 # cause word -> (who answers, what the answer is, why that who). Every cause that moves a task to `needs owner` has a row:
 # `test_g0437` pins that, so a new cause cannot wait on the owner without a decision here.
 TABLE = {
@@ -77,8 +77,9 @@ TABLE = {
     "provenance_not_recorded": (OWNER, "none", "the owner's own setting"),
     "unchecked_tool_call": (OWNER, "none", "a security control saw something it could not check"),
     "guard_file_changed": (OWNER, "none", "a watched file changed"),
-    "agent_cannot_be_gated": (OWNER, "none", "a set up of the owner's"),
-    "worktree_not_made": (OWNER, "none", "a set up of the owner's"),
+    "agent_cannot_be_gated": (OWNER, "none", "a set up of the owner's; in shadow mode a gap row that names the helper and the failed gate check, `SHADOW_ROUTED` (Q-1439): "
+                              "the row sets no flag and edits no owner file, the gate stays closed until a builder's task makes it pass"),
+    "worktree_not_made": (OWNER, "none", "a set up of the owner's; in shadow mode a gap row, `SHADOW_ROUTED` (G-0702g)"),
     "agent_exit_64": (OWNER, "none", "a set up of the owner's"),
     "helper_denied": (OWNER, "none", "an allow flag of a CLI is the owner's decision (G-0626); the denied builder is benched for 4 hours by itself (G-0679c)"),
     "pull_request_closed": (OWNER, "none", "a closed pull request is a decision of the owner's"),
@@ -166,8 +167,8 @@ SHADOW_FIX_CAP_RETRIES = 2  # G-0686b (e2e34 R1-25, R2-03: `yes as a retry` for 
 
 
 def recheck_limit(root, cause) -> int:
-    """G-0686b: how many automatic answers a cause gets. MAX_RECHECKS, except `fix_cap` in shadow mode: each yes starts 3 more fix tries (up to
-    600 UU each) on a task that already failed 3, so the retries are bounded across passes at SHADOW_FIX_CAP_RETRIES; the task then goes back to
+    """G-0686b: how many automatic answers a cause gets. MAX_RECHECKS, except `fix_cap` in shadow mode: each yes rebuilds the task (up to 600 UU a run); the counted fix tries are NOT
+    reset (`goalfix.failed_tries` counts every failed try, test G-0698c), so the retries are bounded across passes at SHADOW_FIX_CAP_RETRIES; the task then goes back to
     goal creation as a row (`gapfeed`) or ends as a visible no, never to a person. Never raises."""
     if cause == "fix_cap":
         try:

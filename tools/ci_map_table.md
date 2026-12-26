@@ -390,6 +390,27 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0694f_owner_flow.py` | `tools`, `umwayi.json` |
 | `tests/test_g0695a_back_leaf.py` | `tools`, `umwayi.json` |
 | `tests/test_g0697a_pr_fallback_and_sweep.py` | `umwayi.json` |
+| `tests/test_g0698a_ci_shard_count.py` | `tools` |
+| `tests/test_g0698b_spend_lines.py` | `*`, `autonomy.example.yaml`, `docs`, `umwayi.json` |
+| `tests/test_g0698c_open_chain.py` | `umwayi.json` |
+| `tests/test_g0699_shadow_no_file_class.py` | `umwayi.json` |
+| `tests/test_g0700a_limits.py` | `umwayi.json` |
+| `tests/test_g0702a_free_restarts.py` | `umwayi.json` |
+| `tests/test_g0702a_outside_patches.py` | `*`, `umwayi.json` |
+| `tests/test_g0702b_unmatched_calls.py` | `adapters`, `rules.yaml` |
+| `tests/test_g0702c_flow_scenario.py` | `tools`, `umwayi.json` |
+| `tests/test_g0702c_goal_creation.py` | `umwayi.json` |
+| `tests/test_g0702c_overlap_release.py` | `tools`, `umwayi.json` |
+| `tests/test_g0702c_tree_halted.py` | `tools`, `umwayi.json` |
+| `tests/test_g0703a_rm_scoped_rule.py` | `adapters`, `rules.yaml` |
+| `tests/test_g0703b_cap_body_throttle.py` | `*`, `umwayi.json` |
+| `tests/test_g0703c_loop_caps.py` | `umwayi.json` |
+| `tests/test_g0703c_refine_stopped.py` | `tools`, `umwayi.json` |
+| `tests/test_g0703d_allowance_once.py` | `*`, `autonomy.example.yaml`, `docs`, `umwayi.json` |
+| `tests/test_g0703d_ask_renewal.py` | `umwayi.json` |
+| `tests/test_g0703d_gate_gap.py` | `umwayi.json` |
+| `tests/test_g0703d_idle_release.py` | `tools`, `umwayi.json` |
+| `tests/test_g0703d_stale_stuck.py` | `umwayi.json` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |

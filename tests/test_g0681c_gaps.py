@@ -118,10 +118,10 @@ class Cap(Base):
 
 class PassLine(Base):
     def test_the_pass_runs_when_no_plan_was_made(self):
-        calls = []
+        calls = []  # G-0702c: _row_batch takes a fourth argument, the hold reason
         st = mock.Mock(plan_misses=0)
         ctx = self.qc(T0)
-        with mock.patch.object(goalloop, "_row_batch", side_effect=lambda c, s, m: calls.append(1) or set()), \
+        with mock.patch.object(goalloop, "_row_batch", side_effect=lambda c, s, m, h=None: calls.append(1) or set()), \
                 mock.patch.object(goalloop, "lane", return_value="plan"):
             goalloop._fill_ready(ctx, "G-1", st, "nothing")
             goalloop._fill_ready(ctx, "G-1", st, "failed")
@@ -136,7 +136,8 @@ class PassLine(Base):
         with mock.patch.object(goalloop, "lane", return_value="plan"), mock.patch.object(goalloop.goalfiles, "busy_files", return_value=[]):
             goalloop._fill_ready(ctx, "G-1", st, "nothing")
         self.assertEqual(len(lines), 1, lines)
-        self.assertRegex(lines[0], r"^Goal creation pass: took \d+ row\(s\), \d+ waiting\.$")
+        # G-0702c (E36-15): no plan was made, so no row was "taken": the line says the hold and its reason
+        self.assertRegex(lines[0], r"^Goal creation pass: held, \d+ row\(s\) wait, no goal is planned now: the plan lane made no new plan in this pass \(nothing\)\.$")
 
 
 class RefillBudgetHold(Base):
@@ -239,13 +240,16 @@ class Rows(Base):
             # the record is used up: the old denial comes back (bounded)
             for _ in range(gapfeed.MAX_FULL_PASSES + 1):
                 gapfeed.take(self.root, goal, task, t["reason"], gapfeed.FULL)
-            self.assertEqual(gs.deny_expired(self.root, when=self.when, now=late), [(goal, task)])
+            # Q-1437 (on purpose): the first expiry renews the ask once; the second one is the old denial
+            self.assertEqual(gs.deny_expired(self.root, when=self.when, now=late), [])
+            self.assertEqual(gs.deny_expired(self.root, when=self.when, now=late + 3 * 86400), [(goal, task)])
 
     def test_rb06_a_wait_with_no_panel_work_is_denied_as_before(self):
         goal, task = self.wait()
         late = gs.read_task(self.root, goal, task)["approval"]["deadline"] + gs.PANEL_GRACE_S + 5
         with mock.patch.object(gs, "grace_s", return_value=gs.PANEL_GRACE_S):
-            self.assertEqual(gs.deny_expired(self.root, when=self.when, now=late), [(goal, task)])
+            self.assertEqual(gs.deny_expired(self.root, when=self.when, now=late), [])  # Q-1437: renewed once
+            self.assertEqual(gs.deny_expired(self.root, when=self.when, now=late + 3 * 86400), [(goal, task)])
 
 
 if __name__ == "__main__":

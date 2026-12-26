@@ -59,6 +59,7 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 - `UMWAYI_PANEL`: panel agent names with commas between them, read with `UMWAYI_GUIDES` by main goal creation. The owner or the driver sets it. Default none.
 - `UMWAYI_LANE`: `plan` or `build`. The driver names the lane of a loop for a project with `lanes`. Any other word means one loop does both.
 - `UMWAYI_LOOP_LEFT_S`: the seconds left before the loop's deadline when it starts. The driver sets it. A loop started by hand has none.
+- `UMWAYI_PROXY_CAPS`: the Bedrock proxy call caps as text, for example `150 calls a run, 600 a slice`. The driver sets it from `deploy/bedrockproxy.py`; the loop prints it in the slice limits line. Without it the line says the caps are not named.
 - `UMWAYI_PROJECTS`: a path to the projects file, used when no `--projects` flag is given. The owner sets it. Default the repo's own file.
 
 ### Set by the loop for its children
