@@ -14,6 +14,7 @@ Standard library only; the reader comparison needs node (no npm) and is skipped,
 from __future__ import annotations
 
 import hashlib
+import datetime
 import io
 import json
 import os
@@ -144,12 +145,17 @@ class StatusRowDoesNotFailCiTests(unittest.TestCase):
                 tar.extractall(root)
             before = tree_hashes(root)
             part = root / "docs-parts" / "status-log" / "W22-sample.md"
-            part.write_text("date: 2026-11-20\npr: none\nwhat: A sample task that adds one row.\ntests: none\n", encoding="utf-8")
+            part.write_text(f"date: {datetime.date.today().isoformat()}\npr: none\nwhat: A sample task that adds one row.\ntests: none\n", encoding="utf-8")
             result = goaldocs.build(root)
             self.assertEqual(result.code, 0, result.lines)
             after = tree_hashes(root)
             changed = sorted(n for n in set(before) | set(after) if before.get(n) != after.get(n))
-            self.assertEqual(changed, ["docs-parts/status-log/W22-sample.md", "docs/status-log.md"])
+            # G-0701: near ARCHIVE_AT the build moves the oldest parts into the archive page; that is by design, so the archive may change
+            # with the parts it takes. Nothing else may change, and the new row must show in the log.
+            allowed = lambda n: n in ("docs/status-log.md", goaldocs.ARCHIVE_FILE) or n.startswith("docs-parts/status-log/")
+            self.assertEqual([n for n in changed if not allowed(n)], [])
+            self.assertIn("docs-parts/status-log/W22-sample.md", changed)
+            self.assertIn("docs/status-log.md", changed)
             self.assertIn("A sample task that adds one row.", (root / "docs" / "status-log.md").read_text(encoding="utf-8"))
             ui_before = {n: h for n, h in before.items() if n.startswith("ui/")}
             self.assertEqual({n: h for n, h in after.items() if n.startswith("ui/")}, ui_before)

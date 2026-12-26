@@ -105,6 +105,7 @@ CAPPED_MODE, OPEN_MODE = "capped", "open"
 # Q-1278: a run that exits non-zero in under this many seconds and made no request did no work (not signed in, at its usage
 # limit): its declared reading is cut to `limits.failed_fast_share`.
 FAST_FAIL_S = 90
+UNKNOWN_FAST_FAIL_S = 5  # an unknown reading is cut only for a run that failed in under this many seconds
 FAILED_FAST_KEY = "failed_fast_share"
 PLACEHOLDERS = {"per_run": 100, "per_day": 500, "per_agent_per_day": 300, "per_platform_per_day": 400,
                 "unknown_worst_case": 100}
@@ -891,9 +892,12 @@ def reading(units: Units, platform: str, report: dict | None, started: bool, res
 def fast_failure(units: Units, rd: Reading, report: dict | None, code, seconds) -> Reading:
     """Q-1278: a run that exited non-zero in under FAST_FAIL_S seconds and made no request settles at
     `limits.failed_fast_share` of its declared reading, never below what was measured (current_micros of the report).
-    A measured or unknown reading is never lowered. Pure: the caller gives the exit code and the seconds."""
+    An unknown reading is cut the same way, but only under UNKNOWN_FAST_FAIL_S seconds, and it stays tagged unknown.
+    A measured reading is never lowered. Pure: the caller gives the exit code and the seconds."""
     share = units.failed_fast_share
-    if share >= 1 or rd.tag != DECLARED or code in (None, 0) or seconds is None or seconds >= FAST_FAIL_S:
+    if share >= 1 or rd.tag not in (DECLARED, UNKNOWN) or code in (None, 0) or seconds is None:
+        return rd
+    if seconds >= (FAST_FAIL_S if rd.tag == DECLARED else UNKNOWN_FAST_FAIL_S):
         return rd
     if (report or {}).get("requests", 0):
         return rd
