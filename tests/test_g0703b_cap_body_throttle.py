@@ -88,7 +88,9 @@ class ProxyBodyTests(rs.RunCase):
 class RoutePauseTests(PauseCase):
     def setUp(self):
         super().setUp()
-        for p in (mock.patch.dict(gr._ROUTE_PAUSE, {"until": 0}), mock.patch.object(roleseats, "bedrock_names", return_value=frozenset({"claude-build"}))):
+        # both module globals are reset: the shared route deadline, and the repair time limit that `route_pause` reads through `_time_up()`
+        # (a limit left set by another test of the same process would end the wait early with `repair_time`)
+        for p in (mock.patch.dict(gr._ROUTE_PAUSE, {"until": 0}), mock.patch.object(gr, "_LIMIT_END", None), mock.patch.object(roleseats, "bedrock_names", return_value=frozenset({"claude-build"}))):
             p.start()
             self.addCleanup(p.stop)
         (self.root / "main-goal.md").write_text(SHADOW, encoding="utf-8")
