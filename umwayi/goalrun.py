@@ -4015,7 +4015,7 @@ class _Run:
                 wait = self.route_open(role, throttles)
                 # G-0706a (NEW-C-01, NEW-A-01): while the route is paused another platform builds. The task goes on at once with the next agent
                 # that is not on Bedrock (same worktree, no try counted); only with none to draw does this run wait out the pause.
-                took = self.limit_swap(role, agent, res, redraw=ROUTE_WORD) if role in ("builder", "tester") else None
+                took = self.limit_swap(role, agent, res, redraw=ROUTE_WORD) if role in ("builder", "tester", "guide", "check") else None  # G-0706a: the guide and its check swap the same way
                 if took is not None:
                     argv, prompt, cap, before, agent = took
                     continue
@@ -4027,7 +4027,7 @@ class _Run:
                 argv[argv.index("--cap-uu") + 1] = str(cap)
                 argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
                 continue
-            if res.code == 0 and role in ("builder", "tester") and self.bedrock_run_ok(agent):
+            if res.code == 0 and self.bedrock_run_ok(agent):
                 self.route_clear()  # G-0706a (NEW-C-01): an answer 200 of the proxy ends the route pause now, not after a fixed wait
             if usage is not None and role == "builder" and n == 0:
                 self.seat_limited(agent)  # G-0332: no effect unless the builders are seated

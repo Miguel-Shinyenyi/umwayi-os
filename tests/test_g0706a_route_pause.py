@@ -8,10 +8,12 @@ import signal
 import unittest
 from unittest import mock
 
+from tests.goal import cmdsupport as cs
 from tests.goal import runsupport as rs
+from tests.goal.test_limit_swap_guide import GuideSwapCase
 from tests.goal.test_limit_swap import SwapCase
 from tests.goal.test_usage_pause import PauseCase
-from umwayi import goalfix as gf, goalloop, goalrun as gr, roleseats, usagepause
+from umwayi import goalfix as gf, goalloop, goalrun as gr, goalstate as gs, roleseats, usagepause
 
 SHADOW = "# Goal\n\n## Current module\n`Shadow mode`\n"
 THROTTLE = "An error occurred (ThrottlingException) when calling the Converse operation: Too many requests, please wait before trying again."
@@ -146,6 +148,34 @@ class WaitTests(Base, PauseCase):
         with mock.patch.object(goalloop, "_run_loop", return_value=0):
             goalloop.run_loop(mock.Mock(), "G-0001")
         self.assertFalse(gr.END_ASK.is_set())
+
+
+class GuideAndJudgeTests(GuideSwapCase):
+    def setUp(self):
+        super().setUp()
+        (self.root / "main-goal.md").write_text(SHADOW, encoding="utf-8")
+        for p in (mock.patch.dict(gr._ROUTE_PAUSE, {"until": 0}), mock.patch.object(gr, "_LIMIT_END", None),
+                  mock.patch.object(roleseats, "bedrock_names", return_value=frozenset({"claude-guide"}))):
+            p.start()
+            self.addCleanup(p.stop)
+        end_ask_cleanup(self)
+
+    def test_a_throttled_planning_guide_swaps_at_once_to_a_non_bedrock_guide(self):
+        first = {"steps": [{"print": THROTTLE}, {"exit": 1}], "spend": 1}
+        second = {"steps": [cs.plan_line(tasks=1)], "spend": 3}
+        code, goal = self.plan_start([first, second])
+        self.assertEqual(code, 0, self.err)
+        self.assertEqual(self.started(), ["claude-guide", "oc-build"])  # old code: the same guide again after the wait
+        self.assertIsNotNone(gs.read_goal(self.root, goal)["plan"])
+        self.assertTrue(any(l.startswith("Route swap:") and "guide work" in l for l in self.out), self.out)
+
+    def test_every_seat_draw_leaves_a_paused_bedrock_agent_out_judges_too(self):
+        now = int(self.clock())
+        self.assertNotIn("claude-guide", roleseats.out_today(self.root, now=now))
+        roleseats.route_pause_write(self.root, now + 300, 1)
+        self.assertIn("claude-guide", roleseats.out_today(self.root, now=now))  # judge draws read out_today
+        roleseats.route_pause_write(self.root, 0, 0)
+        self.assertNotIn("claude-guide", roleseats.out_today(self.root, now=now))
 
 
 if __name__ == "__main__":

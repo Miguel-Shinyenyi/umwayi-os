@@ -212,7 +212,7 @@ def out_today(root, day=None, now=None) -> set:
             names = names | {a.name for a in agents.load(Path(root)) if a.platform in helpers}
         except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
             pass
-    return names
+    return names | route_paused_names(root, t)  # G-0706a (NEW-A-01): a paused Bedrock route is out for every seat: judges and guides too
 
 
 def fits(agent, kind) -> bool:
