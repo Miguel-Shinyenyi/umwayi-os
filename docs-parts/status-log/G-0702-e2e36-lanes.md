@@ -5,4 +5,4 @@ tests: python3 -m unittest tests.test_g0699_shadow_no_file_class tests.test_g070
 
 The e2e36 run on Modal showed that the self project stayed on one module with 35 goals, none finishing, and that umwayi handed its own pull request to the owner as a budget file class although shadow mode has no never list. This pull request fixes the file class call sites, rebalances the CI shards, and lifts limits that stopped work in shadow mode. Each fix has a test that fails on the old code.
 
-Not done: the worktree cap hand off and the 4 hour bench on rule blocks (queued as Q-1434 to Q-1436), the Bedrock cause word and route pause (Q-1443, Q-1444), and any Modal proof. The next Modal run must show the live lines named in the pull request text.
+The owner answers of 2026-12-26 are in too: a scoped rm rule through the vote, a stopped goal refined by goal creation when the judges agree, the worktree cap parked, the Bedrock proxy_body cause and route pause, the ask timer renewed once, and the idle file line. Not done: any Modal proof, and the queue rows Q-1447 and Q-1442 follow ups. The next Modal run must show the live lines named in the pull request text.
