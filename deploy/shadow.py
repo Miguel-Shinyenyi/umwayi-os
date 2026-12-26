@@ -1415,7 +1415,8 @@ JUDGE_RESUME_PLATFORMS = ("claude-code", "muse", "opencode", "copilot", "droid",
 def _limit_names(root, names=()) -> set:
     from deploy import judgelimit, judgeslice
     # G-0453: a judge out for the slice never sits in as a reserve; G-0618: nor one that is held out after a refusal (`judgeprime.hold_due`)
-    return judgelimit.out_today(root) | judgeslice.out_slice(root) | judgeprime.hold_due(root, names, out=_say_line)
+    from umwayi import roleseats
+    return judgelimit.out_today(root) | judgeslice.out_slice(root) | judgeprime.hold_due(root, names, out=_say_line) | roleseats.platform_limited(root)  # G-0705k: a platform at its usage limit seats no judge
 
 
 def reseat_next(root, builder, names, roles: panel.Roles, silent: str):
@@ -1464,6 +1465,99 @@ def _reseated(root, builder, names, roles: panel.Roles, silent: list):
             if seat is not None:
                 judges[pos] = seat
     return panel.Roles(roles.builder, tuple(judges), roles.same_helper, roles.reserve)
+
+
+def reseat_fallback(root, builder, names, roles: panel.Roles, silent: str):
+    """G-0705k (E37-10, E37-08; quorum degradation as a scheduler does it: fewer seats, the same rule, then wait). Used only in shadow mode
+    and only after `reseat_next` found no judge of another platform. The next seat of the SAME roster that is free: another model of a
+    platform that is already drawn (the silent judge's or a seated judge's), a platform of `judge_pool()`. The roster is `names` (agents.yaml,
+    never edited here). Closed as `reseat_next`: not the author, not a seated judge, not a writer, not out of usage (the limit marks
+    that a judge's own `usage limit` answer set, E37-08), not a row with its switch off. None when no seat is free."""
+    try:
+        order = list(names)
+        plats = platforms_of(root, order)
+        closed = writers_of(root, order) | _limit_names(root, order) | switched_off(root, order)
+        try:
+            from umwayi import roleseats
+            closed = closed | (set(roleseats.not_ready(root)) | set(roleseats.out_today(root))) & set(order)
+        except Exception:  # noqa: BLE001
+            pass
+        pool = judge_pool()
+        seated = [j for j in roles.judges if j != silent]
+        drawn = {plats[order.index(j)] for j in (silent, *seated) if j in order}
+        start = order.index(silent) + 1 if silent in order else 0
+        for pos in range(len(order)):
+            name = order[(start + pos) % len(order)]
+            if name in (silent, builder, *seated) or name in closed:
+                continue
+            plat = plats[order.index(name)]
+            if plat is not None and plat in drawn and plat in pool:
+                return name
+    except Exception:  # noqa: BLE001  closed: with no seat the vote is as it was
+        return None
+    return None
+
+
+def reseated_fallback(root, builder, names, roles: panel.Roles, silent: list):
+    """G-0705k: `roles` with every silent seat that `_reseated` could not fill given to `reseat_fallback`. Seats are given one at a time, so
+    two silent judges never get the same agent."""
+    judges = list(roles.judges)
+    for pos, name in enumerate(judges):
+        if name in silent:
+            seat = reseat_fallback(root, builder, names, panel.Roles(roles.builder, tuple(judges), False, roles.reserve), name)
+            if seat is not None:
+                judges[pos] = seat
+    return panel.Roles(roles.builder, tuple(judges), roles.same_helper, roles.reserve)
+
+
+DEFERRED_FILE = ".umwayi/votes-deferred.json"  # G-0705k: key (a queue row id) -> the cause word of a vote no seat could finish
+DEFERRED_CAUSES = ("no_seat", "judge_at_limit")
+MAX_DEFERRED = 200
+_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def deferred(root) -> dict:
+    """G-0705k: the votes kept for the next slice, `{key: cause}`. Unreadable or malformed: none."""
+    try:
+        data = json.loads((Path(root) / DEFERRED_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(k, str) and _KEY.fullmatch(k) and v in DEFERRED_CAUSES}
+
+
+def _deferred_write(root, data) -> bool:
+    try:
+        from umwayi import fsutil
+        path = Path(root) / DEFERRED_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fsutil.atomic_write(path, (json.dumps(data, sort_keys=True) + "\n").encode("utf-8"), mode=0o600)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def defer_vote(root, key, cause) -> bool:
+    """G-0705k: keep a vote that no seat could finish; the next slice asks it first. False when it cannot be written or `key` or `cause` is bad."""
+    if not (isinstance(key, str) and _KEY.fullmatch(key)) or cause not in DEFERRED_CAUSES:
+        return False
+    data = deferred(root)
+    if data.get(key) == cause:
+        return True
+    data[key] = cause
+    for old in list(data)[:-MAX_DEFERRED]:
+        del data[old]
+    return _deferred_write(root, data)
+
+
+def undefer_vote(root, key) -> bool:
+    """G-0705k: a vote that got two verdicts is no longer deferred."""
+    data = deferred(root)
+    if key not in data:
+        return True
+    del data[key]
+    return _deferred_write(root, data)
 
 
 def _sound_row(r) -> bool:

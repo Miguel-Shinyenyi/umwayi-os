@@ -1418,6 +1418,45 @@ class Waits(Exception):
     """G-0481: the slice time ran out before a revote round; the vote is kept for the next slice (nothing is counted or decided)."""
 
 
+LINE_DEFERRED = "Queue decision %s: no seat is free to finish the vote (%s), it is kept and asked first in the next slice."  # G-0705k
+_CAUSE_TEXT = {"no_seat": "no judge of another platform and no other model of a drawn platform is free",
+               "judge_at_limit": "a judge is at its usage limit and no other seat is free"}
+
+
+def _fallback_seats(root, builder, names, roles, silent):
+    """G-0705k (E37-10): `roles` with each silent seat that has no judge of another platform given to another model of a platform already
+    drawn (`shadow.reseated_fallback`); `roles` itself when none is free. Never raises."""
+    try:
+        return shadow.reseated_fallback(root, builder, names, roles, silent)
+    except Exception:  # noqa: BLE001
+        return roles
+
+
+def _say_no_seat(root, out) -> None:
+    """G-0666b, G-0705k (E37-10: six rows said it one after the other): in shadow mode the no seat line is said once per slice; the old line elsewhere."""
+    if not _no_user(root):
+        out(REVOTE_NONE)
+        return
+    try:
+        from deploy import judgeslice
+        if not judgeslice.said_once(root, "revote_none"):
+            return
+    except Exception:  # noqa: BLE001
+        pass
+    out(REVOTE_NONE_SHADOW)
+
+
+def _defer_cause(root, roles) -> str:
+    """G-0705k (E37-08): `judge_at_limit` when a judge of the vote is at its usage limit now (its own answer set the mark), else `no_seat`."""
+    try:
+        from deploy import judgelimit
+        if set(roles.judges) & judgelimit.out_today(root):
+            return "judge_at_limit"
+    except Exception:  # noqa: BLE001
+        pass
+    return "no_seat"
+
+
 def _revote(root, builder, names, roles, first, second, round_n, what, out, ask, more=0, time_ok=None):
     """Q-1131 (owner, 2026-12-21: the panel takes a revote when a judge is silent or hits a usage limit). One revote at most:
     each silent judge is seated out for the next member of the panel list of another platform (`shadow.reseat_next`,
@@ -1433,8 +1472,11 @@ def _revote(root, builder, names, roles, first, second, round_n, what, out, ask,
     except Exception:  # noqa: BLE001  closed: with no seat the vote is as it was
         new = roles
     moved = [(old, seat) for old, seat in zip(roles.judges, new.judges) if old != seat]
+    if not moved and _no_user(root):  # G-0705k (E37-10): no judge of another platform; the same roster gives another model of a drawn platform
+        new = _fallback_seats(root, builder, names, roles, silent)
+        moved = [(old, seat) for old, seat in zip(roles.judges, new.judges) if old != seat]
     if not moved:
-        out(REVOTE_NONE_SHADOW if _no_user(root) else REVOTE_NONE)  # G-0666b
+        _say_no_seat(root, out)  # G-0666b, G-0705k: one line per slice in shadow mode; the caller defers the vote
         return roles, first, second, round_n
     if time_ok is not None and not time_ok():  # G-0481: checked before EACH round, not once
         out(_waits_line(what, time_ok))
@@ -1451,6 +1493,9 @@ def _revote(root, builder, names, roles, first, second, round_n, what, out, ask,
         except Exception:  # noqa: BLE001
             break
         moved = [(old, seat) for old, seat in zip(new.judges, nxt.judges) if old != seat]
+        if not moved and _no_user(root):  # G-0705k
+            nxt = _fallback_seats(root, builder, names, new, silent)
+            moved = [(old, seat) for old, seat in zip(new.judges, nxt.judges) if old != seat]
         if not moved:
             break
         if time_ok is not None and not time_ok():  # G-0481
@@ -2724,7 +2769,12 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
     for line in queuedecide.owner_lines(root):
         out(line)
     timed = time_ok is not None
-    rows = queuedecide.candidates(root, limit if limit is not None else (queuedecide.MAX_ROWS_PER_SLICE if timed else queuedecide.MAX_ROWS_PER_TICK))
+    take = limit if limit is not None else (queuedecide.MAX_ROWS_PER_SLICE if timed else queuedecide.MAX_ROWS_PER_TICK)
+    rows = queuedecide.candidates(root, take)
+    kept = shadow.deferred(root) if panelbackup.shadow_on(root) is True else {}
+    if kept:  # G-0705k (E37-10): a vote no seat could finish is asked FIRST in the next slice (a scheduler requeues at the head, not the tail)
+        every = queuedecide.candidates(root, 10 ** 6)
+        rows = ([r for r in every if r.id in kept] + [r for r in every if r.id not in kept])[:max(0, take)]
     for n, row in enumerate(rows):
         def left(word, n=n):  # G-0538: each row that waits for the next slice says why, once
             for r in rows[n:]:
@@ -2773,9 +2823,17 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
             if not (isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict)):
                 # G-0679a (RB24, F4: e2e28 counted "recheck 1 of 5" to 5 for a judge that stayed silent): a silent judge is no vote, so no round is
                 # counted; the row waits for the next slice with one fixed line (the way a scheduler requeues a job without spending a retry)
+                if panelbackup.shadow_on(root) is True:  # G-0705k (E37-10): shadow mode never ends in no verdict; the row is kept for the head of the next slice
+                    cause = _defer_cause(root, roles)
+                    if shadow.defer_vote(root, row.id, cause):
+                        out(LINE_DEFERRED % (row.id, _CAUSE_TEXT[cause]))
+                        done.append("waits")
+                        continue
                 out(LINE_SILENT_WAITS % row.id)
                 done.append("waits")
                 continue
+            if row.id in kept:
+                shadow.undefer_vote(root, row.id)  # G-0705k: the vote got two verdicts
             said = queuedecide.meaning(first, second) or ("silent" if not (isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict)) else "split")  # G-0670i (F4, B8): a judge that gave no answer is `silent`, not a split; G-0463: the vote is in the logbook, naming the two judges, before any answer
             if not shadow.log_vote(root, f"queue decision {row.id}", roles, first, second, round_n, said, when):
                 out(queuedecide.LINE_OWNER % (row.id, "the vote could not be written to the logbook"))

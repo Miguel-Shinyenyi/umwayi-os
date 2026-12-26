@@ -142,6 +142,30 @@ def mark_out(root, name, day=None, until=None, now=None, window=None) -> bool:
     return isinstance(name, str) and _NAME.fullmatch(name) is not None and set_mark(root, LIMIT_FILE, "names", name, until, day, now, window)
 
 
+PLATFORM_LIMIT_FILE = ".umwayi/platforms-at-limit.json"  # G-0705k (E37-13): a usage limit of one login is held by the platform and provider, whatever the model
+
+
+def _platform_key(platform, provider) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]", "_", f"{platform}.{provider or 'any'}")[:64]
+
+
+def platform_limited(root, loaded=None, now=None) -> set:
+    """G-0705k (E37-13, e2e37: u-vibe-build was drawn as a swap target at 10:49:40 while judge u-vibe was at its usage limit until 11:42): the
+    names of every agent of a platform and provider that a usage limit (`mark_out_shared`) holds out now, whatever its model. Reads only;
+    unreadable: none."""
+    try:
+        t = time.time() if now is None else now
+        live_keys = {k for k, until in read_until(root, PLATFORM_LIMIT_FILE, "names").items() if until > t}
+        if not live_keys:
+            return set()
+        if loaded is None:
+            from umwayi import agents
+            loaded = agents.load(Path(root))
+        return {a.name for a in loaded if _platform_key(a.platform, getattr(a, "provider", None)) in live_keys}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 def mark_out_shared(root, name, day=None, until=None, now=None, window=None) -> bool:
     """G-0686d (R1-23, e2e 34: u-agy-build hit its limit and u-agy was drawn as a judge nine minutes later, 34 s wasted): a usage limit is the
     quota of one login and model, not of one agent name. Marks `name` as `mark_out` does, then every other agent of the same platform, provider
@@ -155,6 +179,7 @@ def mark_out_shared(root, name, day=None, until=None, now=None, window=None) -> 
         loaded = agents.load(Path(root))
         me = agents.find(loaded, name)
         if ok and back and back > t:
+            set_mark(root, PLATFORM_LIMIT_FILE, "names", _platform_key(me.platform, me.provider), until=back, now=t)  # G-0705k (E37-13)
             for a in loaded:
                 if a.name != name and a.platform == me.platform and a.provider == me.provider and a.model == me.model and a.models == me.models:
                     set_mark(root, LIMIT_FILE, "names", a.name, until=back, now=t)
@@ -598,6 +623,7 @@ def eligible(root, kind, environ=None, now=None) -> list:
         return []
     gone = out_today(root) | (guides_blocked(root) if kind == "guide" else set())  # G-0524
     gone |= cooling(root, now)  # G-0575: every role
+    gone |= platform_limited(root, loaded, now)  # G-0705k (E37-13): a platform at its usage limit has no seat in any draw
     out = []
     for a in loaded:
         if a.name in gone or not fits(a, kind) or not clienable.agent_is_on(a.platform, environ, getattr(a, "provider", None)):
