@@ -5025,6 +5025,8 @@ class _Run:
                     if bad is not None:
                         self.finish("status_file_invalid", error=_part_error_line(self.own[0], bad))
                     self.finish("status_file_missing", error=_part_error_line(self.own[0], "is not there"))
+            else:
+                self.story_check(part)
             if len(self.own) < 2:
                 self.limits_found = False
             else:
@@ -5037,6 +5039,24 @@ class _Run:
         self.nfiles = len(changed)
         # G-0043: the builder's own diff, kept before the merge step, so the tester and the check judge only it
         self.own_diff = (self.base, self.resume_tip or self.tip, tuple(changed))
+
+    def story_check(self, part):
+        """G-0687i (owner, 2026-12-26: a story with no analogy is refused; this reverses the withdrawal of 2025-12-25): the builder's
+        story is the free text of its status part. A usable story (100 words or more, in the limits of `goalpr.story_of`) with no analogy
+        marker ends the build as `status_file_invalid` with the one fixed refusal line as the task's error line. The task is then a failed
+        try, and the next try is a fresh builder that is shown that line (`Failure:`), bounded by the fix cap. No second run of the same
+        builder, and no pull request with a story umwayi made up. Two analogy sentences are only said (soft). A short or a missing story is
+        not refused here: the fixed story stands for it, as before."""
+        from umwayi import goalpr  # late: goalpr imports this module's neighbours
+        text = getattr(part, "text", None)
+        line = goalpr.story_refusal(text)
+        if line:
+            self.say(f"Goal {self.goal} task {self.task}: {line} The task goes to a fix try with a fresh builder.")
+            self.keep_why([f"story: {line}"])
+            self.finish("status_file_invalid", error=_part_error_line(self.own[0], line))
+        more = goalpr.story_advice(text)
+        if more:
+            self.say(f"Goal {self.goal} task {self.task}: {more}")
 
     def write_status_part(self, path, root, git, nfiles):
         """G-0587: the status part is missing or invalid and every other check of the scope check passed (a commit, a clean tree, files

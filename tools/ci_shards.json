@@ -2724,6 +2724,10 @@
    "seconds": 6.7,
    "shard": 6
   },
+  "tests/test_g0687i_story_refusal.py": {
+   "seconds": 6.7,
+   "shard": 2
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 3

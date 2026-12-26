@@ -712,6 +712,7 @@
   "tests/test_g0687b_finish.py": [],
   "tests/test_g0687c_partials.py": [],
   "tests/test_g0687d_shadow_wait.py": ["umwayi.json"],
+  "tests/test_g0687i_story_refusal.py": ["umwayi.json"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
