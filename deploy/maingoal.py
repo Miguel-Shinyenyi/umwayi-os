@@ -316,6 +316,7 @@ ADVANCE_LINES = {
     "advanced": "Main goal: module %s is done. The current module is now %s (backup %s).",
     "refused": "Main goal: the current module could not be moved (%s). Nothing was changed.",
 }
+FRESH_UNSAVED_LINE = "Main goal: --fresh is refused: a task worktree holds unsaved changes. Save them first. Nothing was changed."  # Q-1382
 _DEPENDS = re.compile(r"^\s*(?:[-*]\s*)?depends\s+on\s*:\s*(.+?)\s*$", re.I | re.M)
 _TICKED = re.compile(r"`([^`\s]+)`")
 
@@ -699,6 +700,13 @@ def _do_fresh(root, today, out) -> int:
     """The `grow --fresh` step: back the tree and grow state up and reset them.
     Prints where the backup is. 0 done, 2 refused."""
     from umwayi import growtools as _gt
+    try:
+        unsaved = _unsaved_trees(Path(root))  # Q-1382: the same saved or clean check as advance_module; any doubt refuses
+    except Exception:  # noqa: BLE001 closed
+        unsaved = True
+    if unsaved:
+        out(FRESH_UNSAVED_LINE)
+        return 2
     where, error = _gt.fresh_backup_and_reset(root, today)
     if error is not None:
         out(error)
