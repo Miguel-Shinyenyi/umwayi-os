@@ -739,6 +739,8 @@
   "tests/test_g0696b_votes_image_draw.py": [],
   "tests/test_g0697a_pr_fallback_and_sweep.py": ["umwayi.json"],
   "tests/test_g0697b_races.py": [],
+  "tests/test_g0698c_open_chain.py": ["umwayi.json"],
+  "tests/test_g0698c_vote_limit.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
