@@ -2810,8 +2810,9 @@ def _helper_last_words(reader):
     try:
         lines = [str(x) for x in (list(getattr(reader, "tail", None) or []) or list(getattr(reader, "out", None) or []))
                  if str(x).strip() and not str(x).lstrip().startswith("Budget:")]
-        parts = [w for w in (gs.last_line_words([x], NO_COMMIT_LAST_MAX) for x in lines[-3:]) if w]
-        return " / ".join(parts)[:NO_COMMIT_LAST_MAX].strip() or None
+        parts = [w for w in (gs.last_line_words([x], NO_COMMIT_LAST_MAX, slash=True) for x in lines[-3:]) if w]
+        from umwayi import logline  # G-0686e (R1-28): cut at a word, not in the middle of one
+        return logline.cut_words(" / ".join(parts).strip(), NO_COMMIT_LAST_MAX) or None
     except Exception:  # noqa: BLE001
         return None
 
@@ -7781,7 +7782,10 @@ def _say_open_pass(run, subject, limit, have, of, per_run):
         except UmwayiError:
             run.say(RECORD_FAILED)
             raise _Done(Outcome(2, "", "", "record")) from None
-    run.say(line)
+    from umwayi import saidmemo  # G-0686e (R1-14, R2-12, R3-08): the logbook line above stays; the said line is once for each goal and limit while its words stay the same
+    said = saidmemo.once(run.root, f"open:{run.goal}:{run.task}:{limit}", line, run.env.now(), environ=run.env.environ)
+    if said is not None:
+        run.say(said)
     return per_run
 
 

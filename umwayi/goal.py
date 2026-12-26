@@ -57,7 +57,7 @@ from pathlib import Path
 
 from umwayi import agents, anyproject, budget, enforce, fsutil, goalbudget, goaldocs, goalgit as gg, goallog
 from umwayi import goalclaim, goalpacket as gp, goalrun as gr, goalstate as gs
-from umwayi import gapfeed, goalfix, goalpropose as gpr, needsyou, queuedecide, roundloop
+from umwayi import gapfeed, goalfix, goalpropose as gpr, needsyou, queuedecide, roundloop, saidmemo
 from umwayi import goalwatch as gw, guidance, kill, logbook, rules, taskqueue, units
 from umwayi import goalwhy, goalworktree, refusalnote, roleseats, routeplatform
 from umwayi import scribe
@@ -1478,7 +1478,10 @@ def _run_one(ctx, goal, task=None):
         t = _waiting_task(ctx, goal)
         if t is not None:
             a = t["approval"]
-            ctx.say(*_needs_you_lines(ctx, goal, t, gw.approval_sentence(_approval(goal, t), max(env.now(), a["asked"])) if a else ""))  # G-0635: `ctx.now` is the time the pass began, before the run wrote `asked`
+            lines = _needs_you_lines(ctx, goal, t, gw.approval_sentence(_approval(goal, t), max(env.now(), a["asked"])) if a else "")
+            if _shadow_run(ctx):  # G-0686e (R2-07): the panel's line for one wait, said once for the same cause
+                lines = tuple(x for x in (_said_once(ctx, f"needs:{goal}:{t['id']}:{t['reason']}", line) for line in lines) if x)
+            ctx.say(*lines)  # G-0635: `ctx.now` is the time the pass began, before the run wrote `asked`
     if not (o.word == "waiting" and o.state != "needs owner"):  # G-0635: a run that began nothing has no report to dump
         _print_report(ctx, goal, write=True, short=_shadow_run(ctx))  # G-0655: in shadow mode three lines, the file has the rest
     auto_publish(ctx, goal)
@@ -1528,7 +1531,9 @@ def _next_runnable(ctx, first, skipped, halted=()):
             if goal in order:
                 if (goal, "order") not in skipped:
                     skipped.add((goal, "order"))
-                    ctx.say(goalfiles.order_line(goal, *order[goal]))
+                    said = _said_once(ctx, f"order:{goal}", goalfiles.order_line(goal, *order[goal]))  # G-0686e (R2-22): once for each pair, again only when it changes
+                    if said:
+                        ctx.say(said)
                 continue
         for task in candidates:
             # G-0563: the first queued task that is free (no other run holds its task lock) and may start past the
@@ -1790,12 +1795,17 @@ def _answer(ctx, goal, task, word):
         if _shadow_run(ctx):  # G-0681b: no user runs a command; the loop starts the queued task by itself
             queued = f"Goal {goal} task {task} is queued again (shadow mode, no user): the loop starts it by itself."
         t = gs.read_task(ctx.root, goal, task)
+        pending = any("not added yet" in n for n in allowance_note)  # G-0686e (R2-11): the allowance comes at the start, so the rerun lines say neither "added once" nor "stops at once"
+        if _shadow_run(ctx):  # G-0686e (R1-12, R2-11): no person reads the steps; one line for the queue and one for the allowance
+            only = list(allowance_note) or [x for x in (_allowance_line(t),) if x]
+            ctx.say(queued, *only)
+            return OK
         if gr.resume_point(ctx.root, goal, task) is not None:  # G-0091
-            ctx.say(queued, *resume_lines(t), *allowance_note)
+            ctx.say(queued, *resume_lines(t, pending), *allowance_note)
         elif gr.answered_cap_point(ctx.root, goal, task) is not None:  # muse try 5, step 10: yes after the fix
             # tries ran out, with work on its branch: the next start goes on from that branch (no builder runs),
             # so the rerun lines and the leftover warning do not apply
-            ctx.say(queued, *resume_lines(t), *allowance_note)
+            ctx.say(queued, *resume_lines(t, pending), *allowance_note)
         else:
             # muse try 6, step 14: yes after the fix tries ran out, with the branch left and no worktree. A branch
             # with work is made into a worktree again and goes on from its kept commit, so the rerun lines and the
@@ -1805,14 +1815,14 @@ def _answer(ctx, goal, task, word):
             # start, so the rerun lines and the kept-branch line apply but no warning does.
             orphan = gr.answered_orphan_point(ctx.root, goal, task)
             if orphan is not None and orphan[0] == "work":
-                ctx.say(queued, *resume_lines(t), *allowance_note)
+                ctx.say(queued, *resume_lines(t, pending), *allowance_note)
             elif orphan is not None and orphan[0] == "refused":
-                ctx.say(queued, *rerun_lines(t), *allowance_note,
+                ctx.say(queued, *rerun_lines(t, pending), *allowance_note,
                         "The task's branch sits at a base main does not hold, so the next start renames the branch "
                         "aside to a kept name (umwayi/kept/<goal>-<task>-<N>, never deleted) and builds from the "
                         "start on a fresh branch from main.")
             elif orphan is not None:
-                ctx.say(queued, *rerun_lines(t), *allowance_note,
+                ctx.say(queued, *rerun_lines(t, pending), *allowance_note,
                         "The task's branch holds no work, so the next start makes its worktree again from the "
                         "branch and builds from the start in it.")
             else:
@@ -1820,16 +1830,13 @@ def _answer(ctx, goal, task, word):
                     leftover = gg.leftover(ctx.root, goal, task)
                 except (UmwayiError, ValueError, OSError):
                     leftover = None
-                if _shadow_run(ctx):  # G-0681a, G-0681b: shadow mode: the start clears its own leftover (`goalrun.clear_own_leftover`, `park_leftover_branch`); no command for a person
-                    ctx.say(queued, *rerun_lines(t), *allowance_note,
-                            "If the task's worktree or branch is still there, the start clears it by itself first: a clean tree is removed, "
-                            "changes are saved beside the task file, a branch is parked under a kept name. Nothing is deleted.")
-                elif leftover is not None and len(leftover) == 1 and leftover[0][0] == "task-branch":
-                    ctx.say(queued, *rerun_lines(t), *allowance_note,
+                # G-0686e: shadow mode returned above (the start clears its own leftover, `goalrun.clear_own_leftover`; one line, no command for a person)
+                if leftover is not None and len(leftover) == 1 and leftover[0][0] == "task-branch":
+                    ctx.say(queued, *rerun_lines(t, pending), *allowance_note,
                             f"If the branch {leftover[0][1]} is still there, the next start stops as leftover until "
                             f"you remove it with git branch -d {leftover[0][1]}.")
                 else:
-                    ctx.say(queued, *rerun_lines(t), *allowance_note,
+                    ctx.say(queued, *rerun_lines(t, pending), *allowance_note,
                             "If the task's worktree or branch is still there, the next start stops as leftover until you remove it "
                             "with git worktree remove.")
     else:
@@ -1849,29 +1856,31 @@ def _allowance_line(t):
             "(the budget is raised once per task)")
 
 
-def rerun_lines(t):
+def rerun_lines(t, pending=False):
     """B2 of the self-build blockers: what yes means for a task, said before it runs. Yes runs the task again from its packet: the builder
-    starts over, then the tester and the check. The task budget is not reset by a rerun, so the UU left is said here, from the task file."""
-    line = _allowance_line(t)
+    starts over, then the tester and the check. The task budget is not reset by a rerun, so the UU left is said here, from the task file.
+    G-0686e: `pending` is True when the answer said the allowance is not added yet (the task cannot start now); the lines then do not name an
+    earlier allowance or say that the next start stops at once."""
+    line = None if pending else _allowance_line(t)
     return ["Yes means run it again: the builder starts the task over from its packet, then the tester and the guide's check.",
-            *([line] if line is not None else []), *_budget_lines(t)]
+            *([line] if line is not None else []), *_budget_lines(t, pending)]
 
 
-def resume_lines(t):
-    """G-0091: what yes means for a stale task whose commit is kept (`goalrun.resume_point`)."""
-    line = _allowance_line(t)
+def resume_lines(t, pending=False):
+    """G-0091: what yes means for a stale task whose commit is kept (`goalrun.resume_point`). `pending` as in `rerun_lines`."""
+    line = None if pending else _allowance_line(t)
     return ["Yes means go on from the kept commit: umwayi merges main into the task branch, then the tester and the guide's "
-            "check run. No builder runs.", *([line] if line is not None else []), *_budget_lines(t)]
+            "check run. No builder runs.", *([line] if line is not None else []), *_budget_lines(t, pending)]
 
 
-def _budget_lines(t):
+def _budget_lines(t, pending=False):
     budget = t["packet"].get("budget_uu")
     spent = int(t.get("spent_uu") or 0)
     lines = []
     if isinstance(budget, int) and not isinstance(budget, bool):
         left = max(budget - spent, 0)
         lines.append(f"Budget of the rerun: {left} of {budget} UU left ({spent} UU already spent on this task; a rerun does not reset it).")
-        if left == 0:
+        if left == 0 and not pending:
             lines.append("Nothing is left of the task budget, so the next start stops at once for budget.")
     return lines
 
@@ -2658,6 +2667,11 @@ def _needs_you_lines(ctx, goal, t, sentence):
             f"Answer with: umwayi goal answer {goal} {t['id']} yes   (or no)")
 
 
+def _said_once(ctx, key, text):
+    """G-0686e: `text`, or None when the same words were said under `key` in this slice (`saidmemo.once`); a plain run says it every time."""
+    return saidmemo.once(ctx.root, key, text, ctx.now)
+
+
 def _shadow_run(ctx) -> bool:
     """G-0655: True when the root's current module is shadow mode (no user reads the log; the panel reads the report file)."""
     try:
@@ -2679,7 +2693,13 @@ def _print_report(ctx, goal, write=True, short=False):
         data = ("\n".join(lines) + "\n").encode("utf-8")
         if len(data) <= REPORT_MAX:
             fsutil.atomic_write(gs.goal_dir(ctx.root, goal) / "report.md", data, 0o600)
-    for line in (short_report(lines, goal) if short else lines):
+    if short:
+        short_lines = short_report(lines, goal)
+        # G-0686e (R2-32, R1-12): a goal that ends a run in 11 s again and again printed the same three lines each time; once for each state
+        if _said_once(ctx, f"report:{goal}", "\n".join(short_lines)) is None:
+            return
+        lines = short_lines
+    for line in lines:
         ctx.say(line)
 
 
@@ -2835,14 +2855,17 @@ def fix_run(ctx, goal, task):
         return OK
     if counted and o.state == "needs owner" and o.reason == goalfix.CAP_CAUSE:
         own = goalfix.last_cause(_events(ctx, goal, task)[0])  # the try's own cause, not the cap that hides it
+        who = "the task waits for the panel (shadow mode, no user; cause fix_cap)" if _shadow_run(ctx) else "the task needs you (cause fix_cap)"  # G-0686e (R1-11)
         ctx.warn(f"{head} failed ({own or o.word}). Fix tries: {len(after)} ({failed} failed). The cap of {goalfix.MAX_TRIES} "
-                 "failed tries is reached, so the task needs you (cause fix_cap) and umwayi tries no more.", *why)
+                 f"failed tries is reached, so {who} and umwayi tries no more.", *why)
         return ASK
     if counted:
+        nxt = (f"The next fix try starts by itself (shadow mode, no user); the packet is in `umwayi goal fix {goal} {task} --read`."  # G-0686e (R1-12): no command for a person
+               if _shadow_run(ctx) else
+               f"Read it with: umwayi goal fix {goal} {task} --read. Run one more try with: umwayi goal fix {goal} {task} "
+               "--run")
         ctx.say(f"{head} failed ({o.word}). Fix tries: {len(after)} ({failed} failed). The cap is {goalfix.MAX_TRIES} "
-                "failed tries.", *why,
-                f"Read it with: umwayi goal fix {goal} {task} --read. Run one more try with: umwayi goal fix {goal} {task} "
-                "--run")
+                "failed tries.", *why, nxt)
         return OK
     code = o.exit if o.exit in (NO, ASK) else NO
     if o.word == "worktree_cap":  # G-0679c, G-0681a: the try swept before it said this, so nothing could be given back: no promise of a cleanup

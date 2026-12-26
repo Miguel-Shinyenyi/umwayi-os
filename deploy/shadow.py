@@ -312,8 +312,9 @@ def _tail_lines(text) -> list:
     """G-0672 (Q-1353): the last printable lines of a run's output, each through the existing redaction (`scribe.scrub_message`)
     and cut. A line that says nothing after redaction is dropped. Never raises."""
     try:
-        from umwayi import scribe
-        got = [ln for ln in (scribe.scrub_message(x, TAIL_CHARS) for x in str(text or "").splitlines() if x.strip()) if ln.strip()]
+        from umwayi import logline, scribe
+        got = [ln for ln in (logline.cut_words(scribe.scrub_message(x, 10 * TAIL_CHARS), TAIL_CHARS)  # G-0686e (R1-28): cut at a word
+                             for x in str(text or "").splitlines() if x.strip()) if ln.strip()]
         return got[-TAIL_LINES:]
     except Exception:  # noqa: BLE001
         return []

@@ -2732,13 +2732,14 @@ SUMMARY_WORDS = (("queued", "queued"), ("running", "running"), ("in review", "in
                  ("failed", "failed"), ("stopped", "stopped"), ("merged", "merged"))
 
 
-def summary_line(module, rows, order) -> str:
+def summary_line(module, rows, order, shadow=False) -> str:
     """G-0674b (e2e31 F13): one line per slice that shows the modules flow, as the summary Bazel prints at the end of a build and a CI run prints
     in its header: the current module, each approved goal with its task states and its pull request, and the order (`order` maps a goal to the goal
     it waits for, from the core up). `rows` is a list of (goal, {state: count}, pull request number or None). Fixed words, ids and numbers only."""
     parts = []
+    words = tuple((k, "wait for the panel") if shadow and k == "needs owner" else (k, w) for k, w in SUMMARY_WORDS)  # G-0686e (R1-11): no owner in shadow mode
     for goal, counts, number in rows:
-        states = ", ".join(f"{counts[k]} {word}" for k, word in SUMMARY_WORDS if counts.get(k))
+        states = ", ".join(f"{counts[k]} {word}" for k, word in words if counts.get(k))
         bit = f"{goal} ({states or 'no task'}; " + (f"pull request #{number}" if number else "no pull request") + ")"
         if goal in order:
             bit += f" after {order[goal]}"
@@ -2769,7 +2770,7 @@ def _slice_summary(ctx, st):
             return
         order = {g: other for g, (other, _files) in goalfiles.order_map(ctx.root, views).items()}
         rows.sort(key=lambda r: (r[0] in order, r[0]))  # goals that wait for another come after it: the core first
-        st.note_once(ctx, ("summary",), summary_line(gl._main_module(ctx.root), rows, order))
+        st.note_once(ctx, ("summary",), summary_line(gl._main_module(ctx.root), rows, order, shadow=gl._shadow_run(ctx)))
     except Exception:  # noqa: BLE001  a notice never fails the loop
         return
 
@@ -3135,7 +3136,16 @@ def settle_notes(root, before, environ=None):
     try:
         if not (environ if environ is not None else os.environ).get("UMWAYI_SLICE_ID"):
             return []
-        return budget.new_settle_notes(budget.read_ledger(root), before)[:4]
+        notes = budget.new_settle_notes(budget.read_ledger(root), before)
+        # G-0686e (R2-13: the same four run ids with the same numbers after each of three runs; `before` is what ONE loop saw at its start, so a run that
+        # another loop settled meanwhile looked new to each): a run id is said once in a slice
+        out = []
+        for note in notes:
+            got = re.match(r"Budget: run (\S+) ", note)
+            if got and saidmemo.once(root, "settle:" + got[1], note, int(time.time()), environ=environ) is None:
+                continue
+            out.append(note)
+        return out[:4]
     except Exception:  # noqa: BLE001
         return []
 
@@ -3452,7 +3462,12 @@ def _plan_pass(ctx, goal, st):
         prior = _keep_ready(ctx, goal, st)
         _fill_ready(ctx, goal, st, prior)
         if prior != "capped":  # the cap says its own line; every other pass says what the lane did and why
-            st.note(ctx, _lane_line(ctx, prior, st.plan_held))
+            lane_text = _lane_line(ctx, prior, st.plan_held)
+            shown = saidmemo.once(ctx.root, "planlane", lane_text, ctx.now)  # G-0686e (R1-18): the same lane line is said when it changes, not each pass
+            if shown is None:
+                st.now.append(lane_text)
+            else:
+                st.note(ctx, shown)
     except gs.GoalLockBusy:
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
     st.idle = True
@@ -3606,7 +3621,8 @@ def _pass_steps(ctx, goal, st):
     if start_line and o.word != "waiting":
         ctx.say(start_line.pop())
     if o.word != "waiting":  # G-0655: the run's own lines reach the log together, so the end line says how long the run took
-        ctx.say(f"Loop: goal {picked_goal} task {task} run ended after {int(max(0, _mono() - began))} s: {o.state or 'no state'}"
+        state_word = "waits for the panel" if o.state == "needs owner" and gl._shadow_run(ctx) else (o.state or "no state")  # G-0686e (R3-18): no owner in shadow mode
+        ctx.say(f"Loop: goal {picked_goal} task {task} run ended after {int(max(0, _mono() - began))} s: {state_word}"
                 + (f" ({o.reason})" if o.reason else "") + "." + _loop_name())
         for note in settle_notes(ctx.root, ids_before):  # G-0681f (e2e33: 0 settle notes in the log): the goal build's own result lines never reach this log
             ctx.say(note + _loop_name())
@@ -3943,7 +3959,7 @@ def soon_wait(wait_s, pid=None):
     return max(1, min(wait_s, SOON_S + pid % SOON_SPREAD))
 
 
-def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shadow=False, causes=None):
+def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shadow=False, causes=None, holders=""):
     """G-0615: the one line of a loop that ends having begun no task run: why no pull request can come from it.
     G-0652 (e2e30): the holds come first, with counts (answers, gap rows, plans that wait, halted goals). The clock is named only
     when nothing else holds: 22 minutes of held tasks were blamed on the 900 s floor."""
@@ -3959,7 +3975,7 @@ def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shado
     elif asks:
         why.append(f"{asks} task(s) wait for your answer at ask")
     if gaps:
-        why.append(f"{gaps} wait for gap rows")
+        why.append(f"{gaps} wait for gap rows" + (f" (held by {holders})" if holders else ""))  # G-0686e (R3-19): the item names the rows that hold the slots
     if plans:
         why.append(f"{plans} plan(s) wait for the panel (shadow mode, no owner)" if shadow  # G-0671 (B18): the same word as the lane line
                    else f"{plans} plan(s) wait for the panel or you")
@@ -4015,8 +4031,10 @@ def _slice_end(ctx, st):
         true = needs_causes(ctx)  # G-0681a: the counts come from the task records, each under its own cause
         if true is not None:
             gaps = true[1]
+        from umwayi import gapfeed  # here and not at the top: the loop reads it in this one line
         st.note_once(ctx, ("slice_end",), slice_end_text(st.started, _build_left(), asks, gaps, plans, halted, tuple(st.stops), gl._shadow_run(ctx),
-                                                         causes=(true[0] if true else None)))  # G-0660: once per run, not once per loop process
+                                                         causes=(true[0] if true else None),
+                                                         holders=(gapfeed.holders(ctx.root) if gaps else "")))  # G-0660: once per run, not once per loop process
     except Exception:  # noqa: BLE001 - a line of text never changes how the loop ends
         pass
 
