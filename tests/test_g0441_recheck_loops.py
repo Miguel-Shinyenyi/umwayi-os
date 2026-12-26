@@ -75,7 +75,7 @@ class QueueDecisionTests(RoundCase):
 
     def test_the_visible_table_of_never_panel_words(self):
         want = {"security", "secret", "key", "token", "password", "payment", "money", "spend", "billing", "delete", "destroy", "public",
-                "post", "publish", "rules.yaml", "guard", "never-panel"}
+                "post", "publish", "rules.yaml", "guard", "never-panel", "owner-file-change"}  # G-0712b adds owner-file-change
         self.assertEqual(set(queuedecide.NEVER), want)
         for text, hit in (("Rotate the key", "key"), ("Edit rules.yaml now", "rules.yaml"), ("Make it public", "public"),
                           ("Spend more", "spend"), ("Keep the keyboard map", None), ("Use a monkey", None), ("Tokens are cheap", "token")):
