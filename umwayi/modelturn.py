@@ -135,7 +135,7 @@ def note_usage_limit(root, agent_name: str, today: str, platform=None, text="", 
         from umwayi import roleseats
         t = _now(now)
         roleseats.log_limit_text(root, agent_name, text, t)
-        marked = bool(roleseats.mark_out(root, agent_name, until=limitwindows.parse_reset(text, t), now=t, window=limitwindows.window_s(platform, t)))
+        marked = bool(roleseats.mark_out_shared(root, agent_name, until=limitwindows.parse_reset(text, t), now=t, window=limitwindows.window_s(platform, t)))  # G-0686d: the quota is shared by the agents of one login and model
         if marked and platform:  # G-0546: the window is restored at the return time
             headroom.reset(root, platform, until=roleseats.read_until(root, roleseats.LIMIT_FILE, "names").get(agent_name), now=t)
         return marked

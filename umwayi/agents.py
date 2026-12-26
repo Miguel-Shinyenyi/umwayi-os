@@ -2824,6 +2824,20 @@ class _Run:
             return str(e).rstrip(". ")
         return None
 
+    END_LOG_TRIES, END_LOG_WAIT_S = 3, (1.0, 2.0)  # G-0686d (R2-14)
+
+    def log_end(self, added: str, checked: str, not_done: str) -> str | None:
+        """G-0686d (R2-14, e2e 34: a judge that exited 0 was lost because another command held the logbook lock): the end record of a run is
+        written again after a short wait while the logbook lock is busy (as a client retries a busy lock with a growing wait). Any other
+        reason is returned at once, as `log` does."""
+        why = self.log(added, checked, not_done)
+        for wait in self.END_LOG_WAIT_S[:self.END_LOG_TRIES - 1]:
+            if why is None or "holds the logbook lock" not in why:
+                break
+            time.sleep(wait)
+            why = self.log(added, checked, not_done)
+        return why
+
     @staticmethod
     def result(code: int, lines: list, why: str | None = None) -> Result:
         if why is not None:
@@ -4430,8 +4444,8 @@ class _Run:
                 return self.result(2, [f"Agent {a.name} exited {_exit_text(code)}, but the end could not be logged "
                                        "(exit 2).", line], why)
             return Result(2, [f"Agent {a.name} exited {_exit_text(code)} (exit 2).", line])
-        why = self.log(f"Agent {a.name} exited {_exit_text(code)} after {seconds} s",
-                       "the agent ran with every tool call checked by the layer 9 hook", NOT_LOGGED)
+        why = self.log_end(f"Agent {a.name} exited {_exit_text(code)} after {seconds} s",
+                           "the agent ran with every tool call checked by the layer 9 hook", NOT_LOGGED)
         if why is not None:
             return self.result(2, [f"Agent {a.name} exited {_exit_text(code)}, but the end could not be logged "
                                    "(exit 2)."], why)

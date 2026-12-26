@@ -736,7 +736,7 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
         if state is None and name == "opencode" and opencode_ok:
             # G-0354 (Q-0995): OpenCode has no status command. Its login files are on the Volume and its credentials import
             # worked in this slice, so it is signed in for the panel, as the owner put it back in work.
-            lines.append(f"project {project.id}: helper {name}: signed in (login files present, credentials import ok).")
+            lines.append(f"project {project.id}: helper {name}: assumed signed in (login files present, credentials import ok; no status command, so the sign in probe has not proven it yet).")  # G-0686d (R1-09)
             signed += 1
         elif state is None:
             if name in panel_helpers:

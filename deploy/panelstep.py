@@ -734,10 +734,13 @@ def _judge_data(root, agent, cache, say=None, research_n=None) -> list:
         cache[("said", agent)] = True
         if judgecache.first_said(root, agent, line):  # G-0640 (d): once per slice per judge, not once per vote
             say(line)
+            shadow.say_withheld_why(root, line, say)  # G-0686d (R2-16)
     text = judgeprime.cap_data(text, _platform_of(root, agent)) if text else text  # G-0455: a short prompt for a helper with the prompt in argv
     return [text] if text else []
 
 
+MAX_SAME_INPUT_ASKS = 2  # G-0686d (R3-12): asks of one judge on one plan input in a slice (the first, and one with the other judge's codes)
+LINE_ZERO_RESEARCH ="Panel: judge %s was given 0 research items on %s, so its verdict counts as none (an answer cites stored research)."  # G-0686d (R3-11)
 UNINFORMED_CODES = ("scope", "not_the_goal")  # G-0640 (b): reasons that need the main goal to judge
 LINE_REUSED = ("Panel: judge %s is not asked again on %s: the same input got a verdict earlier in this slice (%s). "
                "It is asked again only when the plan changes.")
@@ -809,14 +812,50 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
 
     lock = threading.RLock()  # G-0654: the two judges run at the same time; only the helper run itself is outside this lock
 
+    vtopic = rtopic or btopic  # G-0686d (R3-11): the topic of the research this vote's judges are given
+    vtoday = rtoday or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    ensured = []
+
+    def _ensure_research():
+        """G-0686d (R3-11, e2e 34: judges answered with `research 0 item(s)` and the answers were accepted): a vote whose topic has no stored
+        research collects it once through the research step before the first judge is asked (a plan vote did already)."""
+        with lock:
+            if ensured or vtopic is None or rtopic is not None or not research.enabled(os.environ):
+                return
+            ensured.append(True)
+            if _research_count(root, vtopic):
+                return
+            try:
+                from deploy import researchstep
+                researchstep.ensure(root, vtopic, vtoday, out=(out or (lambda _l: None)))
+            except Exception:  # noqa: BLE001  the step never stops a vote
+                pass
+
+    def _zero_research(agent, reply):
+        """G-0686d (R3-11): a verdict of a judge that was given 0 research items is refused, so the judge abstains, unless the collection said
+        that no research was possible (then the judge answers `Sources: none possible`, which `research.check_reply` checks)."""
+        try:
+            if vtopic is None or not reply or not research.enabled(os.environ) or _research_count(root, vtopic):
+                return reply
+            if research.impossible_reason(root, vtopic, vtoday) is not None:
+                return reply
+            if out is not None:
+                out(LINE_ZERO_RESEARCH % (agent, subject))
+            getattr(getattr(run, "__self__", None), "counts_none", lambda a: None)(agent)
+            return ""
+        except Exception:  # noqa: BLE001  a vote is judged as before when this cannot be told
+            return reply
+
     def ask(agent, others=None, scope_note=None):
+        _ensure_research()
         with lock:
             hit, n, ck, prompt = _prep(agent, others, scope_note)
         if hit is not None:
             return hit
         reply = run(str(root), agent, prompt)
-        if rtopic is not None:  # G-0657: an accept of a plan needs a `Sources:` line; one re-ask, then the verdict is silent
-            reply = _sourced(agent, reply, n, prompt, rtopic, rtoday)
+        if vtopic is not None:  # G-0657: an accept needs a `Sources:` line; one re-ask, then the verdict is silent (G-0686d: every vote, not only a plan)
+            reply = _sourced(agent, reply, n, prompt, vtopic, vtoday)
+            reply = _zero_research(agent, reply)
         with lock:
             return _finish(agent, reply, n, ck)
 
@@ -854,6 +893,15 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
             if out is not None and judgecache.first_said(root, agent, "reuse " + str(subject)):  # G-0654: one line per judge and subject per slice, not one per ask
                 out(LINE_REUSED % (agent, subject, hit.verdict + (", " + ", ".join(hit.codes) if hit.codes else "")))
             return hit, None, None, None
+        pk = judgecache.plan_key(agent, subject, question, data)
+        prior = judgecache.peek(root, pk)
+        if prior is not None and judgecache.add_runs(root, "ask:" + pk + "|" + str(note or ""), 0) >= MAX_SAME_INPUT_ASKS:
+            # G-0686d (R3-12, e2e 34: u-codex asked again and again on one plan, always `reject unsafe`): a judge that was asked this same input
+            # twice in the slice with the same recheck note (once alone, once with the other judge's codes) is not asked a third time; its last verdict stands.
+            if out is not None and judgecache.first_said(root, agent, "same input " + str(subject)):
+                out(LINE_REUSED % (agent, subject, prior.verdict + (", " + ", ".join(prior.codes) if prior.codes else "")))
+            return prior, None, None, None
+        judgecache.add_runs(root, "ask:" + pk + "|" + str(note or ""), 1)
         n = nonce()
         lines = [f"You are a judge. You only read: change no file, run nothing that writes. Use no tool. Subject: {subject}.",
                  judgeprime.TOP_LINE,  # G-0455: the verdict line instruction at the top too, for a prompt that is cut
@@ -1193,7 +1241,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                         if only_left[role] and held.get(role) is not None and helper_of(who) == held[role]:
                             rolerotation.say_repeat(out, who, role, len(tries) if role == "builder" and builders else (len(turn) if role == "tester" else 1))
                         rolerotation.save(root, role, who, helper_of(who) or "")
-                        roleseats.mark(root, role, helper_of(who) or "")  # G-0447
+                        roleseats.mark(root, role, helper_of(who) or "", who)  # G-0447; G-0686d: the agent name too
                     out(rolerotation.draw_line(goal, builder, len(tries) if builders else 1, tester))  # G-0504
                     out(roleseats.independent_line(builder, tester, helper_of))  # G-0681d (RB-25)
 
@@ -1902,14 +1950,14 @@ def left_line(root, goal, task, reason, why) -> str:
     except Exception:  # noqa: BLE001  closed: the old line
         pass
     return LINE_LEFT % (goal, task, reason, why)
-LINE_HANDED = "Answered by the panel, nothing for you: goal %s task %s cause %s: gap row %s is with goal creation (round %d of %d)"
+LINE_HANDED = "Answered by the panel, nothing for you: goal %s task %s cause %s: gap row %s is with goal creation (round %d of %d); this is a rule answer, not a panel vote and it cites no research"  # G-0686d (R1-24)
 LINE_FULL = "Handled, no action for you: goal %s task %s waits for a free gap row (%d of %d open, held by %s)"
 LINE_BLOCKED = ("Blocked, the panel cannot free it: goal %s task %s waits for a gap row held by %s (%d of %d open, %d passes). "
                 "A held row that shows no progress for %d passes is parked and its slot goes to the oldest waiter. Said again only when the holders change.")
 LINE_NEW_TIP = "Handled, no action for you: goal %s task %s waits for a new main tip before the panel retries it (%d of %d rechecks used)"
 LINE_ROW_AGAIN = "Handled, no action for you: goal %s task %s: its gap row was not written, the panel tries again next slice (%d of %d rechecks used)"
-LINE_RETRY = "Answered by the panel, nothing for you: goal %s task %s cause %s: yes as a retry, its gap row was closed (main tip %s)"
-LINE_NO = "Answered by the panel, nothing for you: goal %s task %s cause %s: no, its gap row was closed and %d rechecks are used; the task is stopped and its goal is halted"
+LINE_RETRY = "Answered by the panel, nothing for you: goal %s task %s cause %s: yes as a retry, its gap row was closed (main tip %s); this is a rule answer, not a panel vote"  # G-0686d (R1-24)
+LINE_NO = "Answered by the panel, nothing for you: goal %s task %s cause %s: no, its gap row was closed and %d rechecks are used; the task is stopped and its goal is halted; this is a rule answer, not a panel vote"  # G-0686d (R1-24)
 
 
 def _hand_to_goal_creation(root, goal: str, task: str, reason: str, when, out):

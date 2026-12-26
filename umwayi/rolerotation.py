@@ -83,7 +83,7 @@ def used(root, kind) -> dict:
             if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0} if isinstance(raw, dict) else {}
 
 
-def mark_used(root, kind, helpers) -> bool:
+def mark_used(root, kind, helpers, agents=()) -> bool:
     """G-0446: the helpers (in seat order) that now hold the seats of `kind`: each gets the next tick, so the last one is the most
     recent. Helper words only. False when it cannot be written (the draw then has no memory of use, as before)."""
     if kind not in KINDS:
@@ -99,7 +99,8 @@ def mark_used(root, kind, helpers) -> bool:
                 tick += 1
                 seen[h[:64]] = tick
         seen = dict(sorted(seen.items(), key=lambda kv: kv[1])[-MAX_SEEN:])
-        table[kind] = {"tick": tick, "seen": seen, "days": _bump(entry.get("days"), helpers)}
+        table[kind] = {"tick": tick, "seen": seen, "days": _bump(entry.get("days"), helpers),
+                       "agents": _bump(entry.get("agents"), [a for a in agents if isinstance(a, str) and a])}  # G-0686d (R3-09): the agent names too, per UTC day
         return _write(root, load(root), table)
     except (OSError, UmwayiError, ValueError, TypeError):
         return False
@@ -121,6 +122,15 @@ def _bump(days, helpers) -> dict:
 def used_today(root, kind, day=None) -> dict:
     """G-0504: helper word -> how many seats of `kind` it took on the UTC day `day` (today). Empty when none or unreadable."""
     days = ((_all(root).get("used") or {}).get(kind) or {}).get("days") if kind in KINDS else None
+    if not isinstance(days, dict) or days.get("day") != (day or _day()) or not isinstance(days.get("n"), dict):
+        return {}
+    return {k[:64]: v for k, v in days["n"].items() if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v > 0}
+
+
+def used_agents_today(root, kind, day=None) -> dict:
+    """G-0686d (R3-09, e2e 34: every agent of a platform wore the label of the one that was drawn): agent name -> how many seats of `kind` it
+    took on the UTC day `day` (today). Only seats drawn since the agent name was stored; empty when none or unreadable."""
+    days = ((_all(root).get("used") or {}).get(kind) or {}).get("agents") if kind in KINDS else None
     if not isinstance(days, dict) or days.get("day") != (day or _day()) or not isinstance(days.get("n"), dict):
         return {}
     return {k[:64]: v for k, v in days["n"].items() if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v > 0}

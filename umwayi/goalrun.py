@@ -2931,7 +2931,7 @@ class _Run:
         if not self.__dict__.get("_handover_said"):
             self.__dict__["_handover_said"] = True
             size, waiting = self.__dict__.get("_handover_stats", (0, 0))  # G-0645: the diff part alone, and the files left uncommitted
-            self.say(handover.LINE_SENT % (came_from, agent, len(text.encode("utf-8", "replace"))) + " " + handover.LINE_DIFF % (size, waiting))
+            self.say(handover.LINE_SENT % (came_from, agent, len(text.encode("utf-8", "replace"))) + " " + (handover.LINE_DIFF % (size, waiting) if size or waiting else handover.LINE_DIFF_NONE))  # G-0686d (R2-31)
         return prompt + "\n\n" + text
 
     def _guide_handover(self, role, agent, prompt):
@@ -3947,7 +3947,7 @@ class _Run:
             keep |= {self.canon(self.g.get("builder")), self.canon(self.g.get("tester"))}
         names = []
         for line in roleseats.skip_lines(self.root, [a.name for a in loaded], now=now):  # G-0585: a switched off CLI is said once per draw (and never drawn: `eligible`)
-            if line.endswith(roleseats.LINE_OFF_WHY):
+            if roleseats.LINE_OFF_WHY in line:  # G-0686d: the words now carry who switched it off after them
                 self.say(line)
         for name in roleseats.eligible(self.root, "guide" if role in ("guide", "check") else role):
             other = agents.find(loaded, name)
@@ -3963,10 +3963,14 @@ class _Run:
         helper_of = {a.name: a.platform for a in loaded}.get
         kind = "guide" if role in ("guide", "check") else role
         ordered = roleseats.lru(self.root, kind, names, helper_of)
+        if kind == "builder" and redraw is None:  # G-0686d (R2-31, e2e 34: every limit swap went to a gpt-oss builder): a swap continues work in progress, so an agent that does not run on Bedrock goes first; a fresh draw keeps the Bedrock weight of G-0583
+            spend = roleseats.bedrock_names(self.root)
+            if old.name not in spend:
+                ordered = [n for n in ordered if n not in spend] + [n for n in ordered if n in spend]
         if kind == "guide":  # a proven guide first; the lru order breaks a tie
             ordered = sorted(ordered, key=lambda n: not roleseats.guide_proven(helper_of(n)))
         pick = ordered[0]
-        roleseats.mark(self.root, kind, helper_of(pick) or "")
+        roleseats.mark(self.root, kind, helper_of(pick) or "", pick)  # G-0686d: the agent name too
         if kind == "guide":
             roleseats.mark_guide_tried(self.root, helper_of(pick))  # an unproven platform takes one guide seat a day
             try:
@@ -4503,12 +4507,16 @@ class _Run:
             if code == 0:  # G-0580: a run that ended with exit 0 never marks
                 return
             platform = agents.find(agents.load(self.root), name).platform
+            from umwayi import verdictwhy
+            seen = "\n".join(str(x) for x in list(getattr(reader, "err_tail", None) or []) + list(getattr(reader, "tail", None) or []))
+            if any(n in seen.lower() for n in verdictwhy.LOGBOOK_BUSY_NEEDLES):
+                return  # G-0686d (R2-14): the end record met the logbook lock; that says nothing about the helper, so no readiness mark
             found = roleseats.error_why(platform, list(getattr(reader, "err_tail", None) or []), code,
                                         own=list(getattr(reader, "tail", None) or [])[-20:])
             why, tail = found if found else ("exit_2", "")
             if why == "usage_limit":
                 if roleseats.until_of(tail, now):
-                    roleseats.mark_out(self.root, name, until=roleseats.until_of(tail, now), now=now)
+                    roleseats.mark_out_shared(self.root, name, until=roleseats.until_of(tail, now), now=now)  # G-0686d: the limit is of the login and model
                 else:
                     modelturn.note_usage_limit(self.root, name, str(self.env.when())[:10], platform=platform, text=tail, now=now)
             roleseats.mark_not_ready(self.root, name, why, tail, now=now, cli=platform)

@@ -2430,8 +2430,12 @@ def _note_guide(ctx, guide) -> None:
             return
         if rolerotation.last_helpers(ctx.root).get("guide") == plat:  # `_guide_turn` skips that helper, so it is the one left
             rolerotation.say_repeat(ctx.say, guide, "guide")  # G-0630 (R15): once per slice, "one candidate" when the pool is one
+            if rolerotation.once(("pool", "guide")):  # G-0686d (R2-15): the same moment says why the pool is small, by counted reason (the G-0524 rule stays: an unproven platform takes one seat a day)
+                counts_line = roleseats.pool_line(ctx.root, "guide")
+                if counts_line:
+                    ctx.say(counts_line)
         rolerotation.save(ctx.root, "guide", guide, plat)
-        roleseats.mark(ctx.root, "guide", plat)  # G-0447
+        roleseats.mark(ctx.root, "guide", plat, guide)  # G-0447; G-0686d: the agent name too
         roleseats.mark_guide_tried(ctx.root, plat)  # G-0524: a platform with no proven plan takes one guide seat a day
     except (UmwayiError, OSError, KeyError, TypeError, ValueError):
         return

@@ -70,7 +70,9 @@ class CountLine(unittest.TestCase):
             self.assertTrue(autocount.count_one(d, "2026-12-23", "answer", ref="goal G-1 task T-01", out=said.append))
             self.assertTrue(autocount.count_one(d, "2026-12-23", "queue", ref="row Q-9", out=said.append))
             self.assertEqual(autocount.read_count(d, "2026-12-23"), 2)
-        self.assertEqual(said, ["Automatic answer counted: answer goal G-1 task T-01", "Automatic answer counted: queue row Q-9"])
+        # G-0686d (R1-24): the line says it is a rule answer and not a panel vote
+        tail = " (a rule answer, not a panel vote)"
+        self.assertEqual(said, ["Automatic answer counted: answer goal G-1 task T-01" + tail, "Automatic answer counted: queue row Q-9" + tail])
 
     def test_no_line_without_out_and_none_when_not_written(self):
         with tempfile.TemporaryDirectory() as d:

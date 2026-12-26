@@ -162,6 +162,19 @@ def parse_reset(text, now) -> int | None:
     return int(min(found, now + MAX_WAIT_S))
 
 
+def cut_hours(text, now) -> int:
+    """G-0686d (R1-22): the hours a limit text names when that wait is longer than `MAX_WAIT_S` (so `parse_reset` cut it), else 0. For one fixed
+    line that says the cut was made; the reset text is never kept."""
+    try:
+        m = _IN.search(text) if isinstance(text, str) else None
+        if not m:
+            return 0
+        total = sum(float(n) * _UNITS[u.lower()] for n, u in _AMOUNT.findall(m.group(1)))
+        return int(total // 3600) if MIN_S <= total <= MAX_S and total > MAX_WAIT_S else 0
+    except (ValueError, KeyError, TypeError):
+        return 0
+
+
 def until_for(platform, text, now, again=False) -> int:
     """The return time of a helper or a model that hit its limit now: the time the message names, else one hour after a failed probe
     (`again`), else the helper's window."""

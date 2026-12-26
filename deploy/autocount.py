@@ -19,7 +19,7 @@ COUNT_PREFIX = "auto-count-"
 LINE_TODAY = "Automatic answers today: {t} of {n}"
 LINE_KINDS = "Automatic answers today: {t} of {n} (answers {answer}, rechecks {recheck}, replans {replan}, queue {queue}, other {other})"
 KINDS = ("answer", "recheck", "replan", "queue", "other")  # a plan approval is not counted at all (G-0492)
-LINE_COUNTED = "Automatic answer counted: {kind} {ref}"  # G-0508: one line per count, so the day's count can be audited from the log alone
+LINE_COUNTED = "Automatic answer counted: {kind} {ref} (a rule answer, not a panel vote)"  # G-0508: one line per count, so the day's count can be audited from the log alone
 LINE_UNREADABLE = "Automatic answers today: ? of {n} (the counter could not be read, so the stop holds)"
 LINE_HELD = ("Needs you: the hard stop of {n} automatic starts a day is reached ({t} today), so this item waits for the owner; "
              "the count starts again at 00:00 UTC (the next UTC day).")

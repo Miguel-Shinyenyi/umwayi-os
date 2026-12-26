@@ -42,6 +42,7 @@ NO_DIFF = "no changes are in the worktree yet"
 LINE_FAILED = "Hand over: it failed, the next helper starts without it."
 LINE_SENT = "Hand over: %s reached its usage limit; %s gets the notes, the code map slice and the diff (%d bytes in all)."
 LINE_DIFF = "The diff part is %d bytes; %d file(s) are not committed and stay in the worktree for the next helper to finish and commit."
+LINE_DIFF_NONE = "The diff part is 0 bytes: nothing is uncommitted in the worktree, so the next helper starts from what the branch holds (G-0686d: a zero is no lost work)."  # G-0686d (R2-31)
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 

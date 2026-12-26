@@ -88,6 +88,8 @@ def slow_refusal(root, agent, now=None):
 LINE_SLICE_OVER = "Panel judge %s: no ask was run, the slice time is used up (this is not a timeout of the judge)."  # G-0481
 LINE_SLOW_PRIMER = "Panel judge %s: its primer took %s s and ended in a refusal, the judge is out for this slice."  # G-0507
 LINE_SLOW_PRIMER_LIMIT = "Panel judge %s: its primer took %s s and ended in a usage limit, the judge is out for this slice."  # G-0647 (e2e29)
+LINE_RESET_CUT = "Panel judge %s: its limit text names a reset in %s h, longer than the cap, so it is out for %s h and then probed again."  # G-0686d (R1-22)
+LINE_LOGBOOK_BUSY = "Panel judge %s: logbook_busy, the run ended but its end record met the logbook lock after %s s (no fault of the judge, nobody is benched)."  # G-0686d (R2-14)
 LINE_REFUSED = "Panel judge %s: its run was refused by agent run (%s)."  # G-0472: a fixed word of `verdictwhy.REFUSAL_WORDS`, never the sentence
 
 
@@ -363,14 +365,14 @@ class JudgeLog:
         except Exception:  # noqa: BLE001
             return False
 
-    def _mark_limit(self, agent, reply, until=None) -> bool:
+    def _mark_limit(self, agent, reply, until=None, share=True) -> bool:
         """G-0456: the agent is out until the time its limit message names, else its helper's window, else one hour (a probe that failed again: one hour)."""
         try:
             plat = shadow.platforms_of(self.root, [agent])[0]
         except Exception:  # noqa: BLE001
             plat = None
         now = time.time()
-        if not judgelimit.mark(self.root, agent, until=until or limitwindows.parse_reset(reply, now), now=now, window=limitwindows.window_s(plat, now)):
+        if not judgelimit.mark(self.root, agent, until=until or limitwindows.parse_reset(reply, now), now=now, window=limitwindows.window_s(plat, now), share=share):
             return False
         try:  # G-0465: a helper with no other agent free, or every model out, is out for the roles too, with the same return time
             from umwayi import modelturn, roleseats
@@ -418,7 +420,10 @@ class JudgeLog:
                 if v.reason and self.root is not None:
                     judgeprime.keep_reason(self.root, agent, v)  # G-0471: the judge's own reason, in the private note only
                 on = _subject_of(prompt)  # G-0640 (c): what the verdict is on
-                self.out(f"Panel judge {agent}: answered with a verdict ({v.verdict}{', ' + codes if codes else ''})" + (f" on {on}." if on else "."))
+                said_why = ""
+                if v.verdict == "reject":  # G-0686d (R3-12, e2e 34: rejects with `unsafe` and no reason in the log): the reject says whether the judge gave a reason (the text stays in the private note)
+                    said_why = " Its reason is kept in the private note." if v.reason else " It gave no reason."
+                self.out(f"Panel judge {agent}: answered with a verdict ({v.verdict}{', ' + codes if codes else ''})" + (f" on {on}." if on else ".") + said_why)
                 return
             limit_text = isinstance(text, str) and any(w in text.lower() for w in shadow.LIMIT_WORDS)
             if how == "unclear" and v is not None and not limit_text and not (self.retry and bool(found) and agent not in self.one_word and agent not in self.unavailable):
@@ -449,6 +454,14 @@ class JudgeLog:
                     self.out(LINE_LOCK_QUEUED % (agent, n or 1))
                 except Exception:  # noqa: BLE001
                     pass
+                return
+            if (shadow.last_outcome() or {}).get("words") == "logbook_busy" and not fault:
+                # G-0686d (R2-14, e2e 34): the run ended well but its end record met the logbook lock. No fault of the judge: no bad run, no readiness
+                # mark, no hard stop; it sits out this vote only, like a busy run lock, and the next vote asks it again.
+                self.bad.pop(agent, None)
+                self.unavailable.add(agent)
+                self._again = None
+                self.out(LINE_LOGBOOK_BUSY % (agent, took) + self._on())
                 return
             self.last[agent] = None
             note = shadow.last_outcome()
@@ -496,6 +509,11 @@ class JudgeLog:
                 self.bad[agent] = True  # G-0472: `agent run` itself refused the run, and the same ask is refused again: the first one ends the judge for the slice
                 self.hard.add(agent)
                 self.out(LINE_REFUSED % (agent, note["words"]))
+                if note.get("words") == "limit" and note.get("until") and self.root is not None:
+                    # G-0686d (R1-22): the refusal for a limit names its return time (`Resets in 135h42m22s` read as one hour before): the judge is out until then
+                    self._mark_limit(agent, reply, note.get("until"))
+                    if note.get("cut_h"):
+                        self.out(LINE_RESET_CUT % (agent, note["cut_h"], limitwindows.MAX_WAIT_S // 3600))
             if why == "slice_over":  # G-0481: no ask started, or the slice deadline cut it: not a failure of the judge, it does not count
                 self.bad.pop(agent, None)
                 self.unavailable.add(agent)
@@ -531,7 +549,7 @@ class JudgeLog:
                         self.out(LINE_SLOW_KEPT % (agent, why_not))
                     else:
                         until = int(time.time()) + SLOW_START_OUT_S
-                        if self._mark_limit(agent, "", until):  # out for one hour in the same file as a limit
+                        if self._mark_limit(agent, "", until, share=False):  # out for one hour in the same file as a limit (G-0686d: a slow start is not a shared quota)
                             from umwayi import roleseats
                             roleseats.set_mark(self.root, SLOW_FILE, "names", agent, until)
                             self.out(LINE_SLOW_OUT % agent)

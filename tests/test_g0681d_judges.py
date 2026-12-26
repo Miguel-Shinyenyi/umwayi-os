@@ -261,7 +261,9 @@ class CacheBeforeAskTests(unittest.TestCase):
 
     def test_the_context_line_names_the_research_count(self):
         events = []
-        with tempfile.TemporaryDirectory() as d, mock.patch.dict("os.environ", {"UMWAYI_RESEARCH": "1"}):
+        # G-0686d (R3-11): a vote with no stored research now collects once and refuses a verdict given 0 items; the collection is faked here
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict("os.environ", {"UMWAYI_RESEARCH": "1"}), \
+                mock.patch("deploy.researchstep.ensure", lambda *a, **k: False):
             self.vote(d, events)
         lines = [e[1] for e in events if e[0] == "said" and e[1].startswith("Panel: judge") and "has context" in e[1]]
         self.assertTrue(lines and all(x.endswith(", research 0 item(s).") for x in lines), lines)
