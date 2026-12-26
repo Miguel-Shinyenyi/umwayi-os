@@ -1794,7 +1794,7 @@ def harness_proxy(login_base, environ, out, project_id, starter=None, root=None,
             verdict = lambda: stop_verdict(root, info["usage_file"], base, now)  # noqa: E731
         if verdict is not None and info.get("stop_file"):
             threading.Thread(target=watch_stop, args=(info["stop_file"], verdict, finished, every, out), daemon=True).start()
-        yield info["env"]
+        yield ({**info["env"], proxylaunch.proxyaccess.TOKENS_ENV: info["tokens_file"]} if info.get("tokens_file") else info["env"])  # G-0687e (R1-27): the run can read its own token total
     finally:
         finished.set()
         manager.__exit__(None, None, None)

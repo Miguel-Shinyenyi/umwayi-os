@@ -5892,7 +5892,7 @@ def fix_data(fix):
 
 
 def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", rules=(), supervisor_commits=False,
-                       past=(), own=None, test_command=None, outside_patch=None, reverted=None, carry=""):
+                       past=(), own=None, test_command=None, outside_patch=None, reverted=None, carry="", pins=()):
     """The builder prompt of a fix try: the task's builder prompt for the fix packet, then the fix lines, the short
     block about the earlier failed tries of this task (muse try 5, step 2) and the failing names as one line of JSON
     between two marks, said to be data and not instructions, then the nonce line. `past` is `goalfix.earlier_failures`
@@ -5901,7 +5901,7 @@ def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", ru
     cause and path, never from the owner's why file, with the sentence that the earlier try was refused for this and
     the plain word that the refused commit is still on the branch and must be corrected by a new commit."""
     head = builder_prompt(packet, goal, task, branch, date, nonce, mode=mode, rules=rules,
-                          supervisor_commits=supervisor_commits, own=own, test_command=test_command)
+                          supervisor_commits=supervisor_commits, own=own, test_command=test_command, pins=pins)  # G-0687e (item 4): the same pin section as a task prompt
     head = head[:-len("Nonce: " + nonce + "\n")]
     history = gf.history_lines(past, fix.get("checks") or (), packet.checks, packet.files)
     refused = gf.refusal_lines(past)
@@ -6789,6 +6789,14 @@ class _FixRun(_Run):
         self.__dict__["_fix_carry"] = text
         return text
 
+    def fix_pins(self):
+        """G-0687e (item 4): the pins of the task's files with the test files of the failed CI tests of the fix packet first. Never raises."""
+        try:
+            from umwayi import pinning
+            return pinning.with_failed(self.root, self.task_pins(), (self.fix or {}).get("names"))
+        except Exception:  # noqa: BLE001
+            return []
+
     def go_fix(self):
         e = self.env
         nonce = e.nonce()
@@ -6798,12 +6806,12 @@ class _FixRun(_Run):
                                     rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(),
                                     past=self.fix_past(), own=self.own, test_command=_project_command(self.root),
                                     outside_patch=getattr(self, "outside_patch", None),
-                                    reverted=getattr(self, "reverted_out", None), carry=self.fix_carry())
+                                    reverted=getattr(self, "reverted_out", None), carry=self.fix_carry(), pins=self.fix_pins())
         self.__dict__.setdefault("_redo_prompt", {})["builder"] = lambda: fix_builder_prompt(  # G-0531
             self.packet, self.fix, self.goal, self.task, self.branch, e.when(), nonce, mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
             rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(), past=self.fix_past(), own=self.own,
             test_command=_project_command(self.root), outside_patch=getattr(self, "outside_patch", None),
-            reverted=getattr(self, "reverted_out", None), carry=self.__dict__.get("_fix_carry", ""))
+            reverted=getattr(self, "reverted_out", None), carry=self.__dict__.get("_fix_carry", ""), pins=self.fix_pins())
         res = self.start_role("builder", prompt)
         self.after_stop("builder", res)
         self.after_block(res)

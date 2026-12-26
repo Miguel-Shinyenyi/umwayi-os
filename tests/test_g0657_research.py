@@ -20,7 +20,7 @@ DRAFT = ("# Main goal\n\nA small open site.\n\n## Where this ends\n\nThe site is
 
 def store(root, topic=TOPIC, n=1):
     return [research.append(root, topic, "https://example.org/queues", "A merge queue tests each change on top of the queue.",
-                            "test", TODAY) for _ in range(n)]
+                            "test", __import__("datetime").datetime.now(__import__("datetime").timezone.utc).strftime("%Y-%m-%d")) for _ in range(n)]  # G-0687e: a vote ignores items over 30 days old, so a stored item takes the real day, not the fixed TODAY
 
 
 class Store(unittest.TestCase):

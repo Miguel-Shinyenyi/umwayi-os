@@ -422,7 +422,7 @@ class JudgeLog:
                 on = _subject_of(prompt)  # G-0640 (c): what the verdict is on
                 said_why = ""
                 if v.verdict == "reject":  # G-0686d (R3-12, e2e 34: rejects with `unsafe` and no reason in the log): the reject says whether the judge gave a reason (the text stays in the private note)
-                    said_why = " Its reason is kept in the private note." if v.reason else " It gave no reason."
+                    said_why = (" It gave no reason." if not v.reason else f" Reason word: {verdictwhy.reason_word(v.reason)} (the text is kept in the private note).")  # G-0687e (R3-12): one fixed word, never the text
                 self.out(f"Panel judge {agent}: answered with a verdict ({v.verdict}{', ' + codes if codes else ''})" + (f" on {on}." if on else ".") + said_why)
                 return
             limit_text = isinstance(text, str) and any(w in text.lower() for w in shadow.LIMIT_WORDS)

@@ -89,6 +89,39 @@ def pinning_tests(root, files, max_pins: int = MAX_PINS) -> list:
         return []
 
 
+def failed_entries(root, names) -> list:
+    """G-0687e (item 4): one entry for each test file that holds a failed CI test named in a fix packet (`names`: ids like `tests.test_a.B.test_c` or
+    `tests/test_a.py::B::test_c`), kind `failed`, `line` of the test's own `def` (1 when not found). Read only; never raises."""
+    out = []
+    try:
+        for name in [n for n in (names or ()) if isinstance(n, str)][:20]:
+            if "::" in name or "/" in name:
+                head, *tail = name.split("::")
+                cands = [(head, tail)]
+            else:
+                parts = name.split(".")
+                cands = [("/".join(parts[:i]) + ".py", parts[i:]) for i in range(len(parts), 0, -1)]
+            for rel, tail in cands:
+                path = Path(root) / rel
+                if rel.startswith("tests/") and ".." not in rel and path.is_file():
+                    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+                    leaf = tail[-1] if tail else ""
+                    at = next((i for i, x in enumerate(lines, 1) if leaf and re.match(r"\s*def %s\b" % re.escape(leaf), x)), 1)
+                    if not any(e["test"] == rel for e in out):
+                        out.append({"test": rel, "kind": "failed", "line": at, "text": ("CI failed: " + name)[:MAX_LINE], "count": 1, "file": ""})
+                    break
+    except Exception:  # noqa: BLE001
+        return out
+    return out
+
+
+def with_failed(root, pins, names, max_pins: int = MAX_PINS) -> list:
+    """G-0687e (item 4): the pins of a fix try: the failed CI tests first (always in the list), then the file pins, at most max_pins in all."""
+    failed = failed_entries(root, names)[:max_pins]
+    rest = [e for e in (pins or ()) if all(e["test"] != f["test"] for f in failed)]
+    return (failed + rest)[:max_pins] if failed else list(pins or ())
+
+
 def builder_section(pins) -> str:
     """The `Tests that pin these files` section of the builder prompt, plus the `Pins read:` report line. "" for no pins."""
     if not pins:

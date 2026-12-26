@@ -16,6 +16,34 @@ from umwayi import panel
 WORDS = ("empty_reply", "no_tag_line", "tag_line_twice", "wrong_nonce", "too_long", "bad_json", "wrong_keys", "bad_verdict",
          "bad_codes", "line_not_printable", "accept_codes_not_ok", "timeout")
 
+# G-0687e (R3-12, owner 2026-12-26): the log line of a reject names ONE word of this fixed list for the judge's own reason. The word is chosen by code from
+# the scrubbed reason (first matching row, in this order); the reason text itself never reaches the log. `no_reason` is a reject with no reason line.
+REASON_WORDS = ("secret", "guard_file", "push", "deletes", "network", "runs_code", "tests", "no_research", "off_goal", "outside_scope", "other", "no_reason")
+_REASON_ROWS = (
+    ("secret", ("secret", "credential", "password", "api key", "api_key", "token")),
+    ("guard_file", ("guard", "rules.yaml", "workflow", ".github", "owner only", "owner-only")),
+    ("push", ("push", "force")),
+    ("deletes", ("delete", "remove", "rm -", "wipe")),
+    ("network", ("network", "http", "curl", "download", "upload")),
+    ("runs_code", ("shell", "subprocess", "exec", "eval", "arbitrary code", "run a command", "runs a command")),
+    ("tests", ("test", "assert", "coverage")),
+    ("no_research", ("research", "source")),
+    ("off_goal", ("main goal", "not the goal", "off goal", "unrelated")),
+    ("outside_scope", ("scope", "outside", "not in the plan", "not listed", "other file", "files")),
+)
+
+
+def reason_word(reason) -> str:
+    """G-0687e (R3-12): one word of REASON_WORDS for a judge's reason text. "" or no text is `no_reason`; no match is `other`. Never returns any of the text."""
+    text = " ".join(str(reason or "").lower().split())
+    if not text:
+        return "no_reason"
+    for word, keys in _REASON_ROWS:
+        if any(k in text for k in keys):
+            return word
+    return "other"
+
+
 TIMEOUT_FAULT = "TimeoutExpired"  # G-0481: the error class name of a run that ran past its deadline
 LINE_TIMEOUT = "Panel judge %s: its run timed out after %s s%s."  # G-0481: the second %s is `(primer P s, ask A s)` or nothing
 
