@@ -2942,7 +2942,7 @@ def fix_run(ctx, goal, task):
         if _shadow_run(ctx):  # R3-04: no person is there to run a command; the next try starts by itself
             ctx.say(f"{head} failed ({o.word}). Fix tries: {len(after)} ({failed} failed). The cap is {goalfix.MAX_TRIES} "
                     "failed tries.", *why,
-                    f"Read it with: umwayi goal fix {goal} {task} --read. The next try starts by itself (shadow mode, no user).")
+                    "The next try starts by itself (shadow mode, no user); its packet is kept for the builder.")  # G-0687: no command for a person
             return OK
         nxt = (f"The next fix try starts by itself (shadow mode, no user); the packet is in `umwayi goal fix {goal} {task} --read`."  # G-0686e (R1-12): no command for a person
                if _shadow_run(ctx) else
