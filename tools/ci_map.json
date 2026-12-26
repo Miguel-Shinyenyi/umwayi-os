@@ -708,6 +708,7 @@
   "tests/test_g0686c_start_publish.py": [],
   "tests/test_g0686d_judges_limits.py": [],
   "tests/test_g0686e_logs.py": [],
+  "tests/test_g0687h_auditor.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
