@@ -413,7 +413,16 @@ LINE_LOCK_RETRY = "Panel judge %s: the run lock was busy, so it is started once 
 LINE_LOCK_HOLDER = "Panel judge %s: the run lock is held by %s."  # G-0681d: said once per ask that is refused, with the note the holder left
 LOCK_WORDS = "holds the run lock"  # the words of umwayi/runlock.py BUSY_REASON, in the refusal of `agent run`
 _HOLDER = re.compile(r"Held by: ([^\n]{1,120}?)\.(?:\n|$)")
-LOGBOOK_HOLDER = re.compile(r"\((PID [0-9]{1,10}(?:, step [a-z_]{1,20})?)\) holds the logbook lock")  # E37-11: the holder of a busy logbook lock, from the refusal text
+LOGBOOK_HOLDER = re.compile(r"\((PID [0-9]{1,10}(?:, step [a-z_]{1,20})?(?:, command [a-z][a-z0-9_-]{0,15})?)\) holds the logbook lock")  # E39-38: T3 added ", command WORD" to the holder text
+HOLD_NOTE = re.compile(r"logbook: the lock was held ([0-9]{1,5}\.[0-9]) s by ([a-z_]{1,20}) \((PID [0-9]{1,10}(?:, command [a-z][a-z0-9_-]{0,15})?)\)")  # E39-38: the hold line of a child command, on its error stream  # E37-11: the holder of a busy logbook lock, from the refusal text
+
+
+def _say_hold(seconds, step, who) -> None:
+    """E39-38: one fixed line in the run log for a logbook lock a child command held over the note limit: seconds, step, PID and command."""
+    try:
+        SAY(f"Logbook: the lock was held {seconds} s by {step} ({who}).")
+    except Exception:  # noqa: BLE001  a note never changes a run
+        pass
 
 
 def lock_busy(p) -> bool:
@@ -590,6 +599,8 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
     except Exception:  # noqa: BLE001  a note never changes a run
         pass
     _note("ran", p.returncode, any(w in both.lower() for w in LIMIT_WORDS), klass=klass, refusal=refusal, split=split, ready=ready)
+    for held_s, held_step, held_who in HOLD_NOTE.findall(p.stderr or "")[:3]:  # E39-38: a child's hold line reaches the run log (its stderr is not in it)
+        _say_hold(held_s, held_step, held_who)
     if (refusal or {}).get("words") == "logbook_busy":  # E37-11 (E36-34): the judge line names who held the logbook lock, from the refusal's own words
         held = LOGBOOK_HOLDER.search(both)
         if held:

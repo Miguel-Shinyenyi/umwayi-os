@@ -12,6 +12,7 @@ Standard library only. Starts no program itself."""
 from __future__ import annotations
 
 import concurrent.futures
+import queue
 import threading
 
 ENV = "UMWAYI_VOTE_PARALLEL"
@@ -28,6 +29,30 @@ def workers(environ=None) -> int:
         return max(1, min(MAX_WORKERS, int(word))) if word else DEFAULT
     except ValueError:
         return DEFAULT
+
+
+class _Hop:
+    """E39-36: one call a worker thread asks the main thread to make, and the answer."""
+
+    def __init__(self, fn):
+        self.fn, self.done, self.value, self.error = fn, threading.Event(), None, None
+
+    def run(self):
+        try:
+            self.value = self.fn()
+        except BaseException as e:  # noqa: BLE001  given back to the worker that asked
+            self.error = e
+        self.done.set()
+
+
+def _hop(hops, fn):
+    """Called in a worker: the main thread runs `fn` (it waits for the workers in `run`) and its value or error comes back here."""
+    item = _Hop(fn)
+    hops.put(item)
+    item.done.wait()
+    if item.error is not None:
+        raise item.error
+    return item.value
 
 
 def run(jobs, n_workers, out, ok=None, faults=None) -> list:
@@ -76,16 +101,32 @@ def run(jobs, n_workers, out, ok=None, faults=None) -> list:
             finish(i)
 
     results, fault = [], None
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(n_workers, len(jobs))) as pool:
-        futures = [pool.submit(one, i) for i in range(len(jobs))]
-        for f in futures:
-            try:
-                results.append(f.result())
-            except Exception as e:  # noqa: BLE001  kept; the other jobs end first
-                results.append(FAULT)
-                if faults is not None:
-                    faults.append(e)
-                fault = fault or e
+    hops: queue.Queue = queue.Queue()
+    in_main = threading.current_thread() is threading.main_thread()
+    from umwayi import logbook
+    saved = logbook.MAIN_HOP
+    if in_main:
+        logbook.MAIN_HOP = lambda fn: _hop(hops, fn)  # E39-36: a logbook write of a worker is run by this thread (the signal handling allows only it)
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(n_workers, len(jobs))) as pool:
+            futures = [pool.submit(one, i) for i in range(len(jobs))]
+            if in_main:
+                while not all(f.done() for f in futures) or not hops.empty():
+                    try:
+                        item = hops.get(timeout=0.02)
+                    except queue.Empty:
+                        continue
+                    item.run()
+            for f in futures:
+                try:
+                    results.append(f.result())
+                except Exception as e:  # noqa: BLE001  kept; the other jobs end first
+                    results.append(FAULT)
+                    if faults is not None:
+                        faults.append(e)
+                    fault = fault or e
+    finally:
+        logbook.MAIN_HOP = saved
     if fault is not None and faults is None:
         raise fault
     return results

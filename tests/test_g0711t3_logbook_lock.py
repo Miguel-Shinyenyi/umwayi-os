@@ -37,7 +37,7 @@ class HoldIsNamedInTheRunLog(Case):
             logbook.append(self.root, entry(2))
         lines = logbook.take_hold_lines()
         self.assertEqual(len(lines), 1, lines)
-        self.assertRegex(lines[0], r"^Logbook: the lock was held \d+\.\d s by append \(PID \d+, command umwayi goal\)\.$")
+        self.assertRegex(lines[0], r"^Logbook: the lock was held \d+\.\d s by append \(PID \d+, command goal\)\.$")
         self.assertEqual(logbook.take_hold_lines(), [])
 
     def test_a_waiter_is_told_the_command_of_the_holder(self):
@@ -51,7 +51,7 @@ class HoldIsNamedInTheRunLog(Case):
                 who = logbook._holder(fd)
             finally:
                 os.close(fd)
-        self.assertRegex(who, rf"^PID {__import__('os').getpid()}, step check_writable, command umwayi agent$")
+        self.assertRegex(who, rf"^PID {__import__('os').getpid()}, step check_writable, command agent$")
 
     def test_a_quick_hold_leaves_no_line(self):
         logbook.append(self.root, entry(3))
