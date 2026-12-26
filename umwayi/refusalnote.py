@@ -20,6 +20,15 @@ MAX_BYTES = 32 * 1024
 LINE_MAX = 400
 _NAME = re.compile(r"[A-Za-z0-9_.-]{1,60}")
 _AGENT = re.compile(r"u-[a-z][a-z0-9]*(?:-[a-z0-9]+){0,8}")  # a registered agent name: `u-codex`, `u-bedrock-opencode-gptoss120b`
+AGENT_MAX = 48  # Q-1455: the longest name that skips the key mask
+_SECRET_WORD = re.compile(r"(?:^|-)(?:sk|akia\w*|asia\w*|ghp|gho|ghs|xox\w*|pk|rk)(?:-|$)")  # a key prefix inside a name keeps the mask
+
+
+def agent_shaped(name) -> bool:
+    """Q-1455: True for a name that may skip the key mask: `u-` and lower case words (shape), at most AGENT_MAX characters, and no
+    segment that is a key prefix (`sk`, `akia...`, `asia...`, `ghp`, `xox...`). Anything else is masked."""
+    return (isinstance(name, str) and len(name) <= AGENT_MAX and _AGENT.fullmatch(name) is not None
+            and _SECRET_WORD.search(name[2:]) is None)
 _GOAL = re.compile(r"G-[A-Z]?[0-9]{4,}")
 # What an exit code means, by platform; "" is every other route. Fixed words only.
 EXIT_WORDS = {
@@ -97,7 +106,7 @@ def describe(agent, platform, word, exit_code=None, last=None, detail=None, why=
         cause.append(f"last line: {last}")
     # G-0702g (E36-30): a registered agent name is placed AFTER the scrub. A name of 20 or more characters (`u-bedrock-opencode-gptoss120b`)
     # matched the key mask and printed `agent <redacted>`. Only the shape `u-` and lower case words skips the mask; any other name is masked.
-    named = who if _AGENT.fullmatch(who) else scribe.scrub_message(who, LINE_MAX)
+    named = who if agent_shaped(who) else scribe.scrub_message(who, LINE_MAX)
     head = f"agent {named}, platform {scribe.scrub_message(plat, LINE_MAX)}, cause: "
     return (head + scribe.scrub_message(", ".join(cause), LINE_MAX))[:LINE_MAX]
 

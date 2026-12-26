@@ -328,7 +328,10 @@ def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=Fa
             words += ["-s", session_id]
         return [command_path] + words + [prompt]
     if cli == "vibe":
-        words = list(_VIBE_BASE) + list(_VIBE_WRITE if write else _VIBE_READ) + ["--output", "json"] + mwords
+        # E37-08 (E36-05, e2e 37): `--output json` of a resumed session prints the WHOLE history; past the 1 MiB that a run keeps, the
+        # reply (the last message) is cut off and the last whole message left was an earlier vote (`wrong_nonce`). `--output streaming`
+        # prints this turn's messages only, one JSON object per line (read on the Mac, vibe 2026-12-26: 1820 bytes against a growing array).
+        words = list(_VIBE_BASE) + list(_VIBE_WRITE if write else _VIBE_READ) + ["--output", "streaming" if usable else "json"] + mwords
         if usable:
             words += ["--resume", session_id]
         return [command_path] + words + ["-p", prompt]
