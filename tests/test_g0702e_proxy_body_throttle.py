@@ -66,8 +66,7 @@ class BodyTests(ProxyBase):
         status, _, body = raw_post(self.port, f"/model/{GPT_PATH}/converse", ["Transfer-Encoding: chunked"], chunked(b'{"a":"' + b"x" * (cap + 10) + b'"}', 65536))
         self.assertEqual(status, 413)
         line = body.decode()
-        self.assertIn(bp.LINES["too_big"], line)
-        self.assertIn(f"limit {cap}", line)
+        self.assertEqual(json.loads(line), {"message": bp.sized(bp.LINES["too_big"], cap + 18, cap) + " (chunked)"})  # 18 bytes of JSON around the filler
         self.assertEqual(self.up.seen, [])
 
     def test_no_length_and_not_chunked_is_411_with_the_kept_line(self):
@@ -79,14 +78,13 @@ class BodyTests(ProxyBase):
         n = bp.MAX_BODY + 1
         status, _, body = raw_post(self.port, f"/model/{GPT_PATH}/converse", [f"Content-Length: {n}"], b"")
         self.assertEqual(status, 413)
-        self.assertIn(bp.LINES["over_max"], body.decode())
-        self.assertIn(f"{n} bytes, limit {bp.MAX_BODY}", body.decode())
+        self.assertEqual(json.loads(body), {"message": bp.sized(bp.LINES["over_max"], n, bp.MAX_BODY)})
 
     def test_a_body_between_the_model_cap_and_4_mib_names_the_model_cap(self):
         cap = bp.body_cap(GPT)
         status, _, body = raw_post(self.port, f"/model/{GPT_PATH}/converse", [f"Content-Length: {cap + 1}"], b"")
         self.assertEqual(status, 413)
-        self.assertIn(f"{bp.LINES['too_big']} ({cap + 1} bytes, limit {cap})", body.decode())
+        self.assertEqual(json.loads(body), {"message": bp.sized(bp.LINES["too_big"], cap + 1, cap)})
 
 
 class ThrottleTests(ProxyBase):
