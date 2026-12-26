@@ -1797,7 +1797,8 @@ def _hand_to_panel(ctx, st):
         for goal, task in gs.with_panel(ctx.root, ctx.now):
             st.note_once(ctx, ("to_panel", goal, task),
                          f"Loop: goal {goal} task {task} waited 24 h for an answer. It is not stopped: it goes to the panel (shadow mode, no user) "
-                         "for 24 h more, then it is denied as before.")
+                         f"for {gs.PANEL_GRACE_S // 3600} h more (about {gs.PANEL_GRACE_S // 2400} slices), then it is denied as before. "
+                         "While its gap row is open or the panel works on it, it is not denied.")
     except Exception:  # noqa: BLE001
         pass
 
@@ -3763,7 +3764,8 @@ def handled_lines(ctx):
                 elif (goal, task) in panel_day:  # G-0671 (B16)
                     lines.append(f"goal {goal} task {task} ({t['reason']}): {PANEL_DAY_WORDS}")
                 elif _shadow_panel(ctx, goal, task, t["reason"]):  # G-0681b: one fixed phrase, never "Waiting for you"
-                    lines.append(f"goal {goal} task {task} ({t['reason']}): {SHADOW_GAP_WORDS}")
+                    tag = "config_no_row" if t["reason"] == "config" else t["reason"]  # G-0686b (R1-26): config is no panel cause unless a gap row exists; this branch has none
+                    lines.append(f"goal {goal} task {task} ({tag}): {SHADOW_GAP_WORDS}")
     except (UmwayiError, OSError, KeyError, TypeError):
         pass
     return lines
@@ -3827,6 +3829,36 @@ def _short_items(items, limit=12):
     return ", ".join(out) + (f", and {len(items) - limit} more" if len(items) > limit else "")
 
 
+# G-0686b (e2e34 R1-26, R2-33: `G-M0120 T-01 (config)` was listed as handled with no word of what the panel does, and the list ended `and 3 more`):
+# the cause of each handled wait in plain words, and the list grouped by cause, so every item is named once.
+CAUSE_WORDS = {
+    "fix_cap": "fix cap reached: back to goal creation as a gap row, or one more start on a fresh builder",
+    "ask": "an ask the panel answers from the rules and the repo",
+    "unclear": "an unclear check: another tester tries",
+    "leftover": "a worktree left over: the loop gives it back, or a gap row is filed",
+    "config": "a helper or route fault: its gap row is with goal creation",
+    "config_no_row": "a helper or route fault with no gap row yet: the panel files one on its next pass (config is no panel cause without a row)",
+    "other": "a plan that waits for the panel",
+    "stale": "the root was behind origin/main: the loop queues it again when the root is current",
+    "failed": "a failed task: waits for a free gap row",
+}
+
+
+def _grouped_items(items, per_group=8):
+    """G-0686b: the one line of the handled block in shadow mode: `cause in words (count): ids; ...`. No id is dropped but past `per_group`
+    in one group, which says `and N more` for that group only. Pure."""
+    groups: dict = {}
+    for line in items:
+        m = _ITEM_ID.match(line)
+        word = (m.group(3) if m and m.group(3) else "") or "other"
+        groups.setdefault(word, []).append(f"{m.group(1)} {m.group(2)}" if m else line[:60])
+    out = []
+    for word, ids in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        said = ", ".join(ids[:per_group]) + (f" and {len(ids) - per_group} more" if len(ids) > per_group else "")
+        out.append(f"{CAUSE_WORDS.get(word, word)} ({len(ids)}): {said}")
+    return "; ".join(out)
+
+
 def _say_block(ctx, st, key, head, items, extra=(), short=False):
     """G-0612 (emulates CI log folding and change-only output): say a numbered block when its items changed or an
     hour passed; the first pass after that says one short line that it is unchanged; later passes say nothing.
@@ -3851,7 +3883,7 @@ def _say_block(ctx, st, key, head, items, extra=(), short=False):
     if not used:
         decide(None)
     if got["what"] == "full" and short:  # G-0681b: shadow mode prints one short line, not the list of 7, 9 or 15 items again
-        ctx.say(f"{head} ({len(items)}): {_short_items(items)}.", *extra)
+        ctx.say(f"{head} ({len(items)}): " + (_grouped_items(items) if key == "handled" else _short_items(items)) + ".", *extra)  # G-0686b: the handled block names each cause
     elif got["what"] == "full":
         ctx.say(f"{head} ({len(items)}):", *[f"  {n}. {line}" for n, line in enumerate(items, 1)], *extra)
     elif got["what"] == "unchanged":

@@ -162,10 +162,27 @@ def recheck_count(root, goal, task, cause):
         return None
 
 
+SHADOW_FIX_CAP_RETRIES = 2  # G-0686b (e2e34 R1-25, R2-03: `yes as a retry` for a fix_cap task up to 5 times, each retry 3 fix tries of up to 600 UU)
+
+
+def recheck_limit(root, cause) -> int:
+    """G-0686b: how many automatic answers a cause gets. MAX_RECHECKS, except `fix_cap` in shadow mode: each yes starts 3 more fix tries (up to
+    600 UU each) on a task that already failed 3, so the retries are bounded across passes at SHADOW_FIX_CAP_RETRIES; the task then goes back to
+    goal creation as a row (`gapfeed`) or ends as a visible no, never to a person. Never raises."""
+    if cause == "fix_cap":
+        try:
+            from umwayi import panelbackup
+            if panelbackup.shadow_on(root):
+                return SHADOW_FIX_CAP_RETRIES
+        except Exception:  # noqa: BLE001
+            pass
+    return MAX_RECHECKS
+
+
 def recheck_left(root, goal, task, cause) -> bool:
-    """True while fewer than MAX_RECHECKS automatic answers were given for this task and cause. Unreadable: False (the owner)."""
+    """True while fewer than the limit of automatic answers (`recheck_limit`) were given for this task and cause. Unreadable: False (the owner)."""
     n = recheck_count(root, goal, task, cause)
-    return n is not None and n < MAX_RECHECKS
+    return n is not None and n < recheck_limit(root, cause)
 
 
 def done_before(root, goal, task, cause) -> bool:

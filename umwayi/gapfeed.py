@@ -163,6 +163,38 @@ def say(line) -> None:
     sys.stdout.flush()
 
 
+SAID_FILE = ".umwayi/gap-said.json"
+MAX_SAID = 400
+
+
+def said_change(root, key, state) -> int:
+    """G-0686b (e2e34 R2-04, R3-14: `Blocked, the panel cannot free it` and `Gap not queued ...` said again every pass for every goal): 0 when
+    `state` is what was last said for `key` (the line is not said again), else how many times a line was said for this key, this one included.
+    The record is a file of the root, so every program of every pass shares it (a set in memory is one process's). Method of a controller
+    that logs a state change and not each reconcile. A record that cannot be written says the line (1). Never raises."""
+    try:
+        path = Path(root) / SAID_FILE
+        try:
+            data = json.loads(fsutil.read_regular(path, MAX_FILE + 1).decode("utf-8"))
+        except (OSError, UmwayiError, ValueError):
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        old = data.pop(str(key), None)
+        if isinstance(old, list) and len(old) == 2 and old[0] == str(state):
+            data[str(key)] = old
+            return 0
+        n = (old[1] if isinstance(old, list) and len(old) == 2 and _whole(old[1]) else 0) + 1
+        data[str(key)] = [str(state)[:300], min(n, 100000)]
+        while len(data) > MAX_SAID:
+            data.pop(next(iter(data)))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fsutil.atomic_write(path, (json.dumps(data) + "\n").encode("utf-8"), mode=0o600)  # no sort: the oldest key is the first
+        return n
+    except Exception:  # noqa: BLE001  a help: no record says the line
+        return 1
+
+
 def closed_gap(root, text) -> bool:
     """True when a closed task row has this title. No queue file means none."""
     try:
@@ -228,6 +260,23 @@ def settle_gap_of_gap(root, goal, word, when) -> bool:
         return False
 
 
+def sweep_clears(root, goal, task) -> bool:
+    """G-0686b (e2e34 R1-16: rows Q-M0263 and Q-M0264 were made for `leftover`, and 40 s later the loop's sweep said `Its worktree held no work, so it
+    was removed` and queued the task again): True when `goalloop._clear_leftover_task` would clear this wait itself: the panel is on, rechecks
+    are left, and what is left over is the task's own clean worktree, a registration of a folder that is gone, or its branch. The same tests, with
+    no write. Reads only; never raises."""
+    try:
+        from umwayi import goalgit
+        if not (needsyou.enabled() and needsyou.recheck_left(root, goal, task, "leftover")):
+            return False
+        kinds = {kind for kind, _what in goalgit.leftover(root, goal, task)}
+        if not kinds or not kinds <= {"folder", "registration", "task-branch"}:
+            return False
+        return needsyou.clean_leftover(root, goal, task) if "folder" in kinds else True
+    except Exception:  # noqa: BLE001  no answer: the row is fed as before
+        return False
+
+
 def feed(root, goal, task, reason, facts, when):
     """Queue one gap row for a task that has just parked as needs you. Returns the row id when a row was added, else None.
     Never raises: a failure is one line and the loop goes on."""
@@ -240,6 +289,8 @@ def feed(root, goal, task, reason, facts, when):
             word = reason  # G-0677r: an unclear wait with no named cause is a gap in shadow mode
         if word is None or not (shadowed or feedable(word)):
             return None
+        if word == "leftover" and sweep_clears(root, goal, task):
+            return None  # G-0686b (R1-16): the loop's sweep gives this worktree back by itself; a row would hold a slot for a cause that clears in seconds
         if settle_gap_of_gap(root, goal, word, when):
             return None
         text = title(goal, task, word)
@@ -261,7 +312,7 @@ def feed(root, goal, task, reason, facts, when):
 
 
 LINE_FULL_ONCE = ("Gap not queued for goal %s task %s (reason %s): %d of %d gap rows are open (held by %s). "
-                  "It is queued when a slot frees; a row with no change for %d rounds is parked.")
+                  "It is queued when a slot frees; a row with no progress for %d passes is parked.")
 _FULL_SAID: set = set()  # (root, goal, task, word) said in this process: one line, as a controller logs a state change
 
 
@@ -270,7 +321,10 @@ def _say_full_once(root, goal, task, word) -> None:
     if key in _FULL_SAID:
         return
     _FULL_SAID.add(key)
-    say(LINE_FULL_ONCE % (goal, task, word, open_count(root), MAX_OPEN, holders(root), ROUNDS_BEFORE_PARK))
+    held = holders(root)
+    if not said_change(root, "full %s %s %s" % (goal, task, word), held):  # G-0686b (R2-04): the file says it across passes: again only when the holders change
+        return
+    say(LINE_FULL_ONCE % (goal, task, word, open_count(root), MAX_OPEN, held, PASSES_BEFORE_PARK))
 
 
 def feed_failed(root, goal, task, reason, capped, when):
@@ -620,13 +674,36 @@ ROUNDS_BEFORE_PARK = 3
 ROUND_S = 600  # the same number as `roundloop.ROUND_WAIT_S` (a test pins it); this module imports no roundloop
 OLD_ROW_S = 86400  # G-0677r (e2e32): a row first seen a day ago that still shows no work is parked at once, not after three rounds of this slice
 PARK_WORDS = ("gap_goal_missing", "gap_goal_halted", "gap_no_progress")
-LINE_PARKED = "Gap row %s parked (%s): no change for %d rounds, so its slot is free. The row stays listed as closed and is not fed again."
+LINE_PARKED = "Gap row %s parked (%s): no progress for %d min over %d passes, so its slot is free. The row stays listed as closed and is not fed again."
+# G-0686b (e2e34 R1-15, R1-17, R3-03: five rows held every slot for 19 passes, because `LEASE_S` of 3600 s is longer than a slice of about 2500 s and a
+# plan made anywhere reset the rounds): a pass is counted too. A pass is at least PASS_S s after the last counted one (the sweep runs once for each
+# waiting task, so many calls in one pass count once). A row whose own state (not the plans made for other rows) shows no change for
+# PASSES_BEFORE_PARK passes is parked. Method of a queue with a max receive count (SQS `maxReceiveCount`): the count is of deliveries, not of clock time.
+PASS_S = 60
+PASSES_BEFORE_PARK = 8
 
 
-def stale_rounds(root, row_id, sig, now) -> int:
-    """Count one more round of no change for an open gap row and return the rounds so far (0 when the state changed or the
-    first time it is seen). `sig` is the fixed text of the state of the row. Never raises; an unwritable record counts 0."""
+def _whole(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def stale_age(root, row_id, now) -> tuple:
+    """G-0686b: (minutes since the row was first seen with no work, passes counted) for the parking line, so it says time and passes, not
+    rounds. (0, 0) when the record cannot be read. Never raises."""
     try:
+        got = json.loads(fsutil.read_regular(Path(root) / STALE_FILE, MAX_FILE + 1).decode("utf-8"))[row_id]
+        return max(0, (int(now) - int(got["born"])) // 60), int(got.get("passes", 0))
+    except Exception:  # noqa: BLE001
+        return 0, 0
+
+
+def stale_rounds(root, row_id, sig, now, psig=None) -> int:
+    """Count one more round of no change for an open gap row and return the rounds so far (0 when the state changed or the
+    first time it is seen). `sig` is the fixed text of the state of the row. G-0686b: `psig` is the part of it that is the row's own (not the
+    plans made for other rows); each PASS_S s of it unchanged is one pass, and PASSES_BEFORE_PARK passes count as ROUNDS_BEFORE_PARK rounds.
+    Never raises; an unwritable record counts 0."""
+    try:
+        psig = sig if psig is None else psig
         path = Path(root) / STALE_FILE
         try:
             data = json.loads(fsutil.read_regular(path, MAX_FILE + 1).decode("utf-8"))
@@ -636,13 +713,20 @@ def stale_rounds(root, row_id, sig, now) -> int:
             data = {}
         old = data.get(row_id) if isinstance(data.get(row_id), dict) else {}
         born = old.get("born") if isinstance(old.get("born"), int) and not isinstance(old.get("born"), bool) else int(now)
+        if old.get("psig") != psig or not _whole(old.get("passes")) or not _whole(old.get("plast")):
+            passes, plast = 0, int(now)
+        elif int(now) - old["plast"] >= PASS_S:
+            passes, plast = min(old["passes"] + 1, 1000), int(now)
+        else:
+            passes, plast = old["passes"], old["plast"]
         if old.get("sig") != sig or not isinstance(old.get("rounds"), int) or not isinstance(old.get("last"), int):
             data[row_id] = {"sig": sig, "rounds": 0, "last": int(now), "born": born}
         elif int(now) - old["last"] >= ROUND_S:
             data[row_id] = {"sig": sig, "rounds": min(old["rounds"] + 1, 1000), "last": int(now), "born": born}
         else:
             data[row_id] = dict(old, born=born)
-        if int(now) - born >= min(OLD_ROW_S, LEASE_S):  # G-0681c: the lease
+        data[row_id].update(psig=psig, passes=passes, plast=plast)
+        if int(now) - born >= min(OLD_ROW_S, LEASE_S) or passes >= PASSES_BEFORE_PARK:  # G-0681c: the lease; G-0686b: the passes
             data[row_id]["rounds"] = max(data[row_id]["rounds"], ROUNDS_BEFORE_PARK)
         path.parent.mkdir(parents=True, exist_ok=True)
         fsutil.atomic_write(path, (json.dumps(data, sort_keys=True) + "\n").encode("utf-8"), mode=0o600)

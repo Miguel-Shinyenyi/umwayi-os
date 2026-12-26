@@ -215,6 +215,7 @@ A rule in `rules.yaml` or a named guard of the code (`umwayi/amend.py`, registry
 - 2026-12-25 (G-0673t): the research behind G-0672 p, r and o is in [research-g0672.md](research-g0672.md): all confirmed, one rule without a source.
 - 2026-12-25 (G-0674a): the research behind the judge, session, outcome and log-order fixes is in [research-g0674a.md](research-g0674a.md).
 - 2026-12-25 (G-0677q): the research behind the no commit line, fix rotation after no_commit, goal lock wait, leftover branch parking, agy run cap and patch reuse is in [research-g0677q.md](research-g0677q.md).
+- 2026-12-26 (G-0686b): the research behind parking gap rows by passes, the once per change lines, the shadow fix cap bound and the 6 h panel grace is in [research-g0686b.md](research-g0686b.md).
 - 2026-12-25 (G-0682d): the research behind the one pull request per goal default and the red main watch is in [research-g0682d.md](research-g0682d.md).
 - 2026-12-25 (G-0679a): the research behind the draw skip of a failed or missing agent, the silent queue vote and the shadow mode notices is in [research-g0679a.md](research-g0679a.md).
 - 2026-12-25 (G-0674b): the research behind the last log text fixes (plan lock holder, gap wait once, slice summary, sign in and switch lines) is in [research-g0674b.md](research-g0674b.md).
@@ -493,7 +494,7 @@ The owner, 2026-12-25: shadow mode should not need the user at all. The classes 
 | `ask`, owner path write | as before (G-0631), with a backup | same |
 | `unclear` with a tester that did not pass | answered once when both judges accept | same |
 | `a rule asks the owner` (Ask me first) | the `ask` row above | same |
-| ask nobody answered in 24 h (`stopped (unanswered)`) | the panel has 24 h more (`goalstate.with_panel`), then it is denied as before | `waited 24 h for an answer ... goes to the panel` |
+| ask nobody answered in 24 h (`stopped (unanswered)`) | the panel has 6 h more (`goalstate.PANEL_GRACE_S`, `goalstate.with_panel`; G-0686b: it was 24 h), then it is denied as before | `waited 24 h for an answer ... goes to the panel` |
 | halted goal, failed or stopped task, 24 h old (`shadowresolve.STALE_HOURS`, one day like `gapfeed.OLD_ROW_S`; a failed task is on no owner list in shadow mode before that: `goal.shadow_failed`) | a queue row first (`_feed_stuck`), then the panel closes the goal (`goalstate.stop_goal`, reason `supervisor`) with a backup of its records | `goal G was closed by the panel` |
 | queue decision whose words are only `security`, `rules.yaml`, `guard`, `never-panel` | two matching judges answer, with a backup of queue.md | `queue decision Q was decided by two judges` |
 | plan or pull request naming owner, guard, budget or workflow files | the panel decides with a backup (G-0631) | `backup ID written` |
