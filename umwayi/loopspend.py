@@ -89,7 +89,7 @@ def limits_line(root, day, floor, median, runs, environ=None) -> str:
     try:
         u = units.load(Path(root), day)
         mode = "open" if not budget.limited(u) else "capped"
-        parts = [f"per run {u.limits['per_run']} UU", f"day {u.limits['per_day']} UU"]
+        parts = [f"per run {u.limits['per_run']} UU", f"day {u.limits['per_day']} UU" + (" (reported only, open mode does not stop at it)" if mode == "open" else "")]  # G-0699
     except Exception:  # noqa: BLE001
         mode, parts = "unknown", ["per run and day caps unreadable"]
     try:
