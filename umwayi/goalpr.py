@@ -111,6 +111,8 @@ STORY_SHORT_REFUSAL = ("The story is missing or has under 100 words: write 100 w
                        "(It is like ..., Think of ..., Imagine ...).")
 STORY_FALLBACK_LINE = ("The builder's story was refused twice (no analogy, or under 100 words), so umwayi told this fixed story "
                        "instead (fallback: story by umwayi, not the builder).")
+SOURCE_NOTE_LINE = ("Flag: the builder's report cited no stored research id after two refusals, so umwayi accepted it with a note "
+                    "(fallback: no research source cited).")  # G-0691b (guide ask 4)
 # The fixed story's one analogy sentence, used only by the fallback (G-0688b)
 STORY_FALLBACK_ANALOGY = ("It is like a shop that keeps a fixed receipt for every sale: the receipt says what was sold, who made it and "
                           "who checked it, even when the clerk wrote no note of their own.")
@@ -284,7 +286,7 @@ def closes_line(g, t) -> str | None:
 
 def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int, story=None, video=False,
             builder=None, tester=None, project="umwayi-os", header=None, branch=None, status_umwayi=False,
-            story_fallback=False) -> tuple:
+            story_fallback=False, source_note=False) -> tuple:
     """(title, body) of the draft pull request of one task. Pure. `t` is the task file, `g` the goal file, `verdicts` the tester's
     (number, word) pairs and `files` the number of files changed. Fixed words, ids, counts and the packet's own sentences;
     and, the owner, 2026-12-12, the builder's own story of the change when it wrote a usable one (`story`, the free
@@ -358,6 +360,7 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
             "## Record", "",
             f"- Branch `{branch if branch is not None else gp.branch_name(goal, task)}`, reviewed tip `{tip}`, {files} files changed.",
             *(["- Flag: the status part was written by umwayi, not the helper."] if status_umwayi else []),
+            *([f"- {SOURCE_NOTE_LINE}"] if source_note else []),  # G-0691b
             f"- Spent: {spent} of {budget} UU on this task.",
             f"- The tester's verdicts: {passed} of {len(checks)} pass.",
             *[f"- Check {i}: {c}" for i, c in enumerate(checks, 1)],
@@ -366,13 +369,23 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
     return title, "\n".join(body) + "\n"
 
 
-def story_fallback_used(root, goal: str, task: str) -> bool:
-    """G-0688b: True when the task's event log holds the flag that umwayi told its fixed story after two refusals. Reads only; any doubt is False."""
+def event_kind_used(root, goal: str, task: str, kind: str) -> bool:
+    """G-0691b: True when the task's event log holds an event of `kind`. Reads only; any doubt is False."""
     try:
         events, _skipped = goallog.read(fsutil.read_regular(gs.events_path(root, goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1))
-        return any(isinstance(e, dict) and e.get("kind") == goallog.STORY_FALLBACK_KIND for e in events)
+        return any(isinstance(e, dict) and e.get("kind") == kind for e in events)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, UmwayiError):
         return False
+
+
+def story_fallback_used(root, goal: str, task: str) -> bool:
+    """G-0688b: True when the task's event log holds the flag that umwayi told its fixed story after two refusals. Reads only; any doubt is False."""
+    return event_kind_used(root, goal, task, goallog.STORY_FALLBACK_KIND)
+
+
+def source_note_used(root, goal: str, task: str) -> bool:
+    """G-0691b: True when the task's event log holds the note that a report with no research id was accepted after the refusals."""
+    return event_kind_used(root, goal, task, goallog.SOURCE_NOTE_KIND)
 
 
 def status_by_umwayi(root, goal: str, task: str) -> bool:
@@ -1053,7 +1066,7 @@ def open_draft(root, goal: str, task: str, repo: str, *, when: str, verdicts=(),
                               builder=made[0], tester=made[1],
                               project=mark["name"], header=mark["header"], branch=branch,
                               status_umwayi=status_by_umwayi(root, goal, task),
-                              story_fallback=story_fallback_used(root, goal, task))
+                              story_fallback=story_fallback_used(root, goal, task), source_note=source_note_used(root, goal, task))
     except (UmwayiError, KeyError, TypeError, ValueError):
         return "state", None
     told = builder_story(root, goal, task)

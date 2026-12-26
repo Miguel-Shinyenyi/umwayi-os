@@ -231,6 +231,7 @@ class _State:
     def __init__(self, shared=None):
         self.skipped = set()
         self.started = 0  # G-0615: task runs that really began in this loop (the slice end line)
+        self.began = time.time()  # G-0691b: the wall clock the loop began at; the slice end line counts fallback events at or after it
         self.stops = []  # G-0666a: (goal, task) of runs that stopped on their own task budget, for the slice end line
         self.parallel = {}  # G-0686c (R2-25): (goal, task) -> the "builds beside" line, said once the start began
         self.opened = []  # G-0686c (R3-02): (goal, task) whose pull request this loop opened, so the slice end line does not say "no PR"
@@ -4115,7 +4116,40 @@ def soon_wait(wait_s, pid=None):
     return max(1, min(wait_s, SOON_S + pid % SOON_SPREAD))
 
 
-def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shadow=False, causes=None, opened=(), holders=""):
+def fallback_text(fallbacks):
+    """G-0691b (guide ask 4): the sentence that names the two fallbacks of a slice, `(stories, notes)`: tasks where umwayi told its fixed story, and
+    tasks whose builder report with no research id was accepted with a note. Empty when both are zero."""
+    stories, notes = fallbacks or (0, 0)
+    parts = ([f"umwayi told its fixed story in {stories} task(s)"] if stories else []) + (
+        [f"{notes} builder report(s) with no research id were accepted with a note"] if notes else [])
+    return "Fallback used this slice: " + "; ".join(parts) + "." if parts else ""
+
+
+def fallback_counts(root, since):
+    """G-0691b: `(stories, notes)`, how many tasks have a `story_fallback` and a `source_note` event stamped at or after `since` (epoch seconds),
+    read from the task logs. Reads only; an unreadable log counts as none."""
+    stamp = goallog._stamp(since)
+    counts = {goallog.STORY_FALLBACK_KIND: 0, goallog.SOURCE_NOTE_KIND: 0}
+    try:
+        goals = gs.list_goals(root)
+    except (UmwayiError, OSError):
+        return 0, 0
+    for goal in goals:
+        try:
+            tasks = gs.list_tasks(root, goal)
+        except (UmwayiError, OSError):
+            continue
+        for task in tasks:
+            try:
+                events = goallog.read(fsutil.read_regular(gs.events_path(root, goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
+            except (OSError, ValueError, UmwayiError):
+                continue
+            for kind in {e["kind"] for e in events if isinstance(e, dict) and e.get("kind") in counts and str(e.get("at")) >= stamp}:
+                counts[kind] += 1
+    return counts[goallog.STORY_FALLBACK_KIND], counts[goallog.SOURCE_NOTE_KIND]
+
+
+def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shadow=False, causes=None, opened=(), holders="", fallbacks=None):
     """G-0615: the one line of a loop that ends having begun no task run: why no pull request can come from it.
     G-0652 (e2e30): the holds come first, with counts (answers, gap rows, plans that wait, halted goals). The clock is named only
     when nothing else holds: 22 minutes of held tasks were blamed on the 900 s floor."""
@@ -4141,8 +4175,13 @@ def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shado
         why.append(f"no build could start ({max(left, 0)} s left, a build needs {MIN_BUILD_START_S} s)")
     if opened:  # G-0686c (R3-02, e2e34 line 734): a pull request came from this slice, so the line must not say "no PR"
         done = "Slice end: opened " + ", ".join(f"the pull request of goal {g} task {t}" for g, t in opened)
-        return done + ("; nothing more could start because: " + "; ".join(why) if why else ".")
-    return "Slice end: no PR because: " + ("; ".join(why) or "no task could start")
+        return done + ("; nothing more could start because: " + "; ".join(why) if why else ".") + _fallback_tail(fallbacks)
+    return "Slice end: no PR because: " + ("; ".join(why) or "no task could start") + _fallback_tail(fallbacks)
+
+
+def _fallback_tail(fallbacks):
+    text = fallback_text(fallbacks)
+    return (" " + text) if text else ""
 
 
 def late_approval_text(left):
@@ -4193,7 +4232,8 @@ def _slice_end(ctx, st):
         from umwayi import gapfeed  # here and not at the top: the loop reads it in this one line
         st.note_once(ctx, ("slice_end",), slice_end_text(st.started, _build_left(), asks, gaps, plans, halted, tuple(st.stops), gl._shadow_run(ctx),
                                                          causes=(true[0] if true else None), opened=tuple(st.opened),
-                                                         holders=(gapfeed.holders(ctx.root) if gaps else "")))  # G-0660: once per run, not once per loop process
+                                                         holders=(gapfeed.holders(ctx.root) if gaps else ""),
+                                                         fallbacks=fallback_counts(ctx.root, st.began)))  # G-0660: once per run, not once per loop process
     except Exception:  # noqa: BLE001 - a line of text never changes how the loop ends
         pass
 
