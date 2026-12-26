@@ -29,3 +29,9 @@ E37-12 reading of the log (10:46 to 10:48): vibe was at its limit, copilot was r
 - Why codex and the guide were silent at 10:46:20 and 10:48:14 is not in the log; the next run needs a per-ask silence line.
 - A platform whose quota is per model (not per login) is benched whole by this rule. If one exists, queue a per-platform exception row.
 - Live lines to look for: no repeated `no judge of another platform` for six rows; `Queue decision Q-...: no seat is free to finish the vote` then a verdict in the next slice; no `Limit swap` to an agent of a platform at its limit.
+
+## Addendum E37-15 and E37-16 (e2e37 10:52 to 10:54)
+
+- E37-15: `judges_for` failing (no two platforms free) sent six queue rows to the owner. In shadow mode `shadow.judges_fallback` now seats two free agents of the same roster (two platforms first), and with fewer than two free the row is deferred to the head of the next slice. Other modes keep the owner line.
+- E37-16: a reject with a verdict but no reason after the second ask keeps its verdict (G-0702d counted it as unclear and the streak benched u-codex for one hour). The judge is not benched. The risk named by G-0702d, one judge that always says `unsafe`, stays visible in the line `reject without a reason after a second ask, the verdict is kept`.
+- Live lines: no `goes to the owner (no panel could be seated)` in shadow mode; no `gave no usable answer 3 times in a row` for a judge that answered reject.

@@ -1191,6 +1191,28 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
     return roles
 
 
+def judges_fallback(root, builder, names, key=""):
+    """G-0705k (E37-15: six queue rows went to the owner with `no panel could be seated` in shadow mode, where there is no owner): two free seats
+    of the SAME roster when `judges_for` found no two platforms. Two platforms first, else two agents of one platform; closed seats as
+    `reseat_fallback` (builder, writers, out of usage or at a platform limit, held out, switched off, not ready, platform not in `judge_pool()`).
+    Raises `panel.PanelError` when fewer than two seats are free. The caller says which rule it fell back to."""
+    names = list(names)
+    plats = platforms_of(root, names)
+    closed = writers_of(root, names) | _limit_names(root, names) | switched_off(root, names)
+    try:
+        from umwayi import roleseats
+        closed |= set(roleseats.not_ready(root)) | set(roleseats.out_today(root))
+    except Exception:  # noqa: BLE001
+        pass
+    pool = judge_pool()
+    free = [(n, p) for n, p in zip(names, plats) if n != builder and n not in closed and p is not None and p in pool]
+    if len(free) < 2:
+        raise panel.PanelError("fewer than two judge seats are free")
+    first = free[0]
+    other = next((x for x in free[1:] if x[1] != first[1]), free[1])
+    return panel.Roles(builder, (first[0], other[0]))
+
+
 def seat_of(root, author: str, names) -> str | None:
     """A panel member of the author's helper, or None when that helper has no seat: the author itself when it is one of
     the names, else the first name of the same helper in agents.yaml (the owner, 2026-12-12: the guide and the builder are

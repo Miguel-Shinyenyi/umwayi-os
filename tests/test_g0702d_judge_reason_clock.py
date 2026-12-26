@@ -38,13 +38,26 @@ class ReasonTests(unittest.TestCase):
         self.assertNotIn(diligence.JUDGE_BLOCK.rstrip("\n"), seen[0])
         self.assertNotIn(chr(0x2014), diligence.JUDGE_BLOCK_QUEUE)
 
-    def test_a_reject_unsafe_with_no_reason_is_asked_once_then_counted_as_unclear(self):
+    def test_a_reject_unsafe_with_no_reason_is_asked_once_then_the_verdict_is_kept(self):  # G-0705k (E37-16): was counted as unclear and benched the judge
         fake = Fake([line(UNSAFE), line(UNSAFE)])
-        out = self.log(fake).run("/nowhere", "u-codex", prompt())
+        log = self.log(fake)
+        out = log.run("/nowhere", "u-codex", prompt())
         self.assertEqual(len(fake.prompts), 2)
         self.assertIn(judgelog.REASON_REMINDER, fake.prompts[1])
-        self.assertEqual(out, "", "no reject reaches the vote")
-        self.assertTrue(any("reject without a reason, counted as unclear" in x for x in self.lines), self.lines)
+        got = panel.parse_verdict(out, N)
+        self.assertEqual((got.verdict, got.codes), ("reject", ("unsafe",)))
+        self.assertNotIn("u-codex", log.silent)
+        self.assertNotIn("u-codex", log.unavailable)
+        self.assertTrue(any(x.startswith("Panel judge u-codex: reject without a reason after a second ask, the verdict is kept") for x in self.lines), self.lines)
+
+    def test_three_reasonless_rejects_in_a_row_do_not_bench_the_judge(self):
+        root = tempfile.mkdtemp()
+        for _ in range(3):
+            log = self.log(Fake([line(UNSAFE), line(UNSAFE)]))
+            log.run(root, "u-codex", prompt())
+        self.assertFalse(any("out for one hour" in x for x in self.lines), self.lines)
+        from deploy import judgelimit
+        self.assertNotIn("u-codex", judgelimit.out_today(root))
 
     def test_the_second_ask_with_a_reason_is_a_real_reject(self):
         fake = Fake([line(UNSAFE), WITH])

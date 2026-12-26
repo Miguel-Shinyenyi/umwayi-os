@@ -2790,7 +2790,12 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
             left("hard_stop")
             break
         try:
-            roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"queue {row.id}", root=root)
+            try:
+                roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"queue {row.id}", root=root)
+            except panel.PanelError:
+                if panelbackup.shadow_on(root) is not True:
+                    raise
+                roles = shadow.judges_fallback(root, builder, names, f"queue {row.id}")  # G-0705k (E37-15): two seats of the same roster; PanelError again when fewer than two are free
             text = f"Queue decision {row.id}: {row.title}\nRecommendation of the guide: {row.recommendation}"
 
             only = queuedecide.kept_word(row, panelbackup.shadow_on(root)) is not None  # G-0468, G-0646: a row that only gets a recommendation costs one judge ask
@@ -2844,6 +2849,10 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
             if done[-1] in ("answered", "closed", "recheck"):
                 autocount.count_one(root, kind="queue", out=out, ref=f"row {row.id} ({done[-1]})")  # G-0654: what was counted; G-0469: every queue answer, close and recheck is an automatic start
         except (panel.PanelError, UmwayiError, OSError):
+            if panelbackup.shadow_on(root) is True and shadow.defer_vote(root, row.id, "no_seat"):  # G-0705k (E37-15): in shadow mode there is no owner; the row waits at the head of the next slice
+                out(LINE_DEFERRED % (row.id, _CAUSE_TEXT["no_seat"]))
+                done.append("waits")
+                continue
             out(queuedecide.LINE_OWNER % (row.id, "no panel could be seated"))
             done.append("owner")
     return done

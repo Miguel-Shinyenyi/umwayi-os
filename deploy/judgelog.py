@@ -130,7 +130,7 @@ REASON_CODES = ("unsafe", "not_the_goal")
 REASON_REMINDER = ("Your last reply rejected with no reason. Reply again with the same verdict line as before, and as the last line "
                    "`reason: why`, one sentence of at most 200 characters, naming the fact or file that decides it.")
 LINE_REASON_ASK = "Panel judge %s: reject (%s) without a reason, asking once more for the reason."
-LINE_NO_REASON = "Panel judge %s: reject without a reason, counted as unclear, another helper is asked in its place"
+LINE_NO_REASON = "Panel judge %s: reject without a reason after a second ask, the verdict is kept as it was said and the judge is not benched"  # G-0705k (E37-16)
 ONE_WORD = "Answer with exactly one word: accept or reject, then a reason word."
 GAVE_NOTHING = "Judge gave nothing usable."  # `panel.parse_lenient` reads it as a reject with the code unclear
 _NONCE = re.compile(r"^Nonce: ([0-9a-f]+)\s*$", re.MULTILINE)
@@ -358,8 +358,8 @@ class JudgeLog:
                 return text
             if not self._no_reason(text, found[-1]):
                 return text
-        self.out(LINE_NO_REASON % agent + self._on())
-        return self._abstain(agent)
+        self.out(LINE_NO_REASON % agent + self._on())  # G-0705k (E37-16, owner order via the coordinator): the verdict is kept; the judge is not benched
+        return text
 
     def _short(self, root, agent, nonce, tail) -> str | None:
         """G-0477: the short repair prompt (`SAME_VOTE`, the tail, the nonce line) when the judge's last run left the vote in a resumed
