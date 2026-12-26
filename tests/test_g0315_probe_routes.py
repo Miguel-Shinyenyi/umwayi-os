@@ -172,11 +172,11 @@ class ScratchAndCapTests(ProbeRoutesTests):
         self.run_probe(owner="")
         self.assertTrue(os.path.isdir(os.path.join(self.work, container.PROBE_SCRATCH_PREFIX + "oldrun")))
 
-    def test_gemini_cli_is_not_installed_in_the_image_so_the_gemini_folder_holds_antigravity_only(self):
-        for name in ("imagecmds.py", "modal_projects.py", "container.py"):
-            text = (REPO / "deploy" / name).read_text(encoding="utf-8")
-            self.assertNotIn("gemini-cli", text, name)
-            self.assertNotIn("@google/gemini", text, name)
+    def test_gemini_cli_is_in_the_image_and_the_gemini_folder_still_holds_antigravity_only(self):
+        # G-0689d (owner, 2026-12-26): the Gemini CLI is installed in the image (pinned in EXTRA_HELPERS), so the old "not installed" pin is
+        # reversed. The login folder pin stays: no other platform keeps its sign in in `.gemini`.
+        text = (REPO / "deploy" / "modal_projects.py").read_text(encoding="utf-8")
+        self.assertIn('"@google/gemini-cli"', text)
         self.assertEqual(snapshot.LOGIN_PATHS["agy"], (".gemini",))
         self.assertFalse([k for k, v in snapshot.LOGIN_PATHS.items() if ".gemini" in v and k != "agy"])
 
