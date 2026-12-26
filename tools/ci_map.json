@@ -770,6 +770,7 @@
   "tests/test_g0703d_idle_release.py": ["tools", "umwayi.json"],
   "tests/test_g0703d_phases.py": [],
   "tests/test_g0703d_stale_stuck.py": ["umwayi.json"],
+  "tests/test_g0705h_headline.py": ["umwayi.json"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
