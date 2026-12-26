@@ -185,8 +185,9 @@ class SavedThenRemoved(SweepCase):
 
         def watch(path, *a, **k):
             folder = gs.goal_dir(self.root, goal)
+            # the exact folder, not a glob: `T-01.outside*` also matches the .patch file and glob order is not fixed on Linux
             order.append(("patch" if list(folder.glob("T-01.outside*.patch")) else "none",
-                          (next(folder.glob("T-01.outside*")) / "new" / "left.txt").exists() if list(folder.glob("T-01.outside")) else False))
+                          (folder / "T-01.outside" / "new" / "left.txt").exists()))
             return real(path, *a, **k)
         with mock.patch.object(gwt.shutil, "rmtree", watch):
             self.assertEqual(gr.sweep_idle(self.root), [(goal, "T-01", "saved")])
