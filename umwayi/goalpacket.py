@@ -98,6 +98,8 @@ CAUSES = {
     "nothing_built": ("failed", "empty"),
     # G-M0110: a build changed no file of the task and every listed file is already there: ended before the tester
     "already_done": ("failed", "empty"),
+    # G-0710a (E38-03): a builder said the task is already satisfied, but a tester or check failed it last: a counted failed try, never a free restart
+    "already_done_untrusted": ("failed", "outcome"),
     "file_outside_packet": ("failed", "scope"),
     "protected_file_changed": ("failed", "scope"),
     "check_failed": ("failed", "tests"),

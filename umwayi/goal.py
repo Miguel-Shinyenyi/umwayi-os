@@ -415,25 +415,49 @@ def _files_on_main(root, files) -> str | None:
         return None
 
 
+def _files_on_branch(root, t, files) -> str | None:
+    """G-0710a: the tip of the task's own branch when every plain file in `files` is in that commit, else None. Reads git only; any doubt is None."""
+    try:
+        tip = t.get("tip")
+        if not (isinstance(tip, str) and files):
+            return None
+        return tip if all(gg.file_in_commit(root, tip, f) for f in files) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _task_events(root, goal, task):
+    """G-0710a: the events of the task's own log; an unreadable log reads as none."""
+    try:
+        return goallog.read(fsutil.read_regular(gs.events_path(root, goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def close_satisfied(ctx, goal, task) -> bool:
     """G-0706c (NEW-C-06, e2e37 lines 160 to 166: G-M0083 got a 168 s builder run for a task the earlier run had found already satisfied, and the goal
     was not closed): a `failed` task whose last cause is `already_done` (a build that changed nothing, every file the task lists there, every check that
     umwayi can run passing) is re-checked against `main` with git alone: when every plain file the task lists is in the tip of `main`, the task is
     recorded `merged (observed)` with that commit and no builder runs, as a task whose pull request was merged after it failed (`failed` to `merged`,
-    Q-0592). Returns True when the task was closed. Anything unreadable is False and the fix try starts as before. Never raises."""
+    Q-0592). G-0710a (E38-03): the reason word of the task may be any but a tester or check failure, no failed check may be recorded, and the files may
+    be on the tip of the task branch as well. Returns True when the task was closed. Anything unreadable is False and the fix try starts as before. Never raises."""
     try:
         t = gs.read_task(ctx.root, goal, task)
-        if t["state"] != "failed" or t["dropped"] or t["reason"] != "empty":
+        if t["state"] != "failed" or t["dropped"]:
             return False
         tv = gs.view(ctx.root).get(goal)
         if tv is None or tv.tasks.get(task) is None or tv.tasks[task].cause != "already_done":
             return False
         packet = gp.packet_from_dict(t["packet"])
+        # G-0710a (E38-03): an already_done try of a task that failed a tester or check keeps that reason (`failed (tests)`), so the reason is
+        # no longer `empty`. The task closes unless a check failure is recorded: the reason word, or a check the tester called fail or unclear
+        if t["reason"] in gr.UNTRUSTED_REASONS or goalfix.bad_checks(_task_events(ctx.root, goal, task), len(packet.checks)):
+            return False
         own = tuple(_project_own(ctx.root, goal, task))
         files = [f for f in packet.files if isinstance(f, str) and f and f not in own]
         if not files or any(f.endswith("/") for f in files):
             return False  # a folder entry or nothing listed cannot be proved by name
-        sha = _files_on_main(ctx.root, files)
+        sha = _files_on_main(ctx.root, files) or _files_on_branch(ctx.root, t, files)  # G-0710a: or the tip of the task branch
         if sha is None:
             return False
         lock = _locked(ctx)
