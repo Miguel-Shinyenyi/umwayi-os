@@ -179,9 +179,9 @@ class GrowSteps(FlowCase):
         self.assertIn("a goal of two or more tasks becomes one pull request", text)
 
     def test_open_gap_a_leaf_sent_back_keeps_grow_due_at_open_leaves(self):
-        """GAP 2, OPEN (not fixed here, see docs/research-g0694f.md): a leaf that came back (refused twice, or a conflict) is not `done`, so
-        `grow_due` stops at the open leaves line, and the grow pass that would vet the back leaf again (umwayi/goalgrow.py, states draft
-        and back) is only started by `grow_due`. In shadow mode nobody else starts it: the module is stuck. When this is fixed, change this test."""
+        """GAP 2 (docs/research-g0694f.md), fixed for shadow mode by G-0695a (docs/research-g0695a.md, tests/test_g0695a_back_leaf.py):
+        in shadow mode (`make_tree=True`) the grow pass now vets a back leaf again. This test keeps the other half: outside shadow mode
+        (the default call here) the owner decides for a leaf that came back, so `grow_due` still stops at the open leaves line."""
         self.grown()
         tree = goaltree.read(self.root)
         tree, result = goalback.apply_event(tree, {"node": "1.1", "text": "x", "kind": "refused", "count": 2, "reason": "tests"})
