@@ -71,7 +71,7 @@ TABLE = {
     "worktree_not_clean": (OWNER, "none", "uncommitted work may exist only there"),
     # G-0681b (e2e33: `leftover` and `worktree_cap` waits sat on the owner list in shadow mode): the loop gives back clean worktrees of idle tasks
     # itself (`goalrun` reclaim, its line says so); what it cannot give back goes to a gap row. No person chooses.
-    "worktree_cap": (PANEL, "a gap row for goal creation (`gapfeed.SHADOW_CAUSES` files it under `leftover`); the loop reclaims clean worktrees itself",
+    "worktree_cap": (PANEL, "no gap row (G-0687d): the loop reclaims idle worktrees and queues the task again (`goalloop._requeue_capped`)",
                      "the loop reclaims clean worktrees of idle tasks; a tree that holds work needs a plan, not a person to choose"),
     "broker_lost": (OWNER, "none", "a security control ended"),
     "provenance_not_recorded": (OWNER, "none", "the owner's own setting"),
