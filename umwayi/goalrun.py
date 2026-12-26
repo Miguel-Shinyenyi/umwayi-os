@@ -3663,7 +3663,7 @@ class _Run:
                 if "unlisted" in others and not freed:
                     freed = [(g, t) for g, t, _k in sweep_idle(self.root)]
                 if freed:
-                    self.say_sweep(len(freed))  # G-0696a (S3-16)
+                    _say_sweep(self, len(freed))  # G-0696a (S3-16)
                     return self.check_start(reclaimed=reclaimed + 1, parked=parked, cleared=cleared)
             if r.reason == "leftover" and own and not cleared and self.clear_own_leftover(own):
                 return self.check_start(reclaimed=reclaimed, parked=parked, cleared=True)
@@ -3673,7 +3673,7 @@ class _Run:
                 if reclaimed < RECLAIM_ROUNDS:  # scan 4: under pressure, give back the trees nobody needs, then look again (G-0677q: up to 3 rounds, the cap was met again at once in e2e32)
                     freed = free_worktrees(self.root)  # G-0681a: clean trees first, then the idle dirty ones, the unlisted folders, the plan trees
                     if freed:
-                        self.say_sweep(len(freed))
+                        _say_sweep(self, len(freed))
                         return self.check_start(reclaimed=reclaimed + 1, parked=parked)
                 self.say(r.panel_text() if _shadow_root(self.root) else str(r))  # G-0687b: no command for a person in shadow mode
                 self.finish("worktree_cap")
@@ -6717,7 +6717,7 @@ class _FixRun(_Run):
                     swept = True  # G-0681a: the sweep, then the same make once more, so the try really starts
                     freed = free_worktrees(self.root)
                     if freed:
-                        self.say_sweep(len(freed))
+                        _say_sweep(self, len(freed))
                         continue
                 if capped:
                     self.finish("worktree_cap")
@@ -8424,6 +8424,15 @@ def _say_open_pass(run, subject, limit, have, of, per_run):
     if said is not None:
         run.say(said)
     return per_run
+
+
+def _say_sweep(run, n):
+    """G-0697a: the sweep line through `say_sweep` when the run has it; a run without it says the plain line, so a caller can never break the start."""
+    fn = getattr(run, "say_sweep", None)
+    if fn is not None:
+        fn(n)
+    else:
+        run.say(WORKTREE_SWEEP_LINE.format(n=n))
 
 
 def fix_cap_crossed(u, fix_budget, try_left) -> bool:

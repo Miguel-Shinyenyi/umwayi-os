@@ -30,7 +30,7 @@ class Overrun(unittest.TestCase):
             self.assertEqual(acct.task_left("T-01"), -180)
             self.assertEqual(acct.next_cap("T-01", PER_RUN, 5000), (0, word))  # capped mode: no run starts
             self.assertFalse(goalrun.task_cap_crossed(CAPPED, acct, "T-01"))  # capped mode is left to next_cap
-            self.assertTrue(goalrun.task_cap_crossed(OPEN, acct, "T-01"))  # open mode: the build ends because the task crossed its 420
+            self.assertFalse(goalrun.task_cap_crossed(OPEN, acct, "T-01"))  # G-0697a: open mode never stops for a task budget (G-0694a owner rule); it was True
 
     def test_a_capped_build_stops_at_the_budget_and_an_open_build_crosses_it_by_one_run(self):
         capped = goalbudget.Account(9999, 0, {"T-01": TASK})
@@ -39,9 +39,10 @@ class Overrun(unittest.TestCase):
             capped._spent["T-01"]["builder"] = capped.task_spent("T-01") + min(100, cap)  # a run settles at 100 UU, never above its cap
         self.assertEqual(capped.task_spent("T-01"), TASK)  # 4 runs of 100, a fifth capped at 20: stops at 420
         opened = goalbudget.Account(9999, 0, {"T-01": TASK})
-        while not goalrun.task_cap_crossed(OPEN, opened, "T-01"):
+        for _ in range(10):  # G-0697a: bounded; the old loop waited for a True that G-0694a made impossible and hung
+            self.assertFalse(goalrun.task_cap_crossed(OPEN, opened, "T-01"))  # open mode never ends the build for the budget
             opened._spent["T-01"]["builder"] = opened.task_spent("T-01") + 100  # open mode starts it with the per run cap, the run settles at 100
-        self.assertEqual(opened.task_spent("T-01"), 500)  # the fifth run crossed 420 and no sixth starts
+        self.assertEqual(opened.task_spent("T-01"), 1000)  # ten runs, far past 420: only per_run and the day cap stop a run in open mode
 
     def test_a_fix_try_has_its_own_budget_of_the_task_budget_whatever_the_task_spent(self):
         # the e2e34 path: 600 spent, then fix try 2 of 420 spent 300 more: 900 of 420. Open mode lets the try start (the goal budget of 140 is spent) ...
@@ -49,11 +50,11 @@ class Overrun(unittest.TestCase):
         self.assertEqual(goalbudget.next_cap(try_left, 140 - 600, PER_RUN, 5000), (0, "goal"))  # ... capped mode stops it here, at its start, on the goal budget
         self.assertFalse(goalrun.fix_cap_crossed(OPEN, TASK, try_left))
         spent = 0
-        for _ in range(9):
-            if goalrun.fix_cap_crossed(OPEN, TASK, TASK - spent):
-                break
+        for _ in range(9):  # G-0697a: open mode never ends a try for its fix budget (G-0694a); capped mode ends it through next_cap
+            self.assertFalse(goalrun.fix_cap_crossed(OPEN, TASK, TASK - spent))
             spent += 100
-        self.assertEqual(spent, 500)  # the try ends after the run that crosses its own 420
+        self.assertEqual(spent, 900)
+        self.assertEqual(goalbudget.next_cap(TASK - 500, 9999, PER_RUN, 5000)[0], 0)  # capped: a spent try budget stops the next run
         self.assertEqual(SPENT + 300, 900)
 
     def test_the_worst_case_figures_of_the_log(self):
