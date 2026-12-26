@@ -20,6 +20,7 @@ import ast
 import json
 import re
 import sys
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -72,6 +73,8 @@ def planted_root():
     tmp = tempfile.TemporaryDirectory()
     root = make_planted_project(Path(tmp.name) / "planted")
     (root / "main-goal.md").write_text(SHOP_GOAL, encoding="utf-8")
+    # G-0698: the public mark counts only for a root whose git origin is the hub or umwayi-os (umwayi/publicroot.py)
+    subprocess.run(["git", "remote", "add", "origin", "https://github.com/Miguel-Shinyenyi/umwayi-os.git"], cwd=root, check=True)
     work = Path(tmp.name) / "work"
     work.mkdir()
     return tmp, root, work

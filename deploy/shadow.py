@@ -29,6 +29,7 @@ import os
 import secrets
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -80,6 +81,30 @@ def data_block(nonce: str, title: str, text: str) -> list:
 
 SCOPE_NOTE = ("Your reject with the code scope named no file it judges. Name one such file in your one short "
               "sentence, or reject with another code.")
+
+
+# G-0694c (e2e35 S1-14, S2-12, S3-18): PR 571 of a docs only goal was rejected `tests_missing` by both judges while its checks still ran.
+DOCS_NOTE = ("This change touches documentation only (docs/, docs-parts/ or .md files). A documentation change needs no test: never give "
+             "the code tests_missing for it.")
+CI_PENDING_NOTE = ("The checks of this pull request have not finished. You cannot know whether the tests pass: never give the code "
+                   "tests_fail now.")
+
+
+def docs_only(paths) -> bool:
+    """G-0694c: True when `paths` is not empty and every file is documentation: under docs/ or docs-parts/, or a .md file."""
+    paths = [p for p in (paths or ()) if isinstance(p, str)]
+    return bool(paths) and all(p.startswith(("docs/", "docs-parts/")) or p.endswith(".md") for p in paths)
+
+
+def void_codes(verdicts, bad) -> list:
+    """G-0694c: a reject that carries the code `bad` (a code that cannot hold for this change) has that code replaced by `unclear`.
+    An accept and a silence stand. Pure."""
+    out = []
+    for v in verdicts:
+        if isinstance(v, panel.Verdict) and v.verdict == panel.REJECT and bad in v.codes:
+            v = panel.Verdict(panel.REJECT, tuple(dict.fromkeys("unclear" if c == bad else c for c in v.codes)), v.line, v.reason, v.no_file)
+        out.append(v)
+    return out
 
 
 def open_goals_block(root) -> str:
@@ -310,7 +335,35 @@ SEAT_FAULT_LINE = "seats: the seat code failed, so a run that carries a user's t
 
 
 LIMIT_WORDS = ("usage limit", "limit reached", "rate limit", "quota", "out of free usage")  # G-0454: Droid's free pool used up;  the words of umwayi/acp.py `_LIMIT_WORDS`
-_LAST: dict = {}
+
+
+class _PerThread:
+    """G-0697b: the fixed facts of the last run, kept for each thread. The votes of one pass run at the same time (deploy/votepool.py), and each
+    judge reads the outcome of its own run right after it, so one shared dict let a judge read the outcome of another (wrong limit swap, retry,
+    bench). Method: Python `threading.local`, one value for each thread. Has the calls of a dict that the code here uses."""
+
+    def __init__(self):
+        self._t = threading.local()
+
+    def _d(self) -> dict:
+        d = getattr(self._t, "d", None)
+        if d is None:
+            d = self._t.d = {}
+        return d
+
+    def clear(self): self._d().clear()
+    def update(self, *a, **k): self._d().update(*a, **k)
+    def get(self, key, default=None): return self._d().get(key, default)
+    def __setitem__(self, key, value): self._d()[key] = value
+    def __getitem__(self, key): return self._d()[key]
+    def __contains__(self, key): return key in self._d()
+    def __iter__(self): return iter(self._d())
+    def __len__(self): return len(self._d())
+    def keys(self): return self._d().keys()
+    def items(self): return self._d().items()
+
+
+_LAST = _PerThread()
 
 
 def last_outcome() -> dict:
@@ -1441,19 +1494,20 @@ def _kept_from_today(file, number, head):
 
 
 def _vote_retry(root, number, votes_file, head, roles, seed, silent, run, diff, builder, names, diff_paths=None,
-                plan_files=None):
+                plan_files=None, ci_pending=False):
     """One more ask after a silent vote (Q-0479): with the same judges after one silence, with each silent seat
     reseated to the next judge of another platform after two. The vote is kept like any other. (..., False)."""
     if len(_head_rows_today(votes_file, number, head)) >= 2:
         roles = _reseated(root, builder, names, roles, silent)
-    first, second, round_n = vote(root, number, roles, run, diff=diff, diff_paths=diff_paths, plan_files=plan_files)
+    first, second, round_n = vote(root, number, roles, run, diff=diff, diff_paths=diff_paths, plan_files=plan_files,
+                                  ci_pending=ci_pending)
     if votes_file is not None and head:
         keep_vote(votes_file, number, head, seed, roles, first, second, round_n)
     return roles, first, second, round_n, seed, False
 
 
 def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, votes_file=None, run=_code_run, seed=None,
-            draw=None, day_left=None, diff_paths=None, plan_files=None):
+            draw=None, day_left=None, diff_paths=None, plan_files=None, ci_pending=False):
     """(roles, first, second, round, seed, kept): the vote on this pull request at this head. With a votes file and a
     head, a vote kept at that head is read and no judge runs (`kept` is True); else both judges are asked and what they
     said is kept. PanelError as `judges_for` (`draw` for a pull request opened from outside). With `day_left` (Q-0479)
@@ -1471,7 +1525,7 @@ def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, v
             silent = [roles.judges[pos] for pos, v in enumerate((first, second))
                       if not isinstance(v, panel.Verdict)]
             return _vote_retry(root, number, votes_file, head, roles, seed, silent, run, diff, builder, names,
-                               diff_paths, plan_files)
+                               diff_paths, plan_files, ci_pending)
         return (*got, True)
     if votes_file is not None and head:
         if retry_due(votes_file, number, head, day_left):
@@ -1479,7 +1533,7 @@ def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, v
             if r is not None:
                 roles = panel.Roles(r["builder"], tuple(r["judges"]), bool(r.get("same_helper")))
                 return _vote_retry(root, number, votes_file, head, roles, r["seed"], row_silent(r), run, diff,
-                                   builder, names, diff_paths, plan_files)
+                                   builder, names, diff_paths, plan_files, ci_pending)
         rows = _head_rows_today(votes_file, number, head)
         if rows and _sound_row(rows[-1]) and row_silent(rows[-1]):
             # the silence stands: no budget left, or no asks left today. No judge runs again.
@@ -1488,7 +1542,8 @@ def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, v
                 return kept
     seed = seed or secrets.token_hex(16)
     roles = draw(builder, names, seed, f"pr {number}", root=root)
-    first, second, round_n = vote(root, number, roles, run, diff=diff, diff_paths=diff_paths, plan_files=plan_files)
+    first, second, round_n = vote(root, number, roles, run, diff=diff, diff_paths=diff_paths, plan_files=plan_files,
+                                  ci_pending=ci_pending)
     answered = [isinstance(v, panel.Verdict) for v in (first, second)]
     if root is not None and answered.count(False) == 1:  # one judge is silent: its stand-in is asked, once
         seat = answered.index(False)
@@ -1497,7 +1552,7 @@ def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, v
             judges = tuple(other if i == seat else j for i, j in enumerate(roles.judges))
             roles = panel.Roles(roles.builder, judges, roles.same_helper)
             first, second, round_n = vote(root, number, roles, run, diff=diff, diff_paths=diff_paths,
-                                          plan_files=plan_files)
+                                          plan_files=plan_files, ci_pending=ci_pending)
     if votes_file is not None and head:
         keep_vote(votes_file, number, head, seed, roles, first, second, round_n)
     return roles, first, second, round_n, seed, False
@@ -1522,7 +1577,8 @@ def judge_early(root: str, number: int, builder: str, names, votes_file, run=_co
         _roles, first, second, round_n, _seed, _kept = vote_at(root, number, builder, names, diff, head, votes_file,
                                                                run, day_left=day_left,
                                                                diff_paths=(facts or {}).get("paths"),
-                                                               plan_files=[] if plan_files is None else plan_files)
+                                                               plan_files=[] if plan_files is None else plan_files,
+                                                               ci_pending=True)  # G-0694c: the checks still run
     except panel.PanelError:
         return None
     if not (isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict)):
@@ -1545,7 +1601,7 @@ def judge_early(root: str, number: int, builder: str, names, votes_file, run=_co
 
 
 def vote(root: str, number: int, roles: panel.Roles, run=_code_run, nonce=lambda: secrets.token_hex(8), diff=None,
-         goals=None, diff_paths=None, plan_files=None) -> tuple:
+         goals=None, diff_paths=None, plan_files=None, ci_pending=False) -> tuple:
     """Both judges once, each before it could see the other's answer; on a split, one more round with the other's codes.
     (first, second, round). With `goals` (fixed lines of the root's open goals, read here when None) the judges see the
     open goals. With `diff_paths` and `plan_files` (Q-0511) a reject with the code `scope` that names no file of the
@@ -1562,7 +1618,9 @@ def vote(root: str, number: int, roles: panel.Roles, run=_code_run, nonce=lambda
         n = nonce()
         context = context_block(root, agent, ctx_cache, print) if root is not None else ""
         # G-0441: a reply with text and no verdict line is a real reject `unclear`; only no text is silent (`parse_lenient`)
-        reply = run(root, agent, judge_prompt(number, n, others, diff, goals, scope_note, context))
+        extra = " ".join(x for x in (DOCS_NOTE if docs_only(diff_paths) else "", CI_PENDING_NOTE if ci_pending else "",
+                                     scope_note or "") if x)  # G-0694c
+        reply = run(root, agent, judge_prompt(number, n, others, diff, goals, extra or None, context))
         v, how = panel.parse_lenient(reply, n)
         if how == "unclear" and any(w in reply.lower() for w in LIMIT_WORDS):
             return None  # a reply with limit words and no verdict is a limit: the judge is silent, not a reject
@@ -1571,11 +1629,19 @@ def vote(root: str, number: int, roles: panel.Roles, run=_code_run, nonce=lambda
     def ask_again(name):
         return ask(name, None, SCOPE_NOTE)
 
-    first, second = ask(roles.judges[0]), ask(roles.judges[1])
+    def void(pair):
+        # G-0694c: a reason that cannot hold counts as unclear, whatever the judge said after the note
+        if docs_only(diff_paths):
+            pair = void_codes(pair, "tests_missing")
+        if ci_pending:
+            pair = void_codes(pair, "tests_fail")
+        return pair
+
+    first, second = void((ask(roles.judges[0]), ask(roles.judges[1])))
     if panel.decide(first, second, 1)[0] != panel.AGAIN:
         first, second = rescope((first, second), roles.judges, diff_paths, plan_files, ask_again)[:2]
         return first, second, 1
-    again_first, again_second = ask(roles.judges[0], second.codes), ask(roles.judges[1], first.codes)
+    again_first, again_second = void((ask(roles.judges[0], second.codes), ask(roles.judges[1], first.codes)))
     again_first, again_second = rescope((again_first, again_second), roles.judges, diff_paths, plan_files,
                                         ask_again)[:2]
     return again_first, again_second, 2

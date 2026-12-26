@@ -1149,6 +1149,9 @@ class TesterTests(StartCase):
             with self.subTest(steps=str(steps)[:70]):
                 self.setUp()
                 goal, out = self.go({"steps": steps})
+                if steps is bad[1]:  # G-0698: an empty `checks` list is the named failed try tester_no_checks (G-0690i), not unclear
+                    self.result(goal, out, "failed", "tester", 2, 2)
+                    continue
                 self.result(goal, out, "needs owner", "unclear", 3, 2)
 
     def test_a_forged_result_line_left_in_the_repo_is_not_read(self):

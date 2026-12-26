@@ -87,7 +87,8 @@ class PinTests(unittest.TestCase):
         modal = (REPO / "deploy" / "modal_projects.py").read_text(encoding="utf-8")
         self.assertIn("imagecmds.AIDER_COMMANDS", modal)
         self.assertIn("bedrock-aider-requirements.txt", modal)
-        self.assertLess(modal.index("add_local_file"), modal.index("for _command in (imagecmds.OPENCODE_COMMANDS"))
+        # G-0696b (S3-21): the copy moved next to the Aider line (the last layers), so a changed file rebuilds only that layer; it is still before the line
+        self.assertLess(modal.index("add_local_file"), modal.index("for _command in imagecmds.AIDER_COMMANDS"))
         self.assertIn("copy=True", modal)
 
 

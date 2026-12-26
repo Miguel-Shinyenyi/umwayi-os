@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 from pathlib import Path
 
 from deploy import judgeslice
@@ -24,6 +25,7 @@ MAX_VERDICTS = 300
 MAX_SAID = 200
 MAX_SUBJECTS = 200
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+_LOCK = threading.RLock()  # G-0696b (S3-19): the asks of one pass are voted at the same time (`deploy/votepool.py`); read, change and write is one step
 _REUSED = [0]  # answers taken from the cache by this program; read by `deploy/judgelog.py` and by the recheck loop
 
 
@@ -45,13 +47,11 @@ def get_accept(root, k):
     """G-0674a: the accept (never a reject) a judge gave in this slice to this exact input (`plan_key`), or None. Counts one reuse. A reject, a
     silent judge and an unclear one are asked again: only a verdict that cannot change is kept (as a merge queue keeps a passed check for the
     same head commit)."""
-    before = _REUSED[0]
-    got = get(root, k)
-    if got is not None and got.verdict == panel.ACCEPT:
+    with _LOCK:  # G-0697b: the save and the restore of the count are one step (the lock is re-entrant, as `get` takes it too)
+        before = _REUSED[0]
+        got = get(root, k)
         _REUSED[0] = before  # the recheck loop counts replays of the same input; a note-only change is not one (G-0441)
-        return got
-    _REUSED[0] = before
-    return None
+        return got if got is not None and got.verdict == panel.ACCEPT else None
 
 
 def _read(root) -> dict:
@@ -91,7 +91,8 @@ def get(root, k):
     try:
         if isinstance(got, list) and len(got) == 3 and got[0] in (panel.ACCEPT, panel.REJECT):
             codes = tuple(c for c in got[1] if c in panel.CODES)
-            _REUSED[0] += 1
+            with _LOCK:  # G-0697b
+                _REUSED[0] += 1
             return panel.Verdict(got[0], codes, str(got[2])[:300])
     except (TypeError, ValueError):
         pass
@@ -101,10 +102,11 @@ def get(root, k):
 def peek(root, k):
     """G-0677t: the verdict stored under `k` as a `panel.Verdict`, or None. Counts no reuse (the log reads it before a changed verdict
     replaces it)."""
-    before = _REUSED[0]
-    got = get(root, k)
-    _REUSED[0] = before
-    return got
+    with _LOCK:  # G-0697b: as `get_accept`
+        before = _REUSED[0]
+        got = get(root, k)
+        _REUSED[0] = before
+        return got
 
 
 def changed_line(agent, subject, before, after) -> str:
@@ -122,9 +124,10 @@ def put(root, k, verdict) -> bool:
     """Keep a real verdict (an accept or a reject the judge gave in the strict shape) for the rest of the slice."""
     if not _usable(root) or not isinstance(verdict, panel.Verdict) or verdict.verdict not in (panel.ACCEPT, panel.REJECT):
         return False
-    rec = _read(root)
-    rec["verdicts"][k] = [verdict.verdict, list(verdict.codes), str(verdict.line or "")[:300]]
-    return _write(root, rec)
+    with _LOCK:
+        rec = _read(root)
+        rec["verdicts"][k] = [verdict.verdict, list(verdict.codes), str(verdict.line or "")[:300]]
+        return _write(root, rec)
 
 
 def reused() -> int:
@@ -142,21 +145,23 @@ def first_said(root, agent, line) -> bool:
     slice per judge; a changed line is a new fact and is said). With a root that cannot be used: True (always said)."""
     if not _usable(root) or not isinstance(agent, str) or not _NAME.fullmatch(agent):
         return True
-    rec = _read(root)
-    mark = agent + " " + hashlib.sha256(str(line).encode("utf-8", "replace")).hexdigest()[:12]
-    if mark in rec["said"]:
-        return False
-    rec["said"].append(mark)
-    _write(root, rec)
-    return True
+    with _LOCK:
+        rec = _read(root)
+        mark = agent + " " + hashlib.sha256(str(line).encode("utf-8", "replace")).hexdigest()[:12]
+        if mark in rec["said"]:
+            return False
+        rec["said"].append(mark)
+        _write(root, rec)
+        return True
 
 
 def add_runs(root, subject, n) -> int:
     """Add `n` judge runs to the slice count of `subject` and return the total (G-0640 f). A root that cannot be used gives `n`."""
     if not _usable(root) or not isinstance(subject, str) or not subject:
         return n
-    rec = _read(root)
-    total = int(rec["runs"].get(subject[:120], 0)) + n
-    rec["runs"][subject[:120]] = total
-    _write(root, rec)
-    return total
+    with _LOCK:
+        rec = _read(root)
+        total = int(rec["runs"].get(subject[:120], 0)) + n
+        rec["runs"][subject[:120]] = total
+        _write(root, rec)
+        return total

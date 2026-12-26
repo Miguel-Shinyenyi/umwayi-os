@@ -46,7 +46,7 @@ def _read_line(stream, timeout_s):
 
 @contextlib.contextmanager
 def running(login_dir, profile=None, max_calls=bedrockproxy.SLICE_CALLS, run_calls=bedrockproxy.RUN_CALLS, stop_line=None, popen=subprocess.Popen, make_token=lambda: secrets.token_urlsafe(24),
-            workdir=None, timeout_s=START_TIMEOUT_S, require_root=False, getuid=os.getuid):
+            workdir=None, timeout_s=START_TIMEOUT_S, require_root=False, getuid=os.getuid, owner=None, chown=os.chown):
     """Start the proxy, yield `{"env": {URL_ENV, TOKEN_ENV}, "usage_file": path}` and stop it on every way out. Raises ProxyUnavailable (fixed line) when
     `login_dir` is None, the root is required and the launcher is not root, the program does not start, or its first line is not the fixed line.
     `stop_line` (text) goes into the stop file: the proxy then refuses every call (the 5 percent stop)."""
@@ -59,6 +59,12 @@ def running(login_dir, profile=None, max_calls=bedrockproxy.SLICE_CALLS, run_cal
     usage, stop = os.path.join(folder, "usage.jsonl"), os.path.join(folder, "stop.txt")
     pub = tempfile.mkdtemp(prefix="umwayi-tokens-")  # G-0687e (R1-27): the one folder the project user may read: the token total of each run word, nothing else
     os.chmod(pub, 0o755)
+    if owner and separated(getuid):  # G-0691b (guide ask 5): the proxy is root and the run is the project user, so only that user (and root) may enter the folder
+        try:
+            chown(pub, owner[0], owner[1])
+            os.chmod(pub, 0o700)
+        except OSError:
+            os.chmod(pub, 0o755)  # a user that cannot own the folder: keep it readable so the run can still read its total
     tokens = os.path.join(pub, "tokens.json")
     if stop_line:
         fd = os.open(stop, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

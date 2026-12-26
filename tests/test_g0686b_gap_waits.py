@@ -191,7 +191,8 @@ class Remaining(Deadlock):
             ids = [r.id for r in taskqueue.open_tasks(self.root)]
             return len(rowpass.batch(ids, lambda i: (), 1)[1])
         before = waiting()
-        for i in range(gapfeed.PASSES_BEFORE_PARK + 1):
+        # G-0694b: a row ages only inside the DELIVER_WINDOW rows goal creation picks next, so the rows park in waves, none starves
+        for i in range(2 * (gapfeed.PASSES_BEFORE_PARK + 1)):
             gl.park_stale_rows(gl.make_ctx(self.root, out=[].append, now=T0 + i * 70))
         self.assertEqual((before, waiting()), (4, 0))
 

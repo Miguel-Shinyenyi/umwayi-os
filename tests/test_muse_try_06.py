@@ -4525,16 +4525,15 @@ class OpenModeLiftTests(_goalsupport19.GoalCase):
         self.assertEqual(lines, ["Goal G-0001 task T-01: the task budget has 20 UU left of 30 UU, less than the per-run cap of 100 UU, and the budget mode is open "  # G-0655: the line says 'less than the per-run cap', it never said 'under' it and then started with the cap
                                  "(limits.mode is open in units.yaml), so the budget does not hold the run to what is left"])
 
-    def test_step_budget_task_fully_spent_open_ends_the_task(self):
-        """G-0597 (Q-1291): nothing left in open mode: no further run starts, the task ends as task_budget_spent."""
+    def test_step_budget_task_fully_spent_open_starts_with_per_run(self):
+        """G-0694a (owner decision 2026-12-26; was G-0597 Q-1291, which ended the task): nothing left in open mode: the run starts with the per-run cap."""
         goal = self.approved(n=1)
         self._write_units("open")
         self.move(goal, "T-01", "running", "start", role="builder", agent="claude-build", spent_uu=30)
         run, lines = self._run_of(goal)
-        with self.assertRaises(_gr19._Done) as got:
-            run.step_budget("builder", "claude-build", "claude-code")
-        self.assertEqual((got.exception.outcome.exit, got.exception.outcome.word), (2, "task_budget_spent"))
-        self.assertTrue(any("no further run starts" in line for line in lines), lines)
+        cap, _before = run.step_budget("builder", "claude-build", "claude-code")
+        self.assertEqual(cap, 100)
+        self.assertFalse(any("no further run starts" in line for line in lines), lines)
 
     def test_step_budget_task_spent_capped_fails(self):
         goal = self.approved(n=1)

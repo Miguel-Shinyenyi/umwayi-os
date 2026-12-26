@@ -331,10 +331,10 @@ class RowsOfCycleEightTests(unittest.TestCase):
     def test_rc13_no_fix_try_starts_with_under_the_floor_left(self):
         from umwayi import goalloop as lp
         said = []
-        with mock.patch.object(lp, "_build_left", return_value=882), mock.patch.object(lp._DRAIN, "is_set", return_value=False):
+        with mock.patch.object(lp, "_build_left", return_value=402), mock.patch.object(lp._DRAIN, "is_set", return_value=False):
             self.assertFalse(lp.build_may_start(said.append, "fix try"))
-        self.assertEqual(said, ["Loop: no fix try starts, 882 s left, a build needs at least 900 s"])
-        with mock.patch.object(lp, "_build_left", return_value=901), mock.patch.object(lp._DRAIN, "is_set", return_value=False):
+        self.assertEqual(said, ["Loop: no fix try starts, 402 s left, a build needs at least 420 s"])  # G-0694a: floor 420 s (was 900)
+        with mock.patch.object(lp, "_build_left", return_value=421), mock.patch.object(lp._DRAIN, "is_set", return_value=False):
             self.assertTrue(lp.build_may_start(said.append, "fix try"))
 
 

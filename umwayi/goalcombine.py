@@ -309,7 +309,9 @@ def combine_text(root, goal: str, tasks) -> tuple:
         t = gs.read_task(root, goal, task)
         _t, body = goalpr.pr_text(goal, task, t, g, (), 0, story=goalpr.builder_story(root, goal, task),
                                   project=mark["name"], header=mark["header"],
-                                  status_umwayi=goalpr.status_by_umwayi(root, goal, task))
+                                  status_umwayi=goalpr.status_by_umwayi(root, goal, task),
+                                  story_fallback=goalpr.story_fallback_used(root, goal, task),  # G-0697a (Q-1394 half two)
+                                  source_note=goalpr.source_note_used(root, goal, task))
         parts.append(f"# {goal} {task}\n\n{body}")
         total += int(t.get("spent_uu") or 0)
         for c in (t.get("packet") or {}).get("checks", ()):

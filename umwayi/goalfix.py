@@ -549,6 +549,14 @@ def exit_cause_lines(root, goal, task, role, agent, cause, code, tail, usage=Fal
         for line in reversed([x for x in (tail or ()) if isinstance(x, str) and x.strip() and not x.startswith("Budget: run ")]):
             last = line.strip()  # G-0574: the settle line comes last on every run and says nothing of why
             break
+        if last and re.match(r"Agent \S{1,60} (?:exited (?:with code|by signal) \d{1,3}|finished)", last):
+            # G-0694d (e2e 35 S3-07: hermes exited 1 and 2 and the line said only `Agent u-hermes-build exited with code 1`): the last printed line is umwayi's
+            # own, so it names no reason. The helper's own last three lines (or its error lines) go in its place, as words only.
+            own = [x for x in (tail or ()) if isinstance(x, str) and x.strip() and not x.startswith("Budget: run ")
+                   and not re.match(r"\s*Agent \S{1,60} (?:exited|finished)\b", x)]
+            said = [w for w in (gs.last_line_words([x], 120, slash=True) for x in (own or [x for x in (err or ()) if isinstance(x, str)])[-3:]) if w]
+            if said:
+                last = " / ".join(said)
         why = refusalnote.exit_word(code, list(tail or ()) + list(err or ()), usage) if code == 2 else None  # G-0574: a fixed word for exit 2, never helper text
         lines = [f"Goal {goal} task {task}: the {role} run refused: "
                  + refusalnote.describe(agent, platform, cause, code if isinstance(code, int) else None, last, why=why)]

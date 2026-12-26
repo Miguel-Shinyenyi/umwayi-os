@@ -253,7 +253,7 @@ class PanelPhaseTests(OrderTests):
 
     def test_answers_that_wait_are_counted_as_not_given_a_turn(self):
         self.d._phase_s, self.d._answer_turns = {}, (0, 0)
-        with mock.patch.object(self.d, "vote_time_ok", side_effect=[True, True, False]):
+        with mock.patch.object(self.d, "vote_time_ok", side_effect=[True, True, False] + [True] * 20):  # G-0698: three asks collected, then the vote pool asks ok before each job
             self.run_phase()
         self.assertEqual(self.d._answer_turns, (2, 4))
 

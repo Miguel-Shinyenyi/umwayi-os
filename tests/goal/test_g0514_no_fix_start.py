@@ -30,14 +30,14 @@ class NoFixStartTests(tw.WaitingCase):
         with mock.patch.object(goalloop.gl, "fix_run", lambda ctx, g, t: fixed.append((g, t))):
             return self.loop_all(passes=3)
 
-    def test_a_fix_try_does_not_start_with_500_s_left_and_the_line_is_said_once(self):
-        os.environ[goalloop.LEFT_ENV] = "500"
+    def test_a_fix_try_does_not_start_with_300_s_left_and_the_line_is_said_once(self):
+        os.environ[goalloop.LEFT_ENV] = "300"  # G-0694a: the floor is 420 s (was 900)
         self.failed()
         fixed = []
         self.retry(fixed)
         self.assertEqual(fixed, [])
-        lines = [x for x in self.out if x.startswith("Loop: no fix try starts, 500 s left")]
-        self.assertEqual(lines, ["Loop: no fix try starts, 500 s left, a build needs at least 900 s"])
+        lines = [x for x in self.out if x.startswith("Loop: no fix try starts, 300 s left")]
+        self.assertEqual(lines, ["Loop: no fix try starts, 300 s left, a build needs at least 420 s"])
         self.assertNotIn("starts by itself", self.text())
 
     def test_enough_time_left_starts_the_fix_try(self):
@@ -70,7 +70,7 @@ class NoFixStartTests(tw.WaitingCase):
         self.assertFalse(r)
         run.assert_not_called()
         self.assertEqual(held, set())
-        self.assertEqual(out, ["Loop: no fix try starts, 100 s left, a build needs at least 900 s"])
+        self.assertEqual(out, ["Loop: no fix try starts, 100 s left, a build needs at least 420 s"])
 
     def test_a_try_cut_by_a_signal_is_not_counted_as_failed(self):
         goal = self.failed()

@@ -84,7 +84,8 @@ class Park(Deadlock):
         goal = self.new_wait()
         self.assertTrue(self.hand(goal))
         self.assertIsNone(gl.handled_gap(self.root, goal, "T-01", "fix_cap"))
-        for i in range(gapfeed.ROUNDS_BEFORE_PARK + 1):
+        # G-0698: a row ages only inside the first DELIVER_WINDOW rows (G-0694b), so the rows behind it are parked in a later set of rounds
+        for i in range(2 * (gapfeed.ROUNDS_BEFORE_PARK + 1)):
             self.sweep(T0 + i * gapfeed.ROUND_S)
         self.assertEqual(gapfeed.open_count(self.root), 0)
         self.assertTrue(self.hand(goal))

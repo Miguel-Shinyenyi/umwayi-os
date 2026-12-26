@@ -17,8 +17,14 @@ from __future__ import annotations
 import datetime
 import json
 import re
+import threading
 import time
 from pathlib import Path
+
+try:  # as umwayi/budget.py: flock is the lock between the programs of one run
+    import fcntl
+except ImportError:  # pragma: no cover  (not on Windows)
+    fcntl = None
 
 ENV = "UMWAYI_RESEARCH"
 DIR = ".umwayi/research"
@@ -130,17 +136,52 @@ def missing_ids(root, ids) -> list:
     return [r for r in ids if r not in have]
 
 
+_STORE_LOCK = threading.RLock()  # G-0697b: two votes at the same time must not take the same next id nor lose a topic count
+
+
+class _store_lock:
+    """G-0697b: one writer at a time: an in-process lock (threads) and a flock on a file of the store folder (programs). A lock file that
+    cannot be made leaves only the thread lock. Method: POSIX flock(2) advisory exclusive lock, held across read, choose and write."""
+
+    def __init__(self, root):
+        self.root, self.fd = root, None
+
+    def __enter__(self):
+        _STORE_LOCK.acquire()
+        try:
+            if fcntl is not None:
+                folder(self.root).mkdir(parents=True, exist_ok=True)
+                self.fd = open(folder(self.root) / ".store.lock", "a")
+                fcntl.flock(self.fd, fcntl.LOCK_EX)
+        except OSError:
+            self.fd = None
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            if self.fd is not None:
+                fcntl.flock(self.fd, fcntl.LOCK_UN)
+                self.fd.close()
+        except OSError:
+            pass
+        finally:
+            _STORE_LOCK.release()
+        return False
+
+
 def append(root, topic: str, source: str, excerpt: str, who: str, today: str) -> dict:
-    """Store one item under the next id and return it. Refused: a secret, a bad source, a full store."""
-    items = load(root)
-    if len(items) >= MAX_ITEMS:
-        raise ResearchError("research: the store is full")
-    nxt = max([int(i["id"][2:]) for i in items] + [0]) + 1
-    item = validate({"id": f"R-{nxt:04d}", "topic": topic, "source": source, "date": today, "excerpt": excerpt, "who": who})
+    """Store one item under the next id and return it. Refused: a secret, a bad source, a full store. G-0697b: the choice of the id and the
+    write are one step under `_store_lock`."""
     from umwayi.fsutil import atomic_write
-    folder(root).mkdir(parents=True, exist_ok=True)
-    atomic_write(folder(root) / f"{item['id']}.json", (json.dumps(item, sort_keys=True) + "\n").encode("utf-8"))
-    return item
+    with _store_lock(root):
+        items = load(root)
+        if len(items) >= MAX_ITEMS:
+            raise ResearchError("research: the store is full")
+        nxt = max([int(i["id"][2:]) for i in items] + [0]) + 1
+        item = validate({"id": f"R-{nxt:04d}", "topic": topic, "source": source, "date": today, "excerpt": excerpt, "who": who})
+        folder(root).mkdir(parents=True, exist_ok=True)
+        atomic_write(folder(root) / f"{item['id']}.json", (json.dumps(item, sort_keys=True) + "\n").encode("utf-8"))
+        return item
 
 
 def words(text: str) -> frozenset:
@@ -297,17 +338,19 @@ def topic_cap_hit(root, topic: str, today: str) -> bool:
 
 
 def note_topic(root, topic: str, today: str) -> None:
-    """G-0687e (R3-11): count the topic among today's new topics (once). A write fault is ignored: the cap then counts less, never blocks."""
+    """G-0687e (R3-11): count the topic among today's new topics (once). A write fault is ignored: the cap then counts less, never blocks.
+    G-0697b: the read and the write are one step under `_store_lock`, so two topics at the same time are both counted."""
     from umwayi.fsutil import atomic_write
-    got = _caps(root, today)
-    key = _topic_key(topic)
-    if key in got:
-        return
-    try:
-        folder(root).mkdir(parents=True, exist_ok=True)
-        atomic_write(folder(root) / CAPS, (json.dumps({"day": today, "topics": got + [key]}, sort_keys=True) + "\n").encode("utf-8"))
-    except OSError:
-        pass
+    with _store_lock(root):
+        got = _caps(root, today)
+        key = _topic_key(topic)
+        if key in got:
+            return
+        try:
+            folder(root).mkdir(parents=True, exist_ok=True)
+            atomic_write(folder(root) / CAPS, (json.dumps({"day": today, "topics": got + [key]}, sort_keys=True) + "\n").encode("utf-8"))
+        except OSError:
+            pass
 
 
 def set_state(root, topic: str, possible: bool, reason: str, today: str, now=None) -> None:

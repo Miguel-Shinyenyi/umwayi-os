@@ -41,6 +41,9 @@ class _Run:
     def say(self, line):
         self.said.append(line)
 
+    def say_sweep(self, n):  # G-0697a: check_start says the sweep line through this member (G-0696a)
+        self.said.append(gr.WORKTREE_SWEEP_LINE.format(n=n))
+
     def finish(self, cause, **kw):
         self.finished.append(cause)
         raise _Done(cause)

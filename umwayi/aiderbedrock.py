@@ -202,7 +202,12 @@ def prepare(private_dir, task, model, proxy) -> dict:
 def shown(text, worktree) -> str:
     """G-0557: the output of an Aider run as it goes to the log of the run: scrubbed by `scribe.scrub_message`, the worktree path shortened."""
     text = text if isinstance(text, str) else ""
-    return scribe.scrub_message(text, limit=len(text) + 64, worktree=str(worktree))
+    # G-0694d (e2e 35 S2-07: five Aider runs ended exit 0 with no change and the log held only the banner): `scrub_message` turns every newline into
+    # a space, so the whole output was ONE line and the reader kept its first 200 characters, the banner. The lines are marked with a printable sign
+    # before the scrub (a secret name still takes the word after it, across the sign too) and split again after it, so the tail holds Aider's LAST lines.
+    sign = " ⏎ "
+    flat = scribe.scrub_message(sign.join(text.splitlines()), limit=len(text) * 3 + 64, worktree=str(worktree))
+    return "\n".join(x.strip() for x in flat.split("⏎"))
 
 
 OUTSIDE_FAIL = "Harness run failed: outside_edit. Aider wrote outside the worktree (each change was reverted where it could be)"  # G-0565: one fixed line, exit 2

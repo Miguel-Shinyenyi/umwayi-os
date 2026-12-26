@@ -43,7 +43,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from deploy import judgelog, notify, projects as pj, rootstate, safety, seed, shadow, testmode
+from deploy import judgelog, notify, projects as pj, rootstate, safety, seed, shadow, testmode, votepool
 from umwayi import budget, fsutil, headroom, logbook, rolerotation, trouble
 from umwayi.errors import UmwayiError
 
@@ -114,7 +114,7 @@ MAX_LOOP_RESTARTS = 3  # restarts of the loop in one slice, so a loop that exits
 CI_POLL_S = 30  # G-0686c (R3-07): the wait between two looks at the checks of a pull request the panel waits for
 CI_WAIT_MAX_S = 600  # G-0686c: the longest the panel waits for the checks of one pull request in one look
 CI_WAIT_MARGIN_S = 60  # G-0686c: the panel stops waiting for checks this long before the slice ends, so the merge step still has time
-BUILD_MIN_S = 900  # G-0615: the loop's MIN_BUILD_START_S (umwayi/goalloop.py): fewer seconds left and no build starts
+BUILD_MIN_S = 420  # G-0615: the loop's MIN_BUILD_START_S (umwayi/goalloop.py): fewer seconds left and no build starts. G-0694a: 900 before; the loop measures its own runs from here
 LEFT_ENV = "UMWAYI_LOOP_LEFT_S"  # G-0501: umwayi/goalloop.py reads it: the seconds left before the loop's deadline when the loop starts
 LINE_LOOP_NO_AGAIN = "Loop: not started again, the day's budget is spent (open mode is off)"  # G-0499
 LINE_LOOP_AGAIN = "Loop: started again for the rest of the slice ({n} s left)"
@@ -124,6 +124,7 @@ QUEUE_AGE_SLICES = 2
 LINE_QUEUE_LATER = "Panel: the queue decisions wait for the reserved end of a slice (the loop was ended early; {n} of {m})."
 VOTE_SHARE = 0.6  # G-0453: the panel's vote steps after a slice (and the one before it) use at most this share of slice_seconds
 LINE_VOTE_TIME = "Panel: vote time used up for this slice ({n} s), the rest waits for the next slice."
+LINE_VOTE_FAULT = "Panel: a vote of one %s ended with a fault (%s); the counts and the later lists are kept and the pass goes on."  # G-0697b
 LINE_SKIP = "Panel skipped {kind} {ident}: {word}."  # G-0538: one line per waiting item and slice; ids and a fixed word only
 MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper runs
 REVET_MAX_DAYS = 3  # G-0401 (Q-1155): a plan that waited longer than this is stopped by the panel at the start of a slice
@@ -1294,6 +1295,11 @@ class Driver:
         if skips:  # G-0525: e2e 16 said `answers 0 of 2` and not why
             self.out("Panel answers not taken: " + ", ".join(skips[:8]) + (f", and {len(skips) - 8} more" if len(skips) > 8 else "") + ".")  # G-0653: none is dropped
             whys = [w for w in getattr(self, "_answer_whys", []) if self.said_once("why:" + w)]  # G-0666b: each reason once per slice, not again in every pass
+            from deploy import panelstep as _ps
+            again, whys = _ps.split_whys(whys)  # G-0696b (S3-14, e2e35 line 1667): the earlier line filed such a task under "handled by the panel"
+            if again:
+                self.out("Panel answers that need nobody, the loop or the panel starts them again by itself: " + "; ".join(again[:8])
+                         + (f"; and {len(again) - 8} more" if len(again) > 8 else "") + ".")
             if whys:  # G-0610: why a voted wait stays with the owner, one fixed phrase per task
                 self.out("Panel answers left to the owner, why: " + "; ".join(whys[:8]) + (f"; and {len(whys) - 8} more" if len(whys) > 8 else "") + ".")
             self._answer_whys = []
@@ -1520,7 +1526,7 @@ class Driver:
         """G-0510 (guide G-0371 point 1): one fixed line per slice that says the budget mode, so an open mode is not forgotten. The
         per run ceiling is the owner's `limits.per_run`. A report line never stops the slice."""
         try:
-            from umwayi import gapfeed, needsyou, units
+            from umwayi import gapfeed, goalfix, needsyou, units
             ceiling = units.load(self.root, self.today()).limits["per_run"]
             self.out(self.worst_case_line(units.load(self.root, self.today()).limits, budget.open_mode(self.root, self.today())))  # G-0684b
             if budget.open_mode(self.root, self.today()):
@@ -1532,10 +1538,18 @@ class Driver:
                 self.out(f"Budget mode: open (limits.mode in units.yaml); a task may end over its limit by up to one run, "
                          f"the per run ceiling is {ceiling} UU; worst case of panel renewals: {task_worst} UU for one task of {big} UU "
                          f"({needsyou.MAX_RECHECKS + 1} allowances, each ends at most one run of {ceiling} UU over), {task_worst * gapfeed.MAX_OPEN} UU for a slice "
-                         f"with {gapfeed.MAX_OPEN} open gap rows")
+                         f"with {gapfeed.MAX_OPEN} open gap rows; with {goalfix.MAX_TRIES} free fix tries in each allowance "
+                         f"(a yes of the panel starts them again): {budget.task_worst_case_uu(big, ceiling, needsyou.MAX_RECHECKS, True, None, goalfix.MAX_TRIES)} UU")  # G-0690h (G-0397 ask 1)
             else:
+                # G-0690h (guide G-0397 ask 1): the capped line states its worst case too, from the same function as the open one
+                from umwayi import bedrockgate, taskuu
+                big = min(taskuu.SIZE_FALLBACK_UU["9+"], taskuu.CEILING_UU)
+                day, k = units.load(self.root, self.today()).limits["per_day"], goalfix.MAX_TRIES
                 self.out(f"Budget mode: capped (limits.mode in units.yaml); every counted limit stops a run, "
-                         f"the per run ceiling is {ceiling} UU")
+                         f"the per run ceiling is {ceiling} UU; worst case: {budget.task_worst_case_uu(big, ceiling, needsyou.MAX_RECHECKS, False, day)} UU "
+                         f"for one task of {big} UU ({budget.task_worst_case_uu(big, ceiling, needsyou.MAX_RECHECKS, False, day, k)} UU with {k} fix tries), "
+                         f"never more than the day cap of {day} UU; open mode would allow {budget.task_worst_case_uu(big, ceiling, needsyou.MAX_RECHECKS, True)} UU; "
+                         f"the Bedrock stop at {bedrockgate.STOP_PERCENT} percent of the credits ends Bedrock runs first")
         except Exception:  # noqa: BLE001
             pass
 
@@ -2107,6 +2121,15 @@ class Driver:
             return True
         return stop - self.mono() >= BUILD_MIN_S
 
+    def _say_cannot_move(self, gapfeed, goal, task) -> None:
+        """G-0694e (S3-02, e2e35: `Vote skipped` 12 times for the same waits): the line goes through the slice memory (`saidmemo.once`), so the loops and the
+        passes of one slice say it once for a task while its words stay the same; the per Driver memory stays as the first guard."""
+        from umwayi import saidmemo
+        line = gapfeed.LINE_CANNOT_MOVE % (goal, task, gapfeed.open_count(self.root), gapfeed.MAX_OPEN, gapfeed.holders(self.root))
+        shown = saidmemo.once(self.root, f"vote_skipped:{goal}:{task}", line, int(time.time()), environ=self.environ)
+        if shown:
+            self.out(shown)
+
     def vote_time_ok(self) -> bool:
         """G-0453: True while the vote steps of this slice have time: VOTE_SHARE of slice_seconds, counted from the first call.
         The first call that finds it used up says one fixed line, and every later call is False with no more text."""
@@ -2178,11 +2201,12 @@ class Driver:
                     more["also"] = tuple(also)  # G-0538: the guide of the goal record sat out of the plan too
                 return more
 
-            def vote_plan(goal, guide, rc, also=()):
-                jl = judgelog.JudgeLog(self.out)  # G-0385 (Q-1129): what each judge did is said, for the default judge run only
-                what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw, **more_of(guide, also),
+            def vote_plan(goal, guide, rc, also=(), out=None):
+                out = out or self.out  # G-0696b (S3-19): a vote that runs beside another keeps its lines in its own `out` (deploy/votepool.py)
+                jl = judgelog.JudgeLog(out)  # G-0385 (Q-1129): what each judge did is said, for the default judge run only
+                what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **dict(kw, out=out), **more_of(guide, also),
                                                 **({"run": jl.run, "recheck_ok": rc} if plan is None else {}))
-                self.out(panelstep.plan_verdict_line(str(self.root), goal, what))  # G-0538, G-0653: one line, the verdict and where the plan went
+                out(panelstep.plan_verdict_line(str(self.root), goal, what))  # G-0538, G-0653: one line, the verdict and where the plan went
                 jl.summary(f"goal {goal}")
                 if auto and what == "replan":
                     self.stop_refused_plan(goal, why="its plan was refused and is made again from its row")  # G-0437
@@ -2190,10 +2214,11 @@ class Driver:
                     self.stop_refused_plan(goal)
                 return what
 
-            def vote_answer(goal, task, builder, rc):
-                jl = judgelog.JudgeLog(self.out)
+            def vote_answer(goal, task, builder, rc, out=None):
+                out = out or self.out  # G-0696b (S3-19)
+                jl = judgelog.JudgeLog(out)
                 more = {"builders": tuple(self.p.builders)} if getattr(self.p, "builders", ()) and answer is None else {}  # G-0437
-                what = (answer or panelstep.answer)(str(self.root), goal, task, builder, list(self.p.panel), **kw, **more,
+                what = (answer or panelstep.answer)(str(self.root), goal, task, builder, list(self.p.panel), **dict(kw, out=out), **more,
                                                     **({"run": jl.run, "recheck_ok": rc} if answer is None else {}))
                 jl.summary(f"goal {goal} task {task}")
                 if auto and what == "answered_yes":
@@ -2205,6 +2230,7 @@ class Driver:
             hold.later = True  # G-0618: `panelstep` says `the rechecks of this slice` for this gate, not `the slice time is used up`
 
             asked_n = 0
+            answer_batch, plan_batch = [], []
             answers_from = self.mono()  # G-0485
             if do_answers:
                 self._answer_turns = (0, sum(1 for st in (state.tasks or {}).values() if st == "needs owner"))  # G-0485
@@ -2250,15 +2276,28 @@ class Driver:
                     self._answer_skips.append(f"{goal} {task} {full}")
                     if (goal, task) not in self.__dict__.setdefault("_cannot_move_said", set()):
                         self._cannot_move_said.add((goal, task))
-                        self.out(gapfeed.LINE_CANNOT_MOVE % (goal, task, gapfeed.open_count(self.root), gapfeed.MAX_OPEN, gapfeed.holders(self.root)))
+                        gapfeed.say_cannot_move_once(self.root, goal, task, self.out)  # G-0694b (S3-03): once across passes, not each slice
                     continue
                 if not self.vote_time_ok():
                     break
-                done += 1
-                asked_n += 1
+                asked_n += 1  # G-0696b (S3-19): the asks are collected here and voted side by side after the loop (deploy/votepool.py)
+                answer_batch.append((goal, task, builder))
+            if answer_batch:
+                vfaults: list = []  # G-0697b: a job fault is said and the counts and later lists are finished
+                ran = votepool.run([(lambda o, g=g, t=t, b=b: vote_answer(g, t, b, hold, o)) for g, t, b in answer_batch],
+                                   votepool.workers(self.environ), self.out, ok=self.vote_time_ok, faults=vfaults)
+                for e in vfaults:
+                    self.out(LINE_VOTE_FAULT % ("answer", type(e).__name__))
+                for (g, t, b), what in zip(answer_batch, ran):
+                    if what is votepool.FAULT:
+                        continue
+                    if what is votepool.SKIPPED:
+                        asked_n -= 1
+                        continue
+                    done += 1
+                    if what == panelstep.DEFERRED:
+                        later.append(("answer", g, t, b))
                 self._answer_turns = (asked_n, self._answer_turns[1])
-                if vote_answer(goal, task, builder, hold) == panelstep.DEFERRED:
-                    later.append(("answer", goal, task, builder))
             if do_answers:
                 ph = self.__dict__.setdefault("_phase_s", {})
                 ph["answers"] = ph.get("answers", 0) + (self.mono() - answers_from)
@@ -2304,10 +2343,23 @@ class Driver:
                         if f"plan:{rest}" not in voted:
                             self.skip_say("plan", rest, "no_build_time")
                     break
-                done += 1
                 plans_n += 1
-                if vote_plan(goal, guide, hold, also) == panelstep.DEFERRED:
-                    later.append(("plan", goal, None, (guide, also)))
+                plan_batch.append((goal, guide, also))  # G-0696b (S3-19): voted side by side after the loop
+            if plan_batch:
+                vfaults: list = []  # G-0697b: as for the answers above
+                ran = votepool.run([(lambda o, g=g, gd=gd, a=a: vote_plan(g, gd, hold, a, o)) for g, gd, a in plan_batch],
+                                   votepool.workers(self.environ), self.out, ok=self.vote_time_ok, faults=vfaults)
+                for e in vfaults:
+                    self.out(LINE_VOTE_FAULT % ("plan", type(e).__name__))
+                for (g, gd, a), what in zip(plan_batch, ran):
+                    if what is votepool.FAULT:
+                        continue
+                    if what is votepool.SKIPPED:
+                        plans_n -= 1
+                        continue
+                    done += 1
+                    if what == panelstep.DEFERRED:
+                        later.append(("plan", g, None, (gd, a)))
             if do_rest:
                 ph = self.__dict__.setdefault("_phase_s", {})
                 ph["plans"] = ph.get("plans", 0) + (self.mono() - plans_from)
@@ -2355,10 +2407,20 @@ class Driver:
         self.step_until(None)
         total = self._tally("votes", done) or done  # G-0618: the slice total over every pass and program, as the words say
         if done or total != getattr(self, "_votes_said", None):  # G-0671m (B40): a pass that voted nothing and left the total as it was says nothing again
-            self.out(f"Panel: {total} votes this slice" + (f" ({done} in this pass)" if total != done else ""))  # G-0344 point 4: each vote spends helper allowance, so the count is said
+            self._say_votes(total, done)
         self._votes_said = total
         self._rows_line()
         return done
+
+    def _say_votes(self, total, done) -> None:
+        """G-0344 point 4: each vote spends helper allowance, so the count is said. G-0696a (S3-04, e2e35: `Panel: 0 votes this slice` at every pass): a
+        pass that voted nothing says the same count once for the slice, whatever Driver object or program prints it (`saidmemo.once`)."""
+        line = f"Panel: {total} votes this slice" + (f" ({done} in this pass)" if total != done else "")
+        if not done:
+            from umwayi import saidmemo
+            line = saidmemo.once(self.root, "panel_votes", line, int(time.time()), environ=self.environ)
+        if line:
+            self.out(line)
 
     def _tally(self, key, n) -> int:
         """G-0618: add `n` to the slice count `key` (`deploy/judgeslice.py`) and return the slice total; with no file, `n`."""
@@ -2396,7 +2458,7 @@ class Driver:
             self._answer_skips.append(f"{goal} {task} {gapfeed.WORD_CANNOT_MOVE}")
             if (goal, task) not in self.__dict__.setdefault("_cannot_move_said", set()):
                 self._cannot_move_said.add((goal, task))
-                self.out(gapfeed.LINE_CANNOT_MOVE % (goal, task, gapfeed.open_count(self.root), gapfeed.MAX_OPEN, gapfeed.holders(self.root)))
+                gapfeed.say_cannot_move_once(self.root, goal, task, self.out)  # G-0694b (S3-03)
             return True
         except Exception:  # noqa: BLE001  a help: with a fault the vote is taken as before
             return False

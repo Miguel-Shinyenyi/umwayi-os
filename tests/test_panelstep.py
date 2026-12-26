@@ -16,7 +16,8 @@ YES = ("  - id: {id}\n    title: the panel may\n    text: Allowed.\n    verdict:
 class Case(rs.RunCase):
     def setUp(self):
         super().setUp()
-        self.facts = {"paths": ["docs/a.md"], "merged": False, "mergeable": True, "ci_green": True, "diff": "+ one added line\n"}
+        # G-0698: the fixture change is a test file, not docs only (a docs only change is never rejected tests_missing)
+        self.facts = {"paths": ["tests/test_a.py"], "merged": False, "mergeable": True, "ci_green": True, "diff": "+ one added line\n"}
         self.heads = [HEAD, HEAD]
         self.merges, self.asked, self.posts, self.said, self.naps = [], [], [], [], 0
         self.answers = {}
@@ -27,12 +28,12 @@ class Case(rs.RunCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def allow(self, action="goal_merge", cls="docs"):
+    def allow(self, action="goal_merge", cls="tests"):
         more = f"      class: {cls}\n" if cls else ""
         with open(self.root / "rules.yaml", "a", encoding="utf-8") as f:
             f.write(YES.format(id=f"{action}-{cls or 'any'}", type=action, more=more))
 
-    def shadow_rows(self, n=20, cls="docs"):
+    def shadow_rows(self, n=20, cls="tests"):
         with open(self.shadow, "a", encoding="utf-8") as f:
             for i in range(1, n + 1):
                 f.write(json.dumps(panel.shadow_row(1000 + i, cls, "merge", True)) + "\n")
@@ -122,10 +123,10 @@ class MergeTests(Case):
         self.facts["ci_green"] = False
         self.assertEqual(go(needed=0)[0], "not_merged")
         self.facts["ci_green"] = True
-        self.facts["paths"] = ["docs/a.md", "rules.yaml"]
+        self.facts["paths"] = ["tests/test_a.py", "rules.yaml"]
         self.assertEqual(go(needed=0), ("not_merged", panel.never_delegated(self.facts["paths"])))
         self.assertTrue(panel.never_delegated(self.facts["paths"]))
-        self.facts["paths"] = ["docs/a.md"]
+        self.facts["paths"] = ["tests/test_a.py"]
         self.answers = {"muse-code": "reject"}
         self.assertEqual(go(needed=0)[0], "not_merged")
         self.answers = {}
@@ -138,7 +139,7 @@ class MergeTests(Case):
         cases = {
             "gate_asks": lambda: self.shadow_rows(),  # no Yes rule of the owner
             "shadow_not_enough": lambda: (self.allow(), self.shadow_rows(19)),
-            "guard_list": lambda: (self.ready(), self.facts.update(paths=["docs/a.md", "rules.yaml"])),
+            "guard_list": lambda: (self.ready(), self.facts.update(paths=["tests/test_a.py", "rules.yaml"])),
             "ci_not_green": lambda: (self.ready(), self.facts.update(ci_green=False)),
             "conflict": lambda: (self.ready(), self.facts.update(mergeable=False)),
             "already_merged": lambda: (self.ready(), self.facts.update(merged=True)),
@@ -184,7 +185,7 @@ class MergeTests(Case):
         (self.root / panelstep.VETO_FILE).unlink()
         self.asked.clear()
         self.heads = [HEAD, HEAD]
-        self.facts["paths"] = ["docs/a.md", "rules.yaml"]
+        self.facts["paths"] = ["tests/test_a.py", "rules.yaml"]
         self.facts["ci_green"] = True
         result, _word = self.merge()
         self.assertEqual(result, "not_merged")
@@ -337,7 +338,7 @@ class MergeTests(Case):
                      "tools/merge_main.py", "deploy/safety.py", ".env", ".kiro/specs/umwayi-os/requirements.md"):
             self.asked.clear()
             self.heads = [HEAD, HEAD]
-            self.facts["paths"] = ["docs/a.md", path]
+            self.facts["paths"] = ["tests/test_a.py", path]
             result, word = self.merge()
             self.assertEqual((result, self.merges, self.asked), ("not_merged", [], []), path)
             self.assertIsNotNone(word)
