@@ -197,6 +197,8 @@ KINDS = {
 }
 # Kinds added after the table above, in the same (spec, real) form. The reader and the writer accept KINDS and these.
 ADDED_KINDS = {
+    # Q-1437: the one renewal of an ask nobody answered in shadow mode (the logbook has the deadline; this is the task's own trace)
+    "approval_renewed": ({"kind": _word}, True),
     # G-0014: the guide's check answer in fixed words only: the verdict, the why word and the check numbers, never its reason
     "guide_check": ({"verdict": lambda v: v in CHECK_VERDICTS, "why": _guide_why, "checks": _guide_checks}, True),
     # G-0036: one fix try of a task and how it ended (docs/goal-fix-loop-design.md); goalfix counts the failed ones

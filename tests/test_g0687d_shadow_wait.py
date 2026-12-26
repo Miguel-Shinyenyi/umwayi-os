@@ -50,6 +50,8 @@ class ShadowDeadlineTests(GoalCase):
         self.clock.advance(gs.PANEL_GRACE_S)
         for r in taskqueue.open_tasks(self.root):
             taskqueue.close(self.root, r.id, self.when, reason="test: no panel work")
+        self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [])  # Q-1437 (on purpose): the first expiry renews once
+        self.clock.advance(2 * 3600 + gs.PANEL_GRACE_S)
         self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [(goal, "T-01")])  # no person: the panel's time ends in a denial
 
 

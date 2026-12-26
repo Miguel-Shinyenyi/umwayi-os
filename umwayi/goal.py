@@ -222,9 +222,12 @@ def _housekeeping(ctx, holding=False, supervisor=False):
     G-0120: the run lock is probed only when a task is running, because the probe holds it for a moment and a task run that
     starts just then would be refused."""
     gs.repair(ctx.root, when=ctx.when, now=ctx.now)
-    for goal, task in gs.deny_expired(ctx.root, when=ctx.when, now=ctx.now):
+    notes = []
+    for goal, task in gs.deny_expired(ctx.root, when=ctx.when, now=ctx.now, notes=notes):
         if not task:
             gr.remove_plan_worktree(ctx.env(), goal)
+    for line in notes:  # Q-1437: one named line per ask renewed once and per ask that ended after its renewal
+        ctx.say(line)
     if supervisor or (gs.find_lost(ctx.root, holding=True) and gr.run_free(ctx.root)):
         lost = gs.mark_lost(ctx.root, when=ctx.when, now=ctx.now, holding=holding)
         taskqueue.add_lost(ctx.root, gs.stopped_of(ctx.root, lost), ctx.when)  # a task that goes on needs no row
@@ -3327,7 +3330,7 @@ MAP_ROLES = ("builder", "tester", "guide")
 MAP_EVENT_TEXT = {
     "state": "state changed", "started": "a helper started", "output": "the helper wrote output",
     "error": "the helper hit an error", "fingerprint": "the work tree changed",
-    "approval_requested": "the owner was asked", "approval_answered": "the owner answered",
+    "approval_requested": "the owner was asked", "approval_renewed": "the ask was renewed once", "approval_answered": "the owner answered",
     "check_result": "a check gave its verdict", "skipped": "a log line was skipped", "stopped": "the task was stopped",
     "worktree": "a worktree was made or removed",
 }
