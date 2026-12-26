@@ -181,14 +181,16 @@ class FailedTaskTests(AllCase):
 
     def test_a_failed_task_that_halts_its_goal_is_fed_to_goal_creation_once(self):
         # G-0502: a failed task that stays failed is a gap, like a wait (G-0495): one queue row, once per goal, task and reason
-        from umwayi import taskqueue
+        # G-0711b (E38-19): a task with a fix try left is the loop's work and makes no gap row; only a task all its tries were used on halts its goal
+        from umwayi import goalfix, taskqueue
         first, _second = self.g_ready(2), self.g_ready(1)
         self.endings[first] = "failed"
-        self.loop_all()
-        self.loop_all()
+        with mock.patch.object(goalfix, "failed_tries", lambda events: goalfix.MAX_TRIES):
+            self.loop_all()
+            self.loop_all()
         rows = [r for r in taskqueue.open_tasks(self.root) if " parked as " in r.title]
         self.assertEqual(len(rows), 1, self.text())
-        self.assertIn(f"{first} T-01 parked as failed_", rows[0].title)
+        self.assertIn(f"{first} T-01 parked as fix_cap", rows[0].title)  # the reason a capped task is parked under (G-0711b)
 
     def test_an_error_that_leaves_no_failed_record_still_ends_the_loop(self):
         self.g_ready(1)

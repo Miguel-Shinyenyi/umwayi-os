@@ -199,7 +199,7 @@ class LogbookHolderStep(unittest.TestCase):
             with logbook._lock(root, "append_with"):
                 with self.assertRaises(UmwayiError) as cm:
                     logbook.check_writable(root, "2026-12-26")
-            self.assertRegex(str(cm.exception), r"another umwayi command \(PID [0-9]+, step append_with\) holds the logbook lock")
+            self.assertRegex(str(cm.exception), r"another umwayi command \(PID [0-9]+, step append_with(?:, command [A-Za-z0-9_. -]{1,23})?\) holds the logbook lock")  # E38-36: the command word is optional (it is the process's own name)
 
     def test_a_lock_file_without_a_step_keeps_the_old_words(self):
         with tempfile.TemporaryDirectory() as d:

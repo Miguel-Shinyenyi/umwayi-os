@@ -65,7 +65,11 @@ class WhyTests(rs.RunCase):
             out = self.run_task(goal, "T-01", [{"steps": [], "spend": 1}])
         self.assertEqual(out.state, "failed")
         self.assertIn("builder error output: the helper could not sign in", self.why(goal))
-        self.assertNotIn("could not sign in", self.everything_else())
+        # G-0711b (E38-20, owner order: the refusal line names the helper's last words when it printed none): the printed line carries them as words;
+        # the logbook and the queue still do not
+        q = self.root / "queue.md"
+        self.assertNotIn("could not sign in", self.logbook_text() + (q.read_text(encoding="utf-8") if q.exists() else ""))
+        self.assertIn("last line: the helper could not sign in", "\n".join(self.out))
 
     def test_a_task_that_passes_writes_no_why_file(self):
         goal = self.approved(1)
