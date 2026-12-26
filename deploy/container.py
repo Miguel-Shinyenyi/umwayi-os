@@ -108,8 +108,31 @@ def fault_words(exc) -> str:
     return f"{name} errno {errno}" if errno is not None else name
 
 
+TERM_GRACE_S = 20  # G-0711d (E38-42): the wait between SIGTERM and SIGKILL when a run passes its timeout (as a pod's grace period does)
+
+
 def _run(argv, **kw):
-    return subprocess.run(_found(argv), check=False, **kw).returncode
+    """The exit code of `argv`. G-0711d (E38-42): with a `timeout` the child gets SIGTERM first, so the driver's handler says the end lines, and
+    SIGKILL only after `TERM_GRACE_S` s; `subprocess.run(timeout=)` sent SIGKILL at once, so that handler never ran. The timeout still raises
+    `subprocess.TimeoutExpired`, as before."""
+    timeout = kw.pop("timeout", None)
+    if timeout is None:
+        return subprocess.run(_found(argv), check=False, **kw).returncode
+    proc = subprocess.Popen(_found(argv), **kw)
+    try:
+        return proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.terminate()
+        try:
+            proc.wait(timeout=TERM_GRACE_S)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        raise
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        raise
 
 
 def user_exists(name: str) -> bool:

@@ -87,6 +87,7 @@ LANE_ENV = "UMWAYI_LANE"  # umwayi/goalloop.py: "plan" or "build"; the driver of
 MAX_PLAN_TRIES = 3  # how often one driver tries again to approve a plan both judges accepted and that still waits
 END_LINES_BEFORE_S = 300  # G-0711a (E38-42): the slice end lines are said before the late panel steps when the slice deadline is this near
 MAX_IDLE_VOTE_PASSES = 8  # G-0711a (E38-41): review passes of one slice, the one at the end ask included
+AMEND_EARLY_KEY = "amend_lane_early"  # G-0711d: the slice file key of the review lane's one run of the amendment lane
 MAX_REVIEW_ROUNDS = 4  # G-0711a (E38-46): rounds of the review lane's steps in one pass, so new pull requests are read between queue rows
 REVIEW_GRACE_S = 120  # G-0711a: the review lane may run this long past the slice deadline to end its last vote
 REVIEW_WAIT_S = 3600  # the longest the steps after a slice wait for the review lane of that slice
@@ -174,8 +175,7 @@ MAX_SEAT_LINES = 20  # different lines kept
 LANE_END = re.compile(r"Loop: (?:goal \S+ task \S+ run ended|fix try [0-9] of goal \S+ task \S+ ended) after ([0-9]{1,6}) s.*\(loop ([a-z]{2,8}-[0-9]{1,2})\)")
 VOTE_LINE = re.compile(r"Panel vote of .{1,200}?; ([0-9]{1,3}) asks?")
 MAX_RUN_ROWS = 5000
-SAME_PLATFORM_LINE = "Panel: no two platforms are free for "  # G-0709p2 (G-0402 ask 4): the first words of shadow.LINE_SAME_PLATFORM; a test holds the two equal
-SAME_PLATFORM_LINE = "Panel: no two platforms are free for "  # G-0709p2 (G-0402 ask 4): the first words of shadow.LINE_SAME_PLATFORM; a test holds the two equal
+SAME_PLATFORM_LINE = shadow.SAME_PLATFORM_START  # G-0709p2 (G-0402 ask 4), G-0711d: the one constant of deploy/shadow.py, so the counter and the line cannot drift
 LINE_APPLIED_NONE = "Amendments applied: none."
 SEAT_SHOWN = 5
 STALE_DAYS = 14  # a goal with a stopped or failed task and no logbook event for this long is stale
@@ -1596,8 +1596,9 @@ class Driver:
     def _panel_steps(self, loop_s, panel_from, restarts=0) -> None:
         self.out("Panel steps: after the loop" if not restarts else f"Panel steps: after loop restart {restarts}")  # G-0671m (B40): each pass has a header, the last ones had none
         self.vote_waiting(phase="answers")  # G-0476: the needs you answers first: a builder waits on each
-        self._timed("amendments", self.amend_lane)  # G-0702b (E36-01): a call that no rule matches, counted, becomes a vote on a new Yes rule; Q-1441: timed
         self._timed("pull requests", lambda: (self.judge_new(), self.merge_judged()))
+        if not self.amend_done_early():  # G-0711d (E38-44): the review lane runs the amendment lane right after the pull requests, before the queue rows use up the seats
+            self._timed("amendments", self.amend_lane)  # G-0702b (E36-01): a call that no rule matches, counted, becomes a vote on a new Yes rule; Q-1441: timed
         self.vote_waiting(phase="first")  # G-0476: then the plans and the queue decisions (G-0485: it times both itself)
         if self.end_lines_due():  # G-0711a (E38-42): the proof lines come before the last steps, a kill can no longer take them
             self.say_end_lines()
@@ -1634,6 +1635,15 @@ class Driver:
         self.flow_counts()  # G-0681e (RB-23)
         self.helper_gaps()  # G-0681e (RA-4, RA-13)
         self.agent_results()  # G-0659: after the slice summary, the table of each agent's runs
+
+    def amend_done_early(self) -> bool:
+        """G-0711d (E38-44): True when the review lane already ran the amendment lane in this slice (the lane is a program of its own, so the mark
+        is in the slice file `judgeslice` keeps). Read only."""
+        try:
+            from deploy import judgeslice
+            return judgeslice.was_said(self.root, AMEND_EARLY_KEY)
+        except Exception:  # noqa: BLE001
+            return False
 
     def amend_lane(self) -> None:
         """G-0702b (E36-01, e2e36): the amendment lane of the panel (`deploy/amendlane.py`): count the calls that no rule matched, file a
@@ -1713,6 +1723,8 @@ class Driver:
                 self._in_review_lane = True
                 self.vote_early()
                 self._timed("pull requests", lambda: (self.judge_new(), self.merge_judged()))  # G-0711a (E38-47): timed for the `Panel phases` line
+                if self.said_once(AMEND_EARLY_KEY):  # G-0711d (E38-44): once per slice, after the pull requests and before the plans and the queue rows
+                    self._timed("amendments", self.amend_lane)
                 self.vote_waiting()
                 if not self.pull_waits_in_lane() or not self.vote_before_deadline():
                     break
@@ -3951,10 +3963,14 @@ def _end_lines_on_sigterm(driver) -> None:
         pass
 
 
+BOOT_NOISE_S = 30  # G-0711d: a boot shorter than this is not taken off the slice (the container margin is 600 s)
+
+
 def effective_slice_s(slice_s, born, start) -> int:
     """G-0711a (E38-42): the container kills the driver `slice_s` + MARGIN_S after the process began, not after the slice began. The boot
     (sign in, seed, warm up) is subtracted, so the slice end comes before the kill. Never below the smallest slice."""
     boot = max(0, int(start - born)) if born is not None else 0
+    boot = boot if boot >= BOOT_NOISE_S else 0  # G-0711d: a few seconds between the build of the Driver and its first slice are noise (a slow test, a busy host), not a boot: the figures of the lines stay the same from run to run
     return max(MIN_SLICE_S, int(slice_s) - boot) if slice_s >= MIN_SLICE_S else int(slice_s)
 
 

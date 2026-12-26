@@ -278,6 +278,9 @@ def history_lines(past, failing, commands, files):
         elif cause == "tool_blocked_by_rule":
             which = f"Blocked: {gs.block_sentence(info)}. " if _blocked_words(info) else ""
             lines.append(f"- Try {n} failed (tool_blocked_by_rule). {which}That call is refused: do not make it again.")
+        elif cause == "proxy_body":  # G-0711d (E38-02): the proxy refused the size of the request; the next request must be smaller
+            lines.append(f"- Try {n} failed (proxy_body). The model proxy refused the request as too big. Read fewer files this try, read parts of a "
+                         "file and not the whole file, and name the largest file you open in your first message.")
         elif cause == UNKNOWN_CAUSE:
             lines.append(f"- Try {n} failed ({UNKNOWN_CAUSE}). The record of that try holds no cause.")
         else:

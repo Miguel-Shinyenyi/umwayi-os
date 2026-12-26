@@ -1210,20 +1210,23 @@ SHORT_LINE = "Panel: helpers short: %d helper%s free for 2 seats, drawing by age
 def _same_voice(root, roles):
     """G-0709p2 (G-0402 ask 4), G-0710c: `same_platform` is true when both judges are of ONE helper and ONE model (agents.yaml `platform`,
     `provider`, `model`, `models`): they share every blind spot, so only two yes decide and a split waits. Two agents of one helper that run
-    different models are independent voices. Reads the agents file; a fault keeps the roles."""
+    different models are independent voices. Reads the agents file. G-0711d: a fault in the agents file fails CLOSED: when both judges are of one
+    helper (`platforms_of`, or the `by_agent` mark of a draw over agents) the pair stays one voice, so a split never becomes a yes."""
+    import dataclasses
     try:
-        import dataclasses
         from umwayi import agents
         loaded = agents.load(Path(root))
         a, b = (agents.find(loaded, n) for n in roles.judges)
         same = (a.platform, getattr(a, "provider", None), a.model, tuple(getattr(a, "models", ()) or ())) == \
                (b.platform, getattr(b, "provider", None), b.model, tuple(getattr(b, "models", ()) or ()))
-        return dataclasses.replace(roles, same_platform=same) if same != roles.same_platform else roles
     except Exception:  # noqa: BLE001
-        return roles
+        plats = platforms_of(root, roles.judges)
+        same = bool(roles.same_platform or (plats[0] is not None and plats[0] == plats[1]))
+    return dataclasses.replace(roles, same_platform=same) if same != roles.same_platform else roles
 
 
-LINE_SAME_PLATFORM = ("Panel: helpers short: no two helpers are free for %s, so two judges of the helper %s sit; the vote needs both yes when they "
+SAME_PLATFORM_START = "Panel: helpers short: no two helpers are free for "  # G-0711d: the words the slice end counter of deploy/driver.py looks for; one constant, no second string
+LINE_SAME_PLATFORM = (SAME_PLATFORM_START + "%s, so two judges of the helper %s sit; the vote needs both yes when they "
                       "run one model, a split is a wait.")  # G-0709p2 (G-0402 ask 4), G-0710c
 
 
@@ -1554,7 +1557,8 @@ def _reseated(root, builder, names, roles: panel.Roles, silent: list):
             seat = reseat_next(root, builder, names, panel.Roles(roles.builder, tuple(judges), False, roles.reserve), name)
             if seat is not None:
                 judges[pos] = seat
-    return panel.Roles(roles.builder, tuple(judges), roles.same_helper, roles.reserve)
+    import dataclasses
+    return _same_voice(root, dataclasses.replace(roles, judges=tuple(judges)))  # G-0711d: the flag follows the judges that now sit
 
 
 def reseat_fallback(root, builder, names, roles: panel.Roles, silent: str):
@@ -1590,7 +1594,7 @@ def reseated_fallback(root, builder, names, roles: panel.Roles, silent: list):
             if seat is not None:
                 judges[pos] = seat
     import dataclasses
-    return dataclasses.replace(roles, judges=tuple(judges), same_platform=False, by_agent=roles.by_agent or tuple(judges) != tuple(roles.judges))
+    return _same_voice(root, dataclasses.replace(roles, judges=tuple(judges), by_agent=roles.by_agent or tuple(judges) != tuple(roles.judges)))  # G-0711d: the flag is read again, never dropped
 
 
 DEFERRED_FILE = ".umwayi/votes-deferred.json"  # G-0705k: key (a queue row id) -> the cause word of a vote no seat could finish
@@ -1673,14 +1677,14 @@ def _silent_row(file, number, head):
     return rows[-1] if rows else None
 
 
-def _kept_from_today(file, number, head):
+def _kept_from_today(file, number, head, root="."):
     """The newest sound row at this head today as a kept vote, or None when no row is in shape."""
     rows = [r for r in _head_rows_today(file, number, head) if _sound_row(r)]
     if not rows:
         return None
     r = rows[-1]
     votes = r.get("votes")
-    roles = panel.Roles(r["builder"], tuple(r["judges"]), bool(r.get("same_helper")))
+    roles = _same_voice(root, panel.Roles(r["builder"], tuple(r["judges"]), bool(r.get("same_helper"))))  # G-0711d
     return roles, _kept_verdict(votes[0]), _kept_verdict(votes[1]), r["round"], r["seed"], True
 
 
@@ -1722,13 +1726,13 @@ def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, v
         if retry_due(votes_file, number, head, day_left):
             r = _silent_row(votes_file, number, head)
             if r is not None:
-                roles = panel.Roles(r["builder"], tuple(r["judges"]), bool(r.get("same_helper")))
+                roles = _same_voice(root, panel.Roles(r["builder"], tuple(r["judges"]), bool(r.get("same_helper"))))  # G-0711d
                 return _vote_retry(root, number, votes_file, head, roles, r["seed"], row_silent(r), run, diff,
                                    builder, names, diff_paths, plan_files, ci_pending)
         rows = _head_rows_today(votes_file, number, head)
         if rows and _sound_row(rows[-1]) and row_silent(rows[-1]):
             # the silence stands: no budget left, or no asks left today. No judge runs again.
-            kept = _kept_from_today(votes_file, number, head)
+            kept = _kept_from_today(votes_file, number, head, root)
             if kept is not None:
                 return kept
     seed = seed or secrets.token_hex(16)
@@ -1741,7 +1745,8 @@ def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, v
         other = stand_in(root, builder, names, roles, roles.judges[seat])
         if other is not None:
             judges = tuple(other if i == seat else j for i, j in enumerate(roles.judges))
-            roles = panel.Roles(roles.builder, judges, roles.same_helper)
+            import dataclasses
+            roles = _same_voice(root, dataclasses.replace(roles, judges=judges))  # G-0711d: reserve, repeats and flags stay
             first, second, round_n = vote(root, number, roles, run, diff=diff, diff_paths=diff_paths,
                                           plan_files=plan_files, ci_pending=ci_pending)
     if votes_file is not None and head:

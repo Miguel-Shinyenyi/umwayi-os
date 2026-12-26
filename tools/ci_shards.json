@@ -3207,6 +3207,11 @@
    "seconds": 6.1,
    "shard": 10
   },
+  "tests/test_g0711d_int_repairs.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 6
+  },
   "tests/test_g0711t3_judge_keeps.py": {
    "estimated": true,
    "seconds": 6.1,

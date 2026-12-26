@@ -5504,6 +5504,8 @@ class _Run:
         diff = git.changed(root, path, self.base) if self.resume_tip is None \
             else git.changed_between(root, self.base, self.resume_tip)
         changed = [p for _code, p in diff]
+        if not changed:
+            self.end_on_proxy_body("builder")  # G-0711d (Q1 edge): exit 0 after a commit that changed nothing, and the proxy's refusal is the last line it printed
         # G-0339: a guarded file that the panel approved for this task and this exact path is as good as the task's own
         extra = guardask.approved_paths(self.root, f"{self.goal}-{self.task}", self.env.when()) if guardask.enabled() else ()
         bad = gp.scope_violations(changed, self.packet.files, own=tuple(self.own or ()) + extra if extra else self.own)
@@ -6081,6 +6083,7 @@ class _Run:
         self.check_cited()  # G-0689b: a research id the builder cited must be in the store
         if "fail" in words:
             self.fail_note = fail_note(self.packet.checks, [(n, e) for n, v, e in parsed.value if v == "fail"])  # G-0537
+            self.end_on_proxy_body("builder")  # G-0711d (Q1 edge): a builder that exited 0 with its last call refused left work that cannot pass: the cause is the size of the request
             self.finish("check_failed")
         if "unclear" in words:
             self.finish("check_unclear")

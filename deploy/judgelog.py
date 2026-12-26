@@ -421,7 +421,7 @@ class JudgeLog:
         """G-0575: the readiness record (`roleseats.mark_not_ready`) of a judge whose run showed a fact the same ask will meet again. A fault here never changes the vote."""
         try:
             from umwayi import roleseats
-            return roleseats.mark_not_ready(self.root, agent, why, reply, now=time.time(), cli=shadow.platforms_of(self.root, [agent])[0], code=code)
+            return roleseats.mark_not_ready(self.root, agent, why, reply, now=time.time(), cli=shadow.platforms_of(self.root, [agent])[0], code=code, role="judge")
         except Exception:  # noqa: BLE001
             return False
 

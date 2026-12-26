@@ -814,6 +814,7 @@
   "tests/test_g0710s1_agent_rotation.py": [],
   "tests/test_g0711a_slice_end.py": [],
   "tests/test_g0711b_t2.py": ["umwayi.json"],
+  "tests/test_g0711d_int_repairs.py": ["umwayi.json"],
   "tests/test_g0711t3_judge_keeps.py": [],
   "tests/test_g0711t3_logbook_lock.py": [],
   "tests/test_g0711t3_pin_line.py": [],

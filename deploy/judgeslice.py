@@ -75,6 +75,14 @@ def said_once(root, key) -> bool:
     return True
 
 
+def was_said(root, key) -> bool:
+    """G-0711d: True when `key` was taken by `said_once` in this slice. Reads only; a fault says False."""
+    try:
+        return isinstance(key, str) and key[:120] in _read(root)["said"]
+    except Exception:  # noqa: BLE001
+        return False
+
+
 SILENT_FILE = ".umwayi/judges-silent.json"  # G-0681d: per judge, the votes in a row with no usable answer; it outlives a slice (the bench is an hour)
 SILENT_LIMIT = 3
 

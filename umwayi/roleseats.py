@@ -190,7 +190,7 @@ def failing_helpers(root, loaded, now) -> set:
         groups: dict = {}
         for n, r in _read_ready(root).items():
             a = by_name.get(n)
-            if a is None or r.get("why") != "exit_2" or r["until"] <= now:
+            if a is None or r.get("why") != "exit_2" or r["until"] <= now or r.get("role") == "judge":  # G-0711d: not the marks of judges
                 continue
             at = r.get("at") if isinstance(r.get("at"), int) else r["until"] - COOL_S
             groups.setdefault(_platform_key(a.platform, getattr(a, "provider", None)), []).append((at, r["until"]))
@@ -470,7 +470,7 @@ def _write_ready(root, rows) -> bool:
         return False
 
 
-def mark_not_ready(root, name, why, text="", now=None, cli=None, home=None, code=None, hold_s=None) -> bool:
+def mark_not_ready(root, name, why, text="", now=None, cli=None, home=None, code=None, hold_s=None, role=None) -> bool:
     """Record that `name` should not be drawn: see the reasons above. `text` is the tail of the run (the time is read from it); `cli` is the
     platform word of the agent, for the login file stamp of a sign_in or payment_required mark. `code` is the real exit code of the helper
     (G-0677u: kept in an `exit_2` mark so the seat line can name it; the word `exit_2` stays the one fixed word).
@@ -482,6 +482,8 @@ def mark_not_ready(root, name, why, text="", now=None, cli=None, home=None, code
             return False
         t = int(time.time() if now is None else now)
         row = {"why": why, "at": t}  # G-0710c: when it was marked, for `failing_helpers`
+        if role == "judge":
+            row["role"] = "judge"  # G-0711d: `failing_helpers` counts builder and tester marks only; a judge seat has its own marks and benches
         if why in ("sign_in", "payment_required"):
             row["until"] = t + LOGIN_S
             row["login"] = _stamp(LOGIN_FILES.get(cli, ()), _home(home))

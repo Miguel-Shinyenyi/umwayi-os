@@ -26,5 +26,5 @@ Close e2e38 E38-42 (the end lines never printed: the container killed the driver
 
 ## Open questions
 
-- Whether the container should send SIGTERM at slice_s + 120 before the kill. Left out: it needs a change of the injected `run`.
+- Whether the container should send SIGTERM before the kill. ANSWERED in G-0711d: yes. `container._run` now sends SIGTERM at the timeout and SIGKILL after `TERM_GRACE_S` (20 s), the pod rule quoted above (a stop request, a grace period, then KILL). The driver's SIGTERM handler now runs against the real kill. Not verified here: that `runuser` forwards the TERM to the driver; the next Modal run shows it as the `Slice spent` line before the container's end.
 - The 7200 s stale age is a constant, not read from the slice length.
