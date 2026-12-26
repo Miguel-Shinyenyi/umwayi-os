@@ -1659,7 +1659,7 @@ def cannot_commit_itself(agent) -> bool:
 
 
 def builder_prompt(packet, goal, task, branch, date, nonce, mode="", rules=(), supervisor_commits=False, own=None,
-                 test_command=None):
+                 test_command=None, pins=()):
     default = gp.own_files(goal, task)
     own = default if own is None else tuple(own)
     status = own[0] if len(own) >= 1 else None
@@ -1683,6 +1683,8 @@ def builder_prompt(packet, goal, task, branch, date, nonce, mode="", rules=(), s
                   _STATUS_FORMAT.format(status=status, date=date).rstrip("\n")]
         if limits is not None:
             lines += [_LIMITS_FORMAT.format(limits=limits).rstrip("\n")]
+    from umwayi import pinning  # G-0687a: the tests that pin the task's files, named, with the line that matches
+    lines += [s for s in (pinning.builder_section(pins),) if s]
     lines += [_builder_test_scope(test_command), BUILDER_ONE_COMMAND, BUILDER_NO_CHAIN, diligence.block("builder").rstrip("\n"),
               "Write no em dash. When you are done, stop.", "Nonce: " + nonce]
     return "\n".join(lines) + "\n"
@@ -1738,7 +1740,7 @@ def own_diff_lines(diff, tip):
 
 
 def tester_prompt(packet, branch, tip, nonce, mode="", own=(), rules=(), diff=None, tests_open=False,
-                test_command=None):
+                test_command=None, pins=()):
     lines = ["You are the tester. You did not build this. Change no file. Work only in the current folder, which is on "
              "the branch " + branch + " at the commit " + tip[:12] + ".",
              *task_card("tester", own, mode, rules),
@@ -1747,6 +1749,8 @@ def tester_prompt(packet, branch, tip, nonce, mode="", own=(), rules=(), diff=No
     lines += [f"{i}. {c}" for i, c in enumerate(packet.checks, 1)]
     if tests_open:
         lines += [TESTS_MISSING_NOTE]
+    from umwayi import pinning  # G-0687a: at most five named modules, never a suite
+    lines += [s for s in (pinning.tester_section(pins),) if s]
     lines += [_tester_test_scope(test_command), *own_files_line(own), diligence.block("tester").rstrip("\n"),
               "If you cannot tell, say unclear.",
               'Print exactly one last line: UMWAYI-RESULT <nonce> {"checks":[{"n":1,"verdict":"pass","evidence":"..."}]} '
@@ -4542,16 +4546,18 @@ class _Run:
         prompt = builder_prompt(self.packet, self.goal, self.task, self.branch, e.when(), nonce,
                                 mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
                                 rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(),
-                                own=self.own, test_command=_project_command(self.root))
+                                own=self.own, test_command=_project_command(self.root), pins=self.task_pins())
         prompt = self.with_research(prompt)  # G-0657: the stored research next to the brief; a builder is not refused for sources
         self.__dict__.setdefault("_redo_prompt", {})["builder"] = lambda: self.with_research(builder_prompt(  # G-0531: the same brief for a helper that takes over
             self.packet, self.goal, self.task, self.branch, e.when(), nonce, mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
-            rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(), own=self.own, test_command=_project_command(self.root)))
+            rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(), own=self.own, test_command=_project_command(self.root),
+            pins=self.task_pins()))
         res = self.start_role("builder", prompt)
         self.after_stop("builder", res)
         self.after_block(res)
         self.after_exit(res)
         self.keep_builder_research(res)
+        self.check_builder_report(res)
         self.scope_check()
 
     def keep_builder_research(self, res):
@@ -4563,6 +4569,46 @@ class _Run:
                 return
             tail = "\n".join(str(x) for x in list(getattr(res.reader, "tail", []) or []))
             research.keep_builder_line(self.root, self.research_topic(), tail, self.env.when()[:10])
+        except Exception:  # noqa: BLE001
+            pass
+
+    def task_pins(self):
+        """G-0687a: the tests that pin the task's files (`umwayi.pinning`), read once per task. The first ones are stored as research of
+        the goal's topic (source `tests/x.py:LINE`) so a judge can cite them. One fixed line says how many. Never raises."""
+        got = self.__dict__.get("_pins")
+        if got is not None:
+            return got
+        got = []
+        try:
+            from umwayi import pinning, research
+            got = pinning.pinning_tests(self.root, self.packet.files)
+            if got and research.enabled(os.environ):
+                research.keep_pins(self.root, self.research_topic(), got, self.env.when()[:10])
+            self.say(f"Goal {self.goal} task {self.task}: {len(got)} test file(s) pin the files of this task"
+                     + (f", first {got[0]['test']}:{got[0]['line']}." if got else "."))
+        except Exception:  # noqa: BLE001
+            got = []
+        self.__dict__["_pins"] = got
+        return got
+
+    def check_builder_report(self, res):
+        """G-0687a (Q-1374, Q-1377): two checks of the builder's last lines. A report with no `Pins read:` line when tests were listed is a
+        printed note. A report that names no stored research id (`R-0001`) when research was stored for the topic is refused: one fixed
+        line is printed and kept for the panel (`keep_why`); the task is not failed, because the builder can cite in its `Research:` line
+        only. A prompt with no stored research prints its own fixed line. Never raises."""
+        try:
+            from umwayi import pinning, research
+            if not research.enabled(os.environ):
+                return
+            tail = "\n".join(str(x) for x in list(getattr(res.reader, "tail", []) or []))
+            if self.task_pins() and pinning.pins_read(tail) is None:
+                self.say(f"Goal {self.goal} task {self.task}: {pinning.LINE_NO_READ}")
+            stored = [i for i in research.matching(self.root, self.research_topic()) if i["who"] != research.PINS_WHO]
+            if not stored:
+                self.say(f"Goal {self.goal} task {self.task}: {pinning.LINE_NO_RESEARCH_PINS}")
+            elif not re.search(research.ID_RE, tail):
+                self.say(f"Goal {self.goal} task {self.task}: {pinning.LINE_NO_SOURCE}")
+                self.keep_why(["builder report refused: " + pinning.LINE_NO_SOURCE])
         except Exception:  # noqa: BLE001
             pass
 
@@ -5313,7 +5359,7 @@ class _Run:
         prompt = tester_prompt(self.packet, self.branch, self.tip, nonce,
                                mode=enforce.mode_text(self.env.root, goal=self.goal, today=self.env.when()), own=self.own,
                                rules=self.card_rules("tester"), diff=getattr(self, "own_diff", None),
-                               tests_open=self.fix_tests_open(), test_command=_project_command(self.root))
+                               tests_open=self.fix_tests_open(), test_command=_project_command(self.root), pins=self.task_pins())
         prompt = self.with_research(prompt)  # G-0657
         before = self.tree_mark()
         self.__dict__.setdefault("_redo_prompt", {})["tester"] = lambda: prompt  # G-0531: the tester that takes over after a limit reads the same brief
