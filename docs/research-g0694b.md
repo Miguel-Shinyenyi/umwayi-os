@@ -1,0 +1,29 @@
+# Research G-0694b: gap row waits that never clear (e2e35)
+
+## Purpose
+
+Run e2e35 (shadow mode, no person) said `0 of 5 open, held by none` and still `waits for a free gap row` from 03:23 to the end. Goals G-M0089, G-M0119, G-M0120 and G-M0122 got no row. Every blocked waiter merged into row Q-M0204, which goal creation never planned. Eleven gap rows parked after 8 passes before goal creation reached them. This file records the cause of each, the fix, the proven system it copies and what is left open. Ids S1-11, S2-02, S3-02 and S3-03 are those of the reader reports e2e35_readA, readB and readC.
+
+## Current state
+
+- S3-02, S2-02. A waiter is refused a row when `gapfeed.is_full` or when `gapfeed.older_waiter` is true (umwayi/gapfeed.py `feed`, `feed_failed`, `diagnose`). With no row held, `is_full` is false, so the only cause of `held by none` is `older_waiter`: an older record with state `needs owner` or `failed` that was never fed. Its own row title was closed (`closed_gap`: never fed again, and `feed_failed` returns before it drops the record), so it stayed the oldest waiter for ever and every newer wait queued behind it.
+- S3-02. `gapfeed.feed_blocked` merges every blocked waiter into one open row (`LINE_BLOCKED_MERGED`). That row has no `MARK`, so goal creation sorted it after the gap rows (umwayi/goal.py `_next_row`) and the module filter `_row_of_module` passed it over in a run with a main module. It never moved.
+- S3-03, S1-11. `gapfeed.stale_rounds` aged every open gap row from the first sweep (G-0686b counts passes). Goal creation takes `MAX_READY_PLANS` (3) rows a fill (umwayi/goalloop.py `_fill_ready`), and a plan takes minutes, so rows behind the first three reached 8 passes unplanned and were parked. A parked row is closed, so the fix_cap goals behind it stayed blocked.
+- Repeated lines: `Gap not queued ... row Q-M0204 already asks` (11 times, said each pass), `Vote skipped` (12 times, the in memory `_cannot_move_said` set is one program's).
+
+## Decisions log
+
+1. A wait that cannot be fed holds no line (S3-02, S2-02). `gapfeed.older_waiter` skips and drops an older record when its own row title is closed, or when no row holds a slot and the record was taken `PASSES_BEFORE_PARK` times (`gapfeed._unfed`). A live older waiter still goes first, so the ticket order of RB-26 stays. Source of the method (a queue serves tickets in order of arrival, and a ticket that does not come forward when called loses its place): the Linux CFS fair clock gives each task its turn by waited time, and a task that does not use its turn does not hold the others: https://docs.kernel.org/scheduler/sched-design-CFS.html
+2. The merged blocked row is planned first (S3-02). `goal._gap_first` is true for a gap row and for a `gap_rows_blocked` row; `_next_row`, `goalloop._row_batch` sort by it, and `_row_of_module` treats the blocked row like a gap row (a module must not hide it). The row that blocks others goes first, then the oldest. Source: Kubernetes keeps work that blocks others in the active queue ahead of the rest and does not let one unschedulable item block those behind it: https://github.com/kubernetes/kubernetes/pull/55933/files. The scheduler's queue sort is priority then age (it has no aging boost, found by search), so the aging of this fix is the CFS and queue rule of decision 1 and 3.
+3. A row ages only when goal creation had its turn (S3-03, S1-11). `goal.park_stale_rows` orders the stale gap rows as `_next_row` does and counts passes and the lease only for the first `gapfeed.DELIVER_WINDOW` (3) rows. A row behind the window has its record cleared, so its lease starts when it moves to the front. Rows park in waves: none starves, none is held for ever. Source: SQS `maxReceiveCount` counts deliveries, so a message never delivered has count 0: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html
+4. Goal creation takes more rows a pass when many gap rows wait (S3-03). `goalloop._fill_cap` is `max(MAX_READY_PLANS, min(MAX_OPEN, gap rows open))`, used by the fill loop and by `_row_batch`. The number of gap rows is bounded by `MAX_OPEN` (5), so at most 5 plans are kept ready. The env `UMWAYI_MAX_READY_PLANS` still sets the base.
+5. Each repeated line is said once (S3-02, S3-03). `LINE_BLOCKED_MERGED` goes through `gapfeed.said_change` keyed by goal, task and row. `LINE_CANNOT_MOVE` goes through `gapfeed.say_cannot_move_once` (a file record, so it holds across programs), again only when the holders change. deploy/driver.py calls it at both sites. Source: a controller logs a state change, not each reconcile (as G-0686b decision 4).
+6. Pin changed: tests/test_g0686b_gap_waits.py `test_the_waiting_rows_of_a_pass_drop_when_stale_rows_are_parked` expected five rows parked in one wave of 9 passes; with the window they park in two waves, so it runs 18 passes and still ends at 0 waiting.
+
+Tests: tests/test_g0694b_gap_waits.py (fail on the code before G-0694b).
+
+## Open questions
+
+- Not proven in the log: whether the oldest record was a closed row title or a record taken 8 times with a free window. The log lines do not name it. Both are covered by `_unfed`. The next run should show `waits` in `.umwayi/gap-waits.json` falling to 0 when no row holds a slot.
+- A parked row is still closed for good (`closed_gap`), so its goal's task goes back to the panel's own retry (bounded by `MAX_RECHECKS`). With rows aged only in the window fewer rows park, but a row that is delivered and does not move is still parked. Owner decision: should a parked row be reopened once when a slot frees and no other row waits? No rule text is needed to answer it.
+- `DELIVER_WINDOW` (3) mirrors `MAX_READY_PLANS`; `_fill_cap` can take up to 5. If a run shows 5 rows planned each pass, raise the window to `MAX_OPEN`.

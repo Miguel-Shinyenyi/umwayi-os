@@ -2979,8 +2979,9 @@ def _fill_ready(ctx, goal, st, prior):
         return
     gl._BATCH_SKIP[str(ctx.root)] = skip
     try:
-        for _ in range(_max_ready_plans()):
-            if _ready_total(ctx) >= _max_ready_plans():
+        cap = _fill_cap(ctx)
+        for _ in range(cap):
+            if _ready_total(ctx) >= cap:
                 return
             g = _wants_extra_plan(ctx, goal)
             if g is None:
@@ -3008,6 +3009,18 @@ def _row_files(ctx, row):
     return goalfiles.counted(gp.packet_from_dict(task["packet"]).files) or ()
 
 
+def _fill_cap(ctx) -> int:
+    """G-0694b (e2e35 S3-03: goal creation takes 3 rows a pass and its queue never shrank while 11 gap rows were parked): the plans one fill keeps
+    ready. At least `_max_ready_plans`; with more gap rows open than that, up to `gapfeed.MAX_OPEN` (the gap rows already bound the number), so the
+    rows that block waiting tasks are planned sooner. Never raises."""
+    base = _max_ready_plans()
+    try:
+        gaps = sum(1 for r in taskqueue.open_tasks(ctx.root) if gl._gap_first(r))
+        return max(base, min(gl.gapfeed.MAX_OPEN, gaps))
+    except Exception:  # noqa: BLE001  a help: the old cap
+        return base
+
+
 def _row_batch(ctx, st, module):
     """G-0678 (G-0677s `rowpass`, e2e 32 RB5: 2 goals in 9 minutes while 12 gap rows waited): the row ids this fill leaves for a later
     pass. The waiting rows are taken in the order of `goal._next_row`, then `rowpass.batch` keeps those that share no file with a row
@@ -3018,8 +3031,8 @@ def _row_batch(ctx, st, module):
     try:
         planned = gl._row_goals(ctx)
         opened = taskqueue.open_tasks(ctx.root)
-        blocking = {r.id: gl.gapfeed.blocked_by(ctx.root, r.title) for r in opened if gl.gapfeed.MARK in r.title}
-        rows = sorted(opened, key=lambda r: (gl.gapfeed.MARK not in r.title, -blocking.get(r.id, 0)))
+        blocking = {r.id: gl.gapfeed.blocked_by(ctx.root, r.title) for r in opened if gl._gap_first(r)}
+        rows = sorted(opened, key=lambda r: (not gl._gap_first(r), -blocking.get(r.id, 0)))
         by_id, ids = {}, []
         for r in rows:
             if module is not None and not gl._row_of_module(r, module):
@@ -3031,7 +3044,7 @@ def _row_batch(ctx, st, module):
             by_id[r.id] = r
             ids.append(r.id)
         busy = {f for f, _o, _t in goalfiles.busy_files(ctx.root, None)}
-        taken, waiting = rowpass.batch(ids, lambda i: _row_files(ctx, by_id[i]), _max_ready_plans(), busy=busy)
+        taken, waiting = rowpass.batch(ids, lambda i: _row_files(ctx, by_id[i]), _fill_cap(ctx), busy=busy)
         if ids:
             st.note_once(ctx, ("rowpass", tuple(taken), tuple(waiting)), rowpass.pass_line(taken, waiting))
         return set(waiting) if taken else set()
