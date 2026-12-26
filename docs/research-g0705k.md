@@ -33,5 +33,5 @@ E37-12 reading of the log (10:46 to 10:48): vibe was at its limit, copilot was r
 ## Addendum E37-15 and E37-16 (e2e37 10:52 to 10:54)
 
 - E37-15: `judges_for` failing (no two platforms free) sent six queue rows to the owner. In shadow mode `shadow.judges_fallback` now seats two free agents of the same roster (two platforms first), and with fewer than two free the row is deferred to the head of the next slice. Other modes keep the owner line.
-- E37-16: a reject with a verdict but no reason after the second ask keeps its verdict (G-0702d counted it as unclear and the streak benched u-codex for one hour). The judge is not benched. The risk named by G-0702d, one judge that always says `unsafe`, stays visible in the line `reject without a reason after a second ask, the verdict is kept`.
+- E37-16: a reject with no reason after the second ask stays counted as unclear (G-0702d, Q-1412: another helper is asked in its place). Only the bench changes: that judge did answer, so it does not feed the 3 in a row silent streak and sets no limit mark.
 - Live lines: no `goes to the owner (no panel could be seated)` in shadow mode; no `gave no usable answer 3 times in a row` for a judge that answered reject.

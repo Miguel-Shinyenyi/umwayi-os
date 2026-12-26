@@ -130,7 +130,7 @@ REASON_CODES = ("unsafe", "not_the_goal")
 REASON_REMINDER = ("Your last reply rejected with no reason. Reply again with the same verdict line as before, and as the last line "
                    "`reason: why`, one sentence of at most 200 characters, naming the fact or file that decides it.")
 LINE_REASON_ASK = "Panel judge %s: reject (%s) without a reason, asking once more for the reason."
-LINE_NO_REASON = "Panel judge %s: reject without a reason after a second ask, the verdict is kept as it was said and the judge is not benched"  # G-0705k (E37-16)
+LINE_NO_REASON = "Panel judge %s: reject without a reason, counted as unclear, another helper is asked in its place"
 ONE_WORD = "Answer with exactly one word: accept or reject, then a reason word."
 GAVE_NOTHING = "Judge gave nothing usable."  # `panel.parse_lenient` reads it as a reject with the code unclear
 _NONCE = re.compile(r"^Nonce: ([0-9a-f]+)\s*$", re.MULTILINE)
@@ -181,6 +181,7 @@ class JudgeLog:
         self.per, self.mark = {}, judgecache.reused()  # G-0640 (f): asks per judge in this vote; the cache reuses at its start
         self.retry, self.retried, self._again = retry, set(), None  # G-0415: one more ask per silent judge per vote
         self.reasoned = set()  # G-0702d: judges asked once for the reason of a reject in this vote
+        self.noreason = set()  # G-0705k: judges whose reject stayed without a reason after the second ask (unclear, but they did answer)
         self.unavailable, self.one_word = set(), set()  # G-0446: judges out for this vote; judges asked for one word
         self.subject = ""  # G-0681d (N7-C6): what the vote is on, from the first fixed lines of the prompt, said at the end of the lines that name no verdict
         self.silent = set()  # G-0681d: judges that gave no usable answer in this vote: an abstention, re-asked on another helper
@@ -232,7 +233,9 @@ class JudgeLog:
         try:
             if self.last.get(agent) is not None and agent not in self.silent and (agent in self.retried or agent in self.one_word):
                 judgeslice.remember_shape(root, agent, "reminder")  # G-0681d (N7-C3): it answered only after a repair
-            if agent in self.silent:
+            if agent in self.noreason:  # G-0705k (E37-16, e2e37: u-codex benched for an hour after three reasonless rejects): an answer, so the silent count starts again
+                judgeslice.answered(root, agent)
+            elif agent in self.silent:
                 n = judgeslice.silent(root, agent)
                 if n >= judgeslice.SILENT_LIMIT and judgelimit.mark(root, agent, until=int(time.time()) + SILENT_OUT_S, now=time.time()):
                     self.out(LINE_SILENT_OUT % (agent, n))
@@ -358,8 +361,9 @@ class JudgeLog:
                 return text
             if not self._no_reason(text, found[-1]):
                 return text
-        self.out(LINE_NO_REASON % agent + self._on())  # G-0705k (E37-16, owner order via the coordinator): the verdict is kept; the judge is not benched
-        return text
+        self.out(LINE_NO_REASON % agent + self._on())
+        self.noreason.add(agent)  # G-0705k (E37-16): it answered; the unclear count stands (G-0702d) but the judge is not benched for it
+        return self._abstain(agent)
 
     def _short(self, root, agent, nonce, tail) -> str | None:
         """G-0477: the short repair prompt (`SAME_VOTE`, the tail, the nonce line) when the judge's last run left the vote in a resumed
