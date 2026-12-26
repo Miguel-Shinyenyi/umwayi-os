@@ -254,10 +254,8 @@ class CacheBeforeAskTests(unittest.TestCase):
         asks = [e[1] for e in events if e[0] == "ask"]
         self.assertEqual(asks.count("a"), 1, asks)  # round 2 is served from the cache
         self.assertEqual(asks.count("b"), 2, asks)  # a reject is asked again, with the other judge's codes
-        said = [i for i, e in enumerate(events) if e[0] == "said" and "is not asked again" in e[1]]
-        self.assertEqual(len(said), 1, events)
-        second_b = [i for i, e in enumerate(events) if e == ("ask", "b")][1]
-        self.assertLess(said[0], second_b, "the cached verdict is said before the next ask starts")
+        # E38-24: a judge with a valid verdict is not put to `ask` at all in round 2 (it keeps its first one), so no cache line is needed for it
+        self.assertEqual([e for e in events if e[0] == "said" and "is not asked again" in e[1]], [], events)
 
     def test_the_context_line_names_the_research_count(self):
         events = []

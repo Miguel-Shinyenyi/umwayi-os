@@ -271,6 +271,7 @@ _WORD = re.compile(r"[a-z0-9_]{1,40}")
 READY_FILE = ".umwayi/agents-ready.json"  # {"agents": {name: {"why": word, "until": epoch, "login": [[file, mtime, size], ...]}}}
 READY_WHYS = ("usage_limit", "sign_in", "payment_required", "exit_2", "not_installed")  # G-0679a: not_installed is marked by the slice count of helpers in use
 COOL_S = 600
+DAY_S = 24 * 3600  # E38-18: an agent that a probe read as out of free usage with no reset time stays out for the day, not for COOL_S
 COOL_WORD = "builder"  # the refusal word of a plan whose guide run ended with an exit code (`refusalnote`, `goal.py`)
 COOL_LINE = "Agent %s is not drawn again for 10 minutes: its %s run just ended with an exit code."
 LOGIN_S = 24 * 3600
@@ -397,10 +398,13 @@ def _write_ready(root, rows) -> bool:
         return False
 
 
-def mark_not_ready(root, name, why, text="", now=None, cli=None, home=None, code=None) -> bool:
+def mark_not_ready(root, name, why, text="", now=None, cli=None, home=None, code=None, hold_s=None) -> bool:
     """Record that `name` should not be drawn: see the reasons above. `text` is the tail of the run (the time is read from it); `cli` is the
     platform word of the agent, for the login file stamp of a sign_in or payment_required mark. `code` is the real exit code of the helper
-    (G-0677u: kept in an `exit_2` mark so the seat line can name it; the word `exit_2` stays the one fixed word). Never raises."""
+    (G-0677u: kept in an `exit_2` mark so the seat line can name it; the word `exit_2` stays the one fixed word).
+    E38-18 (e2e38: droid read out of free usage at boot with "no reset time given" was drawn 11 minutes later): a `usage_limit` mark with no
+    return time in `text` lasted COOL_S (10 minutes). `hold_s` is the length of that case when the caller knows better (the boot probe: the
+    reset hours it read, else a day). Never raises."""
     try:
         if not isinstance(name, str) or not _NAME.fullmatch(name) or why not in READY_WHYS:
             return False
@@ -410,7 +414,7 @@ def mark_not_ready(root, name, why, text="", now=None, cli=None, home=None, code
             row["until"] = t + LOGIN_S
             row["login"] = _stamp(LOGIN_FILES.get(cli, ()), _home(home))
         else:
-            row["until"] = (until_of(text, t) or t + COOL_S) if why == "usage_limit" else t + COOL_S
+            row["until"] = (until_of(text, t) or t + (hold_s if isinstance(hold_s, int) and not isinstance(hold_s, bool) and hold_s > 0 else COOL_S)) if why == "usage_limit" else t + COOL_S
         if why == "exit_2" and isinstance(code, int) and not isinstance(code, bool) and 0 < code < 256:
             row["code"] = code
         rows = _read_ready(root)

@@ -74,7 +74,7 @@ except ImportError:  # for example on Windows
 RUN_LOCK_REL = ".umwayi/goal.run.lock"  # G-0063: held for a whole run, so a second run on the same root is refused
 PLAN_LOCK_REL = ".umwayi/goal.plan.lock"  # G-0120: held for a whole planning run, so there are never two at once
 REPAIR_LOCK_REL = ".umwayi/goal.repair.lock"  # G-0102: held for a whole repair, so there are never two at once
-LOCK_TRIES = 100  # a record write waits this many times for the goal lock (another command holds it for a moment)
+LOCK_TRIES = 180  # a record write waits this many times for the goal lock (another command holds it for a moment). E38-35: 180 x 0.1 s = 18 s, as long as the logbook wait it follows (`goalstate.BUSY_TRIES` 6 x 3 s); 100 x 0.1 s = 10 s lost a 42 s run to "NOT counted (record)"
 LOCK_WAIT_S = 0.1
 _CONTEXT_CACHE: dict = {}  # G-0694e (S1-18): (root, may see the main goal) -> (monotonic time, the names of the blocks that gave nothing)
 CONTEXT_CACHE_S = 600.0
@@ -5033,7 +5033,7 @@ class _Run:
                 research.keep_pins(self.root, self.research_topic(), got, self.env.when()[:10])
             if got:  # CI fix: no pin files, no line (a "0 test file(s)" line led the output of a fix try and hid its result)
                 self.say(f"Goal {self.goal} task {self.task}: {len(got)} test file(s) pin the files of this task"
-                         f", first {got[0]['test']}:{got[0]['line']}.")
+                         f", first {got[0]['test']}:{got[0]['line']} ({got[0].get('kind', '?')}, matched the task file {got[0].get('file') or '?'}).")  # E38-37: the file that matched, not only the test
         except Exception:  # noqa: BLE001
             got = []
         self.__dict__["_pins"] = got

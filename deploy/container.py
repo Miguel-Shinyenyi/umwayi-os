@@ -1076,6 +1076,21 @@ def signin_gap(project, root, missing, now, out, chown=os.chown, owner=None) -> 
     return queued
 
 
+_ABOUT_HOURS = re.compile(r"in about (\d{1,4}) h")
+
+
+def usage_hold_s(why) -> int:
+    """E38-18: how long a helper that a probe read as out of free usage stays out of every draw. `why` is the `(cause, detail, seconds)` of
+    `umwayi/failcause.py`: a detail `in about N h` gives N hours (at least an hour, at most seven days); no reset time gives a day."""
+    m = _ABOUT_HOURS.fullmatch(str(why[1])) if isinstance(why, (tuple, list)) and len(why) > 1 else None
+    return min(7 * 24, max(1, int(m.group(1)))) * 3600 if m else roleseats_day_s()
+
+
+def roleseats_day_s() -> int:
+    from umwayi import roleseats
+    return roleseats.DAY_S
+
+
 def signin_marks(project, states, out, load=None, chown=os.chown, now=None, probe=None, environ=None, direct=False, absent=(), said=None, early=False, told=None) -> list:
     """G-0578 (owner: the rotator checks for a missing sign in and does not assign it). `states` is the answer `signin_report` already
     got from each CLI's own status command (exit code only, no model call, no output read): False marks every agent of that CLI
@@ -1117,7 +1132,8 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None, prob
         wrote = False
         for cli, state in states.items():
             if isinstance(state, str):  # G-0655: out of free usage (a 402): a usage limit mark, never a sign in mark or a notice
-                done = [roleseats.mark_not_ready(root, n, "usage_limit", now=now, cli=cli, home=project.home) for n in by_cli.get(cli, ())]
+                hold = usage_hold_s(getattr(probe, "causes", None) and probe.causes.get(cli))  # E38-18: out for the reset hours it read, else for the day, never 10 minutes
+                done = [roleseats.mark_not_ready(root, n, "usage_limit", now=now, cli=cli, home=project.home, hold_s=hold) for n in by_cli.get(cli, ())]
                 if any(done):
                     wrote = True  # G-0686e (R1-01): the `Sign-in check` line of `signin_lines` says it, with the draw; one line, not two for each helper
             elif state is False and not clienable.is_on(cli, environ):

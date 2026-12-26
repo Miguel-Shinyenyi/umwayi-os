@@ -3167,6 +3167,36 @@
    "seconds": 6.1,
    "shard": 2
   },
+  "tests/test_g0711t3_judge_keeps.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 1
+  },
+  "tests/test_g0711t3_logbook_lock.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 3
+  },
+  "tests/test_g0711t3_pin_line.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 4
+  },
+  "tests/test_g0711t3_report_ran.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 7
+  },
+  "tests/test_g0711t3_usage_mark.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 6
+  },
+  "tests/test_g0711t3_vibe_limit.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 8
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 3

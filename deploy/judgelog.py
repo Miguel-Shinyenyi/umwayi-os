@@ -189,6 +189,7 @@ class JudgeLog:
         self.silent = set()  # G-0681d: judges that gave no usable answer in this vote: an abstention, re-asked on another helper
         self.slow = set()  # G-0681d: judges whose run ended with the exit class slow_start (the results table says so, never usage_limit)
         self.noted = set()  # G-0449: one failure row per silent judge and vote, whatever the number of asks
+        self.limited = set()  # E38-48: judges whose last refused run named usage limit words (the silent ask line says usage_limit, not sign_in)
         self.hard = set()  # G-0471: judges whose last bad run was a sign in or plan fault (exit class no_login): out for the slice after one run
         self.bad = {}  # G-0453: judge -> True when its last call ended with a non-zero exit and no verdict, False when it answered
         self.timed = set()  # G-0666b: judges whose last run ended in a timeout (the error class or the exit class), the only runs the results table calls `timeout`
@@ -270,6 +271,8 @@ class JudgeLog:
                 word = "unclear"
             elif agent in judgelimit.out_today(root):
                 word = "usage_limit"
+            elif agent in self.limited:
+                word = "usage_limit"  # E38-48 (e2e38: u-vibe exit 2 with limit words yes was told as sign_in): the cause of `umwayi/failcause.py` read the same words
             elif agent in self.hard:
                 word = "sign_in"
             elif self.bad.get(agent) is True:
@@ -541,6 +544,14 @@ class JudgeLog:
                 self.timed.add(agent)  # G-0666b
             refused_limit = klass == "usage_limit" or (klass == "refused" and note.get("words") == "limit")  # G-0618: a limit class or a refusal for the limit: the line says limit words yes
             seen = [x for x in (note.get("tail") or ()) if isinstance(x, str)] if isinstance(note.get("tail"), (list, tuple)) else []
+            try:  # E38-48: the one classifier reads the reply and the helper's last lines; usage words in a failed run make the cause usage_limit
+                from umwayi import failcause
+                if isinstance(code, int) and code != 0 and failcause.classify("", code, "\n".join([reply[-2000:]] + seen))[0] == failcause.OUT_OF_USAGE:
+                    self.limited.add(agent)
+                elif klass == "refused" and note.get("words") == "limit":
+                    self.limited.add(agent)
+            except Exception:  # noqa: BLE001  a cause word never breaks a vote
+                pass
             plat = ""
             try:  # G-0672: a Copilot or Codex run that exits with a code and printed no reply is told as `no answer (exit N)`
                 plat = (shadow.platforms_of(self.root, [agent])[0] or "") if self.root is not None else ""
