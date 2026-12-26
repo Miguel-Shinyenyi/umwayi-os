@@ -312,7 +312,8 @@ _MD_LEAD = " \t>*_`-\u2022#"  # G-0471: what a chat helper puts in front of a li
 _MD_TAIL = " \t*_`"
 MAX_REASON = 200
 REASON_ASK = ("Before you answer, look in the text above for the fact or file that decides it. After the verdict line add one last line: "
-              "reason: why, in one sentence of at most 200 characters. A reply with no reason line still counts.")  # G-0471
+              "reason: why, in one sentence of at most 200 characters. An accept may leave it out. A reject must give it: a reject with no reason "
+              "is asked once more and then counts as unclear.")  # G-0471; G-0702d (E36-02: u-codex rejected with `unsafe` and gave no reason, the old text said none was needed)
 MAX_REASON_LOG = 80  # the form in the logbook vote entry
 _REASON_LINE = re.compile(r"(?i)reason\s*\**\s*:\s*(.*)")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
@@ -356,6 +357,18 @@ def _reason_after(lines, index) -> str:
     return ""
 
 
+def _reason_before(lines, index) -> str:
+    """G-0702d (E36-02, local codex run: it wrote `reason: ...` on the line BEFORE the verdict line, which the parser read as no reason):
+    the `reason:` line within the three lines before the verdict line (blank lines and a fence skipped), scrubbed. "" when none."""
+    for ln in reversed(lines[max(0, index - 3):index]):
+        norm = ln.strip().lstrip(_MD_LEAD)
+        if not norm or norm.startswith("```"):
+            continue
+        m = _REASON_LINE.fullmatch(norm.rstrip(_MD_TAIL))
+        return scrub_reason(m.group(1).strip(_MD_TAIL + " ")) if m else ""
+    return ""
+
+
 def parse_verdict(text: str, nonce: str) -> Verdict | None:
     """The verdict of a judge's output, or None when there is not exactly one well formed verdict line with this nonce.
     None is never an accept: the caller treats it as no verdict. G-0471: the line may sit in a code fence, a quote or bold
@@ -379,7 +392,7 @@ def parse_verdict(text: str, nonce: str) -> Verdict | None:
         return None
     if (data["verdict"] == ACCEPT) != (codes == ["ok"]):  # an accept has the one code ok; a reject says why
         return None
-    reason = scrub_reason(data.get("reason")) or _reason_after(lines, found[0][0])
+    reason = scrub_reason(data.get("reason")) or _reason_after(lines, found[0][0]) or _reason_before(lines, found[0][0])
     return Verdict(data["verdict"], tuple(codes), line, reason)
 
 
