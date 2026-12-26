@@ -718,7 +718,7 @@ def _research_count(root, topic) -> int | None:
     if not topic:
         return None
     try:
-        return len(research.matching(root, topic)[-research.MAX_BLOCK_ITEMS:])
+        return len(research.matching(root, topic, datetime.now(timezone.utc).strftime("%Y-%m-%d"))[-research.MAX_BLOCK_ITEMS:])  # G-0687e (R3-11): an item over 30 days old is no research
     except Exception:  # noqa: BLE001
         return 0
 
@@ -792,7 +792,7 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
         rtopic, rtoday = " ".join(str(data or subject).split())[:300], datetime.now(timezone.utc).strftime("%Y-%m-%d")
         try:
             from deploy import researchstep
-            researchstep.ensure(root, rtopic, rtoday, out=(out or (lambda _l: None)))
+            researchstep.ensure(root, rtopic, rtoday, out=(out or (lambda _l: None)), capped=True)
         except Exception:  # noqa: BLE001  the step never stops a vote
             pass
 
@@ -827,7 +827,7 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
                 return
             try:
                 from deploy import researchstep
-                researchstep.ensure(root, vtopic, vtoday, out=(out or (lambda _l: None)))
+                researchstep.ensure(root, vtopic, vtoday, out=(out or (lambda _l: None)), capped=True)
             except Exception:  # noqa: BLE001  the step never stops a vote
                 pass
 

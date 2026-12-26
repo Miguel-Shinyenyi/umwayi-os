@@ -165,11 +165,11 @@ def score(item, topic: str) -> int:
     return total
 
 
-def matching(root, topic: str) -> list:
+def matching(root, topic: str, today: str = "") -> list:
     """The items that share a word with the topic, WORST FIT FIRST and best last (ties keep id order, so a store of equal fits reads as
     before). Callers cap with `[-N:]`, which now keeps the best N and not only the newest N. The builder's own `Research:` line
-    is a stored item like any other and ranks the same way."""
-    found = [i for i in load(root) if topic_match(i["topic"], topic)]
+    is a stored item like any other and ranks the same way. G-0687e (R3-11): with `today`, an item older than MAX_AGE_DAYS does not match."""
+    found = [i for i in load(root) if topic_match(i["topic"], topic) and (not today or is_fresh(i, today))]
     return sorted(found, key=lambda i: score(i, topic))  # sorted is stable
 
 
@@ -262,6 +262,44 @@ def needs_collect(root, topic: str, today: str) -> bool:
     return not found or not is_fresh(max(found, key=lambda i: i["date"]), today)
 
 
+DAY_TOPIC_CAP = 20  # G-0687e (R3-11, owner 2026-12-26): the most NEW topics a vote may start to collect research for in one UTC day
+CAPS = "caps.json"
+LINE_TOPIC_CAP = ("Research: the cap of 20 new topics a day is reached, so a vote on a new topic abstains until the next UTC day "
+                  "(stored research of fresh items is still used).")
+
+
+def _topic_key(topic: str) -> str:
+    return " ".join(sorted(words(topic)))[:MAX_TOPIC]
+
+
+def _caps(root, today: str) -> list:
+    try:
+        d = json.loads((folder(root) / CAPS).read_text(encoding="utf-8"))
+        return list(d["topics"]) if isinstance(d, dict) and d.get("day") == today and isinstance(d.get("topics"), list) else []
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def topic_cap_hit(root, topic: str, today: str) -> bool:
+    """G-0687e (R3-11): True when DAY_TOPIC_CAP other topics already started a collection today (UTC day `today`) and this one is not among them."""
+    got = _caps(root, today)
+    return _topic_key(topic) not in got and len(got) >= DAY_TOPIC_CAP
+
+
+def note_topic(root, topic: str, today: str) -> None:
+    """G-0687e (R3-11): count the topic among today's new topics (once). A write fault is ignored: the cap then counts less, never blocks."""
+    from umwayi.fsutil import atomic_write
+    got = _caps(root, today)
+    key = _topic_key(topic)
+    if key in got:
+        return
+    try:
+        folder(root).mkdir(parents=True, exist_ok=True)
+        atomic_write(folder(root) / CAPS, (json.dumps({"day": today, "topics": got + [key]}, sort_keys=True) + "\n").encode("utf-8"))
+    except OSError:
+        pass
+
+
 def set_state(root, topic: str, possible: bool, reason: str, today: str, now=None) -> None:
     """Remember that the last collection for the topic found nothing possible (or that it worked)."""
     from umwayi.fsutil import atomic_write
@@ -295,7 +333,7 @@ def block(root, topic: str, today: str = "") -> str:
     """The ONE research block that every prompt carries next to the code map: id, source and excerpt of the matching items,
     capped. Fixed words, data and not instructions. Never raises."""
     try:
-        found = matching(root, topic)[-MAX_BLOCK_ITEMS:]
+        found = matching(root, topic, today)[-MAX_BLOCK_ITEMS:]
         why = impossible_reason(root, topic, today)
     except Exception:  # noqa: BLE001
         found, why = [], None

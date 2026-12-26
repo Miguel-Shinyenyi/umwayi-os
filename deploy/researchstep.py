@@ -38,13 +38,19 @@ def _timed_run(root, name, prompt):
         shadow.JUDGE_TIMEOUT_S = old
 
 
-def ensure(root, topic: str, today: str, run=None, agents=None, out=print, environ=None, search=None) -> bool:
+def ensure(root, topic: str, today: str, run=None, agents=None, out=print, environ=None, search=None, capped=False) -> bool:
     """True when research exists for the topic (stored now or before), False when none is possible. With the check off
-    (UMWAYI_RESEARCH=0) it does nothing and returns True. Never raises. `agents` are agent NAMES; None reads them from the roster."""
+    (UMWAYI_RESEARCH=0) it does nothing and returns True. G-0687e (R3-11): with `capped` (a vote) a topic that needs a new collection counts among
+    the day's new topics; past research.DAY_TOPIC_CAP of them it prints one fixed line and returns False, so the vote abstains. Never raises. `agents` are agent NAMES; None reads them from the roster."""
     env = os.environ if environ is None else environ
     if not research.enabled(env):
         return True
     try:
+        if capped and research.needs_collect(root, topic, today):
+            if research.topic_cap_hit(root, topic, today):
+                out(research.LINE_TOPIC_CAP)
+                return False
+            research.note_topic(root, topic, today)
         if search is None:  # G-0665: the free tool first; without the `ddgs` library it returns nothing and the helpers answer
             from deploy import websearch
             search = websearch.search

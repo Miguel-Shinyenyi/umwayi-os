@@ -709,6 +709,7 @@
   "tests/test_g0686d_judges_limits.py": [],
   "tests/test_g0686e_logs.py": [],
   "tests/test_g0687a_pinning.py": [],
+  "tests/test_g0687e_vote_tokens_pins.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
