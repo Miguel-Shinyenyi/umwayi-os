@@ -97,7 +97,8 @@ class WorktreeCapTests(GoalCase):
         ctx, st = Ctx(self.root, self.clock(), self.when), goalloop._State()
         with mock.patch.object(gr, "free_worktrees", return_value=[]), mock.patch.object(gr, "worktrees_full", return_value=False):
             goalloop._requeue_capped(ctx, st)
-        self.assertEqual(self.state(goal, "T-01"), "needs owner")
+        self.assertEqual(self.state(goal, "T-01"), "stopped")  # G-0703c (Q-1435): the used retries end by a named panel answer, not a wait for a person
+        self.assertIn("The panel answered no", ctx.said[0])
 
     def test_outside_shadow_mode_nothing_is_retried(self):
         goal = self.capped()

@@ -204,6 +204,16 @@ def start_floor():
     return MIN_BUILD_START_S if med is None else max(ADAPT_FLOOR_S, med)
 
 
+IDLE_WORDS = ("waiting", "all_merged", "worktree_cap_wait")  # G-0703c: a run that began nothing waits; `worktree_cap_wait` (G-0703b) parked its task queued, so the pick must not take it again at once
+
+
+def fix_floor():
+    """G-0703c (Q-1442): the seconds a fix try needs to start. A fix try goes on from the task's own branch, so it never needs more than the flat
+    MIN_BUILD_START_S, which is the number the driver's drain hold uses (`deploy.driver.BUILD_MIN_S`). With the measured median of a slow slice
+    (`start_floor`) above it, the driver held the slice end for a ready fix try and the loop refused to start it: the lane stood idle."""
+    return min(start_floor(), MIN_BUILD_START_S)
+
+
 def build_floor(files):
     """Q-1324: the start floor of a task. A task that lists files and every one is a docs or tests file fits SHORT_BUILD_START_S (or the
     measured floor when that is lower); any other task needs `start_floor()`. Pure."""
@@ -1631,7 +1641,7 @@ def _retry_failed(ctx, goal, st):
                     st.note(ctx, f"Loop: no fix try starts for goal {g} task {t['id']}: its check names the module {module}, which does not "
                                  "exist and which no task creates, so a try would end in ModuleNotFoundError. The plan needs a new check.")
                     continue
-                if not build_may_start(lambda line: st.note_once(ctx, ("no_build", "fix"), line), "fix try"):
+                if not build_may_start(lambda line: st.note_once(ctx, ("no_build", "fix"), line), "fix try", floor=fix_floor()):
                     st.nostart.add((g, t["id"]))
                     return False  # G-0514: no builder starts, the try is not marked held and not counted
                 if not gs.task_free(ctx.root, g, t["id"]):
@@ -3430,6 +3440,31 @@ def _clear_leftover(ctx, st):
         return
 
 
+LINE_CAP_ENDED = ("Panel answer: goal {g} task {t} waited for a free worktree (worktree_cap) and all {n} retries were used. The panel "
+                  "answered no (shadow mode, not the owner), so the task is stopped. Queue row {row} plans it again as a new goal.")
+
+
+def _end_capped(ctx, st, goal, task, t):
+    """G-0703c (Q-1435, e2e36: a task held by the worktree cap sat as `needs owner` after its retries, waiting for a person in a run with none):
+    after the retries of `_requeue_capped` (needsyou.recheck_limit) the panel answers no, by the same state move `answer_approval` makes for no, with
+    the `Approval answered` entry. The stopped task sends its leaf back to be refined (`treesync`, `goalrefine`), and a queue task row plans the
+    work again as a new goal. Never raises."""
+    try:
+        next_state, reason = gp.reason_for("owner_answered_no")
+        row = (t.get("approval") or {}).get("row")
+        gs.change_state(ctx.root, goal, task, next_state, reason, when=ctx.when, now=ctx.now,
+                        pre=[gs.approval_answered_entry(ctx.when, goal, task, "no")],
+                        close_row=(row, "No") if row else None)
+        n = needsyou.recheck_limit(ctx.root, "worktree_cap")
+        made, _added = taskqueue.add_once(
+            ctx.root, "task", f"Worktree cap: plan goal {goal} task {task} again",
+            f"Task {task} of goal {goal} waited {n} times for a free worktree and was stopped by the "
+            "panel. Plan the same work again as a smaller goal.", ctx.when)
+        st.note(ctx, LINE_CAP_ENDED.format(g=goal, t=task, n=n, row=made.id))
+    except Exception:  # noqa: BLE001  a help: the next pass looks again
+        pass
+
+
 def _requeue_capped(ctx, st):
     """G-0687d (owner, chat 2026-12-26): in shadow mode a task held by the worktree cap (`worktree_cap`) files no gap row. This is its retry, as a
     kubelet retries a pod that waits for a node with room: the loop gives idle trees back (`goalrun.free_worktrees`), and when the cap is no longer
@@ -3442,8 +3477,10 @@ def _requeue_capped(ctx, st):
         for goal in sorted(gs.list_goals(ctx.root)):
             for task in sorted(gs.list_tasks(ctx.root, goal)):
                 t = gs.read_task(ctx.root, goal, task)
-                if t["state"] != "needs owner" or not gapfeed.cap_held(ctx.root, goal, task) \
-                        or not needsyou.recheck_left(ctx.root, goal, task, "worktree_cap"):
+                if t["state"] != "needs owner" or not gapfeed.cap_held(ctx.root, goal, task):
+                    continue
+                if not needsyou.recheck_left(ctx.root, goal, task, "worktree_cap"):
+                    _end_capped(ctx, st, goal, task, t)  # G-0703c (Q-1435): the retries are used: a named panel answer ends the wait, never a person
                     continue
                 gr.free_worktrees(ctx.root)
                 if gr.worktrees_full(ctx.root):
@@ -3909,7 +3946,7 @@ def _pass_steps(ctx, goal, st):
     if end:
         ctx.warn(end[1])
         return end[0]
-    st.idle = o.word in ("waiting", "all_merged")  # a run that started nothing waits; a task that reached review goes on at once
+    st.idle = o.word in IDLE_WORDS  # a run that started nothing waits; a task that reached review goes on at once
     _keep_ready(ctx, goal, st)  # after the run, so a task that just failed or needs you starts no planning
     return None
 

@@ -759,6 +759,8 @@
   "tests/test_g0702e_proxy_body_throttle.py": [],
   "tests/test_g0702f_driver_budget.py": [],
   "tests/test_g0702g_lines.py": [],
+  "tests/test_g0703c_loop_caps.py": ["umwayi.json"],
+  "tests/test_g0703c_refine_stopped.py": ["tools", "umwayi.json"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

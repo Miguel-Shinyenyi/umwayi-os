@@ -2932,6 +2932,16 @@
    "seconds": 6.1,
    "shard": 3
   },
+  "tests/test_g0703c_loop_caps.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 4
+  },
+  "tests/test_g0703c_refine_stopped.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 7
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 3
