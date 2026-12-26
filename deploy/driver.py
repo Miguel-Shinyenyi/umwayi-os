@@ -983,7 +983,7 @@ class Driver:
             pass
 
     @staticmethod
-    def _flow_names(tasks, reasons) -> str:
+    def _flow_names(tasks, reasons, shadow=False) -> str:
         """G-0687c (R3-19, e2e34 line 809: `6 done, 27 waiting, 2 failed` named nothing): the waiting and the failed tasks by step, and a
         step that has reason words by those words, as counts: ` Waiting: queued 3, needs owner 24 (ask 2, fix_cap 5). Failed: failed 2 (tests 2).`
         Fixed state words and reason words only. Empty when nothing waits or failed."""
@@ -991,8 +991,10 @@ class Driver:
             found = {}
             for key, state in tasks.items():
                 if state in states:
-                    found.setdefault(state, {})
                     word = reasons.get(key) if isinstance(reasons, dict) else None
+                    if shadow and state == "needs owner" and word in notify.SHADOW_ROUTED:
+                        state = "panel holds"  # G-0702g (E36-19): shadow mode, the panel stands in for the owner: only the kept causes are `needs owner`
+                    found.setdefault(state, {})
                     if isinstance(word, str) and word:
                         found[state][word] = found[state].get(word, 0) + 1
                     found[state][None] = found[state].get(None, 0) + 1
@@ -1026,7 +1028,7 @@ class Driver:
             line = (f"Project {self.p.id}: Owner flow steps: {done} done, {waiting} waiting, {failed} failed; "
                     f"{len(state.plans or ())} plan(s) wait for approval. "
                     f"Failed goals: {ready} with a fix try ready, {used} with all {goalfix.MAX_TRIES} fix tries used."
-                    + self._flow_names(tasks, getattr(state, "task_reasons", None) or {}))  # G-0687c (R3-19): the steps and the causes by name
+                    + self._flow_names(tasks, getattr(state, "task_reasons", None) or {}, getattr(state, "shadow", False) is True))  # G-0687c (R3-19): the steps and the causes by name
             self.out(line)
             return line
         except Exception:  # noqa: BLE001

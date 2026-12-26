@@ -75,7 +75,7 @@ FAILED_REASONS = tuple(w[len("failed_"):] for w in FIX if w.startswith("failed_"
 # controls and a closed pull request are not in this table: they stay the owner's (`needsyou.TABLE`).
 # G-0687d (owner, chat 2026-12-26): `worktree_cap` is NOT here any more. A task held by the cap of eight trees is not a gap in umwayi: the loop's sweep
 # gives trees back and `goalloop._requeue_capped` queues the task again. A row would hold a gap slot for a wait that clears itself (`cap_held`).
-SHADOW_CAUSES = {"helper_denied": "config", "agent_exit_64": "config"}
+SHADOW_CAUSES = {"helper_denied": "config", "agent_exit_64": "config", "worktree_not_made": "config"}  # G-0702g (E36-19): worktree_not_made added
 
 
 def cap_held(root, goal, task) -> bool:
@@ -454,8 +454,13 @@ def is_full(root) -> bool:
     held = _held_all(root)
     if len(held) >= MAX_OPEN:
         return True
-    total = sum(1 for r in taskqueue.open_tasks(root) if MARK in r.title)
-    return total >= MAX_OPEN + MAX_WAITING
+    if not held:  # G-0702g (E36-16): no row holds a slot, so nothing is full: rows whose plan waits are bounded by the plan lane, and a refusal here read `0 of 5, held by none`
+        return False
+    return _total(root) >= MAX_OPEN + MAX_WAITING
+
+
+def _total(root) -> int:
+    return sum(1 for r in taskqueue.open_tasks(root) if MARK in r.title)
 
 
 def blocked_by(root, row_title) -> int:
@@ -563,7 +568,13 @@ def holders(root) -> str:
     """G-0616: the ids of the open gap rows that hold the slots, as `Q-0603, Q-0615`, so a wait for a free row names who holds it
     (method of a merge queue that shows which entry blocks the train). Reads only; never raises."""
     try:
-        return ", ".join(r.id for r in held_rows(root)) or "none"
+        held = held_rows(root)
+        words = ", ".join(r.id for r in held) or "none"
+        if len(held) < MAX_OPEN and is_full(root):  # G-0702g (E36-16, E36-31): the refusal reads the total, so the line names the rows that make it
+            free = plan_waiting_rows(root)
+            waiting = [r.id for r in taskqueue.open_tasks(root) if MARK in r.title and r.id in free]
+            words += " and %d rows whose plan waits (%s), %d of %d rows in all" % (len(waiting), ", ".join(waiting), _total(root), MAX_OPEN + MAX_WAITING)
+        return words
     except Exception:  # noqa: BLE001
         return "unknown"
 
