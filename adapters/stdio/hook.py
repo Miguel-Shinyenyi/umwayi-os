@@ -76,6 +76,9 @@ def main(argv, stdin, stdout, stderr) -> int:
                 return _deny(stdout, stderr, f"umwayi adapter: blocked, {refused}.")
         else:
             action = gate.generic_action(platform, data.get("tool_name"), data.get("tool_input"), data.get("cwd"))
+        refused = gate.rm_guard(action, opts["root"])  # G-0704a: an rm path that a link leads out of the task worktree
+        if refused:
+            return _deny(stdout, stderr, f"umwayi adapter: blocked, {refused}.")
     except gate.AdapterError as e:
         return _deny(stdout, stderr, f"umwayi adapter: blocked, {e}.")
     umwayi_src = opts["umwayi_src"] or gate.find_umwayi_src(here.parent)

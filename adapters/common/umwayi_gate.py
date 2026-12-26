@@ -361,6 +361,69 @@ def generic_action(platform: str, tool_name, tool_input, cwd=None) -> dict:
     return action
 
 
+# G-0704a: the path check for a shell call that starts with `rm`. The scoped Yes rule of G-0703a matches text and the call's cwd only, so a
+# link made inside a task worktree by a tool other than `ln` (a written git checkout, an archive extract, a file write of a link) would let
+# `rm link/x` delete outside it. This check runs in the adapters before any rule is asked: every argument is made absolute against the cwd
+# with the links followed, and the call is refused when it leaves the real task worktree folder, names an owner file, or is in a guard folder.
+WORKTREES_SUFFIX = "-worktrees"  # umwayi.goalgit.SUFFIX: the folder that holds the task worktrees is the real root path plus this
+RM_GUARD_NAMES = ("rules.yaml", "queue.md", "agents.yaml", "units.yaml", "autonomy.yaml", "guidance.yaml", "credits.yaml", "jobs.yaml",
+                  "main-goal.md", "projects.json", "logbook.md", ".git", ".umwayi", ".opencode", "opencode.json")  # umwayi.amend.OWNER_WORDS (a test pins them equal)
+_GLOB = re.compile(r"[*?\[\]{}]")
+RM_REASON = "an rm argument resolves outside the task worktree, or to an owner file or a guard folder (.git, .umwayi, .opencode)"
+
+
+def _under(path: str, folder: str) -> bool:
+    return path.startswith(folder.rstrip("/") + "/")
+
+
+def rm_guard(action: dict, root) -> str | None:
+    """G-0704a: why a shell call that starts with `rm` is refused, or None (not an rm call, or not run in a task worktree: the rules decide).
+    `action` is the action of the call (`cwd`, and `command` or `input_command`); `root` is the umwayi root. Every refusal is a No."""
+    import glob
+    import os
+    import shlex
+    command = action.get("command") if isinstance(action.get("command"), str) else action.get("input_command")
+    if not isinstance(command, str) or not re.match(r"\s*rm(\s|$)", command):
+        return None
+    cwd = action.get("cwd")
+    if not isinstance(cwd, str) or not cwd.startswith("/"):
+        return None
+    wt = os.path.realpath(str(root)) + WORKTREES_SUFFIX
+    real_cwd = os.path.realpath(cwd)
+    if not (_under(real_cwd, wt) or _under(posixpath.normpath(cwd), wt) or real_cwd == wt):
+        return None  # not a task worktree call: the other rules decide
+    if not _under(real_cwd, wt):
+        return RM_REASON  # the folder is named inside the worktrees but a link leads out of them
+    task = wt + "/" + real_cwd[len(wt) + 1:].split("/", 1)[0]
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return RM_REASON
+    args, options = [], True
+    for w in words[1:]:
+        if options and w == "--":
+            options = False
+        elif options and w.startswith("-") and len(w) > 1:
+            continue
+        else:
+            args.append(w)
+    for arg in args:
+        if not arg or "\x00" in arg or arg.startswith("~") or "$" in arg or "`" in arg:
+            return RM_REASON
+        found = [arg]
+        if _GLOB.search(arg):
+            head = re.split(r"[*?\[\]{}\\]", arg, maxsplit=1)[0]
+            found = [head.rsplit("/", 1)[0] if "/" in head else "."]
+            found += [os.path.relpath(m, real_cwd) for m in glob.glob(os.path.join(real_cwd, arg))]
+        for one in found:
+            path = os.path.realpath(os.path.join(real_cwd, one))
+            if not _under(path, task):
+                return RM_REASON
+            if any(part.lower() in RM_GUARD_NAMES for part in path[len(task) + 1:].split("/")):
+                return RM_REASON
+    return None
+
+
 MUSE_FOLDER = ".muse"  # the folder of the hook file that umwayi writes for a Muse run that writes
 
 
