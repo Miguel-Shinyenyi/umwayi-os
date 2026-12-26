@@ -44,6 +44,7 @@ NEVER = {
     "delete": "a destructive act", "destroy": "a destructive act",
     "public": "a public act", "post": "public posting", "publish": "public posting",
     "rules.yaml": "the owner's rules", "guard": "a guard file", "never-panel": "marked for the owner",
+    "owner-file-change": "a change to a file the owner keeps (G-0712b, `umwayi/openq.py`); not soft in shadow mode",
 }
 # G-0463: a word also matches its other forms. `delete` is `delete`, `deletes`, `deleted`, `deleting`, `deletion`; `destroy`, `publish` and `post`
 # the same way. Whole words only: `postgres`, `postpone`, `poster` and `republishing` are not hits (the first letter before and the rest after must not

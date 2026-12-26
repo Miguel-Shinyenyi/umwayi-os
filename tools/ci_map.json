@@ -822,6 +822,7 @@
   "tests/test_g0711t3_report_ran.py": ["umwayi.json"],
   "tests/test_g0711t3_usage_mark.py": [],
   "tests/test_g0711t3_vibe_limit.py": [],
+  "tests/test_g0712b_open_questions.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

@@ -1158,9 +1158,19 @@ class Driver:
             more = self.owner_causes_line(tasks, getattr(state, "task_reasons", None) or {})  # G-0702f (E36-19)
             if more:
                 self.out(f"Project {self.p.id}: {more}")
+            for text in self.open_question_lines():  # G-0712b: the open questions about the owner files, counted and listed
+                self.out(f"Project {self.p.id}: {text}")
             return line
         except Exception:  # noqa: BLE001
             return ""
+
+    def open_question_lines(self) -> list:
+        """G-0712b: the lines of `openq.lines` (heading `Open questions for you (owner files)` with the count, one line each). Never raises."""
+        try:
+            from umwayi import openq
+            return openq.lines(self.root)
+        except Exception:  # noqa: BLE001
+            return []
 
     OWNER_WHO = {  # G-0702f (E36-19): each `needs owner` reason word and who answers it in shadow mode (from the code named in docs/panel.md)
         "ask": "the panel votes; a named action (money, keys, publish, push to main) stays with the user",
@@ -1420,6 +1430,13 @@ class Driver:
         repairs = self._repairs_now() - getattr(self, "_repairs_before", 0)  # G-0711e (guide G-0403 ask 1): repair lines of this slice, read from the logbook
         if repairs > 0:
             lines.append(f"Repairs: {repairs} (a task file ahead of the logbook; the logbook won).")
+        try:  # G-0712b: `Open questions: N` only when N is above 0
+            from umwayi import openq
+            said = openq.end_line(self.root)
+            if said:
+                lines.append(said)
+        except Exception:  # noqa: BLE001
+            pass
         total = int(self._loop_total)
         if total > 0:
             for name in self.lane_names():
