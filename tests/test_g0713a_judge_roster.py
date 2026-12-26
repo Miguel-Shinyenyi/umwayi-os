@@ -161,6 +161,7 @@ class GuideTests(unittest.TestCase):
                 self.assertEqual(goalloop._guide_turn(case.ctx, case.g, {goalloop.GUIDES_ENV: f"{last},oc-guide"}), ("oc-guide", "", ""))
         finally:
             case.tearDown()
+            case.doCleanups()  # the setUp patch of `roleseats.pool` is stopped here, or it stays on for every test after this one
 
     def test_the_repeat_line_is_for_the_same_agent_not_a_sibling_of_one_helper(self):
         from umwayi import goalloop, rolerotation

@@ -83,6 +83,13 @@ class BlockedBuilderTests(rs.RunCase):
         scripts = [{"steps": steps, "spend": 5}] + (rest or [])
         return goal, self.run_task(goal, "T-01", scripts)
 
+    def make_env(self, scripts=(), **kw):
+        env = super().make_env(scripts, **kw)
+        # G-0713c (E39-24): the child names the run the supervisor gave it, as `agent run` does, so one run is one run (a made up id made two live
+        # runs and dropped the no-rule entry of platform kiro as another run's)
+        self.children.use_run_id = True
+        return env
+
     def ctx(self):
         return gl.Ctx(self.root, int(self.clock()), self.out.append, self.out.append, tty=lambda: False,
                       gate=lambda root, name, workdir=None: None, env_kw={})
