@@ -479,6 +479,19 @@ HANDLED_WAIT = {
 }
 
 
+WAIT_BEHIND = "waits behind older %s, which is fed first"
+
+
+def _full_text(root, goal, task, word):
+    """G-0705h (E37-02): the wait sentence of a task that waits for a free gap row. When the table is not full, the cause is an older wait
+    (head of line), and the sentence names it; `0 of 5 open, held by none` never stands beside a refusal."""
+    if not gapfeed.is_full(root):
+        older = gapfeed.behind(root, goal, task, word)
+        if older:
+            return WAIT_BEHIND % older
+    return HANDLED_WAIT[gapfeed.FULL] % (gapfeed.open_count(root), gapfeed.MAX_OPEN, gapfeed.holders(root))
+
+
 def waiting_gap(root, goal, task, reason, environ=None):
     """G-0556: the sentence of a wait the panel took but that has no open gap row yet (`gapfeed.panel_wait`), else None. Fixed words and
     numbers only: `waits for a free gap row (5 of 5 open)`. Reads only; never raises."""
@@ -487,7 +500,7 @@ def waiting_gap(root, goal, task, reason, environ=None):
         if got is None:
             return None
         if got[0] == gapfeed.FULL:
-            return HANDLED_WAIT[got[0]] % (gapfeed.open_count(root), gapfeed.MAX_OPEN, gapfeed.holders(root))
+            return _full_text(root, goal, task, reason)
         return HANDLED_WAIT[got[0]] % (needsyou.recheck_count(root, goal, task, reason) or 0, needsyou.MAX_RECHECKS)
     except Exception:  # noqa: BLE001  a notice never fails for this
         return None
@@ -503,7 +516,7 @@ def failed_wait(root, goal, task, state, reason):
         got = gapfeed.failed_wait(root, goal, task, "failed_" + reason)
         if got is None or got[0] != gapfeed.FULL:
             return None
-        return HANDLED_WAIT[got[0]] % (gapfeed.open_count(root), gapfeed.MAX_OPEN, gapfeed.holders(root))
+        return _full_text(root, goal, task, "failed_" + reason)
     except Exception:  # noqa: BLE001  a notice never fails for this
         return None
 
