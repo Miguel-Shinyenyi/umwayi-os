@@ -1556,6 +1556,29 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
 
 DEFERRED = "deferred"  # G-0453: a split vote whose rechecks wait for later in the tick or for the next slice
 
+LINE_VOTE_DEFERRED = "Panel: the vote on %s has no free judge seat (%s); it is kept and asked first in the next slice."  # G-0705k (E37-18)
+
+
+def seat_or_defer(root, ref, builder, names, seed, key, out):
+    """G-0705k (E37-18, e2e37 10:59:33: `a vote of one plan ended with a fault (PanelWait)`; the plan then waited with nothing retrying it): the roles of
+    a plan or answer vote. `judges_for` as before. In shadow mode (no user) a PanelError, PanelWait too, falls back to two free seats of the same
+    roster (`shadow.judges_fallback`); with fewer than two free the vote is kept (`shadow.defer_vote`, key `ref`, cause `no_seat`), one line says
+    so and None is returned: the caller answers `DEFERRED`. Outside shadow mode the error rises as before (the PanelWait text pins hold)."""
+    try:
+        roles = shadow.judges_for(builder, names, seed, key, root=root)
+    except panel.PanelError:
+        if not _no_user(root):
+            raise
+        try:
+            roles = shadow.judges_fallback(root, builder, names, key)
+        except panel.PanelError as e:
+            if shadow.defer_vote(root, ref, "no_seat"):
+                out(LINE_VOTE_DEFERRED % (key, _CAUSE_TEXT["no_seat"]))
+                return None
+            raise e
+    shadow.undefer_vote(root, ref)
+    return roles
+
 
 LINE_DAY_HELD = "Needs you: the day ceiling of {n} goal starts is reached ({t} today), so this step goes to the owner."
 LINE_DAY_PAUSED = "Needs you: the day ceiling of {n} goal starts is counted, not enforced (limits paused); {t} of {n} today, so this step goes on."
@@ -1709,7 +1732,9 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
     when = shadow.log_today(root, when)
     used_seed = seed or secrets.token_hex(16)
     names = sit_out(root, names, builder, also)
-    roles = shadow.judges_for(builder, names, used_seed, f"plan {goal}", root=root)
+    roles = seat_or_defer(root, f"plan-{goal}", builder, names, used_seed, f"plan {goal}", out)  # G-0705k (E37-18)
+    if roles is None:
+        return DEFERRED
     if shadow.seats_line(roles):
         out(shadow.seats_line(roles))
         for text in shadow.rotation_lines(roles, once=True):  # G-0437
@@ -2481,7 +2506,9 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
         return ended  # G-0700a: shadow mode, the rechecks are used: the chain ends by a named answer, not by a person
     if auto and needsyou.enabled(environ) and _rechecks_used(root, goal, task, out):  # G-0441: 5 rechecks went by, no more votes
         return "owner"
-    roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"answer {goal} {task}", root=root)
+    roles = seat_or_defer(root, f"answer-{goal}-{task}", builder, names, seed or secrets.token_hex(16), f"answer {goal} {task}", out)  # G-0705k (E37-18)
+    if roles is None:
+        return DEFERRED
     if shadow.seats_line(roles):
         out(shadow.seats_line(roles))
         for text in shadow.rotation_lines(roles, once=True):  # G-0437

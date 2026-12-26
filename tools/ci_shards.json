@@ -2992,6 +2992,11 @@
    "seconds": 6.1,
    "shard": 8
   },
+  "tests/test_g0705k_plan_vote_defer.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 9
+  },
   "tests/test_g0705k_platform_limit.py": {
    "estimated": true,
    "seconds": 6.1,

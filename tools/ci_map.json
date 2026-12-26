@@ -771,6 +771,7 @@
   "tests/test_g0703d_phases.py": [],
   "tests/test_g0703d_stale_stuck.py": ["umwayi.json"],
   "tests/test_g0705k_no_owner_votes.py": [],
+  "tests/test_g0705k_plan_vote_defer.py": [],
   "tests/test_g0705k_platform_limit.py": [],
   "tests/test_g0705k_quorum_fallback.py": [],
   "tests/test_g0705k_reasonless_bench.py": [],
