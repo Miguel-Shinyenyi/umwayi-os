@@ -29,7 +29,7 @@ import sys
 import time
 from pathlib import Path
 
-from umwayi import clienable, codemap, failurectx, helpersession, scribe
+from umwayi import clienable, codemap, failurectx, failcause, helpersession, scribe
 from umwayi.datarule import reads_user_text
 
 CAP = 48 * 1024  # the full text
@@ -441,7 +441,12 @@ def warm_class(code, lines, route=None) -> tuple:
         return "timeout", limit
     if "ask me first" in text and "was not started" in text:  # G-0413: the rules answered Ask me first (exit 3): no rule names this agent for agent_run
         return "needs_rule", limit
-    if "not signed in" in text or "sign in to" in text or "not logged in" in text:
+    # G-0707c: the cause comes from failcause.classify (one classifier). A usage or rate limit is `usage_limit`, never a sign in; the old
+    # phrases only count when the classifier knows no other cause.
+    cause = failcause.classify("", code if isinstance(code, int) and not isinstance(code, bool) and code else 1, text)[0]
+    if cause in (failcause.OUT_OF_USAGE, failcause.RATE_LIMITED):
+        return "usage_limit", limit
+    if cause == failcause.NOT_SIGNED_IN or (cause == failcause.UNKNOWN and ("not signed in" in text or "sign in to" in text or "not logged in" in text)):
         return "not_signed_in", limit
     if "refusing to resume in workspace" in text:
         return "refused_workspace", limit

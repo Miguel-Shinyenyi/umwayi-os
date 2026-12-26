@@ -11,7 +11,7 @@ import json
 import re
 import time
 
-from umwayi import panel
+from umwayi import failcause, panel
 
 WORDS = ("empty_reply", "no_tag_line", "tag_line_twice", "wrong_nonce", "too_long", "bad_json", "wrong_keys", "bad_verdict",
          "bad_codes", "line_not_printable", "accept_codes_not_ok", "timeout")
@@ -106,20 +106,31 @@ _EXIT_WORDS = (
                      "premium request", "monthly limit", "quota exceeded", "exceeded your quota", "no quota",
                      "throttlingexception", "servicequotaexceeded",
                      "rate-limit", "rate_limit", "ratelimit")),  # G-0702b (E36-32): OpenCode on Bedrock prints `provider.rate-limit`; the run line and the agent table read this one word  # G-0548: Amazon Bedrock, an account quota or a throttle (HTTP 429)  # G-0466: Copilot's monthly premium requests used up (its limit pattern already matched, its exit class said other, so no agent was marked out)  # G-0455: Droid's free pool used up (402) is a usage limit  # G-0430: agy printed `Individual quota reached` and `RESOURCE_EXHAUSTED` (e2e four); no bare `quota`
-    ("no_login", ("not logged in", "not signed in", "sign in", "sign-in", "log in", "login", "unauthorized", "authentication", "credential",
-                  "401", "403", "class auth_required",
+    # G-0707c (owner order 2026-12-26: an error is never told as a sign in): the broad needles (sign in, login, authentication, credential,
+    # 403) are gone. `no_login` is a REAL sign in cause only: the needles below, or `failcause.classify` says not_signed_in (exit_class).
+    ("no_login", ("class auth_required",
                   "expiredtokenexception", "accessdeniedexception", "unable to locate credentials")),  # G-0548: Amazon Bedrock
     ("catalog_not_ready", ("class catalog_not_ready", "model catalog never became ready")),  # G-0438: before no_model, whose needle `no model` also fits `No models are available`
     ("no_model", ("model not found", "unknown model", "no such model", "model is not available", "no model", "does not exist or you lack access",
                   "providermodelnotfound", "class model_not_found")),
     ("bad_args", ("usage:", "unknown option", "unrecognized", "invalid argument", "unknown argument", "unknown command")),
-    ("refused", ("refused", "hook_not_confirmed", "not allowed", "nothing was started", "ask me first", "not usable", "permission denied")),
+    ("refused", ("403", "forbidden", "refused", "hook_not_confirmed", "not allowed", "nothing was started", "ask me first", "not usable", "permission denied")),
     ("acp_closed", ("the agent closed the connection", "the connection to the agent was lost")),  # G-0428: the lines of umwayi/acp.py a failed ACP run prints
     ("acp_session", ("gave no usable session id", "answered session/new with an error", "answered session/load with an error")),
     ("acp_prompt", ("answered the prompt with an error",)),
     ("timed_out", ("timed out", "timeout")),
     ("network", ("connection", "econnreset", "enotfound", "dns", "network", "unreachable")),
 )
+
+
+_HTTP_429 = re.compile(r"\b429\b")
+
+
+def _has(needle, low) -> bool:
+    """A needle stands in the text. A bare number (403) must stand alone, so `14031` is no 403."""
+    if needle.isdigit():
+        return re.search(r"\b%s\b" % needle, low) is not None
+    return needle in low
 
 
 def run_class(text) -> str:
@@ -133,8 +144,10 @@ def exit_class(text) -> str:
     if not isinstance(text, str):
         return "other"
     low = text.lower()
+    cause = failcause.classify("", 1, text)[0]  # G-0707c: the one classifier of umwayi/failcause.py; the same text has the same cause everywhere
     for word, needles in _EXIT_WORDS:
-        if any(n in low for n in needles):
+        if any(_has(n, low) for n in needles) or (word == "no_login" and cause == failcause.NOT_SIGNED_IN) \
+                or (word == "usage_limit" and (cause == failcause.OUT_OF_USAGE or _HTTP_429.search(low))):
             return word
     return "other"
 

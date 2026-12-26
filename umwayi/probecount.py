@@ -14,7 +14,7 @@ import calendar
 import time
 from pathlib import Path
 
-from umwayi import routetable, sessionprobe
+from umwayi import failcause, routetable, sessionprobe
 
 PROBE_FRESH_S = 7 * 24 * 3600  # a record younger than this is not probed again
 PROBES_PER_SLICE = 3  # at most this many CLIs are probed in one slice
@@ -67,13 +67,21 @@ def worked(root, route, now=None) -> bool:
 
 def why_not(root, route) -> str:
     """One fixed word for a probe that did not work: `missing` (the program did not start), `timed_out`, `not_signed_in`,
-    `limit`, or `no_answer`. Read from the record only, never from any output text."""
+    `limit`, `model_unavailable`, `network`, `crashed`, `not_installed` or `no_answer`. Read from the record only, never from any output text."""
     rec = _record(root, route)
     if rec is None:
         return "missing"
     if rec.get("timed_out") is True:
         return "timed_out"
-    if rec.get("signin_enough") == "no":
+    # G-0707c: the record holds `fail_cause` (umwayi/failcause.py, the one classifier). `not_signed_in` is told only for that cause (a record of
+    # an older run has no `fail_cause`: its `signin_enough` is read as before). A usage or rate limit is `limit`; model, network, crash
+    # and not installed name themselves, so an error is never told as a sign in.
+    cause = rec.get("fail_cause")
+    if cause in (failcause.OUT_OF_USAGE, failcause.RATE_LIMITED):
+        return "limit"
+    if cause in (failcause.MODEL_UNAVAILABLE, failcause.NETWORK, failcause.CRASHED, failcause.NOT_INSTALLED):
+        return cause
+    if (cause == failcause.NOT_SIGNED_IN) if cause else rec.get("signin_enough") == "no":
         return "not_signed_in"
     if rec.get("limit_signal_seen"):
         return "limit"

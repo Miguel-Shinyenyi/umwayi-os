@@ -802,6 +802,7 @@
   "tests/test_g0706e_wip_commit.py": ["umwayi.json"],
   "tests/test_g0706f_agy_quota.py": [],
   "tests/test_g0706g_failcause.py": [],
+  "tests/test_g0707c_failcause_readers.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

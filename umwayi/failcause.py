@@ -29,7 +29,8 @@ DETAIL_MAX = 120
 TEXT_MAX = 16 * 1024
 
 SIGNIN_WORDS = re.compile(r"(?i)not\s+(?:logged|signed)\s*in|log ?in (?:again|required)|login required|please\s+(?:log|sign)\s*in|unauthori[sz]ed|"
-                          r"\b401\b|authentication failed|sign-?in has expired|sign in again|(?:session|token) (?:has )?expired|not\s+authenticated|unauthenticated|authentication\s+required|logged\s+out|invalid\s+(?:api\s+)?(?:key|token|credentials)")
+                          r"\b401\b|authentication failed|sign-?in has expired|sign in again|(?:session|token) (?:has )?expired|not\s+authenticated|unauthenticated|authentication\s+required|logged\s+out|invalid\s+(?:api\s+)?(?:key|token|credentials)|"
+                          r"please\s+authenticate|authenticate\s+first|not connected to any ai provider")  # G-0707c: `Please authenticate first`, hermes with no provider
 USAGE_WORDS = re.compile(r"(?i)\b402\b|free usage|payment required|add a payment method|usage limit|hit your (?:\w+ )?limit|out of credits|run out of credits|"
                          r"spending[- ]limit|quota|resource_exhausted|insufficient[_ ](?:credits|quota)|credit balance")
 MODEL_WORDS = re.compile(r"(?i)model unavailable|model[^.\n]{0,40}(?:not available|not found|does not exist|is not supported)|unknown model|invalid model")
