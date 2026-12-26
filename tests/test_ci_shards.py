@@ -79,10 +79,11 @@ class AssignmentFileTests(unittest.TestCase):
         self.assertEqual(sorted(totals), list(range(1, ASSIGN["shards"] + 1)))
         self.assertLessEqual(max(totals.values()) / (sum(totals.values()) / len(totals)), 1.12, totals)
 
-    def test_there_are_two_to_seven_shards(self):
+    def test_there_are_two_to_ten_shards(self):
+        # 2026-12-26 (G-0698a, owner yes Q-1409): ten, from the measured seconds of run 51911342509; the pin allowed up to seven before.
         # 2026-12-13 (the owner: "a lot of unneeded waiting"): six, where it was three; 2026-12-24 (owner): seven, after test_merge_main.py (15 minutes alone) was split in three; the mean is 12.5 minutes with seven, 14.6 with six. Every test still runs once and
         # `verify` still proves it; only the wait for the slowest shard is shorter.
-        self.assertIn(ASSIGN["shards"], (2, 3, 4, 5, 6, 7))
+        self.assertIn(ASSIGN["shards"], (2, 3, 4, 5, 6, 7, 8, 9, 10))
 
     def test_the_slow_suites_are_spread_over_the_shards(self):
         shards = {v["shard"] for f, v in ASSIGN["files"].items() if f.startswith(("tests/agents/", "tests/adapters/", "tests/serve/"))}
