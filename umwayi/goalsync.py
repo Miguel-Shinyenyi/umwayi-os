@@ -158,7 +158,14 @@ def refresh_origin(root, task=None, clock=time.monotonic) -> bool:
         done = _git([_PREFIX[0], *helper, *_PREFIX[1:], directory, *_FETCH], home=True)[0] == 0
         if done and task:
             after = gg.run_git("has_origin_main", root)
-            _FETCHED[key] = (_head_of(after), clock())
+            try:
+                behind = gg.stale(root)
+            except (UmwayiError, gg.Refused, OSError):
+                behind = False
+            if behind:  # G-0694e (S1-12): only a main that is behind keeps the skip (that task does not start, so no fetch is needed again); a current main is fetched again
+                _FETCHED[key] = (_head_of(after), clock())
+            else:
+                _FETCHED.pop(key, None)
         return done
     except (UmwayiError, OSError, gg.GitError, ValueError):
         return False

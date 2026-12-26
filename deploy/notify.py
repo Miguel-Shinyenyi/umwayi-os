@@ -38,7 +38,8 @@ _SERVER = re.compile(r"https://[A-Za-z0-9.-]{1,200}(?::[0-9]{1,5})?")
 _TEST_SERVER = re.compile(r"http://127\.0\.0\.1:[0-9]{1,5}")  # a test's fake server on this computer
 _SAFE = re.compile(r"[A-Za-z0-9 .,:#()%'_-]{1," + str(MAX_TEXT) + "}")
 KINDS = {"owner": ("high", "Needs you"), "budget": ("default", "Budget"), "done": ("default", "Done"),
-         "kill": ("urgent", "Kill switch"), "digest": ("low", "Daily digest")}
+         "kill": ("urgent", "Kill switch"), "digest": ("low", "Daily digest"),
+         "note": ("low", "For your information")}  # G-0694e (S3-14): a notice that asks nothing of a person (shadow mode: a stopped or failed task is the panel's)
 
 
 @dataclass(frozen=True)
@@ -158,7 +159,7 @@ def events(project: str, day: str, old, new, cap_uu: int, open_mode: bool = Fals
             key = f"{state}:" + ",".join(f"{g}/{t}" for g, t in sorted(group))
             if reason is not None:
                 key += f":{reason}"
-            out.append(Message(key, kind, text))
+            out.append(Message(key, "note" if shadow and state in ("stopped", "failed") else kind, text))  # G-0694e (S3-14, e2e35 line 1700): "Needs you" in a slice with no user
     plans = {g for g in set(new.plans or ()) - set((old.plans or ()) if old is not None else ()) if goal_ok(g)} if not shadow else set()
     plan_reasons = getattr(new, "plan_reasons", None)
     if not isinstance(plan_reasons, dict):

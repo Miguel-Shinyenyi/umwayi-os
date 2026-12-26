@@ -2115,6 +2115,15 @@ class Driver:
             return True
         return stop - self.mono() >= BUILD_MIN_S
 
+    def _say_cannot_move(self, gapfeed, goal, task) -> None:
+        """G-0694e (S3-02, e2e35: `Vote skipped` 12 times for the same waits): the line goes through the slice memory (`saidmemo.once`), so the loops and the
+        passes of one slice say it once for a task while its words stay the same; the per Driver memory stays as the first guard."""
+        from umwayi import saidmemo
+        line = gapfeed.LINE_CANNOT_MOVE % (goal, task, gapfeed.open_count(self.root), gapfeed.MAX_OPEN, gapfeed.holders(self.root))
+        shown = saidmemo.once(self.root, f"vote_skipped:{goal}:{task}", line, int(time.time()), environ=self.environ)
+        if shown:
+            self.out(shown)
+
     def vote_time_ok(self) -> bool:
         """G-0453: True while the vote steps of this slice have time: VOTE_SHARE of slice_seconds, counted from the first call.
         The first call that finds it used up says one fixed line, and every later call is False with no more text."""
@@ -2258,7 +2267,7 @@ class Driver:
                     self._answer_skips.append(f"{goal} {task} {full}")
                     if (goal, task) not in self.__dict__.setdefault("_cannot_move_said", set()):
                         self._cannot_move_said.add((goal, task))
-                        self.out(gapfeed.LINE_CANNOT_MOVE % (goal, task, gapfeed.open_count(self.root), gapfeed.MAX_OPEN, gapfeed.holders(self.root)))
+                        self._say_cannot_move(gapfeed, goal, task)
                     continue
                 if not self.vote_time_ok():
                     break
@@ -2404,7 +2413,7 @@ class Driver:
             self._answer_skips.append(f"{goal} {task} {gapfeed.WORD_CANNOT_MOVE}")
             if (goal, task) not in self.__dict__.setdefault("_cannot_move_said", set()):
                 self._cannot_move_said.add((goal, task))
-                self.out(gapfeed.LINE_CANNOT_MOVE % (goal, task, gapfeed.open_count(self.root), gapfeed.MAX_OPEN, gapfeed.holders(self.root)))
+                self._say_cannot_move(gapfeed, goal, task)
             return True
         except Exception:  # noqa: BLE001  a help: with a fault the vote is taken as before
             return False

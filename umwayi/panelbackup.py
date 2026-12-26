@@ -17,6 +17,7 @@ import hashlib
 import json
 import re
 import shutil
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -32,12 +33,31 @@ class BackupError(Exception):
     """The backup could not be written or used. One plain line."""
 
 
+READ_TRIES = 4  # G-0694e (S2-05, S1-10): a read that finds the main goal unreadable or empty (the file is being written) is tried again
+READ_PAUSE_S = 0.05
+_pause = time.sleep
+
+
 def shadow_on(root) -> bool:
-    """True when the root's main goal names `Shadow mode` as the current module (the owner's own shape, the same place the plan lane reads)."""
-    try:
-        lines = Path(root, "main-goal.md").read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
-        return False
+    """True when the root's main goal names `Shadow mode` as the current module (the owner's own shape, the same place the plan lane reads).
+    G-0694e (e2e35: two asks that the log promised 6 h more were denied 23 min later, in one pass): the main goal is a personal file that a sync or
+    an edit rewrites, and one read that met it half written said `not shadow`, which gave the panel no grace and denied every expired ask at once.
+    An unreadable or empty file is read again a few times, as a reader of a file that is being replaced does, before it counts as `not shadow`.
+    A missing file is `not shadow` at once (a project with no main goal)."""
+    for n in range(READ_TRIES):
+        try:
+            text = Path(root, "main-goal.md").read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return False
+        except (OSError, UnicodeDecodeError):
+            text = ""
+        if text.strip() or n + 1 == READ_TRIES:
+            break
+        _pause(READ_PAUSE_S)
+    return _shadow_text(text.splitlines())
+
+
+def _shadow_text(lines) -> bool:
     for i, line in enumerate(lines):
         if re.match(r"\s*#{1,6}\s*current\s+module\s*$", line, re.IGNORECASE) is None:
             continue

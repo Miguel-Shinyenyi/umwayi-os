@@ -235,6 +235,7 @@ class _State:
         self.stops = []  # G-0666a: (goal, task) of runs that stopped on their own task budget, for the slice end line
         self.parallel = {}  # G-0686c (R2-25): (goal, task) -> the "builds beside" line, said once the start began
         self.opened = []  # G-0686c (R3-02): (goal, task) whose pull request this loop opened, so the slice end line does not say "no PR"
+        self.published0 = None  # G-0694e (S2-06): the tasks with a draft pull request on record when the loop began (None: not read)
         self.nostart = set()  # CI fix: (goal, task) pairs whose fix try was refused or waits in this pass: the halt line must not say it starts
         self.held = set()  # G-0077, G-0081: reruns and CI fix tries refused and main merges tried, not again in this loop
         # G-0634: loops of one slice pass the same `shared` set, so the second loop does not say what the first said
@@ -3385,13 +3386,15 @@ def none_queued_line(ctx):
             causes.append(f"{len(panel_plans)} plan{'s' if len(panel_plans) != 1 else ''} wait{'s' if len(panel_plans) == 1 else ''} for the panel")
         if owner_plans:
             causes.append(f"{len(owner_plans)} plan{'s' if len(owner_plans) != 1 else ''} wait{'s' if len(owner_plans) == 1 else ''} for you")
-        gap = ask = 0
+        gap = ask = queued = 0
         for goal in gs.list_goals(ctx.root):
             g = gs.read_goal(ctx.root, goal)
             if g["stopped"] or not g["approved"]:
                 continue
             for task in gs.list_tasks(ctx.root, goal):
                 t = gs.read_task(ctx.root, goal, task)
+                if not t["dropped"] and t["state"] == "queued":
+                    queued += 1  # G-0694e (S3-04): a queued task is an approved task, so the line must not say none is queued
                 if t["dropped"] or t["state"] != "needs owner":
                     continue
                 if gl.handled_gap(ctx.root, goal, task, t["reason"]) is not None or gl.waiting_gap(ctx.root, goal, task, t["reason"]) is not None:
@@ -3404,6 +3407,10 @@ def none_queued_line(ctx):
             causes.append(f"{ask} task{'s' if ask != 1 else ''} need{'s' if ask == 1 else ''} an answer")
     except (UmwayiError, OSError, KeyError, TypeError):
         return NONE_QUEUED
+    if queued:
+        causes.insert(0, f"{queued} approved task{'s' if queued != 1 else ''} {'are' if queued != 1 else 'is'} queued and wait{'s' if queued == 1 else ''} "
+                         f"for {'their' if queued != 1 else 'its'} turn")
+        return "Loop: no task can start now. " + "; ".join(causes) + "."
     if not causes:
         return NONE_QUEUED
     return "Loop: no task can start now. No approved task is queued, and " + "; ".join(causes) + "."
@@ -3708,8 +3715,12 @@ def _pass_steps(ctx, goal, st):
     _note_past(ctx, st, picked_goal, task)
     goalpr.memo_end()  # a task may run from here on, and it takes long
     taken = goalsync.take_main(ctx.root)
-    if taken.busy and not taken.moved and goalsync.refresh_origin(ctx.root, task=f"{picked_goal}-{task}"):  # G-0688b: once per task and head in a slice; G-0687b (R2-26): a run holds the lock, so main stays; the remote main is current
-        st.note_once(ctx, ("fetch_origin", picked_goal, task), f"Loop: before goal {picked_goal} task {task}, {goalsync.FETCH_LINE}")
+    if taken.busy and not taken.moved:
+        if goalsync.refresh_origin(ctx.root, task=f"{picked_goal}-{task}"):  # G-0688b: once per task and head in a slice; G-0687b (R2-26): a run holds the lock, so main stays; the remote main is current
+            st.note_once(ctx, ("fetch_origin", picked_goal, task), f"Loop: before goal {picked_goal} task {task}, {goalsync.FETCH_LINE}")
+        else:  # G-0694e (S1-12): a failed fetch is said; the start then judges main by the last fetch, and the line must not hide that
+            st.note_once(ctx, ("fetch_failed", picked_goal, task), f"Loop: before goal {picked_goal} task {task}, the remote main could not be fetched, "
+                                                                  "so the start judges how far main is behind by the last fetch.")
     st.note(ctx, f"Loop: before goal {picked_goal} task {task}, {taken.line}"
                  + (" The task builds on main as it is (the next start after the run ends brings main up first)."  # G-0686c (R2-26): say which base the task has
                     if taken.busy and not taken.moved and not _main_is_behind(ctx) else ""))
@@ -3826,6 +3837,8 @@ def waiting_for_owner(ctx):
                     lines.append(f"goal {goal} task {task} needs you ({t['reason']}): umwayi goal answer {goal} {task} yes|no")
                 elif t["state"] == "in review":
                     number, readable = goalpr.own_number_read(ctx.root, goal, task)  # G-0635: an unreadable logbook is not "not published"
+                    if readable and gl._shadow_run(ctx):
+                        continue  # G-0694e (S3-14, e2e35 line 1607): in shadow mode the loop publishes the task and the panel merges its pull request after the checks; nobody is asked, so it is not an owner item
                     lines.append(f"goal {goal} task {task} is in review: merge pull request #{number}" if number
                                  else f"goal {goal} task {task} is in review and not published yet" if readable
                                  else f"goal {goal} task {task} is in review: its pull request number cannot be read from the logbook now: umwayi goal status {goal}")
@@ -4220,6 +4233,24 @@ def needs_causes(ctx):
     return causes, gap
 
 
+def _published_now(ctx):
+    """G-0694e: {(goal, task)} whose draft pull request the logbook records, or None when it cannot be read. Never raises."""
+    try:
+        return gl._published_set(ctx)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def opened_this_slice(ctx, st):
+    """G-0694e (S2-06, e2e35: "Slice end: no PR because" while PR 571 was open): the (goal, task) pairs whose pull request came from this slice,
+    by this loop (`st.opened`) or by another loop or the panel lane of the same slice: the records now minus the records at the loop's start."""
+    found = list(st.opened)
+    before, now = getattr(st, "published0", None), _published_now(ctx)
+    if before is not None and now is not None:
+        found += sorted(p for p in now - before if p not in found)
+    return tuple(found)
+
+
 def _slice_end(ctx, st):
     """G-0615: say `slice_end_text` once, when the loop ends and no task run began in it. Reads only."""
     if st.started:
@@ -4235,7 +4266,7 @@ def _slice_end(ctx, st):
             gaps = true[1]
         from umwayi import gapfeed  # here and not at the top: the loop reads it in this one line
         st.note_once(ctx, ("slice_end",), slice_end_text(st.started, _build_left(), asks, gaps, plans, halted, tuple(st.stops), gl._shadow_run(ctx),
-                                                         causes=(true[0] if true else None), opened=tuple(st.opened),
+                                                         causes=(true[0] if true else None), opened=opened_this_slice(ctx, st),
                                                          holders=(gapfeed.holders(ctx.root) if gaps else ""),
                                                          fallbacks=fallback_counts(ctx.root, st.began)))  # G-0660: once per run, not once per loop process
     except Exception:  # noqa: BLE001 - a line of text never changes how the loop ends
@@ -4266,6 +4297,7 @@ def _run_loop(ctx, goal, wait_s, max_passes, sleep):
     check_wait(wait_s)
     sleep = sleep or time.sleep
     st = _State(shared_said(ctx.root))
+    st.published0 = _published_now(ctx)  # G-0694e (S2-06): the pull requests that were open before this loop began
     passes = 0
     try:
         while True:

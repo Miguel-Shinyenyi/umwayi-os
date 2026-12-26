@@ -493,7 +493,10 @@ def feed_blocked(root, goal, task, when):
         if taskqueue.find_open(root, "task", text) is None:
             same = next((r for r in taskqueue.open_tasks(root) if BLOCKED_WORD in r.title), None)
             if same is not None:  # G-0681c (e2e33: Q-M0258 to Q-M0261 for four tasks of one jam): one open row per jam, not one per task
-                say(LINE_BLOCKED_MERGED % (goal, task, same.id))
+                from umwayi import saidmemo  # G-0694e (S3-02, e2e35: this line 11 times for the same row): once for a task and row while the words stay, in a slice
+                shown = saidmemo.once(root, f"blocked_merged:{goal}:{task}", LINE_BLOCKED_MERGED % (goal, task, same.id), int(time.time()))
+                if shown:
+                    say(shown)
                 return same.id
         row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
         if added:

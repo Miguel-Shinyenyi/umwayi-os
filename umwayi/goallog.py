@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -323,6 +324,8 @@ FSYNC_KINDS = ("state", "stopped")
 class LogWriteFailed(UmwayiError):
     """An event could not be written. The supervisor must stop (W9.R13.2). Never quotes a path or an OS message."""
 
+    cause = ""  # G-0694e: the words of what failed (an error class and an errno name), set by `_failed`
+
 
 # --------------------------------------------------------------------------------------------- the shape
 
@@ -526,7 +529,16 @@ def _stamp(now):
 
 
 def _failed():
-    return LogWriteFailed("umwayi could not write its record, so it stopped (exit 2)")
+    err = LogWriteFailed("umwayi could not write its record, so it stopped (exit 2)")
+    # G-0694e (S3-08): the cause is kept as words, never a path or an OS message: the error class, and for an OSError its errno name
+    cur = sys.exc_info()[1]
+    if isinstance(cur, OSError):
+        err.cause = f"{type(cur).__name__} {errno.errorcode.get(cur.errno, 'unknown')}"
+    elif cur is not None:
+        err.cause = type(cur).__name__
+    else:
+        err.cause = "a short write or a log over its size limit"
+    return err
 
 
 class Writer:

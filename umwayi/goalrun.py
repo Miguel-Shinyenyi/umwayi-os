@@ -76,6 +76,8 @@ PLAN_LOCK_REL = ".umwayi/goal.plan.lock"  # G-0120: held for a whole planning ru
 REPAIR_LOCK_REL = ".umwayi/goal.repair.lock"  # G-0102: held for a whole repair, so there are never two at once
 LOCK_TRIES = 100  # a record write waits this many times for the goal lock (another command holds it for a moment)
 LOCK_WAIT_S = 0.1
+_CONTEXT_CACHE: dict = {}  # G-0694e (S1-18): (root, may see the main goal) -> (monotonic time, the names of the blocks that gave nothing)
+CONTEXT_CACHE_S = 600.0
 POLL_S = 1.0  # the watch wakes this often
 FINGERPRINT_S = 30.0
 OUTPUT_S = 5.0
@@ -3150,18 +3152,28 @@ class _Run:
                 mutex.release()
 
     def take_goal_lock(self):
+        cause = ""
         for i in range(LOCK_TRIES):
             cm = gs.lock(self.root)
             try:
                 cm.__enter__()
                 return cm
             except gs.GoalLockBusy:
+                cause = f"the goal lock stayed busy for {LOCK_TRIES} tries of {LOCK_WAIT_S} s (GoalLockBusy)"
                 if i + 1 < LOCK_TRIES:
                     self.env.sleep(LOCK_WAIT_S)
             except gs.GoalError:
+                cause = "the goal lock could not be taken (GoalError)"
                 break
-        self.say(RECORD_FAILED)
+        self.say_record_failed(cause)
         raise _Done(Outcome(2, "", "", "record"))
+
+    def say_record_failed(self, cause=""):
+        """G-0694e (S3-08, S2-10, S1-16: "umwayi could not write its record" twice with no cause): the fixed line, then one line with the cause,
+        the class of the error and the step, never a path or an OS message."""
+        self.say(RECORD_FAILED)
+        if cause:
+            self.say(f"Cause of the record failure: {cause}.")
 
     def move(self, new, reason, **kw):
         with self.locked():
@@ -3172,8 +3184,8 @@ class _Run:
             try:
                 obj = gs.change_state(self.root, self.goal, self.task, new, reason, when=self.env.when(), now=self.env.now(),
                                       spent_uu=self.spent_total(), measured_uu=self.measured_record(), **kw)
-            except gs.RecordFailed:
-                self.say(RECORD_FAILED)
+            except gs.RecordFailed as rf:
+                self.say_record_failed(getattr(rf, "cause", ""))
                 raise _Done(Outcome(2, "", "", "record")) from None
             except gs.GoalError:
                 raise _Done(Outcome(2, "", "", "state")) from None
@@ -3278,8 +3290,8 @@ class _Run:
         with self.locked():
             try:
                 self.events().append(kind, data)
-            except goallog.LogWriteFailed:
-                self.say(RECORD_FAILED)
+            except goallog.LogWriteFailed as lw:
+                self.say_record_failed(f"event {kind}: {getattr(lw, 'cause', '') or 'LogWriteFailed'}")
                 raise _Done(Outcome(2, "", "", "record")) from None
 
     # ---- the start steps (W9.R7), in this order
@@ -3773,8 +3785,33 @@ class _Run:
             self.finish("agent_cannot_be_gated")  # no scope file, no run: fail closed
         return str(path)
 
+    def say_builder_context(self, agent):
+        """G-0694e (S1-18, e2e35 lines 1670-1677: the line that says what a builder was given printed after the loop, when the builders had acted): in
+        shadow mode, one fixed line when the builder starts, once for each agent and slice, in the words of the judge line. Never raises."""
+        try:
+            from umwayi import codemap, orient, panelbackup, research, saidmemo
+            from umwayi.datarule import reads_user_text
+            if not panelbackup.shadow_on(self.root):
+                return
+            name = getattr(agent, "name", agent)
+            may = bool(reads_user_text(self.root, name))
+            key = (str(self.root), may)
+            hit = _CONTEXT_CACHE.get(key)
+            if hit is None or time.monotonic() - hit[0] > CONTEXT_CACHE_S:
+                hit = (time.monotonic(), orient.replan_blocks(self.root, may, codemap.build)[1])
+                _CONTEXT_CACHE[key] = hit
+            missing = hit[1]
+            line = (f"Panel: builder {name} has context {'missing' if 'context' in missing else 'yes'}, code map {'missing' if 'code map' in missing else 'yes'}, "
+                    f"main goal {'withheld' if not may else ('missing' if 'main goal' in missing else 'yes')} before it starts, research {len(research.load(self.root))}.")
+            shown = saidmemo.once(self.root, f"builder_context:{name}", line, self.env.now(), environ=self.env.environ)
+            if shown:
+                self.say(shown)
+        except Exception:  # noqa: BLE001  a line never stops a start
+            pass
+
     def begin_builder(self, agent, cap):
         """Step 8: the start entry (with BASE), then the worktree, its checks, the gate for it."""
+        self.say_builder_context(agent)
         self.move("running", "start", role="builder", agent=agent, cap_uu=cap, base=self.base,
                   facts=[("kill", {}), ("rules", {}), ("packet", {"h": self.t["sha256"][:8]}), ("lock", {}),
                          ("spent", {"a": str(self.spent_total()), "b": str(int(self.packet.budget_uu))})])
@@ -3805,9 +3842,9 @@ class _Run:
         with self.locked():
             try:
                 entry = gs.worktree_entry(self.env.when(), self.goal, self.task, action, base=self.base, how=how)
-                logbook.append(self.root, entry)
-            except (UmwayiError, ValueError):
-                self.say(RECORD_FAILED)
+                gs._when_busy(logbook.append, self.root, entry)  # G-0694e (S3-08): a logbook lock another lane holds is waited out, not a failed record
+            except (UmwayiError, ValueError) as ex:
+                self.say_record_failed(f"worktree entry {action}: {type(ex).__name__}")
                 raise _Done(Outcome(2, "", "", "record")) from None
 
     def discard_unused_worktree(self):
@@ -6885,6 +6922,7 @@ class _FixRun(_Run):
 
     def begin_builder(self, agent, cap):
         """The start move under the fix try mark (failed or in review to running), then the worktree records and the gate."""
+        self.say_builder_context(agent)
         self.move("running", "start", role="builder", agent=agent, cap_uu=cap, base=self.base, fix_try=True,
                   facts=[("kill", {}), ("rules", {}), ("packet", {"h": self.t["sha256"][:8]}), ("lock", {}),
                          ("spent", {"a": str(self.spent_total()), "b": str(self.fix_budget)})])
