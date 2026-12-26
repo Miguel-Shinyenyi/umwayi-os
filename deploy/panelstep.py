@@ -1967,6 +1967,8 @@ def _hand_to_goal_creation(root, goal: str, task: str, reason: str, when, out):
     (`gap_row_closed`, `gap_rows_full`, `no_gap_row`, `owner_cause`). Never raises."""
     try:
         from umwayi import gapfeed, goal as gl
+        if gapfeed.cap_held(root, goal, task):
+            return "waits"  # G-0687d: a task held by the worktree cap files no gap row; the loop's sweep queues it again
         if needsyou.owner_cause(root, goal, task, reason, shadow=panelbackup.shadow_on(root)) is not None or not gapfeed.feedable(reason):
             return "owner_cause"
         if gl.handled_gap(Path(root), goal, task, reason) is None:

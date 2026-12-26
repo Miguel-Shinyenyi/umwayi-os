@@ -1807,7 +1807,7 @@ def _hand_to_panel(ctx, st):
     try:
         for goal, task in gs.with_panel(ctx.root, ctx.now):
             st.note_once(ctx, ("to_panel", goal, task),
-                         f"Loop: goal {goal} task {task} waited 24 h for an answer. It is not stopped: it goes to the panel (shadow mode, no user) "
+                         f"Loop: goal {goal} task {task} waited {gs.SHADOW_WAIT_HOURS} h for an answer (shadow mode, no user). It is not stopped: it goes to the panel "
                          f"for {gs.PANEL_GRACE_S // 3600} h more (about {gs.PANEL_GRACE_S // 2400} slices), then it is denied as before. "
                          "While its gap row is open or the panel works on it, it is not denied.")
     except Exception:  # noqa: BLE001
@@ -3269,6 +3269,35 @@ def _clear_leftover(ctx, st):
         return
 
 
+def _requeue_capped(ctx, st):
+    """G-0687d (owner, chat 2026-12-26): in shadow mode a task held by the worktree cap (`worktree_cap`) files no gap row. This is its retry, as a
+    kubelet retries a pod that waits for a node with room: the loop gives idle trees back (`goalrun.free_worktrees`), and when the cap is no longer
+    met it queues the task again with one fixed line. Counted as one automatic answer per time (`needsyou.bump`, up to MAX_RECHECKS), so a task that
+    parks again and again ends at the panel's timer. No `Approval answered` entry, because nobody answered. Never raises."""
+    try:
+        from umwayi import gapfeed
+        if kill.stopped(kill.state(ctx.root)) or not gapfeed.shadow_on_root(ctx.root):
+            return
+        for goal in sorted(gs.list_goals(ctx.root)):
+            for task in sorted(gs.list_tasks(ctx.root, goal)):
+                t = gs.read_task(ctx.root, goal, task)
+                if t["state"] != "needs owner" or not gapfeed.cap_held(ctx.root, goal, task) \
+                        or not needsyou.recheck_left(ctx.root, goal, task, "worktree_cap"):
+                    continue
+                gr.free_worktrees(ctx.root)
+                if gr.worktrees_full(ctx.root):
+                    continue
+                next_state, reason = gp.reason_for("owner_answered_yes")
+                row = (t.get("approval") or {}).get("row")
+                gs.change_state(ctx.root, goal, task, next_state, reason, when=ctx.when, now=ctx.now,
+                                close_row=(row, "Worktree free") if row else None)
+                needsyou.bump(ctx.root, goal, task, "worktree_cap")
+                st.note(ctx, f"Loop: goal {goal} task {task} waited for a free worktree (worktree_cap, shadow mode). Trees were given back, "
+                             "so it is queued again. No gap row was made.")
+    except Exception:  # noqa: BLE001  a help: the next pass looks again
+        pass
+
+
 def _may_start(ctx, goal, st):
     """Steps 5 and 6: (True, None, halted goals), or (False, what the pass returns, None) when nothing may start."""
     end, halted = _end_all(ctx, st) if goal == ALL else (_end(ctx, goal), set())
@@ -3559,6 +3588,7 @@ def _pass_steps(ctx, goal, st):
     _window_events(ctx, st)  # G-0564: failures and merges move the window of a goal
     _requeue_stale(ctx, st)  # Auto-7: a stale wait whose root is current goes back to queued
     _clear_leftover(ctx, st)  # G-0518: a leftover that holds no work is cleared by the loop itself
+    _requeue_capped(ctx, st)  # G-0687d: a shadow task held by the worktree cap is queued again once a tree is free
     every = goal == ALL
     _adopt(ctx, st)
     _publish(ctx, st, every)

@@ -1929,7 +1929,7 @@ def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=N
     approval = None
     queue = None
     if new == "needs owner":
-        deadline = int(now) + g["wait_hours"] * 3600
+        deadline = int(now) + wait_hours_for(root, g) * 3600  # G-0687d: 2 h in shadow mode
         approval = {"kind": "needs-owner", "asked": int(now), "deadline": deadline, "row": None}
         entries.append(approval_requested_entry(when, goal, task, reason, _dt(deadline)))
         queue = (_row_title(goal, task, reason), recommendation or _row_recommendation(task))
@@ -1971,6 +1971,21 @@ def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=N
 
 
 PANEL_GRACE_S = 6 * 3600  # G-0646: in shadow mode an ask nobody answered in 24 h goes to the panel for more time before it is denied; G-0686b (R2-06): 6 h (about 9 slices of ~40 min), not 24 h, so a wait that never clears ends
+
+
+SHADOW_WAIT_HOURS = 2  # G-0687d (owner, chat 2026-12-26): in shadow mode no person answers, so an ask is due in 2 h, not the goal's 24 h (`--wait-hours` default)
+
+
+def wait_hours_for(root, g) -> int:
+    """G-0687d: the hours an ask of this goal may wait: the goal's `wait_hours`, but at most SHADOW_WAIT_HOURS in shadow mode. Never raises."""
+    hours = g["wait_hours"]
+    try:
+        from umwayi import panelbackup
+        if panelbackup.shadow_on(root):
+            return min(hours, SHADOW_WAIT_HOURS)
+    except Exception:  # noqa: BLE001  closed: the goal's own hours
+        pass
+    return hours
 
 
 def grace_s(root) -> int:
@@ -2171,7 +2186,7 @@ def repair(root, *, when, now):
                     dl = _dt_epoch(tv.deadline)
                     title = _row_title(goal, task, tv.reason)
                     row = taskqueue.find_open(root, "decision", title)
-                    fixed["approval"] = {"kind": "needs-owner", "asked": dl - g["wait_hours"] * 3600, "deadline": dl,
+                    fixed["approval"] = {"kind": "needs-owner", "asked": dl - wait_hours_for(root, g) * 3600, "deadline": dl,
                                          "row": row.id if row else None}
                 _run_step("file", _write_file, goal_dir(root, goal) / f"{task}.json", _dump(fixed, MAX_TASK_FILE))
                 done.append(f"{goal} {task} file")

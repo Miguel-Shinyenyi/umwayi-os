@@ -31,7 +31,7 @@ class UnansweredTests(GoalCase):
 
     def test_in_shadow_the_ask_goes_to_the_panel_for_24_h_more(self):
         goal = self.waiting()
-        self.clock.advance(24 * H + 5)
+        self.clock.advance(gs.SHADOW_WAIT_HOURS * H + 5)  # G-0687d (on purpose): a shadow ask is due in 2 h, not 24 h; the panel then has PANEL_GRACE_S more
         self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [])
         self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "needs owner")
         self.assertEqual(gs.with_panel(self.root, self.clock()), [(goal, "T-01")])
@@ -44,7 +44,7 @@ class UnansweredTests(GoalCase):
 
     def test_the_panel_answers_late_and_a_person_does_not_get_the_extra_time(self):
         goal = self.waiting()
-        self.clock.advance(24 * H + gs.PANEL_GRACE_S // 2)  # G-0686b: the panel's extra time is 6 h now (it was 24 h), so the pin names a time inside it
+        self.clock.advance(gs.SHADOW_WAIT_HOURS * H + gs.PANEL_GRACE_S // 2)  # G-0687d (on purpose): 2 h deadline in shadow mode, not 24 h  # G-0686b: the panel's extra time is 6 h now (it was 24 h), so the pin names a time inside it
         with self.assertRaises(gs.GoalError):
             gs.answer_approval(self.root, goal, "T-01", "yes", when=self.when, now=self.clock())
         self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "needs owner")  # a refusal denies nothing yet

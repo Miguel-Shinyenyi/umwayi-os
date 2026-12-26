@@ -73,7 +73,21 @@ FAILED_REASONS = tuple(w[len("failed_"):] for w in FIX if w.startswith("failed_"
 # one of these is a gap in umwayi, not the owner's. The row is titled with the REASON word of the task (`config`, `leftover`), so the owner list
 # (`goal.handled_gap`) finds it. It allows nothing: no allow flag is set, no worktree is removed by it. Money, keys, guard files, security
 # controls and a closed pull request are not in this table: they stay the owner's (`needsyou.TABLE`).
-SHADOW_CAUSES = {"helper_denied": "config", "agent_exit_64": "config", "worktree_cap": "leftover"}
+# G-0687d (owner, chat 2026-12-26): `worktree_cap` is NOT here any more. A task held by the cap of eight trees is not a gap in umwayi: the loop's sweep
+# gives trees back and `goalloop._requeue_capped` queues the task again. A row would hold a gap slot for a wait that clears itself (`cap_held`).
+SHADOW_CAUSES = {"helper_denied": "config", "agent_exit_64": "config"}
+
+
+def cap_held(root, goal, task) -> bool:
+    """G-0687d: True in shadow mode for a task whose wait is the worktree cap (`worktree_cap` is the cause of its last state entry). It files no
+    gap row. Reads only; never raises."""
+    try:
+        if not shadow_on_root(root):
+            return False
+        from umwayi import goalstate as gs
+        return gs.view(root)[goal].tasks[task].cause == "worktree_cap"
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def shadow_on_root(root) -> bool:
@@ -282,6 +296,8 @@ def feed(root, goal, task, reason, facts, when):
     Never raises: a failure is one line and the loop goes on."""
     try:
         word = cause_word(reason, facts)
+        if word == "worktree_cap" and shadow_on_root(root) or cap_held(root, goal, task):
+            return None  # G-0687d: the loop retries a task held by the cap; no gap row
         shadowed = False
         if SHADOW_CAUSES.get(word) == reason and shadow_on_root(root):
             word, shadowed = reason, True  # G-0677r: a config or leftover cause in shadow mode is fed under its reason word
