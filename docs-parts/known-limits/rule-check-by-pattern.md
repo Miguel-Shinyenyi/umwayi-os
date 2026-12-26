@@ -1,5 +1,6 @@
 section: Goal loop
 title: the scenario helper reads rules text by pattern, so four layouts differ from the rules engine
+number: 573
 
 Found while answering the guide's row G-0396 (ask 3). `person_needed` in `tests/goal/wholesupport.py` finds a publish or merge step that asks first by reading `rules.yaml` as text. It does not call `umwayi.rules`. `tests/test_g0690i_tester_rules_engine.py` loads the real engine on the same planted text. The two agree on every planted case that has a matching Ask rule. They differ on these layouts.
 
