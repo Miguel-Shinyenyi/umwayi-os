@@ -5319,9 +5319,19 @@ class _Run:
         """G-0689a: True for the one case of R2-28: exit 3, cause `merge_conflict`, a clean tree, a root that is not behind origin, a shadow
         root and a plain task run (the tool aborted the merge, so the tree is as the builder left it). Never raises; False for any doubt."""
         try:
-            if code != 3 or type(self) is not _Run or not _shadow_root(self.root) or gg.stale(self.root):
+            if code != 3 or type(self) not in (_Run, _FixRun):  # G-0702a (E36-04): a fix try ends the same way; `_MergeRun` is the resolution itself
                 return False
-            return merge_cause(last_tool_output())[0] == "merge_conflict" and not GIT.status(self.root, self.worktree)
+            if merge_cause(last_tool_output())[0] != "merge_conflict":
+                return False
+            if not _shadow_root(self.root):
+                return False  # a person is there: the old park applies, and says nothing new
+            clause = ("the root is behind origin" if gg.stale(self.root) else "the tree is not clean" if GIT.status(self.root, self.worktree) else None)
+            if clause:  # G-0702a: name the clause that kept the conflict from a builder, once per run
+                if not self.__dict__.get("_conflict_clause_said"):
+                    self.__dict__["_conflict_clause_said"] = True
+                    self.say(f"Goal {self.goal} task {self.task}: the conflict with main is not handed to a builder: {clause}.")
+                return False
+            return True
         except (UmwayiError, gg.GitError, gg.Refused, ValueError, OSError):
             return False
 
@@ -5834,6 +5844,9 @@ SOURCES_LAST_NOTE = (f"Print the `Sources:` line (and `Pins read:`) as the very 
                      f"umwayi reads only the last {TAIL_KEPT} lines, and a try whose last lines name no research id above fails.")  # G-0694c
 SOURCE_REFUSALS_MAX = 2  # G-0689b (Q-1374): a task has at most this many tries refused for a builder report with no research id; the next one is a note
 STORY_REFUSALS_MAX = 2  # G-0688b: the builder's story of a task is refused this many times; the next bad story is replaced by umwayi's fixed one
+FREE_RESTARTS = 3  # G-0702a (E36-09): a task has at most this many fix tries in a row that end uncounted (any cause) and start again by itself; the next one counts as failed
+FREE_WAIT_S = 10  # G-0702a: the wait before a free restart, doubled each time (10, 20, 40 s), as a Kubernetes Job doubles its back-off
+FREE_NOT_RESTARTS = ("", "state", "record", "worktree_cap", gf.CAP_CAUSE, "worktree_not_clean", "tree_not_clean", "no_commit", "kill_switch", "signal_received")  # not a restart, or bounded by its own count
 SATISFIED_FREE = 2  # G-0687c: a task found satisfied is a free (not counted) fix try while its log holds fewer than this many `failed (empty)` moves
 FIX_DATA_BEGIN = "-----BEGIN FIX DATA-----"
 FIX_DATA_END = "-----END FIX DATA-----"
@@ -6749,9 +6762,18 @@ class _FixRun(_Run):
             return
         line = (f"Goal {self.goal} task {self.task}: {n} file(s) of the saved changes {name} were put into the tree, so this try starts from them."
                 if why is None else
-                f"Goal {self.goal} task {self.task}: the saved changes {name} were not put into the tree ({why}); this try starts from the branch.")
+                f"Goal {self.goal} task {self.task}: the saved changes {name} were not put into the tree ({why}{self.refused_file(why)}); this try starts from the branch.")
         self.say(line)
         self.keep_why([line])
+
+    @staticmethod
+    def refused_file(why):
+        """G-0702a (E36-10): `: FILE, CAUSE` for a `path_refused` that names its file (`goalpatch.Reason`), else ''. A path with a space or a control
+        character is left out (the fixed line holds printable text only)."""
+        path, cause = getattr(why, "path", None), getattr(why, "cause", None)
+        if isinstance(path, str) and isinstance(cause, str) and path.isprintable():
+            return f": {path}, {cause}"
+        return ""
 
     def drop_tracked_noise(self):
         """G-0535 (e2e 17, G-M0044 T-01): the branch tracks files of the loop's own (`goalgit.is_noise`, for example `root/.umwayi/...`). Once
@@ -6820,6 +6842,35 @@ class _FixRun(_Run):
                 n += 1
         return n
 
+    def free_restart_streak(self):
+        """G-0702a: how many `free_restart` events the task's own log holds since its last `fix_try` event. Never raises."""
+        n = 0
+        for e in self.read_fix_events():
+            if isinstance(e, dict) and e.get("kind") == gf.FIX_TRY_KIND:
+                n = 0
+            elif isinstance(e, dict) and e.get("kind") == goallog.FREE_RESTART_KIND:
+                n += 1
+        return n
+
+    def bound_free_restart(self, o):
+        """G-0702a (e2e36: already_done, tool_blocked_by_rule, check_unclear and main_behind_origin each restarted the same task over and over,
+        600 UU reserved at every start): one ledger over every uncounted cause. The first FREE_RESTARTS ends in a row are free (one `free_restart`
+        event and one fixed line each, then a doubling wait by the caller). The next one is a failed try with the same cause word, so the
+        cap of fix tries ends the loop. Returns the Outcome to give back."""
+        n, word = self.free_restart_streak(), o.word
+        if n < FREE_RESTARTS:
+            self.record_event(goallog.FREE_RESTART_KIND, {"n": n + 1, "cause": word[:60]})
+            self.say(f"Goal {self.goal} task {self.task}: free restarts {n + 1} of {FREE_RESTARTS} ({word}), this try is not counted.")
+            return o
+        self.say(f"Goal {self.goal} task {self.task}: free restarts {FREE_RESTARTS} of {FREE_RESTARTS} ({word}), this try is counted.")
+        if self.t["state"] == "failed":
+            try:
+                self.end_as_failed_try(word, o)
+            except _Done as d:
+                return d.outcome
+        self.record_event(gf.FIX_TRY_KIND, {"try_n": self.try_n, "result": "failed", "cause": word})  # a task not `failed` keeps its state; the count ends the loop
+        return o
+
     def set_aside_wanted(self):
         reason = self.fix.get("reason")
         if reason in self.SET_ASIDE_REASONS:
@@ -6843,10 +6894,14 @@ class _FixRun(_Run):
                      f"(worktree_not_clean, {n + 1} of at most {NOT_CLEAN_FREE} in a row).")
             return
         self.say(f"Goal {self.goal} task {self.task}: the tree stayed not clean after {NOT_CLEAN_FREE} restarts, so this fix try is counted as failed.")
-        # No move to `running` was made, so the state is not changed here: one `fix_try` event, and at the cap the same end as any third try.
+        self.end_as_failed_try("tree_not_clean", Outcome(2, self.t["state"], self.t["reason"], "tree_not_clean"))
+
+    def end_as_failed_try(self, cause, outcome):
+        """G-0692a, G-0702a: end a try that never started as a counted failed try. No move to `running` was made, so the state is not
+        changed here: one `fix_try` event, and at the cap the same end as any third try. Raises `_Done` always."""
         self.try_done = True
-        self.record_event(gf.FIX_TRY_KIND, {"try_n": self.try_n, "result": "failed", "cause": "tree_not_clean"})
-        self.note_failed_try("tree_not_clean", None)
+        self.record_event(gf.FIX_TRY_KIND, {"try_n": self.try_n, "result": "failed", "cause": cause})
+        self.note_failed_try(cause, None)
         if self.try_n >= gf.MAX_TRIES:
             state, reason = gp.reason_for(gf.CAP_CAUSE)
             # a failed task reaches `needs owner` only through `running` (the pinned table): the same two entries as a try that started
@@ -6859,7 +6914,7 @@ class _FixRun(_Run):
             self.queue_gap("fix_cap")
             self.close_failed_row()
             raise _Done(_outcome(gf.CAP_CAUSE))
-        raise _Done(Outcome(2, self.t["state"], self.t["reason"], "tree_not_clean"))
+        raise _Done(outcome)
 
     def set_aside_dirty(self, dirty):
         """G-0523 (e2e 15 and 16, G-M0044 T-01): the tree of the task holds a change that is not the loop's own noise. The line that
@@ -6878,9 +6933,26 @@ class _FixRun(_Run):
                         "same name) beside the task file, and the tree is made again from the task branch.")
                 self.say(said)
                 self.keep_why([said])
+                self.scope_note(dirty, name)
                 return
         self.bound_not_clean()
         self.finish("worktree_not_clean")
+
+    def scope_note(self, dirty, name):
+        """G-0702a (E36-10): a dirty file outside the task's files (or a protected one) is a scope fault of whoever wrote it, not work to carry.
+        One fixed line names the first three such paths and the patch that keeps them as evidence; they are not put back into the tree. A
+        same-content save adds no new patch (`goalworktree.set_aside`), so the line is said once per distinct set. Never raises."""
+        try:
+            files, own = self.packet.files, tuple(self.own or ())
+            bad = [p for _c, p in dirty if isinstance(p, str) and p.isprintable()
+                   and (gp.scope_violations([p], files, own=own) or gp.is_protected(p))]
+            if bad:
+                said = (f"Goal {self.goal} task {self.task}: scope: file {', '.join(bad[:3])}{' and more' if len(bad) > 3 else ''} "
+                        f"{'is' if len(bad) == 1 else 'are'} outside the task. Kept only as evidence in {name}; not put back into the tree.")
+                self.say(said)
+                self.keep_why([said])
+        except Exception:  # noqa: BLE001  a note never changes a run
+            return
 
     def _prune_missing_folder(self):
         """G-0520 (owner yes, 2026-12-23, case d): the folder of this task's worktree is gone and git still lists it. One
@@ -7161,7 +7233,42 @@ class _FixRun(_Run):
         return Outcome(0, "in review", "checked", "in_review")
 
 
+def _fix_try_events(root, goal, task):
+    """The number of `fix_try` events of the task's log (0 when it cannot be read)."""
+    try:
+        path = gs.events_path(root, goal, task)
+        if os.path.islink(path) or not os.path.lexists(path):
+            return 0
+        evs = goallog.read(fsutil.read_regular(path, goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
+    except (OSError, gs.GoalError):
+        return 0
+    return sum(1 for e in evs if isinstance(e, dict) and e.get("kind") == gf.FIX_TRY_KIND)
+
+
 def run_fix_try(env, goal, task, fix_budget_uu=None, ci_head=None):
+    """Run one fix try (G-0702a: an uncounted end is bounded by FREE_RESTARTS, then it counts)"""
+    before = _fix_try_events(env.root, goal, task)
+    o = _run_fix_try_once(env, goal, task, fix_budget_uu, ci_head)
+    if o.word in FREE_NOT_RESTARTS or o.exit == 0 or _fix_try_events(env.root, goal, task) != before:
+        return o
+    try:
+        run = _FixRun(env, goal, task, fix_budget_uu, ci_head)
+    except (_Done, gs.GoalError, ValueError):
+        return o
+    with _Signals(env):
+        try:
+            o = run.bound_free_restart(o)
+        except _Done as d:
+            return d.outcome
+        except gs.RecordFailed:
+            env.out(RECORD_FAILED)
+            return Outcome(2, "", "", "record")
+    if _fix_try_events(env.root, goal, task) == before:  # still free: wait, doubling, before the loop starts the same task again
+        env.sleep(FREE_WAIT_S * 2 ** max(0, run.free_restart_streak() - 1))
+    return o
+
+
+def _run_fix_try_once(env, goal, task, fix_budget_uu=None, ci_head=None):
     """Run one fix try of a failed or in review task (docs/goal-fix-loop-design.md, part 2) and return its Outcome. The
     caller holds the run lock and not the goal lock, as for `run_task`. `fix_budget_uu` is the budget of this try (default: the task budget),
     counted in the goal budget. A task at the cap, in another state, or whose fix packet cannot be read is refused with

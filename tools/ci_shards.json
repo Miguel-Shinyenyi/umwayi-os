@@ -2857,10 +2857,20 @@
    "seconds": 6.1,
    "shard": 4
   },
-  "tests/test_g0700a_limits.py": {
+  "tests/test_g0702a_fix_conflict.py": {
    "estimated": true,
    "seconds": 6.1,
    "shard": 7
+  },
+  "tests/test_g0702a_free_restarts.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 6
+  },
+  "tests/test_g0702a_outside_patches.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 8
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,

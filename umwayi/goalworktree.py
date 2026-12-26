@@ -178,6 +178,29 @@ def _outside_free(base, task):
     return None, ""
 
 
+def _saved_same(base, task, diff, copies):
+    """G-0702a (E36-10): the name of an earlier saved set of this task that holds exactly this diff and exactly these untracked files
+    (same paths, same bytes), or ''. The same dirty state again is no new evidence, so no new patch is made for it."""
+    for n in range(1, OUTSIDE_TRIES + 1):
+        name = outside_name(task, n)
+        try:
+            if not os.path.isfile(base / name) or (base / name).read_bytes() != diff:
+                continue
+            folder = base / name[:-len(".patch")]
+            have = sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()) if folder.is_dir() else []
+            if have != sorted(rel for _s, rel, _z in copies):
+                continue
+            for src, rel, _z in copies:
+                with open(src, "rb") as f:
+                    if folder.joinpath(*rel.split("/")).read_bytes() != f.read():
+                        break
+            else:
+                return name
+        except OSError:
+            continue
+    return ""
+
+
 def set_aside(root, goal: str, task: str) -> str:
     """Save what the task's tree holds that its branch does not, then make the tree ready to be made again. Returns the patch file
     name (beside the task file; untracked files are in the folder of the same name without `.patch`), or '' when anything cannot
@@ -196,7 +219,7 @@ def set_aside(root, goal: str, task: str) -> str:
         entries = gg.status_entries(st.out)
         base = gs.goal_dir(root, goal)
         n, name = _outside_free(base, task)
-        if n is None or not entries:
+        if not entries:
             return ""
         untracked = [p for code, p in entries if code == "??"]
         folder = base / name[:-len(".patch")]
@@ -213,6 +236,16 @@ def set_aside(root, goal: str, task: str) -> str:
             copies.append((src, rel, info.st_size))
         if len(copies) > OUTSIDE_MAX_FILES or total > OUTSIDE_MAX_TOTAL:
             return ""
+        same = _saved_same(base, task, diff.out, copies)
+        if n is None and not same:
+            return ""  # five distinct sets are kept: the next one is not saved
+        if same:  # G-0702a: the same dirty state is already kept; make the tree again and name that patch
+            shutil.rmtree(wt)
+            try:
+                gg.prune_missing(root, goal, task)
+            except (UmwayiError, gg.GitError, gg.Refused, gg.PathRefused, ValueError, OSError):
+                pass
+            return same
         for src, rel, size in copies:
             dest = folder.joinpath(*rel.split("/"))
             dest.parent.mkdir(parents=True, exist_ok=True)
