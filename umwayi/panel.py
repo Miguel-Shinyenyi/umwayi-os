@@ -303,7 +303,10 @@ def pick(seed: str, key: str, author: str, author_platform, members, constant=No
 
 
 def _by_agent(by_helper, rank, author, author_platform, pool, vote, agent_used, last_agents) -> Roles:
-    """G-0710c: the SHORT case of `pick`: two judges (and a reserve when a third agent is free) drawn over agents."""
+    """G-0710c: the SHORT case of `pick`: two judges (and a reserve when a third agent is free) drawn over agents. G-0712a (owner, 2026-12-26:
+    helper diversity wins in the short case): for each seat (1) an agent of a helper not yet seated in this vote (another helper before the author's),
+    (2) else another agent of a seated helper; inside a tier the agent that did not hold the seat last, then the one seated longest ago. Never the
+    author, never one agent twice in a vote; the agent that held the seat last sits only when it is the best left."""
     au, la = agent_used or {}, last_agents or {}
     plat = {n: p for p, names in by_helper.items() for n in names if pool is None or p in pool}
     cand = sorted(plat, key=lambda n: (au.get(n, -1), rank(n)))
@@ -314,9 +317,8 @@ def _by_agent(by_helper, rank, author, author_platform, pool, vote, agent_used, 
         free = [n for n in cand if n not in seated]
         if not free:
             break
-        fresh = [n for n in free if n != la.get(seat)] or free
-        tiers = (lambda n: plat[n] != author_platform and plat[n] not in helpers, lambda n: plat[n] not in helpers, lambda n: True)
-        got = next(n for t in tiers for n in fresh if t(n)) if any(t(n) for t in tiers for n in fresh) else fresh[0]
+        tier = lambda n: 0 if plat[n] != author_platform and plat[n] not in helpers else (1 if plat[n] not in helpers else 2)  # noqa: E731  G-0712a: helper diversity wins
+        got = min(free, key=lambda n: (tier(n), n == la.get(seat)))  # `free` is in the agents' draw order, so min keeps it inside a tier
         if got == la.get(seat):
             repeats.append(seat)
         seated.append(got)

@@ -1128,7 +1128,7 @@ def prefer_informed(roles, members, author_platform, informed) -> panel.Roles:
             other = judges[1 - pos]
             pool = ([reserve] if reserve else []) + [n for n, p in members if n not in judges and n != reserve]
             for cand in pool:
-                if informed(cand) and (getattr(roles, "by_agent", False) or plat.get(cand) not in (author_platform, plat.get(other))):  # G-0710c: in the short case a helper may sit twice
+                if informed(cand) and (plat.get(cand) not in (author_platform, plat.get(other)) or (getattr(roles, "by_agent", False) and (plat.get(cand) != plat.get(other) or plat.get(judges[pos]) == plat.get(other)))):  # G-0710c: in the short case a helper may sit twice; G-0712a: but a swap never turns a pair of two helpers into one helper
                     if cand == reserve:  # the reserve moves up, the judge that gave up its seat waits in reserve
                         reserve = judges[pos]
                     judges[pos] = cand
@@ -1564,7 +1564,7 @@ def _reseated(root, builder, names, roles: panel.Roles, silent: list):
 def reseat_fallback(root, builder, names, roles: panel.Roles, silent: str):
     """G-0705k (E37-10, E37-08; quorum degradation as a scheduler does it: fewer seats, the same rule, then wait). Used after `reseat_next` found
     no judge of another helper. G-0710c: the SHORT case: the next seat of the SAME roster that is free is any other agent, of a helper that is
-    drawn already or not (the author's helper too), a helper of `judge_pool()`: the agent that held a judge seat longest ago first. Closed as
+    drawn already or not (the author's helper too), a helper of `judge_pool()`: an agent of a helper not seated in the vote first (G-0712a), then the agent that held a judge seat longest ago. Closed as
     `reseat_next`: not the author, not a seated judge, not the silent judge, not a writer, not out of usage (the limit marks that a judge's
     own `usage limit` answer set, E37-08), not a row with its switch off. None when no seat is free."""
     try:
@@ -1578,7 +1578,8 @@ def reseat_fallback(root, builder, names, roles: panel.Roles, silent: str):
         start = order.index(silent) + 1 if silent in order else 0
         rest = [order[(start + pos) % len(order)] for pos in range(len(order))]
         rest = [n for n in rest if n not in (silent, builder, *seated) and n not in closed and plats[order.index(n)] in pool]
-        rest.sort(key=lambda n: ticks.get(n, -1))
+        have = {plats[order.index(j)] for j in seated if j in order}  # G-0712a: an agent of a helper not yet seated first, then the agent seated longest ago
+        rest.sort(key=lambda n: (plats[order.index(n)] in have, ticks.get(n, -1)))
         return rest[0] if rest else None
     except Exception:  # noqa: BLE001  closed: with no seat the vote is as it was
         return None
