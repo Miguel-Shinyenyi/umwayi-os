@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-26 | see the pull request | Mark tools/merge_ready.py in the enforce audit note as a planned tool that is still needed | |
 | 2026-12-25 | 569 | A scenario helper names the step at which a goal day needed a person, with four planted faults. | python3 -m unittest tests.test_shadow_person_scenario |
 | 2026-12-25 | 563 | A build that changed no file of its task, with every listed file already there, now ends as already_done before the tester | python3 -m unittest tests.goal.test_already_done tests.goal.test_nothing_built tests.goal.test_packet |
 | 2026-12-24 | 558 | Updated the enforce audit design note to drop tools/pr_body.py and give its part to the W63 merge-ready rule 6 check | no new test (docs only); CI of the pull request passed on Python 3.10 and 3.13, all 12 shard jobs and the result job, merged as d7009bd4 |
