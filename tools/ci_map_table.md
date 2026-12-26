@@ -380,6 +380,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0688b_story_fallback.py` | `umwayi.json` |
 | `tests/test_g0689b_partials.py` | `umwayi.json` |
 | `tests/test_g0689e_rates_fresh.py` | `umwayi.json` |
+| `tests/test_g0690h_overrun_and_shards.py` | `tools` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |
