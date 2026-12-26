@@ -50,9 +50,10 @@ class GoalError(UmwayiError):
 class RecordFailed(GoalError):
     """A record write failed at `step` (0 queue, 1 check, 2 entry, 3 file, 4 event, 5 tidy). The supervisor must stop."""
 
-    def __init__(self, step):
+    def __init__(self, step, cause=""):
         super().__init__(RECORD_FAILED)
         self.step = step
+        self.cause = cause  # G-0694e (S3-08, S2-10, S1-16): the class of what failed and the step, never a path or an OS message
 
 
 class GoalLockBusy(UmwayiError):
@@ -1551,8 +1552,34 @@ def _queue_row(root, title, recommendation, when):
     return row.id
 
 
+BUSY_TRIES = 6  # G-0694e (S3-08): a write that finds the logbook lock held by another lane (3 s each) tries again this many times
+BUSY_PAUSE_S = 0.5
+_pause = time.sleep
+
+
+def _when_busy(fn, *args):
+    """G-0694e (S3-08, e2e35 lines 1395, 1469: "umwayi could not write its record" at the start of two fix tries, no cause): the logbook lock is held by
+    another lane for the length of its write, and `logbook.LogbookBusy` ends a wait of 3 s. That is a lock that clears by itself, not a record that
+    cannot be written, as a database client tries again on a busy lock. `LogbookBusy` is raised before anything is written, so a new try never writes
+    twice. Any other failure goes up at once."""
+    for n in range(BUSY_TRIES):
+        try:
+            return fn(*args)
+        except logbook.LogbookBusy:
+            if n + 1 == BUSY_TRIES:
+                raise
+            _pause(BUSY_PAUSE_S)
+
+
+def _cause_of(step, exc):
+    """G-0694e: the words of what failed: the step and the class of the error, and for a file error the file's name (no folder, no OS message)."""
+    name = getattr(exc, "filename", None)
+    tail = f" ({os.path.basename(str(name))})" if name else ""
+    return f"{step}: {type(exc).__name__}{tail}" + (f", {exc.cause}" if getattr(exc, "cause", "") and not tail else "")
+
+
 def _check_logbook(root, when):
-    logbook.check_writable(root, when)
+    _when_busy(logbook.check_writable, root, when)
 
 
 def _probe(writer):
@@ -1560,7 +1587,7 @@ def _probe(writer):
 
 
 def _append_entry(root, entry):
-    logbook.append(root, entry)
+    _when_busy(logbook.append, root, entry)
 
 
 def _append_event(writer, kind, data):
@@ -1579,8 +1606,8 @@ def _run_step(step, fn, *args, **kwargs):
     """Run one step. Any failure is a RecordFailed with the step number; nothing quotes the cause."""
     try:
         return fn(*args, **kwargs)
-    except Exception:
-        raise RecordFailed(STEP_NO[step]) from None
+    except Exception as e:  # noqa: BLE001
+        raise RecordFailed(STEP_NO[step], _cause_of(step, e)) from None
 
 
 def _commit(root, when, now, probe_path, entries, files, queue=None, event=None, tidy=None):
