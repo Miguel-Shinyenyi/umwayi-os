@@ -45,6 +45,7 @@ FIX = {
     "check_unclear": "make its checks decisive so a tester can say pass or fail",
     "guide_unclear": "make its packet and checks plain so the guide can judge the result",
     "unclear": "name the cause of the wait and make the step decisive",
+    "file_ahead_of_logbook": "plan the step that settles why the task file was ahead of the logbook, so a crash cannot leave it unclear",
     "stale": "merge main into the task branch and settle the conflict, so the task can start again",
     "config": "plan how the task runs with a helper that needs no allow flag, or with another helper, without the owner",
     "result_unparsed": "make the helper result parse, or the result format forgiving",

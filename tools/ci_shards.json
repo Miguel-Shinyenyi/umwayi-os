@@ -776,6 +776,11 @@
    "seconds": 11.4,
    "shard": 2
   },
+  "tests/goal/test_repair_cause.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 1
+  },
   "tests/goal/test_report.py": {
    "seconds": 2.2,
    "shard": 2
