@@ -77,7 +77,8 @@ def _day(value) -> datetime.date:
 def _source_ok(source: str) -> bool:
     if source.startswith("https://"):
         return bool(re.fullmatch(r"https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(/\S*)?", source))
-    return bool(source) and not source.startswith(("/", "..")) and ".." not in source.split("/") and not re.search(r"[\s:]", source)
+    # G-0687a: a repo path with a line number (`tests/test_x.py:12`) is a source too: the code base is research
+    return bool(source) and not source.startswith(("/", "..")) and ".." not in source.split("/") and not re.search(r"[\s:]", re.sub(r":\d{1,6}$", "", source))
 
 
 def validate(item) -> dict:
@@ -229,6 +230,25 @@ def keep_builder_line(root, topic: str, text: str, today: str):
         return None
 
 
+PINS_WHO = "pinning tests"
+MAX_PIN_ITEMS = 3  # per task: the block holds six items, so the code base never crowds out the web
+
+
+def keep_pins(root, topic: str, pins, today: str) -> list:
+    """G-0687a: store the first MAX_PIN_ITEMS pinning tests of a task (`umwayi.pinning`) as items whose source is `tests/x.py:LINE`, so a
+    judge can cite the code base like a web page. A source and excerpt already stored are not stored again. Never raises."""
+    out = []
+    try:
+        have = {(i["source"], i["excerpt"]) for i in load(root) if i["who"] == PINS_WHO}
+        for e in list(pins or ())[:MAX_PIN_ITEMS]:
+            src, text = f"{e['test']}:{e['line']}", f"The test {e['test']} pins {e['file']} ({e['kind']}): {e['text']}"
+            if (src, _clean(text, MAX_EXCERPT)) not in have:
+                out.append(append(root, topic, src, text, PINS_WHO, today))
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
 def is_fresh(item, today: str) -> bool:
     try:
         return (_day(today) - _day(item["date"])).days <= MAX_AGE_DAYS
@@ -238,7 +258,7 @@ def is_fresh(item, today: str) -> bool:
 
 def needs_collect(root, topic: str, today: str) -> bool:
     """True when no stored item matches the topic words, or the newest matching one is older than MAX_AGE_DAYS."""
-    found = [i for i in matching(root, topic) if i["who"] != "goal notes"]  # G-0672q: a note of a goal (umwayi/goalnotes.py) is no collection
+    found = [i for i in matching(root, topic) if i["who"] not in ("goal notes", PINS_WHO)]  # G-0687a: a pinning test is no web collection; G-0672q: a note of a goal (umwayi/goalnotes.py) is no collection
     return not found or not is_fresh(max(found, key=lambda i: i["date"]), today)
 
 
