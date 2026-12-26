@@ -167,6 +167,7 @@ SHORT_PREFIXES = ("docs/", "docs-parts/", "tests/")
 LEFT_ENV = "UMWAYI_LOOP_LEFT_S"
 LINE_NO_BUILD = "Loop: no new build starts, {n} s left, a build needs at least {m} s"
 _BEGUN = [None, 0.0]  # (seconds left at the start of this loop or None, time.monotonic() then)
+_BUSY = [0]  # G-0705f (Q-1442 item 3): the seconds this loop's lane spent in builds and fix tries (reset when a loop starts)
 _RUNS = []  # G-0694a: the seconds each task run that began took in this slice (reset when a loop starts)
 _mono = time.monotonic
 RESTART = 75  # G-0135: main moved, so the loop must be run again to use the new code
@@ -228,11 +229,14 @@ def build_may_start(emit, what="build", floor=None):
     for every builder the loop starts: the picked task build, a fix try (`_retry_failed`) and a CI repair builder
     (`goalci`). False, after `emit` said why, when the loop was asked to end or fewer than MIN_BUILD_START_S seconds are
     left. `what` is `build` or `fix try`. The caller records nothing and counts no try when this says False."""
-    if _DRAIN.is_set():
-        emit(NO_NEW_LINE if what == "build" else f"Loop: no {what} starts, the loop was asked to end after the work in hand")
-        return False
     left = _build_left()
     floor = start_floor() if floor is None else floor
+    # Q-1442 (G-0705f): a fix try is work in hand, not a new build. After the signal it still starts while the slice has time above the fix floor
+    # (Kubernetes lets a pod finish inside its grace period; a CI runner finishes the jobs it holds on shutdown). A build never starts after it.
+    held_fix = what == "fix try" and left is not None and left >= floor
+    if _DRAIN.is_set() and not held_fix:
+        emit(NO_NEW_LINE if what == "build" else f"Loop: no {what} starts, the loop was asked to end after the work in hand")
+        return False
     if left is not None and left < floor:
         line = LINE_NO_BUILD.format(n=max(left, 0), m=floor)
         emit(line if what == "build" else line.replace("no new build starts", f"no {what} starts"))
@@ -531,8 +535,14 @@ def _note_released(ctx, st):
             for task, tv in sorted(view.tasks.items()):
                 if goalfiles.lets_go(ctx.root, goal, task, tv.state):
                     n = goalfiles.failed_streak(ctx.root, goal, task)
-                    st.note_once(ctx, ("released", goal, task, n),
-                                 f"Loop: goal {goal} task {task} no longer holds the file line ({n} failed tries in a row): goals that share its files go ahead, "
+                    if n >= goalfiles.FAIL_RELEASE:  # the failed streak released it (`lets_go` reads it first)
+                        why, key = f"{n} failed tries in a row", ("released", goal, task, n)
+                    else:  # Q-1447 (e2e36): the idle rule released it and no failed try was counted: say the true trigger, as a Kubernetes event names its cause
+                        idle = goalfiles.idle_s(ctx.root, goal, task)
+                        minutes = max(1, int((idle if idle is not None else goalfiles.IDLE_RELEASE_S) // 60))
+                        why, key = f"no helper and no event for {minutes} minutes", ("released", goal, task, "idle")
+                    st.note_once(ctx, key,
+                                 f"Loop: goal {goal} task {task} no longer holds the file line ({why}): goals that share its files go ahead, "
                                  "and it is merged behind them." + _loop_name())
     except Exception:  # noqa: BLE001  a help: a fault says nothing
         pass
@@ -1597,7 +1607,78 @@ def _check_module_missing(ctx, goal, task):
 LINE_RETRY_SKIP = "Loop: no fix try starts now for goal {g} task {t}: {why}."  # G-0697b (Q-1403): a skipped failed task is named once per slice
 
 
+@contextlib.contextmanager
+def _fix_claim(root, goal, task):
+    """G-0705f (E37-03, e2e37 lines 106-107: build-2 and build-3 both said "Fix try 2 of 3 starts" for one task in the same second, and the
+    second then waited). One claim of a fix try for each task, taken BEFORE a lane announces the start and held until the try ends. A
+    flock that is never waited for: a lane that finds it held yields False and says nothing. As a Kubernetes Lease or an etcd compare and swap
+    gives an item to one worker before that worker says it has it. The kernel frees it when its holder dies. A claim that cannot be made
+    (no flock here, a folder in the way) yields True: the old task lock still keeps two tries apart."""
+    try:
+        import fcntl
+        if not os.path.isdir(str(root)):
+            yield True  # no root folder (a test double): nothing to claim in
+            return
+        os.makedirs(os.path.join(str(root), ".umwayi"), exist_ok=True)
+        fd = os.open(os.path.join(str(root), ".umwayi", f"fixclaim-{goal}-{task}.lock"), os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0), 0o600)
+    except (ImportError, OSError):
+        yield True
+        return
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        yield True
+    finally:
+        os.close(fd)  # closing the descriptor drops the flock
+
+
+LINE_SLICE_END_HELD = "Loop: slice end held: {n} fix try(s) ready, {left} s left; they start before the loop ends, no new build starts."  # Q-1442 (G-0705f)
+
+
+def _ready_fix_tries(ctx, goal, st):
+    """Q-1442 (G-0705f): how many fix tries could start now: a failed task (or one that holds a branch or pull request) with tries left,
+    not asked for at this count yet and not waiting for a lock. Reads only; any fault says 0."""
+    from umwayi import goalfix
+    n = 0
+    try:
+        for g in ([goal] if goal != ALL else list(gs.list_goals(ctx.root))):
+            for t in _tasks_of_open_goal(ctx, g) or ():
+                if t["state"] != "failed" and not _holds_pull_request(ctx, g, t) and not _holds_branch(ctx, g, t):
+                    continue
+                failed = goalfix.failed_tries(gl._events(ctx, g, t["id"])[0])
+                key = ("retry", g, t["id"], failed)
+                busy = st.busy.get(key)
+                if failed < goalfix.MAX_TRIES and key not in st.held and (g, t["id"]) not in st.nostart and not (busy is not None and st.passes < busy[0]):
+                    n += 1
+    except Exception:  # noqa: BLE001  a count that cannot be read is 0: the loop ends as before
+        return 0
+    return n
+
+
+def _drain_hold(ctx, goal, st):
+    """Q-1442 (G-0705f, e2e36 line: six fix tries were ready when the slice ended): after SIGUSR1 a build lane with ready fix tries and time above
+    the fix floor starts them before it ends. True when a fix try was asked for (the pass goes on), else False (the loop ends as before)."""
+    if lane() == PLAN_LANE:
+        return False
+    left = _build_left()
+    if left is None or left < fix_floor():
+        return False
+    ready = _ready_fix_tries(ctx, goal, st)
+    if not ready:
+        return False
+    st.note_once(ctx, ("drain_hold", ready), LINE_SLICE_END_HELD.format(n=ready, left=left))
+    return bool(_retry_failed(ctx, goal, st))
+
+
 def _retry_failed(ctx, goal, st):
+    with contextlib.ExitStack() as claims:
+        return _retry_failed_claimed(ctx, goal, st, claims)
+
+
+def _retry_failed_claimed(ctx, goal, st, claims):
     """G-0256 (queue rows Q-0187 and Q-0202): a failed task gets a fix try by itself, on its own branch, while it has
     tries left (`goalfix.MAX_TRIES`). One try in a pass, and one for each count of failed tries in a run of the loop, so
     a try that could not start is not asked for again and again. It is the same `goal fix G T --run` the owner would
@@ -1644,6 +1725,12 @@ def _retry_failed(ctx, goal, st):
                 if not build_may_start(lambda line: st.note_once(ctx, ("no_build", "fix"), line), "fix try", floor=fix_floor()):
                     st.nostart.add((g, t["id"]))
                     return False  # G-0514: no builder starts, the try is not marked held and not counted
+                if not claims.enter_context(_fix_claim(ctx.root, g, t["id"])):
+                    st.nostart.add((g, t["id"]))  # G-0705f (E37-03): another lane claimed this fix try first; it says the start, this lane says nothing
+                    continue
+                if goalfix.failed_tries(gl._events(ctx, g, t["id"])[0]) != failed:
+                    st.nostart.add((g, t["id"]))  # the lane that held the claim ended its try after this pass read the count: the next pass reads it again
+                    continue
                 if not gs.task_free(ctx.root, g, t["id"]):
                     st.nostart.add((g, t["id"]))
                     # G-0616: the task lock is held, so the try cannot start. Say it once (`st.note` drops a line said in the
@@ -1691,6 +1778,7 @@ def _retry_failed(ctx, goal, st):
                 fix_began = _mono()  # G-0702c (E36-17, E36-54): the end line says how long the lane was busy
                 try:
                     gl.fix_run(ctx, g, t["id"])
+                    _BUSY[0] += int(max(0, _mono() - fix_began))
                     spent = loopspend.runs_text(loopspend.runs_since(fix_mark))
                     ctx.say(f"Loop: fix try {failed + 1} of goal {g} task {t['id']} ended after {int(max(0, _mono() - fix_began))} s.{spent}" + _loop_name())
                 except gl.AskFirst as e:
@@ -3183,7 +3271,11 @@ def _tree_sync(ctx, st):
         from umwayi import fsutil as _fsutil
         st.note(ctx, _fsutil.LOCK_BUSY_TEXT)
         return
-    applied = [a for a in found.get("applied", ()) if isinstance(a, dict)]
+    applied, seen = [], set()
+    for a in found.get("applied", ()):
+        if isinstance(a, dict) and (a.get("node"), a.get("word")) not in seen:  # G-0705f (E37-01, e2e37 lines 95-96): one change a leaf and word, the sync may list a leaf for each event
+            seen.add((a.get("node"), a.get("word")))
+            applied.append(a)
     done = sum(1 for a in applied if a.get("word") == "done")
     back = sum(1 for a in applied if a.get("word") == "back")
     st.note(ctx, f"Loop: tree sync: {done} leaf(s) done, {back} sent back for vetting.")
@@ -3191,8 +3283,9 @@ def _tree_sync(ctx, st):
         return
     for a in applied:
         if a.get("word") == "back":  # G-0702c (E36-14): the next line of a sent back leaf; the grow pass prints "vetted again" when it ran
-            st.note(ctx, f"Loop: leaf {a.get('node')} is back: its goal is halted. The grow pass vets it again, "
-                         "then it is planned as a new goal or split into tasks.")
+            st.note_once(ctx, ("leaf_back", a.get("node")),  # G-0705f (E37-01): said once for a leaf and loop
+                         f"Loop: leaf {a.get('node')} is back: its goal is halted. The grow pass vets it again, "
+                         "then it is planned as a new goal.")  # G-0705f: the text promised a split into tasks that no pass makes (E36-14 residual)
     try:
         logbook.append(ctx.root, logbook.Entry(ctx.when, "umwayi goal loop",
                                                f"Tree sync: {done} leaf(s) done, {back} sent back for vetting.",
@@ -3773,6 +3866,8 @@ def _pass_steps(ctx, goal, st):
     for line in gs.take_stale_releases():  # G-0686c (R1-21): a task lock of a holder that is gone is released, with one line each
         st.note(ctx, line)
     halt = _halt(ctx, goal)
+    if halt == (OK, DRAIN_LINE) and _drain_hold(ctx, goal, st):  # Q-1442 (G-0705f): a ready fix try starts after the signal while time is left
+        return None
     if halt:
         return _say_halt(ctx, halt)
     try:
@@ -3924,6 +4019,7 @@ def _pass_steps(ctx, goal, st):
     if o.word != "waiting":  # G-0655: the run's own lines reach the log together, so the end line says how long the run took
         state_word = "waits for the panel" if o.state == "needs owner" and gl._shadow_run(ctx) else (o.state or "no state")  # G-0686e (R3-18): no owner in shadow mode
         _RUNS.append(int(max(0, _mono() - began)))  # G-0694a: the measure the start floor follows
+        _BUSY[0] += _RUNS[-1]
         ctx.say(f"Loop: goal {picked_goal} task {task} run ended after {int(max(0, _mono() - began))} s: {state_word}"
                 + (f" ({o.reason})" if o.reason else "") + "." + loopspend.runs_text(loopspend.runs_since(spend_mark)) + _loop_name())  # G-0698b (Q-1408)
         for note in settle_notes(ctx.root, ids_before):  # G-0681f (e2e33: 0 settle notes in the log): the goal build's own result lines never reach this log
@@ -4415,8 +4511,22 @@ def opened_this_slice(ctx, st):
     return tuple(found)
 
 
+def _lane_busy_line(ctx, st):
+    """Q-1442 item 3 (G-0705f, E36-20: 23 percent of the lane time idle and no line said which lane): one line when a build lane ends, the seconds
+    it was busy in builds and fix tries of the seconds it ran. Said once. Never changes how the loop ends."""
+    try:
+        word = _loop_name().strip().strip("()").replace("loop ", "")
+        if lane() == PLAN_LANE or not word:
+            return
+        total = int(max(0, _mono() - _BEGUN[1]))
+        st.note_once(ctx, ("lane_busy",), f"Lane {word} busy {min(_BUSY[0], total)} s of {total} s")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _slice_end(ctx, st):
     """G-0615: say `slice_end_text` once, when the loop ends and no task run began in it. Reads only."""
+    _lane_busy_line(ctx, st)
     if st.started:
         return
     try:
@@ -4453,6 +4563,7 @@ def run_loop(ctx, goal, wait_s=DEFAULT_WAIT_S, max_passes=None, sleep=None):
     dispatcher (64). While it runs, SIGUSR1 asks it to end after the work in hand (G-0256)."""
     _DRAIN.clear()
     _BEGUN[0], _BEGUN[1] = _left_from_env(), _mono()
+    _BUSY[0] = 0
     del _RUNS[:]  # G-0694a: the run times of an earlier loop in this process say nothing about this slice
     with _drain_signal():
         return _run_loop(ctx, goal, wait_s, max_passes, sleep)
