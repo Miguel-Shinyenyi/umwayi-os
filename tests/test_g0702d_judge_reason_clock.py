@@ -36,7 +36,7 @@ class ReasonTests(unittest.TestCase):
                              lambda r, a, p, *x, **k: seen.append(p) or "", data="row", out=lambda t: None, single=True)
         self.assertIn(diligence.JUDGE_BLOCK_QUEUE.rstrip("\n"), seen[0])
         self.assertNotIn(diligence.JUDGE_BLOCK.rstrip("\n"), seen[0])
-        self.assertNotIn("—", diligence.JUDGE_BLOCK_QUEUE)
+        self.assertNotIn(chr(0x2014), diligence.JUDGE_BLOCK_QUEUE)
 
     def test_a_reject_unsafe_with_no_reason_is_asked_once_then_counted_as_unclear(self):
         fake = Fake([line(UNSAFE), line(UNSAFE)])

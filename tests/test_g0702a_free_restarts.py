@@ -68,3 +68,11 @@ class FreeRestarts(FixCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UsageLimitIsNotAFreeRestart(unittest.TestCase):
+    """A usage limit swap is not a restart that the free count may carry to the fix cap (owner: swaps only on usage limits)."""
+
+    def test_usage_limit_is_in_the_list_of_ends_the_free_count_skips(self):
+        from umwayi import goalrun
+        self.assertIn("usage_limit", goalrun.FREE_NOT_RESTARTS)
