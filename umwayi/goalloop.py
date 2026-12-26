@@ -1628,8 +1628,9 @@ def _retry_failed(ctx, goal, st):
                     # G-0681a (e2e33: "starts again after the cleanup" 13 times, no cleanup ever ran): sweep first, announce the start only
                     # when a slot is free. A full root that nothing can free backs off (2, 4, 8 passes) and says so once per goal.
                     freed = gr.free_worktrees(ctx.root)
-                    if freed:
-                        st.note(ctx, gr.WORKTREE_SWEEP_LINE.format(n=len(freed)))
+                    shown = gl._said_once(ctx, "worktree_sweep", "sweep") if freed else None  # G-0696a (S3-16)
+                    if shown:
+                        st.note(ctx, gr.WORKTREE_SWEEP_LINE.format(n=len(freed)) + shown[len("sweep"):])
                     if not freed and gr.worktrees_full(ctx.root):
                         n = (busy[1] if busy else 0) + 1
                         st.busy[key] = (st.passes + 2 ** min(n, RETRY_BUSY_MAX), n)
@@ -3805,7 +3806,7 @@ def _pass_steps(ctx, goal, st):
         _flush()
     if o.word == "waiting":  # G-0615: the line above said a start; the supervisor read the state again and started nothing
         why = blocked_by(ctx, picked_goal, task, taken)  # G-0621: one line, each blocking filter, as the Kubernetes scheduler event
-        ctx.say(f"Loop: goal {picked_goal} task {task} did not start: "
+        ctx.say(f"Loop: goal {picked_goal} task {task} did not start" + ("" if start_line else " after all (the start line above began no run)") + ": "  # G-0696a (S3-17)
                 + (f"blocked by: {why}" if why else f"no run began ({o.state or 'no state'}"
                    + (f", {o.reason}" if o.reason else "") + ")")
                 + ".")

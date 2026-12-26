@@ -3119,6 +3119,14 @@ class _Run:
     def say(self, text):
         self.env.out(text)
 
+    def say_sweep(self, n):
+        """G-0696a (S3-16, e2e35: the sweep line 8 times in 15 min): one sweep line for the slice while its words stay the same; the count
+        of trees changes, so the memo holds a fixed word. A plain run (no slice id) says every line."""
+        from umwayi import saidmemo
+        shown = saidmemo.once(self.root, "worktree_sweep", "sweep", self.env.now(), environ=self.env.environ)
+        if shown:
+            self.say(WORKTREE_SWEEP_LINE.format(n=n) + shown[len("sweep"):])
+
     def events(self):
         if self.writer is None:
             self.writer = self.open_writer(gs.events_path(self.root, self.goal, self.task))
@@ -3655,7 +3663,7 @@ class _Run:
                 if "unlisted" in others and not freed:
                     freed = [(g, t) for g, t, _k in sweep_idle(self.root)]
                 if freed:
-                    self.say(WORKTREE_SWEEP_LINE.format(n=len(freed)))
+                    self.say_sweep(len(freed))  # G-0696a (S3-16)
                     return self.check_start(reclaimed=reclaimed + 1, parked=parked, cleared=cleared)
             if r.reason == "leftover" and own and not cleared and self.clear_own_leftover(own):
                 return self.check_start(reclaimed=reclaimed, parked=parked, cleared=True)
@@ -3665,7 +3673,7 @@ class _Run:
                 if reclaimed < RECLAIM_ROUNDS:  # scan 4: under pressure, give back the trees nobody needs, then look again (G-0677q: up to 3 rounds, the cap was met again at once in e2e32)
                     freed = free_worktrees(self.root)  # G-0681a: clean trees first, then the idle dirty ones, the unlisted folders, the plan trees
                     if freed:
-                        self.say(WORKTREE_SWEEP_LINE.format(n=len(freed)))
+                        self.say_sweep(len(freed))
                         return self.check_start(reclaimed=reclaimed + 1, parked=parked)
                 self.say(r.panel_text() if _shadow_root(self.root) else str(r))  # G-0687b: no command for a person in shadow mode
                 self.finish("worktree_cap")
@@ -3842,7 +3850,7 @@ class _Run:
                 _CONTEXT_CACHE[key] = hit
             missing = hit[1]
             line = (f"Panel: builder {name} has context {'missing' if 'context' in missing else 'yes'}, code map {'missing' if 'code map' in missing else 'yes'}, "
-                    f"main goal {'withheld' if not may else ('missing' if 'main goal' in missing else 'yes')} before it starts, research {len(research.load(self.root))}.")
+                    f"main goal {'withheld' if not may else ('missing' if 'main goal' in missing else 'yes')} before it starts, research {len(research.load(self.root))} stored item(s).")  # G-0696a (S2-08): items in the store, not new topics of the day
             shown = saidmemo.once(self.root, f"builder_context:{name}", line, self.env.now(), environ=self.env.environ)
             if shown:
                 self.say(shown)
@@ -5204,7 +5212,7 @@ class _Run:
             self.finish("story_no_analogy", error=_part_error_line(self.own[0], line))
         more = goalpr.story_advice(text)
         if more:
-            self.say(f"Goal {self.goal} task {self.task}: {more}")
+            self.say(f"Goal {self.goal} task {self.task}: {more} This is advice only: the story is not refused and the task goes on.")  # G-0696a (S2-03)
 
     def write_status_part(self, path, root, git, nfiles):
         """G-0587: the status part is missing or invalid and every other check of the scope check passed (a commit, a clean tree, files
@@ -6709,7 +6717,7 @@ class _FixRun(_Run):
                     swept = True  # G-0681a: the sweep, then the same make once more, so the try really starts
                     freed = free_worktrees(self.root)
                     if freed:
-                        self.say(WORKTREE_SWEEP_LINE.format(n=len(freed)))
+                        self.say_sweep(len(freed))
                         continue
                 if capped:
                     self.finish("worktree_cap")

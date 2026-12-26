@@ -1826,7 +1826,9 @@ def _free_for_yes(ctx, goal, task):
     except (UmwayiError, ValueError, OSError):
         freed = []
     if freed:
-        ctx.say(gr.WORKTREE_SWEEP_LINE.format(n=len(freed)))
+        shown = _said_once(ctx, "worktree_sweep", "sweep")  # G-0696a (S3-16): one sweep line for the slice while its words stay the same
+        if shown:
+            ctx.say(gr.WORKTREE_SWEEP_LINE.format(n=len(freed)) + shown[len("sweep"):])
     if _cannot_start_now(ctx, goal, task) == "worktree_cap":
         raise Refused(f"Goal {goal} task {task}: eight worktrees exist and none could be given back, so a yes would start nothing. "
                       "Nothing changed; the answer is asked again once a worktree is free.")
@@ -2919,7 +2921,7 @@ def _fix_blocked_line(head, events, n, who=(None, None), shadow=False):
             return (f"{head}: a tool was blocked: {what}{by}: no rule of that platform matches the call, so the default {rules.ASK} applied "
                     "and no person is there to answer; the call never ran. The builder is out for the slice and the next try draws another.",)
         return (f"{head}: a tool was blocked: {what}{by}: no rule matched, so the default {rules.ASK} applies; the builder was told.",)
-    return (f"{head}: a tool was blocked: {what} by rule {b['rule']}: the builder was told.",)
+    return (f"{head}: a tool was blocked: {what} by rule {b['rule']}{by}: the builder was told.",)  # G-0696a (S2-04): the named form names the builder too
 
 
 def fix_run(ctx, goal, task):

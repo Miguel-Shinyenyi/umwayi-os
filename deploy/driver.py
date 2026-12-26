@@ -2372,10 +2372,20 @@ class Driver:
         self.step_until(None)
         total = self._tally("votes", done) or done  # G-0618: the slice total over every pass and program, as the words say
         if done or total != getattr(self, "_votes_said", None):  # G-0671m (B40): a pass that voted nothing and left the total as it was says nothing again
-            self.out(f"Panel: {total} votes this slice" + (f" ({done} in this pass)" if total != done else ""))  # G-0344 point 4: each vote spends helper allowance, so the count is said
+            self._say_votes(total, done)
         self._votes_said = total
         self._rows_line()
         return done
+
+    def _say_votes(self, total, done) -> None:
+        """G-0344 point 4: each vote spends helper allowance, so the count is said. G-0696a (S3-04, e2e35: `Panel: 0 votes this slice` at every pass): a
+        pass that voted nothing says the same count once for the slice, whatever Driver object or program prints it (`saidmemo.once`)."""
+        line = f"Panel: {total} votes this slice" + (f" ({done} in this pass)" if total != done else "")
+        if not done:
+            from umwayi import saidmemo
+            line = saidmemo.once(self.root, "panel_votes", line, int(time.time()), environ=self.environ)
+        if line:
+            self.out(line)
 
     def _tally(self, key, n) -> int:
         """G-0618: add `n` to the slice count `key` (`deploy/judgeslice.py`) and return the slice total; with no file, `n`."""

@@ -12,6 +12,7 @@ import time
 STAMP = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
 _STAMPED = re.compile(STAMP + r"(?: |\Z)")
 _HAS_TAG = re.compile(r"\[[A-Za-z0-9_.-]{1,40}\](?: |\Z)")
+_DOUBLE_TAG = re.compile(r"^(\[[A-Za-z0-9_.-]{1,40}\]) \1(?= |\Z)")
 _PROXY = re.compile(r"Bedrock proxy: (\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) ")
 MARK = "..."
 
@@ -60,4 +61,5 @@ def tagged(line, tag, now=None) -> str:
                     text = text[len(form):]
                     break
             text = f"[{tag}] {text}"
+    text = _DOUBLE_TAG.sub(r"\1", text, count=1)  # G-0696a (S3-17): `[self] [self] text` (a line tagged by its maker and again by the printer) shows one tag
     return f"{when or stamp(now)} {text}"
