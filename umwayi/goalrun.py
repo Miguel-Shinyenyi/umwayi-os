@@ -5739,6 +5739,7 @@ def run_task(env, goal, task):
 # fix_scope included) is a failed try; the third one leaves the task `needs owner` with the cause `fix_cap`. A try that
 # ends `needs owner` or `stopped` for another cause is not counted.
 
+NOT_CLEAN_FREE = 3  # G-0692a: at most this many fix tries in a row end at `worktree_not_clean` and are not counted; the next one counts as failed
 NO_CHANGE_FREE = 3  # G-0688a: a task has at most this many fix tries that end with no change and are not counted (the builder is benched each time); the next one counts as any other
 SOURCE_REFUSALS_MAX = 2  # G-0689b (Q-1374): a task has at most this many tries refused for a builder report with no research id; the next one is a note
 STORY_REFUSALS_MAX = 2  # G-0688b: the builder's story of a task is refused this many times; the next bad story is replaced by umwayi's fixed one
@@ -6714,7 +6715,60 @@ class _FixRun(_Run):
         self.say(said)
         self.keep_why([said])
 
-    SET_ASIDE_REASONS = ("scope", "outcome")  # a try that failed and may have left its own changes in the tree
+    # a try that failed and may have left its own changes in the tree. G-0692a (e2e35): a builder that was refused a tool or ended
+    # nonzero (`builder`), timed out, ran out of budget, stalled or looped left edits too; in shadow mode every failed reason counts.
+    SET_ASIDE_REASONS = ("scope", "outcome", "builder", "timeout", "budget", "stalled", "looping", "readonly")
+
+    def not_clean_streak(self):
+        """G-0692a: how many `not_clean_free` events the task's own log holds since its last `fix_try` event (restarts in a row). Never raises."""
+        n = 0
+        for e in self.read_fix_events():
+            if isinstance(e, dict) and e.get("kind") == gf.FIX_TRY_KIND:
+                n = 0
+            elif isinstance(e, dict) and e.get("kind") == goallog.NOT_CLEAN_FREE_KIND:
+                n += 1
+        return n
+
+    def set_aside_wanted(self):
+        reason = self.fix.get("reason")
+        if reason in self.SET_ASIDE_REASONS:
+            return True
+        if self.fix.get("state") != "failed" or reason not in gp.REASONS["failed"]:
+            return False
+        try:
+            from umwayi import gapfeed  # late
+            return gapfeed.shadow_on_root(self.root)
+        except Exception:  # noqa: BLE001  a doubt keeps the refusal
+            return False
+
+    def bound_not_clean(self):
+        """G-0692a (e2e35: G-M0126 and G-M0128 restarted every 20 s at `worktree_not_clean`, no try counted): at most NOT_CLEAN_FREE restarts
+        in a row are free (one `not_clean_free` event each). The next one is a failed try like any other (cause `tree_not_clean`), so the
+        cap of fix tries ends the loop. The tree is never touched here."""
+        n = self.not_clean_streak()
+        if n < NOT_CLEAN_FREE:
+            self.record_event(goallog.NOT_CLEAN_FREE_KIND, {"n": n + 1})
+            self.say(f"Goal {self.goal} task {self.task}: the tree is not clean and could not be saved, so this fix try is NOT counted "
+                     f"(worktree_not_clean, {n + 1} of at most {NOT_CLEAN_FREE} in a row).")
+            return
+        self.say(f"Goal {self.goal} task {self.task}: the tree stayed not clean after {NOT_CLEAN_FREE} restarts, so this fix try is counted as failed.")
+        # No move to `running` was made, so the state is not changed here: one `fix_try` event, and at the cap the same end as any third try.
+        self.try_done = True
+        self.record_event(gf.FIX_TRY_KIND, {"try_n": self.try_n, "result": "failed", "cause": "tree_not_clean"})
+        self.note_failed_try("tree_not_clean", None)
+        if self.try_n >= gf.MAX_TRIES:
+            state, reason = gp.reason_for(gf.CAP_CAUSE)
+            # a failed task reaches `needs owner` only through `running` (the pinned table): the same two entries as a try that started
+            _Run.move(self, "running", "start", fix_try=True, role="builder", agent=self.agent_of("builder"), cap_uu=1,
+                      base=self.t.get("tip") or self.t.get("base"), facts=[("kill", {})])
+            _Run.move(self, state, reason, facts=[("cause", {"word": gf.CAP_CAUSE})],
+                      recommendation=(f"Goal {self.goal} task {self.task}: {gf.MAX_TRIES} fix tries failed, so umwayi tries no more. "
+                                      "Read the task and its branch, then decide. Answering this queue item starts nothing."))
+            self.capped = True
+            self.queue_gap("fix_cap")
+            self.close_failed_row()
+            raise _Done(_outcome(gf.CAP_CAUSE))
+        raise _Done(Outcome(2, self.t["state"], self.t["reason"], "tree_not_clean"))
 
     def set_aside_dirty(self, dirty):
         """G-0523 (e2e 15 and 16, G-M0044 T-01): the tree of the task holds a change that is not the loop's own noise. The line that
@@ -6725,7 +6779,7 @@ class _FixRun(_Run):
         line = gg.dirty_line(self.goal, self.task, dirty)
         self.say(line + ".")
         self.keep_why([line])
-        if self.fix.get("reason") in self.SET_ASIDE_REASONS and not kill.stopped(kill.state(self.root)):
+        if self.set_aside_wanted() and not kill.stopped(kill.state(self.root)):
             name = goalworktree.set_aside(self.root, self.goal, self.task)
             if name:
                 self.outside_patch = name
@@ -6734,6 +6788,7 @@ class _FixRun(_Run):
                 self.say(said)
                 self.keep_why([said])
                 return
+        self.bound_not_clean()
         self.finish("worktree_not_clean")
 
     def _prune_missing_folder(self):
