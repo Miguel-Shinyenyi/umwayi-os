@@ -151,7 +151,7 @@ class RefillBudgetHold(Base):
             total = t["packet"].get("budget_uu")
             self.assertIsInstance(total, int)
             with mock.patch.object(gs, "read_task", return_value=dict(t, spent_uu=total)):
-                self.assertTrue(goalrun.task_budget_spent(self.root, goal, "T-01"))  # nothing left: the hold
+                self.assertFalse(goalrun.task_budget_spent(self.root, goal, "T-01"))  # G-0694a (owner decision 2026-12-26): nothing left, still no hold in open mode
             with mock.patch.object(gs, "read_task", return_value=dict(t, spent_uu=total - 1)):
                 self.assertFalse(goalrun.task_budget_spent(self.root, goal, "T-01"))  # one UU left: no hold
         with mock.patch.object(budget, "open_mode", return_value=False):

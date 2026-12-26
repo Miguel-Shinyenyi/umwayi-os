@@ -67,7 +67,7 @@ class SizeClassTests(unittest.TestCase):
         opened, capped = (dataclasses.replace(units.Units(True, None), mode=m) for m in (units.OPEN_MODE, units.CAPPED_MODE))
         self.assertFalse(goalrun.task_cap_crossed(opened, acct, "T-01"))
         acct.record("T-01", "builder", PER_RUN)  # the run that crosses the budget
-        self.assertTrue(goalrun.task_cap_crossed(opened, acct, "T-01"))
+        self.assertFalse(goalrun.task_cap_crossed(opened, acct, "T-01"))  # G-0694a (owner decision 2026-12-26): open mode ends no task at its budget; per_run caps each run
         self.assertEqual(acct.task_spent("T-01"), BIG)
         self.assertFalse(goalrun.task_cap_crossed(capped, acct, "T-01"), "capped mode ends it through next_cap instead")
         self.assertEqual(acct.next_cap("T-01", PER_RUN, 10000)[1], "task")
@@ -158,12 +158,13 @@ class BedrockStopTests(GateBase):
         acct = goalbudget.Account(100000, PER_RUN, {"T-01": BIG})
         opened = dataclasses.replace(units.Units(True, None), mode=units.OPEN_MODE)
         runs = 0
-        while not goalrun.task_cap_crossed(opened, acct, "T-01") and runs < 50:
+        while not goalrun.task_cap_crossed(opened, acct, "T-01") and runs < 8:  # G-0694a: open mode never says crossed, so the loop runs to its own bound
             cap = goalbudget.next_cap(acct.task_left("T-01"), acct.goal_left(), PER_RUN, 100000)[0]
             self.assertLessEqual(cap, PER_RUN)
             acct.record("T-01", "builder", cap)
             runs += 1
-        self.assertEqual((runs, acct.task_spent("T-01")), (5, BIG))
+        self.assertEqual(runs, 8)  # G-0694a: open mode never says "crossed"; `next_cap` here is the capped figure, `open_pass_cap` lifts it to per_run
+        self.assertFalse(goalrun.task_cap_crossed(opened, acct, "T-01"))
 
 
 SILENT = ("silent", "prose")  # no reply at all, or a reply with text and no verdict line and no verdict word

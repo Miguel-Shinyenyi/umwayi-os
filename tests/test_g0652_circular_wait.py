@@ -102,5 +102,5 @@ class SliceEnd(Deadlock):
         self.assertNotIn("a build needs", text)
 
     def test_the_clock_is_named_only_when_it_is_the_only_reason(self):
-        self.assertEqual(goalloop.slice_end_text(0, 747, 0, 0),
-                         "Slice end: no PR because: no build could start (747 s left, a build needs 900 s)")
+        self.assertEqual(goalloop.slice_end_text(0, 347, 0, 0),  # G-0694a: the floor is 420 s (was 900)
+                         "Slice end: no PR because: no build could start (347 s left, a build needs 420 s)")

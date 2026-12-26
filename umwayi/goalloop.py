@@ -153,14 +153,21 @@ NO_NEW_LINE = "Loop: no new task starts in this pass; the loop starts again afte
 # 11 minutes of builder time, was lost). As a scheduler does not dispatch a job whose time slice is nearly over, no task build starts
 # when fewer seconds than this are left before the loop's deadline. A build needs at least 15 minutes to finish, or to be cut at a clean
 # point by the drain. The driver names the seconds left at the start of the loop (LEFT_ENV); a loop started by hand names none.
-MIN_BUILD_START_S = 900
+# G-0694a (e2e35 S3-12, S1-09: 864 and 846 s left stopped every new build and fix try while the real runs of the slice took 51 to 403 s,
+# so 9 answered tasks waited and the lanes sat idle): the flat floor is 420 s, above the longest run measured in that log (403 s). Once
+# the loop has seen ADAPT_MIN_RUNS runs end in this slice, the floor is the median of their times, never below ADAPT_FLOOR_S. As Slurm
+# backfill uses the run times it measured, not a fixed guess. The median of the e2e35 runs (51, 61, 65, 124, 125, 153, 230, 403 s) is 124 s.
+MIN_BUILD_START_S = 420
+ADAPT_MIN_RUNS = 3
+ADAPT_FLOOR_S = 120
 # Q-1324 (e2e30: 569 s were left, the floor was a flat 900 s for every task): a task whose files are all docs or tests is built and tested
 # in much less time and merges on green, so it fits a shorter floor. As Slurm backfill starts a short job in a gap a long job cannot use.
-SHORT_BUILD_START_S = 540
+SHORT_BUILD_START_S = 240  # G-0694a: 540 before, in step with the flat floor
 SHORT_PREFIXES = ("docs/", "docs-parts/", "tests/")
 LEFT_ENV = "UMWAYI_LOOP_LEFT_S"
 LINE_NO_BUILD = "Loop: no new build starts, {n} s left, a build needs at least {m} s"
 _BEGUN = [None, 0.0]  # (seconds left at the start of this loop or None, time.monotonic() then)
+_RUNS = []  # G-0694a: the seconds each task run that began took in this slice (reset when a loop starts)
 _mono = time.monotonic
 RESTART = 75  # G-0135: main moved, so the loop must be run again to use the new code
 RESTART_LINE = "Loop: main was fast-forwarded to origin/main. Start the loop again to run the new code."
@@ -182,15 +189,31 @@ def _build_left():
     return int(_BEGUN[0] - (_mono() - _BEGUN[1]))
 
 
+def median_run_s():
+    """G-0694a: the median seconds of the runs that ended in this slice, or None when fewer than ADAPT_MIN_RUNS ended. Pure read."""
+    runs = sorted(_RUNS)
+    if len(runs) < ADAPT_MIN_RUNS:
+        return None
+    mid = len(runs) // 2
+    return runs[mid] if len(runs) % 2 else (runs[mid - 1] + runs[mid]) // 2
+
+
+def start_floor():
+    """G-0694a: the seconds a build needs to start now: the median run of this slice (never below ADAPT_FLOOR_S) once enough runs ended, else MIN_BUILD_START_S."""
+    med = median_run_s()
+    return MIN_BUILD_START_S if med is None else max(ADAPT_FLOOR_S, med)
+
+
 def build_floor(files):
-    """Q-1324: SHORT_BUILD_START_S when the task lists files and every one is a docs or tests file, else MIN_BUILD_START_S. Pure."""
+    """Q-1324: the start floor of a task. A task that lists files and every one is a docs or tests file fits SHORT_BUILD_START_S (or the
+    measured floor when that is lower); any other task needs `start_floor()`. Pure."""
     files = [f for f in (files or ()) if isinstance(f, str)]
     if files and all(f.startswith(SHORT_PREFIXES) or f.endswith(".md") for f in files):
-        return SHORT_BUILD_START_S
-    return MIN_BUILD_START_S
+        return min(SHORT_BUILD_START_S, start_floor())
+    return start_floor()
 
 
-def build_may_start(emit, what="build", floor=MIN_BUILD_START_S):
+def build_may_start(emit, what="build", floor=None):
     """G-0514 (e2e fourteen: a fix try started in the second the drain came, with the slice used up, and was cut). One gate
     for every builder the loop starts: the picked task build, a fix try (`_retry_failed`) and a CI repair builder
     (`goalci`). False, after `emit` said why, when the loop was asked to end or fewer than MIN_BUILD_START_S seconds are
@@ -199,6 +222,7 @@ def build_may_start(emit, what="build", floor=MIN_BUILD_START_S):
         emit(NO_NEW_LINE if what == "build" else f"Loop: no {what} starts, the loop was asked to end after the work in hand")
         return False
     left = _build_left()
+    floor = start_floor() if floor is None else floor
     if left is not None and left < floor:
         line = LINE_NO_BUILD.format(n=max(left, 0), m=floor)
         emit(line if what == "build" else line.replace("no new build starts", f"no {what} starts"))
@@ -2903,7 +2927,7 @@ def _keep_ready(ctx, goal, st):
             return "skipped"
     gl.free_held_rows(ctx)  # G-0641: where planning waits, a gap row whose plan was made or refused is still freed
     left = _build_left()
-    if left is not None and left < MIN_BUILD_START_S:  # G-0615: a plan made now cannot be built in this slice
+    if left is not None and left < start_floor():  # G-0615: a plan made now cannot be built in this slice
         st.note_once(ctx, ("no_build", "plan"), f"Loop: no plan is made, {max(left, 0)} s left, no build could start in this slice")
         return "skipped"
     owner = _owner_waiting_goals(ctx)
@@ -3749,6 +3773,7 @@ def _pass_steps(ctx, goal, st):
         ctx.say(parallel)
     if o.word != "waiting":  # G-0655: the run's own lines reach the log together, so the end line says how long the run took
         state_word = "waits for the panel" if o.state == "needs owner" and gl._shadow_run(ctx) else (o.state or "no state")  # G-0686e (R3-18): no owner in shadow mode
+        _RUNS.append(int(max(0, _mono() - began)))  # G-0694a: the measure the start floor follows
         ctx.say(f"Loop: goal {picked_goal} task {task} run ended after {int(max(0, _mono() - began))} s: {state_word}"
                 + (f" ({o.reason})" if o.reason else "") + "." + _loop_name())
         for note in settle_notes(ctx.root, ids_before):  # G-0681f (e2e33: 0 settle notes in the log): the goal build's own result lines never reach this log
@@ -4161,7 +4186,7 @@ def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shado
     if stops:  # G-0666a (e2e 31): a task that stopped on its own budget is the cause, not a wait for the owner
         why.append("a task stopped on its own task budget and nothing else could start: "
                    + ", ".join(f"goal {g} task {t}" for g, t in stops)
-                   + (f" ({max(left, 0)} s of the slice were left; the panel's yes gives it a new budget)" if left is not None and left >= MIN_BUILD_START_S else ""))
+                   + (f" ({max(left, 0)} s of the slice were left; the panel's yes gives it a new budget)" if left is not None and left >= start_floor() else ""))
     if causes:  # G-0681a (e2e33: "9 task(s) wait for your answer at ask" when they were leftover and config): each count under its true cause
         for word, n in sorted(causes.items(), key=lambda kv: (-kv[1], kv[0])):
             why.append(f"{n} task(s) wait on {word}" + (" (the sweep and the panel clear it, nothing is asked of you)" if shadow and word != "ask" else "")
@@ -4175,8 +4200,8 @@ def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shado
                    else f"{plans} plan(s) wait for the panel or you")
     if halted:
         why.append(f"{halted} goal(s) are halted")
-    if not why and left is not None and left < MIN_BUILD_START_S:
-        why.append(f"no build could start ({max(left, 0)} s left, a build needs {MIN_BUILD_START_S} s)")
+    if not why and left is not None and left < start_floor():
+        why.append(f"no build could start ({max(left, 0)} s left, a build needs {start_floor()} s)")
     if opened:  # G-0686c (R3-02, e2e34 line 734): a pull request came from this slice, so the line must not say "no PR"
         done = "Slice end: opened " + ", ".join(f"the pull request of goal {g} task {t}" for g, t in opened)
         return done + ("; nothing more could start because: " + "; ".join(why) if why else ".") + _fallback_tail(fallbacks)
@@ -4192,9 +4217,9 @@ def late_approval_text(left):
     """G-0636 (R4): the words for a goal approved when fewer seconds are left in the slice than a build needs: its first task
     waits for the next slice. Nothing when the time is not known or enough is left. As Slurm backfill does not start a job
     that cannot finish before its window closes, nothing starts and the text says so."""
-    if left is None or left >= MIN_BUILD_START_S:
+    if left is None or left >= start_floor():
         return ""
-    return (f"No task starts in this slice: {max(left, 0)} s left, a build needs at least {MIN_BUILD_START_S} s. "
+    return (f"No task starts in this slice: {max(left, 0)} s left, a build needs at least {start_floor()} s. "
             "The first task starts in the next slice.")
 
 
@@ -4258,6 +4283,7 @@ def run_loop(ctx, goal, wait_s=DEFAULT_WAIT_S, max_passes=None, sleep=None):
     dispatcher (64). While it runs, SIGUSR1 asks it to end after the work in hand (G-0256)."""
     _DRAIN.clear()
     _BEGUN[0], _BEGUN[1] = _left_from_env(), _mono()
+    del _RUNS[:]  # G-0694a: the run times of an earlier loop in this process say nothing about this slice
     with _drain_signal():
         return _run_loop(ctx, goal, wait_s, max_passes, sleep)
 

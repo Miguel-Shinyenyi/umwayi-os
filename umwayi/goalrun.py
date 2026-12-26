@@ -8337,37 +8337,28 @@ def _say_open_pass(run, subject, limit, have, of, per_run):
 
 def fix_cap_crossed(u, fix_budget, try_left) -> bool:
     """G-0648: the fix try twin of `task_cap_crossed`. True when the mode is open, the try has a whole-number budget and nothing of it is left.
-    The task's own cap (G-0597) did not cover a fix try: e2e29 spent 140 UU on the build and 300 more in fix try 1 of a 120 UU task. Pure."""
-    if budget.limited(u):
-        return False
-    return (isinstance(fix_budget, int) and not isinstance(fix_budget, bool) and isinstance(try_left, int)
-            and not isinstance(try_left, bool) and try_left <= 0)
+    The task's own cap (G-0597) did not cover a fix try: e2e29 spent 140 UU on the build and 300 more in fix try 1 of a 120 UU task. Pure.
+    G-0694a (owner decision 2026-12-26, e2e35 S3-11, S1-08): in open budget mode no budget limit stops a try, so this is False in both modes:
+    capped mode ends the try through `next_cap`, open mode lets the run start with the per-run cap. `per_run` still stops every run."""
+    return False
 
 
 def task_cap_crossed(u, acct, task) -> bool:
     """G-0597: True when the mode is open, the task has a whole-number budget and nothing of it is left. Capped mode ends such a task through
-    `next_cap` already; open mode let it pass for every later run (PR 558: 500 UU of a 120 UU budget). Pure; False when any figure is unknown."""
-    if budget.limited(u):
-        return False
-    try:
-        total = acct.task_budgets.get(task)
-        return isinstance(total, int) and not isinstance(total, bool) and acct.task_left(task) <= 0
-    except (KeyError, TypeError):
-        return False
+    `next_cap` already; open mode let it pass for every later run (PR 558: 500 UU of a 120 UU budget). Pure; False when any figure is unknown.
+    G-0694a (owner decision 2026-12-26, e2e35 S3-11, S1-08: tasks started with 0 budget left and stopped after one run): in open budget mode no
+    budget limit stops a task, so this is False in both modes. Limits are set later from the numbers; `per_run` still stops every run."""
+    return False
 
 
 def task_budget_spent(root, goal, task) -> bool:
     """G-0666a (e2e 31: three loops picked one task whose 500 UU were spent of 120 UU, and each run stopped at once): True when the mode is open
     and the task has a whole-number budget with nothing left. `budget_block` is silent in open mode by design, so the pick asks this too.
-    The panel's yes grants a fresh allowance first (`goal._grant_allowance`), which makes this False again. Reads only; False when unreadable."""
-    try:
-        if not budget.open_mode(root):
-            return False
-        t = gs.read_task(root, goal, task)
-        total, spent = t["packet"].get("budget_uu"), int(t.get("spent_uu") or 0)
-        return isinstance(total, int) and not isinstance(total, bool) and spent >= total
-    except (UmwayiError, ValueError, TypeError, KeyError):
-        return False
+    The panel's yes grants a fresh allowance first (`goal._grant_allowance`), which makes this False again. Reads only; False when unreadable.
+    G-0694a (owner decision 2026-12-26; e2e35 S3-01: the refill refused 6 tasks here while the allowance waited for them to start, so 9 answered
+    tasks never started): in open budget mode no budget limit may stop, refuse or hold a task, so this is False in both modes. Capped mode is
+    left to `budget_block`. The name stays so the callers (refill, loop, driver, yes check) need no second path."""
+    return False
 
 
 def open_pass_cap(run, u, cap, why, subject, own, own_left, own_budget, goal_left, goal_budget, day_left,
