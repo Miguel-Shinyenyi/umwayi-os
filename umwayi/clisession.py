@@ -197,6 +197,27 @@ def _json_values(text):
         pos = end + 1
 
 
+def _cut_array(text) -> bool:
+    """E37-08: True when the output holds a pretty printed array that starts a line (`[`) and does not end: no value of it can be read
+    whole, and the indented objects inside it are earlier messages of the session. A run that printed one JSON object per line
+    (`--output streaming`) has none."""
+    decoder = json.JSONDecoder()
+    pos = 0
+    while pos < len(text):
+        end = text.find("\n", pos)
+        end = len(text) if end < 0 else end
+        if text[pos:end].strip() == "[":
+            try:
+                _value, stop = decoder.raw_decode(text, pos + (len(text[pos:end]) - len(text[pos:end].lstrip())))
+            except ValueError:
+                return True
+            nl = text.find("\n", stop)
+            pos = len(text) if nl < 0 else nl + 1
+            continue
+        pos = end + 1
+    return False
+
+
 def _parts_text(content):
     """The text of a message `content`: a string, or a list of `{"type": "text", "text": ...}` parts."""
     if isinstance(content, str):
@@ -214,6 +235,8 @@ def answer_text(cli, text):
     if not isinstance(text, str):
         return None
     found = None
+    if cli == "vibe" and _cut_array(text[:ANSWER_MAX]):
+        return None  # E37-08: the array was cut (more than ANSWER_MAX bytes of history): its whole objects are earlier turns, never this reply
     for value in _json_values(text[:ANSWER_MAX]):
         items = value if isinstance(value, list) else [value]
         if cli == "vibe" and isinstance(value, list):

@@ -4936,8 +4936,9 @@ class _Run:
             if not stored:
                 self.say(f"Goal {self.goal} task {self.task}: {pinning.LINE_NO_RESEARCH_PINS}")
             elif not self.__dict__["_cited"]:
-                refuse = self.story_refusals(goallog.SOURCE_REFUSED_KIND) < SOURCE_REFUSALS_MAX
-                self.say(f"Goal {self.goal} task {self.task}: {pinning.LINE_SOURCE_TRY if refuse else pinning.LINE_NO_SOURCE}")
+                kept = _Run.try_has_change(self)  # E36-36: a try that made a change is not thrown away for a missing source id
+                refuse = not kept and self.story_refusals(goallog.SOURCE_REFUSED_KIND) < SOURCE_REFUSALS_MAX
+                self.say(f"Goal {self.goal} task {self.task}: {pinning.LINE_SOURCE_KEPT if kept else pinning.LINE_SOURCE_TRY if refuse else pinning.LINE_NO_SOURCE}")
                 self.keep_why(["builder report refused: " + pinning.LINE_NO_SOURCE])
                 if not refuse:
                     self.record_event(goallog.SOURCE_NOTE_KIND, {"by": "umwayi"})  # G-0691b: the pull request text and the slice end line name this fallback
@@ -4946,6 +4947,16 @@ class _Run:
         if refuse:
             self.record_event(goallog.SOURCE_REFUSED_KIND, {"n": self.story_refusals(goallog.SOURCE_REFUSED_KIND) + 1})
             self.finish("no_research_source", error=_part_error_line("report", "no stored research id cited"))
+
+    def try_has_change(self):
+        """E36-36: True when the builder's worktree holds a change (a commit past the base or a dirty tree). Anything unreadable is False,
+        so the old refusal runs. Never raises."""
+        try:
+            if self.worktree is None or not self.base:
+                return False
+            return GIT.count_ahead(self.root, self.worktree, self.base) >= 1 or bool(GIT.status(self.root, self.worktree))
+        except Exception:  # noqa: BLE001
+            return False
 
     def check_cited(self):
         """G-0689b (Q-1374): the tester stage verifies that the research ids the builder cited exist in the research store. A cited id
