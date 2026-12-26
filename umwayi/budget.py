@@ -465,11 +465,27 @@ def settle_note(run: str, reserved: int, reading: units.Reading) -> str:
 def new_settle_notes(led: Ledger, before) -> list:
     """G-0681f: `settle_note` for each run that the ledger reserved after `before` (a set of run ids) and has settled, oldest first."""
     out = []
+    roles = _roles_of_runs()
     for run, r in led.reserves.items():
         s = led.settles.get(run)
         if run not in before and s is not None:
-            out.append(settle_note(run, r.micros, units.Reading(s.tag, s.micros, "")))
+            note = settle_note(run, r.micros, units.Reading(s.tag, s.micros, ""))
+            # G-0702f (E36-07): four notes with the same figures did not say what ran. Role and agent now follow the figures, and the line says
+            # why the reserve is larger than the figure (the per run cap is reserved at the start, the unused part is given back).
+            note += f" Role {roles.get(run, 'not recorded')}, agent {r.agent}."
+            if r.micros > s.micros:
+                note += " The reserve is the per run cap; the unused part is released."
+            out.append(note)
     return out
+
+
+def _roles_of_runs() -> dict:
+    """G-0702f: run id -> role, from the runs the loop counted in this process (`loopspend.note_run`). Empty when none. Never raises."""
+    try:
+        from umwayi import loopspend  # late: loopspend imports this module
+        return {run: role for role, run, _uu in loopspend.runs_since(0)}
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def settle_checked(u: units.Units, reading: units.Reading, report: dict | None) -> str:
