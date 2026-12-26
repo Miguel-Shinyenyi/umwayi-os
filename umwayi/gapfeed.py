@@ -44,6 +44,7 @@ FIX = {
     "check_unclear": "make its checks decisive so a tester can say pass or fail",
     "guide_unclear": "make its packet and checks plain so the guide can judge the result",
     "unclear": "name the cause of the wait and make the step decisive",
+    "stale": "merge main into the task branch and settle the conflict, so the task can start again",
     "config": "plan how the task runs with a helper that needs no allow flag, or with another helper, without the owner",
     "result_unparsed": "make the helper result parse, or the result format forgiving",
     "result_incomplete": "make the helper result complete, or ask for the missing part itself",
@@ -100,10 +101,25 @@ def shadow_on_root(root) -> bool:
         return False
 
 
+def stale_stuck(root, goal, task) -> bool:
+    """Q-1440 (e2e36: G-M0087 and G-M0126 stayed `needs owner (stale)` for 40 minutes while the panel said `the loop queues it again`): in shadow
+    mode a stale wait whose merge tool failed for the branch as it is (`goalrun.merge_failed_cause`) is NOT queued again by the loop
+    (`goalloop._requeue_stale` skips it until the branch changes, and nobody changes it). It is a gap row. Reads only; never raises."""
+    try:
+        if not shadow_on_root(root):
+            return False
+        from umwayi import goalrun
+        return bool(goalrun.merge_failed_cause(root, goal, task))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def shadow_cause(root, goal, task, reason) -> bool:
     """True in shadow mode for a wait whose reason is `config` or `leftover` and whose recorded cause is in SHADOW_CAUSES for that reason.
     Reads only; never raises."""
     try:
+        if reason == "stale":
+            return stale_stuck(root, goal, task)
         if reason not in SHADOW_CAUSES.values() or not shadow_on_root(root):
             return False
         from umwayi import goalstate as gs
@@ -323,6 +339,8 @@ def feed(root, goal, task, reason, facts, when):
         shadowed, cause = False, word
         if SHADOW_CAUSES.get(word) == reason and shadow_on_root(root):
             word, shadowed = reason, True  # G-0677r: a config or leftover cause in shadow mode is fed under its reason word
+        elif word == "main_behind_origin" and reason == "stale" and stale_stuck(root, goal, task):
+            word, shadowed = reason, True  # Q-1440: the loop will not queue it again, so it is a gap row
         elif word is None and reason == "unclear" and shadow_on_root(root):
             word = reason  # G-0677r: an unclear wait with no named cause is a gap in shadow mode
         if word is None or not (shadowed or feedable(word)):
