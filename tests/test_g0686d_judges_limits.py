@@ -193,9 +193,7 @@ class WordsTests(unittest.TestCase):
             lines = roleseats.skip_lines("/x", ["u-muse"], now=1, environ={"UMWAYI_CLI_MUSE": "0"}, once=False)
         self.assertIn("UMWAYI_CLI_MUSE=0", lines[0])
 
-    def test_opencode_is_assumed_not_signed_in(self):
-        src = (Path(__file__).resolve().parent.parent / "deploy" / "container.py").read_text(encoding="utf-8")
-        self.assertIn("assumed signed in (login files present", src)
+    # G-0687c: the source text check of `assumed signed in` is replaced by a test of the signin_report line (tests/test_g0687c_partials.py SigninLineTests)
 
     def test_the_guide_repeat_also_says_the_pool_counts(self):
         src = (Path(__file__).resolve().parent.parent / "umwayi" / "goalloop.py").read_text(encoding="utf-8")
@@ -247,10 +245,7 @@ class WindowCountTests(unittest.TestCase):
             self.assertEqual(headroom.kept_lines(d, 0), [headroom.LINE_KEPT % ("claude-code", 15)])
 
 
-class SwapTests(unittest.TestCase):
-    def test_a_swap_goes_to_an_agent_that_is_not_on_bedrock_first(self):
-        src = (Path(__file__).resolve().parent.parent / "umwayi" / "goalrun.py").read_text(encoding="utf-8")
-        self.assertIn("ordered = [n for n in ordered if n not in spend] + [n for n in ordered if n in spend]", src)
+# G-0687c: the source text check of the swap order is replaced by a test with fake agents (tests/test_g0687c_partials.py LimitSwapTests)
 
 
 if __name__ == "__main__":
