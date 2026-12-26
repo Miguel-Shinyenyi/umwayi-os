@@ -56,6 +56,8 @@ class FastFailureTests(unittest.TestCase):
         unk = units.Reading(units.UNKNOWN, 1000000, "no report arrived")
         r = units.fast_failure(u, unk, None, 1, 3)
         self.assertEqual((r.tag, r.micros), (units.UNKNOWN, 100000))
+        r = units.fast_failure(u, unk, {"requests": 0}, 1, 3)
+        self.assertEqual((r.tag, r.micros), (units.UNKNOWN, 100000))
 
     def test_unknown_reading_unchanged_at_5_s_or_more(self):
         u = load(SHARE)
