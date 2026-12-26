@@ -27,7 +27,8 @@ from umwayi.errors import UmwayiError
 LINE_PROPOSED = "Amendment {aid} proposed for rule {rule} ({harms} unmatched calls on {runs} runs of {platform} {call})."
 LINE_VOTED = "Amendment {aid} for rule {rule}: the panel voted, result {status}."
 LINE_APPLIED = "Amendment {aid} applied in shadow mode: rule {rule} is in rules.yaml now (backup {backup} first)."
-LINE_FAILED = "Amendment {aid} for rule {rule}: {step} did not finish ({why}). Nothing was changed."
+LINE_NEVER = "Amendment {aid} for rule {rule}: refused by the hard list, no vote and no apply ({why})."
+LINE_FAILED ="Amendment {aid} for rule {rule}: {step} did not finish ({why}). Nothing was changed."
 
 
 def _call(row) -> str:
@@ -71,6 +72,11 @@ def run(root, names, today=None, now=None, out=print, ask=None, seed=None) -> li
         for aid, kind, target, status in amend.list_all(root):
             if kind != amend.NEW_RULE:
                 continue
+            if status in (amend.OPEN, amend.ACCEPTED):
+                why = amend.refuse_never(root, aid, today)  # Q-1460: the hard list, before a vote and before an apply
+                if why:
+                    out(LINE_NEVER.format(aid=aid, rule=target, why=why[:120]))
+                    continue
             if status == amend.OPEN:
                 try:
                     record = amendvote.start_vote(root, aid, list(names)[0], list(names), run=ask, seed=seed, today=today, now=now)

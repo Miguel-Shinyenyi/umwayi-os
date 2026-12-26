@@ -935,7 +935,15 @@ AUTO_REVIEW_DAYS = 60  # a Yes rule written this way lapses to Ask me first afte
 SAFE_SHELL = {  # command word -> the starts of a command that the Yes rule allows (read only commands)
     "ls": ("ls",), "id": ("id",), "pwd": ("pwd",), "whoami": ("whoami",), "pytest": ("pytest",),
     "git": ("git status", "git log", "git diff", "git show", "git rev-parse", "git ls-files"),
+    # Q-1381 (G-0705d): `sed -n` PRINTS a line range. Only an address that starts with a digit or a slash is allowed, so a bare script, `-i`,
+    # `-e`, `-f` and a script that starts with `s` or `w` never match the Yes rule. SED_NO is the companion No rule (a write or run command).
+    "sed": tuple(f"sed -n {q}{a}" for a in "0123456789/" for q in ("", "'", '"')),
 }
+# Q-1381: extra texts that make the companion No rule of `sed` refuse the call (in place edit, script file, `w` and `e` commands, a block).
+SED_NO = ("--in-place", " -i", "-ni", " -e", " -f", "--expression", "--file", "{", "}", "/w", "/e", "$w", "$e", "!w", "!e",
+          *(f"{d}{c}" for d in "0123456789" for c in ("w", "e")), *(f"{d} {c}" for d in "0123456789" for c in ("w", "e")))
+EXTRA_NO = {"sed": SED_NO}
+# `python3` is NOT read only (it runs any code): it is never in SAFE_SHELL. Decision of G-0705d, pinned by tests/test_g0705d_never_shapes.py.
 # G-0703a (owner, 2026-12-26): `rm` is not read only, so it is not in SAFE_SHELL. It gets a SCOPED Yes rule: only in a task worktree (the `cwd`
 # of the call is below the fixed worktree folder of the root), only a relative path that cannot leave it, and two companion No rules.
 SCOPED_SHELL = {"rm": ("rm ",)}
@@ -955,6 +963,118 @@ _UNMATCHED = re.compile(r"No rule gave Ask me first; action type: (?P<type>tool_
                         r"(?:; command word: [a-z0-9_.+-]{1,24})?; Matcher fields: platform (?P<platform>[a-z0-9][a-z0-9_-]{0,39}); "
                         r"type (?P=type); folder [^;]*; command word (?P<word>[a-z0-9_.+-]{1,24}|none|other)")
 _RUN_OF = re.compile(r"supervised run: ([A-Za-z0-9_.:-]{1,64})")
+
+
+# --------------------------------------------------------------------------------------------- the hard list (Q-1460, G-0401 ask 2)
+#
+# A vote of judges can add a Yes rule to the run root's rules.yaml with no person in the loop. These shapes can NEVER be added that way,
+# however many judges accept: deny wins over allow (sudoers `Cmnd_Alias` deny lists, OpenCode permission patterns). The list limits what a VOTE may
+# add to a builder Yes rule. It does not limit what the panel writes in files (owner, 2026-12-25: shadow mode has no never list for panel writes).
+# The one owner approved delete shape is the scoped `rm` of G-0703a (SCOPED_SHELL), kept as the named exception: inside the task worktree only.
+
+NEVER_SHAPE_WORDS = (  # the first word of a command (or a tool name) -> the group that refuses it
+    ("sudo", "sudo"), ("doas", "sudo"), ("su", "sudo"), ("pkexec", "sudo"),
+    ("curl", "network"), ("wget", "network"), ("ssh", "network"), ("scp", "network"), ("sftp", "network"), ("rsync", "network"),
+    ("nc", "network"), ("ncat", "network"), ("telnet", "network"), ("ftp", "network"), ("ping", "network"), ("gh", "network"),
+    ("pip", "network"), ("pip3", "network"), ("npm", "network"), ("npx", "network"), ("brew", "network"), ("apt", "network"),
+    ("env", "env or credential read"), ("printenv", "env or credential read"), ("export", "env or credential read"),
+    ("set", "env or credential read"), ("declare", "env or credential read"), ("security", "env or credential read"),
+    ("tee", "write"), ("mv", "write"), ("cp", "write"), ("mkdir", "write"), ("touch", "write"), ("chmod", "write"), ("chown", "write"),
+    ("dd", "write"), ("ln", "write"), ("truncate", "write"), ("install", "write"), ("patch", "write"), ("rmdir", "delete"),
+    ("unlink", "delete"), ("shred", "delete"), ("rm", "delete"),
+    ("sh", "shell chain"), ("bash", "shell chain"), ("zsh", "shell chain"), ("eval", "shell chain"), ("exec", "shell chain"),
+    ("xargs", "shell chain"), ("python", "shell chain"), ("python3", "shell chain"), ("node", "shell chain"),
+)
+NEVER_GIT = (("push", "git push"), ("config", "git config"), ("fetch", "network"), ("pull", "network"), ("clone", "network"),
+             ("remote", "git config"), ("commit", "write"), ("add", "write"), ("reset", "write"), ("checkout", "write"),
+             ("clean", "delete"), ("rebase", "write"), ("merge", "write"), ("tag", "write"), ("stash", "write"), ("init", "write"),
+             ("rm", "delete"), ("mv", "write"), ("restore", "write"), ("switch", "write"), ("apply", "write"), ("am", "write"),
+             ("filter-branch", "write"), ("gc", "write"), ("worktree", "write"), ("submodule", "network"), ("credential", "env or credential read"))
+NEVER_TEXTS = ((".env", "env or credential read"), ("credential", "env or credential read"), ("secret", "env or credential read"),
+               ("token", "env or credential read"), ("id_rsa", "env or credential read"), (".ssh", "env or credential read"),
+               (".aws", "env or credential read"), ("/environ", "env or credential read"), ("keychain", "env or credential read"),
+               ("sed -i", "write"), ("--in-place", "write"), ("-delete", "delete"), ("--delete", "delete"), ("http://", "network"),
+               ("https://", "network"), ("--output", "write"), ("$(", "shell chain"), ("`", "shell chain"), ("${", "env or credential read"))
+NEVER_TOOLS = {"tool_write": "write", "tool_edit": "write", "tool_multiedit": "write", "tool_patch": "write", "tool_apply_patch": "write",
+               "tool_notebookedit": "write", "tool_delete": "delete", "tool_webfetch": "network", "tool_websearch": "network",
+               "tool_fetch": "network", "tool_task": "shell chain", "tool_execute": "shell chain", "tool_todowrite": "write"}
+
+
+def never_shape_reason(text, action_type: str = "tool_bash") -> str | None:
+    """The group of the hard list that refuses this command (or tool type), or None. Deny wins: it is asked before any allowlist."""
+    if action_type in NEVER_TOOLS:
+        return NEVER_TOOLS[action_type]
+    if not isinstance(text, str):
+        return None
+    low = " ".join(text.lower().split())
+    if any(c in low for c in ("&&", "||", ";", "|", "&", ">", "<", "\n")):
+        return "shell chain"
+    for bad, group in NEVER_TEXTS:
+        if bad in low:
+            return group
+    words = low.split()
+    if not words:
+        return None
+    first = words[0].rsplit("/", 1)[-1]
+    for bad, group in NEVER_SHAPE_WORDS:
+        if first == bad:
+            return group
+    if first == "git":
+        rest = [w for w in words[1:] if not w.startswith("-")]
+        if any(w == "-c" or w.startswith("--exec-path") or w.startswith("--config-env") for w in text.split()[1:]):  # case kept: -C is not -c
+            return "git config"  # `git -c alias.x=!cmd` runs a command
+        for bad, group in NEVER_GIT:
+            if bad in rest:  # a subcommand of the list anywhere after the git options (`git -C x push`): deny wins
+                return group
+    return None
+
+
+def _yes_blocks(text: str) -> list:
+    """[(type, [startswith values], [matcher keys])] of every `verdict: yes` rule block in a new rule text."""
+    out = []
+    for block in re.split(r"(?m)^\s*-\s+id:\s", text or "")[1:]:
+        if not re.search(r"(?m)^\s+verdict:\s*yes\s*$", block):
+            continue
+        m = re.search(r"(?m)^\s+type:\s*(\S+)\s*$", block)
+        keys = re.findall(r"(?m)^ {6}([a-z_]+):", block)
+        starts = []
+        for line in re.findall(r"(?m)^ {6}[a-z_]*__startswith:\s*\[(.*)\]\s*$", block):
+            starts += [v.replace('\\"', '"').replace("\\\\", "\\") for v in re.findall(r'"((?:[^"\\]|\\.)*)"', line)]
+        out.append((m.group(1) if m else "", starts, keys, block))
+    return out
+
+
+def check_never_shapes(record: dict) -> None:
+    """Raises AmendError unless every Yes rule of a new rule proposal is a shape that may be voted: a read only tool type, a start of SAFE_SHELL,
+    or the scoped `rm` of the task worktree. Run at propose time, before a vote and AT APPLY TIME, so a record that was changed by hand after
+    an accept (two votes or twenty) is still refused. Nothing is changed when it raises."""
+    text = record.get("new_text") if isinstance(record, dict) else None
+    blocks = _yes_blocks(text)
+    if not blocks:
+        raise AmendError("refused: a new rule proposal holds no Yes rule to check. Nothing was changed.")
+    allowed = {s for starts in SAFE_SHELL.values() for s in starts}
+    for typ, starts, keys, block in blocks:
+        reason = never_shape_reason("", typ)
+        if reason:
+            raise AmendError(f"refused: the hard list never lets a vote add a {reason} shape ({typ}). Nothing was changed.")
+        if typ in rules.SHELL_TYPES:
+            if not starts:
+                raise AmendError("refused: a shell Yes rule must name the start of the command it allows. Nothing was changed.")
+            for s in starts:
+                scoped = s in {v for vs in SCOPED_SHELL.values() for v in vs}
+                if scoped and "cwd__prefix" in keys and "input_workdir__exists" in keys:
+                    continue  # the one owner approved delete shape: rm inside the task worktree (G-0703a, PR 574)
+                reason = never_shape_reason(s, typ)
+                if reason:
+                    raise AmendError(f"refused: the hard list never lets a vote add a {reason} shape ({s}). Nothing was changed.")
+                if s not in allowed:
+                    raise AmendError(f"refused: {s} is not a read only start of the list. Nothing was changed.")
+        elif typ not in SAFE_TYPES:
+            raise AmendError(f"refused: {typ} is not a read only tool type. Nothing was changed.")
+        extra = [k for k in keys if k not in ("platform", "type", "cwd__prefix", "input_workdir__exists")
+                 and not k.endswith("__startswith")]
+        if extra:
+            raise AmendError(f"refused: a Yes rule of a vote holds only the platform, the type and a start (found {extra[0]}). Nothing was changed.")
 
 
 def shape_eligible(platform, action_type, word) -> bool:
@@ -1067,8 +1187,8 @@ def new_rule_blocks(platform: str, action_type: str, word: str, today: str | Non
         return _scoped_blocks(root, platform, action_type, word, day, yes_id, tail)
     if action_type in rules.SHELL_TYPES:
         field = SHELL_FIELD.get(action_type, "input_command")
-        starts = ", ".join(f'"{s}"' for s in SAFE_SHELL[word])
-        chain = ", ".join(f'"{s}"' for s in CHAIN_PARTS)
+        starts = _quoted(SAFE_SHELL[word])
+        chain = _quoted(CHAIN_PARTS + EXTRA_NO.get(word, ()))
         what = f"the shell command {word} (read only)"
         text = (f"\n  - id: {yes_id}\n    title: {platform} may run {word}\n"
                 f"    text: A {platform} helper may run {what}, one command at a time.\n"
@@ -1111,6 +1231,7 @@ def propose_new_rule(root, platform: str, action_type: str, word: str, by: str =
         raise AmendError(f"refused: {VETO_FILE} stops all amendments. Nothing was changed.")
     shell = action_type in rules.SHELL_TYPES
     yes_id, ids, text = new_rule_blocks(platform, action_type, word if shell else "none", today, root)
+    check_never_shapes({"new_text": text})  # Q-1460: the hard list, before anything is filed
     if _rule_by_id(root, yes_id) is not None:
         raise AmendError(f"refused: {yes_id} is a rule of rules.yaml already. Nothing was changed.")
     _check_proposal("rule", yes_id, None, text, by)
@@ -1149,6 +1270,7 @@ def backup_rules(root, aid: str) -> str:
 
 
 def _append_blocks(root, record: dict) -> None:
+    check_never_shapes(record)  # Q-1460: the hard list, at apply time, whatever the votes were
     text = _rules_text(root)
     if f"id: {record['target']}" in text:
         raise AmendError(f"refused: {record['target']} is a rule of rules.yaml already. Nothing was changed.")
@@ -1183,6 +1305,7 @@ def apply_in_shadow(root, aid: str, today: str | None = None, now: float | None 
         raise AmendError(f"refused: amendment {aid} is not a new rule. Nothing was changed.")
     if record["status"] != ACCEPTED or record.get("applied_at") is not None:
         raise AmendError(f"refused: amendment {aid} is not accepted ({record['status']}). Nothing was changed.")
+    check_never_shapes(record)  # Q-1460: before the backup, so a refused shape leaves no trace
     backup = backup_rules(root, aid)
     before = (root / "rules.yaml").read_bytes()
     _append_blocks(root, record)
@@ -1194,6 +1317,52 @@ def apply_in_shadow(root, aid: str, today: str | None = None, now: float | None 
              f"Backup first: {backup}; the file passed umwayi rules validate; review_by {AUTO_REVIEW_DAYS} days ahead; "
              "the always owner stop and every No rule are unchanged.", "Nothing else was changed by this entry.", today)
     return record
+
+
+def refuse_never(root, aid: str, today: str | None = None) -> str | None:
+    """Q-1460: an open or accepted new rule proposal that breaks the hard list is closed as refused (no vote, no apply). Returns the AmendError
+    text when it was refused, else None."""
+    record = _load(root, aid)
+    if record.get("target_kind") != NEW_RULE or record["status"] not in (OPEN, ACCEPTED):
+        return None
+    try:
+        check_never_shapes(record)
+    except AmendError as e:
+        record.update({"status": REFUSED, "refuse_reason": "never_shape"})
+        _save(root, record)
+        _log_event(root, aid, "refused", "never_shape")
+        return str(e)
+    return None
+
+
+def revert_command(root, aid: str) -> str:
+    """The one line that puts the old rules.yaml back for an applied amendment. The owner's terminal runs it (repeal needs one)."""
+    return f"python3 -m umwayi --root {Path(root)} amend repeal {aid}"
+
+
+def applied_lines(root) -> list:
+    """Q-1460: one text per amendment that is applied and not repealed: the id, the rule text, the backup path and the revert command. For the
+    slice end line of deploy/driver.py. Never raises: a record that cannot be read is left out."""
+    out = []
+    try:
+        entries = list_all(root)
+    except Exception:  # noqa: BLE001
+        return out
+    for aid, kind, target, status in entries:
+        if status != APPLIED:
+            continue
+        try:
+            record = _load(root, aid)
+        except AmendError:
+            continue
+        if record.get("repealed_at") is not None:
+            continue
+        text = record.get("new_text") or ""
+        m = re.search(r"(?m)^\s+text:\s*(.+?)\s*$", text)
+        rule_text = (m.group(1) if m else target)[:200]
+        backup = f"{DIR_REL}/{record['backup']}" if record.get("backup") else "none"
+        out.append(f"Amendment {aid} applied: rule {target}: {rule_text} Backup: {backup}. Revert: {revert_command(root, aid)}")
+    return out
 
 
 # --------------------------------------------------------------------------------------------- list and show
