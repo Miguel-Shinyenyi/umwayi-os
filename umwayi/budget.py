@@ -458,8 +458,80 @@ def settle_text(run: str, agent: str, platform: str, reserved: int, reading: uni
 def settle_note(run: str, reserved: int, reading: units.Reading) -> str:
     """G-0680f: one readable line for the three figures of a run: what was reserved, what was measured, what was given back (a partial capture
     releases the rest, the way a card hold does). Only this run: the goal budget drops by the measured figure, never by the reservation."""
-    return (f"Budget: run {run} reserved {units.uu(reserved)} UU, {reading.tag} {units.uu(reading.micros)} UU ({reading.micros} micros), "
+    text = (f"Budget: run {run} reserved {units.uu(reserved)} UU, {reading.tag} {units.uu(reading.micros)} UU ({reading.micros} micros), "
             f"released {units.uu(max(0, reserved - reading.micros))} UU ({max(0, reserved - reading.micros)} micros).")
+    raw = raw_reading(getattr(reading, "why", ""))
+    if raw is not None:  # Q-1452 (G-0400 ask 3): the cut figure always shows the raw reading beside it
+        text += f" Fast failure cut: raw {units.uu(raw)} UU ({raw} micros) to {units.uu(reading.micros)} UU, tagged {reading.tag}."
+    return text
+
+
+_RAW = re.compile(r"raw reading ([0-9]{1,16}) micros")
+
+
+def raw_reading(why) -> int | None:
+    """Q-1452: the micros of the reading before the fast failure cut (`units.fast_failure` writes `raw reading N micros` into its why), or None."""
+    m = _RAW.search(str(why or ""))
+    return int(m.group(1)) if m else None
+
+
+def fast_failure_cuts(entries, before=frozenset()) -> list:
+    """Q-1452: `(run, tag, raw micros, cut micros)` of each settle in `entries` (logbook entries, oldest first) that the fast failure cut lowered, whose
+    run is not in `before`. The settle entry holds the tag and the cut figure in its Added line and the raw figure in its Checked line, so the raw
+    reading and the unknown tag are kept beside the cut in one entry. Reads only."""
+    out = []
+    for e in entries:
+        if e.source != SOURCE:
+            continue
+        m = _SETTLE.match(e.added)
+        raw = raw_reading(e.checked) if m else None
+        if m and raw is not None and m.group(1) not in before:
+            out.append((m.group(1), m.group(4), raw, int(m.group(5))))
+    return out
+
+
+# Q-1450 (G-0400 ask 1): the runs of a slice with their task, from the loop's own end lines, and the top of them by UU.
+_ATTEMPT = re.compile(r"Loop: goal (G-[A-Za-z0-9]{3,12}) task (T-[0-9]{1,3}) run ended after ([0-9]{1,6}) s: (.{1,80}?)\.(?: Spent [0-9]{1,7} UU: (.*))?$")
+_FIX_TRY = re.compile(r"Loop: fix try ([0-9]) of goal (G-[A-Za-z0-9]{3,12}) task (T-[0-9]{1,3}) ended after ([0-9]{1,6}) s\.(?: Spent [0-9]{1,7} UU: (.*))?$")
+_RUN_UU = re.compile(r"([a-z]{3,12}) ([0-9a-f]{16}) ([0-9]{1,7}) UU")
+_TAIL = re.compile(r"\s*\(loop [a-z]{2,8}-[0-9]{1,2}\)(?: \[UU slice .*)?$|\s*\[UU slice .*$")
+
+
+def run_rows(line) -> list:
+    """The runs of one loop end line (`Loop: goal G task T run ended after S s: STATE. Spent N UU: builder RUN 5 UU, ...` or the fix try line):
+    dicts with task, run, role, seconds (of the whole attempt), uu and cause. A line of another shape gives none. Pure."""
+    text = _TAIL.sub("", str(line)).strip()
+    i = text.find("Loop: ")
+    if i < 0:
+        return []
+    text = text[i:]
+    m = _ATTEMPT.match(text)
+    if m:
+        goal, task, secs, cause, spent = m.group(1), m.group(2), int(m.group(3)), m.group(4), m.group(5)
+    else:
+        m = _FIX_TRY.match(text)
+        if not m:
+            return []
+        goal, task, secs, spent, cause = m.group(2), m.group(3), int(m.group(4)), m.group(5), f"fix try {m.group(1)}"
+    return [{"task": f"{goal} {task}", "run": run, "role": role, "seconds": secs, "uu": int(uu), "cause": cause}
+            for role, run, uu in _RUN_UU.findall(spent or "")]
+
+
+def top_costs(rows, n: int = 3) -> list:
+    """The `n` runs with the most UU, the largest first (ties: the earlier one first)."""
+    return sorted(rows, key=lambda r: -r["uu"])[:n]
+
+
+def top_line(rows, led=None, n: int = 3) -> str:
+    """`Top 3 cost: G T run RUN role agent UU in S s (cause); ...`, or "" when no run was counted. The agent (helper) comes from the ledger's reserve of the run."""
+    top = top_costs(rows, n)
+    if not top:
+        return ""
+
+    def one(r):
+        res = led.reserves.get(r["run"]) if led is not None else None
+        return f"{r['task']} run {r['run']} {r['role']} {res.agent if res else 'agent not in the ledger'} {r['uu']} UU in {r['seconds']} s ({r['cause']})"
+    return f"Top {len(top)} cost: " + "; ".join(one(r) for r in top) + "."
 
 
 def new_settle_notes(led: Ledger, before) -> list:
