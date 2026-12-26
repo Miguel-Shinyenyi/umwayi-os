@@ -23,7 +23,10 @@ class WhyTests(rs.RunCase):
         self.assertEqual((out.state, out.reason, out.word), ("failed", "scope", "file_outside_packet"))
         self.assertIn("scope: a changed file is outside the packet or protected: umwayi/stray_thing.py", self.why(goal))
         self.assertEqual(goalwhy.path(self.root, goal, "T-01").stat().st_mode & 0o777, 0o600)
-        self.assertNotIn("stray_thing", self.everything_else())
+        # G-0706e (NEW-A-09, owner order: print the out of scope files): the printed line names them now; the logbook and the queue still do not
+        q = self.root / "queue.md"
+        self.assertNotIn("stray_thing", self.logbook_text() + (q.read_text(encoding="utf-8") if q.exists() else ""))
+        self.assertIn("scope: 1 file(s) outside the task: umwayi/stray_thing.py.", "\n".join(self.out))
 
     def test_a_failed_helper_leaves_its_exit_code(self):
         goal = self.approved(1)

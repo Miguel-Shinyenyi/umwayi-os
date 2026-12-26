@@ -1506,6 +1506,14 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                 continue
             if calls["n"] >= max_asks or (paused is None and calls_today + calls["n"] >= MAX_CALLS_PER_DAY):
                 break
+            if goalrefine.size_stop(leaf) or goalsplit.too_large(leaf, code_map):
+                # G-0706e (E36-14): too wide for one goal (a size stop, or more files or areas than one pull request holds): split first.
+                # A split that gives fewer than two children falls through to the refine ask below.
+                split_first = _split_back(made, leaf)
+                if split_first is not None:
+                    made = split_first
+                    found.setdefault("refined", {})[leaf["id"]] = "split"
+                    continue
             try:
                 reply = _panel("refine", goalrefine.prompt(leaf))
             except _Stop:

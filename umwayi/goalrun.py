@@ -1570,7 +1570,15 @@ def rules_card(root, platform):
         lines.append("Shell commands that a Yes rule allows here, one command per call, with no pipe, chain or redirect: "
                      + ", ".join(commands) + ". Any other shell command is Ask me first or No, so it does not run. "
                      "Read and search files with your own read and search tools, not with a shell command.")
+    if platform == "opencode":
+        lines.append(EXECUTE_CARD_LINE)  # G-0706e (E37-09b, Q-1477): a new line; the owner's words above stay as they are
     return lines
+
+
+# G-0706e (E37-09b, Q-1477, e2e37 10:44:03: a builder called the OpenCode `execute` tool and the try ended): the card of an OpenCode builder
+# says that the tool is refused by design, so the first call is a call that can run.
+EXECUTE_CARD_LINE = ("Do not use the OpenCode `execute` tool (Code Mode): umwayi refuses it by design and the call does not run. "
+                     "Use your read, edit and write tools, and one plain shell command per call.")
 
 
 def yes_commands(rule_list):
@@ -3376,9 +3384,28 @@ class _Run:
                 facts.append(("cause", {"word": cause}))
             kw["facts"] = facts
         self.discard_unused_worktree()
+        if new == "failed":
+            self.wip_commit_failed_step()  # G-0706e (E36-10b): before the tip is read, so the recorded tip holds it
         self.keep_work(kw)
         self.move(new, reason, **kw)
         raise _Done(Outcome(EXIT_OF_STATE[new], new, reason, cause))
+
+    def wip_commit_failed_step(self):
+        """G-0706e (E36-10b, Q-1494): a failed try whose builder ran leaves its files in the tree (e2e36: `not clean`, then `outside-2`,
+        `outside-3`). The files in the task's scope that are not protected are committed as ONE WIP commit of the supervisor identity
+        (`goalworktree.wip_commit`), so the next try starts clean. A file outside the scope or an owner file is never committed. One fixed
+        line (a count, never a path). Never raises."""
+        if self.worktree is None or not getattr(self, "builder_started", False) or not self.branch or self.packet is None:
+            return
+        try:
+            files, own = self.packet.files, tuple(self.own or ())
+            done = goalworktree.wip_commit(self.root, self.goal, self.task, self.branch,
+                                           lambda rel: not gp.scope_violations([rel], files, own=own) and not gp.is_protected(rel))
+            if done:
+                self.say(f"Goal {self.goal} task {self.task}: the builder step failed, so {len(done)} file(s) of the task's scope were kept in "
+                         "one WIP commit of umwayi-os supervisor on the task branch. The next try starts from a clean tree.")
+        except Exception:  # noqa: BLE001  a commit never changes how a try ends
+            return
 
     def defer(self, name, args, kw):
         """While two helpers run, an end step is handed to `review_side_by_side` and not done here (`_Pending`)."""
@@ -4774,7 +4801,11 @@ class _Run:
         if self.unmatched_in_shadow(b) and not self.__dict__.get("blocked_failed") and type(self) is _Run:
             self.bench_unmatched_builder(b, counted=True)  # R1-03: the panel's restart then draws a builder of a platform that has rules
         else:
-            self.say_blocked_call(b)  # G-0702b (E36-01): the line names the call and the word of the rule that it held
+            origin = getattr(self, "origin", None)
+            bench_later = bool(getattr(self, "fix_started", False) and not self.__dict__.get("try_done") and origin and origin[0] == "failed"
+                               and origin[1] in gp.REASONS["failed"] and self.unmatched_in_shadow(b))
+            if not bench_later:  # G-0706e (E37-09b): the move of a fix try to failed (`_FixRun.move`) says the full refused line itself: one line for one block
+                self.say_blocked_call(b)  # G-0702b (E36-01): the line names the call and the word of the rule that it held
             self.swap_on_rule_block(b)  # G-0703a (Q-1436): a rule block that no vote can resolve swaps the builder now
         self.finish("tool_blocked_by_rule", facts=[gs.blocked_fact(b)], blocked=b,
                     recommendation=block_recommendation(self.goal, self.task, b, *self.builder_words()))
@@ -5272,6 +5303,40 @@ class _Run:
         except (UmwayiError, gg.GitError, ValueError, OSError, TypeError):
             return
 
+    def drop_scope_files(self, bad, diff, guarded):
+        """G-0706e (NEW-A-09, e2e37 10:47:59: `failed (scope)` after 19 s, no file named, the goal halted at once): one fixed line names the
+        first five files outside the task (`reverted_line`: printable, cut, a count of the rest). With a fix try left, the next try takes
+        them out (`take_scope_out`). With the fix tries used no try can, so this run does it: exactly those paths go back to their state at
+        the base in ONE commit of the supervisor (`goalcommit.revert_paths`, no rewrite, no force) and the checks go on. A protected path is
+        never dropped here, and a branch that moved past the commit the scope was read on is not touched. True only when the commit was made."""
+        names = [b for b in bad if isinstance(b, str)]
+        try:
+            used = gf.failed_tries(_FixRun.read_fix_events(self)) >= gf.MAX_TRIES
+        except Exception:  # noqa: BLE001  a doubt keeps the failure
+            used = False
+        head = f"Goal {self.goal} task {self.task}: scope: {len(names)} file(s) outside the task: {reverted_line(names)}."
+        if guarded or not used or len(names) != len(bad) or not self.base:
+            self.say(head + (" A fix try takes them out again." if not used else " They are kept as evidence for the panel."))
+            return False
+        try:
+            tip = GIT.head(self.root, self.worktree)
+            if self.resume_tip is not None and tip != self.resume_tip:
+                self.say(head + " The branch moved past the commit that was checked, so they stay.")
+                return False
+            codes = {p: c for c, p in diff}
+            from umwayi import goalcommit  # late: only a scope failure needs it
+            if not goalcommit.revert_paths(self.root, self.worktree, self.branch, self.base, [(codes.get(n, "M"), n) for n in names]):
+                self.say(head + " They could not be taken out of the branch.")
+                return False
+        except (gg.Refused, gg.GitError, UmwayiError, ValueError, OSError):
+            self.say(head + " They could not be taken out of the branch.")
+            return False
+        drop_scope_out(self.root, self.goal, self.task)
+        said = f"{head} The fix tries are used, so umwayi took them out of the branch with one commit and the checks go on."
+        self.say(said)
+        self.keep_why([said])
+        return True
+
     def requeue_in_series(self, bad):
         """G-0563 (the Bazel idea: an action sees only its declared inputs and outputs): a task that started beside an
         earlier open task of its goal changed files outside its plan, so its plan did not tell the truth about its files
@@ -5333,6 +5398,12 @@ class _Run:
             self.note_scope_out(bad, diff, git.head(root, path))
             # Q-0189: which files, for the owner only (the why file is 0600, redacted and capped; no entry or row names them)
             self.keep_why([f"scope: a changed file is outside the packet or protected: {b}" for b in bad[:20] if isinstance(b, str)])
+            guarded = any(isinstance(b, str) and gp.is_protected(b) for b in bad)
+            if self.drop_scope_files(bad, diff, guarded):  # G-0706e (NEW-A-09): the files are out of the branch, the checks go on
+                diff = git.changed(root, path, self.base) if self.resume_tip is None else git.changed_between(root, self.base, self.resume_tip)
+                changed = [p for _code, p in diff]
+                bad = []
+        if bad:
             self.finish("protected_file_changed" if any(isinstance(b, str) and gp.is_protected(b) for b in bad)
                         else "file_outside_packet")
         if nothing_built(changed, self.packet.files, self.own, path):

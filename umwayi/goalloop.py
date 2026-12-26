@@ -1773,6 +1773,9 @@ def _retry_failed_claimed(ctx, goal, st, claims):
                 else:
                     ctx.say(f"Loop: goal {g} task {t['id']} failed. Fix try {failed + 1} of {goalfix.MAX_TRIES} starts by itself, "
                             "on the task's own branch." + _loop_name())  # G-0702c (E36-54): a fix try names its lane as a build does
+                lane_started = _lane_text(g, t["id"])  # G-0706e (E36-17, Q-1480): a fix try is work of a lane, as a build is
+                if lane_started:
+                    ctx.say(lane_started)
                 _flush()  # G-0616: the start line leaves before the try writes (a try 3 verdict showed above its own start line)
                 fix_mark = loopspend.mark()  # G-0698b (Q-1408)
                 fix_began = _mono()  # G-0702c (E36-17, E36-54): the end line says how long the lane was busy
@@ -1781,6 +1784,9 @@ def _retry_failed_claimed(ctx, goal, st, claims):
                     _BUSY[0] += int(max(0, _mono() - fix_began))
                     spent = loopspend.runs_text(loopspend.runs_since(fix_mark))
                     ctx.say(f"Loop: fix try {failed + 1} of goal {g} task {t['id']} ended after {int(max(0, _mono() - fix_began))} s.{spent}" + _loop_name())
+                    lane_ended = _lane_text(g, t["id"], _mono() - fix_began)
+                    if lane_ended:
+                        ctx.say(lane_ended)
                 except gl.AskFirst as e:
                     # Scan 7 (Q-0373): a busy lock clears by itself (another loop's build ends). It was final for the
                     # whole loop run, and the next pass ended the loop on the failed task. Now the try is asked for
@@ -2492,6 +2498,15 @@ def _loop_name(environ=None):
     with a number is taken."""
     word = (os.environ if environ is None else environ).get(LOOP_ENV) or ""
     return f" (loop {word})" if re.fullmatch(r"[a-z]{2,8}-[0-9]{1,2}", word) else ""
+
+
+def _lane_text(goal, task, seconds=None, environ=None):
+    """G-0706e (E36-17, Q-1480): the lane line of a build or a fix try, `Lane build-2: goal G task T started` and, at the end, `... ended (S s)`.
+    Said only when the driver named the loop (`_loop_name`); a loop started by hand has no lane. Pure."""
+    word = _loop_name(environ).strip().strip("()").replace("loop ", "")
+    if not word:
+        return None
+    return f"Lane {word}: goal {goal} task {task} " + ("started" if seconds is None else f"ended ({int(max(0, seconds))} s)")
 
 
 GUIDES_ENV = "UMWAYI_GUIDES"  # agent names with commas between them, from the project's `guides` (deploy/driver.py)
@@ -4000,6 +4015,9 @@ def _pass_steps(ctx, goal, st):
     def _out_after_start_line(text):
         if start_line:
             real_out(start_line.pop())
+            lane_started = _lane_text(picked_goal, task)  # G-0706e (E36-17): the lane line follows the start line
+            if lane_started:
+                real_out(lane_started)
         real_out(text)
     began = _mono()
     spend_mark = loopspend.mark()  # G-0698b (Q-1408): the runs counted from here on are this task run's
@@ -4013,6 +4031,9 @@ def _pass_steps(ctx, goal, st):
     st.started += 1 if o.word != "waiting" else 0
     if start_line and o.word != "waiting":
         ctx.say(start_line.pop())
+        lane_started = _lane_text(picked_goal, task)
+        if lane_started:
+            ctx.say(lane_started)
     parallel = st.parallel.pop((picked_goal, task), None)  # G-0686c (R2-25): said only when the start began, not when it ended as leftover
     if parallel and o.word != "waiting" and not (o.state == "needs owner" and o.reason in NOT_BEGUN_REASONS):
         ctx.say(parallel)
@@ -4024,6 +4045,9 @@ def _pass_steps(ctx, goal, st):
                 + (f" ({o.reason})" if o.reason else "") + "." + loopspend.runs_text(loopspend.runs_since(spend_mark)) + _loop_name())  # G-0698b (Q-1408)
         for note in settle_notes(ctx.root, ids_before):  # G-0681f (e2e33: 0 settle notes in the log): the goal build's own result lines never reach this log
             ctx.say(note + _loop_name())
+        lane_ended = _lane_text(picked_goal, task, _RUNS[-1])  # G-0706e (E36-17, Q-1480)
+        if lane_ended:
+            ctx.say(lane_ended)
         _flush()
     if o.word == "waiting":  # G-0615: the line above said a start; the supervisor read the state again and started nothing
         why = blocked_by(ctx, picked_goal, task, taken)  # G-0621: one line, each blocking filter, as the Kubernetes scheduler event

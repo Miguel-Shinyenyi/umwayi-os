@@ -114,6 +114,7 @@ def make_run(platform, writes=True, confine=False):
     run.supervisor_commits = lambda: gr._Run.supervisor_commits(run)
     run.commit_now = lambda git, path, root: gr._Run.commit_now(run, git, path, root)
     run.note_scope_out = lambda *a: None
+    run.drop_scope_files = lambda *a: False  # G-0706e (NEW-A-09): the line and the drop are tested in tests/test_g0706e_scope_files.py
     run.note_fast_no_commit = lambda *a: None
     run.note_helper_denied = lambda: None
 

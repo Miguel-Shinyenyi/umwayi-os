@@ -267,3 +267,29 @@ def set_aside(root, goal: str, task: str) -> str:
         return name
     except (UmwayiError, gg.GitError, gg.Refused, gg.PathRefused, ValueError, OSError):
         return ""
+
+
+def wip_commit(root, goal: str, task: str, branch: str, allowed) -> list:
+    """G-0706e (E36-10b, Q-1494, e2e36 `outside-2`, `outside-3`): a builder step that failed leaves its files in the task's tree. The files
+    that `allowed(path)` accepts (the caller passes the scope check and the protected list, so no owner file and no file outside the task
+    is ever named) are committed as ONE WIP commit of the supervisor identity of `goalcommit`, on the task branch, so the next try starts
+    from a clean tree and no outside patch is made. Other dirty files stay as they are (the next try saves them as evidence, as before).
+    Returns the committed paths, or [] when nothing was committed. Never with the kill switch on, never on another branch, never raises."""
+    try:
+        from umwayi import goalcommit  # late
+        if kill.stopped(kill.state(root)):
+            return []
+        wt = gg.worktree_path(gg.real_root(root), goal, task)
+        gg.check_path(root, wt, must_exist=True)
+        if gg.own_head(root, goal, task, wt) is None:
+            return []
+        st = gg.run_git("status", root, worktree=wt)
+        if not st.ok or st.cut:
+            return []
+        paths = [p for code, p in gg.status_entries(st.out)
+                 if "U" not in code and code not in ("AA", "DD") and isinstance(p, str) and p.isprintable() and allowed(p)]
+        if not paths or len(paths) > goalcommit.MAX_WIP_PATHS:
+            return []
+        return paths if goalcommit.commit_paths(root, wt, branch, paths) else []
+    except (UmwayiError, gg.GitError, gg.Refused, gg.PathRefused, ValueError, OSError):
+        return []
