@@ -92,8 +92,8 @@ TABLE = [
     ("subagent", tool("subagent", agent="general", description="d", prompt="p"), ASK, "oc-ask-agent"),
     ("question", tool("question"), ASK, "oc-ask-agent"),
     # Code Mode and tools never seen asking: no rule on purpose, so Ask me first, and an owner's Yes can take effect
-    ("execute", tool("execute", code="1+1"), ASK, None),
-    ("execute with fetch", tool("execute", code="await fetch('http://x')"), ASK, None),
+    ("execute", tool("execute", code="1+1"), ASK, "oc-ask-shell"),  # E37-09: Code Mode is a shell call to the rules
+    ("execute with fetch", tool("execute", code="await fetch('http://x')"), ASK, "oc-ask-shell"),  # E37-09: Code Mode is a shell call to the rules
     ("worktree_list", tool("opencode_worktree_list"), ASK, None),
     ("worktree_remove", tool("opencode_worktree_remove", directory="/x"), ASK, None),
     ("session_move", tool("opencode_session_move", directory="/x"), ASK, None),
