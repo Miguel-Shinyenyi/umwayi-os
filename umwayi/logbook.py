@@ -955,6 +955,43 @@ def _write_verified(root: Path, size: int, digest: str, date: str, chain: str) -
         pass
 
 
+_HEADING_BYTES = re.compile(rb"^## [0-9]{4}-[0-9]{2}-[0-9]{2}\n", re.MULTILINE)
+
+
+def _walk_chain(prefix: bytes):
+    """G-0402 ask 1: the cache sits outside the CodeGuard hash record, so it is held to the file on every append, not trusted. This walks
+    the hash chain of `prefix` link by link with hashes only (no parse, so it stays cheap): the first chained entry must follow the SHA-256 of
+    the bytes before its block, every later entry must carry the SHA-256 value of the one before it and its own text. As git and SQLite
+    do, the newest value depends on every older byte, so one earlier edit moves it. Returns the newest Chain value, or None on any doubt
+    (then the full check runs and gives the real message)."""
+    heads = [m.start() for m in _HEADING_BYTES.finditer(prefix)]
+    if not heads:
+        return None
+    prev = last = None
+    try:
+        for k, start in enumerate(heads):
+            end = heads[k + 1] if k + 1 < len(heads) else len(prefix)
+            lines = prefix[start:end].decode("utf-8").split("\n")
+            body = 2 + len(FIELDS)
+            if len(lines) <= body:
+                return None
+            has = lines[body].startswith(CHAIN_PREFIX)
+            if last is None and not has:
+                continue  # before the start of the chain
+            if not has:
+                return None
+            text = "".join(x + "\n" for x in lines[:body])
+            value = lines[body][len(CHAIN_PREFIX):]
+            if prev is None:
+                prev = hashlib.sha256(prefix[: start - 1]).hexdigest()
+            if not _HEX.fullmatch(value) or value != chain_value(prev, text):
+                return None
+            prev = last = value
+    except UnicodeDecodeError:
+        return None
+    return last
+
+
 def _verified_tail(root: Path, data: bytes, when: str):
     """E36-34: the full check of a logbook reads and parses every entry under the lock, so a long logbook holds the lock for seconds and other
     writers meet `logbook_busy`. A write remembers the size and hash of the part it checked and its newest Chain value. When the first
@@ -966,6 +1003,8 @@ def _verified_tail(root: Path, data: bytes, when: str):
     size, digest, date, chain = seen
     if size > len(data) or hashlib.sha256(data[:size]).hexdigest() != digest:
         return None
+    if _walk_chain(data[:size]) != chain:
+        return None  # G-0402 ask 1: the size and the digest alone could be rewritten with the edit; the chain cannot
     if when < date:
         return None  # the full check words the refusal
     if size == len(data):

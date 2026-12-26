@@ -143,6 +143,7 @@ _PRINTABLE = re.compile(r"[\x20-\x7e]{0,%d}" % MAX_LINE)
 NEVER = (
     ("owner_file", re.compile(r"(^|/)(rules|autonomy|guidance|units|agents|credits|jobs)\.yaml$")),
     ("owner_file", re.compile(r"(^|/)[A-Za-z0-9_.-]*rules[A-Za-z0-9_.-]*\.ya?ml$")),
+    ("owner_file", re.compile(r"^queue\.md$")),  # G-0402 ask 2: the owner's queue was the one owner file the list did not name
     ("workflow", re.compile(r"^\.github/")),
     ("guard_list", re.compile(r"^umwayi/(watched|guidance|rules|kill|enforce|confine|scope|autonomy|panel)\.py$")),
     ("guard_list", re.compile(r"^(tools|\.kiro/steering)/")),
