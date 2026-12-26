@@ -14,11 +14,13 @@ class DirtyAfterStage(FixCase):
         return rs.git(self.port.worktree_path(self.root, goal, T1), "status", "--porcelain")
 
     def test_a_builder_that_ends_before_its_commit_leaves_its_files_in_the_tree(self):
+        # G-0706e (E36-10b): a file in the task's scope is now kept in one WIP commit (tests/test_g0706e_wip_commit.py); a file outside the
+        # scope is never committed, so this one still leaves the tree dirty and the fix try still names the stage.
         goal = self.approved(n=1)
-        steps = [{"write": "umwayi/piece1.py", "text": "x = 1\n"}, {"exit": 1}]  # killed, limit or timeout before `git commit`
+        steps = [{"write": "docs/elsewhere.md", "text": "x = 1\n"}, {"exit": 1}]  # killed, limit or timeout before `git commit`
         out = self.run_task(goal, T1, [{"steps": steps, "spend": 2}])
         self.assertEqual((out.state, out.reason), ("failed", "builder"))
-        self.assertEqual(self.status(goal), "?? umwayi/piece1.py")
+        self.assertEqual(self.status(goal), "?? docs/elsewhere.md")
 
     def test_a_tester_that_fails_the_task_leaves_the_tree_clean(self):
         goal = self.failed_task()  # builder committed, tester said fail
@@ -26,7 +28,7 @@ class DirtyAfterStage(FixCase):
 
     def test_the_fix_try_names_the_builder_step_as_the_writer(self):
         goal = self.approved(n=1)
-        steps = [{"write": "umwayi/piece1.py", "text": "x = 1\n"}, {"exit": 1}]
+        steps = [{"write": "docs/elsewhere.md", "text": "x = 1\n"}, {"exit": 1}]  # G-0706e: outside the scope, so not committed
         self.run_task(goal, T1, [{"steps": steps, "spend": 2}])
         self.out.clear()
         self.run_fix_try_once(goal)

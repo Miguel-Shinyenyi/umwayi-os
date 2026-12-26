@@ -33,6 +33,17 @@ def wants_refine(node) -> bool:
     return bool(words) and words[0] not in NOT_REFINED
 
 
+SIZE_REASONS = ("scope", "budget", "timeout", "stalled", "looping")  # G-0706e (E36-14): a goal that stopped for these did not fit in one run
+
+
+def size_stop(node) -> bool:
+    """G-0706e (E36-14): True for a back leaf whose goal stopped for a size reason (files outside the task, budget, time, stalled or looping
+    work): the leaf is too wide for one goal, so the guide splits it before any refine is asked."""
+    if not wants_refine(node):
+        return False
+    return str(node.get("reason")).split()[0] in SIZE_REASONS
+
+
 def prompt(node) -> str:
     """The one refine question: the leaf, why its goal stopped, and the reply lines."""
     title = " ".join(str(node.get("title") or "?").split())
