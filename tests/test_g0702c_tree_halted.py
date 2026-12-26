@@ -72,12 +72,14 @@ class HaltedGoalsEndTheirLeaf(HaltedCase):
         rows = self.drawn_rows()
         make_goal_files(self.root, "G-0001", rows["1.1"].id, "Do the first part", "stopped", "unanswered")
         noted = []
-        st = SimpleNamespace(note=lambda ctx, line: noted.append(line))
-        goalloop._tree_sync(SimpleNamespace(root=self.root, when=WHEN), st)
-        goalloop._tree_sync(SimpleNamespace(root=self.root, when=WHEN), st)
+        st = goalloop._State()  # G-0705f: the leaf line goes through `note_once`, so the real loop state is used
+        ctx = SimpleNamespace(root=self.root, when=WHEN, say=noted.append)
+        goalloop._tree_sync(ctx, st)
+        st.begin()
+        goalloop._tree_sync(ctx, st)
         self.assertEqual([n for n in noted if "1 sent back" in n], ["Loop: tree sync: 0 leaf(s) done, 1 sent back for vetting."], noted)  # old code: twice
         self.assertEqual([n for n in noted if "is back" in n],
-                         ["Loop: leaf 1.1 is back: its goal is halted. The grow pass vets it again, then it is planned as a new goal or split into tasks."])
+                         ["Loop: leaf 1.1 is back: its goal is halted. The grow pass vets it again, then it is planned as a new goal."])
 
 
 class VettedAgainLine(HaltedCase):
