@@ -112,7 +112,7 @@ class RoutePauseTests(PauseCase):
 
     def test_a_second_throttle_inside_the_pause_waits_without_a_second_line(self):
         goal = self.approved(1)
-        gr._ROUTE_PAUSE["until"] = int(self.clock()) + 5  # another task already paused the route
+        gr._ROUTE_PAUSE["until"] = int(self.clock()) + 600  # another task already paused the route (a wide margin: the clock runs on in a slow CI)
         out = self.run_task(goal, "T-01", [self.limited()] + self.good_scripts())
         self.assertEqual(out.exit, 0, self.out)
         self.assertEqual(self.pauses(), [])
