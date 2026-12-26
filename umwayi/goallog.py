@@ -187,6 +187,8 @@ KINDS = {
     "fingerprint": ({"changed": _bool, "files": _int}, True),
     "approval_requested": ({"kind": _word}, True),
     "approval_answered": ({"kind": _word, "answer": _word}, True),
+    # Q-1437: the one renewal of an ask nobody answered in shadow mode (the logbook has the deadline; this is the task's own trace)
+    "approval_renewed": ({"kind": _word}, True),
     "check_result": ({"n": _int, "verdict": _word}, True),
     "skipped": ({"line": _int, "offset": _int, "length": _int, "reason": lambda v: v in SKIP_REASONS,
                  "sha256": _hex(_HEX64)}, True),
@@ -197,8 +199,6 @@ KINDS = {
 }
 # Kinds added after the table above, in the same (spec, real) form. The reader and the writer accept KINDS and these.
 ADDED_KINDS = {
-    # Q-1437: the one renewal of an ask nobody answered in shadow mode (the logbook has the deadline; this is the task's own trace)
-    "approval_renewed": ({"kind": _word}, True),
     # G-0014: the guide's check answer in fixed words only: the verdict, the why word and the check numbers, never its reason
     "guide_check": ({"verdict": lambda v: v in CHECK_VERDICTS, "why": _guide_why, "checks": _guide_checks}, True),
     # G-0036: one fix try of a task and how it ended (docs/goal-fix-loop-design.md); goalfix counts the failed ones
