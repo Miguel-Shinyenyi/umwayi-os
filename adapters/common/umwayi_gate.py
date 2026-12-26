@@ -332,6 +332,16 @@ def generic_action(platform: str, tool_name, tool_input, cwd=None) -> dict:
     for key, value in tool_input.items():
         if isinstance(key, str) and _KEY.match(key) and isinstance(value, str):
             action[f"input_{key}"] = value
+    # G-0703a: the folder the call runs in, as `cwd` (the field the Muse and Claude Code actions carry), so a rule that holds a call to the task
+    # worktrees (`cwd__prefix`) can match an OpenCode shell call too. The `workdir` of the call is joined to the hook's cwd and the links are
+    # followed, so a link inside the folder cannot name a place outside it. A cwd that is not plain is left out and such a rule does not match.
+    folder = clean_cwd(cwd)
+    workdir = tool_input.get("workdir")
+    if folder is not None and isinstance(workdir, str) and workdir.strip():
+        folder = clean_cwd(posixpath.normpath(posixpath.join(folder, workdir))) if "\x00" not in workdir else None
+    if folder is not None:
+        import os
+        action["cwd"] = clean_cwd(os.path.realpath(folder)) or folder
     # G-0624: one canonical path field. OpenCode 2.3.0 sends `path` (a relative one for a write, an absolute one for a later edit);
     # its permission ask has been seen with `filePath`. Both stay, so a rule on either name still matches; `path` is filled from
     # the first alias only when the call has no `path` of its own (an explicit `path` is never replaced).

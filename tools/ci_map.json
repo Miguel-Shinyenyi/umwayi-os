@@ -759,6 +759,7 @@
   "tests/test_g0702e_proxy_body_throttle.py": [],
   "tests/test_g0702f_driver_budget.py": [],
   "tests/test_g0702g_lines.py": [],
+  "tests/test_g0703a_rm_scoped_rule.py": ["adapters", "rules.yaml"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

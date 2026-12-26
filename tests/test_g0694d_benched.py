@@ -63,15 +63,16 @@ class Redraw(unittest.TestCase):
         got, _stub = self.go("builder", "u-aider", ["u-b-build"])
         self.assertEqual(got, "u-b-build")
 
-    def test_an_unmatched_tool_bench_holds_four_hours_and_the_draw_respects_it(self):  # S3-13
+    def test_an_unmatched_tool_swap_holds_five_minutes_and_the_draw_respects_it(self):  # S3-13; G-0703a (Q-1436): no vote can resolve it, so the builder is swapped out for RULE_SWAP_S, not 4 hours
         stub = self.stub(builder="u-b-build")
         stub.builder_words = lambda: ("u-b-build", "opencode")
         stub.env = NS(now=lambda: NOW)
         gr._Run.bench_unmatched_builder(stub, {"type": "tool_other", "tool": "write_channel_commentary", "answer": "Ask me first"})
         self.assertIn("(tool write_channel_commentary)", self.said[0])
         self.assertIn("platform opencode", self.said[0])
-        self.assertIn("out for the next 4 hours", self.said[0])
-        self.assertIn("u-b-build", roleseats.out_today(self.root, now=NOW + 4 * 3600 - 5))
+        self.assertIn("swaps to the next builder now (this builder is out for 5 minutes only)", self.said[0])
+        self.assertIn("u-b-build", roleseats.out_today(self.root, now=NOW + gr.RULE_SWAP_S - 5))
+        self.assertNotIn("u-b-build", roleseats.out_today(self.root, now=NOW + gr.RULE_SWAP_S + 5))
         self.said.clear()
         got, _s = self.go("builder", "u-b-build", ["u-aider"], builder="u-b-build")
         self.assertEqual(got, "u-aider")

@@ -1675,6 +1675,7 @@ COOL_ROLE_CAUSES = ("tester_exit_2", "tester_exit_nonzero", "check_exit_2", "che
 REDRAW_WORDS = ("sign_in", "payment_required", "not_started")  # G-0585: a tester or guide run refused for one of these causes is re-drawn from the agents that are ready (a usage limit has its own limit swap)
 REDRAW_TRIES = 3  # at most this many role re-draws in one run of one role
 AMEND_BENCH_S = 20 * 60  # G-0702b (E36-01): a builder refused a read only call that no rule matched is out this long (the panel votes on a Yes rule), not HARD_FAULT_S
+RULE_SWAP_S = 5 * 60  # G-0703a (Q-1436): a builder refused a call that no vote can resolve is swapped out this long (the next draw takes another builder at once), not HARD_FAULT_S
 HARD_FAULT_S = 4 * 3600  # G-0517: how long a builder that changed nothing in that time stays out of the role draw
 
 
@@ -4588,16 +4589,34 @@ class _Run:
             name, platform = self.builder_words()
             call = b["type"] + (f" ({b['command']})" if "command" in b else f" (tool {b['tool']})" if "tool" in b else "")
             from umwayi import amend
-            votable = amend.shape_eligible(platform, "tool_" + b["tool"] if b.get("type") == "tool_other" and "tool" in b else b.get("type"), b.get("command"))  # G-0702b (E36-01): a read only call is counted and becomes a vote on a Yes rule
-            bench_s = AMEND_BENCH_S if votable else HARD_FAULT_S
+            votable = amend.votable(self.root, platform, "tool_" + b["tool"] if b.get("type") == "tool_other" and "tool" in b else b.get("type"), b.get("command"))  # G-0702b (E36-01): a call that may become a Yes rule is counted and voted; G-0703a: not when the rule is in rules.yaml already
+            bench_s = AMEND_BENCH_S if votable else RULE_SWAP_S  # G-0703a (Q-1436): a call that no vote can resolve swaps the builder at once, it does not bench it for 4 hours
             roleseats.mark_out(self.root, name, until=int(self.env.now()) + bench_s, now=int(self.env.now()))
             self.say(f"Goal {self.goal} task {self.task}: builder {name} (platform {platform}) was refused the call {call}: no rule of that "
                      f"platform matches it, so the default {rules.ASK} applied and nobody answers in shadow mode; the call never ran. "
-                     + (f"The call only reads: it is counted, and when it repeats on {amend.MIN_TASKS} runs the panel votes on a new Yes rule for it (`umwayi amend`). "
+                     + (f"The call is counted, and when it repeats on {amend.MIN_TASKS} runs the panel votes on a new Yes rule for it (`umwayi amend`). "
                         f"The builder is out for the next {bench_s // 60} minutes and the next draw takes another builder"
                         if votable else
-                        f"The builder is out for the next {HARD_FAULT_S // 3600} hours and the next draw takes another builder")
+                        f"No vote can resolve this call, so the task swaps to the next builder now (this builder is out for {bench_s // 60} minutes only)")
                      + ("; the panel's answer then starts the task again with another builder." if counted else "; a fix try is not counted for this."))
+        except Exception:  # noqa: BLE001  a note never changes a run
+            pass
+
+    def swap_on_rule_block(self, b):
+        """G-0703a (Q-1436): in shadow mode a call that a RULE refused (answer No, or Ask by a named rule) cannot be resolved by a vote: a Yes rule
+        never beats a No rule. The builder is out for RULE_SWAP_S only (`roleseats.mark_out`), so the next draw takes another builder at once,
+        and one fixed line names the call. Not for a usage limit (its own bench) and not outside shadow mode. Never raises."""
+        try:
+            from umwayi import gapfeed, roleseats
+            if b.get("rule") in (None, "none") or not gapfeed.shadow_on_root(self.root):
+                return
+            name, platform = self.builder_words()
+            if not name:
+                return
+            call = b["type"] + (f" ({b['command']})" if "command" in b else f" (tool {b['tool']})" if "tool" in b else "")
+            roleseats.mark_out(self.root, name, until=int(self.env.now()) + RULE_SWAP_S, now=int(self.env.now()))
+            self.say(f"Goal {self.goal} task {self.task}: builder {name} (platform {platform}) is swapped out for {RULE_SWAP_S // 60} minutes after the call {call} "
+                     f"that rule {b['rule']} refused; no vote can change a No, so the next draw takes another builder now (not {HARD_FAULT_S // 3600} hours).")
         except Exception:  # noqa: BLE001  a note never changes a run
             pass
 
@@ -4646,6 +4665,7 @@ class _Run:
             self.bench_unmatched_builder(b, counted=True)  # R1-03: the panel's restart then draws a builder of a platform that has rules
         else:
             self.say_blocked_call(b)  # G-0702b (E36-01): the line names the call and the word of the rule that it held
+            self.swap_on_rule_block(b)  # G-0703a (Q-1436): a rule block that no vote can resolve swaps the builder now
         self.finish("tool_blocked_by_rule", facts=[gs.blocked_fact(b)], blocked=b,
                     recommendation=block_recommendation(self.goal, self.task, b, *self.builder_words()))
 
@@ -6634,6 +6654,8 @@ class _FixRun(_Run):
             # next try can start and the third one is `needs owner (fix_cap)`. The rule still said No: nothing ran.
             new, reason = "failed", "builder"
             self.blocked_failed = True
+            if b is not None:
+                self.swap_on_rule_block(b)  # G-0703a (Q-1436): a rule No cannot be voted away, so the next try draws another builder now
             kw = {k: v for k, v in kw.items() if k not in ("blocked", "recommendation", "question")}
             kw["facts"] = [f for f in (kw.get("facts") or []) if f[0] == "cause"] or [("cause", {"word": BLOCKED_CAUSE})]
             if b is not None:

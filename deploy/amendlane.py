@@ -35,7 +35,7 @@ def _call(row) -> str:
 
 
 def _rule_id(row) -> str:
-    return amend.new_rule_blocks(row["platform"], row["type"], row["word"])[0]
+    return amend.rule_id_for(row["platform"], row["type"], row["word"])  # G-0703a: the id only; a scoped rule (rm) needs the root only for its text
 
 
 def propose_new(root, today, out) -> list:
