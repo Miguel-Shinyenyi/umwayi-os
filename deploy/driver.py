@@ -2258,7 +2258,7 @@ class Driver:
                     self._answer_skips.append(f"{goal} {task} {full}")
                     if (goal, task) not in self.__dict__.setdefault("_cannot_move_said", set()):
                         self._cannot_move_said.add((goal, task))
-                        self.out(gapfeed.LINE_CANNOT_MOVE % (goal, task, gapfeed.open_count(self.root), gapfeed.MAX_OPEN, gapfeed.holders(self.root)))
+                        gapfeed.say_cannot_move_once(self.root, goal, task, self.out)  # G-0694b (S3-03): once across passes, not each slice
                     continue
                 if not self.vote_time_ok():
                     break
@@ -2404,7 +2404,7 @@ class Driver:
             self._answer_skips.append(f"{goal} {task} {gapfeed.WORD_CANNOT_MOVE}")
             if (goal, task) not in self.__dict__.setdefault("_cannot_move_said", set()):
                 self._cannot_move_said.add((goal, task))
-                self.out(gapfeed.LINE_CANNOT_MOVE % (goal, task, gapfeed.open_count(self.root), gapfeed.MAX_OPEN, gapfeed.holders(self.root)))
+                gapfeed.say_cannot_move_once(self.root, goal, task, self.out)  # G-0694b (S3-03)
             return True
         except Exception:  # noqa: BLE001  a help: with a fault the vote is taken as before
             return False

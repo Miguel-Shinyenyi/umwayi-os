@@ -376,14 +376,20 @@ def _module_mark(module) -> str:
     return f"{module.split()[0]}:"
 
 
+def _gap_first(row) -> bool:
+    """G-0694b (e2e35 S3-02): True for a row that goal creation takes before any other: a gap row, and the merged `gap_rows_blocked` row that every
+    blocked waiter points to (it blocks others, so it goes first). Priority with the oldest first inside a kind, as a scheduler runs the item others wait on."""
+    return gapfeed.MARK in row.title or gapfeed.BLOCKED_WORD in row.title
+
+
 def _row_of_module(row, module) -> bool:
     """Muse try 6, step 3 (Q-0554): True when the queue row is of the module: its title starts with the first word
     of the module name and a colon, without regard to case (`Shadow: ...` for `Shadow mode`), or its title or
     recommendation holds the whole module name, without regard to case. Nothing else matches."""
     lowered = module.lower()
     title = (row.title or "")
-    if gapfeed.MARK in title:
-        return True  # G-0506: a gap of a task (`gapfeed`) names no module, and is of every module: a module must not hide it from goal creation
+    if gapfeed.MARK in title or gapfeed.BLOCKED_WORD in title:
+        return True  # G-0506: a gap of a task (`gapfeed`) names no module, and is of every module: a module must not hide it from goal creation. G-0694b (e2e35 S3-02): the merged `gap_rows_blocked` row is one too, or Q-M0204 never moved
     rec = (row.recommendation or "")
     if title.lower().startswith(_module_mark(module).lower()):
         return True
@@ -650,12 +656,17 @@ def park_stale_rows(ctx) -> list:
     try:
         planned = _row_goals(ctx)
         total = sum(1 for v in planned.values() for _n, g in v if g.get("plan") is not None)  # G-0681c: plans made, not starts
-        for row in taskqueue.open_tasks(ctx.root):
-            if gapfeed.MARK not in row.title:
-                continue
-            state = _stale_state(ctx, row, planned.get(row.id, []), total)
+        gaps = [r for r in taskqueue.open_tasks(ctx.root) if gapfeed.MARK in r.title]
+        states = {r.id: _stale_state(ctx, r, planned.get(r.id, []), total) for r in gaps}
+        order = sorted((r for r in gaps if states[r.id] is not None), key=lambda r: -gapfeed.blocked_by(ctx.root, r.title))  # the pick order of `_next_row`
+        front = {r.id for r in order[:gapfeed.DELIVER_WINDOW]}
+        for row in gaps:
+            state = states[row.id]
             if state is None:
                 gapfeed.stale_clear(ctx.root, row.id)  # G-0681c: a row that works has renewed its lease
+                continue
+            if row.id not in front:
+                gapfeed.stale_clear(ctx.root, row.id)  # G-0694b (S3-03): goal creation has not reached this row, so it has not failed to progress: no pass counts yet
                 continue
             rounds = gapfeed.stale_rounds(ctx.root, row.id, state[1], ctx.now, state[2])  # G-0686b: rounds, or passes of the row's own state
             if rounds < gapfeed.ROUNDS_BEFORE_PARK:
@@ -747,8 +758,8 @@ def _next_row(ctx, sweep=False):
     module = _main_module(ctx.root)
     off_module = 0
     opened = taskqueue.open_tasks(ctx.root)
-    blocking = {r.id: gapfeed.blocked_by(ctx.root, r.title) for r in opened if gapfeed.MARK in r.title}  # G-0652: the row that holds most tasks first
-    rows = sorted(opened, key=lambda r: (gapfeed.MARK not in r.title, -blocking.get(r.id, 0)))  # stable: the oldest first within each kind and count
+    blocking = {r.id: gapfeed.blocked_by(ctx.root, r.title) for r in opened if _gap_first(r)}  # G-0652: the row that holds most tasks first
+    rows = sorted(opened, key=lambda r: (not _gap_first(r), -blocking.get(r.id, 0)))  # stable: the oldest first within each kind and count
     _say_row_order(ctx, rows, blocking, sweep)  # G-0674a (C7)
     held = _BATCH_SKIP.get(str(ctx.root), ())  # G-0678: rows the pass batch left for a later pass (they share a file with a row taken)
     for row in rows:
