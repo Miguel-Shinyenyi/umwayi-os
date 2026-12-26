@@ -1502,6 +1502,7 @@ def unclear_first_word(token) -> str:
     return word if word in UNCLEAR_WORDS else "other"
 
 
+TESTER_NO_CHECKS_LINE = "the tester answered with no checks to run, so nothing was checked: the try failed (tester_no_checks)"  # G-0690i
 PARSE_WORDS = ("missing", "doubled", "nonce", "json", "shape", "size")  # G-0524: the words of `goalpacket.parse_result_line`
 
 
@@ -5578,6 +5579,13 @@ class _Run:
             self.finish("readonly_role_changed_tree")
         self.after_exit(res, "tester")
         parsed = gp.parse_verdict(res.reader.tagged_text(), nonce, len(self.packet.checks))
+        if not parsed.ok and gp.tester_no_checks(res.reader.tagged_text(), nonce, len(self.packet.checks)):
+            # G-0690i (guide row G-0396 ask 2): an answer with no checks is a named, counted failed try, never a pass and never a wait
+            self.say(f"Goal {self.goal} task {self.task}: {TESTER_NO_CHECKS_LINE}")
+            self.keep_why([TESTER_NO_CHECKS_LINE])
+            self.fail_note = TESTER_NO_CHECKS_LINE
+            _note_result(self, "tester", "unclear", amend=True)
+            self.finish("tester_no_checks")
         if not parsed.ok:
             _note_result(self, "tester", "unclear", amend=True)  # G-0659: no verdict
             self.finish("result_unparsed", facts=unparsed_facts("tester", parsed.word))

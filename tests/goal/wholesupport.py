@@ -190,7 +190,10 @@ def person_needed(world):
             return "builder"
     for step in scripts.get("tester", []):
         body = step.get("body", {}) if isinstance(step, dict) else {}
-        if any(c.get("verdict") != "pass" for c in body.get("checks", [])):
+        checks = body.get("checks")
+        # G-0690i (guide row G-0396 ask 2): a tester answer with no `checks` key (or an empty list) is the named fault
+        # `tester_no_checks`, never a pass: the real supervisor counts it as a failed try, so a person may be needed
+        if not isinstance(checks, list) or not checks or any(c.get("verdict") != "pass" for c in checks):
             return "tester"
     for step in scripts.get("check", []):
         body = step.get("body", {}) if isinstance(step, dict) else {}

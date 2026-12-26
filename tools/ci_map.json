@@ -723,6 +723,7 @@
   "tests/test_g0689c_modulechat.py": [],
   "tests/test_g0689d_open_source_gemini.py": [],
   "tests/test_g0689e_rates_fresh.py": ["umwayi.json"],
+  "tests/test_g0690i_tester_rules_engine.py": ["adapters", "umwayi.json"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
