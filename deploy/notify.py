@@ -58,7 +58,7 @@ _GOAL_ID = re.compile(r"G-[A-Z]?\d{4}")  # G-0497 (guide review G-0368, point 2)
 _TASK_ID = re.compile(r"T-\d{2}")
 PLAN_REASONS = frozenset({"guard file"})  # the fixed reason words a notice may name
 TASK_REASONS = frozenset(gp.REASONS["needs owner"])
-SHADOW_ROUTED = frozenset(("config", "leftover", "unclear", "fix_cap", "ask"))  # G-0677r: in shadow mode these are never a notice to the owner; G-0679a (RC8): `ask` is answered by the panel too
+SHADOW_ROUTED = frozenset(("config", "leftover", "unclear", "fix_cap", "ask", "stale", "busy"))  # G-0677r: in shadow mode these are never a notice to the owner; G-0679a (RC8): `ask` is answered by the panel too; G-0686b (R3-13): `stale` and `busy` are retries the panel and the loop answer (`panel.ANSWER_REASONS`)
 
 
 def goal_ok(goal) -> bool:

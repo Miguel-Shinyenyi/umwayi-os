@@ -1916,7 +1916,7 @@ def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=N
     return obj
 
 
-PANEL_GRACE_S = 24 * 3600  # G-0646: in shadow mode an ask nobody answered in 24 h goes to the panel for 24 h more before it is denied
+PANEL_GRACE_S = 6 * 3600  # G-0646: in shadow mode an ask nobody answered in 24 h goes to the panel for more time before it is denied; G-0686b (R2-06): 6 h (about 9 slices of ~40 min), not 24 h, so a wait that never clears ends
 
 
 def grace_s(root) -> int:

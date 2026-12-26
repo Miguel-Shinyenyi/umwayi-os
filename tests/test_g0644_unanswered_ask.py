@@ -44,7 +44,7 @@ class UnansweredTests(GoalCase):
 
     def test_the_panel_answers_late_and_a_person_does_not_get_the_extra_time(self):
         goal = self.waiting()
-        self.clock.advance(30 * H)
+        self.clock.advance(24 * H + gs.PANEL_GRACE_S // 2)  # G-0686b: the panel's extra time is 6 h now (it was 24 h), so the pin names a time inside it
         with self.assertRaises(gs.GoalError):
             gs.answer_approval(self.root, goal, "T-01", "yes", when=self.when, now=self.clock())
         self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "needs owner")  # a refusal denies nothing yet

@@ -1904,8 +1904,8 @@ def left_line(root, goal, task, reason, why) -> str:
     return LINE_LEFT % (goal, task, reason, why)
 LINE_HANDED = "Answered by the panel, nothing for you: goal %s task %s cause %s: gap row %s is with goal creation (round %d of %d)"
 LINE_FULL = "Handled, no action for you: goal %s task %s waits for a free gap row (%d of %d open, held by %s)"
-LINE_BLOCKED = ("Blocked, the panel cannot free it: goal %s task %s waits for a gap row held by %s (%d of %d open, %d passes, no held row has used "
-                "its rounds of goal creation yet)")
+LINE_BLOCKED = ("Blocked, the panel cannot free it: goal %s task %s waits for a gap row held by %s (%d of %d open, %d passes). "
+                "A held row that shows no progress for %d passes is parked and its slot goes to the oldest waiter. Said again only when the holders change.")
 LINE_NEW_TIP = "Handled, no action for you: goal %s task %s waits for a new main tip before the panel retries it (%d of %d rechecks used)"
 LINE_ROW_AGAIN = "Handled, no action for you: goal %s task %s: its gap row was not written, the panel tries again next slice (%d of %d rechecks used)"
 LINE_RETRY = "Answered by the panel, nothing for you: goal %s task %s cause %s: yes as a retry, its gap row was closed (main tip %s)"
@@ -1991,6 +1991,42 @@ def _ended(root, goal, task, reason, result: str) -> str:
     return result
 
 
+def serve_waiters(root, when, out) -> int:
+    """G-0686b (e2e34 R3-03: after a park the line still said `4 of 5 open ... when a slot frees`, because the freed slot is kept for the OLDEST waiting
+    task and that task was not the one this call served): right after a row is parked or closed, hand the freed slots to the waiting tasks in the
+    order of their wait, oldest first (the order of `gapfeed.older_waiter`), in this pass. A ticket queue serves the next ticket when a window opens.
+    Returns how many were handed. Bounded by MAX_OPEN. Never raises."""
+    handed = 0
+    try:
+        from umwayi import gapfeed
+        r = Path(root)
+        for _i in range(gapfeed.MAX_OPEN):
+            if gapfeed.is_full(r):
+                break
+            queue = sorted(((got["since"], key) for key, got in gapfeed.waits(r).items()
+                            if got.get("word") == gapfeed.FULL and isinstance(got.get("since"), int)))
+            progressed = False
+            for _since, key in queue:
+                parts = key.split(" ", 2)
+                if len(parts) != 3 or parts[2] not in GAP_REASONS:  # a `failed_` wait is the loop's own record (`gapfeed.failed_wait`), not served here
+                    continue
+                if reason_of(root, parts[0], parts[1]) != parts[2]:
+                    gapfeed.drop(r, *parts)  # the task left this wait: its record goes
+                    continue
+                if gapfeed.older_waiter(r, parts[0], parts[1], parts[2]):
+                    continue
+                if _hand_to_goal_creation(root, parts[0], parts[1], parts[2], when, out) is None:
+                    gapfeed.drop(r, *parts)
+                    handed += 1
+                    progressed = True
+                break
+            if not progressed:
+                break
+    except Exception:  # noqa: BLE001  a help: each wait is still served by its own pass
+        pass
+    return handed
+
+
 def _settle_gap(root, goal: str, task: str, reason: str, when, out, give=_answer_for, environ=None, judges=(), vote_ok=True) -> str:
     """G-0556 (owner, 2026-12-24: the user of a built project talks only to the chat): no wait of `fix_cap` or `leftover` ends as a human
     step because its gap row cannot be fed. Returns `handed` (the row is open), `waits` (the panel holds the wait and says so), `answered_yes`,
@@ -2012,6 +2048,7 @@ def _settle_gap(root, goal: str, task: str, reason: str, when, out, give=_answer
         if n is None:
             return left
         gl.free_held_rows(gl.make_ctx(r, out=out))  # G-0641: a row whose plan was made or refused is freed with no plan, then the row is fed
+        serve_waiters(root, when, out)  # G-0686b (R3-03): a slot a park freed goes to the oldest waiter in this same pass
         left = _hand_to_goal_creation(root, goal, task, reason, when, out)
         if left is None:
             gapfeed.drop(r, goal, task, reason)
@@ -2023,7 +2060,8 @@ def _settle_gap(root, goal: str, task: str, reason: str, when, out, give=_answer
                 return "handed"
         if left == gapfeed.FULL:
             if n >= gapfeed.MAX_FULL_PASSES:  # G-0616: the dead letter found no row to close: say plainly who holds the slots
-                out(LINE_BLOCKED % (goal, task, gapfeed.holders(r), gapfeed.open_count(r), gapfeed.MAX_OPEN, n))
+                if gapfeed.said_change(r, f"blocked {goal} {task}", gapfeed.holders(r)):  # G-0686b (R3-14): once per goal and change of the holders, not each pass
+                    out(LINE_BLOCKED % (goal, task, gapfeed.holders(r), gapfeed.open_count(r), gapfeed.MAX_OPEN, n, gapfeed.PASSES_BEFORE_PARK))
                 gapfeed.feed_blocked(r, goal, task, when)  # G-0641: every gap becomes a queue task row
             elif judgeslice.said_once(r, f"full {goal} {task}"):  # G-0667: once per goal in a slice (e2e 31 said it about 70 times)
                 out(LINE_FULL % (goal, task, gapfeed.open_count(r), gapfeed.MAX_OPEN, gapfeed.holders(r)))
@@ -2052,6 +2090,9 @@ def owner_why_of(root, goal: str, task: str) -> str:
     try:
         from umwayi import goalstate as gs
         rec = gs.read_task(Path(root), goal, task)
+        if rec.get("reason") in panel.ANSWER_REASONS:  # G-0686b (R3-13, guard file `panel.py` stays as it is): a retry is the panel's and the loop's
+            return ("the root is behind origin/main: the loop queues it again once the root is current" if rec.get("reason") == "stale"
+                    else "the run lock was busy: the panel retries it")
         return panel.owner_why(rec.get("reason"), rec.get("blocked"), 0, tester_all_passed(root, goal, task))
     except Exception:  # noqa: BLE001  a line about a skip never breaks a slice
         return "the owner decides"

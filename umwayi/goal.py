@@ -617,6 +617,7 @@ def _stale_state(ctx, row, goals, total=0):
     nobody planned yet, when goal creation planned any row (`total` goals): a plan lane that works is progress, not a stall."""
     words = _row_words(ctx, goals)
     bits = [] if any(w != "ghost" for w in words) else [f"planned {total}"]
+    own = len(bits)  # G-0686b: the bits after this index are the row's own; "planned N" (plans made for other rows) is not
     for (name, g), w in zip(goals, words):
         if w not in REPLAN_WORDS and not _goal_halted(ctx, name):
             return None
@@ -636,7 +637,7 @@ def _stale_state(ctx, row, goals, total=0):
         bits.append(f"{origin} missing")
     if any(b.endswith(":halted") for b in bits) and word == "gap_no_progress":
         word = "gap_goal_halted"
-    return word, "; ".join(bits)
+    return word, "; ".join(bits), "; ".join(bits[own:])
 
 
 def park_stale_rows(ctx) -> list:
@@ -656,15 +657,16 @@ def park_stale_rows(ctx) -> list:
             if state is None:
                 gapfeed.stale_clear(ctx.root, row.id)  # G-0681c: a row that works has renewed its lease
                 continue
-            rounds = gapfeed.stale_rounds(ctx.root, row.id, state[1], ctx.now)
+            rounds = gapfeed.stale_rounds(ctx.root, row.id, state[1], ctx.now, state[2])  # G-0686b: rounds, or passes of the row's own state
             if rounds < gapfeed.ROUNDS_BEFORE_PARK:
                 continue
+            minutes, passes = gapfeed.stale_age(ctx.root, row.id, ctx.now)  # R1-17: the line says time and passes, not "3 rounds"
             try:
                 taskqueue.close(ctx.root, row.id, ctx.when, reason=state[0])
             except (UmwayiError, OSError):
                 continue
             parked.append(row.id)
-            ctx.say(gapfeed.LINE_PARKED % (row.id, state[0], rounds))
+            ctx.say(gapfeed.LINE_PARKED % (row.id, state[0], minutes, passes))
         gapfeed.stale_forget(ctx.root, {r.id for r in taskqueue.open_tasks(ctx.root)})
     except Exception:  # noqa: BLE001  the sweep is a help
         pass
@@ -2658,6 +2660,11 @@ def _needs_you_lines(ctx, goal, t, sentence):
             f"Answer with: umwayi goal answer {goal} {t['id']} yes   (or no)")
 
 
+LINE_CAP_SHADOW = ("%s failed (%s). Fix tries: %d (%d failed). The cap of %d failed tries is reached (cause fix_cap), so this task builds no "
+                   "more by itself. The panel files it as a gap row for goal creation, or starts it again at most twice on a fresh builder "
+                   "(shadow mode, no user). No person is asked.")  # G-0686b (R1-25, R2-03, R2-05)
+
+
 def _shadow_run(ctx) -> bool:
     """G-0655: True when the root's current module is shadow mode (no user reads the log; the panel reads the report file)."""
     try:
@@ -2835,6 +2842,9 @@ def fix_run(ctx, goal, task):
         return OK
     if counted and o.state == "needs owner" and o.reason == goalfix.CAP_CAUSE:
         own = goalfix.last_cause(_events(ctx, goal, task)[0])  # the try's own cause, not the cap that hides it
+        if _shadow_run(ctx):  # G-0686b (R1-25, R2-03): no person in shadow mode; the task goes back to goal creation as a gap row, bounded
+            ctx.warn(LINE_CAP_SHADOW % (head, own or o.word, len(after), failed, goalfix.MAX_TRIES), *why)
+            return ASK
         ctx.warn(f"{head} failed ({own or o.word}). Fix tries: {len(after)} ({failed} failed). The cap of {goalfix.MAX_TRIES} "
                  "failed tries is reached, so the task needs you (cause fix_cap) and umwayi tries no more.", *why)
         return ASK
