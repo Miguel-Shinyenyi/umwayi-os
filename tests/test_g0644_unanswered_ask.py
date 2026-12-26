@@ -70,7 +70,9 @@ class UnansweredTests(GoalCase):
         self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [])
         self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "needs owner")
         self.clock.advance(48 * H)
-        self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [(goal, "T-01")])
+        from unittest import mock
+        with mock.patch("umwayi.needsyou.owner_cause", lambda root, goal, task, reason, shadow=False: "money"):  # G-0706b: only a wait of the owner's alone is denied again
+            self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [(goal, "T-01")])
         t = gs.read_task(self.root, goal, "T-01")
         self.assertEqual((t["state"], t["reason"]), ("stopped", "unanswered"))
         with self.assertRaises(gs.GoalError):

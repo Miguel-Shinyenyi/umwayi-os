@@ -241,16 +241,18 @@ class Rows(Base):
             # the record is used up: the old denial comes back (bounded)
             for _ in range(gapfeed.MAX_FULL_PASSES + 1):
                 gapfeed.take(self.root, goal, task, t["reason"], gapfeed.FULL)
-            # Q-1437 (on purpose): the first expiry renews the ask once; the second one is the old denial
+            # Q-1437 (on purpose): the first expiry renews the ask once; G-0706b: the second one is the old denial only for a wait that is the owner's alone
             self.assertEqual(gs.deny_expired(self.root, when=self.when, now=late), [])
-            self.assertEqual(gs.deny_expired(self.root, when=self.when, now=late + 3 * 86400), [(goal, task)])
+            with mock.patch("umwayi.needsyou.owner_cause", lambda root, goal, task, reason, shadow=False: "money"):
+                self.assertEqual(gs.deny_expired(self.root, when=self.when, now=late + 3 * 86400), [(goal, task)])
 
     def test_rb06_a_wait_with_no_panel_work_is_denied_as_before(self):
         goal, task = self.wait()
         late = gs.read_task(self.root, goal, task)["approval"]["deadline"] + gs.PANEL_GRACE_S + 5
         with mock.patch.object(gs, "grace_s", return_value=gs.PANEL_GRACE_S):
             self.assertEqual(gs.deny_expired(self.root, when=self.when, now=late), [])  # Q-1437: renewed once
-            self.assertEqual(gs.deny_expired(self.root, when=self.when, now=late + 3 * 86400), [(goal, task)])
+            with mock.patch("umwayi.needsyou.owner_cause", lambda root, goal, task, reason, shadow=False: "money"):  # G-0706b: only a wait of the owner's alone is denied again
+                self.assertEqual(gs.deny_expired(self.root, when=self.when, now=late + 3 * 86400), [(goal, task)])
 
 
 if __name__ == "__main__":

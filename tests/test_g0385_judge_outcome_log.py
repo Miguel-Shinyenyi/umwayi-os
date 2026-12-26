@@ -39,7 +39,7 @@ class JudgeLogTests(unittest.TestCase):
             shadow._note("ran", 1, True)
             return ""
         self.use(inner).run("/r", "u-opencode", prompt())
-        self.assertEqual(len(self.lines), 1)
+        self.assertEqual(len([x for x in self.lines if "silent ask" not in x]), 1)  # G-0706b (E37-12): one more line per silent ask, with the cause and the seconds
         self.assertIn("no verdict line (reply 0 chars, took 2.5 s, exit 1, run ran, limit words: yes, error class none)", self.lines[0])
 
     def test_a_reply_with_limit_words_and_no_verdict_is_a_limit_and_is_not_printed(self):

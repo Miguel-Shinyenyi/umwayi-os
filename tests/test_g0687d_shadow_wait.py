@@ -52,7 +52,10 @@ class ShadowDeadlineTests(GoalCase):
             taskqueue.close(self.root, r.id, self.when, reason="test: no panel work")
         self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [])  # Q-1437 (on purpose): the first expiry renews once
         self.clock.advance(2 * 3600 + gs.PANEL_GRACE_S)
-        self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [(goal, "T-01")])  # no person: the panel's time ends in a denial
+        self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [])  # G-0706b (NEW-A-08): the panel decides, the timer denies nothing
+        from unittest import mock
+        with mock.patch("umwayi.needsyou.owner_cause", lambda root, goal, task, reason, shadow=False: "money"):  # a wait of the owner's alone still ends in a denial
+            self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [(goal, "T-01")])
 
 
 class WorktreeCapTests(GoalCase):

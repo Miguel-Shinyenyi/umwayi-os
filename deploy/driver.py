@@ -128,6 +128,16 @@ LINE_VOTE_TIME = "Panel: vote time used up for this slice ({n} s), the rest wait
 LINE_VOTE_FAULT = "Panel: a vote of one %s ended with a fault (%s); the counts and the later lists are kept and the pass goes on."  # G-0697b
 LINE_SKIP = "Panel skipped {kind} {ident}: {word}."  # G-0538: one line per waiting item and slice; ids and a fixed word only
 MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper runs
+
+
+def cap_applies(root) -> bool:
+    """G-0706b (E37-22, e2e37: `Panel skipped plan G-M0134: plan_cap` in every pass; owner 2026-12-26: nothing may limit umwayi-os in shadow mode): the
+    count cap of plan votes (MAX_JUDGED) holds outside shadow mode only. In shadow mode the vote time of the slice (`vote_time_ok`) is the limit. Never raises."""
+    try:
+        from umwayi import panelbackup
+        return panelbackup.shadow_on(root) is not True
+    except Exception:  # noqa: BLE001  closed: the cap stands
+        return True
 REVET_MAX_DAYS = 3  # G-0401 (Q-1155): a plan that waited longer than this is stopped by the panel at the start of a slice
 REVET_HEAD = "Re-vet: {n} waiting plans, {m} voted, {k} stopped."
 REVET_ORDER = "Panel pick order of {n} waiting plans: {items}. Rule: the plan with the most tasks behind it first, then the newest goal."  # G-0674a (Q-1335, Q-1333)
@@ -2221,7 +2231,7 @@ class Driver:
                 self.out(REVET_ORDER.format(n=len(waiting), items=", ".join(f"{g} ({self.plan_blocks(g)})" for g in waiting[:MAX_ORDER_SHOWN])
                                             + (f" and {len(waiting) - MAX_ORDER_SHOWN} more" if len(waiting) > MAX_ORDER_SHOWN else "")))
             for pos, goal in enumerate(waiting):
-                if goal in done_today or voted >= MAX_JUDGED:
+                if goal in done_today or (voted >= MAX_JUDGED and cap_applies(self.root)):  # G-0706b (E37-22)
                     self.skip_say("plan", goal, "revet_done" if goal in done_today else "plan_cap")
                     continue
                 if not self.vote_time_ok():  # G-0453
@@ -2489,9 +2499,14 @@ class Driver:
                 self._answer_turns = (0, sum(1 for st in (state.tasks or {}).values() if st == "needs owner"))  # G-0485
                 self._answer_skips = []  # G-0525
                 self._answer_whys = []
-            for (goal, task), st in (sorted((state.tasks or {}).items(), key=lambda kv: (self.answer_rank(*kv[0]), kv[0])) if do_answers else ()):
+            for (goal, task), st in (shadow.deferred_first(self.root, sorted((state.tasks or {}).items(), key=lambda kv: (self.answer_rank(*kv[0]), kv[0])), lambda kv: f"answer-{kv[0][0]}-{kv[0][1]}") if do_answers else ()):  # G-0706b (Q-1488)
                 builder = gs.builder_of(self.root, goal, task) if st == "needs owner" else None
                 if st != "needs owner":
+                    continue
+                if auto and panelstep.chain_end_due(str(self.root), goal, task, self.environ):  # G-0706b (E37-23): the chain end asks no judge and needs no gap row, so no cap, no kept vote and no full gap slots hold it
+                    if (ended := vote_answer(goal, task, builder, hold)) != "answered_no":
+                        self._answer_skips.append(f"{goal} {task} chain_end_{ended}")
+                    done += 1
                     continue
                 if asked_n >= MAX_ANSWERS or not self.answer_builder_ok(builder):  # G-0525: a task the panel did not take says why
                     self._answer_skips.append(f"{goal} {task} " + ("turn_cap" if asked_n >= MAX_ANSWERS else "builder_unknown"))
@@ -2562,7 +2577,7 @@ class Driver:
                 return done
             plans_n = 0
             plans_from = self.mono()  # G-0485
-            waiting_plans = sorted(state.plans or (), reverse=True) if do_rest else []
+            waiting_plans = shadow.deferred_first(self.root, sorted(state.plans or (), reverse=True), lambda g: f"plan-{g}") if do_rest else []  # G-0706b (Q-1488): a plan whose vote no seat could finish goes first
             for pos, goal in enumerate(waiting_plans):  # the newest plan first: an old plan that waits is rarely the one to build
                 guide, also = self.plan_author(goal)
                 # Both judges accepted this plan before and it still waits (2026-12-13: the approval of G-0173 could not
@@ -2576,7 +2591,7 @@ class Driver:
                                               environ=self.environ,
                                               **({} if self.post is None else {"post": self.post}), **more_of(guide))
                     continue
-                if plans_n >= MAX_JUDGED:
+                if plans_n >= MAX_JUDGED and cap_applies(self.root):  # G-0706b (E37-22)
                     self.skip_say("plan", goal, "plan_cap")
                     continue
                 if f"plan:{goal}" in voted:

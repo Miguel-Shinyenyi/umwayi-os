@@ -22,6 +22,7 @@ from deploy import judgecache, judgelimit, judgeprime, judgeslice, shadow
 from umwayi import failurectx, limitwindows, panel, verdictwhy
 
 NO_ANSWER_PLATFORMS = ("copilot", "codex")  # G-0672: platforms whose bad exit with no reply is labelled `no answer`
+LINE_SILENT_ASK = "Panel judge %s: silent ask, cause %s, %s s."  # G-0706b (E37-12): one line per silent ask, with the cause word of the results table and the seconds
 LINE_UNCLEAR = "gave no verdict line, counted as an abstention (unclear), another helper is asked in its place"  # G-0681d (e2e33: u-codex counted as reject four times): a silent judge is an abstention, never a reject
 LINE_FIRST_UNCLEAR = "gave no verdict line on this ask, it is asked again before its vote counts"  # G-0618: counted only after the last ask
 LINE_SLOW_START = "Panel judge %s: no output at all in %s s (slow_start), the run is cut."  # G-0486
@@ -274,7 +275,10 @@ class JudgeLog:
                 word = "timeout" if agent in self.timed else "exit_nonzero"  # G-0666b: e2e 31 said `timeout` for an empty reply that left no verdict (exit 3): one cause word per run, from the exit class
             else:
                 word = "unclear"
-            agentresults.record(root, agent, "judge", word, time.monotonic() - began)
+            took = time.monotonic() - began
+            agentresults.record(root, agent, "judge", word, took)
+            if word != agentresults.OK:
+                self.out(LINE_SILENT_ASK % (agent, word, round(took, 1)))  # G-0706b (E37-12): e2e37 said five judges silent and nothing of why
         except Exception:  # noqa: BLE001  a record never breaks a vote
             pass
 
@@ -621,6 +625,18 @@ class JudgeLog:
                                 code=code if isinstance(code, int) else None, seconds=took, limit=limit)
         except Exception:  # noqa: BLE001  a line about a judge never breaks a vote
             pass
+
+    def next_vote(self) -> None:
+        """G-0706b (E37-12, e2e37 10:48:25: five judges silent in 16 asks): one JudgeLog serves every row of a queue pass, so a judge that was out for the
+        first row stayed out for all later ones, and each later call still counted as one more silent vote (`_streak`) with no ask at all. A new row is a new
+        vote: the per vote sets start again. The files (`judgeslice`, `judgelimit`) keep what is out for the slice or the hour. Never raises."""
+        for name in ("unavailable", "silent", "slow", "hard", "timed", "retried", "one_word", "reasoned", "noreason", "noted"):
+            try:
+                getattr(self, name).clear()
+            except Exception:  # noqa: BLE001
+                pass
+        self.bad.clear()
+        self._again = None
 
     def expect(self, *agents) -> None:
         """G-0654: name the judges of a round before they run, in the order the vote says them. Never raises."""

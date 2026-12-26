@@ -2385,6 +2385,23 @@ LINE_CHAIN_END = ("Chain end: goal %s task %s cause %s used its %d panel answers
                   "its goal is halted, and nobody waits for it. Goal creation plans the work again from its gap row.")
 
 
+def chain_end_due(root, goal: str, task: str, environ=None) -> bool:
+    """G-0706b (E37-23, e2e37 line 750: `Panel answers not taken: ... gap_slots_full` for 7 tasks whose fix cap chain had ended, and `Chain end` never
+    ran): True when `_chain_end` would answer this wait: shadow mode, a recheckable reason whose automatic answers are used, and a cause the panel
+    may answer. Such an answer writes no gap row and asks no judge, so a full set of gap slots and a kept vote row must not hold it back. Reads only;
+    never raises."""
+    try:
+        from umwayi import goalstate as gs
+        if not (needsyou.enabled(environ) and _no_user(root)):
+            return False
+        reason = gs.read_task(Path(root), goal, task).get("reason")
+        return bool(needsyou.recheckable(reason) and not needsyou.recheck_left(root, goal, task, reason)
+                    and needsyou.recheck_count(root, goal, task, reason) is not None
+                    and needsyou.owner_cause(root, goal, task, reason, shadow=True) is None)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _chain_end(root, goal: str, task: str, when, out, give, environ):
     """G-0700a (owner order 2026-12-26: umwayi-os must not be limited to do its work; shadow mode, the panel stands in for the owner): in shadow mode a
     wait whose automatic answers are used (`needsyou.recheck_limit`) is not handed to a person. The panel gives ONE last named answer, no, with the
@@ -2818,6 +2835,10 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
             break
         try:
             try:
+                getattr(getattr(run, "__self__", None), "next_vote", lambda: None)()  # G-0706b (E37-12): a new row is a new vote; the judges that were out for the last row are asked again
+            except Exception:  # noqa: BLE001
+                pass
+            try:
                 roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"queue {row.id}", root=root)
             except panel.PanelError:
                 if panelbackup.shadow_on(root) is not True:
@@ -2835,6 +2856,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
             if not only:
                 try:
                     roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "queue", out, ask,
+                                                            more=needsyou.MAX_RESEATS if panelbackup.shadow_on(root) is True else 0,  # G-0706b (E37-12): in shadow mode a silent seat is replaced again, from the same roster, until two judges answer
                                                             time_ok=hard_ok if timed else None)
                 except Waits:  # G-0481: the slice time ran out between rounds: this row and the rest wait for the next slice
                     left("vote_time")

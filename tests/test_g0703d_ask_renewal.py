@@ -44,13 +44,17 @@ class AskRenewalTests(GoalCase):
         gs.answer_approval(self.root, goal, "T-01", "yes", when=self.when, now=self.clock(), panel=True)
         self.assertEqual(self.state(goal, "T-01"), "queued")
 
-    def test_a_second_expiry_stops_with_a_named_line(self):
+    def test_a_second_expiry_of_a_wait_that_is_the_owners_alone_stops_with_a_named_line(self):
+        """G-0706b (NEW-A-08): a wait the panel may decide is never denied by the timer (tests/test_g0706b_panel_fixes.py); money, a key or a guard file still is."""
+        from unittest import mock
+        from umwayi import needsyou
         goal = self.parked()
         self.clock.advance(2 * H + gs.PANEL_GRACE_S + 5)
         self.deny()
         self.clock.advance(2 * H + gs.PANEL_GRACE_S + 5)
         notes = []
-        self.assertEqual(self.deny(notes), [(goal, "T-01")])
+        with mock.patch.object(needsyou, "owner_cause", lambda root, goal, task, reason, shadow=False: "money"):
+            self.assertEqual(self.deny(notes), [(goal, "T-01")])
         t = gs.read_task(self.root, goal, "T-01")
         self.assertEqual((t["state"], t["reason"]), ("stopped", "unanswered"))
         self.assertEqual(len(self.renewals()), 1)
