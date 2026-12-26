@@ -177,6 +177,7 @@ VOTE_LINE = re.compile(r"Panel vote of .{1,200}?; ([0-9]{1,3}) asks?")
 MAX_RUN_ROWS = 5000
 SAME_PLATFORM_LINE = shadow.SAME_PLATFORM_START  # G-0709p2 (G-0402 ask 4), G-0711d: the one constant of deploy/shadow.py, so the counter and the line cannot drift
 LINE_APPLIED_NONE = "Amendments applied: none."
+LINE_ZERO = "Proof lines not printed this slice: %s. Checked and zero."  # G-0713d: `Amendments applied` is not named: its own line says `none`
 SEAT_SHOWN = 5
 STALE_DAYS = 14  # a goal with a stopped or failed task and no logbook event for this long is stale
 MAX_STOPS = 20  # goals stopped in one slice
@@ -1426,18 +1427,27 @@ class Driver:
             lines.append(f"Votes: {runs} judge runs for {self.vote_asks} asks in {self.vote_count} votes.")
         except Exception:  # noqa: BLE001
             pass
+        zero = []  # G-0713d (E39 reader C): the counters that were checked and are 0, said in one line so a reader sees they were not forgotten
         if getattr(self, "same_platform_votes", 0) > 0:  # G-0709p2 (G-0402 ask 4): votes where two judges of one platform sat
             lines.append(f"Same platform votes: {self.same_platform_votes} (both judges had to say yes).")
+        else:
+            zero.append("Same platform votes")
         repairs = self._repairs_now() - getattr(self, "_repairs_before", 0)  # G-0711e (guide G-0403 ask 1): repair lines of this slice, read from the logbook
         if repairs > 0:
             lines.append(f"Repairs: {repairs} (a task file ahead of the logbook; the logbook won).")
+        else:
+            zero.append("Repairs")
         try:  # G-0712b: `Open questions: N` only when N is above 0
             from umwayi import openq
             said = openq.end_line(self.root)
             if said:
                 lines.append(said)
+            else:
+                zero.append("Open questions")
         except Exception:  # noqa: BLE001
             pass
+        if zero:
+            lines.append(LINE_ZERO % ", ".join(zero))
         total = int(self._loop_total)
         if total > 0:
             for name in self.lane_names():

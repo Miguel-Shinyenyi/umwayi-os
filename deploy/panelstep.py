@@ -97,6 +97,8 @@ PLAN_OWNER_REASONS = ("shadow_not_enough", "approve_refused", "needs_person", "g
 
 LINE_PLAN_PANEL = "Panel: the plan of goal %s waits for the next panel vote (%s), no user in shadow mode. %s"  # G-0679a
 LINE_ANSWER_PANEL = "Panel: goal %s task %s waits for the next panel vote, no user in shadow mode."  # G-0679a
+WAIT_OWNER = "It waits for the owner."
+WAIT_SHADOW = "The panel decides next."  # G-0713d (E39-43): shadow mode has no owner to wait for
 SHADOW_NO_NOTICE = ("shadow_not_enough", "judge_silent", "judges_split")  # G-0666b: reasons the panel itself settles later; no message in shadow mode
 
 
@@ -1179,7 +1181,9 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
         sets = [(p.id, _task_budget(root, p, task_uu)) for p in packets_now]
         per_task = tuple(f"{i}={uu}" for i, (uu, _n, _c, _v) in sets)
         goal_uu = sum(uu for _i, (uu, _n, _c, _v) in sets)
-        budget_lines = [taskuu.log_line(goal, i, uu, n, c, task_uu, v) for i, (uu, n, c, v) in sets]
+        from umwayi import budget as _budget
+        open_now = _budget.open_mode(Path(root))  # G-0713d (E39-21): in open mode the line says the figure is no limit
+        budget_lines = [taskuu.log_line(goal, i, uu, n, c, task_uu, v, open_now) for i, (uu, n, c, v) in sets]
         mine = gs.read_goal(Path(root), goal)
         # the turn goes on from the helpers of the last task of the newest goal (its own, when its tasks took turns)
         if template is None:
@@ -1868,7 +1872,8 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
         keep("approve_refused")
         return _plan_owner(root, goal, roles, first, second, round_n, "approve_refused",
                            "Both judges accept, but it was not approved (the lines above say why: no Yes rule for "
-                           "panel_approve, no_template, or the approval was refused). It waits for the owner.", when, out, environ, post, "approve")
+                           "panel_approve, no_template, or the approval was refused). "
+                           + (WAIT_SHADOW if panelbackup.shadow_on(root) else WAIT_OWNER), when, out, environ, post, "approve")
     if what == "approve" and _ask(root, "panel_approve", goal, None, when):
         keep("needs_person")
         return _plan_owner(root, goal, roles, first, second, round_n, "needs_person",

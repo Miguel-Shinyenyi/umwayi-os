@@ -825,6 +825,7 @@
   "tests/test_g0712a_helper_diversity.py": [],
   "tests/test_g0712b_open_questions.py": [],
   "tests/test_g0712c_open_question_trigger.py": [],
+  "tests/test_g0713d_lines.py": ["*", "autonomy.example.yaml", "docs", "umwayi.json"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
