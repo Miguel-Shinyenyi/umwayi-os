@@ -110,9 +110,23 @@ class Satisfied(Deadlock):
             self.assertFalse(gl.close_satisfied(gl.make_ctx(self.root, out=lambda line: None), goal, "T-01"))
 
     def test_new_c_06_files_in_the_tip_of_main_are_found_by_git(self):
-        sha = gl._files_on_main(self.root, ["README.md"]) or gl._files_on_main(self.root, [f for f in ("PROJECT.md", "umwayi/notes.md") if (self.root / f).exists()])
-        self.assertIsNone(gl._files_on_main(self.root, ["no/such/file.py"]))
-        self.assertTrue(sha is None or len(sha) == 40)
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            (repo / "README.md").write_text("x\n", encoding="utf-8")
+
+            def git(*args):
+                return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", str(repo), *args],
+                                      check=True, capture_output=True, text=True).stdout.strip()
+            git("init", "-q", "-b", "main")
+            git("add", "README.md")
+            git("commit", "-q", "-m", "one")
+            tip = git("rev-parse", "refs/heads/main")
+            self.assertEqual(gl._files_on_main(repo, ["README.md"]), tip)
+            self.assertIsNone(gl._files_on_main(repo, ["no/such/file.py"]))
+            self.assertIsNone(gl._files_on_main(repo, ["README.md", "no/such/file.py"]))
 
 
 class Unset(Deadlock):

@@ -115,9 +115,11 @@ class SliceEndTests(Case):
         self.assertIn(real, lines)
         with mock.patch.object(amend, "applied_lines", lambda root: [], create=True):
             self.assertIn(driver.LINE_APPLIED_NONE, d.slice_end_lines())
-        if hasattr(amend, "applied_lines"):
-            self.skipTest("amend.applied_lines exists in this tree; the missing case is not reachable")
-        self.assertNotIn(driver.LINE_APPLIED_NONE, d.slice_end_lines())
+        self.assertIn(driver.LINE_APPLIED_NONE, d.slice_end_lines())  # the real function on a root with no amendments
+        with mock.patch.object(amend, "applied_lines", side_effect=RuntimeError("boom")):  # a failing function prints nothing and never raises
+            lines = d.slice_end_lines()
+        self.assertNotIn(driver.LINE_APPLIED_NONE, lines)
+        self.assertTrue(all(not line.startswith("Amendment ") for line in lines))
 
 
 class FastFailureKeepsTheRawReadingTests(unittest.TestCase):

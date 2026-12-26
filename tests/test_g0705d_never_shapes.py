@@ -94,9 +94,8 @@ class DenyShapesNeverBecomeARule(Planted):
         self.lane()
         text = self.rules_text()
         yes_ids = re.findall(r"(?m)^  - id: (auto-yes-\S+)", text)
-        # the only Yes rules the votes may have added are read only starts (the words `git` and `ls` are read only words; the call is not)
-        # (`ls` and `git` are read only words and `rm` is the scoped exception: each Yes rule is checked below per command)
-        self.assertEqual(set(yes_ids) - {"auto-yes-opencode-git", "auto-yes-opencode-ls", "auto-yes-opencode-rm", "auto-yes-opencode-sed"}, set(), yes_ids)
+        # the votes add exactly these four read only or scoped starts, no more and no fewer; each call of the list is refused below per command
+        self.assertEqual(sorted(yes_ids), ["auto-yes-opencode-git", "auto-yes-opencode-ls", "auto-yes-opencode-rm", "auto-yes-opencode-sed"])
         for shape, commands in self.SHELL_CALLS.items():
             for command in commands:
                 self.assertNotEqual(self.decide(action("shell", command=command)).answer, YES, (shape, command))

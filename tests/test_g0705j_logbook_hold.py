@@ -88,7 +88,9 @@ class HoldIsShort(Case):
         big_logbook(self.root, 200)
         logbook.append(self.root, entry(1))
         text = (self.root / logbook.LOGBOOK_NAME).read_text(encoding="utf-8")
-        self.assertEqual(logbook.verify(self.root).problems if hasattr(logbook, "verify") else [], [])
+        self.assertGreaterEqual(self.parsed_entries_during(lambda: logbook.verify(self.root)), 200)  # verify parses every entry
+        self.assertEqual(logbook.verify(self.root).problems, [])
+        self.assertGreaterEqual(self.parsed_entries_during(lambda: logbook.append_with(self.root, DAY, lambda entries: entry(len(entries)))), 200)
         self.assertTrue(logbook.append_with(self.root, DAY, lambda entries: entry(len(entries))))
         self.assertGreater(len((self.root / logbook.LOGBOOK_NAME).read_text(encoding="utf-8")), len(text))
 
