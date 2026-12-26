@@ -1456,6 +1456,8 @@ def _planning_text(goal_text, nonce, more="", own=None, test_command=None):
         "read, 1 to 8 acceptance checks that someone who did not write the code can answer pass or fail, a size of 15 "
         "to 90 minutes (aim for 60), and the files it may touch. Do not write any file. Do not choose a model, an "
         "effort or a budget.\n"
+        "When the goal has parts that touch different files, make one task for each part: tasks that share no file are built side by "  # G-0694f
+        "side and merged in order, and a goal of two or more tasks becomes one pull request. Do not split work that cannot stand alone.\n"
         f"Write each task goal and each acceptance check as one sentence of {gp.TEXT_MIN} to {gp.TEXT_MAX} characters, "
         "with no second sentence and no line break. A full stop, question mark or exclamation mark followed by more text "
         "counts as a second sentence, so never put a quoted sentence that ends in a full stop inside a goal or a check. "
