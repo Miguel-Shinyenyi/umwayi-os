@@ -2776,7 +2776,26 @@ def _builder_words(ctx, g):
         return None, None
 
 
-def _fix_blocked_line(head, events, n):
+def _fix_builder_words(ctx, goal, events, n):
+    """R1-04: (builder name, platform) of fix try `n`: the `builder` its `fix_try` event names (a change of helper), else the goal's own builder.
+    (None, None) when neither can be read."""
+    name = None
+    for e in events or ():
+        d = e.get("data") if isinstance(e, dict) and e.get("kind") == goalfix.FIX_TRY_KIND else None
+        if isinstance(d, dict) and d.get("try_n") == n and isinstance(d.get("builder"), str):
+            name = d["builder"]
+    if name is None:
+        try:
+            return _builder_words(ctx, gs.read_goal(ctx.root, goal))
+        except (gs.GoalError, OSError):
+            return None, None
+    try:
+        return name, agents.find(agents.load(ctx.root), name).platform
+    except (UmwayiError, OSError, AttributeError, KeyError, TypeError, ValueError):
+        return name, None
+
+
+def _fix_blocked_line(head, events, n, who=(None, None), shadow=False):
     """G-0542: the line after a fix try that failed with the cause `tool_blocked_by_rule`: WHICH kind of call the rules gate refused and by
     WHICH rule, so the slice log says it (the owner cannot read the Volume). Only the fixed words the block record keeps: the action type,
     for a shell call the command word, the rule id or `none`. Never helper text. A tuple of 0 or 1 line."""
@@ -2785,8 +2804,13 @@ def _fix_blocked_line(head, events, n):
         return ()
     b = last[-1][1]
     what = scribe.scrub_message(b["type"] + (f" ({b['command']})" if "command" in b else f" (tool {b['tool']})" if "tool" in b else ""), 80)
+    name, platform = who if isinstance(who, tuple) and len(who) == 2 else (None, None)
+    by = f" for builder {name} (platform {platform})" if name and platform else f" for builder {name}" if name else ""  # R1-04: whose call it was
     if b["rule"] in ("none", None, ""):  # G-0616: no rule matched; the default of the rules is to ask
-        return (f"{head}: a tool was blocked: {what}: no rule matched, so the default {rules.ASK} applies; the builder was told.",)
+        if shadow:  # R1-04: no rule BLOCKED it; the default ask did, and nobody can answer it in shadow mode
+            return (f"{head}: a tool was blocked: {what}{by}: no rule of that platform matches the call, so the default {rules.ASK} applied "
+                    "and no person is there to answer; the call never ran. The builder is out for the slice and the next try draws another.",)
+        return (f"{head}: a tool was blocked: {what}{by}: no rule matched, so the default {rules.ASK} applies; the builder was told.",)
     return (f"{head}: a tool was blocked: {what} by rule {b['rule']}: the builder was told.",)
 
 
@@ -2826,7 +2850,8 @@ def fix_run(ctx, goal, task):
     head = f"Fix try {len(after)} of task {task} of goal {goal}"
     why = _fix_why(head, o)  # G-0537
     if counted:
-        why = why + _fix_blocked_line(head, _events(ctx, goal, task)[0], len(after))  # G-0542
+        evs = _events(ctx, goal, task)[0]
+        why = why + _fix_blocked_line(head, evs, len(after), _fix_builder_words(ctx, goal, evs, len(after)), _shadow_run(ctx))  # G-0542, R1-04
     if counted and after[-1] == "passed":
         t = gs.read_task(ctx.root, goal, task)
         ctx.say(f"{head} passed: the task is in review again on branch {t['branch']}, tip {t['tip'][:12]}. Merge it "
@@ -2839,6 +2864,11 @@ def fix_run(ctx, goal, task):
                  "failed tries is reached, so the task needs you (cause fix_cap) and umwayi tries no more.", *why)
         return ASK
     if counted:
+        if _shadow_run(ctx):  # R3-04: no person is there to run a command; the next try starts by itself
+            ctx.say(f"{head} failed ({o.word}). Fix tries: {len(after)} ({failed} failed). The cap is {goalfix.MAX_TRIES} "
+                    "failed tries.", *why,
+                    f"Read it with: umwayi goal fix {goal} {task} --read. The next try starts by itself (shadow mode, no user).")
+            return OK
         ctx.say(f"{head} failed ({o.word}). Fix tries: {len(after)} ({failed} failed). The cap is {goalfix.MAX_TRIES} "
                 "failed tries.", *why,
                 f"Read it with: umwayi goal fix {goal} {task} --read. Run one more try with: umwayi goal fix {goal} {task} "

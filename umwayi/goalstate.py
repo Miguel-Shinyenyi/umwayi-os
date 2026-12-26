@@ -270,8 +270,9 @@ def refused_protected_words(c):
 
 
 def _check_refused_shape(c):
-    if not (isinstance(c, dict) and set(c) == {"task", "rule"} and c["rule"] in gp.SHAPE_RULES
-            and isinstance(c["task"], int) and not isinstance(c["task"], bool) and 1 <= c["task"] <= 999):
+    if not (isinstance(c, dict) and set(c) in ({"task", "rule"}, {"task", "rule", "key"}) and c["rule"] in gp.SHAPE_RULES
+            and isinstance(c["task"], int) and not isinstance(c["task"], bool) and 1 <= c["task"] <= 999
+            and ("key" not in c or (isinstance(c["key"], str) and gp.bad_key_name(c["key"]) == c["key"]))):  # R2-20: the wrong key of a `field` refusal
         raise GoalError("the goal file has the wrong shape")
     return c
 
@@ -279,7 +280,8 @@ def _check_refused_shape(c):
 def refused_shape_words(c):
     """`task 2, rule checks (1 to 8 checks, each one sentence of 10 to 200 characters)`: the task and the shape rule that
     refused it, never the plan's text."""
-    return f"task {c['task']}, rule {c['rule']} ({gp.SHAPE_RULES[c['rule']]})"
+    key = f", wrong or missing key: {c['key']}" if c.get("key") else ""  # R2-20: the name of the key, so the plan can be mended
+    return f"task {c['task']}, rule {c['rule']} ({gp.SHAPE_RULES[c['rule']]}){key}"
 
 
 def refused_context_words(c):
