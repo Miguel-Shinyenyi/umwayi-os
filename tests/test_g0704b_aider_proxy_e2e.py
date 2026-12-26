@@ -78,14 +78,12 @@ class Converse(http.server.BaseHTTPRequestHandler):
 class AiderE2E(unittest.TestCase):
     seq = ()
 
-    @classmethod
-    def setUpClass(cls):
+    def setUp(self):
+        # Skip per test, not in setUpClass: CI (tools/ci_shards.py) counts a test as run only when it starts.
         if AIDER is None:
             why = f"G-0704b e2e skipped: {WHY_NOT}"
             print(why, file=sys.stderr)
-            raise unittest.SkipTest(why)
-
-    def setUp(self):
+            self.skipTest(why)
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
         try:
