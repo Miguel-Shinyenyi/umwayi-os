@@ -451,7 +451,7 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
         out(f"Panel: the vote on pull request #{number} was kept for this head. No judge was asked again.")
     conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
                   "chain_whole": review.chain(root)[0]}
-    result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles)
+    result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles, shadow=panelbackup.shadow_on(root))  # G-0699: in shadow mode no file class holds the panel back (owner, 2026-12-26: umwayi-os must not be limited)
     shadow.log_vote(root, f"pull request #{number} (merge step)", roles, first, second, round_n, result, when)
     codes, rejects = reject_codes(first, second)
     split = result == panel.OWNER and rejects == 1 and round_n == 2 and first is not None and second is not None

@@ -63,7 +63,12 @@ def is_guarded(root, path):
         return "path_unclear"
     if path in OWN:
         return "panel_file"
-    never = panel.never_delegated([path])
+    try:
+        from umwayi import panelbackup
+        in_shadow = panelbackup.shadow_on(root)
+    except Exception:  # noqa: BLE001  a doubt keeps the list
+        in_shadow = False
+    never = panel.never_delegated([path], shadow=in_shadow)  # G-0699: in shadow mode no file class holds the panel back (owner, 2026-12-26)
     if never:
         return never
     if goalpacket.is_protected(path):
