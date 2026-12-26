@@ -1796,7 +1796,7 @@ def harness_proxy(login_base, environ, out, project_id, starter=None, root=None,
     finished = threading.Event()
     try:
         out(f"project {project_id}: Bedrock credential proxy running (separated from the project user: {proxylaunch.separated()}; "
-            f"call caps {info.get('slice_cap')} a slice, {info.get('run_cap')} a run).")
+            + (f"call caps {info.get('slice_cap')} a slice, {info.get('run_cap')} a run)." if info.get('slice_cap') or info.get('run_cap') else "no call cap of its own: only the 5 percent stop and the upstream limit it)."))  # G-0706a (E37-17)
         if verdict is None and root is not None:
             base = ledger_spend(root, now)
             verdict = lambda: stop_verdict(root, info["usage_file"], base, now)  # noqa: E731

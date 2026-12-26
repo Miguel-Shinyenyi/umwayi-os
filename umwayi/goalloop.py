@@ -124,7 +124,7 @@ def _drain_signal():
     if sig is None or threading.current_thread() is not threading.main_thread():
         yield
         return
-    old = signal.signal(sig, lambda *_a: _DRAIN.set())
+    old = signal.signal(sig, lambda *_a: (_DRAIN.set(), gr.END_ASK.set()))  # G-0706a (NEW-C-02): the end ask also releases a paused build (`goalrun.END_ASK`)
     try:
         yield
     finally:
@@ -4573,6 +4573,7 @@ def run_loop(ctx, goal, wait_s=DEFAULT_WAIT_S, max_passes=None, sleep=None):
     given a number of passes ends with 0 after the last one. Every error is an exit code; usage errors are left for the
     dispatcher (64). While it runs, SIGUSR1 asks it to end after the work in hand (G-0256)."""
     _DRAIN.clear()
+    gr.END_ASK.clear()
     _BEGUN[0], _BEGUN[1] = _left_from_env(), _mono()
     _BUSY[0] = 0
     del _RUNS[:]  # G-0694a: the run times of an earlier loop in this process say nothing about this slice

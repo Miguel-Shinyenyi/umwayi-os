@@ -212,7 +212,7 @@ def out_today(root, day=None, now=None) -> set:
             names = names | {a.name for a in agents.load(Path(root)) if a.platform in helpers}
         except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
             pass
-    return names
+    return names | route_paused_names(root, t)  # G-0706a (NEW-A-01): a paused Bedrock route is out for every seat: judges and guides too
 
 
 def fits(agent, kind) -> bool:
@@ -624,6 +624,7 @@ def eligible(root, kind, environ=None, now=None) -> list:
     gone = out_today(root) | (guides_blocked(root) if kind == "guide" else set())  # G-0524
     gone |= cooling(root, now)  # G-0575: every role
     gone |= platform_limited(root, loaded, now)  # G-0705k (E37-13): a platform at its usage limit has no seat in any draw
+    gone |= route_paused_names(root, now)  # G-0706a (NEW-A-01): no Bedrock agent is drawn while the route is paused
     out = []
     for a in loaded:
         if a.name in gone or not fits(a, kind) or not clienable.agent_is_on(a.platform, environ, getattr(a, "provider", None)):
@@ -718,6 +719,7 @@ def pool(root, kind, listed, environ=None, now=None) -> tuple:
         return ()
     gone = out_today(root) | (guides_blocked(root) if kind == "guide" else set())  # G-0524
     gone |= cooling(root, now)  # G-0575: an agent with a readiness mark is not drawn for any role
+    gone |= route_paused_names(root, now)  # G-0706a (NEW-A-01): a paused Bedrock route is not drawn from the owner's list either
     env = os.environ if environ is None else environ
     gone = gone | switched_off(root, names, environ)  # G-0565: an agent whose CLI switch is off is not drawn from the owner's list either
     extra = [n for n in eligible(root, kind, environ, now) if n not in names] if len(names) >= 2 and str(env.get(ALL_ENV, "")).strip() == "1" else []
@@ -797,10 +799,48 @@ def bedrock_names(root) -> frozenset:
         return frozenset()
 
 
+ROUTE_PAUSE_FILE = ".umwayi/bedrock-route-pause.json"  # G-0706a (NEW-A-01, NEW-C-01): the deadline of a throttled Bedrock route, shared by every loop process of the root
+
+
+def route_pause_read(root) -> tuple:
+    """`(until, level)` of the shared Bedrock route pause: the return epoch (0 when none or cleared) and how many pauses followed each other with no
+    answer 200 between them. Reads only; unreadable: `(0, 0)`."""
+    try:
+        data = json.loads((Path(root) / ROUTE_PAUSE_FILE).read_text(encoding="utf-8"))
+        until, level = data.get("until"), data.get("level")
+        ok = lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 0  # noqa: E731
+        return (until if ok(until) else 0, level if ok(level) else 0)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return (0, 0)
+
+
+def route_pause_write(root, until, level) -> bool:
+    try:
+        path = Path(root) / ROUTE_PAUSE_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fsutil.atomic_write(path, (json.dumps({"until": int(until), "level": int(level)}, sort_keys=True) + "\n").encode("utf-8"), 0o600)
+        return True
+    except (OSError, UmwayiError, ValueError):
+        return False
+
+
+def route_paused(root, now=None) -> bool:
+    """True while a Bedrock route pause runs: its deadline is later than `now`. Reads only."""
+    return route_pause_read(root)[0] > (time.time() if now is None else now)
+
+
+def route_paused_names(root, now=None) -> frozenset:
+    """G-0706a (NEW-A-01, e2e37 lines 422 and 458: two goals drew Bedrock builders while the route was paused for 30 minutes and sat still): the
+    Bedrock agents are out of every draw while the route pause runs; the other platforms build. Empty when no pause runs."""
+    return bedrock_names(root) if route_paused(root, now) else frozenset()
+
+
 def bedrock_clear(root, today=None) -> bool:
     """True only when a credit reading exists and the Bedrock credits are above the 5 percent stop (`bedrockgate.check` says None). No reading,
     a broken file or a stop gives False: nothing is preferred then. Reads files of the root; no network, no AWS call."""
     try:
+        if route_paused(root):
+            return False  # G-0706a (NEW-A-01): no Bedrock preference while the route is paused
         from umwayi import bedrockgate, budget, credits
         day = today or time.strftime("%Y-%m-%d", time.gmtime())
         return bedrockgate.check(credits.read(Path(root)), budget.read_ledger(Path(root)), day, budget.harness_names(Path(root))) is None

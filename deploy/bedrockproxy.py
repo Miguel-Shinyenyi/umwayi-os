@@ -13,8 +13,9 @@ What it does, and nothing else:
   * drops every authorization header of the client and signs the request again with SigV4 (hmac, hashlib) using the real key;
   * streams the answer back untouched (chunked, event stream bytes are not parsed), counts calls and bytes, and appends one line per call to a private
     0600 usage file (no body, no key, no token);
-  * has two hard call caps (G-0566): one per slice (its own process, `SLICE_CALLS`) and one per harness run (a run word after the token,
-    `/p/TOKEN~RUN/...`, `RUN_CALLS` each), and refuses at once when the stop file holds a line (the 5 percent stop of umwayi/bedrockgate.py);
+  * G-0706a (E37-17, owner: open budget mode limits nothing): it has NO call cap by default (`OPEN_CALLS`, 0). A caller may still ask for one by number
+    (`--max-calls` per slice, `--run-calls` per harness run word `/p/TOKEN~RUN/...`; `SLICE_CALLS` and `RUN_CALLS` are the G-0566 numbers for that).
+    It refuses at once when the stop file holds a line (the 5 percent stop of umwayi/bedrockgate.py), and Bedrock's own 429 goes to the harness as it is;
   * bounds one call (G-0582): a body over `body_cap(model)` gets 413 unread, and `maxTokens` is clamped to `out_cap(model)` before the body is signed;
   * scrubs a key shape and the token from everything it logs.
 
@@ -53,6 +54,7 @@ LISTEN_RE = re.compile(r"bedrockproxy listening 127\.0\.0\.1:([0-9]{1,5})\n?")
 RUN_CALLS = 150  # G-0566: the call cap of one harness run (a run word after the token); the arithmetic is in docs/bedrock-harnesses.md
 SLICE_CALLS = 600  # G-0566: the call cap of one slice, which is one proxy process (four runs at the full run cap, the 600 UU of the harness test)
 MAX_CALLS = SLICE_CALLS  # the old name
+OPEN_CALLS = 0  # G-0706a (E37-17): a cap of 0 or less is no cap. The default of the proxy, the launcher and the command line, so open budget mode never meets a 429 of this proxy's own
 NO_RUN = "-"  # G-0570: the run word of a call with none ("-" is also a legal word; it then shares the one bucket)
 MAX_RUNS = 256  # distinct run words one proxy counts; a harness that rotates words meets the slice cap and then this one
 RUN_SEP = "~"  # the path word is `TOKEN` or `TOKEN~RUN`
@@ -309,8 +311,8 @@ def load_credentials(folder, profile="default"):
 class Proxy:
     """The state and the rules. `upstream` is `(host, port, use_tls)`; the default is the real Bedrock host. The tests pass a local server."""
 
-    def __init__(self, access, secret, local_token, usage_file=None, stop_file=None, max_calls=SLICE_CALLS, models=None, upstream=None,
-                 session_token=None, clock=time.time, log=None, run_calls=RUN_CALLS, fold_s=None, tokens_file=None, sleep=time.sleep, throttle_retries=None):
+    def __init__(self, access, secret, local_token, usage_file=None, stop_file=None, max_calls=OPEN_CALLS, models=None, upstream=None,
+                 session_token=None, clock=time.time, log=None, run_calls=OPEN_CALLS, fold_s=None, tokens_file=None, sleep=time.sleep, throttle_retries=None):
         self.access, self.secret, self.session_token = access, secret, session_token
         self.local_token = local_token
         self.usage_file, self.stop_file = usage_file, stop_file
@@ -540,12 +542,13 @@ class Proxy:
         if stop:
             return 403, stop
         with self.lock:
-            if self.calls >= self.max_calls:
+            if self.max_calls > 0 and self.calls >= self.max_calls:
                 return 429, LINES["cap"]
             if run is not None:
-                if self.runs.get(run, 0) >= self.run_calls or (run not in self.runs and len(self.runs) >= MAX_RUNS):
+                if self.run_calls > 0 and (self.runs.get(run, 0) >= self.run_calls or (run not in self.runs and len(self.runs) >= MAX_RUNS)):
                     return 429, LINES["run_cap"]
-                self.runs[run] = self.runs.get(run, 0) + 1
+                if run in self.runs or len(self.runs) < MAX_RUNS:  # G-0706a: with no run cap a word past the limit is not counted, never refused
+                    self.runs[run] = self.runs.get(run, 0) + 1
             self.calls += 1
             self.local.number = self.calls
         return None
@@ -734,8 +737,8 @@ def main(argv=None, stdin=None, stdout=None) -> int:
     ap.add_argument("--usage-file", required=True)
     ap.add_argument("--stop-file", default=None)
     ap.add_argument("--tokens-file", default=None)  # G-0687e (R1-27)
-    ap.add_argument("--max-calls", type=int, default=SLICE_CALLS)
-    ap.add_argument("--run-calls", type=int, default=RUN_CALLS)
+    ap.add_argument("--max-calls", type=int, default=OPEN_CALLS)
+    ap.add_argument("--run-calls", type=int, default=OPEN_CALLS)
     args = ap.parse_args(argv)
     stdin, stdout = stdin or sys.stdin, stdout or sys.stdout
     local_token = stdin.readline().strip()  # the local token comes by the pipe, never by argument
@@ -747,7 +750,7 @@ def main(argv=None, stdin=None, stdout=None) -> int:
     except ProxyError as e:
         sys.stderr.write(str(e) + "\n")
         return 2
-    proxy = Proxy(access, secret, local_token, usage_file=args.usage_file, stop_file=args.stop_file, max_calls=max(1, args.max_calls), run_calls=max(1, args.run_calls),
+    proxy = Proxy(access, secret, local_token, usage_file=args.usage_file, stop_file=args.stop_file, max_calls=max(0, args.max_calls), run_calls=max(0, args.run_calls),
                   session_token=session, tokens_file=args.tokens_file)
     server = serve(proxy, 0, ready=lambda port: (stdout.write(LISTEN_LINE % port + "\n"), stdout.flush()))
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown, daemon=True).start())

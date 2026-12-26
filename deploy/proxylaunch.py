@@ -45,7 +45,7 @@ def _read_line(stream, timeout_s):
 
 
 @contextlib.contextmanager
-def running(login_dir, profile=None, max_calls=bedrockproxy.SLICE_CALLS, run_calls=bedrockproxy.RUN_CALLS, stop_line=None, popen=subprocess.Popen, make_token=lambda: secrets.token_urlsafe(24),
+def running(login_dir, profile=None, max_calls=bedrockproxy.OPEN_CALLS, run_calls=bedrockproxy.OPEN_CALLS, stop_line=None, popen=subprocess.Popen, make_token=lambda: secrets.token_urlsafe(24),
             workdir=None, timeout_s=START_TIMEOUT_S, require_root=False, getuid=os.getuid, owner=None, chown=os.chown):
     """Start the proxy, yield `{"env": {URL_ENV, TOKEN_ENV}, "usage_file": path}` and stop it on every way out. Raises ProxyUnavailable (fixed line) when
     `login_dir` is None, the root is required and the launcher is not root, the program does not start, or its first line is not the fixed line.
