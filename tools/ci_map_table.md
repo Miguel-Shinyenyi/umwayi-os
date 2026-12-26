@@ -429,6 +429,8 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0706e_scope_files.py` | `umwayi.json` |
 | `tests/test_g0706e_split_trigger.py` | `tools`, `umwayi.json` |
 | `tests/test_g0706e_wip_commit.py` | `umwayi.json` |
+| `tests/test_g0707b_drain_fix_wait.py` | `umwayi.json` |
+| `tests/test_g0707b_execute_advice.py` | `adapters`, `umwayi.json` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |

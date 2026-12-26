@@ -2917,6 +2917,32 @@ _ROUTE_PAUSE = {"until": 0}  # one deadline for the whole process: a second task
 ROUTE_WORD = "bedrock_route"  # G-0706a (NEW-A-01, NEW-C-01): the redraw word of a builder whose Bedrock route is throttled: another platform takes the work on at once
 ROUTE_PAUSE_BASE_S, ROUTE_PAUSE_MAX_S = 60, 600  # G-0706a: the first shared wait is a minute and doubles for each pause with no answer 200 between (Kubernetes Job back-off, capped at ten minutes as the proxy caps its own wait)
 END_ASK = threading.Event()  # G-0706a (NEW-C-02): set by the loop's end ask (SIGUSR1, `goalloop._drain_signal`): a paused build is released at once
+_DRAIN_FIX = {"left": None}  # G-0707b (NEW-C-02 with Q-1442): while `goalloop._drain_hold` runs a fix try, the seconds-left function of the slice (`_build_left`)
+
+
+@contextmanager
+def drain_fix(left):
+    """G-0707b: a fix try that the drain hold starts after the end ask may wait out a route or usage pause while `left()` (the seconds left of the
+    slice) is above 0, never beyond it. A build that starts new work is still released by the end ask. The mark ends with the block."""
+    _DRAIN_FIX["left"] = left
+    try:
+        yield
+    finally:
+        _DRAIN_FIX["left"] = None
+
+
+def end_ask_stops():
+    """True when the end ask releases a paused run: it is set, and no drain held fix try has slice time left to wait in."""
+    if not END_ASK.is_set():
+        return False
+    left = _DRAIN_FIX["left"]
+    if left is None:
+        return True
+    try:
+        n = left()
+    except Exception:  # noqa: BLE001  a time that cannot be read ends the wait, as the end ask did before
+        return True
+    return n is None or n <= 0
 
 
 def proxy_body_line(reader):
@@ -4313,7 +4339,7 @@ class _Run:
         from umwayi import roleseats
         e = self.env
         for _ in range(int(wait)):
-            if e.stop.is_set() or END_ASK.is_set():
+            if e.stop.is_set() or end_ask_stops():
                 return "signal"
             if kill.stopped(kill.state(self.root)):
                 return "kill"
@@ -4340,7 +4366,7 @@ class _Run:
         self.say(f"Usage limit: the {role} helper of goal {self.goal} stopped at its usage limit. Pause {n} of "
                  f"{usagepause.MAX_PAUSES}: it starts again in {wait // 60} min. No try is counted.")
         for _ in range(wait):
-            if e.stop.is_set() or END_ASK.is_set():  # G-0706a (NEW-C-02): the loop's end ask releases a paused build
+            if e.stop.is_set() or end_ask_stops():  # G-0706a (NEW-C-02): the loop's end ask releases a paused build
                 return "signal"
             if kill.stopped(kill.state(self.root)):
                 return "kill"

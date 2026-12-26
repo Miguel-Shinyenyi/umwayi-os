@@ -3147,6 +3147,16 @@
    "seconds": 6.1,
    "shard": 8
   },
+  "tests/test_g0707b_drain_fix_wait.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 10
+  },
+  "tests/test_g0707b_execute_advice.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 9
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 3

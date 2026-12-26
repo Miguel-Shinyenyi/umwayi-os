@@ -241,6 +241,10 @@ NEXT_STEPS = {
     # G-0705a (E37-06): a refused chain is not an owner matter; the helper retries the same work in the allowed form, in the same run
     "chain": "one command per call, no && ; | > or cd (you are in the worktree); use read and search tools",
 }
+# G-0707b (E37-09): an OpenCode `execute` call (Code Mode) is a shell call to the rules, so the chain rule can refuse its JavaScript (`;`, `|`).
+# The shell advice does not fit it, so that call is told it is the execute tool and which forms are allowed.
+NEXT_STEPS["chain_execute"] = ("you called the `execute` tool (Code Mode) and its code holds a chain character (`&&`, `;`, `|`, `>`): "
+                               "do not use `execute`; use the read and search tools, or one shell command per call")
 CHAIN_RULE_WORD = "no-chain"
 
 
@@ -251,8 +255,8 @@ def _next(step: str, text: str) -> str:
     return f"{text} Allowed next: {NEXT_STEPS[step]}.".strip()
 
 
-def decide(result: CheckResult) -> Verdict:
-    """Exit 0 allow, exit 2 deny, exit 3 ask; anything else is deny. Fail closed at every step."""
+def decide(result: CheckResult, action: dict | None = None) -> Verdict:
+    """Exit 0 allow, exit 2 deny, exit 3 ask; anything else is deny. Fail closed at every step. `action` (optional) only picks the advice text."""
     if result.problem is not None or result.data is None:
         return Verdict(DENY, _next("blocked", f"umwayi: blocked, {result.problem or 'no answer'}."))
     data, code = result.data, result.exit_code
@@ -266,7 +270,8 @@ def decide(result: CheckResult) -> Verdict:
     if code == 2 or answer == "No":
         rid = data.get("rule_id")
         if isinstance(rid, str) and CHAIN_RULE_WORD in rid and _PLAIN.match(rid):  # G-0705a (E37-06): the helper is told the allowed form, not to ask the owner
-            return Verdict(DENY, _next("chain", f"umwayi: No ({who}). {text}".strip()))
+            step = "chain_execute" if isinstance(action, dict) and action.get("platform") == "opencode" and action.get("tool") == "execute" else "chain"
+            return Verdict(DENY, _next(step, f"umwayi: No ({who}). {text}".strip()))
         return Verdict(DENY, _next("no", f"umwayi: No ({who}). {text}".strip()))
     if code == 0 and answer == "Yes":
         return Verdict(ALLOW, f"umwayi: Yes ({who}). {text}".strip())

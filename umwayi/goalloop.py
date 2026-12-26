@@ -1670,7 +1670,8 @@ def _drain_hold(ctx, goal, st):
     if not ready:
         return False
     st.note_once(ctx, ("drain_hold", ready), LINE_SLICE_END_HELD.format(n=ready, left=left))
-    return bool(_retry_failed(ctx, goal, st))
+    with gr.drain_fix(_build_left):  # G-0707b: the end ask is still set, so this fix try may wait out a pause only while slice time is left
+        return bool(_retry_failed(ctx, goal, st))
 
 
 def _retry_failed(ctx, goal, st):
