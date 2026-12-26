@@ -35,6 +35,12 @@ class LoopCase(cs.CmdCase):
 
     def setUp(self):
         super().setUp()
+        # G-0698: run_loop stamps the module wide _BEGUN and _RUNS; an earlier test of the same process must not leave a short slice or
+        # measured runs that change the start floor of this one.
+        begun, runs = goalloop._BEGUN[:], goalloop._RUNS[:]
+        goalloop._BEGUN[0], goalloop._BEGUN[1] = None, 0.0
+        del goalloop._RUNS[:]
+        self.addCleanup(lambda: (goalloop._BEGUN.__setitem__(slice(None), begun), goalloop._RUNS.__setitem__(slice(None), runs)))
         self.started = []
         self.published = []
         self.trace = []

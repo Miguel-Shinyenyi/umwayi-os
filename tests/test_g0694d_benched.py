@@ -56,8 +56,10 @@ class Redraw(unittest.TestCase):
         fake.__dict__["_last_run"] = {"builder": (100, res)}
         git = NS(status=lambda root, path: [])
         gr._Run.note_fast_no_commit(fake, git, "wt", str(self.root))
-        self.assertIn("u-aider", roleseats.out_today(self.root, now=NOW + 3 * 3600))
-        self.assertNotIn("u-aider", roleseats.out_today(self.root, now=NOW + 4 * 3600 + 60))
+        # G-0698: the note writes its mark with the real clock; NOW is the import time, which can be minutes before this test runs on CI
+        begun = int(time.time())
+        self.assertIn("u-aider", roleseats.out_today(self.root, now=begun + 3 * 3600))
+        self.assertNotIn("u-aider", roleseats.out_today(self.root, now=int(time.time()) + 4 * 3600 + 60))
         got, _stub = self.go("builder", "u-aider", ["u-b-build"])
         self.assertEqual(got, "u-b-build")
 

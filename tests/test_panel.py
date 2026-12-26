@@ -349,6 +349,7 @@ class ShadowTests(unittest.TestCase):
         """The first real vote (the plan of G-0062, 2026-12-12) gave only the word fix: nobody could tell which judge
         rejected, or why."""
         self.answers = {"muse-code": ["reject"], "opencode": ["reject"]}
+        self.facts["paths"] = ["tests/test_a.py"]  # G-0698: a docs only change is never rejected tests_missing
         row = self.judge()
         self.assertEqual([(v["agent"], v["verdict"], v["codes"], v["line"]) for v in row["votes"]],
                          [(a, "reject", ["tests_missing"], "x") for a in row["judges"]])

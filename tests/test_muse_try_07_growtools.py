@@ -93,6 +93,8 @@ class GrowToolsCase(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root = make_planted_project(Path(self._tmp.name) / "planted")
         (self.root / "main-goal.md").write_text(SHOP_GOAL, encoding="utf-8")
+        # G-0698: the public mark counts only for a root whose git origin is the hub or umwayi-os (umwayi/publicroot.py)
+        subprocess.run(["git", "remote", "add", "origin", "https://github.com/Miguel-Shinyenyi/umwayi-os.git"], cwd=self.root, check=True)
         self.work = Path(self._tmp.name) / "work"
         self.work.mkdir()
         self.out = []
@@ -364,6 +366,9 @@ class KeepSaveTests(GrowToolsCase):
 
     def test_keep_behind_runs_no_pass(self):
         _, clone = make_behind_clone(self._tmp.name)
+        # G-0698: --save-asks needs a public root: its origin must be the hub or umwayi-os (the remote refs stay, so it is still behind)
+        subprocess.run(["git", "-C", str(clone), "remote", "set-url", "origin",
+                        "https://github.com/Miguel-Shinyenyi/umwayi-os.git"], check=True)
         saved = Path(self._tmp.name) / "saves"
         code = maingoal.keep(clone, rounds=1, out=self.out.append, sleep=lambda s: None,
                              run=self.fake, save_asks=str(saved))
