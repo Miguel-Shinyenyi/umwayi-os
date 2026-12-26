@@ -2857,6 +2857,31 @@
    "seconds": 6.1,
    "shard": 4
   },
+  "tests/test_g0700a_limits.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 4
+  },
+  "tests/test_g0702a_fix_conflict.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 7
+  },
+  "tests/test_g0702a_free_restarts.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 6
+  },
+  "tests/test_g0702a_outside_patches.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 8
+  },
+  "tests/test_g0702b_unmatched_calls.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 10
+  },
   "tests/test_g0702c_audit_once.py": {
    "estimated": true,
    "seconds": 6.1,
@@ -2883,6 +2908,26 @@
    "shard": 9
   },
   "tests/test_g0702c_tree_halted.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 3
+  },
+  "tests/test_g0702d_judge_reason_clock.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 9
+  },
+  "tests/test_g0702e_proxy_body_throttle.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 5
+  },
+  "tests/test_g0702f_driver_budget.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 1
+  },
+  "tests/test_g0702g_lines.py": {
    "estimated": true,
    "seconds": 6.1,
    "shard": 3
