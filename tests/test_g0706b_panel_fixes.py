@@ -256,7 +256,7 @@ class AmendFixtures(Planted):
             self.addCleanup(p.stop)
         self.silent = set()
 
-    def record_vote(self, root, aid, judges, texts, nonce, today=None, now=None, send=None):
+    def record_vote(self, root, aid, judges, texts, nonce, today=None, now=None, send=None, same_platform_ok=False):
         self.voted = (judges, texts)
         return {"id": aid, "status": amend.ACCEPTED}
 

@@ -416,6 +416,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0705_cwd_rules.py` | `adapters`, `rules.yaml` |
 | `tests/test_g0705a_chain_block.py` | `adapters`, `umwayi.json` |
 | `tests/test_g0705d_never_shapes.py` | `adapters`, `rules.yaml` |
+| `tests/test_g0705e_slice_end.py` | `umwayi.json` |
 | `tests/test_g0705f_loop.py` | `tools`, `umwayi.json` |
 | `tests/test_g0705g_flow_chat_to_pr.py` | `tools`, `umwayi.json` |
 | `tests/test_g0705g_stopped_exit.py` | `tools`, `umwayi.json` |
@@ -432,6 +433,12 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0706e_wip_commit.py` | `umwayi.json` |
 | `tests/test_g0707b_drain_fix_wait.py` | `umwayi.json` |
 | `tests/test_g0707b_execute_advice.py` | `adapters`, `umwayi.json` |
+| `tests/test_g0709p1_panel_owner_files.py` | `umwayi.json` |
+| `tests/test_g0710a_already_done.py` | `umwayi.json` |
+| `tests/test_g0710b_panel_approve_refusal.py` | `umwayi.json` |
+| `tests/test_g0711b_t2.py` | `umwayi.json` |
+| `tests/test_g0711d_int_repairs.py` | `umwayi.json` |
+| `tests/test_g0711t3_report_ran.py` | `umwayi.json` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |

@@ -74,7 +74,7 @@ except ImportError:  # for example on Windows
 RUN_LOCK_REL = ".umwayi/goal.run.lock"  # G-0063: held for a whole run, so a second run on the same root is refused
 PLAN_LOCK_REL = ".umwayi/goal.plan.lock"  # G-0120: held for a whole planning run, so there are never two at once
 REPAIR_LOCK_REL = ".umwayi/goal.repair.lock"  # G-0102: held for a whole repair, so there are never two at once
-LOCK_TRIES = 100  # a record write waits this many times for the goal lock (another command holds it for a moment)
+LOCK_TRIES = 180  # a record write waits this many times for the goal lock (another command holds it for a moment). E38-35: 180 x 0.1 s = 18 s, as long as the logbook wait it follows (`goalstate.BUSY_TRIES` 6 x 3 s); 100 x 0.1 s = 10 s lost a 42 s run to "NOT counted (record)"
 LOCK_WAIT_S = 0.1
 _CONTEXT_CACHE: dict = {}  # G-0694e (S1-18): (root, may see the main goal) -> (monotonic time, the names of the blocks that gave nothing)
 CONTEXT_CACHE_S = 600.0
@@ -1323,6 +1323,22 @@ def plan_share_lines(root, goal, packets) -> list:
             "goals build one after the other." for other, files in found[:3] if all(isinstance(f, str) and f.isprintable() for f in files)]
 
 
+def plan_only_gap_text(goal_text, packets) -> bool:
+    """G-0711b (E38-30, e2e38: five plans from gap rows only reworded `gapfeed.py` and `goalloop.py`, none made the stuck task pass): True when the
+    goal text is a gap row whose task ended as `already_done` (`gapfeed.ALREADY_DONE_MARK`) and every file of every task of the plan is one of
+    `gapfeed.GAP_TEXT_FILES` or a test file of them. Such a plan cannot close the task. False for any other plan and for a plan with no file. Never raises."""
+    try:
+        from umwayi import gapfeed  # late
+        if not isinstance(goal_text, str) or gapfeed.ALREADY_DONE_MARK not in goal_text:
+            return False
+        files = [f for p in packets or () for f in p.files]
+        if not files:
+            return False
+        return all(f in gapfeed.GAP_TEXT_FILES or (f.startswith("tests/") and any(o in Path(f).name for o in ("gapfeed", "goalloop", "gap_"))) for f in files)
+    except Exception:  # noqa: BLE001  a plan the rule cannot read stands
+        return False
+
+
 def plan_fault_lines(worktree, packets, goal_text=""):
     """The data block that sends a plan back to the planner once: the fixed fault lines (`planfiles.faults`) of its
     tasks, or [] when the plan has no hard fault. Only a listed file that is not in the tree and that the task does
@@ -2106,10 +2122,14 @@ def _cap_reading(u, platform, cap):
     return budget.cap_doomed_reading(u, platform, units.limit_micros(cap))
 
 
-def cause_of_exit(code, saw_timeout=False, saw_budget=False, role="builder"):
+def cause_of_exit(code, saw_timeout=False, saw_budget=False, role="builder", why=None):
     """The cause for the exit code of `agent run` that is not 0 (W9.R7.8): 3 asks the owner, 2 fails the run, 64 is a
     config problem. Anything else (a signal, 1, a code that `agent run` never gives) fails the run: closed. A failing exit
-    of the tester or the check is named by its role (F2 of G-0012), so it is not reported as the builder's."""
+    of the tester or the check is named by its role (F2 of G-0012), so it is not reported as the builder's.
+    G-0711b (E38-20, e2e38: `exit cause: log_fault` was counted as `agent_exit_2` and used the third fix try): `why` is the fixed word of
+    `refusalnote.exit_word`; exit 2 with `log_fault` is the cause `log_fault`, an uncounted fix try (`_FixRun.move`) that restarts free."""
+    if code == 2 and why == "log_fault" and role == "builder":
+        return "log_fault"
     if code == 3:
         return "task_budget_spent" if saw_budget else "agent_exit_3"
     if code == 64:
@@ -2911,7 +2931,8 @@ def _helper_last_words(reader):
 PROXY_BODY_CAUSE = "proxy_body"  # G-0703b (Q-1443): a run that ended on the Bedrock proxy's refusal of its request body
 PROXY_BODY_START = "Bedrock proxy: the body is over"  # the lines of `deploy/bedrockproxy.py` for a body over the outer limit or the model cap
 PROXY_BODY_HAS = "is missing or too big"  # the old line for every body refusal; Aider prints it as its last error
-CAP_PARK_CAUSE = "worktree_cap_wait"  # G-0703b (Q-1434): in shadow mode a task met the cap of worktrees: it stays queued for the next slice
+PROXY_BODY_LOG = "Bedrock proxy refused body:"  # G-0710a (E38-04): the one log line of `deploy/bedrockproxy.refused_body` (`status 413, N bytes, limit M bytes`)
+CAP_PARK_CAUSE ="worktree_cap_wait"  # G-0703b (Q-1434): in shadow mode a task met the cap of worktrees: it stays queued for the next slice
 ROUTE_PAUSE_ROLE = "bedrock route"  # G-0703b (Q-1444): the role word of the one pause entry of a throttled Bedrock route
 _ROUTE_PAUSE = {"until": 0}  # one deadline for the whole process: a second task that meets the same throttle waits for it and prints no second line
 ROUTE_WORD = "bedrock_route"  # G-0706a (NEW-A-01, NEW-C-01): the redraw word of a builder whose Bedrock route is throttled: another platform takes the work on at once
@@ -2957,7 +2978,7 @@ def proxy_body_line(reader):
             # G-0704b (E36-35, reproduced with real Aider 0.86.2): a terminal of 80 columns wraps Aider's error line in two, `... "Bedrock proxy: the` and
             # `body is over the outer limit ...`, so the line and the one before it are read together as well.
             for text in ((lines[i], lines[i - 1] + " " + lines[i]) if i else (lines[i],)):
-                refusal = PROXY_BODY_START in text or PROXY_BODY_HAS in text
+                refusal = PROXY_BODY_START in text or PROXY_BODY_HAS in text or PROXY_BODY_LOG in text  # G-0710a: the proxy's own log line counts too
                 if refusal or "bedrock proxy:" in text.lower():
                     return (gs.last_line_words([text], 200) or text[:200]) if refusal else None
         return None
@@ -4233,10 +4254,12 @@ class _Run:
         for line in roleseats.skip_lines(self.root, [a.name for a in loaded], now=now):  # G-0585: a switched off CLI is said once per draw (and never drawn: `eligible`)
             if roleseats.LINE_OFF_WHY in line:  # G-0686d: the words now carry who switched it off after them
                 self.say(line)
-        for name in roleseats.eligible(self.root, "guide" if role in ("guide", "check") else role):
+        for name in roleseats.eligible(self.root, "guide" if role in ("guide", "check") else role, now=now):  # G-0710c: the env clock, as the marks were written
             other = agents.find(loaded, name)
-            if name == agent or other.platform == old.platform or name in keep:
+            if name == agent or name in keep:
                 continue
+            if other.platform == old.platform and redraw in ("sign_in", "payment_required"):
+                continue  # G-0710c: a sign in or a payment is the login of the whole helper; every other cause leaves its sibling agents drawn (a usage limit has benched the ones that share its quota: `draw_gone`)
             if redraw == ROUTE_WORD and name in roleseats.bedrock_names(self.root):
                 continue  # G-0706a: the whole Bedrock route is throttled, so no Bedrock agent takes the work
             if role == "tester" and name == self.agent_of("builder"):
@@ -4248,7 +4271,9 @@ class _Run:
             return None
         helper_of = {a.name: a.platform for a in loaded}.get
         kind = "guide" if role in ("guide", "check") else role
-        ordered = roleseats.lru(self.root, kind, names, helper_of)
+        ordered = roleseats.swap_order(self.root, kind, names, helper_of, agent)  # G-0710c: another helper first, then another agent of the helper that stopped
+        if names and not [n for n in names if helper_of(n) != old.platform]:
+            self.say(f"Draw: helpers short: no other helper is free for the {kind} swap, so another agent of {old.platform} takes it (drawing by agent).")
         if kind == "builder" and redraw is None:  # G-0686d (R2-31, e2e 34: every limit swap went to a gpt-oss builder): a swap continues work in progress, so an agent that does not run on Bedrock goes first; a fresh draw keeps the Bedrock weight of G-0583
             spend = roleseats.bedrock_names(self.root)
             if old.name not in spend:
@@ -4897,7 +4922,8 @@ class _Run:
     def after_exit(self, res, role="builder"):
         if res.code != 0:
             self.end_on_proxy_body(role, res)  # G-0703b (Q-1443): a refused body is the proxy's limit; no readiness mark, no network class
-            cause = cause_of_exit(res.code, res.reader.saw_timeout, res.reader.saw_budget, role)
+            word = refusalnote.exit_word(res.code, list(getattr(res.reader, "tail", None) or []) + list(getattr(res.reader, "err_tail", None) or []), getattr(res.reader, "usage", None) is not None) if res.code == 2 else None
+            cause = cause_of_exit(res.code, res.reader.saw_timeout, res.reader.saw_budget, role, why=word)  # G-0711b (E38-20)
             # Q-0189: the exit code itself, which the cause word hides (2, 1, a signal), in the owner's why file
             klass = _exit_class_of(res)
             self.keep_why([f"{role} helper ended with exit code {res.code if isinstance(res.code, int) else 'none'} ({cause})",
@@ -4907,7 +4933,6 @@ class _Run:
             _bench_refused_repeats(self, role, outcome)  # G-0687c (R3-10)
             self.say(f"Goal {self.goal} task {self.task}: the {role} run ended with exit code "
                      f"{res.code if isinstance(res.code, int) else 'none'} ({cause}, exit class {klass}).")  # G-0430: the class word, never the text
-            word = refusalnote.exit_word(res.code, list(getattr(res.reader, "tail", None) or []) + list(getattr(res.reader, "err_tail", None) or []), getattr(res.reader, "usage", None) is not None) if res.code == 2 else None
             if word:  # G-0574: why umwayi gave exit 2, a fixed word; `goal report` shows it
                 self.keep_why([refusalnote.EXIT_CAUSE_LINE % (role, word)])
             for line in gf.exit_cause_lines(self.root, self.goal, self.task, role, self.agent_of(role), cause, res.code, getattr(res.reader, "tail", None),
@@ -4968,7 +4993,7 @@ class _Run:
             why, tail = found if found else ("exit_2", "")
             if why == "usage_limit":
                 if roleseats.until_of(tail, now):
-                    roleseats.mark_out_shared(self.root, name, until=roleseats.until_of(tail, now), now=now)  # G-0686d: the limit is of the login and model
+                    roleseats.mark_out_shared(self.root, name, until=roleseats.until_of(tail, now), now=now, text=tail)  # G-0686d: the limit is of the login and model
                 else:
                     modelturn.note_usage_limit(self.root, name, str(self.env.when())[:10], platform=platform, text=tail, now=now)
             roleseats.mark_not_ready(self.root, name, why, tail, now=now, cli=platform)
@@ -5033,7 +5058,7 @@ class _Run:
                 research.keep_pins(self.root, self.research_topic(), got, self.env.when()[:10])
             if got:  # CI fix: no pin files, no line (a "0 test file(s)" line led the output of a fix try and hid its result)
                 self.say(f"Goal {self.goal} task {self.task}: {len(got)} test file(s) pin the files of this task"
-                         f", first {got[0]['test']}:{got[0]['line']}.")
+                         f", first {got[0]['test']}:{got[0]['line']} ({got[0].get('kind', '?')}, matched the task file {got[0].get('file') or '?'}).")  # E38-37: the file that matched, not only the test
         except Exception:  # noqa: BLE001
             got = []
         self.__dict__["_pins"] = got
@@ -5455,14 +5480,20 @@ class _Run:
         if self.commit_now(git, path, root):  # Q-r4: a confined builder cannot commit; the supervisor does
             self.say(f"Goal {self.goal} task {self.task}: the builder could not commit itself, so umwayi committed its work.")
         if git.count_ahead(root, path, self.base) < 1:
+            self.end_on_proxy_body("builder")  # G-0710a (E38-04): first: a builder whose every call the proxy refused changed nothing, and that is no satisfied task
             if _Run.satisfied_without_change(self, git, path, root):  # R1-05: the task is already satisfied: the builder is not blamed or benched
+                if self.claim_untrusted():  # G-0710a (E38-03): a tester or check failed this task last: the claim is not believed
+                    line = self.untrusted_line()
+                    self.say(line)
+                    self.keep_why([f"outcome: {line}"])
+                    _note_result(self, "builder", agentresults.OK, amend=True)
+                    self.finish("already_done_untrusted")
                 self.keep_why([f"outcome: {gp.ALREADY_DONE_SENTENCE}", "the checks of the task pass on the tree as it is"])
                 self.say(f"Goal {self.goal} task {self.task}: builder {self.builder_now()} changed nothing because every file the task lists is "
                          "there and every check of the task that umwayi can run passes, so the task is already satisfied. The builder stays in the draw.")
                 _note_result(self, "builder", agentresults.OK, amend=True)
                 self.satisfied_swap = True  # G-0687c (R1-05): a fix try that ends this way is not a failed try (`_FixRun.move`)
                 self.finish("already_done")
-            self.end_on_proxy_body("builder")  # G-0703b (Q-1443): the proxy refused the request body; not a no_commit, no bench
             self.note_fast_no_commit(git, path, root)
             self.note_helper_denied()  # G-0659: a denial records itself and ends the task
             _note_result(self, "builder", "no_commit", amend=True)  # G-0659: exit 0 and no commit is a failed builder run
@@ -5473,6 +5504,8 @@ class _Run:
         diff = git.changed(root, path, self.base) if self.resume_tip is None \
             else git.changed_between(root, self.base, self.resume_tip)
         changed = [p for _code, p in diff]
+        if not changed:
+            self.end_on_proxy_body("builder")  # G-0711d (Q1 edge): exit 0 after a commit that changed nothing, and the proxy's refusal is the last line it printed
         # G-0339: a guarded file that the panel approved for this task and this exact path is as good as the task's own
         extra = guardask.approved_paths(self.root, f"{self.goal}-{self.task}", self.env.when()) if guardask.enabled() else ()
         bad = gp.scope_violations(changed, self.packet.files, own=tuple(self.own or ()) + extra if extra else self.own)
@@ -6050,6 +6083,7 @@ class _Run:
         self.check_cited()  # G-0689b: a research id the builder cited must be in the store
         if "fail" in words:
             self.fail_note = fail_note(self.packet.checks, [(n, e) for n, v, e in parsed.value if v == "fail"])  # G-0537
+            self.end_on_proxy_body("builder")  # G-0711d (Q1 edge): a builder that exited 0 with its last call refused left work that cannot pass: the cause is the size of the request
             self.finish("check_failed")
         if "unclear" in words:
             self.finish("check_unclear")
@@ -6199,6 +6233,8 @@ STORY_REFUSALS_MAX = 2  # G-0688b: the builder's story of a task is refused this
 FREE_RESTARTS = 3  # G-0702a (E36-09): a task has at most this many fix tries in a row that end uncounted (any cause) and start again by itself; the next one counts as failed
 FREE_WAIT_S = 10  # G-0702a: the wait before a free restart, doubled each time (10, 20, 40 s), as a Kubernetes Job doubles its back-off
 FREE_NOT_RESTARTS = ("", "state", "record", "worktree_cap", gf.CAP_CAUSE, "worktree_not_clean", "tree_not_clean", "no_commit", "kill_switch", "signal_received", "usage_limit")  # not a restart, or bounded by its own count
+ALREADY_DONE_FREE = 3  # G-0710a (E38-13): a task has at most this many already_done fix tries that start again free, over its whole life: `fix_try` events do not reset the count (Kubernetes Job backoffLimit counts failures per Job, never per restart)
+UNTRUSTED_REASONS = ("tests", "tester", "check")  # G-0710a (E38-03): a task whose last failure was a tester or check failure: a builder's "already satisfied" is not believed
 SATISFIED_FREE = 2  # G-0687c: a task found satisfied is a free (not counted) fix try while its log holds fewer than this many `failed (empty)` moves
 FIX_DATA_BEGIN = "-----BEGIN FIX DATA-----"
 FIX_DATA_END = "-----END FIX DATA-----"
@@ -6749,6 +6785,32 @@ class _FixRun(_Run):
         return sum(1 for e in events if isinstance(e, dict) and e.get("kind") == "state" and isinstance(e.get("data"), dict)
                    and e["data"].get("to") == "failed" and e["data"].get("reason") == "empty")
 
+    def already_done_free_runs(self):
+        """G-0710a (E38-13: `Fix tries: 0 (0 failed)` after the third free restart and the cycle began again, 100 UU a try): how many free restarts
+        of the cause already_done the task's own log holds in all. Unlike `free_restart_streak` no `fix_try` event resets it."""
+        return sum(1 for e in self.read_fix_events() if isinstance(e, dict) and e.get("kind") == goallog.FREE_RESTART_KIND
+                   and isinstance(e.get("data"), dict) and e["data"].get("cause") == "already_done")
+
+    def claim_untrusted(self):
+        """G-0710a (E38-03): True when the builder's "already satisfied" is not to be believed: this is a fix try and the last failure of the task was
+        a tester or check failure (`UNTRUSTED_REASONS`). Its checks failed on the tree the builder left as it was, so a claim that nothing is left
+        does not answer them. Never raises."""
+        try:
+            origin = getattr(self, "origin", None)
+            return bool(getattr(self, "fix_started", False) and origin and origin[0] == "failed" and origin[1] in UNTRUSTED_REASONS)
+        except Exception:  # noqa: BLE001
+            return False
+
+    def untrusted_line(self):
+        """The one line of a refused claim: names the checks the tester called fail or unclear in its last run, or the reason word. Never raises."""
+        try:
+            bad = gf.bad_checks(self.read_fix_events(), len(self.packet.checks))
+        except Exception:  # noqa: BLE001
+            bad = []
+        what = ("check " + ", ".join(str(n) for n in bad) + " failed") if bad else f"the last failure of the task was {self.origin[1]}"
+        return (f"Goal {self.goal} task {self.task}: builder {self.builder_now()} says the task is already satisfied and changed nothing, but {what} "
+                "in the last run of its checks. The claim is not trusted, so this fix try is counted.")
+
     def rotated_builder(self):
         """The builder of this fix try when it goes to another helper, else None. The last two failed tries share a
         repeatable cause and detail (goalfix.repeat_cause) and some other known builder may build: the next one in
@@ -6915,7 +6977,7 @@ class _FixRun(_Run):
         if (self.fix_started and new == "failed" and not self.try_done and getattr(self, "satisfied_swap", False)
                 and self.origin[0] == "failed" and self.origin[1] in gp.REASONS["failed"]
                 and next((d.get("word") for name, d in kw.get("facts") or () if name == "cause"), None) == "already_done"
-                and self.satisfied_runs() < SATISFIED_FREE):
+                and self.satisfied_runs() < SATISFIED_FREE and self.already_done_free_runs() < ALREADY_DONE_FREE):  # G-0710a: also bounded over the whole life
             # G-0687c (R1-05): the builder found the task satisfied (its files are there and every check that umwayi can run passes). No
             # builder is at fault, so this try is not counted and the task keeps its state. Bounded: the failed outcomes of the task that
             # ended `empty` so far (the build and the free tries) are counted, and from SATISFIED_FREE on a try counts as any other.
@@ -6924,6 +6986,13 @@ class _FixRun(_Run):
             return super().move("failed", self.origin[1], facts=[("cause", {"word": "already_done"})])
         b = kw.get("blocked") if isinstance(kw.get("blocked"), dict) else None  # the live block of this try, if any
         said = next((d.get("word") for name, d in kw.get("facts") or () if name == "cause"), None)
+        if (self.fix_started and new == "failed" and said == "log_fault" and not self.try_done
+                and self.origin[0] == "failed" and self.origin[1] in gp.REASONS["failed"]):
+            # G-0711b (E38-20, e2e38 G-M0129 T-01: the logbook lock failed a 60 s run and the try counted as the third `agent_exit_2`, so the task went to
+            # goal creation): umwayi's own logbook is not the builder's fault. No `fix_try` event; `run_fix_try` bounds the restarts with FREE_RESTARTS.
+            self.try_done = True
+            self.say(f"Goal {self.goal} task {self.task}: the logbook could not be written (log_fault), so this fix try is NOT counted and starts again by itself.")
+            return super().move("failed", self.origin[1], facts=[("cause", {"word": "log_fault"})])
         if (self.fix_started and new == "needs owner" and said == BLOCKED_CAUSE and b is not None and not self.try_done
                 and self.origin[0] == "failed" and self.origin[1] in gp.REASONS["failed"] and self.unmatched_in_shadow(b)):
             # R1-03, R2-01, R3-04 (e2e34: `sed`, `unlink`, `git` of builders on platforms with no rules ended fix tries 1 to 3): no rule blocked
@@ -8159,6 +8228,8 @@ class _PlanRun(_Run):
         if word is None:
             res, word = self.replan_for_faults(res, nonce, argv, agent, platform, repo, feedback, sizes, places)
         if word is None:
+            res, word = self.replan_for_gap_text(res, nonce, argv, agent, platform, repo, feedback, sizes, places)  # G-0711b (E38-30)
+        if word is None:
             res, word = self.replan_for_overlap(res, nonce, argv, agent, platform, repo, feedback, sizes, places)  # G-0689a (R2-23)
         if word is None:
             self.note_run_ok("guide")  # G-0575: a plan that parsed ends the readiness mark of its guide
@@ -8364,29 +8435,97 @@ class _PlanRun(_Run):
         cap, before = self.replan_cap(agent, platform, res.spent_uu)
         if cap is None:
             return first_res, None
-        self.say("The plan changes a file that another open goal changes. Asking the guide once more to make it one goal.")
-        argv = list(argv)
-        argv[argv.index("--cap-uu") + 1] = str(cap)
-        argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
-        prompt = planning_prompt(self.g["text"], nonce, repo, list(feedback) + lines, sizes, places,
-                                 own=_planning_own_display(self.root), test_command=_project_command(self.root), **self.replan_extras(agent))
-        res = self.run_child("guide", argv, prompt, None, cap, before, agent, None)
+        named = self.overlap_goals(first)
+        self.say(f"The plan changes a file that {named} changes. Asking the guide once more to make it one goal.")  # G-0711b (E38-32): the line names the goal
+        spent = int(first_res.spent_uu or 0)
         kept = {name: getattr(self, name, None) for name in
                 ("refused_context", "refused_protected", "refused_ruled", "refused_shape", "refused_ask", "refused_size", "refused_exit",
                  "refused_requests", "refused_max_turns", "refused_last")}
-        spent = int(first_res.spent_uu or 0) + int(res.spent_uu or 0)
-        word = self.plan_word(res, nonce)
-        if word is not None:
-            said = self.second_reply_line(word, "the first valid plan stands")  # G-0706c (E37-19, Q-1489): the refusal word of the second answer
+        third = False
+        asks = (("make it one goal", list(feedback) + lines),
+                ("add it as a task of the open goal", list(feedback) + lines + self.overlap_add_lines(first)))  # G-0711b (E38-32): a third ask when the second answer is unusable
+        for number, (_what, extra) in enumerate(asks):
+            if number:
+                cap, before = self.replan_cap(agent, platform, spent)
+                if cap is None:
+                    break
+                self.say(said.replace("so the first valid plan stands", f"so it is asked a third time to add the change as a task of {named}"))
+            argv = list(argv)
+            argv[argv.index("--cap-uu") + 1] = str(cap)
+            argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
+            prompt = planning_prompt(self.g["text"], nonce, repo, extra, sizes, places,
+                                     own=_planning_own_display(self.root), test_command=_project_command(self.root), **self.replan_extras(agent))
+            res = self.run_child("guide", argv, prompt, None, cap, before, agent, None)
+            spent += int(res.spent_uu or 0)
+            word = self.plan_word(res, nonce)
+            if word is None:
+                return dataclasses.replace(res, spent_uu=spent), None
+            said = self.second_reply_line(word, "the first valid plan stands")  # G-0706c (E37-19, Q-1489): the refusal word of the answer
             self.packets = first
             for name, value in kept.items():
                 if value is None:
                     self.__dict__.pop(name, None)
                 else:
                     setattr(self, name, value)
-            self.say(said)
-            return dataclasses.replace(first_res, spent_uu=spent), None
-        return dataclasses.replace(res, spent_uu=spent), None
+            third = bool(number)
+        self.say(said.replace("second answer", "third answer") if third else said)
+        return dataclasses.replace(first_res, spent_uu=spent), None
+
+    def replan_for_gap_text(self, res, nonce, argv, agent, platform, repo, feedback, sizes, places):
+        """G-0711b (E38-30): a plan from a gap row whose task ended as `already_done` that only changes gapfeed or goalloop text (`plan_only_gap_text`)
+        goes back to the guide ONCE, with the stuck task named and the ask to make it pass or close it. A second plan that is still only text, or a
+        second answer that is not usable, refuses the plan as `unclear` (no plan, no goal for nothing). The budget left must cover the second run, else the
+        plan is refused at once. Returns (res, word)."""
+        first, first_res = getattr(self, "packets", None), res
+        text = self.g.get("text") or ""
+        if not first or not plan_only_gap_text(text, first):
+            return res, None
+        agent, platform, argv = self.current_guide(agent, platform, argv)
+        cap, before = self.replan_cap(agent, platform, res.spent_uu, stands="the plan is refused")
+        if cap is None:
+            self.say("The plan only changes gapfeed or goalloop text and the stuck task is already done, so it is refused.")
+            return first_res, "unclear"
+        self.say("The plan only changes gapfeed or goalloop text, but the stuck task ended as already_done. Asking the guide once more to close that task or make it pass.")
+        line = ("The plan only rewords gapfeed or goalloop text. The stuck task of the row ended as already_done: the builder changed nothing and every file "
+                "is there. Plan one task that closes the stuck task, or that makes the check which still fails pass. Do not list only umwayi/gapfeed.py or umwayi/goalloop.py.")
+        argv = list(argv)
+        argv[argv.index("--cap-uu") + 1] = str(cap)
+        argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
+        prompt = planning_prompt(text, nonce, repo, list(feedback) + [line], sizes, places,
+                                 own=_planning_own_display(self.root), test_command=_project_command(self.root), **self.replan_extras(agent))
+        second = self.run_child("guide", argv, prompt, None, cap, before, agent, None)
+        spent = int(first_res.spent_uu or 0) + int(second.spent_uu or 0)
+        word = self.plan_word(second, nonce)
+        if word is None and not plan_only_gap_text(text, getattr(self, "packets", None)):
+            return dataclasses.replace(second, spent_uu=spent), None
+        self.packets = None
+        self.say("The guide's second plan again only changes gapfeed or goalloop text, so the plan is refused (unclear)." if word is None else
+                 f"The guide's second answer was not usable ({word}), so the plan is refused (unclear).")
+        return dataclasses.replace(second, spent_uu=spent), "unclear"
+
+    def overlap_goals(self, packets) -> str:
+        """G-0711b (E38-32): `goal G-M0142 (umwayi/gapfeed.py)` for the open goals the plan shares a file with, up to three, else `another open goal`. Never raises."""
+        try:
+            from umwayi import goalfiles  # late: goalfiles imports this module
+            mine = goalfiles.counted({f for p in packets or () for f in p.files}) or set()
+            found = goalfiles.plan_overlap_of(self.root, self.goal, mine, gs.view(self.root)) if mine else []
+            parts = [f"goal {other} ({', '.join(files)})" for other, files in found[:3] if all(isinstance(f, str) and f.isprintable() for f in files)]
+            return " and ".join(parts) if parts else "another open goal"
+        except Exception:  # noqa: BLE001
+            return "another open goal"
+
+    def overlap_add_lines(self, packets) -> list:
+        """G-0711b (E38-32): the third ask: one fixed line for each open goal that shares a file with the plan, asking to plan the change as one more
+        task of that goal (its files stay with that goal; this plan lists the task and nothing the goal does not already change). Never raises."""
+        try:
+            from umwayi import goalfiles  # late
+            mine = goalfiles.counted({f for p in packets or () for f in p.files}) or set()
+            found = goalfiles.plan_overlap_of(self.root, self.goal, mine, gs.view(self.root)) if mine else []
+        except Exception:  # noqa: BLE001
+            return []
+        return [f"The last two plans listed {', '.join(files)}, which goal {other} still changes. Do not make another goal for it: plan this change as ONE more "
+                f"task of goal {other}, naming goal {other} in the task, and list in it only the files of that change." for other, files in found[:3]
+                if all(isinstance(f, str) and f.isprintable() for f in files)]
 
     def replan_extras(self, agent) -> dict:
         """G-0706c (E37-19, Q-1489: the second guide answer of `replan_for_overlap` and `replan_for_faults` was never usable, four times of four in e2e37): the

@@ -108,8 +108,31 @@ def fault_words(exc) -> str:
     return f"{name} errno {errno}" if errno is not None else name
 
 
+TERM_GRACE_S = 20  # G-0711d (E38-42): the wait between SIGTERM and SIGKILL when a run passes its timeout (as a pod's grace period does)
+
+
 def _run(argv, **kw):
-    return subprocess.run(_found(argv), check=False, **kw).returncode
+    """The exit code of `argv`. G-0711d (E38-42): with a `timeout` the child gets SIGTERM first, so the driver's handler says the end lines, and
+    SIGKILL only after `TERM_GRACE_S` s; `subprocess.run(timeout=)` sent SIGKILL at once, so that handler never ran. The timeout still raises
+    `subprocess.TimeoutExpired`, as before."""
+    timeout = kw.pop("timeout", None)
+    if timeout is None:
+        return subprocess.run(_found(argv), check=False, **kw).returncode
+    proc = subprocess.Popen(_found(argv), **kw)
+    try:
+        return proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.terminate()
+        try:
+            proc.wait(timeout=TERM_GRACE_S)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        raise
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        raise
 
 
 def user_exists(name: str) -> bool:
@@ -1076,6 +1099,21 @@ def signin_gap(project, root, missing, now, out, chown=os.chown, owner=None) -> 
     return queued
 
 
+_ABOUT_HOURS = re.compile(r"in about (\d{1,4}) h")
+
+
+def usage_hold_s(why) -> int:
+    """E38-18: how long a helper that a probe read as out of free usage stays out of every draw. `why` is the `(cause, detail, seconds)` of
+    `umwayi/failcause.py`: a detail `in about N h` gives N hours (at least an hour, at most seven days); no reset time gives a day."""
+    m = _ABOUT_HOURS.fullmatch(str(why[1])) if isinstance(why, (tuple, list)) and len(why) > 1 else None
+    return min(7 * 24, max(1, int(m.group(1)))) * 3600 if m else roleseats_day_s()
+
+
+def roleseats_day_s() -> int:
+    from umwayi import roleseats
+    return roleseats.DAY_S
+
+
 def signin_marks(project, states, out, load=None, chown=os.chown, now=None, probe=None, environ=None, direct=False, absent=(), said=None, early=False, told=None) -> list:
     """G-0578 (owner: the rotator checks for a missing sign in and does not assign it). `states` is the answer `signin_report` already
     got from each CLI's own status command (exit code only, no model call, no output read): False marks every agent of that CLI
@@ -1117,7 +1155,8 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None, prob
         wrote = False
         for cli, state in states.items():
             if isinstance(state, str):  # G-0655: out of free usage (a 402): a usage limit mark, never a sign in mark or a notice
-                done = [roleseats.mark_not_ready(root, n, "usage_limit", now=now, cli=cli, home=project.home) for n in by_cli.get(cli, ())]
+                hold = usage_hold_s(getattr(probe, "causes", None) and probe.causes.get(cli))  # E38-18: out for the reset hours it read, else for the day, never 10 minutes
+                done = [roleseats.mark_not_ready(root, n, "usage_limit", now=now, cli=cli, home=project.home, hold_s=hold) for n in by_cli.get(cli, ())]
                 if any(done):
                     wrote = True  # G-0686e (R1-01): the `Sign-in check` line of `signin_lines` says it, with the draw; one line, not two for each helper
             elif state is False and not clienable.is_on(cli, environ):
@@ -1812,6 +1851,8 @@ def harness_proxy(login_base, environ, out, project_id, starter=None, root=None,
     try:
         out(f"project {project_id}: Bedrock credential proxy running (separated from the project user: {proxylaunch.separated()}; "
             + (f"call caps {info.get('slice_cap')} a slice, {info.get('run_cap')} a run)." if info.get('slice_cap') or info.get('run_cap') else "no call cap of its own: only the 5 percent stop and the upstream limit it)."))  # G-0706a (E37-17)
+        if root is not None:
+            out(f"project {project_id}: " + credit_start_line(root, now))  # G-0709p2 (G-0402 ask 3)
         if verdict is None and root is not None:
             base = ledger_spend(root, now)
             verdict = lambda: stop_verdict(root, info["usage_file"], base, now)  # noqa: E731
@@ -1859,6 +1900,17 @@ def ledger_spend(root, now=time.time) -> int:
         return bedrockgate.spent_uu_since(budget.read_ledger(root), got.read, budget.harness_names(root)) if got is not None else 0
     except Exception:  # noqa: BLE001
         return 0
+
+
+def credit_start_line(root, now=time.time) -> str:
+    """G-0709p2 (G-0402 ask 3): the Bedrock credits left in UU at slice start and the stop level in UU, read from credits.yaml and the ledger by the
+    same `bedrockgate.status` the stop uses. Never raises: a root that cannot be read gives the no reading line."""
+    from umwayi import bedrockgate, budget, credits
+    try:
+        got = bedrockgate.status(credits.read(root), budget.read_ledger(root), _day(now), budget.harness_names(root))
+    except Exception:  # noqa: BLE001
+        got = None
+    return bedrockgate.start_line(got)
 
 
 def stop_verdict(root, usage_file, baseline_uu, now=time.time):

@@ -212,6 +212,8 @@ class StandInTests(PanelCase):
             self.addCleanup(patcher.stop)
 
     def run_judge(self, root, agent, prompt):
+        if getattr(self, "silent_first_muse", False) and agent.startswith("muse") and not self.silent:
+            self.silent = {agent}
         if agent in self.silent:
             self.asked.append(agent)
             return ""
@@ -221,15 +223,14 @@ class StandInTests(PanelCase):
         return shadow.vote_at(self.root, 7, builder, self.PANEL, "+ one line\n", self.HEAD, self.votes, self.run_judge,
                               SEED)
 
-    def muse_judge(self):
-        roles = shadow.judges_for("claude-build", self.PANEL, SEED, "pr 7", root=self.root)
-        return next(j for j in roles.judges if j.startswith("muse"))
-
     def test_the_stand_in_of_a_silent_judge_is_asked_and_the_vote_counts(self):
-        silent = self.muse_judge()
-        other = "muse-two" if silent == "muse-one" else "muse-one"
-        self.silent = {silent}
+        # G-0710c (S1): the draw rotates by agent and is no longer a pure function of the seed, so a second draw before the vote would seat
+        # others. The first Muse agent the vote asks is the silent one.
+        self.silent_first_muse = True
         roles, first, second, _round, _seed, kept = self.vote()
+        silent = self.asked[0]
+        self.assertTrue(silent.startswith("muse"), self.asked)
+        other = "muse-two" if silent == "muse-one" else "muse-one"
         self.assertFalse(kept)
         self.assertIn(other, roles.judges)
         self.assertNotIn(silent, roles.judges)

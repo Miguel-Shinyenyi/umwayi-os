@@ -107,13 +107,15 @@ class RevoteTests(Base):
         panelstep._revote(self.root, BUILDER, [BUILDER, GUIDE, VIBE], roles, first, None, 1, "queue", said.append, lambda r: (None, None, 1))
         self.assertEqual(said, [panelstep.REVOTE_NONE_SHADOW] * 2)
 
-    def test_outside_shadow_mode_the_old_text_and_no_fallback(self):
+    def test_outside_shadow_mode_too_a_free_agent_of_the_roster_takes_the_seat(self):  # G-0710c: the work goes on in or out of shadow mode
         Path(self.root, "main-goal.md").write_text("# Main goal\n\n## Current module\n\nOther\n", encoding="utf-8")
         roles = panel.Roles(BUILDER, (GUIDE, VIBE))
         said, asked = [], []
         panelstep._revote(self.root, BUILDER, self.NAMES, roles, panel.Verdict("accept", ("ok",), "f"), None, 1, "queue", said.append,
                           lambda r: asked.append(r) or (None, None, 1))
-        self.assertEqual((said, asked), ([panelstep.REVOTE_NONE], []))
+        self.assertEqual(len(asked), 1)
+        self.assertIn(SPARE, asked[0].judges)
+        self.assertNotIn(panelstep.REVOTE_NONE, said)
 
 
 class QueueDeferTests(Base):

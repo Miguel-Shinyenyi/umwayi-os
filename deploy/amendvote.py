@@ -84,7 +84,8 @@ def start_vote(root, aid: str, author: str, names: list, run=None, seed: str | N
             raise amend.AmendError(f"refused: judge {', '.join(silent)} gave no verdict and no seat of the roster was free to sit in. "
                                    "Nothing was changed. The vote is kept and asked first in the next slice.")
         shadow.undefer_vote(root, aid)
-    return amend.record_vote(root, aid, [(n, _platform_of(root, names, n)) for n in judges], texts, nonce, today=today, now=now, send=_send)
+    return amend.record_vote(root, aid, [(n, _platform_of(root, names, n)) for n in judges], texts, nonce, today=today, now=now, send=_send,
+                             same_platform_ok=True)  # G-0710c: the draw seats agents of one helper only in the short case; every judge must still accept
 
 
 def _shadow(root) -> bool:
@@ -111,25 +112,26 @@ def _plat(root, names, name):
 
 
 def _fallback_roles(root, author, names, aid):
-    """G-0706b (NEW-A-06, e2e37 11:20:04: five amendments `the panel cannot judge`): two free seats of the same roster, of two platforms (the
-    floor of `amend.check_judges` stays). None when `shadow.judges_fallback` finds only one platform or fewer than two seats."""
+    """G-0706b (NEW-A-06, e2e37 11:20:04: five amendments `the panel cannot judge`): two free seats of the same roster. G-0710c (e2e38 15:20:53, seven
+    amendments refused): two platforms first, else two agents of one helper (the short case); every judge must accept either way. None when
+    `shadow.judges_fallback` finds fewer than two seats."""
     try:
         roles = shadow.judges_fallback(root, author, names, f"amend {aid}")
     except Exception:  # noqa: BLE001
         return None
     a, b = (_plat(root, names, n) for n in roles.judges)
-    return roles if a and b and a != b else None
+    return roles if a and b else None
 
 
 def _reseat(root, author, names, judges, silent) -> list:
-    """The judges with each silent seat given to another agent of the roster, of a platform other than the other seat's. `judges` when none is free."""
+    """The judges with each silent seat given to another agent of the roster (another helper first, G-0710c: else another agent of one helper). `judges` when none is free."""
     roles = panel.Roles(author, tuple(judges))
     new = shadow._reseated(root, author, names, roles, silent)
     if new.judges == roles.judges:
         new = shadow.reseated_fallback(root, author, names, roles, silent)
     out = list(new.judges)
-    if len(set(out)) != len(out) or _plat(root, names, out[0]) == _plat(root, names, out[1]):
-        return list(judges)  # check_judges would refuse two seats of one platform
+    if len(set(out)) != len(out):
+        return list(judges)  # never the same agent twice
     return out
 
 

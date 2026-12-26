@@ -149,28 +149,92 @@ def _platform_key(platform, provider) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "_", f"{platform}.{provider or 'any'}")[:64]
 
 
+SCOPE_FILE = ".umwayi/limit-models.json"  # G-0710c: {platform.provider.model: return epoch} of the usage limits whose text named a model
+FAIL_WINDOW_S = 600  # G-0710c: three agents of one helper that failed alike within this many seconds bench the helper
+FAIL_AGENTS = 3
+_MODEL_FORM = re.compile(r"\bmodel\s+[`'\"]?(?=[\w.:/-]*[\d-])[a-z][\w.:/-]*", re.I)  # `model gpt-5`, `model m2`: a word with a digit or a dash after `model`
+
+
+def _model_key(a) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]", "_", f"{_platform_key(a.platform, getattr(a, 'provider', None))}.{a.model}.{'.'.join(getattr(a, 'models', ()) or ())}")[:64]
+
+
+def names_model(text, me, loaded) -> bool:
+    """G-0710c: True when a usage limit text names a model: a model of an agent of the same platform and provider (a whole word), or the words
+    `model NAME` with a name that holds a digit or a dash. Every real limit text kept in `tests/fixtures/limit_texts.json` and
+    `failcause_texts.json` (Claude `resets 3pm`, Antigravity `Individual quota reached`, Droid 402, Amp `Out of Credits`, Cursor `Weekly usage limit`, Grok 402,
+    OpenCode `Free usage limit reached`) names none: they are account wide."""
+    try:
+        if not isinstance(text, str) or not text.strip():
+            return False
+        low = text.lower()
+        ids = set()
+        for a in loaded:
+            if a.platform == me.platform and getattr(a, "provider", None) == getattr(me, "provider", None):
+                for m in (a.model, *(getattr(a, "models", ()) or ())):
+                    if isinstance(m, str) and len(m) >= 2:
+                        ids.update({m.lower(), m.lower().rsplit("/", 1)[-1]})
+        if any(re.search(r"(?<![\w.-])" + re.escape(i) + r"(?![\w.-])", low) for i in ids if len(i) >= 2):
+            return True
+        return bool(_MODEL_FORM.search(text))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def failing_helpers(root, loaded, now) -> set:
+    """G-0710c: the (platform, provider) keys of helpers where FAIL_AGENTS different agents have a live readiness mark of the word `exit_2` set
+    within FAIL_WINDOW_S of each other (a slow start, a timeout, a silent run, an exit code: one agent failing says nothing about its helper,
+    three alike say the helper is down). Returns {key: return epoch}, the latest return time of those marks. Reads only; never raises."""
+    try:
+        by_name = {a.name: a for a in loaded}
+        groups: dict = {}
+        for n, r in _read_ready(root).items():
+            a = by_name.get(n)
+            if a is None or r.get("why") != "exit_2" or r["until"] <= now or r.get("role") == "judge":  # G-0711d: not the marks of judges
+                continue
+            at = r.get("at") if isinstance(r.get("at"), int) else r["until"] - COOL_S
+            groups.setdefault(_platform_key(a.platform, getattr(a, "provider", None)), []).append((at, r["until"]))
+        out = {}
+        for key, rows in groups.items():
+            rows.sort()
+            for i in range(len(rows) - FAIL_AGENTS + 1):
+                if rows[i + FAIL_AGENTS - 1][0] - rows[i][0] <= FAIL_WINDOW_S:
+                    out[key] = max(u for _a, u in rows)
+                    break
+        return out
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def platform_limited(root, loaded=None, now=None) -> set:
     """G-0705k (E37-13, e2e37: u-vibe-build was drawn as a swap target at 10:49:40 while judge u-vibe was at its usage limit until 11:42): the
-    names of every agent of a platform and provider that a usage limit (`mark_out_shared`) holds out now, whatever its model. Reads only;
-    unreadable: none."""
+    names of every agent of a platform and provider that a usage limit holds out now, whatever its model. G-0710c: only a limit that is
+    account wide (`mark_out_shared`: its text names no model, or a second model hit the same limit) writes the platform record, so a limit that
+    names a model leaves the sibling models drawn; and a helper whose agents failed alike three times within ten minutes (`failing_helpers`) is
+    benched here too. This is the one place that benches a helper (`draw_gone` reads it). Reads only; unreadable: none."""
     try:
         t = time.time() if now is None else now
         live_keys = {k for k, until in read_until(root, PLATFORM_LIMIT_FILE, "names").items() if until > t}
-        if not live_keys:
-            return set()
         if loaded is None:
             from umwayi import agents
             loaded = agents.load(Path(root))
+        live_keys |= set(failing_helpers(root, loaded, t))
+        if not live_keys:
+            return set()
         return {a.name for a in loaded if _platform_key(a.platform, getattr(a, "provider", None)) in live_keys}
     except Exception:  # noqa: BLE001
         return set()
 
 
-def mark_out_shared(root, name, day=None, until=None, now=None, window=None) -> bool:
+def mark_out_shared(root, name, day=None, until=None, now=None, window=None, text="") -> bool:
     """G-0686d (R1-23, e2e 34: u-agy-build hit its limit and u-agy was drawn as a judge nine minutes later, 34 s wasted): a usage limit is the
     quota of one login and model, not of one agent name. Marks `name` as `mark_out` does, then every other agent of the same platform, provider
     and model(s) with the same return time, so the builder, tester, guide and judge draws all leave it out. Only for a usage limit: a slow start
-    or a hard fault marks the one agent. Never raises."""
+    or a hard fault marks the one agent. Never raises.
+    G-0710c: with the limit `text` that names a model (`names_model`) the limit is the quota of that model: a sibling agent of another model is
+    still drawn, proven by its first run. If that run ends at the limit too (a second model marked while the first is live) the login is
+    account wide after all: the whole helper is benched until the latest return time, so each sibling model gets one try per limit and no more.
+    A text that names no model (every real text seen) is account wide at once."""
     ok = mark_out(root, name, day, until, now, window)
     try:
         from umwayi import agents
@@ -179,7 +243,15 @@ def mark_out_shared(root, name, day=None, until=None, now=None, window=None) -> 
         loaded = agents.load(Path(root))
         me = agents.find(loaded, name)
         if ok and back and back > t:
-            set_mark(root, PLATFORM_LIMIT_FILE, "names", _platform_key(me.platform, me.provider), until=back, now=t)  # G-0705k (E37-13)
+            pkey = _platform_key(me.platform, me.provider)
+            if not names_model(text, me, loaded):
+                set_mark(root, PLATFORM_LIMIT_FILE, "names", pkey, until=back, now=t)  # G-0705k (E37-13): account wide
+            else:
+                mine = _model_key(me)
+                set_mark(root, SCOPE_FILE, "names", mine, until=back, now=t)
+                others = {k: u for k, u in read_until(root, SCOPE_FILE, "names").items() if u > t and k != mine and k.startswith(pkey + ".")}
+                if others:  # a second model at the limit while the first is live: the login is out
+                    set_mark(root, PLATFORM_LIMIT_FILE, "names", pkey, until=max([back, *others.values()]), now=t)
             for a in loaded:
                 if a.name != name and a.platform == me.platform and a.provider == me.provider and a.model == me.model and a.models == me.models:
                     set_mark(root, LIMIT_FILE, "names", a.name, until=back, now=t)
@@ -271,6 +343,7 @@ _WORD = re.compile(r"[a-z0-9_]{1,40}")
 READY_FILE = ".umwayi/agents-ready.json"  # {"agents": {name: {"why": word, "until": epoch, "login": [[file, mtime, size], ...]}}}
 READY_WHYS = ("usage_limit", "sign_in", "payment_required", "exit_2", "not_installed")  # G-0679a: not_installed is marked by the slice count of helpers in use
 COOL_S = 600
+DAY_S = 24 * 3600  # E38-18: an agent that a probe read as out of free usage with no reset time stays out for the day, not for COOL_S
 COOL_WORD = "builder"  # the refusal word of a plan whose guide run ended with an exit code (`refusalnote`, `goal.py`)
 COOL_LINE = "Agent %s is not drawn again for 10 minutes: its %s run just ended with an exit code."
 LOGIN_S = 24 * 3600
@@ -397,20 +470,25 @@ def _write_ready(root, rows) -> bool:
         return False
 
 
-def mark_not_ready(root, name, why, text="", now=None, cli=None, home=None, code=None) -> bool:
+def mark_not_ready(root, name, why, text="", now=None, cli=None, home=None, code=None, hold_s=None, role=None) -> bool:
     """Record that `name` should not be drawn: see the reasons above. `text` is the tail of the run (the time is read from it); `cli` is the
     platform word of the agent, for the login file stamp of a sign_in or payment_required mark. `code` is the real exit code of the helper
-    (G-0677u: kept in an `exit_2` mark so the seat line can name it; the word `exit_2` stays the one fixed word). Never raises."""
+    (G-0677u: kept in an `exit_2` mark so the seat line can name it; the word `exit_2` stays the one fixed word).
+    E38-18 (e2e38: droid read out of free usage at boot with "no reset time given" was drawn 11 minutes later): a `usage_limit` mark with no
+    return time in `text` lasted COOL_S (10 minutes). `hold_s` is the length of that case when the caller knows better (the boot probe: the
+    reset hours it read, else a day). Never raises."""
     try:
         if not isinstance(name, str) or not _NAME.fullmatch(name) or why not in READY_WHYS:
             return False
         t = int(time.time() if now is None else now)
-        row = {"why": why}
+        row = {"why": why, "at": t}  # G-0710c: when it was marked, for `failing_helpers`
+        if role == "judge":
+            row["role"] = "judge"  # G-0711d: `failing_helpers` counts builder and tester marks only; a judge seat has its own marks and benches
         if why in ("sign_in", "payment_required"):
             row["until"] = t + LOGIN_S
             row["login"] = _stamp(LOGIN_FILES.get(cli, ()), _home(home))
         else:
-            row["until"] = (until_of(text, t) or t + COOL_S) if why == "usage_limit" else t + COOL_S
+            row["until"] = (until_of(text, t) or t + (hold_s if isinstance(hold_s, int) and not isinstance(hold_s, bool) and hold_s > 0 else COOL_S)) if why == "usage_limit" else t + COOL_S
         if why == "exit_2" and isinstance(code, int) and not isinstance(code, bool) and 0 < code < 256:
             row["code"] = code
         rows = _read_ready(root)
@@ -765,12 +843,44 @@ def aged(root, kind, helpers, kept=None) -> list:
         return []
 
 
+def _short_state(root, kind, names, helper_of) -> tuple:
+    """G-0710c: (short, helpers free, last agent). The SHORT case: the free agents of `names` are all of one helper (the helper rule needs a
+    second helper to rotate to, and the one that held the seat last may not sit twice), because the others are at a usage limit, failing,
+    switched off or not signed in. The last agent is the one that held ANY seat of `kind` most recently (`rolerotation.used_agents`)."""
+    names = list(names)
+    helpers = {helper_of(n) or "" for n in names}
+    ticks = rolerotation.used_agents(root, kind)
+    last = max(ticks, key=ticks.get) if ticks else None
+    last_helper = helper_of(last) if last is not None else None
+    short = bool(names) and (len(helpers) == 1 or (last_helper is not None and helpers == {last_helper}))
+    return short, len(helpers), last
+
+
+def short_line(root, kind, names, helper_of) -> str | None:
+    """G-0710c: the one fixed line that says the draw of `kind` is in the SHORT case (`helpers short: 1 helper free for the builder seat ...,
+    drawing by agent`), or None in the normal case (other helpers first, one agent per helper). Pure but for one read of the record."""
+    short, n, _last = _short_state(root, kind, names, helper_of)
+    if not short:
+        return None
+    return LINE_SHORT % (n, "" if n == 1 else "s", kind)
+
+
+LINE_SHORT = "Draw: helpers short: %d helper%s free for the %s seat (a seat needs 2 helpers to rotate by helper), drawing by agent."
+
+
 def lru(root, kind, names, helper_of) -> list:
     """`names` in the draw's order (G-0546, `umwayi/headroom.py`): the helper with the fewest runs per hour of its own usage window first, a
     tie by the helper that held a seat of `kind` longest ago (a helper never seated first), then the order of `names`. With three or more
-    helpers the one with the most runs goes last while another has less than 70 percent of its count. `helper_of`: agent name -> helper word."""
-    ticks = rolerotation.used(root, kind)
+    helpers the one with the most runs goes last while another has less than 70 percent of its count. `helper_of`: agent name -> helper word.
+    G-0710c: inside one helper the agent that held a seat of `kind` longest ago goes first (never seated first), so a helper with five
+    agents rotates over all five. In the SHORT case (`_short_state`: every free agent is of one helper) the draw is by agent alone and the
+    agent that held the seat last goes last."""
     names = list(names)
+    atick = rolerotation.used_agents(root, kind)
+    short, _n, last = _short_state(root, kind, names, helper_of)
+    if short:
+        return sorted(names, key=lambda n: (n == last, atick.get(n, -1), names.index(n)))
+    ticks = rolerotation.used(root, kind)
     helpers, kept, _n = headroom.order(root, [helper_of(n) or "" for n in names], ticks)
     runs = headroom.counts(root, helpers)
     rank, place, prev = {}, -1, None
@@ -785,7 +895,17 @@ def lru(root, kind, names, helper_of) -> list:
     old = aged(root, kind, helpers, kept) if all(h in ticks for h in helpers if h != kept) else []  # G-0680g: a helper never seated goes before any aged one (every helper holds one seat before a repeat)
     for i, h in enumerate(old):  # G-0677u: aging goes before the rate order, the one that waited longest first
         rank[h] = i - len(old)
-    return sorted(names, key=lambda n: (rank.get(helper_of(n) or "", 0), names.index(n)))
+    return sorted(names, key=lambda n: (rank.get(helper_of(n) or "", 0), atick.get(n, -1), names.index(n)))
+
+
+def swap_order(root, kind, names, helper_of, old) -> list:
+    """G-0710c: the agents that may take `kind` over from `old` (which stopped), in the draw's order: agents of another helper first (they spread the
+    load and the limits), then other agents of the helper of `old` (the SHORT case; a usage limit has already benched every sibling that shares
+    its quota, `draw_gone`). Never `old` itself."""
+    rest = [n for n in names if n != old]
+    ordered = lru(root, kind, rest, helper_of)
+    mine = helper_of(old)
+    return [n for n in ordered if helper_of(n) != mine] + [n for n in ordered if helper_of(n) == mine]
 
 
 # G-0583 (guide G-0383 point 7, owner: the free Bedrock credits of US$120 are to be used): the builder draw prefers an agent that spends them.

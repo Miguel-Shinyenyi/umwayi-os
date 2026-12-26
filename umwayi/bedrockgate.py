@@ -57,6 +57,16 @@ def stop_line(left: int, total: int) -> str:
     return f"Bedrock: stop, {STOP_PERCENT} percent of the credits is left (left {left} UU of {total})"
 
 
+def start_line(got) -> str:
+    """G-0709p2 (G-0402 ask 3): the one line at slice start. `got` is `status(...)`: the credits left and the stop level, both in UU, from the ledger. None
+    (no usable reading) says so. The stop level is the largest whole UU left at which `check` refuses (`left * 100 <= total * STOP_PERCENT`)."""
+    if got is None:
+        return f"Bedrock credits at slice start: no usable reading, so the stop level is unknown ({NO_READING})"
+    left, total = got
+    return (f"Bedrock credits at slice start: {left} UU left of {total} UU; the stop is at {total * STOP_PERCENT // 100} UU "
+            f"({STOP_PERCENT} percent), so {max(0, left - total * STOP_PERCENT // 100)} UU may still be spent")
+
+
 def harness_agents(agents) -> frozenset:
     """G-0557: the names of the agent rows that run OpenCode on Bedrock (platform `opencode`, provider `amazon-bedrock`). `agents` is the list that
     `agents.load` gives, or any objects with `name`, `platform` and `provider`. The Aider route has its own platform word and needs no name."""

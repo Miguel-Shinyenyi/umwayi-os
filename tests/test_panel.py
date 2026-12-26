@@ -402,13 +402,22 @@ class ShadowTests(unittest.TestCase):
         for seed in ("ab" * 16, "cd" * 16, "ef" * 16):
             for author, want in (("claude-build", {"claude-guide", "muse-a"}), ("claude-other", None), ("muse-b", None)):
                 roles = shadow.judges_for(author, names, seed, "pr 7", root=self.tmp.name)
-                self.assertTrue(roles.same_helper)
                 self.assertNotIn(author, roles.judges)
+                if roles.same_platform:
+                    # G-0710c (S1): the agent that held a seat last time does not hold it again while another agent is free, so two agents of
+                    # one other helper may sit; the roles then say `same_platform` (only two yes decide) and no judge is of the author's helper
+                    self.assertFalse(roles.same_helper)
+                    self.assertEqual(len(set(fake_platforms(None, roles.judges))), 1)
+                    continue
+                self.assertTrue(roles.same_helper)
                 self.assertEqual(sorted(fake_platforms(None, roles.judges)), ["claude-code", "muse"])
                 if want:
                     self.assertEqual(set(roles.judges), want)
-        with self.assertRaises(panel.PanelError):  # the author is the one Muse agent: no second agent of its helper
-            shadow.judges_for("muse-a", names, SEED, "pr 7", root=self.tmp.name)
+        # G-0710c (S1: the work goes on at the agent level): the author is the one Muse agent, so the two Claude agents judge; they are of one
+        # helper, so the roles say `same_platform` (only two yes decide) and no judge is of the author's helper
+        only = shadow.judges_for("muse-a", names, SEED, "pr 7", root=self.tmp.name)
+        self.assertEqual(set(only.judges), {"claude-guide", "claude-build"})
+        self.assertTrue(only.same_platform and not only.same_helper)
         with self.assertRaises(panel.PanelError):  # two agents, the author one of them: one judge is not a vote
             shadow.judges_for("claude-guide", ["claude-guide", "muse-a"], SEED, "pr 7", root=self.tmp.name)
         three = shadow.judges_for("claude-build", ["claude-guide", "muse-a", "opencode"], SEED, "pr 7", root=self.tmp.name)

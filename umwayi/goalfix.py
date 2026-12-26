@@ -278,6 +278,9 @@ def history_lines(past, failing, commands, files):
         elif cause == "tool_blocked_by_rule":
             which = f"Blocked: {gs.block_sentence(info)}. " if _blocked_words(info) else ""
             lines.append(f"- Try {n} failed (tool_blocked_by_rule). {which}That call is refused: do not make it again.")
+        elif cause == "proxy_body":  # G-0711d (E38-02): the proxy refused the size of the request; the next request must be smaller
+            lines.append(f"- Try {n} failed (proxy_body). The model proxy refused the request as too big. Read fewer files this try, read parts of a "
+                         "file and not the whole file, and name the largest file you open in your first message.")
         elif cause == UNKNOWN_CAUSE:
             lines.append(f"- Try {n} failed ({UNKNOWN_CAUSE}). The record of that try holds no cause.")
         else:
@@ -603,6 +606,10 @@ def exit_cause_lines(root, goal, task, role, agent, cause, code, tail, usage=Fal
             own = [x for x in (tail or ()) if isinstance(x, str) and x.strip() and not x.startswith("Budget: run ")
                    and not re.match(r"\s*Agent \S{1,60} (?:exited|finished)\b", x)]
             said = [w for w in (gs.last_line_words([x], 120, slash=True) for x in (own or [x for x in (err or ()) if isinstance(x, str)])[-3:]) if w]
+            if said:
+                last = " / ".join(said)
+        if not last:  # G-0711b (E38-20, e2e38 `last line: ` empty): the helper printed no line to stdout, so its error lines say what happened
+            said = [w for w in (gs.last_line_words([x], 120, slash=True) for x in [x for x in (err or ()) if isinstance(x, str) and x.strip()][-2:]) if w]
             if said:
                 last = " / ".join(said)
         why = refusalnote.exit_word(code, list(tail or ()) + list(err or ()), usage) if code == 2 else None  # G-0574: a fixed word for exit 2, never helper text

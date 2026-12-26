@@ -44,7 +44,8 @@ class GapRowsAreRounds(Stuck):
         for word in ("scope", "builder"):
             goal = self.g_approved()
             self.fail_task(goal, word)
-            self.feed(goal)
+            with mock.patch("umwayi.goalfix.failed_tries", return_value=0), mock.patch.object(goalloop, "_rules_refuse", return_value="r-1"):  # G-0711b (E38-19): a row with tries left only when no try can start
+                self.feed(goal)
             row = next(r for r in self.gaps() if r.title.startswith(goal))
             self.assertIn("parked as failed_" + word, row.title)
             self.assertFalse(row.title.startswith("Shadow:"))

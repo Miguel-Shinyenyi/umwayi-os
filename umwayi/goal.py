@@ -66,6 +66,8 @@ from umwayi.errors import ConfigError, UmwayiError, UsageError
 OK, NO, ASK, USAGE = 0, 2, 3, 64
 NOT_A_TERMINAL = ("This is an owner command: it needs a terminal on standard input and output, so it was refused "
                   "and nothing changed (exit 2).")
+NOT_LOGGED = ("The panel's Yes to this action was not given: it could not be logged ({why}), so the rules answer "
+              "Ask me first. Nothing changed (exit 2).")  # E38-16: before, this read as the terminal sentence above
 QUIET_S = 5 * 60
 _GOAL = re.compile(r"^G-[A-Z]?\d{4,}$")
 _TASK = re.compile(r"^T-\d{2}$")
@@ -179,8 +181,12 @@ def _owner(ctx, panel=None):
     command still refuses a commit that is not on the local main, so only a merge that really happened can be recorded."""
     if ctx.tty():
         return
-    if panel is not None and ctx.panel == panel.get("type") and _panel_yes(ctx, panel):
-        return
+    if panel is not None and ctx.panel == panel.get("type"):
+        if _panel_yes(ctx, panel):
+            return
+        why = getattr(ctx, "panel_why", None)
+        if why:
+            raise Refused(NOT_LOGGED.format(why=why))
     raise Refused(NOT_A_TERMINAL)
 
 
@@ -194,6 +200,8 @@ def _panel_yes(ctx, action) -> bool:
                                                kill_state=kill.state(ctx.root))
     except UmwayiError:
         return False
+    if logged is not True and decision.answer != rules.NO:  # a Yes that lost its entry became Ask me first (rules.check_and_log)
+        ctx.panel_why = " ".join((decision.reason or "the entry was not written").split())[:200]
     return decision.answer == rules.YES and decision.autonomy is None and logged is True
 
 
@@ -415,25 +423,38 @@ def _files_on_main(root, files) -> str | None:
         return None
 
 
+def _task_events(root, goal, task):
+    """G-0710a: the events of the task's own log; an unreadable log reads as none."""
+    try:
+        return goallog.read(fsutil.read_regular(gs.events_path(root, goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def close_satisfied(ctx, goal, task) -> bool:
     """G-0706c (NEW-C-06, e2e37 lines 160 to 166: G-M0083 got a 168 s builder run for a task the earlier run had found already satisfied, and the goal
     was not closed): a `failed` task whose last cause is `already_done` (a build that changed nothing, every file the task lists there, every check that
     umwayi can run passing) is re-checked against `main` with git alone: when every plain file the task lists is in the tip of `main`, the task is
     recorded `merged (observed)` with that commit and no builder runs, as a task whose pull request was merged after it failed (`failed` to `merged`,
-    Q-0592). Returns True when the task was closed. Anything unreadable is False and the fix try starts as before. Never raises."""
+    Q-0592). G-0710a (E38-03): the reason word of the task may be any but a tester or check failure, no failed check may be recorded, and the files may
+    be on the tip of main only (a task branch alone is no merge). Returns True when the task was closed. Anything unreadable is False and the fix try starts as before. Never raises."""
     try:
         t = gs.read_task(ctx.root, goal, task)
-        if t["state"] != "failed" or t["dropped"] or t["reason"] != "empty":
+        if t["state"] != "failed" or t["dropped"]:
             return False
         tv = gs.view(ctx.root).get(goal)
         if tv is None or tv.tasks.get(task) is None or tv.tasks[task].cause != "already_done":
             return False
         packet = gp.packet_from_dict(t["packet"])
+        # G-0710a (E38-03): an already_done try of a task that failed a tester or check keeps that reason (`failed (tests)`), so the reason is
+        # no longer `empty`. The task closes unless a check failure is recorded: the reason word, or a check the tester called fail or unclear
+        if t["reason"] in gr.UNTRUSTED_REASONS or goalfix.bad_checks(_task_events(ctx.root, goal, task), len(packet.checks)):
+            return False
         own = tuple(_project_own(ctx.root, goal, task))
         files = [f for f in packet.files if isinstance(f, str) and f and f not in own]
         if not files or any(f.endswith("/") for f in files):
             return False  # a folder entry or nothing listed cannot be proved by name
-        sha = _files_on_main(ctx.root, files)
+        sha = _files_on_main(ctx.root, files)  # G-0710a: main only; files on the task branch alone are no merge, so that task keeps its counted try
         if sha is None:
             return False
         lock = _locked(ctx)
@@ -776,6 +797,65 @@ def park_stale_rows(ctx) -> list:
     return parked
 
 
+def _row_task(row):
+    """(goal, task) a gap row names in its title, or None."""
+    head = row.title.partition(gapfeed.MARK)[0].split()
+    if len(head) == 2 and gapfeed._ID[0].match(head[0]) and gapfeed._ID[1].match(head[1]):
+        return head[0], head[1]
+    return None
+
+
+def _row_building(ctx, goals) -> bool:
+    """True when a goal planned from a gap row has an approved plan and a task that runs or waits in review: work is under way, so the row's age
+    does not park it. Reads only; an unreadable record is False."""
+    for name, _g in goals:
+        try:
+            g = gs.read_goal(ctx.root, name)
+            if not g["approved"] or g["stopped"]:
+                continue
+            if any(gs.read_task(ctx.root, name, t)["state"] in ("running", "in review") for t in gs.list_tasks(ctx.root, name)):
+                return True
+        except (UmwayiError, OSError, KeyError):
+            continue
+    return False
+
+
+def park_aged_rows(ctx) -> list:
+    """G-0711b (E38-53, e2e38: five gap rows held the cap for 30 minutes and more, six failed goals waited for a row, the plans of the rows were not
+    approved before the slice ended): a gap row waits at most `gapfeed.ROW_SLICES` slices (`gapfeed.row_slice_seconds`), or until the task it names
+    is merged. Then it is closed with `gap_row_aged` or `gap_task_merged`, one line is said, and its slot is free. Like a Kubernetes pod with
+    `activeDeadlineSeconds`: the deadline is of the whole life, not of the last change. A row whose goal has a task running or in review is
+    kept. Nothing is deleted. Returns the ids parked. Never raises."""
+    parked = []
+    try:
+        planned = _row_goals(ctx)
+        limit = gapfeed.ROW_SLICES * gapfeed.row_slice_seconds()
+        for row in [r for r in taskqueue.open_tasks(ctx.root) if gapfeed.MARK in r.title]:
+            age = gapfeed.row_age(ctx.root, row.id, ctx.now)
+            named = _row_task(row)
+            word = None
+            if named is not None:
+                try:
+                    if gs.read_task(ctx.root, *named)["state"] == "merged":
+                        word = gapfeed.MERGED_WORD
+                except (UmwayiError, OSError, KeyError):
+                    pass
+            if word is None and age >= limit and not _row_building(ctx, planned.get(row.id, [])):
+                word = gapfeed.AGED_WORD
+            if word is None:
+                continue
+            try:
+                taskqueue.close(ctx.root, row.id, ctx.when, reason=word)
+            except (UmwayiError, OSError):
+                continue
+            parked.append(row.id)
+            ctx.say(gapfeed.LINE_AGED % (row.id, word, age // 60, limit // 60))
+        gapfeed.row_age_forget(ctx.root, {r.id for r in taskqueue.open_tasks(ctx.root)})
+    except Exception:  # noqa: BLE001  the sweep is a help
+        pass
+    return parked
+
+
 def _twin_in_work(ctx, row, planned, others):
     """G-0666d (e2e31: goals G-M0126 and G-M0127 were planned for two rows with the same cause and the same files). The id of the other open
     gap row that has the same cause word and the same files in the packet of its task, and a goal of it that waits or runs, else None. A row
@@ -983,6 +1063,7 @@ def free_held_rows(ctx) -> None:
     except Exception:  # noqa: BLE001  the sweep is a help; planning goes on as before
         pass
     park_stale_rows(ctx)  # G-0666d: a row with no change for ROUNDS_BEFORE_PARK rounds frees its slot (dead letter)
+    park_aged_rows(ctx)  # G-0711b (E38-53): and a row that waited ROW_SLICES slices, or whose task merged
 
 
 def _already_on_main(ctx, row) -> str:
@@ -1067,6 +1148,10 @@ def _discard_row(ctx, row, plans, word, owner_file=""):
 ROW_RULE = " Plan only what this row states. Quote the row's own words in the plan and solve that problem, not a nearby one."  # G-0668 (B33, e2e 31 G-M0124)
 
 
+GAP_RULE = (" This row is a stuck task. The plan must name that task and make it pass, or close it when it is already done. "
+            "A plan that only rewords the text of the gap rows or of the loop does not solve it.")  # G-0711b (E38-30, e2e38: five such plans)
+
+
 def _next_text(ctx):
     """The goal text of `goal next`: the row `_next_row` chooses, by its id, its title and its recommendation (the
     guide needs what the row says, not only its title)."""
@@ -1076,8 +1161,9 @@ def _next_text(ctx):
     ctx.say(f"Planning from queue row {row.id}.")
     text = f"Plan the queue task {row.id}: {row.title}"
     more = " ".join((row.recommendation or "").split())
+    rule = ROW_RULE + (GAP_RULE if gapfeed.MARK in row.title else "")  # G-0711b (E38-30)
     if more:
-        text = (text + ". What the row says: " + more)[:gs.MAX_TEXT - len(ROW_RULE)] + ROW_RULE  # G-0668 (B33)
+        text = (text + ". What the row says: " + more)[:gs.MAX_TEXT - len(rule)] + rule  # G-0668 (B33)
     if taskqueue.asks_the_owner(row.title):  # G-0506: the row is a question; the answer is a plan for the gap
         text = (text[:gs.MAX_TEXT - len(roundloop.ASK_BLOCK)] + roundloop.ASK_BLOCK)[:gs.MAX_TEXT]
     try:  # G-0437: the judges' reasons of the newest refused plan of this row, as data after the row's own words
@@ -2669,6 +2755,27 @@ def _open_plan_line(used_uu: int, budget_uu, refused, refused_words: str) -> str
     return base + (f", the plan was refused ({refused_words})" if refused else "")
 
 
+def _ran_word(drawn, ran) -> str:
+    """E38-21: the drawn agent of a role, and the agent that ran last when a swap or a redraw changed it: `u-hermes-build (ran: u-vibe-build)`."""
+    word = drawn or "(none)"
+    return word + (f" (ran: {ran})" if ran and ran != drawn else "")
+
+
+def _last_ran(ctx, goal) -> dict:
+    """E38-21 (e2e38: `State: failed. Guide u-guide, builder u-hermes-build, tester u-vibe` for a goal whose builder was swapped to u-vibe-build and
+    whose tester was redrawn to u-codex): the agent of the newest started run of each role over the tasks of the goal, from the run log. {} on any doubt."""
+    last = {}
+    try:
+        for task in gs.list_tasks(ctx.root, goal):
+            for e in _events(ctx, goal, task)[0]:
+                d = e.get("data") if e.get("kind") == "started" else None
+                if isinstance(d, dict) and d.get("role") in ("builder", "tester") and isinstance(d.get("agent"), str):
+                    last[d["role"]] = d["agent"]
+    except (OSError, KeyError, TypeError, ValueError):
+        return {}
+    return last
+
+
 def report_lines(ctx, goal):
     """The report of W9.R20.1: per task the state and reason, the runs (role and agent), the minutes, the UU, the files
     changed, the branch and tip, the tester's verdict words, the guide's word, the skipped lines; for the goal the
@@ -2676,8 +2783,8 @@ def report_lines(ctx, goal):
     g = gs.read_goal(ctx.root, goal)
     lines = [f"# Report of goal {goal}", "",
              f"Goal ({g['length']} characters, the owner's text): {g['text']}", "",
-             f"State: {_goal_word(ctx, goal)}. Guide {g['guide']}, builder {g['builder'] or '(none)'}, "
-             f"tester {g['tester'] or '(none)'}.", ""]
+             f"State: {_goal_word(ctx, goal)}. Guide {g['guide']}, builder {_ran_word(g['builder'], (_last_ran(ctx, goal) or {}).get('builder'))}, "
+             f"tester {_ran_word(g['tester'], (_last_ran(ctx, goal) or {}).get('tester'))}.", ""]
     needs, review, causes = [], [], _causes(ctx)
     bases = _start_bases(ctx, goal)
     is_open = _open_mode(ctx)  # G-0484: read once; the overrun line below is for open mode only

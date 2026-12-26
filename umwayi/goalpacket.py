@@ -73,6 +73,8 @@ CAUSES = {
     # failed
     "agent_exit_nonzero": ("failed", "builder"),
     "agent_exit_2": ("failed", "builder"),
+    # G-0711b (E38-20): the helper ended with exit 2 because umwayi's own logbook could not be written (`refusalnote.exit_word` says `log_fault`): not the builder's fault
+    "log_fault": ("failed", "builder"),
     # F2 of G-0012: a tester or check that exits with a code that is not 0 is named, not reported as the builder
     "tester_exit_2": ("failed", "tester"),
     "tester_exit_nonzero": ("failed", "tester"),
@@ -98,6 +100,8 @@ CAUSES = {
     "nothing_built": ("failed", "empty"),
     # G-M0110: a build changed no file of the task and every listed file is already there: ended before the tester
     "already_done": ("failed", "empty"),
+    # G-0710a (E38-03): a builder said the task is already satisfied, but a tester or check failed it last: a counted failed try, never a free restart
+    "already_done_untrusted": ("failed", "outcome"),
     "file_outside_packet": ("failed", "scope"),
     "protected_file_changed": ("failed", "scope"),
     "check_failed": ("failed", "tests"),

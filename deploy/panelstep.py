@@ -965,10 +965,26 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
     if panel.decide(first, second, 1)[0] != panel.AGAIN:
         first, second = shadow.rescope((first, second), roles.judges, changed, planned, ask_again)[:2]
         return first, second, 1
-    third, fourth = both(roles.judges[0], roles.judges[1], second.codes, first.codes)  # G-0654: at the same time
+    # E38-24 (e2e38: u-opencode answered Q-0993 four times, accept, reject, accept, accept, and plan G-M0138 reject then accept): a judge keeps its
+    # first valid verdict inside one vote. The second round asks only a judge that has none (unclear, a scope reject that names no file, silence);
+    # a split of two valid verdicts goes to the tie break (`decide` at round 2), as a quorum is not asked to vote twice.
+    need_first, need_second = not _valid_verdict(first), not _valid_verdict(second)
+    if need_first and need_second:
+        third, fourth = both(roles.judges[0], roles.judges[1], second.codes if second else (), first.codes if first else ())  # G-0654: at the same time
+    elif need_first:
+        third, fourth = ask(roles.judges[0], second.codes), second
+    elif need_second:
+        third, fourth = first, ask(roles.judges[1], first.codes)
+    else:
+        third, fourth = first, second
     third, fourth = _discount_uninformed(third, fourth, roles.judges, withheld, subject, out)
     third, fourth = shadow.rescope((third, fourth), roles.judges, changed, planned, ask_again)[:2]
     return third, fourth, 2
+
+
+def _valid_verdict(v) -> bool:
+    """E38-24: an accept or a reject in the strict shape that is neither `unclear` nor a `scope` reject (which `shadow.rescope` may ask again)."""
+    return isinstance(v, panel.Verdict) and v.verdict in (panel.ACCEPT, panel.REJECT) and not ({"unclear", "scope"} & set(v.codes or ()))
 
 
 def _panel_ctx(root, out, action):
@@ -1198,6 +1214,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                 if aged_first in ordered and ordered[0] != aged_first:
                     ordered = [aged_first] + [n for n in ordered if n != aged_first]
                 out(roleseats.LINE_BEDROCK % ordered[0] if clear else roleseats.LINE_NO_BEDROCK)
+            _say_short(root, "builder", ordered, helper_of, out)  # G-0710c
             _say_aged(root, "builder", ordered, helper_of, out)  # G-0677u, G-0681d: said after the last reorder, so the line names the helper that really goes first
             tries = [(b, _builder_words(root, b, approved)) for b in ordered]  # G-0447: longest ago first; the last goal's tester may build this one (the tester of THIS goal is drawn after, never the builder)
             tries = [(b, w) for b, w in tries if w is not None]
@@ -1210,9 +1227,13 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
         last = (g["tester"], (g.get("tester_model") or "", g.get("tester_effort") or ""))
         if _tester_words(root, last[0], approved) is None:
             last = (None, ("", ""))  # G-0487: the last tester cannot test (a read only Muse agent): it is no fall back
+        cmd_why, cmd_pairs, cmd_count, halt = "", 0, {}, False
         for builder, (builder_model, builder_effort) in tries:
+            if halt:
+                break
             turn = [(t, _tester_words(root, t, approved)) for t in roleseats.lru(root, "tester", next_builders(testers, last_roles["tester"], (builder, mine.get("guide"))), helper_of)]
             turn = [(t, w) for t, w in turn if w is not None]
+            _say_short(root, "tester", [t for t, _w in turn], helper_of, out)  # G-0710c
             t_order, tester_repeat = rolerotation.order([t for t, _w in turn], held.get("tester"), helper_of)  # G-0439: the repeat line only when no other candidate was left
             turn = [next(t for t in turn if t[0] == n) for n in t_order][:TESTER_TRIES]  # G-0504: the next testers in the draw's order (a refused one passes to the next), then the last one as the fall back
             why = ""
@@ -1259,6 +1280,14 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                                 f"{own['tester']}: the helpers take turns for each task.")
                     return True
                 why = _refusal(said)
+                if _about_the_command(why):  # E38-16: the refusal is about the command, not the pair: said once, the pairs stop
+                    cmd_why = cmd_why or why
+                    cmd_pairs += 1
+                    cmd_count[why] = cmd_count.get(why, 0) + 1
+                    if cmd_count[why] >= COMMAND_REFUSALS:
+                        halt = True
+                        break
+                    continue
                 failed = skip_failed_check(root, said, builder, bad_testers, out)  # G-0677p (e2e32), G-0679a (RA7, RB10): one function, tested with fakes
                 if testers:
                     out(f"Panel: {tester} could not be the tester of goal {goal} with the builder {builder} (the approval "
@@ -1267,9 +1296,14 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                     out(f"Panel: the approval of goal {goal} with the builder {builder} was refused{why}.")
                 if failed == builder:
                     break  # the builder itself cannot be gated: no other tester helps
-            if builders:
+            if halt:
+                break
+            if builders and not _about_the_command(why):
                 out(f"Panel: {builder} could not be the builder of goal {goal} (the approval was refused{why}). The next "
                     "builder is tried.")
+        if cmd_why:  # E38-16: one line for the goal, not one for each of the pairs
+            out(f"Panel: the approval of goal {goal} was refused by the command itself{cmd_why} ({cmd_pairs} "
+                f"builder and tester pair{'s' if cmd_pairs != 1 else ''} tried{', then stopped: the same refusal came ' + str(COMMAND_REFUSALS) + ' times' if halt else ''}).")
         return False
     except (UmwayiError, OSError, KeyError, TypeError, ValueError):
         return False
@@ -1306,6 +1340,17 @@ def _fit_timeout(root, names, need, out):
         return tuple(n for n in names if n not in low)
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
         return names
+
+
+def _say_short(root, kind, ordered, helper_of, out) -> None:
+    """G-0710c: one fixed line per kind and slice when the draw is in the SHORT case (`roleseats.short_line`: every free agent is of one helper, so
+    the seat is drawn by agent). Never raises."""
+    try:
+        line = roleseats.short_line(root, kind, ordered, helper_of)
+        if line and rolerotation.once(("short", kind)):
+            out(line)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _aged_first(root, kind, ordered, helper_of):
@@ -1356,6 +1401,16 @@ def skip_failed_check(root, said, builder, bad_testers, out):
     if failed != builder:
         bad_testers.add(failed)
     return failed
+
+
+COMMAND_REFUSALS = 3  # E38-16: the same command refusal this many times ends the tries of the other pairs
+
+
+def _about_the_command(why: str) -> bool:
+    """E38-16 (e2e38: 95 pairs refused with the terminal sentence): a refusal that no pair can change, because it comes before the
+    pair is looked at (`goal approve` asks the owner check first)."""
+    from umwayi import goal as gl
+    return bool(why) and (gl.NOT_A_TERMINAL in why or "The panel's Yes to this action was not given" in why)
 
 
 def _refusal(said) -> str:
@@ -1419,7 +1474,7 @@ class Waits(Exception):
 
 
 LINE_DEFERRED = "Queue decision %s: no seat is free to finish the vote (%s), it is kept and asked first in the next slice."  # G-0705k
-_CAUSE_TEXT = {"no_seat": "no judge of another platform and no other model of a drawn platform is free",
+_CAUSE_TEXT = {"no_seat": "fewer than 2 agents are free for the judge seats",  # G-0710c: `shadow.no_seat_text` adds the counts of agents and helpers
                "judge_at_limit": "a judge is at its usage limit and no other seat is free",
                "logbook_failed": "the vote could not be written to the logbook"}  # G-0707a
 
@@ -1473,7 +1528,7 @@ def _revote(root, builder, names, roles, first, second, round_n, what, out, ask,
     except Exception:  # noqa: BLE001  closed: with no seat the vote is as it was
         new = roles
     moved = [(old, seat) for old, seat in zip(roles.judges, new.judges) if old != seat]
-    if not moved and _no_user(root):  # G-0705k (E37-10): no judge of another platform; the same roster gives another model of a drawn platform
+    if not moved:  # G-0705k (E37-10), G-0710c: no free judge of another helper (the SHORT case); the same roster gives any other free agent, in or out of shadow mode
         new = _fallback_seats(root, builder, names, roles, silent)
         moved = [(old, seat) for old, seat in zip(roles.judges, new.judges) if old != seat]
     if not moved:
@@ -1571,10 +1626,10 @@ def seat_or_defer(root, ref, builder, names, seed, key, out):
         if not _no_user(root):
             raise
         try:
-            roles = shadow.judges_fallback(root, builder, names, key)
+            roles = shadow.judges_fallback(root, builder, names, key, out)
         except panel.PanelError as e:
             if shadow.defer_vote(root, ref, "no_seat"):
-                out(LINE_VOTE_DEFERRED % (key, _CAUSE_TEXT["no_seat"]))
+                out(LINE_VOTE_DEFERRED % (key, shadow.no_seat_text(root, builder, names)))  # G-0710c: agents and helpers counted
                 return None
             raise e
     shadow.undefer_vote(root, ref)
@@ -2660,6 +2715,8 @@ def _tiebreak(roles, first, second, rid, ask_one, out):
     this is a majority of three, as a quorum does, and not a recheck. With no reserve (or a silent one) nothing changes.
     Returns (roles, first, second) where the pair is the two judges that agree."""
     reserve = getattr(roles, "reserve", None)
+    if getattr(roles, "same_platform", False):  # G-0709p2 (G-0402 ask 4), G-0710c: two judges of one helper and one model need both yes; no third voice turns a split into a yes
+        return roles, first, second
     if not reserve or reserve in roles.judges or not isinstance(first, panel.Verdict) or not isinstance(second, panel.Verdict) \
             or first.verdict == second.verdict:
         return roles, first, second
@@ -2850,7 +2907,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
             except panel.PanelError:
                 if panelbackup.shadow_on(root) is not True:
                     raise
-                roles = shadow.judges_fallback(root, builder, names, f"queue {row.id}")  # G-0705k (E37-15): two seats of the same roster; PanelError again when fewer than two are free
+                roles = shadow.judges_fallback(root, builder, names, f"queue {row.id}", out)  # G-0705k (E37-15): two seats of the same roster; PanelError again when fewer than two are free
             text = f"Queue decision {row.id}: {row.title}\nRecommendation of the guide: {row.recommendation}"
 
             only = queuedecide.kept_word(row, panelbackup.shadow_on(root)) is not None  # G-0468, G-0646: a row that only gets a recommendation costs one judge ask
@@ -2910,7 +2967,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                 autocount.count_one(root, kind="queue", out=out, ref=f"row {row.id} ({done[-1]})")  # G-0654: what was counted; G-0469: every queue answer, close and recheck is an automatic start
         except (panel.PanelError, UmwayiError, OSError):
             if panelbackup.shadow_on(root) is True and shadow.defer_vote(root, row.id, "no_seat"):  # G-0705k (E37-15): in shadow mode there is no owner; the row waits at the head of the next slice
-                out(LINE_DEFERRED % (row.id, _CAUSE_TEXT["no_seat"]))
+                out(LINE_DEFERRED % (row.id, shadow.no_seat_text(root, builder, names)))  # G-0710c
                 done.append("waits")
                 continue
             out(queuedecide.LINE_OWNER % (row.id, "no panel could be seated"))
