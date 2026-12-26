@@ -2456,11 +2456,39 @@ def _stuck_line(stuck):
     return f"{len(stuck)} ready goal{'s' if len(stuck) != 1 else ''} wait on files, not counted ready so planning goes on: " + "; ".join(parts) + more
 
 
+PLAN_STALE_S = 2 * 3600  # G-0711a (E38-33): a plan that waited longer than two slices of an hour does not count as ready for the plan cap
+
+
+def _now_s(ctx):
+    """The clock of the loop as seconds: `ctx.now` may be a number or a function."""
+    n = getattr(ctx, "now", None)
+    n = n() if callable(n) else n
+    return float(n) if isinstance(n, (int, float)) and not isinstance(n, bool) else time.time()
+
+
+def _fresh_waiting_plan_count(ctx):
+    """G-0711a (E38-33, e2e38: 3 of at most 3 ready for 30 minutes because plans no vote had read counted as ready, so no new plan was made while 23
+    rows waited): the plans that wait for the panel and are not older than PLAN_STALE_S. A stale plan is the panel's to vote, it holds no slot of
+    the cap. Reads only."""
+    waiting = _waiting_plan_count(ctx)
+    if not waiting:
+        return 0
+    now, stale = _now_s(ctx), 0
+    for name in _split_waiting(ctx)[0]:
+        try:
+            made = gs.read_goal(ctx.root, name).get("created")
+        except UmwayiError:
+            made = None
+        if isinstance(made, (int, float)) and not isinstance(made, bool) and now - made > PLAN_STALE_S:
+            stale += 1
+    return max(0, waiting - stale)
+
+
 def _ready_total(ctx):
     """Muse try 6, step 3 (Q-0554), repair (2026-12-15): the plans that still wait for the panel plus the goals with
     a runnable task. Plans that wait for the owner are bounded on their own (`MAX_OWNER_PLANS`) and count nothing
-    here."""
-    return _waiting_plan_count(ctx) + _runnable_goal_count(ctx)
+    here. G-0711a (E38-33): a plan older than two slices counts nothing either (`_fresh_waiting_plan_count`)."""
+    return _fresh_waiting_plan_count(ctx) + _runnable_goal_count(ctx)
 
 
 def _pr_open(ctx):
