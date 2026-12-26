@@ -76,6 +76,9 @@ CAUSES = {
     # F2 of G-0012: a tester or check that exits with a code that is not 0 is named, not reported as the builder
     "tester_exit_2": ("failed", "tester"),
     "tester_exit_nonzero": ("failed", "tester"),
+    # G-0690i (guide row G-0396 ask 2): a tester answer that parses as one object but has no `checks` key (or an empty list) when the task
+    # has checks to run: a counted failed try (tester), bounded by the fix cap; never a pass and never a wait for a person
+    "tester_no_checks": ("failed", "tester"),
     "check_exit_2": ("failed", "check"),
     "check_exit_nonzero": ("failed", "check"),
     "no_commit": ("failed", "outcome"),
@@ -974,6 +977,18 @@ def parse_verdict(text, nonce, count):
             return _fail("shape")
         seen[n] = (n, c["verdict"], c["evidence"])
     return Parsed(True, tuple(seen[n] for n in sorted(seen)), "", r.raw)
+
+
+def tester_no_checks(text, nonce, count):
+    """G-0690i: True when the tester's one result line is a JSON object with no `checks` key, or an empty `checks` list, while the task has
+    `count` (1 or more) checks to run. A task whose check list is empty by plan (count 0) is a different case and gives False: it has
+    nothing to answer. Any other shape fault (wrong numbers, bad verdict) is not this fault and gives False. Pure, never raises."""
+    if not _int(count) or count < 1:
+        return False
+    r = parse_result_line(text, "UMWAYI-RESULT", nonce, MAX_RESULT_BYTES)
+    if not r.ok:
+        return False
+    return "checks" not in r.value or r.value["checks"] in ([], None)
 
 
 CHECK_VERDICTS = ("accept", "reject", "unclear")
