@@ -103,9 +103,8 @@ class Closing(Deadlock):
         gs.change_state(self.root, goal, "T-01", "failed", reason, when=self.when, now=self.clock(), facts=[("cause", {"word": "already_done"})])
         return goal
 
-    def close(self, goal, main=None, branch=None):
-        with mock.patch.object(gl, "_files_on_main", return_value=main), mock.patch.object(gl, "_files_on_branch", return_value=branch), \
-                mock.patch.object(gr, "cleanup_merged", return_value="none"):
+    def close(self, goal, main=None):
+        with mock.patch.object(gl, "_files_on_main", return_value=main), mock.patch.object(gr, "cleanup_merged", return_value="none"):
             return gl.close_satisfied(gl.make_ctx(self.root, out=lambda line: None), goal, "T-01")
 
     def test_e38_03_the_reason_kept_from_an_earlier_failure_does_not_stop_the_close(self):
@@ -113,10 +112,11 @@ class Closing(Deadlock):
         self.assertTrue(self.close(goal, main="c" * 40))
         self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "merged")
 
-    def test_e38_03_the_files_on_the_task_branch_close_the_task_too(self):
+    def test_e38_03_files_only_on_the_task_branch_do_not_close_the_task(self):
+        """No merge happened, so no `merged (observed)`: only the tip of main proves it."""
         goal = self.failed_with("outcome")
-        self.assertTrue(self.close(goal, main=None, branch="d" * 40))
-        self.assertEqual(gs.read_task(self.root, goal, "T-01")["commit"], "d" * 40)
+        self.assertFalse(self.close(goal, main=None))
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "failed")
 
     def test_e38_03_a_failed_check_reason_is_never_closed(self):
         goal = self.failed_with("tests")

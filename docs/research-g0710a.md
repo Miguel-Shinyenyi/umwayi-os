@@ -27,7 +27,7 @@ Changes:
 | `claim_untrusted()`, `untrusted_line()`, cause `already_done_untrusted` | `umwayi/goalrun.py`, `umwayi/goalpacket.py` | when the task last failed `tests`, `tester` or `check`, the claim is not believed: the line names the failed check, the try is counted |
 | `end_on_proxy_body` runs first | `umwayi/goalrun.py` | a builder refused by the proxy ends `proxy_body` |
 | `PROXY_BODY_LOG` | `umwayi/goalrun.py` | the proxy's own line `Bedrock proxy refused body: status 413 ...` counts as a body refusal |
-| `close_satisfied` | `umwayi/goal.py` | any failed task whose last cause is already_done closes (merged, observed) with no builder run when no check failure is recorded (reason not tests, tester, check; no check the tester called fail) and every plain file is on the tip of main or on the task branch |
+| `close_satisfied` | `umwayi/goal.py` | any failed task whose last cause is already_done closes (merged, observed) with no builder run when no check failure is recorded (reason not tests, tester, check; no check the tester called fail) and every plain file is on the tip of main |
 
 Tests: `tests/test_g0710a_already_done.py` (9 cases). Without the change, 3 fail and 6 error (the missing names). Checked together with the existing tests of g0687c, g0702a, g0706c, g0703b, g0704b, the fix try runner and `tests/goal/test_already_done.py`.
 
@@ -39,9 +39,9 @@ Live check for the next Modal run: no line `free restarts 4 of 3`, at most three
 - Keep `SATISFIED_FREE` as it was; the new bound is added to it with `and`.
 - A claim after a tester or check failure is a counted try with its own cause word `already_done_untrusted` (failed, outcome). The builder is not benched: its claim may be true for the files and wrong for the check.
 - `close_satisfied` never closes a task whose reason is tests, tester or check, or whose last tester run holds a failed check: the claim does not answer a recorded failure.
-- A task whose files are only on its own branch (not on main) is closed `merged (observed)` with the branch tip as the commit, as the order said. See the open question.
+- Owner correction: a task whose files are only on its own branch is NOT closed. `merged (observed)` would claim a merge that never happened and the work would be lost. Main only (how goalpr forms the goal branch was not checked, so the goal branch is left out). Such a task keeps the untrusted or counted path.
 
 ## Open questions
 
-- Is a task whose files are only on its task branch really merged? The order says close it; a task branch that was never merged into the goal branch might lose its work. Recommendation: keep as built, because the satisfied claim means the branch tree equals its base, and review the live run.
+- Could a task whose files are on the goal branch that goes to the PR close safely? Not checked. Recommendation: read goalpr first, then add it with a test.
 - Does Aider print the proxy refusal line in its own output? In e2e38 the helper output was not kept for G-M0134. If it does not, the match on `PROXY_BODY_LOG` never fires and the proxy's call count per run is the next source. Recommendation: check the Modal log of the next run for the `proxy_body` line.

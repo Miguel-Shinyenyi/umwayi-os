@@ -415,17 +415,6 @@ def _files_on_main(root, files) -> str | None:
         return None
 
 
-def _files_on_branch(root, t, files) -> str | None:
-    """G-0710a: the tip of the task's own branch when every plain file in `files` is in that commit, else None. Reads git only; any doubt is None."""
-    try:
-        tip = t.get("tip")
-        if not (isinstance(tip, str) and files):
-            return None
-        return tip if all(gg.file_in_commit(root, tip, f) for f in files) else None
-    except Exception:  # noqa: BLE001
-        return None
-
-
 def _task_events(root, goal, task):
     """G-0710a: the events of the task's own log; an unreadable log reads as none."""
     try:
@@ -440,7 +429,7 @@ def close_satisfied(ctx, goal, task) -> bool:
     umwayi can run passing) is re-checked against `main` with git alone: when every plain file the task lists is in the tip of `main`, the task is
     recorded `merged (observed)` with that commit and no builder runs, as a task whose pull request was merged after it failed (`failed` to `merged`,
     Q-0592). G-0710a (E38-03): the reason word of the task may be any but a tester or check failure, no failed check may be recorded, and the files may
-    be on the tip of the task branch as well. Returns True when the task was closed. Anything unreadable is False and the fix try starts as before. Never raises."""
+    be on the tip of main only (a task branch alone is no merge). Returns True when the task was closed. Anything unreadable is False and the fix try starts as before. Never raises."""
     try:
         t = gs.read_task(ctx.root, goal, task)
         if t["state"] != "failed" or t["dropped"]:
@@ -457,7 +446,7 @@ def close_satisfied(ctx, goal, task) -> bool:
         files = [f for f in packet.files if isinstance(f, str) and f and f not in own]
         if not files or any(f.endswith("/") for f in files):
             return False  # a folder entry or nothing listed cannot be proved by name
-        sha = _files_on_main(ctx.root, files) or _files_on_branch(ctx.root, t, files)  # G-0710a: or the tip of the task branch
+        sha = _files_on_main(ctx.root, files)  # G-0710a: main only; files on the task branch alone are no merge, so that task keeps its counted try
         if sha is None:
             return False
         lock = _locked(ctx)
