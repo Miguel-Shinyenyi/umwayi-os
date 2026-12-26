@@ -141,6 +141,8 @@ def collect(root):
                 events.append({"node": node_id, "text": text,
                                "kind": "merged", "count": 0,
                                "reason": reason or "observed"})
+            elif row is not None and row.status == "closed":  # G-0695a: a closed row is finished: an old refusal must not send a re-vetted leaf back
+                continue
             elif (goal_id, task_id) in conflicts:
                 events.append({"node": node_id, "text": text,
                                "kind": "conflict", "count": 0,

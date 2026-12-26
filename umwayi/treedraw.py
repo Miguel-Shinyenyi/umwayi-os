@@ -52,6 +52,8 @@ def queued_nodes(root) -> set:
         return set()
     found = set()
     for row in rows:
+        if row.status == "closed":  # G-0695a: a closed row no longer carries its leaf, so a leaf vetted again is drawn again
+            continue
         for text in (row.recommendation, row.title):
             node = goaldraw.node_of(text)
             if node is not None:
