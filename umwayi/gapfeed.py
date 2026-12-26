@@ -75,7 +75,8 @@ FAILED_REASONS = tuple(w[len("failed_"):] for w in FIX if w.startswith("failed_"
 # controls and a closed pull request are not in this table: they stay the owner's (`needsyou.TABLE`).
 # G-0687d (owner, chat 2026-12-26): `worktree_cap` is NOT here any more. A task held by the cap of eight trees is not a gap in umwayi: the loop's sweep
 # gives trees back and `goalloop._requeue_capped` queues the task again. A row would hold a gap slot for a wait that clears itself (`cap_held`).
-SHADOW_CAUSES = {"helper_denied": "config", "agent_exit_64": "config", "worktree_not_made": "config"}  # G-0702g (E36-19): worktree_not_made added
+SHADOW_CAUSES = {"helper_denied": "config", "agent_exit_64": "config", "worktree_not_made": "config",
+                 "agent_cannot_be_gated": "config"}  # G-0702g (E36-19): worktree_not_made added; Q-1439: a gate that said no is a gap row too
 
 
 def cap_held(root, goal, task) -> bool:
@@ -291,6 +292,27 @@ def sweep_clears(root, goal, task) -> bool:
         return False
 
 
+DETAIL = "Plan this gap as a task. Answering this queue item starts nothing."
+GATE_STEP = ("Run `umwayi agent check %s` and plan its first failed check as a task (the adapter, the scope file or the run lock path). "
+             "Do not edit agents.yaml, units.yaml or any owner file, and set no allow flag.")
+
+
+def gate_detail(root, goal, task) -> str:
+    """Q-1439: the row text of a task whose gate said no (`agent_cannot_be_gated`): it names the helper and the one set up step. The helper is the
+    agent of the newest gate refusal of this goal (`failurectx`), else the builder of the task. Fixed words and agent names only.
+    Never raises."""
+    try:
+        from umwayi import failurectx, goalstate as gs
+        names = [r["agent"] for r in failurectx.read_rows(root) if r.get("source") == "gate" and r.get("goal") == goal and r.get("agent") != "none"]
+        if not names:
+            g = gs.read_goal(root, goal)
+            names = [n for n in (gs.task_roles(g, gs.read_task(root, goal, task)).get("builder"),) if n]  # the builder is gated first
+        agent = names[-1] if names else "NAME"
+        return (f"The gate refused helper {agent} for task {task}. " + GATE_STEP % agent)[:400]
+    except Exception:  # noqa: BLE001  the plain text stands
+        return DETAIL
+
+
 def feed(root, goal, task, reason, facts, when):
     """Queue one gap row for a task that has just parked as needs you. Returns the row id when a row was added, else None.
     Never raises: a failure is one line and the loop goes on."""
@@ -298,7 +320,7 @@ def feed(root, goal, task, reason, facts, when):
         word = cause_word(reason, facts)
         if word == "worktree_cap" and shadow_on_root(root) or cap_held(root, goal, task):
             return None  # G-0687d: the loop retries a task held by the cap; no gap row
-        shadowed = False
+        shadowed, cause = False, word
         if SHADOW_CAUSES.get(word) == reason and shadow_on_root(root):
             word, shadowed = reason, True  # G-0677r: a config or leftover cause in shadow mode is fed under its reason word
         elif word is None and reason == "unclear" and shadow_on_root(root):
@@ -314,7 +336,7 @@ def feed(root, goal, task, reason, facts, when):
             return None  # G-0503: this gap went round goal creation and the row is closed (done or discarded): it is not fed again
         if (is_full(root) or older_waiter(root, goal, task, word)) and taskqueue.find_open(root, "task", text) is None:
             return None
-        row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
+        row, added = taskqueue.add_row(root, "task", text, gate_detail(root, goal, task) if cause == "agent_cannot_be_gated" else DETAIL, when, True)
         if added:
             say_row(root, row.id, goal, task, word)
             return row.id
