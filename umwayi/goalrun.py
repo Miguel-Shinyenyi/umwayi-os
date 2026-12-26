@@ -6762,9 +6762,18 @@ class _FixRun(_Run):
             return
         line = (f"Goal {self.goal} task {self.task}: {n} file(s) of the saved changes {name} were put into the tree, so this try starts from them."
                 if why is None else
-                f"Goal {self.goal} task {self.task}: the saved changes {name} were not put into the tree ({why}); this try starts from the branch.")
+                f"Goal {self.goal} task {self.task}: the saved changes {name} were not put into the tree ({why}{self.refused_file(why)}); this try starts from the branch.")
         self.say(line)
         self.keep_why([line])
+
+    @staticmethod
+    def refused_file(why):
+        """G-0702a (E36-10): `: FILE, CAUSE` for a `path_refused` that names its file (`goalpatch.Reason`), else ''. A path with a space or a control
+        character is left out (the fixed line holds printable text only)."""
+        path, cause = getattr(why, "path", None), getattr(why, "cause", None)
+        if isinstance(path, str) and isinstance(cause, str) and path.isprintable():
+            return f": {path}, {cause}"
+        return ""
 
     def drop_tracked_noise(self):
         """G-0535 (e2e 17, G-M0044 T-01): the branch tracks files of the loop's own (`goalgit.is_noise`, for example `root/.umwayi/...`). Once
@@ -6924,9 +6933,26 @@ class _FixRun(_Run):
                         "same name) beside the task file, and the tree is made again from the task branch.")
                 self.say(said)
                 self.keep_why([said])
+                self.scope_note(dirty, name)
                 return
         self.bound_not_clean()
         self.finish("worktree_not_clean")
+
+    def scope_note(self, dirty, name):
+        """G-0702a (E36-10): a dirty file outside the task's files (or a protected one) is a scope fault of whoever wrote it, not work to carry.
+        One fixed line names the first three such paths and the patch that keeps them as evidence; they are not put back into the tree. A
+        same-content save adds no new patch (`goalworktree.set_aside`), so the line is said once per distinct set. Never raises."""
+        try:
+            files, own = self.packet.files, tuple(self.own or ())
+            bad = [p for _c, p in dirty if isinstance(p, str) and p.isprintable()
+                   and (gp.scope_violations([p], files, own=own) or gp.is_protected(p))]
+            if bad:
+                said = (f"Goal {self.goal} task {self.task}: scope: file {', '.join(bad[:3])}{' and more' if len(bad) > 3 else ''} "
+                        f"{'is' if len(bad) == 1 else 'are'} outside the task. Kept only as evidence in {name}; not put back into the tree.")
+                self.say(said)
+                self.keep_why([said])
+        except Exception:  # noqa: BLE001  a note never changes a run
+            return
 
     def _prune_missing_folder(self):
         """G-0520 (owner yes, 2026-12-23, case d): the folder of this task's worktree is gone and git still lists it. One
