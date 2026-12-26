@@ -12,6 +12,7 @@ Read only. Standard library only."""
 
 import os
 import re
+import time
 
 from umwayi import goallog
 from umwayi import goalpacket as gp
@@ -78,12 +79,52 @@ def failed_streak(root, goal, task) -> int:
     return streak
 
 
-def lets_go(root, goal, task, state) -> bool:
+IDLE_RELEASE_S = 600  # Q-1445: a `running` task whose events are 10 minutes old and whose helper is gone holds no file line
+_clock = time.time
+
+
+def _pid_alive(pid) -> bool:
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True  # not ours to signal: it exists
+    return True
+
+
+def idle_s(root, goal, task, now=None):
+    """Q-1445 (e2e36: a task that was `running` while no builder ran held its files and made the goals behind it wait): the seconds since the
+    newest event of the task when its state says `running`, no helper of its last `started` event is alive, else None. Reads only; a log that cannot
+    be read or has no event gives None (closed: nothing is released on a guess)."""
+    try:
+        path = gs.events_path(root, goal, task)
+        events, _skipped = goallog.read(path.read_bytes() if path.exists() else b"")
+        if not events:
+            return None
+        started = [e for e in events if e.get("kind") == "started"]
+        if started and _pid_alive((started[-1].get("data") or {}).get("pid")):
+            return None
+        from datetime import datetime, timezone
+        last = max(datetime.strptime(e["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp() for e in events)
+        return max(0, int((_clock() if now is None else now) - last))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def lets_go(root, goal, task, state, now=None) -> bool:
     """G-0702c (E36-50): True when the task is being built or queued again after it failed `FAIL_RELEASE` times in a row. It cannot finish
     by itself, so it does not hold the overlap line: the next goal in id order goes, and the failed one is merged on main behind it
     (a Zuul gate re-tests the changes behind a failed change without it; a lock whose holder makes no progress is taken over, as a
     Kubernetes Lease is). A task in review holds its files as before: its work is done and waits for a merge."""
-    return state in ("running", "queued") and failed_streak(root, goal, task) >= FAIL_RELEASE
+    if state in ("running", "queued") and failed_streak(root, goal, task) >= FAIL_RELEASE:
+        return True
+    if state == "running":  # Q-1445: no builder runs and nothing happened for 10 minutes, so the task holds no line
+        idle = idle_s(root, goal, task, now)
+        return idle is not None and idle >= IDLE_RELEASE_S
+    return False
 
 
 def held_files(root, goal, task):

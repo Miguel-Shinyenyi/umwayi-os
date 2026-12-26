@@ -4,6 +4,7 @@ e2e36 07:41 to 07:52: G-M0128 failed again and again (tool block, tester usage_l
 `umwayi/gapfeed.py` for 11 minutes, so G-M0067, G-M0121, G-M0127 and G-M0109 waited, and the same four wait lines were said each pass.
 Flow place: goals in order by shared files. The earlier goal holds, but a goal that cannot finish must not hold the line."""
 import unittest
+import unittest.mock
 
 from tests.test_g0564_cross_goal import GoalLoopCase
 from umwayi import goalfiles, goalloop
@@ -40,8 +41,10 @@ class FileLine(ReleaseCase):
         self.move(first, "T-01", "failed", "builder")
         self.move(first, "T-01", "running", "start", fix_try=True)
         self.assertEqual(goalfiles.failed_streak(self.root, first, "T-01"), 1)
-        self.assertTrue([b for b in goalfiles.busy_files(self.root, None) if b[1] == first])  # one failure: it holds
-        picked, _st = self.pick()
+        # Q-1445 (on purpose): a quiet running task is released after 10 minutes of the clock of goalfiles; the fixture clock is not the real one
+        with unittest.mock.patch.object(goalfiles, "_clock", self.clock):
+            self.assertTrue([b for b in goalfiles.busy_files(self.root, None) if b[1] == first])  # one failure: it holds
+            picked, _st = self.pick()
         self.assertIsNone(picked)
         self.assertEqual(len(self.lines("waits: its files overlap")), 1)
 
