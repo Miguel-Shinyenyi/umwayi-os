@@ -4641,8 +4641,12 @@ class _Run:
     def check_builder_report(self, res):
         """G-0687a (Q-1374, Q-1377): two checks of the builder's last lines. A report with no `Pins read:` line when tests were listed is a
         printed note. A report that names no stored research id (`R-0001`) when research was stored for the topic is refused: one fixed
-        line is printed and kept for the panel (`keep_why`); the task is not failed, because the builder can cite in its `Research:` line
-        only. A prompt with no stored research prints its own fixed line. Never raises."""
+        line is printed and kept for the panel (`keep_why`). A prompt with no stored research prints its own fixed line. Never raises.
+        G-0689b (Q-1374, owner 2026-12-26): a report with no research id, when fresh research was in the prompt, FAILS the try
+        (`no_research_source`, a counted failed try; the fix cap bounds it and a fresh builder runs). `SOURCE_REFUSALS_MAX` refusals per
+        task at most: the next one is the note of before, so a builder that never cites cannot stall a hands-off run. The ids it did
+        cite are kept for the tester check (`check_cited`). Stored items older than 30 days do not count, as in the prompt block."""
+        refuse = False
         try:
             from umwayi import pinning, research
             if not research.enabled(os.environ):
@@ -4650,14 +4654,37 @@ class _Run:
             tail = "\n".join(str(x) for x in list(getattr(res.reader, "tail", []) or []))
             if self.task_pins() and pinning.pins_read(tail) is None:
                 self.say(f"Goal {self.goal} task {self.task}: {pinning.LINE_NO_READ}")
-            stored = [i for i in research.matching(self.root, self.research_topic()) if i["who"] != research.PINS_WHO]
+            stored = [i for i in research.matching(self.root, self.research_topic(), self.env.when()[:10]) if i["who"] != research.PINS_WHO]
+            self.__dict__["_cited"] = tuple(dict.fromkeys(re.findall(research.ID_RE, tail)))
             if not stored:
                 self.say(f"Goal {self.goal} task {self.task}: {pinning.LINE_NO_RESEARCH_PINS}")
-            elif not re.search(research.ID_RE, tail):
-                self.say(f"Goal {self.goal} task {self.task}: {pinning.LINE_NO_SOURCE}")
+            elif not self.__dict__["_cited"]:
+                refuse = self.story_refusals(goallog.SOURCE_REFUSED_KIND) < SOURCE_REFUSALS_MAX
+                self.say(f"Goal {self.goal} task {self.task}: {pinning.LINE_SOURCE_TRY if refuse else pinning.LINE_NO_SOURCE}")
                 self.keep_why(["builder report refused: " + pinning.LINE_NO_SOURCE])
         except Exception:  # noqa: BLE001
-            pass
+            refuse = False
+        if refuse:
+            self.record_event(goallog.SOURCE_REFUSED_KIND, {"n": self.story_refusals(goallog.SOURCE_REFUSED_KIND) + 1})
+            self.finish("no_research_source", error=_part_error_line("report", "no stored research id cited"))
+
+    def check_cited(self):
+        """G-0689b (Q-1374): the tester stage verifies that the research ids the builder cited exist in the research store. A cited id
+        that is not stored is a failed check (`check_failed`, with the ids in the fail note). Nothing to check when no id was cited
+        (kept work, research off) and nothing raised for an unreadable store."""
+        try:
+            from umwayi import pinning, research
+            if not research.enabled(os.environ):
+                return
+            gone = research.missing_ids(self.root, self.__dict__.get("_cited") or ())
+        except Exception:  # noqa: BLE001
+            return
+        if gone:
+            line = f"{pinning.LINE_CITED_MISSING}: {', '.join(gone)}."
+            self.say(f"Goal {self.goal} task {self.task}: {line}")
+            self.keep_why([line])
+            self.fail_note = line
+            self.finish("check_failed")
 
     def take_kept_work(self, base, tip, path):
         """G-0091: instead of `build` for a stale task whose commit is kept (`resume_point`). The start steps run for the
@@ -5055,9 +5082,10 @@ class _Run:
         # G-0043: the builder's own diff, kept before the merge step, so the tester and the check judge only it
         self.own_diff = (self.base, self.resume_tip or self.tip, tuple(changed))
 
-    def story_refusals(self):
+    def story_refusals(self, kind=None):
         """G-0688b: how many times the builder's story of the task was refused (`story_refused` events of its own log, read fresh;
-        an unreadable log reads as none)."""
+        an unreadable log reads as none). G-0689b: `kind` counts another refusal kind of the log the same way."""
+        kind = kind or goallog.STORY_REFUSED_KIND
         path = gs.events_path(self.root, self.goal, self.task)
         try:
             if os.path.islink(path) or not os.path.lexists(path):
@@ -5065,7 +5093,7 @@ class _Run:
             events = goallog.read(fsutil.read_regular(path, goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
         except OSError:
             return 0
-        return sum(1 for e in events if isinstance(e, dict) and e.get("kind") == goallog.STORY_REFUSED_KIND)
+        return sum(1 for e in events if isinstance(e, dict) and e.get("kind") == kind)
 
     def story_check(self, part):
         """G-0687i (owner, 2026-12-26: a story with no analogy is refused; this reverses the withdrawal of 2025-12-25): the builder's
@@ -5558,6 +5586,7 @@ class _Run:
         self.keep_why([f"tester check {n} {verdict}: {evidence}" for n, verdict, evidence in parsed.value if verdict != "pass"])
         self.verdicts = parsed.value
         words = {v for _n, v, _e in parsed.value}
+        self.check_cited()  # G-0689b: a research id the builder cited must be in the store
         if "fail" in words:
             self.fail_note = fail_note(self.packet.checks, [(n, e) for n, v, e in parsed.value if v == "fail"])  # G-0537
             self.finish("check_failed")
@@ -5701,6 +5730,7 @@ def run_task(env, goal, task):
 # ends `needs owner` or `stopped` for another cause is not counted.
 
 NO_CHANGE_FREE = 3  # G-0688a: a task has at most this many fix tries that end with no change and are not counted (the builder is benched each time); the next one counts as any other
+SOURCE_REFUSALS_MAX = 2  # G-0689b (Q-1374): a task has at most this many tries refused for a builder report with no research id; the next one is a note
 STORY_REFUSALS_MAX = 2  # G-0688b: the builder's story of a task is refused this many times; the next bad story is replaced by umwayi's fixed one
 SATISFIED_FREE = 2  # G-0687c: a task found satisfied is a free (not counted) fix try while its log holds fewer than this many `failed (empty)` moves
 FIX_DATA_BEGIN = "-----BEGIN FIX DATA-----"

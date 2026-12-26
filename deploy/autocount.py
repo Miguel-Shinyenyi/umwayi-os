@@ -126,13 +126,38 @@ def allowed(root, out, day=None, environ=None, reason=None, ids=(), held_out=Non
     return True
 
 
+RULE_OF = {"answer": "panel_answer", "recheck": "panel_recheck", "replan": "panel_replan", "queue": "panel_queue", "other": "panel_other"}  # G-0689b (R1-24): the rule id a rule answer names when it needs no research
+CITE_MAX = 3
+LINE_CITE = " Research: {ids}."
+LINE_NO_NEED = " Rule: no research needed (rule {rule})."
+
+
+def cite(root, ref, kind, day=None) -> str:
+    """G-0689b (R1-24): the words a rule answer adds so that it cites stored research. A ref that names a goal gets the ids (best first, at
+    most CITE_MAX) of the stored research that matches the goal's topic (`research.matching`, items older than 30 days left out); with
+    none, or for a ref that names no goal, the line says plainly `Rule: no research needed (rule ID)`. Never raises."""
+    rule = RULE_OF.get(kind, RULE_OF["other"])
+    try:
+        import re
+        m = re.search(r"\bG-M?\d+\b", ref or "")
+        if m:
+            from umwayi import goalstate as gs, research
+            text = " ".join(str(gs.read_goal(Path(root), m.group(0)).get("text", "")).split())[:300]
+            ids = [i["id"] for i in research.matching(root, text, day or today())[-CITE_MAX:]][::-1]
+            if ids:
+                return LINE_CITE.format(ids=", ".join(ids))
+    except Exception:  # noqa: BLE001  a citation never stops a count
+        pass
+    return LINE_NO_NEED.format(rule=rule)
+
+
 def count_one(root, day=None, kind="other", ref=None, out=None) -> bool:
     """One count of a kind. G-0508: with `out` the count also prints `Automatic answer counted: KIND goal G-0001 task T-01` (`ref` is
     what was counted: `goal ID`, `goal ID task ID` or `row ID`; a count with none prints `unnamed`), so every count of the day
     is in the log. The line prints only when the file was written."""
     done = raise_count(root, day or today(), kind)
     if done and out is not None:
-        out(LINE_COUNTED.format(kind=kind if kind in KINDS else "other", ref=ref or "unnamed"))
+        out(LINE_COUNTED.format(kind=kind if kind in KINDS else "other", ref=ref or "unnamed") + cite(root, ref, kind, day))  # G-0689b (R1-24)
         if read_count(root, day or today()) == ceiling():  # G-0537: the count that makes the stop says so, once
             say_held(root, out, "reached", [x for x in (ref or "").split() if x[:2] in ("G-", "T-", "Q-")], ceiling())
     return done

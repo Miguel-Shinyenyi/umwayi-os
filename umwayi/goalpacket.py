@@ -85,6 +85,8 @@ CAUSES = {
     "limits_file_invalid": ("failed", "outcome"),
     # G-0688b: the builder's story was refused (no analogy, or under 100 words); not a broken file, so its own word
     "story_no_analogy": ("failed", "outcome"),
+    # G-0689b (Q-1374): the builder report names no stored research id although research was stored for the topic: a counted failed try
+    "no_research_source": ("failed", "outcome"),
     # Seen live on 2026-12-14 (G-0193 T-02): a builder changed none of the task's files, a file the task had to make
     # was not there, and the run still paid for a tester and three fix tries that could not pass. The scope check ends
     # such a build at once, and the next try has the rights of a first build (goalrun.FixRun.scope_check).

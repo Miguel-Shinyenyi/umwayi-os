@@ -1950,7 +1950,13 @@ def left_line(root, goal, task, reason, why) -> str:
     except Exception:  # noqa: BLE001  closed: the old line
         pass
     return LINE_LEFT % (goal, task, reason, why)
-LINE_HANDED = "Answered by the panel, nothing for you: goal %s task %s cause %s: gap row %s is with goal creation (round %d of %d); this is a rule answer, not a panel vote and it cites no research"  # G-0686d (R1-24)
+LINE_HANDED = "Answered by the panel, nothing for you: goal %s task %s cause %s: gap row %s is with goal creation (round %d of %d); this is a rule answer, not a panel vote"  # G-0686d (R1-24); G-0689b: `_cited` adds the research ids, or the plain words that none is needed
+
+
+def _cited(root, goal, kind="answer") -> str:
+    """G-0689b (R1-24): the words a rule answer line ends with: the stored research ids of the goal's topic, or `Rule: no research needed (rule ID)`."""
+    from deploy import autocount
+    return autocount.cite(root, f"goal {goal}", kind)
 LINE_FULL = "Handled, no action for you: goal %s task %s waits for a free gap row (%d of %d open, held by %s)"
 LINE_BLOCKED = ("Blocked, the panel cannot free it: goal %s task %s waits for a gap row held by %s (%d of %d open, %d passes). "
                 "A held row that shows no progress for %d passes is parked and its slot goes to the oldest waiter. Said again only when the holders change.")
@@ -1979,7 +1985,7 @@ def _hand_to_goal_creation(root, goal: str, task: str, reason: str, when, out):
         got = gl.handled_gap(Path(root), goal, task, reason)
         if got is None:
             return gapfeed.diagnose(Path(root), goal, task, reason) or gapfeed.NO_ROW  # G-0556: one place says why there is no open row
-        out(LINE_HANDED % (goal, task, reason, got[0], got[1], got[2]))
+        out(LINE_HANDED % (goal, task, reason, got[0], got[1], got[2]) + _cited(root, goal))
         try:
             logbook.append(root, logbook.Entry(shadow.log_today(root, when), "umwayi panel", "handed %s %s %s" % (goal, task, reason),
                                                "both judges said the same", "nothing"))
@@ -2021,10 +2027,10 @@ def _gap_answer(root, goal, task, reason, word, when, out, give, environ, judges
     autocount.count_one(root, kind="answer", out=out, ref=f"goal {goal} task {task}")  # G-0459
     if word == "yes":
         _count_recheck(root, goal, task, reason, word, (None, None), out)
-        out(LINE_RETRY % (goal, task, reason, gapfeed.tip_of(Path(root), goal, task, reason)))
+        out(LINE_RETRY % (goal, task, reason, gapfeed.tip_of(Path(root), goal, task, reason)) + _cited(root, goal))
     else:
         gapfeed.drop(Path(root), goal, task, reason)
-        out(LINE_NO % (goal, task, reason, needsyou.MAX_RECHECKS))
+        out(LINE_NO % (goal, task, reason, needsyou.MAX_RECHECKS) + _cited(root, goal))
     try:
         logbook.append(root, logbook.Entry(shadow.log_today(root, when), "umwayi panel", "answered %s %s %s %s" % (goal, task, reason, word),
                                            "gap row closed", "nothing"))
@@ -2316,7 +2322,7 @@ def _count_recheck(root, goal: str, task: str, reason, word: str, step, out) -> 
     if n is not None:
         action = ({needsyou.LEFTOVER: needsyou.ACT_REMOVE}.get(step[0]) or ("tester %s, yes" % step[1] if step[0] == needsyou.TESTER_RETRY else None)
                   or ("builder %s, yes" % step[1] if step[0] else None))
-        out(needsyou.LINE_RECHECK % (n, needsyou.MAX_RECHECKS, goal, task, reason, action or ("answered " + word)))
+        out(needsyou.LINE_RECHECK % (n, needsyou.MAX_RECHECKS, goal, task, reason, action or ("answered " + word)) + _cited(root, goal, "recheck"))  # G-0689b (R1-24)
 
 
 def _give_after(root, goal: str, task: str, word: str, out, give, step, when, judges=()) -> bool:
@@ -2342,7 +2348,7 @@ def _give_after(root, goal: str, task: str, word: str, out, give, step, when, ju
         action = needsyou.ACT_SWAP % (detail, old)
     if not give(root, goal, task, word, out):
         return False
-    out(needsyou.LINE_ANSWERED % (goal, task, cause, action))
+    out(needsyou.LINE_ANSWERED % (goal, task, cause, action) + _cited(root, goal))  # G-0689b (R1-24)
     try:
         named = ("judges %s and %s both said accept" % tuple(judges[:2])) if len(judges) >= 2 else "none"  # G-0463: the entry names the two judges
         logbook.append(root, logbook.Entry(shadow.log_today(root, when), "umwayi panel", "answered %s %s %s" % (goal, task, cause),

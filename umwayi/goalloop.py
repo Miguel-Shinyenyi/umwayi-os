@@ -144,6 +144,7 @@ MAX_WAITING_ALL = 4
 SOON_S, SOON_SPREAD = 2, 7  # scan 9: the short wait after a busy lock is 2 to 8 seconds, by the process id
 PUBLISH_WAIT_MAX = 32   # scan 8: the longest wait, in passes, before a task that could not be published is tried again
 MAIN_MERGE_MAX = 3  # muse try 6, step 8: the most merges of main tried for one pull request in one day
+LINE_OWN_LANE = "Loop: the fix try of goal {g} task {t} waits: another lane of this loop works on it, so it is not touched. It is asked for again after a wait."  # G-0689b (R1-21)
 RETRY_BUSY_MAX = 6      # scan 7: how often a fix retry that met a busy lock is asked for again (2, 4 ... 64 passes apart)
 PLAN_AGAIN_PASSES = 10  # scan 11: passes after a call of `goal next` before the need for a plan is looked at again
 PLAN_AGAIN_MAX = 120    # the longest such wait, in passes
@@ -1591,6 +1592,9 @@ def _retry_failed(ctx, goal, st):
                     if n <= RETRY_BUSY_MAX:
                         st.busy[key] = (st.passes + 2 ** n, n)
                         st.idle = True
+                    if gs.holder_is_own_lane(ctx.root, g, t["id"]):  # G-0689b (R1-21): the holder is this loop's own other lane: not a foreign run
+                        st.note(ctx, LINE_OWN_LANE.format(g=g, t=t["id"]))
+                        return True
                     st.note(ctx, f"Loop: the fix try of goal {g} task {t['id']} waits: another umwayi goal run works on it."
                                  + (" It is asked for again after a wait." if n <= RETRY_BUSY_MAX else ""))
                     return True
@@ -1633,6 +1637,9 @@ def _retry_failed(ctx, goal, st):
                         st.held.discard(key)
                         st.busy[key] = (st.passes + 2 ** n, n)
                         st.idle = True
+                    if "another umwayi goal run" in str(e) and gs.holder_is_own_lane(ctx.root, g, t["id"]):  # G-0689b (R1-21): the race of two lanes on one task
+                        st.note(ctx, LINE_OWN_LANE.format(g=g, t=t["id"]))
+                        return True
                     st.note(ctx, f"Loop: the fix try of goal {g} task {t['id']} did not start. {e}"
                                  + (" It is asked for again after a wait." if n <= RETRY_BUSY_MAX else ""))
                 except (gl.Refused, UsageError) as e:

@@ -110,6 +110,7 @@ class Report(unittest.TestCase):
             task_pins = lambda self: pins  # noqa: E731
             say = lambda self, t: said.append(t)  # noqa: E731
             keep_why = lambda self, lines: said.extend(lines)  # noqa: E731
+            story_refusals = lambda self, kind=None: 99  # noqa: E731  G-0689b: the refusals of the task are used up, so the report is a note as before; the failing try is tested in test_g0689b_partials
         Fake.root = str(root)
         if web:
             research.append(root, "widget runner for goals", "https://docs.example.org/widget", "a widget runner copies queues", "x", TODAY)
