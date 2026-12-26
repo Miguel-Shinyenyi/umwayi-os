@@ -17,7 +17,8 @@ import hashlib
 import json
 import os
 import re
-from contextlib import contextmanager
+import time
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -741,8 +742,57 @@ def task_lock_rel(goal, task) -> str:
     return f".umwayi/task-{goal}-{task}.lock"
 
 
+STALE_TASK_LOCK_S = 21600  # G-0686c (R1-21): a task lock taken longer ago than this (six hours, as `goalclaim.STALE_CLAIM_S`) is not a live run's
+STALE_RELEASES: list = []  # G-0686c: the fixed lines of the locks released as stale; the goal loop says each once (`take_stale_releases`)
+
+
+def take_stale_releases() -> list:
+    """G-0686c: the lines of the stale task locks released since the last call, oldest first. The caller says them."""
+    out = list(STALE_RELEASES)
+    del STALE_RELEASES[:]
+    return out
+
+
+def _stale_task_lock(root, goal, task, pid, alive) -> bool:
+    """G-0686c (R1-21, e2e34 lines 110-117, 165-166: "another umwayi goal run (process 1333)" for a task nobody ran, 25 hours after the
+    claim). True when the lock file names a process that is gone, or when it was taken more than STALE_TASK_LOCK_S ago. A lock that
+    this process holds in its own call stack is never stale (its own pid and a recent time). As a lease that expires (a Kubernetes
+    Lease is taken over when its renew time is old), a lock nobody renewed is let go: the file is unlinked, and the next open makes a
+    new one. A live run holds the old file's flock until it ends and never meets the new one, so only a holder that cannot run is cut loose."""
+    try:
+        age = time.time() - os.stat(Path(root) / task_lock_rel(goal, task)).st_mtime
+    except OSError:
+        return False
+    if pid is not None and not alive:
+        why = f"process {pid} is gone"
+    elif age > STALE_TASK_LOCK_S:
+        why = f"it was taken {int(age // 3600)} h ago, longer than a slice"
+    else:
+        return False
+    try:
+        os.unlink(Path(root) / task_lock_rel(goal, task))
+    except OSError:
+        return False
+    STALE_RELEASES.append(f"Lock: the task lock of goal {goal} task {task} was held by nobody who runs ({why}), so it was released and the task goes on.")
+    return True
+
+
 @contextmanager
 def task_lock(root, goal, task):
+    """G-0686c: `_task_lock_once`, and when it finds the lock busy with a stale holder, the lock is released and taken once more."""
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(_task_lock_once(root, goal, task))
+        except GoalLockBusy:
+            pid, alive = task_holder(root, goal, task)
+            if not _stale_task_lock(root, goal, task, pid, alive):
+                raise
+            stack.enter_context(_task_lock_once(root, goal, task))
+        yield
+
+
+@contextmanager
+def _task_lock_once(root, goal, task):
     """G-0256 (L-03): the one supervisor of one task. A flock on `.umwayi/task-GOAL-TASK.lock`, held by `supervise` for as long
     as it runs that task. Two task runs on one root each hold their own, so a task with a free lock and the state `running` has no
     supervisor, whatever else runs. Never waited for: held means `GoalLockBusy`. The kernel frees it when its holder dies."""

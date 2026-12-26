@@ -3519,6 +3519,10 @@ class _Run:
                 elif GIT.status(self.root, GIT.worktree_path(self.root, self.goal, self.task)) \
                         and goalworktree.set_aside(self.root, self.goal, self.task):
                     how = "saved beside the task file and removed"
+            elif "registration" in kinds:  # G-0686c (R2-07): git lists the tree, its folder is gone: the one prune of G-0520, once per task
+                pruned, _line = goalworktree.prune_once(self.root, self.goal, self.task, when=self.env.when())
+                if pruned:
+                    how = "unregistered (its folder was gone)"
             if not how:
                 return False
             self.say(f"Goal {self.goal} task {self.task}: its own worktree left over from an earlier run was {how}. The branch is kept. "
@@ -3531,9 +3535,23 @@ class _Run:
         try:
             return _again_if_unlisted(lambda: gg.start_check(self.root, self.goal, self.task_or_none()))
         except gg.Refused as r:
-            if r.reason == "leftover" and not cleared and self.clear_own_leftover(r.found):
+            own_kinds = ("folder", "registration", "task-branch")
+            others = {k for k, _t in (r.found or ()) if k not in own_kinds}
+            # G-0686c (R2-07, e2e34 lines 351-356, 383-388, 512-515, 531-537, 546-551): a found list that mixed the task's own leftover with
+            # the cap or an unlisted folder (the usual case when the root is full) matched none of the three steps below, which each want
+            # the list to hold one kind. The start then ended with the text for a person after 11 s. The sweep gives back what nobody
+            # works on first, and the own leftover is then cleared from the part of the list that is the task's own.
+            own = [(k, t) for k, t in (r.found or ()) if k in own_kinds]
+            if r.reason == "leftover" and own and others & {"cap", "unlisted"} and reclaimed < RECLAIM_ROUNDS:
+                freed = free_worktrees(self.root)
+                if "unlisted" in others and not freed:
+                    freed = [(g, t) for g, t, _k in sweep_idle(self.root)]
+                if freed:
+                    self.say(WORKTREE_SWEEP_LINE.format(n=len(freed)))
+                    return self.check_start(reclaimed=reclaimed + 1, parked=parked, cleared=cleared)
+            if r.reason == "leftover" and own and not cleared and self.clear_own_leftover(own):
                 return self.check_start(reclaimed=reclaimed, parked=parked, cleared=True)
-            if r.reason == "leftover" and not parked and self.park_leftover_branch(r.found):
+            if r.reason == "leftover" and own and not parked and self.park_leftover_branch(own):
                 return self.check_start(reclaimed=reclaimed, parked=True)
             if r.reason == "leftover" and r.found and all(kind == "cap" for kind, _t in r.found):
                 if reclaimed < RECLAIM_ROUNDS:  # scan 4: under pressure, give back the trees nobody needs, then look again (G-0677q: up to 3 rounds, the cap was met again at once in e2e32)
@@ -3543,7 +3561,11 @@ class _Run:
                         return self.check_start(reclaimed=reclaimed + 1, parked=parked)
                 self.say(str(r))
                 self.finish("worktree_cap")
-            self.say(str(r))
+            if r.reason == "leftover" and _shadow_root(self.root):  # G-0686c (R2-07): nobody reads "remove it with git worktree remove" in shadow mode
+                self.say(f"Goal {self.goal} task {self.task}: something of this task is left over ("
+                         + ", ".join(sorted({k for k, _t in (r.found or ())})) + "). The sweep and the panel clear it; nothing is asked of you.")
+            else:
+                self.say(str(r))
             self.finish(REFUSED_CAUSE[r.reason])
         except gg.GitError:
             self.finish("worktree_not_made")
@@ -7597,6 +7619,15 @@ def cleanup_ended(env, goal, task):
 
 RECLAIM_STATES = ("failed", "stopped", "needs owner")
 RECLAIM_ROUNDS = 3  # G-0677q: how many times a start gives worktrees back when the cap is still met
+
+
+def _shadow_root(root) -> bool:
+    """G-0686c: True when the root's main goal names shadow mode as the current module (`panelbackup.shadow_on`); False when it cannot be told."""
+    try:
+        from umwayi import panelbackup  # late: as goal.py does
+        return bool(panelbackup.shadow_on(root))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def reclaim_worktrees(root):

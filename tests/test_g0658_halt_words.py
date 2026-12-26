@@ -17,7 +17,9 @@ class HaltLine(ta.AllCase):
         self.assertEqual(len(lines), 1, self.out)
         self.assertNotIn("Nothing queued can start past it", lines[0])
         self.assertNotIn("Nothing more of it starts", lines[0])
-        self.assertIn(f"Nothing more of goal {goal} starts; the other goals go on.", lines[0])
+        # G-0686c (R2-09): a failed task with fix tries left says its fix try starts, not "nothing more starts" (the loop starts that try seconds later)
+        self.assertIn(f"no later task of goal {goal} starts before it ends, and the other goals go on.", lines[0])
+        self.assertNotIn("Nothing more of goal", lines[0])
 
 
 if __name__ == "__main__":

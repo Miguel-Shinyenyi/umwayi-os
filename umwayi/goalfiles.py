@@ -64,6 +64,22 @@ def goal_halted(view) -> bool:
     return any(tv.state in HALT_STATES for tv in view.tasks.values())
 
 
+def goal_stuck(root, goal, view) -> bool:
+    """G-0686c (R1-19, e2e34 lines 211-264: G-M0081, G-M0085 and G-M0087 waited on G-M0077, G-M0094 on G-M0091, though neither blocker could
+    start): a goal that is halted (`goal_halted`) or whose next queued task would stop at once for a spent task budget, with no task
+    running or in review, is not working. It holds no file for another goal, as a lock held by a process that cannot run is released
+    (a Kubernetes Lease is taken over once it is not renewed). Reads only; a fault says False, so a goal keeps its files."""
+    if goal_halted(view):
+        return True
+    try:
+        if any(tv.state in BUSY_STATES for tv in view.tasks.values()):
+            return False
+        queued = sorted(t for t, tv in view.tasks.items() if tv.state == "queued")
+        return bool(queued) and gr.task_budget_spent(root, goal, queued[0])
+    except (UmwayiError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 def busy_files(root, goal):
     """[(path, other goal, task)] over the plan files of every running task and every task in review (not merged) of the
     goals other than `goal`. A goal that is stopped is left out. A plan that cannot be read adds nothing. Raises
@@ -109,8 +125,8 @@ def earlier_files(root, goal, views=None):
     for other in sorted(views):
         if other >= goal or views[other].stopped or not views[other].approved or other in held:
             continue
-        if goal_halted(views[other]):
-            continue  # a goal with a failed, stopped or waiting task is halted: its queued tasks do not start, so no one waits for them
+        if goal_stuck(root, other, views[other]):
+            continue  # a goal with a failed, stopped or waiting task is halted (G-0686c: or its next task has no budget left): its queued tasks do not start, so no one waits for them
         for task, tv in sorted(views[other].tasks.items()):
             if tv.state not in WAITING_STATES:
                 continue
@@ -241,7 +257,7 @@ def order_map(root, views=None) -> dict:
     try:
         views = gs.view(root) if views is None else views
         rw = {g: _reads_and_writes(root, g, v) for g, v in views.items() if v.approved and not v.stopped}
-        halted = {g for g, v in views.items() if goal_halted(v)}  # RB-11: a halted goal, parked or ended with no PR, holds no file: nobody waits for it
+        halted = {g for g, v in views.items() if goal_stuck(root, g, v)}  # G-0686c (R1-19: was goal_halted) RB-11: a halted goal, parked or ended with no PR, holds no file: nobody waits for it
         edges = {}
         for g, (reads, _w) in rw.items():
             for o, (_r, o_writes) in rw.items():

@@ -111,6 +111,9 @@ LOOP_MIN_SHARE = 0.5
 # processor back after an interrupt handler: when the panel step is done, time is left and the project has work, the loop starts again.
 MIN_LOOP_RESTART_S = 120  # less loop time than this left in the slice: no restart
 MAX_LOOP_RESTARTS = 3  # restarts of the loop in one slice, so a loop that exits at once cannot spin
+CI_POLL_S = 30  # G-0686c (R3-07): the wait between two looks at the checks of a pull request the panel waits for
+CI_WAIT_MAX_S = 600  # G-0686c: the longest the panel waits for the checks of one pull request in one look
+CI_WAIT_MARGIN_S = 60  # G-0686c: the panel stops waiting for checks this long before the slice ends, so the merge step still has time
 BUILD_MIN_S = 900  # G-0615: the loop's MIN_BUILD_START_S (umwayi/goalloop.py): fewer seconds left and no build starts
 LEFT_ENV = "UMWAYI_LOOP_LEFT_S"  # G-0501: umwayi/goalloop.py reads it: the seconds left before the loop's deadline when the loop starts
 LINE_LOOP_NO_AGAIN = "Loop: not started again, the day's budget is spent (open mode is off)"  # G-0499
@@ -2753,6 +2756,28 @@ class Driver:
         self.out(LINE_QUEUE_LATER.format(n=skips, m=QUEUE_AGE_SLICES))
         return False
 
+    def wait_for_checks(self, number, running=None) -> bool:
+        """G-0686c (R3-07, e2e34 lines 672-790): a pull request whose checks still run ended the slice open, and its merge waited a whole
+        slice, with 589 s left. While the slice has time left (its deadline is known and more than CI_WAIT_MARGIN_S remain) the panel
+        polls the checks every CI_POLL_S, as a merge queue waits for its required checks, and the caller goes on to the merge step when
+        they end. One line says what is waited for and one line says how long it took. True when the checks still run at the end (or
+        no deadline is known), so the caller passes the pull request over as before."""
+        stop = min((t for t in (getattr(self, "_slice_deadline", None), getattr(self, "_step_until", None)) if t is not None), default=None)
+        if stop is None or self.mono() >= stop - CI_WAIT_MARGIN_S:
+            return True
+        begun = self.mono()
+        stop = min(stop, begun + CI_WAIT_MAX_S + CI_WAIT_MARGIN_S)  # one pull request never takes the whole slice
+        self.out(f"Project {self.p.id}: waiting for the checks of pull request #{number} (pending); the panel merges it when they pass, "
+                 f"{int(stop - begun)} s of the slice are left.")
+        check = running or shadow.ci_running
+        while self.mono() < stop - CI_WAIT_MARGIN_S:
+            self.sleep(CI_POLL_S)
+            if check(str(self.root), number) is not True:
+                self.out(f"Project {self.p.id}: the checks of pull request #{number} ended after {int(self.mono() - begun)} s.")
+                return False
+        self.out(f"Project {self.p.id}: the checks of pull request #{number} still run after {int(self.mono() - begun)} s.")
+        return True
+
     def checks_still_run(self, number, running=None) -> bool:
         """The owner, 2026-12-12: CI takes long, and it is watched in the background while other tasks are built. True
         while a check of the pull request still runs: the caller then passes the pull request over, spends no helper
@@ -2760,7 +2785,7 @@ class Driver:
         `keep` every few minutes with nothing else to do. A pull request GitHub cannot be asked about is not held back
         here: the step after it reads it again and says what is wrong."""
         try:
-            if (running or shadow.ci_running)(str(self.root), number) is True:
+            if (running or shadow.ci_running)(str(self.root), number) is True and self.wait_for_checks(number, running):
                 self.out(f"Project {self.p.id}: the checks of pull request #{number} still run. It is passed over for now "
                          "and looked at again after the next slice; other work goes on.")
                 try:  # G-0501: the loop is not interrupted again for this head in this slice
