@@ -76,6 +76,8 @@ PLAN_LOCK_REL = ".umwayi/goal.plan.lock"  # G-0120: held for a whole planning ru
 REPAIR_LOCK_REL = ".umwayi/goal.repair.lock"  # G-0102: held for a whole repair, so there are never two at once
 LOCK_TRIES = 100  # a record write waits this many times for the goal lock (another command holds it for a moment)
 LOCK_WAIT_S = 0.1
+_CONTEXT_CACHE: dict = {}  # G-0694e (S1-18): (root, may see the main goal) -> (monotonic time, the names of the blocks that gave nothing)
+CONTEXT_CACHE_S = 600.0
 POLL_S = 1.0  # the watch wakes this often
 FINGERPRINT_S = 30.0
 OUTPUT_S = 5.0
@@ -1454,6 +1456,8 @@ def _planning_text(goal_text, nonce, more="", own=None, test_command=None):
         "read, 1 to 8 acceptance checks that someone who did not write the code can answer pass or fail, a size of 15 "
         "to 90 minutes (aim for 60), and the files it may touch. Do not write any file. Do not choose a model, an "
         "effort or a budget.\n"
+        "When the goal has parts that touch different files, make one task for each part: tasks that share no file are built side by "  # G-0694f
+        "side and merged in order, and a goal of two or more tasks becomes one pull request. Do not split work that cannot stand alone.\n"
         f"Write each task goal and each acceptance check as one sentence of {gp.TEXT_MIN} to {gp.TEXT_MAX} characters, "
         "with no second sentence and no line break. A full stop, question mark or exclamation mark followed by more text "
         "counts as a second sentence, so never put a quoted sentence that ends in a full stop inside a goal or a check. "
@@ -1502,6 +1506,7 @@ def unclear_first_word(token) -> str:
     return word if word in UNCLEAR_WORDS else "other"
 
 
+TESTER_NO_CHECKS_LINE = "the tester answered with no checks to run, so nothing was checked: the try failed (tester_no_checks)"  # G-0690i
 PARSE_WORDS = ("missing", "doubled", "nonce", "json", "shape", "size")  # G-0524: the words of `goalpacket.parse_result_line`
 
 
@@ -2953,6 +2958,44 @@ class _Run:
             self.__dict__["_seat_from"] = name  # G-0335: whose work the incoming builder takes on
         return got["agent"]
 
+    def redraw_benched(self, role, name):
+        """G-0694d (e2e 35 S1-06, S2-07, S2-09, S3-05, S3-06, S3-13: u-bedrock-aider-gptoss20b was marked `out for the next 4 hours` at 03:33 and ran
+        again at 03:43 and 03:47; u-agy, u-grok and u-cursor were `not drawn` and still ran as builder or tester): the marks (`roleseats.mark_out`,
+        `mark_not_ready`) were read by the draws that make a NEW role list, but a role chosen in an earlier slice, or kept by a fix try that found no
+        other known builder, started with the name it had. The start now reads the marks as the draw does: a builder or tester that is out, or has a
+        readiness mark, is replaced by the next agent of the role pool that is ready, as a limit swap does (`_limit_agents`), with one fixed line and no
+        try counted. Nobody else ready: the name stays and one line says so. Never raises."""
+        try:
+            if role not in ("builder", "tester") or not isinstance(name, str):
+                return name
+            from umwayi import datarule, roleseats
+            now = int(self.env.now())
+            why = roleseats.not_ready(self.root, now).get(name)
+            if why is None and name not in roleseats.out_today(self.root, now=now):
+                return name
+            word = roleseats.READY_TEXT.get(why, "out for the hours its bench mark names")
+            plat = {a.name: a.platform for a in agents.load(self.root)}
+            held = {self.canon(self.g.get(k)) for k in ("guide", "tester", "builder")} | set(_goal_judge_names(self.root, self.goal))
+            held |= {v for v in self.__dict__.get("_limit_agents", {}).values() if v}
+            held -= {name}
+            if role == "builder":
+                held -= {self.canon(self.g.get("builder"))}
+            fit = [n for n in roleseats.eligible(self.root, role, now=now)
+                   if n != name and n not in held and not (role == "tester" and n == self.agent_of("builder")) and datarule.reads_user_text(self.root, n)]
+            fit = roleseats.lru(self.root, role, fit, plat.get)
+            if not fit:
+                self.say(f"Draw: the {role} {name} of goal {self.goal} task {self.task} is not drawn ({word}) and no other agent is ready for the {role} role, so it runs.")
+                return name
+            new = fit[0]
+            self.__dict__.setdefault("_limit_agents", {})[role] = new
+            if role == "builder":
+                self.__dict__["_seat_changed"] = True  # the packet's model words belong to the platform that was left (no hand over: no `_seat_from`)
+                self.__dict__.pop("_seated", None)
+            self.say(f"Draw: the {role} {name} of goal {self.goal} task {self.task} is not drawn ({word}), so {new} takes the {role} work. No try is counted.")
+            return new
+        except Exception:  # noqa: BLE001  a draw note never stops a start
+            return name
+
     def with_handover(self, role, agent, prompt):
         """G-0335: the prompt of a builder that took a task over from a helper that reached its usage limit, with the hand over
         text after it (`umwayi/handover.py`: notes, code map slice, diff so far, task). Every other start, and every run
@@ -3076,6 +3119,14 @@ class _Run:
     def say(self, text):
         self.env.out(text)
 
+    def say_sweep(self, n):
+        """G-0696a (S3-16, e2e35: the sweep line 8 times in 15 min): one sweep line for the slice while its words stay the same; the count
+        of trees changes, so the memo holds a fixed word. A plain run (no slice id) says every line."""
+        from umwayi import saidmemo
+        shown = saidmemo.once(self.root, "worktree_sweep", "sweep", self.env.now(), environ=self.env.environ)
+        if shown:
+            self.say(WORKTREE_SWEEP_LINE.format(n=n) + shown[len("sweep"):])
+
     def events(self):
         if self.writer is None:
             self.writer = self.open_writer(gs.events_path(self.root, self.goal, self.task))
@@ -3149,18 +3200,28 @@ class _Run:
                 mutex.release()
 
     def take_goal_lock(self):
+        cause = ""
         for i in range(LOCK_TRIES):
             cm = gs.lock(self.root)
             try:
                 cm.__enter__()
                 return cm
             except gs.GoalLockBusy:
+                cause = f"the goal lock stayed busy for {LOCK_TRIES} tries of {LOCK_WAIT_S} s (GoalLockBusy)"
                 if i + 1 < LOCK_TRIES:
                     self.env.sleep(LOCK_WAIT_S)
             except gs.GoalError:
+                cause = "the goal lock could not be taken (GoalError)"
                 break
-        self.say(RECORD_FAILED)
+        self.say_record_failed(cause)
         raise _Done(Outcome(2, "", "", "record"))
+
+    def say_record_failed(self, cause=""):
+        """G-0694e (S3-08, S2-10, S1-16: "umwayi could not write its record" twice with no cause): the fixed line, then one line with the cause,
+        the class of the error and the step, never a path or an OS message."""
+        self.say(RECORD_FAILED)
+        if cause:
+            self.say(f"Cause of the record failure: {cause}.")
 
     def move(self, new, reason, **kw):
         with self.locked():
@@ -3171,8 +3232,8 @@ class _Run:
             try:
                 obj = gs.change_state(self.root, self.goal, self.task, new, reason, when=self.env.when(), now=self.env.now(),
                                       spent_uu=self.spent_total(), measured_uu=self.measured_record(), **kw)
-            except gs.RecordFailed:
-                self.say(RECORD_FAILED)
+            except gs.RecordFailed as rf:
+                self.say_record_failed(getattr(rf, "cause", ""))
                 raise _Done(Outcome(2, "", "", "record")) from None
             except gs.GoalError:
                 raise _Done(Outcome(2, "", "", "state")) from None
@@ -3277,8 +3338,8 @@ class _Run:
         with self.locked():
             try:
                 self.events().append(kind, data)
-            except goallog.LogWriteFailed:
-                self.say(RECORD_FAILED)
+            except goallog.LogWriteFailed as lw:
+                self.say_record_failed(f"event {kind}: {getattr(lw, 'cause', '') or 'LogWriteFailed'}")
                 raise _Done(Outcome(2, "", "", "record")) from None
 
     # ---- the start steps (W9.R7), in this order
@@ -3602,7 +3663,7 @@ class _Run:
                 if "unlisted" in others and not freed:
                     freed = [(g, t) for g, t, _k in sweep_idle(self.root)]
                 if freed:
-                    self.say(WORKTREE_SWEEP_LINE.format(n=len(freed)))
+                    _say_sweep(self, len(freed))  # G-0696a (S3-16)
                     return self.check_start(reclaimed=reclaimed + 1, parked=parked, cleared=cleared)
             if r.reason == "leftover" and own and not cleared and self.clear_own_leftover(own):
                 return self.check_start(reclaimed=reclaimed, parked=parked, cleared=True)
@@ -3612,7 +3673,7 @@ class _Run:
                 if reclaimed < RECLAIM_ROUNDS:  # scan 4: under pressure, give back the trees nobody needs, then look again (G-0677q: up to 3 rounds, the cap was met again at once in e2e32)
                     freed = free_worktrees(self.root)  # G-0681a: clean trees first, then the idle dirty ones, the unlisted folders, the plan trees
                     if freed:
-                        self.say(WORKTREE_SWEEP_LINE.format(n=len(freed)))
+                        _say_sweep(self, len(freed))
                         return self.check_start(reclaimed=reclaimed + 1, parked=parked)
                 self.say(r.panel_text() if _shadow_root(self.root) else str(r))  # G-0687b: no command for a person in shadow mode
                 self.finish("worktree_cap")
@@ -3726,7 +3787,7 @@ class _Run:
     def prepare_role(self, role, prompt):
         """Steps 1 to 8 of a start. Returns what `run_child` takes after the role."""
         self._role_now = role
-        agent = self.agent_of(role)
+        agent = self.redraw_benched(role, self.agent_of(role))  # G-0694d: a builder or tester with a live bench mark is drawn again
         self.step_kill()
         self.step_state(role)
         platform = self.platform_of(agent)
@@ -3772,8 +3833,33 @@ class _Run:
             self.finish("agent_cannot_be_gated")  # no scope file, no run: fail closed
         return str(path)
 
+    def say_builder_context(self, agent):
+        """G-0694e (S1-18, e2e35 lines 1670-1677: the line that says what a builder was given printed after the loop, when the builders had acted): in
+        shadow mode, one fixed line when the builder starts, once for each agent and slice, in the words of the judge line. Never raises."""
+        try:
+            from umwayi import codemap, orient, panelbackup, research, saidmemo
+            from umwayi.datarule import reads_user_text
+            if not panelbackup.shadow_on(self.root):
+                return
+            name = getattr(agent, "name", agent)
+            may = bool(reads_user_text(self.root, name))
+            key = (str(self.root), may)
+            hit = _CONTEXT_CACHE.get(key)
+            if hit is None or time.monotonic() - hit[0] > CONTEXT_CACHE_S:
+                hit = (time.monotonic(), orient.replan_blocks(self.root, may, codemap.build)[1])
+                _CONTEXT_CACHE[key] = hit
+            missing = hit[1]
+            line = (f"Panel: builder {name} has context {'missing' if 'context' in missing else 'yes'}, code map {'missing' if 'code map' in missing else 'yes'}, "
+                    f"main goal {'withheld' if not may else ('missing' if 'main goal' in missing else 'yes')} before it starts, research {len(research.load(self.root))} stored item(s).")  # G-0696a (S2-08): items in the store, not new topics of the day
+            shown = saidmemo.once(self.root, f"builder_context:{name}", line, self.env.now(), environ=self.env.environ)
+            if shown:
+                self.say(shown)
+        except Exception:  # noqa: BLE001  a line never stops a start
+            pass
+
     def begin_builder(self, agent, cap):
         """Step 8: the start entry (with BASE), then the worktree, its checks, the gate for it."""
+        self.say_builder_context(agent)
         self.move("running", "start", role="builder", agent=agent, cap_uu=cap, base=self.base,
                   facts=[("kill", {}), ("rules", {}), ("packet", {"h": self.t["sha256"][:8]}), ("lock", {}),
                          ("spent", {"a": str(self.spent_total()), "b": str(int(self.packet.budget_uu))})])
@@ -3804,9 +3890,9 @@ class _Run:
         with self.locked():
             try:
                 entry = gs.worktree_entry(self.env.when(), self.goal, self.task, action, base=self.base, how=how)
-                logbook.append(self.root, entry)
-            except (UmwayiError, ValueError):
-                self.say(RECORD_FAILED)
+                gs._when_busy(logbook.append, self.root, entry)  # G-0694e (S3-08): a logbook lock another lane holds is waited out, not a failed record
+            except (UmwayiError, ValueError) as ex:
+                self.say_record_failed(f"worktree entry {action}: {type(ex).__name__}")
                 raise _Done(Outcome(2, "", "", "record")) from None
 
     def discard_unused_worktree(self):
@@ -4401,14 +4487,17 @@ class _Run:
         except (UmwayiError, OSError, AttributeError, KeyError, TypeError, ValueError):
             return [], None
 
-    def with_research(self, prompt):
+    def with_research(self, prompt, last=False):
         """G-0657: the prompt with the one research block before its `Nonce:` line. Unchanged with UMWAYI_RESEARCH=0 and
-        when the goal text is not readable."""
+        when the goal text is not readable. G-0694c (e2e35 S1-04): with `last` (the builder) the block says where the `Sources:` line goes:
+        umwayi reads only the last TAIL_KEPT lines of the report, and a line printed earlier (before the story) did not count."""
         from umwayi import research
         try:
             if not research.enabled(os.environ):
                 return prompt
             block = research.block(self.root, self.research_topic(), self.env.when()[:10])
+            if last and "Sources:" in block:
+                block = block.rstrip("\n") + "\n" + SOURCES_LAST_NOTE + "\n"
         except Exception:  # noqa: BLE001
             return prompt
         return research.put_in(prompt, block)
@@ -4593,7 +4682,7 @@ class _Run:
                                 mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
                                 rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(),
                                 own=self.own, test_command=_project_command(self.root), pins=self.task_pins())
-        prompt = self.with_research(prompt)  # G-0657: the stored research next to the brief; a builder is not refused for sources
+        prompt = self.with_research(prompt, last=True)  # G-0657: the stored research next to the brief; a builder is not refused for sources
         self.__dict__.setdefault("_redo_prompt", {})["builder"] = lambda: self.with_research(builder_prompt(  # G-0531: the same brief for a helper that takes over
             self.packet, self.goal, self.task, self.branch, e.when(), nonce, mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
             rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(), own=self.own, test_command=_project_command(self.root),
@@ -4662,6 +4751,8 @@ class _Run:
                 refuse = self.story_refusals(goallog.SOURCE_REFUSED_KIND) < SOURCE_REFUSALS_MAX
                 self.say(f"Goal {self.goal} task {self.task}: {pinning.LINE_SOURCE_TRY if refuse else pinning.LINE_NO_SOURCE}")
                 self.keep_why(["builder report refused: " + pinning.LINE_NO_SOURCE])
+                if not refuse:
+                    self.record_event(goallog.SOURCE_NOTE_KIND, {"by": "umwayi"})  # G-0691b: the pull request text and the slice end line name this fallback
         except Exception:  # noqa: BLE001
             refuse = False
         if refuse:
@@ -5121,7 +5212,7 @@ class _Run:
             self.finish("story_no_analogy", error=_part_error_line(self.own[0], line))
         more = goalpr.story_advice(text)
         if more:
-            self.say(f"Goal {self.goal} task {self.task}: {more}")
+            self.say(f"Goal {self.goal} task {self.task}: {more} This is advice only: the story is not refused and the task goes on.")  # G-0696a (S2-03)
 
     def write_status_part(self, path, root, git, nfiles):
         """G-0587: the status part is missing or invalid and every other check of the scope check passed (a commit, a clean tree, files
@@ -5578,6 +5669,13 @@ class _Run:
             self.finish("readonly_role_changed_tree")
         self.after_exit(res, "tester")
         parsed = gp.parse_verdict(res.reader.tagged_text(), nonce, len(self.packet.checks))
+        if not parsed.ok and gp.tester_no_checks(res.reader.tagged_text(), nonce, len(self.packet.checks)):
+            # G-0690i (guide row G-0396 ask 2): an answer with no checks is a named, counted failed try, never a pass and never a wait
+            self.say(f"Goal {self.goal} task {self.task}: {TESTER_NO_CHECKS_LINE}")
+            self.keep_why([TESTER_NO_CHECKS_LINE])
+            self.fail_note = TESTER_NO_CHECKS_LINE
+            _note_result(self, "tester", "unclear", amend=True)
+            self.finish("tester_no_checks")
         if not parsed.ok:
             _note_result(self, "tester", "unclear", amend=True)  # G-0659: no verdict
             self.finish("result_unparsed", facts=unparsed_facts("tester", parsed.word))
@@ -5729,7 +5827,10 @@ def run_task(env, goal, task):
 # fix_scope included) is a failed try; the third one leaves the task `needs owner` with the cause `fix_cap`. A try that
 # ends `needs owner` or `stopped` for another cause is not counted.
 
+NOT_CLEAN_FREE = 3  # G-0692a: at most this many fix tries in a row end at `worktree_not_clean` and are not counted; the next one counts as failed
 NO_CHANGE_FREE = 3  # G-0688a: a task has at most this many fix tries that end with no change and are not counted (the builder is benched each time); the next one counts as any other
+SOURCES_LAST_NOTE = (f"Print the `Sources:` line (and `Pins read:`) as the very last lines of your report, after everything else: "
+                     f"umwayi reads only the last {TAIL_KEPT} lines, and a try whose last lines name no research id above fails.")  # G-0694c
 SOURCE_REFUSALS_MAX = 2  # G-0689b (Q-1374): a task has at most this many tries refused for a builder report with no research id; the next one is a note
 STORY_REFUSALS_MAX = 2  # G-0688b: the builder's story of a task is refused this many times; the next bad story is replaced by umwayi's fixed one
 SATISFIED_FREE = 2  # G-0687c: a task found satisfied is a free (not counted) fix try while its log holds fewer than this many `failed (empty)` moves
@@ -6616,7 +6717,7 @@ class _FixRun(_Run):
                     swept = True  # G-0681a: the sweep, then the same make once more, so the try really starts
                     freed = free_worktrees(self.root)
                     if freed:
-                        self.say(WORKTREE_SWEEP_LINE.format(n=len(freed)))
+                        _say_sweep(self, len(freed))
                         continue
                 if capped:
                     self.finish("worktree_cap")
@@ -6704,7 +6805,60 @@ class _FixRun(_Run):
         self.say(said)
         self.keep_why([said])
 
-    SET_ASIDE_REASONS = ("scope", "outcome")  # a try that failed and may have left its own changes in the tree
+    # a try that failed and may have left its own changes in the tree. G-0692a (e2e35): a builder that was refused a tool or ended
+    # nonzero (`builder`), timed out, ran out of budget, stalled or looped left edits too; in shadow mode every failed reason counts.
+    SET_ASIDE_REASONS = ("scope", "outcome", "builder", "timeout", "budget", "stalled", "looping", "readonly")
+
+    def not_clean_streak(self):
+        """G-0692a: how many `not_clean_free` events the task's own log holds since its last `fix_try` event (restarts in a row). Never raises."""
+        n = 0
+        for e in self.read_fix_events():
+            if isinstance(e, dict) and e.get("kind") == gf.FIX_TRY_KIND:
+                n = 0
+            elif isinstance(e, dict) and e.get("kind") == goallog.NOT_CLEAN_FREE_KIND:
+                n += 1
+        return n
+
+    def set_aside_wanted(self):
+        reason = self.fix.get("reason")
+        if reason in self.SET_ASIDE_REASONS:
+            return True
+        if self.fix.get("state") != "failed" or reason not in gp.REASONS["failed"]:
+            return False
+        try:
+            from umwayi import gapfeed  # late
+            return gapfeed.shadow_on_root(self.root)
+        except Exception:  # noqa: BLE001  a doubt keeps the refusal
+            return False
+
+    def bound_not_clean(self):
+        """G-0692a (e2e35: G-M0126 and G-M0128 restarted every 20 s at `worktree_not_clean`, no try counted): at most NOT_CLEAN_FREE restarts
+        in a row are free (one `not_clean_free` event each). The next one is a failed try like any other (cause `tree_not_clean`), so the
+        cap of fix tries ends the loop. The tree is never touched here."""
+        n = self.not_clean_streak()
+        if n < NOT_CLEAN_FREE:
+            self.record_event(goallog.NOT_CLEAN_FREE_KIND, {"n": n + 1})
+            self.say(f"Goal {self.goal} task {self.task}: the tree is not clean and could not be saved, so this fix try is NOT counted "
+                     f"(worktree_not_clean, {n + 1} of at most {NOT_CLEAN_FREE} in a row).")
+            return
+        self.say(f"Goal {self.goal} task {self.task}: the tree stayed not clean after {NOT_CLEAN_FREE} restarts, so this fix try is counted as failed.")
+        # No move to `running` was made, so the state is not changed here: one `fix_try` event, and at the cap the same end as any third try.
+        self.try_done = True
+        self.record_event(gf.FIX_TRY_KIND, {"try_n": self.try_n, "result": "failed", "cause": "tree_not_clean"})
+        self.note_failed_try("tree_not_clean", None)
+        if self.try_n >= gf.MAX_TRIES:
+            state, reason = gp.reason_for(gf.CAP_CAUSE)
+            # a failed task reaches `needs owner` only through `running` (the pinned table): the same two entries as a try that started
+            _Run.move(self, "running", "start", fix_try=True, role="builder", agent=self.agent_of("builder"), cap_uu=1,
+                      base=self.t.get("tip") or self.t.get("base"), facts=[("kill", {})])
+            _Run.move(self, state, reason, facts=[("cause", {"word": gf.CAP_CAUSE})],
+                      recommendation=(f"Goal {self.goal} task {self.task}: {gf.MAX_TRIES} fix tries failed, so umwayi tries no more. "
+                                      "Read the task and its branch, then decide. Answering this queue item starts nothing."))
+            self.capped = True
+            self.queue_gap("fix_cap")
+            self.close_failed_row()
+            raise _Done(_outcome(gf.CAP_CAUSE))
+        raise _Done(Outcome(2, self.t["state"], self.t["reason"], "tree_not_clean"))
 
     def set_aside_dirty(self, dirty):
         """G-0523 (e2e 15 and 16, G-M0044 T-01): the tree of the task holds a change that is not the loop's own noise. The line that
@@ -6715,7 +6869,7 @@ class _FixRun(_Run):
         line = gg.dirty_line(self.goal, self.task, dirty)
         self.say(line + ".")
         self.keep_why([line])
-        if self.fix.get("reason") in self.SET_ASIDE_REASONS and not kill.stopped(kill.state(self.root)):
+        if self.set_aside_wanted() and not kill.stopped(kill.state(self.root)):
             name = goalworktree.set_aside(self.root, self.goal, self.task)
             if name:
                 self.outside_patch = name
@@ -6724,6 +6878,7 @@ class _FixRun(_Run):
                 self.say(said)
                 self.keep_why([said])
                 return
+        self.bound_not_clean()
         self.finish("worktree_not_clean")
 
     def _prune_missing_folder(self):
@@ -6820,6 +6975,7 @@ class _FixRun(_Run):
 
     def begin_builder(self, agent, cap):
         """The start move under the fix try mark (failed or in review to running), then the worktree records and the gate."""
+        self.say_builder_context(agent)
         self.move("running", "start", role="builder", agent=agent, cap_uu=cap, base=self.base, fix_try=True,
                   facts=[("kill", {}), ("rules", {}), ("packet", {"h": self.t["sha256"][:8]}), ("lock", {}),
                          ("spent", {"a": str(self.spent_total()), "b": str(self.fix_budget)})])
@@ -8270,39 +8426,39 @@ def _say_open_pass(run, subject, limit, have, of, per_run):
     return per_run
 
 
+def _say_sweep(run, n):
+    """G-0697a: the sweep line through `say_sweep` when the run has it; a run without it says the plain line, so a caller can never break the start."""
+    fn = getattr(run, "say_sweep", None)
+    if fn is not None:
+        fn(n)
+    else:
+        run.say(WORKTREE_SWEEP_LINE.format(n=n))
+
+
 def fix_cap_crossed(u, fix_budget, try_left) -> bool:
     """G-0648: the fix try twin of `task_cap_crossed`. True when the mode is open, the try has a whole-number budget and nothing of it is left.
-    The task's own cap (G-0597) did not cover a fix try: e2e29 spent 140 UU on the build and 300 more in fix try 1 of a 120 UU task. Pure."""
-    if budget.limited(u):
-        return False
-    return (isinstance(fix_budget, int) and not isinstance(fix_budget, bool) and isinstance(try_left, int)
-            and not isinstance(try_left, bool) and try_left <= 0)
+    The task's own cap (G-0597) did not cover a fix try: e2e29 spent 140 UU on the build and 300 more in fix try 1 of a 120 UU task. Pure.
+    G-0694a (owner decision 2026-12-26, e2e35 S3-11, S1-08): in open budget mode no budget limit stops a try, so this is False in both modes:
+    capped mode ends the try through `next_cap`, open mode lets the run start with the per-run cap. `per_run` still stops every run."""
+    return False
 
 
 def task_cap_crossed(u, acct, task) -> bool:
     """G-0597: True when the mode is open, the task has a whole-number budget and nothing of it is left. Capped mode ends such a task through
-    `next_cap` already; open mode let it pass for every later run (PR 558: 500 UU of a 120 UU budget). Pure; False when any figure is unknown."""
-    if budget.limited(u):
-        return False
-    try:
-        total = acct.task_budgets.get(task)
-        return isinstance(total, int) and not isinstance(total, bool) and acct.task_left(task) <= 0
-    except (KeyError, TypeError):
-        return False
+    `next_cap` already; open mode let it pass for every later run (PR 558: 500 UU of a 120 UU budget). Pure; False when any figure is unknown.
+    G-0694a (owner decision 2026-12-26, e2e35 S3-11, S1-08: tasks started with 0 budget left and stopped after one run): in open budget mode no
+    budget limit stops a task, so this is False in both modes. Limits are set later from the numbers; `per_run` still stops every run."""
+    return False
 
 
 def task_budget_spent(root, goal, task) -> bool:
     """G-0666a (e2e 31: three loops picked one task whose 500 UU were spent of 120 UU, and each run stopped at once): True when the mode is open
     and the task has a whole-number budget with nothing left. `budget_block` is silent in open mode by design, so the pick asks this too.
-    The panel's yes grants a fresh allowance first (`goal._grant_allowance`), which makes this False again. Reads only; False when unreadable."""
-    try:
-        if not budget.open_mode(root):
-            return False
-        t = gs.read_task(root, goal, task)
-        total, spent = t["packet"].get("budget_uu"), int(t.get("spent_uu") or 0)
-        return isinstance(total, int) and not isinstance(total, bool) and spent >= total
-    except (UmwayiError, ValueError, TypeError, KeyError):
-        return False
+    The panel's yes grants a fresh allowance first (`goal._grant_allowance`), which makes this False again. Reads only; False when unreadable.
+    G-0694a (owner decision 2026-12-26; e2e35 S3-01: the refill refused 6 tasks here while the allowance waited for them to start, so 9 answered
+    tasks never started): in open budget mode no budget limit may stop, refuse or hold a task, so this is False in both modes. Capped mode is
+    left to `budget_block`. The name stays so the callers (refill, loop, driver, yes check) need no second path."""
+    return False
 
 
 def open_pass_cap(run, u, cap, why, subject, own, own_left, own_budget, goal_left, goal_budget, day_left,

@@ -33,10 +33,11 @@ class TaskCapOpenMode(unittest.TestCase):
         return started, acct.spent
 
     def test_five_runs_of_100_against_a_cap_of_120_stop_after_the_run_that_crosses_it(self):
-        self.assertEqual(self.runs(OPEN), (2, 200))  # 100 (20 left), 100 (crosses: 200 of 120), then no third run
+        # G-0694a (owner decision 2026-12-26): open mode no longer ends a task at its budget; all five runs start, per_run caps each one
+        self.assertEqual(self.runs(OPEN), (5, 500))
 
     def test_a_task_with_room_for_a_whole_run_ends_exactly_at_the_cap(self):
-        self.assertEqual(self.runs(OPEN, budget=200), (2, 200))
+        self.assertEqual(self.runs(OPEN, budget=200), (5, 500))  # G-0694a: no stop at the cap in open mode
 
     def test_capped_mode_is_left_to_next_cap(self):
         self.assertFalse(goalrun.task_cap_crossed(CAPPED, self._spent_acct(), "T-01"))

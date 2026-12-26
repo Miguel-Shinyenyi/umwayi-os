@@ -16,11 +16,18 @@ from umwayi import goalstate as gs, queuedecide
 ASK_S = 20  # one judge ask takes 20 s
 
 
+def driver_environ():
+    from deploy import notify
+    from tests.test_deploy_driver import TOPIC
+    return {notify.TOPIC_ENV: TOPIC}
+
+
 class OrderTests(Case):
     def setUp(self):
         super().setUp()
         self.events, self.asks = [], 0
-        self.d = self.driver(dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_approves=True), slice_s=2000)
+        self.d = self.driver(dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_approves=True), slice_s=2000,
+                         environ={**driver_environ(), "UMWAYI_VOTE_PARALLEL": "1"})  # G-0697a: this pin is the turn order and a fake clock; with two workers the start order of two asks is a thread race (the printed order and the batch order stay as ranked, see tests/test_g0696b_votes_image_draw.py)
         self.home.mkdir(parents=True, exist_ok=True)
         tasks = {("G-0001", "T-01"): "needs owner", ("G-0002", "T-01"): "needs owner", ("G-0003", "T-01"): "needs owner",
                  ("G-0004", "T-01"): "needs owner"}

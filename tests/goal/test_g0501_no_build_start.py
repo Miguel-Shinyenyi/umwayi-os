@@ -22,14 +22,14 @@ class NoBuildStartTests(tw.WaitingCase):
         return [x for x in self.out if x.startswith("Loop: no new build starts")]
 
     def test_constant(self):
-        self.assertEqual(goalloop.MIN_BUILD_START_S, 900)
+        self.assertEqual(goalloop.MIN_BUILD_START_S, 420)  # G-0694a: 900 before (e2e35: builds took 51 to 403 s)
 
-    def test_732_s_left_starts_no_build_and_says_it_once(self):
-        os.environ[goalloop.LEFT_ENV] = "732"
+    def test_400_s_left_starts_no_build_and_says_it_once(self):
+        os.environ[goalloop.LEFT_ENV] = "400"  # G-0694a: below the 420 s floor
         goal = self.g_ready(2)
         self.assertEqual(self.loop(goal, passes=3), 0, self.err)
         self.assertEqual(self.started, [])
-        self.assertEqual(self.lines(), ["Loop: no new build starts, 732 s left, a build needs at least 900 s"])
+        self.assertEqual(self.lines(), ["Loop: no new build starts, 400 s left, a build needs at least 420 s"])
 
     def test_enough_time_left_starts_the_build(self):
         os.environ[goalloop.LEFT_ENV] = "1200"

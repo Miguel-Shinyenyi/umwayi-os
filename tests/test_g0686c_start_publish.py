@@ -117,7 +117,8 @@ class StartLeftoverTests(unittest.TestCase):
             raise Done(cause)
 
         ns = types.SimpleNamespace(root="r", goal="G-0001", task="T-01", say=said.append, finish=finish, task_or_none=lambda: "T-01",
-                                   clear_own_leftover=mock.Mock(return_value=True), park_leftover_branch=mock.Mock(return_value=False))
+                                   clear_own_leftover=mock.Mock(return_value=True), park_leftover_branch=mock.Mock(return_value=False),
+                                   say_sweep=lambda n: said.append(gr.WORKTREE_SWEEP_LINE.format(n=n)))  # G-0697a: the member check_start calls
         ns.check_start = lambda **kw: gr._Run.check_start(ns, **kw)
         with mock.patch.object(gg, "start_check", start_check), mock.patch.object(gr, "free_worktrees", free), \
                 mock.patch.object(gr, "_shadow_root", return_value=shadow):

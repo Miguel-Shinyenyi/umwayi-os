@@ -77,6 +77,16 @@ _base = modal.Image.debian_slim(python_version="3.12").apt_install("git", "gh", 
                                                                    "unzip", "less", "groff-base")
 for _command in imagecmds.NODE_COMMANDS:
     _base = _base.run_commands(_command)
+# G-0696b (e2e35 S3-21: the image builds took about 380 s, Hermes alone 224 s): Modal keeps one cached layer for each command, and a changed
+# layer rebuilds every layer after it (the same rule as a Dockerfile, https://docs.docker.com/build/cache/optimize/). So the layers that
+# almost never change come first (the checked downloads, each pinned by a sha or a commit, Hermes among them), and the layers that change with
+# a version bump (npm and pip helpers) or with a file (the Aider requirements) come after them. A bump of one helper or of the requirements
+# file now rebuilds only the layers behind it, and the 224 s Hermes layer stays cached.
+for _command in (imagecmds.OPENCODE_COMMANDS + imagecmds.DROID_COMMANDS + imagecmds.AGY_COMMANDS + imagecmds.MUSE_COMMANDS
+                 + imagecmds.CURSOR_COMMANDS + imagecmds.HERMES_COMMANDS):
+    _base = _base.run_commands(_command)
+for _command in imagecmds.AWSCLI_COMMANDS:  # G-0548: the AWS CLI v2
+    _base = _base.run_commands(_command)
 if HELPER_VERSION:
     _base = _base.run_commands(f"npm install --global {HELPER_PACKAGE}@{HELPER_VERSION}")
 for _package, _version in EXTRA_HELPERS:
@@ -85,11 +95,10 @@ for _package, _version in EXTRA_PIP:
     _base = _base.run_commands(f"pip install {_package}=={_version}")
 for _package, _version in SEARCH_PIP:  # G-0665
     _base = _base.run_commands(f"pip install {_package}=={_version}")
-# G-0380: the hashed install set of Aider is copied into the image (copy=True, so a later command may read it); its line is in imagecmds.AIDER_COMMANDS
+# G-0380: the hashed install set of Aider is copied into the image (copy=True, so a later command may read it); its line is in imagecmds.AIDER_COMMANDS.
+# G-0696b: last of all the layers, so a changed requirements file rebuilds only the Aider layer.
 _base = _base.add_local_file(str(pathlib.Path(__file__).resolve().parent / "bedrock-aider-requirements.txt"), imagecmds.AIDER_REQUIREMENTS, copy=True)
-for _command in (imagecmds.OPENCODE_COMMANDS + imagecmds.DROID_COMMANDS + imagecmds.AGY_COMMANDS + imagecmds.MUSE_COMMANDS
-                 + imagecmds.CURSOR_COMMANDS + imagecmds.HERMES_COMMANDS + imagecmds.AWSCLI_COMMANDS  # G-0548: the AWS CLI v2
-                 + imagecmds.AIDER_COMMANDS):  # G-0380: Aider 0.86.2 in its own venv
+for _command in imagecmds.AIDER_COMMANDS:  # G-0380: Aider 0.86.2 in its own venv
     _base = _base.run_commands(_command)
 # G-0319: `project_*` is a serialized function. Its body names `_slice` of this module, which is pickled by reference
 # (`deploy.modal_projects._slice`), so the container must be able to import `deploy` while it loads the function, before

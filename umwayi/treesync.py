@@ -74,6 +74,18 @@ def conflict_set(root) -> set:
     return {(goal, task) for _row, goal, task in rows}
 
 
+def _all_merged(base, goal_id, tasks) -> bool:
+    """G-0694f: True when every task of the goal that is not dropped is merged. A task that cannot be read counts as not merged."""
+    for task_id in tasks:
+        try:
+            task = goalstate.read_task(base, goal_id, task_id)
+        except Exception:
+            return False
+        if isinstance(task, dict) and not task.get("dropped") and task.get("state") != "merged":
+            return False
+    return True
+
+
 def collect(root):
     """The mapped events and the unmapped goals.
 
@@ -124,9 +136,13 @@ def collect(root):
             if not isinstance(reason, str):
                 reason = ""
             if state == "merged":
+                if not _all_merged(base, goal_id, tasks):  # G-0694f: a leaf is done when its WHOLE goal is merged, not at the first merged task
+                    continue
                 events.append({"node": node_id, "text": text,
                                "kind": "merged", "count": 0,
                                "reason": reason or "observed"})
+            elif row is not None and row.status == "closed":  # G-0695a: a closed row is finished: an old refusal must not send a re-vetted leaf back
+                continue
             elif (goal_id, task_id) in conflicts:
                 events.append({"node": node_id, "text": text,
                                "kind": "conflict", "count": 0,

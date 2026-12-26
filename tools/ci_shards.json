@@ -2768,6 +2768,86 @@
    "seconds": 6.7,
    "shard": 3
   },
+  "tests/test_g0690h_overrun_and_shards.py": {
+   "estimated": true,
+   "seconds": 6.7,
+   "shard": 1
+  },
+  "tests/test_g0690i_tester_rules_engine.py": {
+   "estimated": true,
+   "seconds": 6.7,
+   "shard": 6
+  },
+  "tests/test_g0691a_public_and_bounds.py": {
+   "estimated": true,
+   "seconds": 6.7,
+   "shard": 2
+  },
+  "tests/test_g0691b_asks.py": {
+   "estimated": true,
+   "seconds": 6.7,
+   "shard": 5
+  },
+  "tests/test_g0692a_dirty_restart.py": {
+   "estimated": true,
+   "seconds": 6.7,
+   "shard": 7
+  },
+  "tests/test_g0694a_open_budget.py": {
+   "estimated": true,
+   "seconds": 6.7,
+   "shard": 1
+  },
+  "tests/test_g0694b_gap_waits.py": {
+   "estimated": true,
+   "seconds": 6.7,
+   "shard": 4
+  },
+  "tests/test_g0694c_docs_ci_sources.py": {
+   "estimated": true,
+   "seconds": 6.7,
+   "shard": 3
+  },
+  "tests/test_g0694d_benched.py": {
+   "estimated": true,
+   "seconds": 6.7,
+   "shard": 6
+  },
+  "tests/test_g0694e_log_and_waits.py": {
+   "estimated": true,
+   "seconds": 6.7,
+   "shard": 2
+  },
+  "tests/test_g0694f_owner_flow.py": {
+   "estimated": true,
+   "seconds": 6.7,
+   "shard": 5
+  },
+  "tests/test_g0695a_back_leaf.py": {
+   "estimated": true,
+   "seconds": 6.7,
+   "shard": 1
+  },
+  "tests/test_g0696a_log_repeats.py": {
+   "estimated": true,
+   "seconds": 6.7,
+   "shard": 7
+  },
+  "tests/test_g0696b_votes_image_draw.py": {
+   "estimated": true,
+   "seconds": 6.7,
+   "shard": 4
+  },
+  "tests/test_g0697a_pr_fallback_and_sweep.py": {
+   "estimated": true,
+   "seconds": 6.7,
+   "shard": 3
+  },
+  "tests/test_g0697b_races.py": {
+   "estimated": true,
+   "seconds": 6.7,
+   "shard": 6
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 3
@@ -3481,7 +3561,7 @@
    "shard": 3
   },
   "tests/test_shadow_person_scenario.py": {
-   "seconds": 7.5,
+   "seconds": 0.2,
    "shard": 1
   },
   "tests/test_shadow_report.py": {

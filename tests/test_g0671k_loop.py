@@ -72,10 +72,10 @@ class Floor(unittest.TestCase):
 
     def test_the_gate_uses_the_floor_it_is_given(self):  # Q-1324
         said = []
-        with mock.patch.object(goalloop, "_build_left", return_value=600):
+        with mock.patch.object(goalloop, "_build_left", return_value=300):  # G-0694a: 300 s fits the short floor (240 s) and not the flat 420 s
             self.assertTrue(goalloop.build_may_start(said.append, floor=goalloop.SHORT_BUILD_START_S))
             self.assertFalse(goalloop.build_may_start(said.append))
-        self.assertEqual(said, ["Loop: no new build starts, 600 s left, a build needs at least 900 s"])
+        self.assertEqual(said, ["Loop: no new build starts, 300 s left, a build needs at least 420 s"])
 
 
 class Names(unittest.TestCase):

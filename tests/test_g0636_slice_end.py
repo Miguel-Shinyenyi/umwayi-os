@@ -41,11 +41,11 @@ class SliceEndCase(loop_tests.LoopCase):
 
 class DrainInAWaitTests(SliceEndCase):
     def test_slice_end_line_prints_when_the_drain_comes_in_a_wait(self):
-        self.assertEqual(self.run_short(600), 0, self.err)
+        self.assertEqual(self.run_short(400), 0, self.err)
         lines = self.slice_lines()
         self.assertEqual(len(lines), 1, self.text())
         self.assertIn("no build could start (", lines[0])
-        self.assertIn("a build needs 900 s", lines[0])
+        self.assertIn("a build needs 420 s", lines[0])  # G-0694a: the floor is 420 s (was 900)
 
     def test_no_slice_end_line_when_a_task_started(self):
         self.assertEqual(self.run_short(5000), 0, self.err)
@@ -54,14 +54,14 @@ class DrainInAWaitTests(SliceEndCase):
 
 class StopPollingTests(SliceEndCase):
     def test_the_no_build_line_is_said_once_over_many_passes(self):
-        self.run_short(600, passes=5, drain_at_nap=4)
+        self.run_short(400, passes=5, drain_at_nap=4)
         self.assertEqual(len(self.no_build_lines()), 1, self.text())
         self.assertEqual(self.started, [])
 
     def test_a_goal_approved_with_little_time_left_is_told_so(self):
-        text = goalloop.late_approval_text(600)
-        self.assertIn("600 s left", text)
-        self.assertIn("900 s", text)
+        text = goalloop.late_approval_text(300)  # G-0694a: the floor is 420 s (was 900)
+        self.assertIn("300 s left", text)
+        self.assertIn("420 s", text)
         self.assertEqual(goalloop.late_approval_text(None), "")
         self.assertEqual(goalloop.late_approval_text(2000), "")
 

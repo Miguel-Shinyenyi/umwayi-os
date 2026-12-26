@@ -153,14 +153,21 @@ NO_NEW_LINE = "Loop: no new task starts in this pass; the loop starts again afte
 # 11 minutes of builder time, was lost). As a scheduler does not dispatch a job whose time slice is nearly over, no task build starts
 # when fewer seconds than this are left before the loop's deadline. A build needs at least 15 minutes to finish, or to be cut at a clean
 # point by the drain. The driver names the seconds left at the start of the loop (LEFT_ENV); a loop started by hand names none.
-MIN_BUILD_START_S = 900
+# G-0694a (e2e35 S3-12, S1-09: 864 and 846 s left stopped every new build and fix try while the real runs of the slice took 51 to 403 s,
+# so 9 answered tasks waited and the lanes sat idle): the flat floor is 420 s, above the longest run measured in that log (403 s). Once
+# the loop has seen ADAPT_MIN_RUNS runs end in this slice, the floor is the median of their times, never below ADAPT_FLOOR_S. As Slurm
+# backfill uses the run times it measured, not a fixed guess. The median of the e2e35 runs (51, 61, 65, 124, 125, 153, 230, 403 s) is 124 s.
+MIN_BUILD_START_S = 420
+ADAPT_MIN_RUNS = 3
+ADAPT_FLOOR_S = 120
 # Q-1324 (e2e30: 569 s were left, the floor was a flat 900 s for every task): a task whose files are all docs or tests is built and tested
 # in much less time and merges on green, so it fits a shorter floor. As Slurm backfill starts a short job in a gap a long job cannot use.
-SHORT_BUILD_START_S = 540
+SHORT_BUILD_START_S = 240  # G-0694a: 540 before, in step with the flat floor
 SHORT_PREFIXES = ("docs/", "docs-parts/", "tests/")
 LEFT_ENV = "UMWAYI_LOOP_LEFT_S"
 LINE_NO_BUILD = "Loop: no new build starts, {n} s left, a build needs at least {m} s"
 _BEGUN = [None, 0.0]  # (seconds left at the start of this loop or None, time.monotonic() then)
+_RUNS = []  # G-0694a: the seconds each task run that began took in this slice (reset when a loop starts)
 _mono = time.monotonic
 RESTART = 75  # G-0135: main moved, so the loop must be run again to use the new code
 RESTART_LINE = "Loop: main was fast-forwarded to origin/main. Start the loop again to run the new code."
@@ -182,15 +189,31 @@ def _build_left():
     return int(_BEGUN[0] - (_mono() - _BEGUN[1]))
 
 
+def median_run_s():
+    """G-0694a: the median seconds of the runs that ended in this slice, or None when fewer than ADAPT_MIN_RUNS ended. Pure read."""
+    runs = sorted(_RUNS)
+    if len(runs) < ADAPT_MIN_RUNS:
+        return None
+    mid = len(runs) // 2
+    return runs[mid] if len(runs) % 2 else (runs[mid - 1] + runs[mid]) // 2
+
+
+def start_floor():
+    """G-0694a: the seconds a build needs to start now: the median run of this slice (never below ADAPT_FLOOR_S) once enough runs ended, else MIN_BUILD_START_S."""
+    med = median_run_s()
+    return MIN_BUILD_START_S if med is None else max(ADAPT_FLOOR_S, med)
+
+
 def build_floor(files):
-    """Q-1324: SHORT_BUILD_START_S when the task lists files and every one is a docs or tests file, else MIN_BUILD_START_S. Pure."""
+    """Q-1324: the start floor of a task. A task that lists files and every one is a docs or tests file fits SHORT_BUILD_START_S (or the
+    measured floor when that is lower); any other task needs `start_floor()`. Pure."""
     files = [f for f in (files or ()) if isinstance(f, str)]
     if files and all(f.startswith(SHORT_PREFIXES) or f.endswith(".md") for f in files):
-        return SHORT_BUILD_START_S
-    return MIN_BUILD_START_S
+        return min(SHORT_BUILD_START_S, start_floor())
+    return start_floor()
 
 
-def build_may_start(emit, what="build", floor=MIN_BUILD_START_S):
+def build_may_start(emit, what="build", floor=None):
     """G-0514 (e2e fourteen: a fix try started in the second the drain came, with the slice used up, and was cut). One gate
     for every builder the loop starts: the picked task build, a fix try (`_retry_failed`) and a CI repair builder
     (`goalci`). False, after `emit` said why, when the loop was asked to end or fewer than MIN_BUILD_START_S seconds are
@@ -199,6 +222,7 @@ def build_may_start(emit, what="build", floor=MIN_BUILD_START_S):
         emit(NO_NEW_LINE if what == "build" else f"Loop: no {what} starts, the loop was asked to end after the work in hand")
         return False
     left = _build_left()
+    floor = start_floor() if floor is None else floor
     if left is not None and left < floor:
         line = LINE_NO_BUILD.format(n=max(left, 0), m=floor)
         emit(line if what == "build" else line.replace("no new build starts", f"no {what} starts"))
@@ -231,9 +255,11 @@ class _State:
     def __init__(self, shared=None):
         self.skipped = set()
         self.started = 0  # G-0615: task runs that really began in this loop (the slice end line)
+        self.began = time.time()  # G-0691b: the wall clock the loop began at; the slice end line counts fallback events at or after it
         self.stops = []  # G-0666a: (goal, task) of runs that stopped on their own task budget, for the slice end line
         self.parallel = {}  # G-0686c (R2-25): (goal, task) -> the "builds beside" line, said once the start began
         self.opened = []  # G-0686c (R3-02): (goal, task) whose pull request this loop opened, so the slice end line does not say "no PR"
+        self.published0 = None  # G-0694e (S2-06): the tasks with a draft pull request on record when the loop began (None: not read)
         self.nostart = set()  # CI fix: (goal, task) pairs whose fix try was refused or waits in this pass: the halt line must not say it starts
         self.held = set()  # G-0077, G-0081: reruns and CI fix tries refused and main merges tried, not again in this loop
         # G-0634: loops of one slice pass the same `shared` set, so the second loop does not say what the first said
@@ -1540,6 +1566,9 @@ def _check_module_missing(ctx, goal, task):
         return None
 
 
+LINE_RETRY_SKIP = "Loop: no fix try starts now for goal {g} task {t}: {why}."  # G-0697b (Q-1403): a skipped failed task is named once per slice
+
+
 def _retry_failed(ctx, goal, st):
     """G-0256 (queue rows Q-0187 and Q-0202): a failed task gets a fix try by itself, on its own branch, while it has
     tries left (`goalfix.MAX_TRIES`). One try in a pass, and one for each count of failed tries in a run of the loop, so
@@ -1558,9 +1587,12 @@ def _retry_failed(ctx, goal, st):
                 failed = goalfix.failed_tries(gl._events(ctx, g, t["id"])[0])
                 key = ("retry", g, t["id"], failed)
                 if failed >= goalfix.MAX_TRIES or key in st.held:
+                    why = "the fix tries are used" if failed >= goalfix.MAX_TRIES else "the try for this count was already asked"
+                    st.note_once(ctx, ("retry_skip", g, t["id"], why), LINE_RETRY_SKIP.format(g=g, t=t["id"], why=why))  # G-0697b (Q-1403)
                     continue
                 busy = st.busy.get(key)
                 if busy is not None and st.passes < busy[0]:
+                    st.note_once(ctx, ("retry_skip", g, t["id"], "wait"), LINE_RETRY_SKIP.format(g=g, t=t["id"], why="it waits for a free lock or slot"))
                     if goal == ALL:
                         continue  # scan 7: the lock was busy; this goal waits for its next ask and the other goals go on
                     st.idle = True  # a loop of one goal waits and does not end on the failed task
@@ -1602,8 +1634,9 @@ def _retry_failed(ctx, goal, st):
                     # G-0681a (e2e33: "starts again after the cleanup" 13 times, no cleanup ever ran): sweep first, announce the start only
                     # when a slot is free. A full root that nothing can free backs off (2, 4, 8 passes) and says so once per goal.
                     freed = gr.free_worktrees(ctx.root)
-                    if freed:
-                        st.note(ctx, gr.WORKTREE_SWEEP_LINE.format(n=len(freed)))
+                    shown = gl._said_once(ctx, "worktree_sweep", "sweep") if freed else None  # G-0696a (S3-16)
+                    if shown:
+                        st.note(ctx, gr.WORKTREE_SWEEP_LINE.format(n=len(freed)) + shown[len("sweep"):])
                     if not freed and gr.worktrees_full(ctx.root):
                         n = (busy[1] if busy else 0) + 1
                         st.busy[key] = (st.passes + 2 ** min(n, RETRY_BUSY_MAX), n)
@@ -2848,7 +2881,11 @@ def _audit(ctx, st):
     try:
         from umwayi import auditor
         n = _runnable_goal_count(ctx)
-        auditor.audit(ctx.root, ctx.when, say=ctx.say, runnable=n, plan_free=n < _max_ready_plans())
+        def say_once(text, *more):  # G-0692a (e2e35: two lanes at the same second printed the same Audit line): said once per run
+            shown = saidmemo.once(ctx.root, "audit", text, getattr(ctx, "now", None))
+            if shown is not None:
+                ctx.say(shown, *more)
+        auditor.audit(ctx.root, ctx.when, say=say_once, runnable=n, plan_free=n < _max_ready_plans())
     except Exception:  # noqa: BLE001  an audit never fails the loop
         return
 
@@ -2898,7 +2935,7 @@ def _keep_ready(ctx, goal, st):
             return "skipped"
     gl.free_held_rows(ctx)  # G-0641: where planning waits, a gap row whose plan was made or refused is still freed
     left = _build_left()
-    if left is not None and left < MIN_BUILD_START_S:  # G-0615: a plan made now cannot be built in this slice
+    if left is not None and left < start_floor():  # G-0615: a plan made now cannot be built in this slice
         st.note_once(ctx, ("no_build", "plan"), f"Loop: no plan is made, {max(left, 0)} s left, no build could start in this slice")
         return "skipped"
     owner = _owner_waiting_goals(ctx)
@@ -2950,8 +2987,9 @@ def _fill_ready(ctx, goal, st, prior):
         return
     gl._BATCH_SKIP[str(ctx.root)] = skip
     try:
-        for _ in range(_max_ready_plans()):
-            if _ready_total(ctx) >= _max_ready_plans():
+        cap = _fill_cap(ctx)
+        for _ in range(cap):
+            if _ready_total(ctx) >= cap:
                 return
             g = _wants_extra_plan(ctx, goal)
             if g is None:
@@ -2979,6 +3017,18 @@ def _row_files(ctx, row):
     return goalfiles.counted(gp.packet_from_dict(task["packet"]).files) or ()
 
 
+def _fill_cap(ctx) -> int:
+    """G-0694b (e2e35 S3-03: goal creation takes 3 rows a pass and its queue never shrank while 11 gap rows were parked): the plans one fill keeps
+    ready. At least `_max_ready_plans`; with more gap rows open than that, up to `gapfeed.MAX_OPEN` (the gap rows already bound the number), so the
+    rows that block waiting tasks are planned sooner. Never raises."""
+    base = _max_ready_plans()
+    try:
+        gaps = sum(1 for r in taskqueue.open_tasks(ctx.root) if gl._gap_first(r))
+        return max(base, min(gl.gapfeed.MAX_OPEN, gaps))
+    except Exception:  # noqa: BLE001  a help: the old cap
+        return base
+
+
 def _row_batch(ctx, st, module):
     """G-0678 (G-0677s `rowpass`, e2e 32 RB5: 2 goals in 9 minutes while 12 gap rows waited): the row ids this fill leaves for a later
     pass. The waiting rows are taken in the order of `goal._next_row`, then `rowpass.batch` keeps those that share no file with a row
@@ -2989,8 +3039,8 @@ def _row_batch(ctx, st, module):
     try:
         planned = gl._row_goals(ctx)
         opened = taskqueue.open_tasks(ctx.root)
-        blocking = {r.id: gl.gapfeed.blocked_by(ctx.root, r.title) for r in opened if gl.gapfeed.MARK in r.title}
-        rows = sorted(opened, key=lambda r: (gl.gapfeed.MARK not in r.title, -blocking.get(r.id, 0)))
+        blocking = {r.id: gl.gapfeed.blocked_by(ctx.root, r.title) for r in opened if gl._gap_first(r)}
+        rows = sorted(opened, key=lambda r: (not gl._gap_first(r), -blocking.get(r.id, 0)))
         by_id, ids = {}, []
         for r in rows:
             if module is not None and not gl._row_of_module(r, module):
@@ -3002,7 +3052,7 @@ def _row_batch(ctx, st, module):
             by_id[r.id] = r
             ids.append(r.id)
         busy = {f for f, _o, _t in goalfiles.busy_files(ctx.root, None)}
-        taken, waiting = rowpass.batch(ids, lambda i: _row_files(ctx, by_id[i]), _max_ready_plans(), busy=busy)
+        taken, waiting = rowpass.batch(ids, lambda i: _row_files(ctx, by_id[i]), _fill_cap(ctx), busy=busy)
         if ids:
             st.note_once(ctx, ("rowpass", tuple(taken), tuple(waiting)), rowpass.pass_line(taken, waiting))
         return set(waiting) if taken else set()
@@ -3380,13 +3430,15 @@ def none_queued_line(ctx):
             causes.append(f"{len(panel_plans)} plan{'s' if len(panel_plans) != 1 else ''} wait{'s' if len(panel_plans) == 1 else ''} for the panel")
         if owner_plans:
             causes.append(f"{len(owner_plans)} plan{'s' if len(owner_plans) != 1 else ''} wait{'s' if len(owner_plans) == 1 else ''} for you")
-        gap = ask = 0
+        gap = ask = queued = 0
         for goal in gs.list_goals(ctx.root):
             g = gs.read_goal(ctx.root, goal)
             if g["stopped"] or not g["approved"]:
                 continue
             for task in gs.list_tasks(ctx.root, goal):
                 t = gs.read_task(ctx.root, goal, task)
+                if not t["dropped"] and t["state"] == "queued":
+                    queued += 1  # G-0694e (S3-04): a queued task is an approved task, so the line must not say none is queued
                 if t["dropped"] or t["state"] != "needs owner":
                     continue
                 if gl.handled_gap(ctx.root, goal, task, t["reason"]) is not None or gl.waiting_gap(ctx.root, goal, task, t["reason"]) is not None:
@@ -3399,6 +3451,10 @@ def none_queued_line(ctx):
             causes.append(f"{ask} task{'s' if ask != 1 else ''} need{'s' if ask == 1 else ''} an answer")
     except (UmwayiError, OSError, KeyError, TypeError):
         return NONE_QUEUED
+    if queued:
+        causes.insert(0, f"{queued} approved task{'s' if queued != 1 else ''} {'are' if queued != 1 else 'is'} queued and wait{'s' if queued == 1 else ''} "
+                         f"for {'their' if queued != 1 else 'its'} turn")
+        return "Loop: no task can start now. " + "; ".join(causes) + "."
     if not causes:
         return NONE_QUEUED
     return "Loop: no task can start now. No approved task is queued, and " + "; ".join(causes) + "."
@@ -3703,8 +3759,12 @@ def _pass_steps(ctx, goal, st):
     _note_past(ctx, st, picked_goal, task)
     goalpr.memo_end()  # a task may run from here on, and it takes long
     taken = goalsync.take_main(ctx.root)
-    if taken.busy and not taken.moved and goalsync.refresh_origin(ctx.root, task=f"{picked_goal}-{task}"):  # G-0688b: once per task and head in a slice; G-0687b (R2-26): a run holds the lock, so main stays; the remote main is current
-        st.note_once(ctx, ("fetch_origin", picked_goal, task), f"Loop: before goal {picked_goal} task {task}, {goalsync.FETCH_LINE}")
+    if taken.busy and not taken.moved:
+        if goalsync.refresh_origin(ctx.root, task=f"{picked_goal}-{task}"):  # G-0688b: once per task and head in a slice; G-0687b (R2-26): a run holds the lock, so main stays; the remote main is current
+            st.note_once(ctx, ("fetch_origin", picked_goal, task), f"Loop: before goal {picked_goal} task {task}, {goalsync.FETCH_LINE}")
+        else:  # G-0694e (S1-12): a failed fetch is said; the start then judges main by the last fetch, and the line must not hide that
+            st.note_once(ctx, ("fetch_failed", picked_goal, task), f"Loop: before goal {picked_goal} task {task}, the remote main could not be fetched, "
+                                                                  "so the start judges how far main is behind by the last fetch.")
     st.note(ctx, f"Loop: before goal {picked_goal} task {task}, {taken.line}"
                  + (" The task builds on main as it is (the next start after the run ends brings main up first)."  # G-0686c (R2-26): say which base the task has
                     if taken.busy and not taken.moved and not _main_is_behind(ctx) else ""))
@@ -3744,6 +3804,7 @@ def _pass_steps(ctx, goal, st):
         ctx.say(parallel)
     if o.word != "waiting":  # G-0655: the run's own lines reach the log together, so the end line says how long the run took
         state_word = "waits for the panel" if o.state == "needs owner" and gl._shadow_run(ctx) else (o.state or "no state")  # G-0686e (R3-18): no owner in shadow mode
+        _RUNS.append(int(max(0, _mono() - began)))  # G-0694a: the measure the start floor follows
         ctx.say(f"Loop: goal {picked_goal} task {task} run ended after {int(max(0, _mono() - began))} s: {state_word}"
                 + (f" ({o.reason})" if o.reason else "") + "." + _loop_name())
         for note in settle_notes(ctx.root, ids_before):  # G-0681f (e2e33: 0 settle notes in the log): the goal build's own result lines never reach this log
@@ -3751,7 +3812,7 @@ def _pass_steps(ctx, goal, st):
         _flush()
     if o.word == "waiting":  # G-0615: the line above said a start; the supervisor read the state again and started nothing
         why = blocked_by(ctx, picked_goal, task, taken)  # G-0621: one line, each blocking filter, as the Kubernetes scheduler event
-        ctx.say(f"Loop: goal {picked_goal} task {task} did not start: "
+        ctx.say(f"Loop: goal {picked_goal} task {task} did not start" + ("" if start_line else " after all (the start line above began no run)") + ": "  # G-0696a (S3-17)
                 + (f"blocked by: {why}" if why else f"no run began ({o.state or 'no state'}"
                    + (f", {o.reason}" if o.reason else "") + ")")
                 + ".")
@@ -3821,6 +3882,8 @@ def waiting_for_owner(ctx):
                     lines.append(f"goal {goal} task {task} needs you ({t['reason']}): umwayi goal answer {goal} {task} yes|no")
                 elif t["state"] == "in review":
                     number, readable = goalpr.own_number_read(ctx.root, goal, task)  # G-0635: an unreadable logbook is not "not published"
+                    if readable and gl._shadow_run(ctx):
+                        continue  # G-0694e (S3-14, e2e35 line 1607): in shadow mode the loop publishes the task and the panel merges its pull request after the checks; nobody is asked, so it is not an owner item
                     lines.append(f"goal {goal} task {task} is in review: merge pull request #{number}" if number
                                  else f"goal {goal} task {task} is in review and not published yet" if readable
                                  else f"goal {goal} task {task} is in review: its pull request number cannot be read from the logbook now: umwayi goal status {goal}")
@@ -4115,7 +4178,40 @@ def soon_wait(wait_s, pid=None):
     return max(1, min(wait_s, SOON_S + pid % SOON_SPREAD))
 
 
-def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shadow=False, causes=None, opened=(), holders=""):
+def fallback_text(fallbacks):
+    """G-0691b (guide ask 4): the sentence that names the two fallbacks of a slice, `(stories, notes)`: tasks where umwayi told its fixed story, and
+    tasks whose builder report with no research id was accepted with a note. Empty when both are zero."""
+    stories, notes = fallbacks or (0, 0)
+    parts = ([f"umwayi told its fixed story in {stories} task(s)"] if stories else []) + (
+        [f"{notes} builder report(s) with no research id were accepted with a note"] if notes else [])
+    return "Fallback used this slice: " + "; ".join(parts) + "." if parts else ""
+
+
+def fallback_counts(root, since):
+    """G-0691b: `(stories, notes)`, how many tasks have a `story_fallback` and a `source_note` event stamped at or after `since` (epoch seconds),
+    read from the task logs. Reads only; an unreadable log counts as none."""
+    stamp = goallog._stamp(since)
+    counts = {goallog.STORY_FALLBACK_KIND: 0, goallog.SOURCE_NOTE_KIND: 0}
+    try:
+        goals = gs.list_goals(root)
+    except (UmwayiError, OSError):
+        return 0, 0
+    for goal in goals:
+        try:
+            tasks = gs.list_tasks(root, goal)
+        except (UmwayiError, OSError):
+            continue
+        for task in tasks:
+            try:
+                events = goallog.read(fsutil.read_regular(gs.events_path(root, goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
+            except (OSError, ValueError, UmwayiError):
+                continue
+            for kind in {e["kind"] for e in events if isinstance(e, dict) and e.get("kind") in counts and str(e.get("at")) >= stamp}:
+                counts[kind] += 1
+    return counts[goallog.STORY_FALLBACK_KIND], counts[goallog.SOURCE_NOTE_KIND]
+
+
+def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shadow=False, causes=None, opened=(), holders="", fallbacks=None):
     """G-0615: the one line of a loop that ends having begun no task run: why no pull request can come from it.
     G-0652 (e2e30): the holds come first, with counts (answers, gap rows, plans that wait, halted goals). The clock is named only
     when nothing else holds: 22 minutes of held tasks were blamed on the 900 s floor."""
@@ -4123,7 +4219,7 @@ def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shado
     if stops:  # G-0666a (e2e 31): a task that stopped on its own budget is the cause, not a wait for the owner
         why.append("a task stopped on its own task budget and nothing else could start: "
                    + ", ".join(f"goal {g} task {t}" for g, t in stops)
-                   + (f" ({max(left, 0)} s of the slice were left; the panel's yes gives it a new budget)" if left is not None and left >= MIN_BUILD_START_S else ""))
+                   + (f" ({max(left, 0)} s of the slice were left; the panel's yes gives it a new budget)" if left is not None and left >= start_floor() else ""))
     if causes:  # G-0681a (e2e33: "9 task(s) wait for your answer at ask" when they were leftover and config): each count under its true cause
         for word, n in sorted(causes.items(), key=lambda kv: (-kv[1], kv[0])):
             why.append(f"{n} task(s) wait on {word}" + (" (the sweep and the panel clear it, nothing is asked of you)" if shadow and word != "ask" else "")
@@ -4137,21 +4233,26 @@ def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shado
                    else f"{plans} plan(s) wait for the panel or you")
     if halted:
         why.append(f"{halted} goal(s) are halted")
-    if not why and left is not None and left < MIN_BUILD_START_S:
-        why.append(f"no build could start ({max(left, 0)} s left, a build needs {MIN_BUILD_START_S} s)")
+    if not why and left is not None and left < start_floor():
+        why.append(f"no build could start ({max(left, 0)} s left, a build needs {start_floor()} s)")
     if opened:  # G-0686c (R3-02, e2e34 line 734): a pull request came from this slice, so the line must not say "no PR"
         done = "Slice end: opened " + ", ".join(f"the pull request of goal {g} task {t}" for g, t in opened)
-        return done + ("; nothing more could start because: " + "; ".join(why) if why else ".")
-    return "Slice end: no PR because: " + ("; ".join(why) or "no task could start")
+        return done + ("; nothing more could start because: " + "; ".join(why) if why else ".") + _fallback_tail(fallbacks)
+    return "Slice end: no PR because: " + ("; ".join(why) or "no task could start") + _fallback_tail(fallbacks)
+
+
+def _fallback_tail(fallbacks):
+    text = fallback_text(fallbacks)
+    return (" " + text) if text else ""
 
 
 def late_approval_text(left):
     """G-0636 (R4): the words for a goal approved when fewer seconds are left in the slice than a build needs: its first task
     waits for the next slice. Nothing when the time is not known or enough is left. As Slurm backfill does not start a job
     that cannot finish before its window closes, nothing starts and the text says so."""
-    if left is None or left >= MIN_BUILD_START_S:
+    if left is None or left >= start_floor():
         return ""
-    return (f"No task starts in this slice: {max(left, 0)} s left, a build needs at least {MIN_BUILD_START_S} s. "
+    return (f"No task starts in this slice: {max(left, 0)} s left, a build needs at least {start_floor()} s. "
             "The first task starts in the next slice.")
 
 
@@ -4177,6 +4278,24 @@ def needs_causes(ctx):
     return causes, gap
 
 
+def _published_now(ctx):
+    """G-0694e: {(goal, task)} whose draft pull request the logbook records, or None when it cannot be read. Never raises."""
+    try:
+        return gl._published_set(ctx)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def opened_this_slice(ctx, st):
+    """G-0694e (S2-06, e2e35: "Slice end: no PR because" while PR 571 was open): the (goal, task) pairs whose pull request came from this slice,
+    by this loop (`st.opened`) or by another loop or the panel lane of the same slice: the records now minus the records at the loop's start."""
+    found = list(st.opened)
+    before, now = getattr(st, "published0", None), _published_now(ctx)
+    if before is not None and now is not None:
+        found += sorted(p for p in now - before if p not in found)
+    return tuple(found)
+
+
 def _slice_end(ctx, st):
     """G-0615: say `slice_end_text` once, when the loop ends and no task run began in it. Reads only."""
     if st.started:
@@ -4192,8 +4311,9 @@ def _slice_end(ctx, st):
             gaps = true[1]
         from umwayi import gapfeed  # here and not at the top: the loop reads it in this one line
         st.note_once(ctx, ("slice_end",), slice_end_text(st.started, _build_left(), asks, gaps, plans, halted, tuple(st.stops), gl._shadow_run(ctx),
-                                                         causes=(true[0] if true else None), opened=tuple(st.opened),
-                                                         holders=(gapfeed.holders(ctx.root) if gaps else "")))  # G-0660: once per run, not once per loop process
+                                                         causes=(true[0] if true else None), opened=opened_this_slice(ctx, st),
+                                                         holders=(gapfeed.holders(ctx.root) if gaps else ""),
+                                                         fallbacks=fallback_counts(ctx.root, st.began)))  # G-0660: once per run, not once per loop process
     except Exception:  # noqa: BLE001 - a line of text never changes how the loop ends
         pass
 
@@ -4214,6 +4334,7 @@ def run_loop(ctx, goal, wait_s=DEFAULT_WAIT_S, max_passes=None, sleep=None):
     dispatcher (64). While it runs, SIGUSR1 asks it to end after the work in hand (G-0256)."""
     _DRAIN.clear()
     _BEGUN[0], _BEGUN[1] = _left_from_env(), _mono()
+    del _RUNS[:]  # G-0694a: the run times of an earlier loop in this process say nothing about this slice
     with _drain_signal():
         return _run_loop(ctx, goal, wait_s, max_passes, sleep)
 
@@ -4222,6 +4343,7 @@ def _run_loop(ctx, goal, wait_s, max_passes, sleep):
     check_wait(wait_s)
     sleep = sleep or time.sleep
     st = _State(shared_said(ctx.root))
+    st.published0 = _published_now(ctx)  # G-0694e (S2-06): the pull requests that were open before this loop began
     passes = 0
     try:
         while True:

@@ -493,7 +493,8 @@ def feed_blocked(root, goal, task, when):
         if taskqueue.find_open(root, "task", text) is None:
             same = next((r for r in taskqueue.open_tasks(root) if BLOCKED_WORD in r.title), None)
             if same is not None:  # G-0681c (e2e33: Q-M0258 to Q-M0261 for four tasks of one jam): one open row per jam, not one per task
-                say(LINE_BLOCKED_MERGED % (goal, task, same.id))
+                if said_change(root, "merged %s %s" % (goal, task), same.id):  # G-0694b: said once per task and row, not each pass (`Q-M0204 row` x11)
+                    say(LINE_BLOCKED_MERGED % (goal, task, same.id))
                 return same.id
         row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
         if added:
@@ -586,6 +587,19 @@ WORD_CANNOT_MOVE = "gap_slots_full"
 LINE_CANNOT_MOVE = "Vote skipped: goal %s task %s waits for a free gap row (%d of %d open, held by %s). It is voted when a slot frees."
 
 
+def say_cannot_move_once(root, goal, task, out) -> bool:
+    """G-0694b (e2e35 S3-03: `Vote skipped` x12 for one goal): say `LINE_CANNOT_MOVE` once for this wait and holders, across passes and programs
+    (the record is a file, `said_change`); again only when the holders change. True when said. Never raises."""
+    try:
+        held = holders(root)
+        if not said_change(root, "skip %s %s" % (goal, task), held):
+            return False
+        out(LINE_CANNOT_MOVE % (goal, task, open_count(root), MAX_OPEN, held))
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def cannot_move(root, goal, task) -> str | None:
     """G-0681c (RC-15, e2e33: G-M0065 was voted accept by two judges, then `waits for a free gap row`; `gap_slots_full` x4 in one slice): the word
     `gap_slots_full` when a vote on this wait could change nothing yet: the task waits for a gap row (`fix_cap`, `leftover`), the panel may
@@ -638,11 +652,28 @@ def older_waiter(root, goal, task, reason) -> bool:
                 continue
             if mine_since is not None and (got["since"], key) >= (mine_since, _key(goal, task, reason)):
                 continue
-            if gs.read_task(Path(root), parts[0], parts[1])["state"] in ("needs owner", "failed"):
-                return True
+            if gs.read_task(Path(root), parts[0], parts[1])["state"] not in ("needs owner", "failed"):
+                continue
+            if _unfed(root, parts, got):
+                drop(root, *parts)  # G-0694b (S3-02, S2-02): a wait that can never be fed holds no line
+                continue
+            return True
     except Exception:  # noqa: BLE001  no answer: the old order
         pass
     return False
+
+
+def _unfed(root, parts, got) -> bool:
+    """G-0694b (e2e35 S3-02, S2-02: `0 of 5 open, held by none` to the end of the run, the oldest record never got a row and held the line for
+    every newer wait): True when this older wait cannot go first, so it must not hold the line: its own row title was closed (it is never fed
+    again, `closed_gap`), or no row holds a slot and it has been taken PASSES_BEFORE_PARK times and still has none (aging: a ticket that is called
+    with a free window and does not come forward loses its place; the wait is not deleted, it is fed when its own pass runs). Never raises."""
+    try:
+        if closed_gap(root, title(parts[0], parts[1], parts[2])):
+            return True
+        return got.get("passes", 0) >= PASSES_BEFORE_PARK and not held_rows(root)
+    except Exception:  # noqa: BLE001  no answer: the old order
+        return False
 
 
 def waits(root) -> dict:
@@ -697,6 +728,11 @@ LINE_PARKED = "Gap row %s parked (%s): no progress for %d min over %d passes, so
 # PASSES_BEFORE_PARK passes is parked. Method of a queue with a max receive count (SQS `maxReceiveCount`): the count is of deliveries, not of clock time.
 PASS_S = 60
 PASSES_BEFORE_PARK = 8
+# G-0694b (e2e35 S3-03: 11 rows parked after 8 passes before goal creation, which takes 3 rows a pass, reached them): a row ages only while it is
+# among the first DELIVER_WINDOW rows goal creation picks next (`goal._next_row` order). SQS counts `maxReceiveCount` in deliveries: a message
+# that was never delivered has count 0. Linux CFS and Kubernetes priority with aging give every item its turn; a row behind the window waits
+# unaged, then moves to the front, so none starves and none is held for ever.
+DELIVER_WINDOW = 3
 
 
 def _whole(v) -> bool:

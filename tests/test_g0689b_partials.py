@@ -74,7 +74,7 @@ class BuilderSources(unittest.TestCase):
         self.store()
         fake, said, events = fake_run(self.root, refused=goalrun.SOURCE_REFUSALS_MAX)
         report(fake, ["Research: none"])  # no raise
-        self.assertEqual(events, [])
+        self.assertEqual(events, [(goallog.SOURCE_NOTE_KIND, {"by": "umwayi"})])  # G-0691b: the note is recorded so the pull request and the slice end line name it
         self.assertTrue(any(pinning.LINE_NO_SOURCE in x for x in said), said)
         self.assertFalse([s for s in said if isinstance(s, tuple)])
 

@@ -37,6 +37,10 @@ Standard library only.
       the layout `balance` writes, the same bytes for the same input, and only when its bytes change. It never
       rebalances; `balance` stays the full rebalance.
 
+  python -m tools.ci_shards apply-times --times FILE [--assignments FILE] [--only-estimated]
+      G-0690h. Puts the measured seconds of FILE (what `times` writes from the CI shard reports) into the assignment, in place, and removes the
+      `estimated` mark that `assign-missing` writes on a new file (its seconds are the average of the others, a placeholder). Shards stay.
+
 Exit codes: 0 done, 2 failed or an unexpected error, 64 usage.
 """
 import json
@@ -544,7 +548,7 @@ def assign_missing(assign, root):
     for name in sorted(f for f in have if f not in kept):
         k = min(range(n), key=lambda i: (totals[i], i))
         totals[k] += average
-        kept[name] = {"shard": k + 1, "seconds": average}
+        kept[name] = {"shard": k + 1, "seconds": average, "estimated": True}  # G-0690h: the average is a placeholder, not a measurement; `apply-times` replaces it
         done.append(f"assigned {name} to shard {k + 1} ({average} s counted)")
     return {"shards": n, "files": kept}, done
 
@@ -565,6 +569,49 @@ def cmd_assign_missing(argv):
         print(f"ci_shards: {line}")
     if not done:
         print("ci_shards: nothing to assign")
+    return 0
+
+
+def apply_times(assign, times):
+    """G-0690h (guide G-0396 ask 4). (new assignment, what was done): each file of `assign` that `times` ({file: measured seconds}) holds gets that
+    measured value, and loses its `estimated` mark. The shards and every other entry stay as they are; `assign` is not changed."""
+    files = {f: dict(v) for f, v in assign["files"].items()}
+    done = []
+    for name in sorted(files):
+        t = times.get(name)
+        if isinstance(t, bool) or not isinstance(t, (int, float)) or t < 0 or t != t:
+            continue
+        was = files[name].pop("estimated", None)
+        if files[name].get("seconds") != t or was is not None:
+            done.append(f"{name}: {files[name].get('seconds')} s -> {t} s measured")
+        files[name]["seconds"] = t
+    return {"shards": assign["shards"], "files": files}, done
+
+
+def cmd_apply_times(argv):
+    """`apply-times --times FILE [--assignments FILE] [--only-estimated]`: FILE is what `times` writes (the mean measured seconds of the CI shard reports)."""
+    only = "--only-estimated" in argv
+    o = parse_opts([a for a in argv if a != "--only-estimated"], ("--assignments", "--times"))
+    if "--times" not in o:
+        raise UsageError("--times is required")
+    path = Path(o.get("--assignments", ASSIGN_PATH))
+    assign = load_assignments(path)
+    try:
+        times = json.loads(Path(o["--times"]).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise UsageError(f"cannot read the times file {o['--times']}: {e}")
+    if not isinstance(times, dict):
+        raise UsageError("--times must be an object {file: seconds}")
+    if only:
+        times = {f: t for f, t in times.items() if isinstance(assign["files"].get(f), dict) and assign["files"][f].get("estimated")}
+    new, done = apply_times(assign, times)
+    text = json.dumps(new, indent=1, sort_keys=True) + "\n"
+    if path.read_text(encoding="utf-8") != text:
+        path.write_text(text, encoding="utf-8")
+    for line in done:
+        print(f"ci_shards: {line}")
+    if not done:
+        print("ci_shards: nothing to apply")
     return 0
 
 
@@ -684,13 +731,13 @@ def cmd_rebalance(argv):
 
 
 COMMANDS = {"run": cmd_run, "verify": cmd_verify, "balance": cmd_balance, "check": cmd_check,
-            "assign-missing": cmd_assign_missing, "times": cmd_times, "check-balance": cmd_check_balance, "rebalance": cmd_rebalance}
+            "assign-missing": cmd_assign_missing, "apply-times": cmd_apply_times, "times": cmd_times, "check-balance": cmd_check_balance, "rebalance": cmd_rebalance}
 
 
 def main(argv):
     try:
         if not argv or argv[0] not in COMMANDS:
-            raise UsageError("usage: python -m tools.ci_shards run | verify | balance | check | assign-missing | times | check-balance | rebalance")
+            raise UsageError("usage: python -m tools.ci_shards run | verify | balance | check | assign-missing | apply-times | times | check-balance | rebalance")
         return COMMANDS[argv[0]](argv[1:])
     except UsageError as e:
         print(f"ci_shards: {e}", file=sys.stderr)

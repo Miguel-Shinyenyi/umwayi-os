@@ -41,8 +41,8 @@ class LoopKeepsGoing(Base):
         goal = self.spent_goal()
         self.units("open")
         o = outcome("state")  # `goalrun.move` refused queued to failed: no state, the word is `state`
-        self.assertTrue(goalloop.budget_stop(self.ctx(), o, (goal, "T-01")))
-        self.assertIsNone(goalloop._after(self.ctx(), o, None, (goal, "T-01")))
+        # G-0694a (owner decision 2026-12-26): open mode holds no task for budget, so a spent task is no budget stop; the move is not refused for it
+        self.assertFalse(goalloop.budget_stop(self.ctx(), o, (goal, "T-01")))
 
     def test_a_state_word_of_a_task_with_budget_left_still_ends_it(self):
         goal = self.g_approved()
@@ -58,15 +58,17 @@ class LoopKeepsGoing(Base):
 
 
 class PickSkipsSpent(Base):
-    def test_every_loop_passes_a_spent_task_over_in_open_mode(self):
+    def test_every_loop_picks_a_spent_task_in_open_mode(self):
+        # G-0694a (owner decision 2026-12-26; e2e35 S3-01): the pick used to pass a spent task over and wait for the panel's allowance, which waited
+        # for the task to start. Open mode holds no task for budget now, so every loop picks it and per_run caps the run.
         goal = self.spent_goal()
         self.units("open")
-        self.assertTrue(gr.task_budget_spent(self.root, goal, "T-01"))
+        self.assertFalse(gr.task_budget_spent(self.root, goal, "T-01"))
         said = []
         ctx = dataclasses.replace(self.ctx(), out=said.append)
-        for _loop in range(3):  # three loops, one record: none of them picks the task, with no shared state between them
-            self.assertIsNone(gl._next_runnable(ctx, None, set()))
-        self.assertTrue(any("it would pass its task budget" in line for line in said), said)
+        for _loop in range(3):
+            self.assertEqual(gl._next_runnable(ctx, None, set()), (goal, "T-01"))
+        self.assertFalse(any("it would pass its task budget" in line for line in said), said)
 
     def test_a_task_with_budget_left_is_still_picked(self):
         goal = self.g_approved()
@@ -107,7 +109,7 @@ class PanelRetryRenews(Base):
         self.units("open")
         lines = self.ask(self.ctx(), goal)
         self.assertIn("already got its one allowance", lines[0])
-        self.assertTrue(gr.task_budget_spent(self.root, goal, "T-01"))
+        self.assertFalse(gr.task_budget_spent(self.root, goal, "T-01"))  # G-0694a: no budget hold in open mode, with or without an allowance
 
     def test_the_panel_in_capped_mode_keeps_the_one_allowance(self):
         goal = self.spent_goal()

@@ -1034,6 +1034,67 @@ def _project_guides(root) -> tuple:
     return ()
 
 
+BACK_REVETS = 3  # G-0695a: a leaf sent back is vetted again at most this many times (SQS maxReceiveCount, Job backoffLimit)
+BACK_FILE = ".umwayi/back-revets.json"
+
+
+def _back_counts(base) -> dict:
+    """The re-vet count of each leaf id, from BACK_FILE. Never raises; a bad file reads as no counts."""
+    try:
+        data = json.loads((Path(base) / BACK_FILE).read_text(encoding="utf-8"))
+        return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, int)}
+    except Exception:  # noqa: BLE001 closed: no readable file means nothing counted yet
+        return {}
+
+
+def _back_bump(base, ids) -> None:
+    """Count one more re-vet for each id. Never raises."""
+    try:
+        from umwayi import fsutil
+        counts = _back_counts(base)
+        for leaf_id in ids:
+            counts[leaf_id] = counts.get(leaf_id, 0) + 1
+        fsutil.atomic_write(Path(base) / BACK_FILE, json.dumps(counts, sort_keys=True).encode("utf-8"))
+    except Exception:  # noqa: BLE001 closed: a count that cannot be saved only costs one more try
+        pass
+
+
+def _back_gate(base, tree, open_leaves, today, out):
+    """G-0695a: in shadow mode no person answers for a leaf sent back, so when every open leaf is done or `back` (none vetted, queued,
+    building or draft) the grow pass may run and vet the back leaves again. Returns (open_leaves that still block, ids to count).
+    A leaf already vetted BACK_REVETS times is dropped from the tree and a queue task row names it. The old queue rows of the
+    others are closed so `treedraw` can draw the re-vetted leaf."""
+    if not open_leaves or any(n.get("state") != "back" for n in open_leaves):
+        return open_leaves, []
+    from umwayi import fsutil, goalgrow, goaltree, taskqueue
+    from umwayi.goaldraw import node_of
+    counts = _back_counts(base)
+    try:
+        rows = taskqueue.open_tasks(base)
+        with fsutil.file_lock(goaltree.lock_path(base)):
+            live = goaltree.read(base)
+            keep = []
+            for leaf in open_leaves:
+                leaf_id = leaf["id"]
+                for row in rows:
+                    if node_of(row.recommendation) == leaf_id or node_of(row.title) == leaf_id:
+                        taskqueue.close(base, row.id, today, reason="leaf_sent_back")
+                if counts.get(leaf_id, 0) < BACK_REVETS:
+                    keep.append(leaf_id)
+                    out(f"Main goal: leaf {leaf_id} was sent back; the grow pass vets it again (try {counts.get(leaf_id, 0) + 1} of {BACK_REVETS}).")
+                    continue
+                live = goalgrow._drop(live, leaf_id)
+                title = " ".join(str(leaf.get("title") or leaf_id).replace("|", " ").split())[:100]
+                row, _added = taskqueue.add_once(
+                    base, "task", f"Stuck leaf {leaf_id}: {title}",
+                    f"The leaf was sent back and vetted again {BACK_REVETS} times and was closed as stuck. Plan it again with a smaller aim.", today)
+                out(f"Main goal: leaf {leaf_id} was sent back {BACK_REVETS} times and is closed as stuck (queue row {row.id}).")
+            goaltree.write(base, live)
+        return [], keep
+    except Exception:  # noqa: BLE001 closed: any doubt keeps the wait, as before
+        return open_leaves, []
+
+
 def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, projects=None, make_tree=False) -> dict:
     """Auto-6, step C: decide whether a grow pass runs now, and run it. Prints exactly one line.
 
@@ -1091,6 +1152,9 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, proj
         open_leaves = [] if len(nodes) <= 1 else [n for n in goaltree.leaves(tree) if n.get("state") != "done"]
     except Exception:  # noqa: BLE001 closed: a tree that cannot be listed is no tree to grow
         return _say("no_tree", "Main goal: the goal tree could not be read.")
+    back_ids = []
+    if open_leaves and make_tree:  # G-0695a: shadow mode only; outside it the owner decides for a leaf sent back
+        open_leaves, back_ids = _back_gate(base, tree, open_leaves, today, out)
     if open_leaves:
         return _say("open_leaves", "Main goal: the goal tree still has open leaves.")
     try:
@@ -1144,6 +1208,7 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, proj
         out(_fsutil.LOCK_BUSY_TEXT)
         return {"ran": True, "word": stopped, "line": _fsutil.LOCK_BUSY_TEXT, "found": found, "source": source}
     if stopped in ("", "same"):
+        _back_bump(base, back_ids)
         line = (f"Main goal: a grow pass ran (guide {guide}, judges {judges[0]},{judges[1]}) from {source}: "
                 f"{summary or 'the tree grew.'}")
         out(line)

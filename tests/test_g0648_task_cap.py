@@ -20,7 +20,7 @@ class FixCapOpenMode(unittest.TestCase):
         return started, spent
 
     def test_runs_of_100_against_a_fix_budget_of_120_stop_after_the_crossing_run(self):
-        self.assertEqual(self.runs(OPEN), (2, 200))
+        self.assertEqual(self.runs(OPEN), (5, 500))  # G-0694a (owner decision 2026-12-26): open mode ends no try at its fix budget
 
     def test_capped_mode_is_left_to_next_cap(self):
         self.assertFalse(goalrun.fix_cap_crossed(CAPPED, 120, -180))

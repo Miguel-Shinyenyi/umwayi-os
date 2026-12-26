@@ -42,7 +42,7 @@ class PlanLaneTest(unittest.TestCase):
                                    note_once=lambda ctx, key, line: notes.append(line))
         old = goalloop._BEGUN[:]
         try:
-            goalloop._BEGUN[0], goalloop._BEGUN[1] = 747, goalloop._mono()
+            goalloop._BEGUN[0], goalloop._BEGUN[1] = 347, goalloop._mono()  # G-0694a: below the 420 s floor (was 747 under 900)
             got = goalloop._keep_ready(None, "G-0001", st)
         finally:
             goalloop._BEGUN[:] = old
@@ -52,9 +52,9 @@ class PlanLaneTest(unittest.TestCase):
 
 class DriverTimeTest(unittest.TestCase):
     def test_build_time_ok(self):
-        d = types.SimpleNamespace(mono=lambda: 1000.0, _slice_deadline=1747.0, slice_s=3600)
+        d = types.SimpleNamespace(mono=lambda: 1000.0, _slice_deadline=1300.0, slice_s=3600)  # G-0694a: the floor is 420 s now (was 900)
         self.assertFalse(driver.Driver.build_time_ok(d))
-        d._slice_deadline = 1900.0
+        d._slice_deadline = 1500.0
         self.assertTrue(driver.Driver.build_time_ok(d))
         d._slice_deadline = None
         self.assertTrue(driver.Driver.build_time_ok(d))

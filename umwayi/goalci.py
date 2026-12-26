@@ -761,6 +761,9 @@ def _step(ctx, say, held, repair_s, said, at):
         pending = sorted({str(r.get("workflowName") or "a workflow") for r in runs if r["status"] != "completed"})
         first = _CI_FIRST.setdefault((number, head), time.monotonic())
         gone = int(time.monotonic() - first)
+        from umwayi import saidmemo  # G-0696a (S3-17, e2e35 lines 1581, 1582): two loop processes said it 5 s apart, each with its own first look
+        if saidmemo.once(ctx.root, f"ci_going:{number}", f"{head}:{gone // CI_SAY_EVERY_S}", int(time.time())) is None:
+            return False
         once(say, said, "ci_going", number, f"{head}:{gone // CI_SAY_EVERY_S}",
              f"CI waits: a CI run of pull request #{number} is not finished (pending: {', '.join(pending)}; first looked at "
              f"{gone} s ago). The panel merges it when the checks pass.")

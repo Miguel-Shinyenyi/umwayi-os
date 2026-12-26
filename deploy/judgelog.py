@@ -136,6 +136,17 @@ SAME_VOTE = ("This is a repair of the vote you were asked in your last turn of t
              "were given there. ")
 
 
+def sources_reminder(prompt) -> str:
+    """G-0694c (e2e35 S1-05): the short repair prompt kept no `Sources:` line instruction, so a resumed judge answered an accept with no
+    research and the panel dropped the verdict ("not accepted: no research"). When the full prompt carried stored research, the repair
+    names the same ids and asks for the line. "" when it carried none. Pure."""
+    text = prompt if isinstance(prompt, str) else ""
+    ids = list(dict.fromkeys(re.findall(r"\bR-\d{4}\b", text)))[:5]
+    if not ids or "Sources:" not in text:
+        return ""
+    return " An accept ends with one line `Sources: " + ", ".join(ids[:3]) + "` naming the stored research ids you used, as in the vote."
+
+
 _SUBJECT = re.compile(r"Subject: ([^\n]{1,120}?)\.\s*(?:\n|$)")
 _PR_SUBJECT = re.compile(r"You are a judge of (pull request #\d{1,7})")
 
@@ -303,7 +314,7 @@ class JudgeLog:
                 found = _NONCE.findall(prompt)
                 self.out(f"Panel judge {agent}: asking once more with the verdict line shape (why {again}).")
                 tail = verdictwhy.reminder(found[-1])
-                text = self._call(root, agent, self._short(root, agent, found[-1], tail) or prompt + "\n\n" + tail, *args, **kw)
+                text = self._call(root, agent, self._short(root, agent, found[-1], tail + sources_reminder(prompt)) or prompt + "\n\n" + tail, *args, **kw)
             except Exception:  # noqa: BLE001  the extra ask never loses the first answer: it was a silent one, kept as it was
                 pass
         if agent in self.silent:

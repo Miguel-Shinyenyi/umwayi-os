@@ -727,6 +727,14 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
         if not which(name):
             continue
         installed = True
+        from umwayi import clienable
+        if not clienable.state(name, environ)[0] and clienable.state(name, environ)[1] != "default":
+            # G-0696b (e2e35 S3-15): Muse is switched off by the owner (UMWAYI_CLI_MUSE=0), yet its usage check ran three times and printed
+            # `usage check failed ... state not_known`, which reads as a fault. A helper that the owner switched off is not checked: one fixed
+            # line says so. A helper that is off by default (kimi, amp) is checked as before.
+            lines.append(f"project {project.id if project is not None else ''}: helper {name}: switched off by the owner "
+                         f"({clienable.env_name(name)}=0), so it is not checked and sits out; this is not a fault and no sign in is asked.")
+            continue
         notes = {}
         state = _signed_in(name, environ, project, which, run, notes, fallback)
         if notes.get(f"{name}_deferred"):
@@ -1703,7 +1711,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         threading.Thread(target=keep_flag, daemon=True).start()
         argv = as_user(project, ["python3", "-B", "-m", "deploy.driver", "run", project.id, "--slice-seconds", str(driver_s)])
         try:
-            with harness_proxy(login_base, environ, out, project.id, starter=proxy_starter, root=os.path.join(project.home, "root"), now=now) as proxy_env:  # G-0560
+            with harness_proxy(login_base, environ, out, project.id, starter=proxy_starter, root=os.path.join(project.home, "root"), now=now, owner=(owner_of or _owner_of)(project)) as proxy_env:  # G-0560, G-0691b
                 env.update(proxy_env)
                 result["exit"] = run(argv, cwd=TOOL, env=env, timeout=slice_s + MARGIN_S)
         except subprocess.TimeoutExpired:
@@ -1765,7 +1773,7 @@ def logins_off(environ=None) -> tuple:
 
 
 @__import__("contextlib").contextmanager  # G-0560: no new import line above (the docs pin line numbers of this file)
-def harness_proxy(login_base, environ, out, project_id, starter=None, root=None, verdict=None, now=time.time, every=None):
+def harness_proxy(login_base, environ, out, project_id, starter=None, root=None, verdict=None, now=time.time, every=None, owner=None):
     """G-0560: while a Bedrock harness route (`bedrock-opencode`, `bedrock-aider`) is on and the project has a login folder, run the credential proxy
     (deploy/proxylaunch.py) around the driver. Yields the two environment words for the driver, or `{}` (switch off, no folder, or the proxy did not
     start: then every harness run is refused by umwayi with `Bedrock harness: no credential proxy, run refused`; the files are never handed over instead).
@@ -1778,7 +1786,7 @@ def harness_proxy(login_base, environ, out, project_id, starter=None, root=None,
         return
     from deploy import proxylaunch
     start = starter or proxylaunch.running
-    manager = start(os.path.join(login_base, ".aws"), require_root=True)
+    manager = start(os.path.join(login_base, ".aws"), require_root=True, **({"owner": owner} if owner else {}))  # G-0691b: the token folder is the project user's alone
     try:
         info = manager.__enter__()
     except proxylaunch.ProxyUnavailable as e:

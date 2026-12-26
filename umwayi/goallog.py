@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -161,7 +162,9 @@ MAIN_MERGE_KIND = "main_merge"  # G-0081: how the goal loop ended the merge of m
 MAIN_MERGE_RESULTS = ("pushed", "asked", "try")  # `try` (G-0127): written before the one fix try of a conflict
 PR_CLOSED_KIND = "pr_closed"  # Q-0646: the loop found the task's pull request CLOSED on GitHub without a merge
 NO_CHANGE_FREE_KIND = "no_change_free"  # G-0688a: one fix try that ended with no change and was not counted (`goalrun.NO_CHANGE_FREE` bounds them)
+NOT_CLEAN_FREE_KIND = "not_clean_free"  # G-0692a: one fix try refused at `worktree_not_clean` and not counted (`goalrun.NOT_CLEAN_FREE` bounds them in a row)
 SOURCE_REFUSED_KIND = "source_refused"  # G-0689b (Q-1374): one refusal of a builder report that cites no stored research id; two make the line a note only
+SOURCE_NOTE_KIND = "source_note"  # G-0691b (guide ask 4): a builder report with no research id was accepted with a note after the refusals; the pull request and the slice end line name it
 STORY_REFUSED_KIND = "story_refused"  # G-0688b: one refusal of the builder's story (no analogy, or under 100 words); two make umwayi use its fixed story
 STORY_FALLBACK_KIND = "story_fallback"  # G-0688b: umwayi used its fixed story after the second refusal; the pull request names it
 STATUS_BY_UMWAYI_KIND = "status_by_umwayi"  # G-0592: umwayi, not the helper, wrote the task's status part
@@ -213,9 +216,11 @@ ADDED_KINDS = {
     # G-0592: the flag of a status part that umwayi wrote at the scope check: the fixed word `umwayi` only
     STATUS_BY_UMWAYI_KIND: ({"by": lambda v: v == "umwayi"}, True),
     NO_CHANGE_FREE_KIND: ({"n": lambda v: _int(v) and v >= 1}, True),
+    NOT_CLEAN_FREE_KIND: ({"n": lambda v: _int(v) and v >= 1}, True),
     STORY_REFUSED_KIND: ({"n": lambda v: _int(v) and v >= 1}, True),
     SOURCE_REFUSED_KIND: ({"n": lambda v: _int(v) and v >= 1}, True),
     STORY_FALLBACK_KIND: ({"by": lambda v: v == "umwayi"}, True),
+    SOURCE_NOTE_KIND: ({"by": lambda v: v == "umwayi"}, True),
     # Q-0646: the task's pull request was closed on GitHub without a merge: its number only, never other text
     PR_CLOSED_KIND: ({"pr": _big}, True),
     # muse try 6, step 1: one step of an amendment: its id and the fixed step word only, never rule text
@@ -318,6 +323,8 @@ FSYNC_KINDS = ("state", "stopped")
 
 class LogWriteFailed(UmwayiError):
     """An event could not be written. The supervisor must stop (W9.R13.2). Never quotes a path or an OS message."""
+
+    cause = ""  # G-0694e: the words of what failed (an error class and an errno name), set by `_failed`
 
 
 # --------------------------------------------------------------------------------------------- the shape
@@ -522,7 +529,16 @@ def _stamp(now):
 
 
 def _failed():
-    return LogWriteFailed("umwayi could not write its record, so it stopped (exit 2)")
+    err = LogWriteFailed("umwayi could not write its record, so it stopped (exit 2)")
+    # G-0694e (S3-08): the cause is kept as words, never a path or an OS message: the error class, and for an OSError its errno name
+    cur = sys.exc_info()[1]
+    if isinstance(cur, OSError):
+        err.cause = f"{type(cur).__name__} {errno.errorcode.get(cur.errno, 'unknown')}"
+    elif cur is not None:
+        err.cause = type(cur).__name__
+    else:
+        err.cause = "a short write or a log over its size limit"
+    return err
 
 
 class Writer:
