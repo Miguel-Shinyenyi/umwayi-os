@@ -1128,14 +1128,15 @@ def prefer_informed(roles, members, author_platform, informed) -> panel.Roles:
             other = judges[1 - pos]
             pool = ([reserve] if reserve else []) + [n for n, p in members if n not in judges and n != reserve]
             for cand in pool:
-                if informed(cand) and plat.get(cand) not in (author_platform, plat.get(other)):
+                if informed(cand) and (getattr(roles, "by_agent", False) or plat.get(cand) not in (author_platform, plat.get(other))):  # G-0710c: in the short case a helper may sit twice
                     if cand == reserve:  # the reserve moves up, the judge that gave up its seat waits in reserve
                         reserve = judges[pos]
                     judges[pos] = cand
                     break
         if tuple(judges) == tuple(roles.judges):
             return roles
-        return panel.Roles(roles.builder, tuple(judges), roles.same_helper, reserve, roles.vote, roles.constant, roles.repeats)
+        import dataclasses
+        return dataclasses.replace(roles, judges=tuple(judges), reserve=reserve)
     except Exception:  # noqa: BLE001
         return roles
 
@@ -1184,46 +1185,100 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
     _say_not_drawn(root, names, writers, off, judgelimit.out_today(root), judgeslice.out_slice(root) | judgeprime.hold_due(root, names, out=_say_line))
     roles = panel.pick(seed, key, builder, mine, members, pool=judge_pool(), vote=next_vote(root, seed),
                        last=rolerotation.last_helpers(root),  # G-0437: no constant seat; no helper twice in a row in one seat
+                       agent_used=rolerotation.used_agents(root, "judge"), last_agents=rolerotation.last_agents(root),  # G-0710c: the agent seated longest ago; the short case rotates over agents
                        used=headroom_ticks(root, [p for _n, p in members], rolerotation.used(root, "judge")))  # G-0446: the helper that held any judge seat longest ago sits first; G-0546: after the fewest runs in its window
     roles = prefer_informed(roles, members, mine, lambda n: _gets_main_goal(root, n))  # G-0654: a judge with the main goal sits before one without
+    roles = _same_voice(root, roles)  # G-0709p2, G-0710c: a pair of one helper and one model is one voice
+    if roles.by_agent:
+        free = len({p for n, p in members if n != builder})
+        _say_line(SHORT_LINE % (free, "" if free == 1 else "s"))
     if roles.vote is not None:
         plat = dict(members)
         for seat, name in (("judge1", roles.judges[0]), ("judge2", roles.judges[1]), ("reserve", roles.reserve)):
             if name:
                 rolerotation.save(root, seat, name, plat.get(name, ""))
-        rolerotation.mark_used(root, "judge", [plat.get(n, "") for n in (*roles.judges, roles.reserve) if n])
+        seated = [n for n in (*roles.judges, roles.reserve) if n]
+        rolerotation.mark_used(root, "judge", [plat.get(n, "") for n in seated], seated)  # G-0710c: the agent ticks too
         if roles.reserve:  # G-0686d (R3-17, e2e 34: the reserve column of the seat table was 0 for every helper although a reserve sat in): the reserve seat is counted as its own kind too
             rolerotation.mark_used(root, "reserve", [plat.get(roles.reserve, "")], [roles.reserve])
     return roles
 
 
-LINE_SAME_PLATFORM = ("Panel: no two platforms are free for %s, so two judges of the platform %s sit; the vote needs both yes, "
-                      "a split is a wait.")  # G-0709p2 (G-0402 ask 4)
+SHORT_LINE = "Panel: helpers short: %d helper%s free for 2 seats, drawing by agent."  # G-0710c: said when the judges were drawn over agents
 
 
-def judges_fallback(root, builder, names, key="", out=None):
-    """G-0705k (E37-15: six queue rows went to the owner with `no panel could be seated` in shadow mode, where there is no owner): two free seats
-    of the SAME roster when `judges_for` found no two platforms. Two platforms first, else two agents of one platform; closed seats as
-    `reseat_fallback` (builder, writers, out of usage or at a platform limit, held out, switched off, not ready, platform not in `judge_pool()`).
-    Raises `panel.PanelError` when fewer than two seats are free. The caller says which rule it fell back to."""
-    names = list(names)
-    plats = platforms_of(root, names)
+def _same_voice(root, roles):
+    """G-0709p2 (G-0402 ask 4), G-0710c: `same_platform` is true when both judges are of ONE helper and ONE model (agents.yaml `platform`,
+    `provider`, `model`, `models`): they share every blind spot, so only two yes decide and a split waits. Two agents of one helper that run
+    different models are independent voices. Reads the agents file; a fault keeps the roles."""
+    try:
+        import dataclasses
+        from umwayi import agents
+        loaded = agents.load(Path(root))
+        a, b = (agents.find(loaded, n) for n in roles.judges)
+        same = (a.platform, getattr(a, "provider", None), a.model, tuple(getattr(a, "models", ()) or ())) == \
+               (b.platform, getattr(b, "provider", None), b.model, tuple(getattr(b, "models", ()) or ()))
+        return dataclasses.replace(roles, same_platform=same) if same != roles.same_platform else roles
+    except Exception:  # noqa: BLE001
+        return roles
+
+
+LINE_SAME_PLATFORM = ("Panel: helpers short: no two helpers are free for %s, so two judges of the helper %s sit; the vote needs both yes when they "
+                      "run one model, a split is a wait.")  # G-0709p2 (G-0402 ask 4), G-0710c
+
+
+def _closed_for_judges(root, names) -> set:
+    """The names that may not judge now (writers, usage limits and platform limits, held out, switched off, not ready): one place for `judges_fallback`,
+    `reseat_fallback` and `no_seat_text`."""
     closed = writers_of(root, names) | _limit_names(root, names) | switched_off(root, names)
     try:
         from umwayi import roleseats
         closed |= set(roleseats.not_ready(root)) | roleseats.draw_gone(root, "judge")  # G-0707a
     except Exception:  # noqa: BLE001
         pass
+    return closed
+
+
+def judges_fallback(root, builder, names, key="", out=None):
+    """G-0705k (E37-15: six queue rows went to the owner with `no panel could be seated` in shadow mode, where there is no owner): two free seats
+    of the SAME roster when `judges_for` found no two helpers. Two helpers first, else two agents of one helper; closed seats as
+    `reseat_fallback` (builder, writers, out of usage or at a platform limit, held out, switched off, not ready, helper not in `judge_pool()`).
+    G-0710c: the free agents are taken in the order of the agent that held a judge seat longest ago, and the pair is marked `same_platform`
+    only when both run one helper AND one model (`_same_voice`). Raises `panel.PanelError` when fewer than two seats are free. The caller says
+    which rule it fell back to (`out`)."""
+    names = list(names)
+    plats = platforms_of(root, names)
+    closed = _closed_for_judges(root, names)
     pool = judge_pool()
     free = [(n, p) for n, p in zip(names, plats) if n != builder and n not in closed and p is not None and p in pool]
     if len(free) < 2:
         raise panel.PanelError("fewer than two judge seats are free")
+    from umwayi import rolerotation
+    ticks = rolerotation.used_agents(root, "judge")
+    free.sort(key=lambda x: ticks.get(x[0], -1))  # stable: the roster's order breaks a tie
     first = free[0]
     other = next((x for x in free[1:] if x[1] != first[1]), free[1])
-    same = other[1] == first[1]
-    if same and out is not None:  # G-0709p2 (G-0402 ask 4): said once per vote; the slice end line counts these lines
+    roles = _same_voice(root, panel.Roles(builder, (first[0], other[0]), by_agent=other[1] == first[1]))
+    if roles.by_agent and out is not None:  # said once per vote; the slice end line counts these lines
         out(LINE_SAME_PLATFORM % (key or "a vote", first[1]))
-    return panel.Roles(builder, (first[0], other[0]), same_platform=same)
+    return roles
+
+
+def no_seat_text(root, builder, names) -> str:
+    """G-0710c: why no two judge seats are free, in agents and helpers (`1 agent is free in 1 helper, of 6 agents in 3 helpers`), so the line
+    says whether the helpers or the agents ran out. Fixed words and numbers only; never raises."""
+    try:
+        names = list(names)
+        plats = platforms_of(root, names)
+        closed = _closed_for_judges(root, names)
+        pool = judge_pool()
+        free = [(n, p) for n, p in zip(names, plats) if n != builder and n not in closed and p is not None and p in pool]
+        fh, th = len({p for _n, p in free}), len({p for p in plats if p})
+        plural = lambda n, w: f"{n} {w}" + ("" if n == 1 else "s")  # noqa: E731
+        return (f"fewer than 2 agents are free for the judge seats: {plural(len(free), 'agent')} free in {plural(fh, 'helper')}, "
+                f"of {plural(len(names), 'agent')} in {plural(th, 'helper')}")
+    except Exception:  # noqa: BLE001
+        return "fewer than 2 agents are free for the judge seats"
 
 
 def seat_of(root, author: str, names) -> str | None:
@@ -1503,34 +1558,26 @@ def _reseated(root, builder, names, roles: panel.Roles, silent: list):
 
 
 def reseat_fallback(root, builder, names, roles: panel.Roles, silent: str):
-    """G-0705k (E37-10, E37-08; quorum degradation as a scheduler does it: fewer seats, the same rule, then wait). Used only in shadow mode
-    and only after `reseat_next` found no judge of another platform. The next seat of the SAME roster that is free: another model of a
-    platform that is already drawn (the silent judge's or a seated judge's), a platform of `judge_pool()`. The roster is `names` (agents.yaml,
-    never edited here). Closed as `reseat_next`: not the author, not a seated judge, not a writer, not out of usage (the limit marks
-    that a judge's own `usage limit` answer set, E37-08), not a row with its switch off. None when no seat is free."""
+    """G-0705k (E37-10, E37-08; quorum degradation as a scheduler does it: fewer seats, the same rule, then wait). Used after `reseat_next` found
+    no judge of another helper. G-0710c: the SHORT case: the next seat of the SAME roster that is free is any other agent, of a helper that is
+    drawn already or not (the author's helper too), a helper of `judge_pool()`: the agent that held a judge seat longest ago first. Closed as
+    `reseat_next`: not the author, not a seated judge, not the silent judge, not a writer, not out of usage (the limit marks that a judge's
+    own `usage limit` answer set, E37-08), not a row with its switch off. None when no seat is free."""
     try:
         order = list(names)
         plats = platforms_of(root, order)
-        closed = writers_of(root, order) | _limit_names(root, order) | switched_off(root, order)
-        try:
-            from umwayi import roleseats
-            closed = closed | (set(roleseats.not_ready(root)) | roleseats.draw_gone(root, "judge")) & set(order)  # G-0707a
-        except Exception:  # noqa: BLE001
-            pass
+        closed = _closed_for_judges(root, order)
         pool = judge_pool()
         seated = [j for j in roles.judges if j != silent]
-        drawn = {plats[order.index(j)] for j in (silent, *seated) if j in order}
+        from umwayi import rolerotation
+        ticks = rolerotation.used_agents(root, "judge")
         start = order.index(silent) + 1 if silent in order else 0
-        for pos in range(len(order)):
-            name = order[(start + pos) % len(order)]
-            if name in (silent, builder, *seated) or name in closed:
-                continue
-            plat = plats[order.index(name)]
-            if plat is not None and plat in drawn and plat in pool:
-                return name
+        rest = [order[(start + pos) % len(order)] for pos in range(len(order))]
+        rest = [n for n in rest if n not in (silent, builder, *seated) and n not in closed and plats[order.index(n)] in pool]
+        rest.sort(key=lambda n: ticks.get(n, -1))
+        return rest[0] if rest else None
     except Exception:  # noqa: BLE001  closed: with no seat the vote is as it was
         return None
-    return None
 
 
 def reseated_fallback(root, builder, names, roles: panel.Roles, silent: list):
@@ -1542,7 +1589,8 @@ def reseated_fallback(root, builder, names, roles: panel.Roles, silent: list):
             seat = reseat_fallback(root, builder, names, panel.Roles(roles.builder, tuple(judges), False, roles.reserve), name)
             if seat is not None:
                 judges[pos] = seat
-    return panel.Roles(roles.builder, tuple(judges), roles.same_helper, roles.reserve)
+    import dataclasses
+    return dataclasses.replace(roles, judges=tuple(judges), same_platform=False, by_agent=roles.by_agent or tuple(judges) != tuple(roles.judges))
 
 
 DEFERRED_FILE = ".umwayi/votes-deferred.json"  # G-0705k: key (a queue row id) -> the cause word of a vote no seat could finish

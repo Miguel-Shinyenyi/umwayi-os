@@ -33,7 +33,7 @@ class SeatOrDeferTests(Base):
     def test_with_too_few_seats_the_vote_is_kept_and_one_line_says_so(self):
         self.assertIsNone(self.seat([BUILDER, GUIDE]))
         self.assertEqual(shadow.deferred(self.root), {"plan-G-1": "no_seat"})
-        self.assertEqual(self.said, [panelstep.LINE_VOTE_DEFERRED % ("plan G-1", panelstep._CAUSE_TEXT["no_seat"])])
+        self.assertEqual(self.said, [panelstep.LINE_VOTE_DEFERRED % ("plan G-1", shadow.no_seat_text(self.root, BUILDER, [BUILDER, GUIDE]))])  # G-0710c: the line counts agents and helpers
 
     def test_a_seat_that_returns_clears_the_kept_vote(self):
         self.assertIsNone(self.seat([BUILDER, GUIDE]))

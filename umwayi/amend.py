@@ -477,8 +477,11 @@ def _judge_prompt(record: dict, nonce: str) -> str:
             "An accept holds exactly [\"ok\"].")
 
 
-def check_judges(judges: list) -> list:
-    """[(name, platform)] of the judges, or raises. Two judges of two platforms, or three of three platforms."""
+def check_judges(judges: list, same_platform_ok: bool = False) -> list:
+    """[(name, platform)] of the judges, or raises. Two judges of two platforms, or three of three platforms. G-0710c: with `same_platform_ok`
+    (the vote lane, SHORT case: fewer free helpers than seats, so the draw seated agents of one helper) the floor of different platforms is
+    lifted; the judges stay different agents of panel platforms, and `decide_vote` still needs EVERY judge to accept, so two agents of one
+    helper and one model need both yes. A hand run `umwayi amend` keeps the floor."""
     if not isinstance(judges, list) or len(judges) not in (2, 3):
         raise AmendError("refused: the vote needs two or three judges. Nothing was changed.")
     seen = set()
@@ -491,7 +494,7 @@ def check_judges(judges: list) -> list:
     platforms = [p for _n, p in judges]
     if any(p not in panel.PANEL_PLATFORMS for p in platforms):
         raise AmendError("refused: every judge is of a panel platform. Nothing was changed.")
-    if len(set(platforms)) < (3 if len(judges) == 3 else 2):
+    if not same_platform_ok and len(set(platforms)) < (3 if len(judges) == 3 else 2):
         raise AmendError("refused: the judges are of at least two different platforms, three when three are "
                          "listed. Nothing was changed.")
     return [(n, p) for n, p in judges]
@@ -514,7 +517,7 @@ def decide_vote(verdicts: list) -> tuple:
 
 
 def record_vote(root, aid: str, judges: list, verdict_texts: list, nonce: str, today: str | None = None,
-                now: float | None = None, send=None) -> dict:
+                now: float | None = None, send=None, same_platform_ok: bool = False) -> dict:
     """Record the judges' vote on an open proposal. Uses panel.parse_verdict and panel.decide; no second panel.
 
     One reject ends it: the proposal is refused and the reject's line is recorded. On every accept the
@@ -527,7 +530,7 @@ def record_vote(root, aid: str, judges: list, verdict_texts: list, nonce: str, t
     record = _load(root, aid)
     if record["status"] != OPEN:
         raise AmendError(f"refused: amendment {aid} is not open for a vote ({record['status']}). Nothing was changed.")
-    judges = check_judges(judges)
+    judges = check_judges(judges, same_platform_ok)
     if len(judges) != len(verdict_texts):
         raise AmendError("refused: every judge answers once. Nothing was changed.")
     verdicts = [panel.parse_verdict(t, nonce) for t in verdict_texts]

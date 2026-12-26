@@ -111,10 +111,17 @@ class NoBuilderLineTests(unittest.TestCase):
                 mock.patch.object(needsyou.gs, "read_task", lambda root, goal, task: {}), \
                 mock.patch.object(needsyou.gs, "task_roles", lambda g, t: {"builder": "old", "tester": "t"}), \
                 mock.patch.object(needsyou.probecount, "not_working", lambda root, cli, route: False):
-            self.assertIsNone(needsyou.next_builder("r", "G-1", "T-01", names))
-            self.assertEqual(needsyou.no_builder_line("r", "G-1", "T-01", names),
-                             "Needs you: goal G-1 task T-01 fix_cap has no next builder, candidates 7: out at limit 1, benched 1, "
-                             "wrong data rule 2, same as guide or tester 1, same helper as the failed one 1.")
+            # G-0710c: no other helper is ready, so the sibling agent of the failed helper takes the work (the short case, by agent)
+            self.assertEqual(needsyou.next_builder("r", "G-1", "T-01", names), "same")
+            self.assertIsNone(needsyou.no_builder_line("r", "G-1", "T-01", names))
+            with mock.patch("umwayi.datarule.reads_user_text", lambda root, name, today=None: name not in ("nodata", "ok", "same")):
+                self.assertIsNone(needsyou.next_builder("r", "G-1", "T-01", names))
+                self.assertEqual(needsyou.no_builder_line("r", "G-1", "T-01", names),
+                                 "Needs you: goal G-1 task T-01 fix_cap has no next builder, candidates 7: out at limit 1, benched 1, "
+                                 "wrong data rule 3, same as guide or tester 1, same helper as the failed one 0.")
+            plats["other"] = "kimi"
+            with mock.patch.object(needsyou.roleseats, "pool", lambda root, kind, listed, environ=None: tuple(n for n in listed if n != "lim") + ("other",)):
+                self.assertEqual(needsyou.next_builder("r", "G-1", "T-01", names + ["other"]), "other")  # another helper first; the sibling waits
 
     def test_no_line_when_a_builder_is_found(self):
         plats = {"old": "opencode", "new": "droid"}
