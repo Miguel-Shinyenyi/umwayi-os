@@ -1504,6 +1504,14 @@ def maybe_scan(root, home, today: str, out=print, is_idle=None) -> bool:
         idle = is_idle(root) if is_idle is not None else idle_now(root)
         if idle is not True:
             return False
+        try:  # G-0706d (NEW-C-08, e2e37 11:22): while the gap table is full the scan makes no new rows, 15 failed goals waited for a slot and 5 scan rows took the next ones
+            from umwayi import gapfeed
+            if gapfeed.is_full(root):
+                if gapfeed.said_change(root, "scan_held", today):
+                    out("Project scan held: the gap table is full, so the scan runs again in a pass after a gap row is free.")
+                return False
+        except Exception:  # noqa: BLE001  a table that cannot be read does not hold the scan
+            pass
         report = run(root, today=today, out=out)
         try:
             home.mkdir(parents=True, exist_ok=True)

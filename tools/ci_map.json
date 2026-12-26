@@ -788,6 +788,7 @@
   "tests/test_g0705k_platform_limit.py": [],
   "tests/test_g0705k_quorum_fallback.py": [],
   "tests/test_g0705k_reasonless_bench.py": [],
+  "tests/test_g0706d_slice_lines.py": ["adapters", "rules.yaml"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

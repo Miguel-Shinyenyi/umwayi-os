@@ -3378,7 +3378,8 @@ class _Run:
                 why = self._budget_log(
                     budget.reserve_text(run, a.name, ledger_platform(a), f.need, a.provider, a.model),
                     f"the limits per_day, per_agent_per_day and per_platform_per_day fit; rule "
-                    f"{rule_id or '(none)'} gave Yes for budget_check" + logbook.supervised_mark(given if taken else None),
+                    f"{rule_id or '(none)'} gave Yes for budget_check" + budget.role_mark(os.environ.get(budget.ROLE_ENV))  # G-0706d (E37-24): the role is on the entry from the start
+                    + logbook.supervised_mark(given if taken else None),
                     "Nothing is spent until the agent runs; the rest is released when the run is settled.")
             if taken and why is None:
                 trouble.report(self.root, "run_id_taken", self.clock())

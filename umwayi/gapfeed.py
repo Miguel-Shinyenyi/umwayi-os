@@ -226,6 +226,16 @@ def said_change(root, key, state) -> int:
         return 1
 
 
+def said_blocked(root, goal, task) -> bool:
+    """G-0706d (E37-20): True when the panel already said `Blocked, the panel cannot free it: goal G task T ...` for this task (the record of `said_change`
+    under the key `blocked G T`), so the loop's numbered list of the same name does not say the task a second time. Reads only. Never raises: False."""
+    try:
+        data = json.loads(fsutil.read_regular(Path(root) / SAID_FILE, MAX_FILE + 1).decode("utf-8"))
+        return isinstance(data, dict) and f"blocked {goal} {task}" in data
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def closed_gap(root, text) -> bool:
     """True when a closed task row has this title. No queue file means none."""
     try:

@@ -413,6 +413,7 @@ LINE_LOCK_RETRY = "Panel judge %s: the run lock was busy, so it is started once 
 LINE_LOCK_HOLDER = "Panel judge %s: the run lock is held by %s."  # G-0681d: said once per ask that is refused, with the note the holder left
 LOCK_WORDS = "holds the run lock"  # the words of umwayi/runlock.py BUSY_REASON, in the refusal of `agent run`
 _HOLDER = re.compile(r"Held by: ([^\n]{1,120}?)\.(?:\n|$)")
+LOGBOOK_HOLDER = re.compile(r"\((PID [0-9]{1,10}(?:, step [a-z_]{1,20})?)\) holds the logbook lock")  # E37-11: the holder of a busy logbook lock, from the refusal text
 
 
 def lock_busy(p) -> bool:
@@ -440,7 +441,7 @@ def _proc(root: str, helper: str, text: str):
     def go():
         return subprocess.run(judge_argv(root, helper), input=text, text=True,
                               capture_output=True, cwd=TOOL, timeout=ask_timeout(), check=False,
-                              env={**os.environ, "PYTHONPATH": TOOL, "UMWAYI_READ_RUN": "1", "UMWAYI_WORK_READER": "1"})
+                              env={**os.environ, "PYTHONPATH": TOOL, "UMWAYI_READ_RUN": "1", "UMWAYI_WORK_READER": "1", "UMWAYI_RUN_ROLE": "panel"})  # G-0706d (E37-24): the reserve entry names the role
     p = go()
     for n in range(1, LOCK_TRIES):
         if not lock_busy(p):
@@ -589,6 +590,10 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
     except Exception:  # noqa: BLE001  a note never changes a run
         pass
     _note("ran", p.returncode, any(w in both.lower() for w in LIMIT_WORDS), klass=klass, refusal=refusal, split=split, ready=ready)
+    if (refusal or {}).get("words") == "logbook_busy":  # E37-11 (E36-34): the judge line names who held the logbook lock, from the refusal's own words
+        held = LOGBOOK_HOLDER.search(both)
+        if held:
+            _LAST["holder"] = held.group(1)
     if p.returncode not in (0, None):  # G-0672 (Q-1353): a bad exit shows the helper's own last lines, redacted, in the judge log line
         _LAST["tail"] = _tail_lines(both)
     from umwayi import muse  # a Muse run prints an event stream: its answer is inside the last event, not on a line
@@ -619,7 +624,7 @@ def agent_run_code(root: str, agent: str, prompt: str, timeout_s: int = 1800) ->
     past the timeout is (-1, ""). The text is not parsed and not kept here."""
     try:
         p = subprocess.run(judge_argv(root, agent), input=prompt, text=True, capture_output=True, cwd=TOOL,
-                           timeout=timeout_s, check=False, errors="replace", env={**os.environ, "PYTHONPATH": TOOL})
+                           timeout=timeout_s, check=False, errors="replace", env={**os.environ, "PYTHONPATH": TOOL, "UMWAYI_RUN_ROLE": "seat"})  # G-0706d (E37-24)
     except (OSError, subprocess.SubprocessError):
         return -1, ""
     return p.returncode, (p.stdout or "") + "\n" + (p.stderr or "")
