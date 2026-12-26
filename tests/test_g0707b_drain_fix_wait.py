@@ -2,6 +2,7 @@
 the signal met a route pause or a usage pause and returned `signal` at once, so it ended queued. Rule: a build keeps being released by the end ask,
 but a fix try that the drain hold started may wait out a pause up to the time left of the slice (`goalloop._build_left`), never beyond.
 Real runs with fake helpers and a fake clock."""
+import threading
 import unittest
 from unittest import mock
 
@@ -14,7 +15,6 @@ class TheEndAskAndTheDrainHold(Base, PauseCase):
     def setUp(self):
         super().setUp()
         self.route_setup()
-        self.addCleanup(lambda: getattr(gr, "_DRAIN_FIX", {}).update(left=None))
 
     def deadline_left(self, seconds):
         end = self.clock() + seconds
@@ -49,21 +49,78 @@ class TheEndAskAndTheDrainHold(Base, PauseCase):
         self.assertEqual((out.word, self.children.started()), ("signal_received", 1), out)
 
     def test_the_hold_ends_with_the_try(self):
-        self.assertIsNone(gr._DRAIN_FIX["left"])
+        gr.END_ASK.set()
+        self.addCleanup(gr.END_ASK.clear)
+        self.assertTrue(gr.end_ask_stops())
         with gr.drain_fix(lambda: 5):
-            self.assertIsNotNone(gr._DRAIN_FIX["left"])
-        self.assertIsNone(gr._DRAIN_FIX["left"])
+            self.assertFalse(gr.end_ask_stops())
+        self.assertTrue(gr.end_ask_stops())
 
     def test_the_drain_hold_marks_the_fix_try_it_starts_and_clears_the_mark(self):
         seen = []
+        gr.END_ASK.set()
+        self.addCleanup(gr.END_ASK.clear)
         with mock.patch.object(goalloop, "lane", return_value="build"), mock.patch.object(goalloop, "_build_left", return_value=900), \
                 mock.patch.object(goalloop, "fix_floor", return_value=60), mock.patch.object(goalloop, "_ready_fix_tries", return_value=1), \
-                mock.patch.object(goalloop, "_retry_failed", side_effect=lambda *a: seen.append(gr._DRAIN_FIX["left"]) or True):
+                mock.patch.object(goalloop, "_retry_failed", side_effect=lambda *a: seen.append(gr.end_ask_stops()) or True):
             ctx, st = mock.Mock(), mock.Mock()
             self.assertTrue(goalloop._drain_hold(ctx, "G-0001", st))
-        self.assertEqual(len(seen), 1)  # one try asked for, with the mark set while it ran
-        self.assertIsNotNone(seen[0])
-        self.assertIsNone(gr._DRAIN_FIX["left"])
+        self.assertEqual(seen, [False])  # held while the retry ran
+        self.assertTrue(gr.end_ask_stops())  # and cleared after
+
+
+class TheMarkIsPerLane(unittest.TestCase):
+    """The build lanes are threads of one process: the mark of a drain held fix try belongs to its own thread only."""
+
+    def setUp(self):
+        gr.END_ASK.set()
+        self.addCleanup(gr.END_ASK.clear)
+
+    def in_thread(self, fn):
+        out = []
+        t = threading.Thread(target=lambda: out.append(fn()))
+        t.start()
+        t.join(10)
+        return out[0]
+
+    def test_a_plain_build_is_released_while_another_lane_holds_a_drain_fix_and_nothing_resets_under_it(self):
+        a_in, a_go, a_seen = threading.Event(), threading.Event(), []
+
+        def lane_a():
+            with gr.drain_fix(lambda: 900):
+                a_seen.append(gr.end_ask_stops())
+                a_in.set()
+                a_go.wait(10)
+                a_seen.append(gr.end_ask_stops())
+        ta = threading.Thread(target=lane_a)
+        ta.start()
+        self.assertTrue(a_in.wait(10))
+        self.assertTrue(self.in_thread(gr.end_ask_stops))  # lane B, a plain build: released at once (old code: False, it waited)
+        self.assertTrue(gr.end_ask_stops())  # this thread has no mark either
+        a_go.set()
+        ta.join(10)
+        self.assertEqual(a_seen, [False, False])  # lane A kept waiting, also after B asked
+
+    def test_a_lane_that_leaves_does_not_reset_the_mark_of_another_drain_lane(self):
+        c_in, a_out, c_seen = threading.Event(), threading.Event(), []
+
+        def lane_a():
+            with gr.drain_fix(lambda: 900):
+                c_in.wait(10)
+            a_out.set()
+
+        def lane_c():
+            with gr.drain_fix(lambda: 900):
+                c_in.set()
+                a_out.wait(10)
+                c_seen.append(gr.end_ask_stops())  # lane A has left: C is still held
+        ta, tc = threading.Thread(target=lane_a), threading.Thread(target=lane_c)
+        ta.start()
+        tc.start()
+        ta.join(10)
+        tc.join(10)
+        self.assertEqual(c_seen, [False])  # old code: A's exit cleared the one global mark and C was released
+        self.assertTrue(gr.end_ask_stops())
 
 
 if __name__ == "__main__":

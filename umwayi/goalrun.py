@@ -2917,25 +2917,26 @@ _ROUTE_PAUSE = {"until": 0}  # one deadline for the whole process: a second task
 ROUTE_WORD = "bedrock_route"  # G-0706a (NEW-A-01, NEW-C-01): the redraw word of a builder whose Bedrock route is throttled: another platform takes the work on at once
 ROUTE_PAUSE_BASE_S, ROUTE_PAUSE_MAX_S = 60, 600  # G-0706a: the first shared wait is a minute and doubles for each pause with no answer 200 between (Kubernetes Job back-off, capped at ten minutes as the proxy caps its own wait)
 END_ASK = threading.Event()  # G-0706a (NEW-C-02): set by the loop's end ask (SIGUSR1, `goalloop._drain_signal`): a paused build is released at once
-_DRAIN_FIX = {"left": None}  # G-0707b (NEW-C-02 with Q-1442): while `goalloop._drain_hold` runs a fix try, the seconds-left function of the slice (`_build_left`)
+_DRAIN_FIX = threading.local()  # G-0707b (NEW-C-02 with Q-1442): per lane (thread): `left` is the seconds-left function of the slice (`_build_left`) while `goalloop._drain_hold` runs this lane's fix try
 
 
 @contextmanager
 def drain_fix(left):
     """G-0707b: a fix try that the drain hold starts after the end ask may wait out a route or usage pause while `left()` (the seconds left of the
     slice) is above 0, never beyond it. A build that starts new work is still released by the end ask. The mark ends with the block."""
-    _DRAIN_FIX["left"] = left
+    before = getattr(_DRAIN_FIX, "left", None)
+    _DRAIN_FIX.left = left
     try:
         yield
     finally:
-        _DRAIN_FIX["left"] = None
+        _DRAIN_FIX.left = before
 
 
 def end_ask_stops():
     """True when the end ask releases a paused run: it is set, and no drain held fix try has slice time left to wait in."""
     if not END_ASK.is_set():
         return False
-    left = _DRAIN_FIX["left"]
+    left = getattr(_DRAIN_FIX, "left", None)  # the calling lane's own mark: another lane's drain held fix try does not hold this one
     if left is None:
         return True
     try:
