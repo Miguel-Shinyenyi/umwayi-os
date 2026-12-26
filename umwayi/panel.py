@@ -188,6 +188,7 @@ class Roles:
     vote: int | None = None  # the vote number of the rotation that gave the drawn seats (None: drawn by the seed alone)
     constant: str | None = None  # not used since G-0437 (the owner removed the constant seat, 2026-12-22): always None
     repeats: tuple = ()  # the seats (`rolerotation` words) held by the same helper as last time because no other candidate was left
+    same_platform: bool = False  # G-0709p2 (G-0402 ask 4): both judges are of one platform because no two platforms were free; only two yes decide, a split waits
 
 
 @dataclass(frozen=True)

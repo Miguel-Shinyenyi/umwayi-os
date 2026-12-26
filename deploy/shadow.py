@@ -1197,7 +1197,11 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
     return roles
 
 
-def judges_fallback(root, builder, names, key=""):
+LINE_SAME_PLATFORM = ("Panel: no two platforms are free for %s, so two judges of the platform %s sit; the vote needs both yes, "
+                      "a split is a wait.")  # G-0709p2 (G-0402 ask 4)
+
+
+def judges_fallback(root, builder, names, key="", out=None):
     """G-0705k (E37-15: six queue rows went to the owner with `no panel could be seated` in shadow mode, where there is no owner): two free seats
     of the SAME roster when `judges_for` found no two platforms. Two platforms first, else two agents of one platform; closed seats as
     `reseat_fallback` (builder, writers, out of usage or at a platform limit, held out, switched off, not ready, platform not in `judge_pool()`).
@@ -1216,7 +1220,10 @@ def judges_fallback(root, builder, names, key=""):
         raise panel.PanelError("fewer than two judge seats are free")
     first = free[0]
     other = next((x for x in free[1:] if x[1] != first[1]), free[1])
-    return panel.Roles(builder, (first[0], other[0]))
+    same = other[1] == first[1]
+    if same and out is not None:  # G-0709p2 (G-0402 ask 4): said once per vote; the slice end line counts these lines
+        out(LINE_SAME_PLATFORM % (key or "a vote", first[1]))
+    return panel.Roles(builder, (first[0], other[0]), same_platform=same)
 
 
 def seat_of(root, author: str, names) -> str | None:

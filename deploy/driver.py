@@ -170,6 +170,8 @@ MAX_SEAT_LINES = 20  # different lines kept
 LANE_END = re.compile(r"Loop: (?:goal \S+ task \S+ run ended|fix try [0-9] of goal \S+ task \S+ ended) after ([0-9]{1,6}) s.*\(loop ([a-z]{2,8}-[0-9]{1,2})\)")
 VOTE_LINE = re.compile(r"Panel vote of .{1,200}?; ([0-9]{1,3}) asks?")
 MAX_RUN_ROWS = 5000
+SAME_PLATFORM_LINE = "Panel: no two platforms are free for "  # G-0709p2 (G-0402 ask 4): the first words of shadow.LINE_SAME_PLATFORM; a test holds the two equal
+SAME_PLATFORM_LINE = "Panel: no two platforms are free for "  # G-0709p2 (G-0402 ask 4): the first words of shadow.LINE_SAME_PLATFORM; a test holds the two equal
 LINE_APPLIED_NONE = "Amendments applied: none."
 SEAT_SHOWN = 5
 STALE_DAYS = 14  # a goal with a stopped or failed task and no logbook event for this long is stale
@@ -325,6 +327,7 @@ class Driver:
         self.tail = collections.deque(maxlen=KEPT_LINES)
         self.seat_counts = collections.Counter()  # G-0327 point 2: the seat lines of the loops, by their fixed text
         self.run_log, self.lane_busy, self.vote_asks, self.vote_count, self._loop_total = [], collections.Counter(), 0, 0, 0  # G-0705e: the slice end lines
+        self.same_platform_votes = 0  # G-0709p2
         self.now = time.time  # the wall clock of a veto window; it is kept in a file, so it outlives a restart
         self.code_root = Path(__file__).resolve().parent.parent  # where this driver's own code was loaded from
         self.restart, self.started_head = _restart, None
@@ -838,6 +841,8 @@ class Driver:
         the review lane's lines too (`_read` prints them). Never raises."""
         try:
             text = str(line)
+            if SAME_PLATFORM_LINE in text:
+                self.same_platform_votes += 1  # G-0709p2 (G-0402 ask 4)
             if "Panel vote of " in text:
                 m = VOTE_LINE.search(text)
                 if m:
@@ -1355,6 +1360,8 @@ class Driver:
             lines.append(f"Votes: {runs} judge runs for {self.vote_asks} asks in {self.vote_count} votes.")
         except Exception:  # noqa: BLE001
             pass
+        if getattr(self, "same_platform_votes", 0) > 0:  # G-0709p2 (G-0402 ask 4): votes where two judges of one platform sat
+            lines.append(f"Same platform votes: {self.same_platform_votes} (both judges had to say yes).")
         total = int(self._loop_total)
         if total > 0:
             for name in self.lane_names():
