@@ -402,7 +402,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0702c_goal_creation.py` | `umwayi.json` |
 | `tests/test_g0702c_overlap_release.py` | `tools`, `umwayi.json` |
 | `tests/test_g0702c_tree_halted.py` | `tools`, `umwayi.json` |
-| `tests/test_g0703a_rm_scoped_rule.py` | `adapters`, `rules.yaml` |
+| `tests/test_g0703b_cap_body_throttle.py` | `*`, `umwayi.json` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |

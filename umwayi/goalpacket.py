@@ -82,6 +82,8 @@ CAUSES = {
     "check_exit_2": ("failed", "check"),
     "check_exit_nonzero": ("failed", "check"),
     "no_commit": ("failed", "outcome"),
+    # G-0703b (Q-1443): the Bedrock proxy refused the request body of a run (over its limit, or no length); a counted failed try, not a no_commit
+    "proxy_body": ("failed", "outcome"),
     "tree_not_clean": ("failed", "outcome"),
     "status_file_missing": ("failed", "outcome"),
     "status_file_invalid": ("failed", "outcome"),
@@ -122,6 +124,8 @@ CAUSES = {
     "supervisor_resumed": ("queued", "resumed"),
     # G-0563: a task that started beside another one changed files outside its plan: it goes back to queued, to run in series
     "undeclared_files": ("queued", "resumed"),
+    # G-0703b (Q-1434): shadow mode, the cap of eight worktrees: the task stays queued for the next slice (no needs owner)
+    "worktree_cap_wait": ("queued", "resumed"),
     # needs owner
     "rules_said_ask": ("needs owner", "ask"),
     "budget_said_ask": ("needs owner", "ask"),

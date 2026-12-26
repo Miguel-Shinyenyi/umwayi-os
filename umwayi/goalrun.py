@@ -2898,6 +2898,30 @@ def _helper_last_words(reader):
         return None
 
 
+PROXY_BODY_CAUSE = "proxy_body"  # G-0703b (Q-1443): a run that ended on the Bedrock proxy's refusal of its request body
+PROXY_BODY_START = "Bedrock proxy: the body is over"  # the lines of `deploy/bedrockproxy.py` for a body over the outer limit or the model cap
+PROXY_BODY_HAS = "is missing or too big"  # the old line for every body refusal; Aider prints it as its last error
+CAP_PARK_CAUSE = "worktree_cap_wait"  # G-0703b (Q-1434): in shadow mode a task met the cap of worktrees: it stays queued for the next slice
+ROUTE_PAUSE_ROLE = "bedrock route"  # G-0703b (Q-1444): the role word of the one pause entry of a throttled Bedrock route
+_ROUTE_PAUSE = {"until": 0}  # one deadline for the whole process: a second task that meets the same throttle waits for it and prints no second line
+
+
+def proxy_body_line(reader):
+    """G-0703b (Q-1443, e2e36 line 1013: Aider gpt-oss-20b ended exit 0 and its last line was `body is missing or too big`): the last line of the
+    helper that names the Bedrock proxy, when it is a body refusal, as plain words cut at 200 characters. Only the last such line counts: an
+    older refusal that the helper then got past is not the cause of the end. None when there is none. Never raises."""
+    try:
+        lines = [str(x).strip() for x in (list(getattr(reader, "out", None) or []) + list(getattr(reader, "tail", None) or [])
+                                          + list(getattr(reader, "err_tail", None) or []))]
+        for text in reversed(lines):
+            refusal = PROXY_BODY_START in text or PROXY_BODY_HAS in text
+            if refusal or "bedrock proxy:" in text.lower():
+                return (gs.last_line_words([text], 200) or text[:200]) if refusal else None
+        return None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 class _Run:
     """The state of one task through its runs: the builder, the scope check, the tester and the guide's check."""
     ENDS_AT_TASK_CAP = True  # G-0597: the runs of one task end with its cap in open mode; the fix, merge, plan and combined runs have their own budgets
@@ -3697,7 +3721,9 @@ class _Run:
                     if freed:
                         _say_sweep(self, len(freed))
                         return self.check_start(reclaimed=reclaimed + 1, parked=parked)
-                self.say(r.panel_text() if _shadow_root(self.root) else str(r))  # G-0687b: no command for a person in shadow mode
+                if _shadow_root(self.root):
+                    self.park_for_cap()  # G-0703b (Q-1434): shadow mode parks the task for the next slice; it never says needs owner
+                self.say(str(r))
                 self.finish("worktree_cap")
             if r.reason == "leftover" and _shadow_root(self.root):  # G-0686c (R2-07): nobody reads "remove it with git worktree remove" in shadow mode
                 self.say(f"Goal {self.goal} task {self.task}: something of this task is left over ("
@@ -3707,6 +3733,19 @@ class _Run:
             self.finish(REFUSED_CAUSE[r.reason])
         except gg.GitError:
             self.finish("worktree_not_made")
+
+    def park_for_cap(self):
+        """G-0703b (Q-1434, owner 2026-12-26: nothing may limit umwayi-os from working; docs/limits-audit.md row `Worktree cap 8`): in shadow mode a start
+        that met the cap of eight worktrees, after the sweep gave back every tree nobody works on, is not a hand off. The task stays `queued` (a task
+        that was `running` goes back to `queued`, as a lost one does) with the cause `worktree_cap_wait`, and the next slice starts it again, as a
+        scheduler leaves a pod pending until a node has room. The cap itself stays (KNOWN-LIMITS 229 is disk). One line; no `needs owner`. Ends the run."""
+        self.say(f"Goal {self.goal} task {self.task}: eight task worktrees exist and none could be given back, because each is being worked on. "
+                 "The task stays queued and starts again in the next slice. Nothing is asked of anyone.")
+        _note_unrecorded(self, CAP_PARK_CAUSE)
+        self.discard_unused_worktree()
+        if gs.read_task(self.root, self.goal, self.task)["state"] != "queued":
+            self.move("queued", "resumed", facts=[("cause", {"word": CAP_PARK_CAUSE})])
+        raise _Done(Outcome(0, "queued", "resumed", CAP_PARK_CAUSE))
 
     def task_or_none(self):
         return self.task
@@ -3953,12 +3992,26 @@ class _Run:
         """One helper run, and again after a pause each time the helper stopped at its usage limit (G-0256,
         `umwayi/usagepause.py`): at most MAX_PAUSES times. Each new start has its own budget step, cap and run id. A run
         with a finding of its own (a stop, a guard file, a lost broker, an unchecked call, over its cap) is not repeated."""
-        n = earlier = races = lock_races = redraws = 0
+        n = earlier = races = lock_races = redraws = throttles = 0
         if role in ("guide", "check"):  # G-0532: a guide that takes the role over after a usage limit reads the same prompt
             self.__dict__.setdefault("_redo_prompt", {})[role] = lambda text=prompt: text
         while True:
             res = self.run_child_once(role, argv, prompt, fp_fn, cap, before, agent, nonce_tag)
             usage = getattr(res.reader, "usage", None)
+            if throttles < usagepause.MAX_PAUSES and self.bedrock_throttled(role, agent, res):
+                # G-0703b (Q-1444, e2e36: four Bedrock models ended usage_limit within two minutes): the proxy kept answering 429 after its own
+                # retries, so the account is throttled, not one model. The route waits once (one pause line); no model is benched or swapped,
+                # and the restart counts no try.
+                throttles += 1
+                earlier += res.spent_uu
+                stopped = self.route_pause(role, throttles)
+                if stopped:
+                    return dataclasses.replace(res, why=stopped, spent_uu=earlier)
+                cap, before = self.step_budget(role, agent, self.platform_of(agent))
+                argv = list(argv)
+                argv[argv.index("--cap-uu") + 1] = str(cap)
+                argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
+                continue
             if usage is not None and role == "builder" and n == 0:
                 self.seat_limited(agent)  # G-0332: no effect unless the builders are seated
             elif (role == "builder" and n == 0 and res.code not in (0, 3) and res.why is None
@@ -4135,6 +4188,54 @@ class _Run:
             except Exception:  # noqa: BLE001
                 pass
         return pick
+
+    def bedrock_throttled(self, role, agent, res):
+        """G-0703b (Q-1444): True in shadow mode for a run of a Bedrock agent (`roleseats.bedrock_names`) that ended by itself with a code that is
+        not 0 and whose output reads as a usage limit class (`ThrottlingException`, `Too many requests`, `rate-limit`: what the harness prints
+        when the credential proxy still answers 429 after its own retries, the `answered 429 (upstream)` of the proxy's summary line). A run with a
+        finding of its own (a stop, a guard file, a lost broker, an unchecked call, over its cap) is not one. Never raises."""
+        try:
+            if res.code in (0, 3, None) or res.why is not None or res.guard or res.broker_lost or res.unchecked or res.over:
+                return False
+            if not _shadow_root(self.root) or _exit_class_of(res) != "usage_limit":
+                return False
+            from umwayi import roleseats
+            return agent in roleseats.bedrock_names(self.root)
+        except Exception:  # noqa: BLE001
+            return False
+
+    def route_pause(self, role, n):
+        """G-0703b (Q-1444): one pause for the whole Bedrock route, in the manner of `usage_pause`: one logbook entry (`usagepause.entry`, role word
+        `bedrock route`), ONE line, a wait in slices of a second, no try counted. The deadline is shared (`_ROUTE_PAUSE`): a task that meets the same
+        throttle while the pause runs waits for it and writes no second entry or line, as every model waits behind one breaker. Returns None when
+        the wait is over, or the word of what ended it (as `usage_pause`)."""
+        e = self.env
+        now = int(e.now())
+        if now < _ROUTE_PAUSE["until"]:
+            wait = _ROUTE_PAUSE["until"] - now
+        else:
+            wait = usagepause.wait_s(0, now)
+            _ROUTE_PAUSE["until"] = now + wait
+            with self.locked():
+                try:
+                    logbook.append(self.root, usagepause.entry(e.when(), now, self.goal, self.task_or_none(), ROUTE_PAUSE_ROLE, n, wait))
+                except UmwayiError:
+                    self.say(RECORD_FAILED)
+                    raise _Done(Outcome(2, "", "", "record")) from None
+            self.say(f"Bedrock route paused: the proxy still answered 429 after its own retries, so the account is throttled and every model waits. "
+                     f"Pause {n} of {usagepause.MAX_PAUSES}: the {role} helper of goal {self.goal} starts again in {wait // 60} min. "
+                     "No model is benched and no try is counted.")
+        for _ in range(wait):
+            if e.stop.is_set():
+                return "signal"
+            if kill.stopped(kill.state(self.root)):
+                return "kill"
+            if self.goal_stopped():
+                return "owner"
+            if _time_up():
+                return "repair_time"
+            e.sleep(1)
+        return None
 
     def usage_pause(self, role, n, reset):
         """Write the pause entry, say one line and wait in slices of a second. Returns None when the wait is over, or the
@@ -4671,6 +4772,7 @@ class _Run:
 
     def after_exit(self, res, role="builder"):
         if res.code != 0:
+            self.end_on_proxy_body(role, res)  # G-0703b (Q-1443): a refused body is the proxy's limit; no readiness mark, no network class
             cause = cause_of_exit(res.code, res.reader.saw_timeout, res.reader.saw_budget, role)
             # Q-0189: the exit code itself, which the cause word hides (2, 1, a signal), in the owner's why file
             klass = _exit_class_of(res)
@@ -4696,6 +4798,25 @@ class _Run:
         else:
             _note_result(self, role, agentresults.OK)  # G-0659
             self.note_run_ok(role)  # G-0575: a run that succeeded ends the readiness mark of its agent
+
+    def end_on_proxy_body(self, role, res=None):
+        """G-0703b (Q-1443, e2e36 line 1013): when the last line the helper printed about the Bedrock proxy is a refusal of the request body
+        (`Bedrock proxy: the body is over ...` or `... is missing or too big`), the run ends with the cause `proxy_body`. The line stays in the
+        cause text (the log and the owner's why file). The builder is not benched (no 4 h mark, no readiness mark) and the end is not read as
+        `no_commit` or as a network fault: the fault is the size of the request, which the next try can change. Does nothing, and returns, when
+        no such line stands. `res` is the run; the last builder run is read when it is not given."""
+        if res is None:
+            began = self.__dict__.get("_last_run", {}).get(role)
+            res = began[1] if began else None
+        line = proxy_body_line(getattr(res, "reader", None)) if res is not None else None
+        if not line:
+            return
+        agent = self.agent_of(role)
+        _note_result(self, role, "exit_nonzero" if getattr(res, "code", 0) not in (0, None) else "unclear")
+        self.say(f"Goal {self.goal} task {self.task}: the {role} run of {agent} ended on the Bedrock proxy's refusal of its request ({PROXY_BODY_CAUSE}): "
+                 f"{line}. It is not benched and not counted as no_commit; the next try sends a smaller request.")
+        self.keep_why([f"{role} run cause {PROXY_BODY_CAUSE}: {line}"])
+        self.finish(PROXY_BODY_CAUSE)
 
     def note_result(self, role, outcome, amend=False):
         _note_result(self, role, outcome, amend)
@@ -5183,6 +5304,7 @@ class _Run:
                 _note_result(self, "builder", agentresults.OK, amend=True)
                 self.satisfied_swap = True  # G-0687c (R1-05): a fix try that ends this way is not a failed try (`_FixRun.move`)
                 self.finish("already_done")
+            self.end_on_proxy_body("builder")  # G-0703b (Q-1443): the proxy refused the request body; not a no_commit, no bench
             self.note_fast_no_commit(git, path, root)
             self.note_helper_denied()  # G-0659: a denial records itself and ends the task
             _note_result(self, "builder", "no_commit", amend=True)  # G-0659: exit 0 and no commit is a failed builder run
@@ -6802,6 +6924,9 @@ class _FixRun(_Run):
                         _say_sweep(self, len(freed))
                         continue
                 if capped:
+                    if _shadow_root(self.root):  # G-0703b (Q-1434): the line of a parked task; the try is not counted and the task keeps its state
+                        self.say(f"Goal {self.goal} task {self.task}: eight task worktrees exist and none could be given back, because each is being worked on. "
+                                 "This fix try is not counted. The task keeps its state and the try starts again in the next slice. Nothing is asked of anyone.")
                     self.finish("worktree_cap")
                 self.finish(REFUSED_CAUSE.get(r.reason, "worktree_not_made"))
             except (gg.GitError, UmwayiError, ValueError):
