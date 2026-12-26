@@ -2994,6 +2994,10 @@ def fix_run(ctx, goal, task):
                 "failed tries.", *why, nxt)
         return OK
     code = o.exit if o.exit in (NO, ASK) else NO
+    if o.word in ("worktree_cap", "worktree_cap_wait") and _shadow_run(ctx):  # G-0703d (coordinator, with G-0703b Q-1434): shadow mode parks a fix try at the cap as the first run does
+        ctx.warn(f"Fix try of task {task} of goal {goal} was NOT counted ({o.word}: eight task worktrees exist and none could be given back). "
+                 f"The task waits for a free worktree and starts again in the next slice (shadow mode, no user). Fix tries: {len(after)} ({failed} failed).")
+        return OK
     if o.word == "worktree_cap":  # G-0679c, G-0681a: the try swept before it said this, so nothing could be given back: no promise of a cleanup
         raise AskFirst(f"Fix try of task {task} of goal {goal} was NOT counted (worktree_cap: eight task worktrees exist and none could be "
                        f"given back, every one is being worked on). Fix tries: {len(after)} ({failed} failed)")
