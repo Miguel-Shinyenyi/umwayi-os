@@ -18,6 +18,8 @@ SCAN_RE = re.compile(r"\b(rglob|glob|iterdir|os\.walk|walk\(|read_text|listdir)\
 LINE_NO_RESEARCH_PINS = "Research: none stored for this task, so the builder report must say why (`Research: none found, because REASON`)."
 LINE_NO_READ = "Pins read: the builder report has no `Pins read:` line although tests were listed (a note, not a failure)."
 LINE_NO_SOURCE = "Sources: the builder report names no stored research id although research was stored for this topic (refused: the panel is told)."
+LINE_SOURCE_TRY = "Sources: the builder report names no stored research id although research was stored for this topic, so this try fails and a fresh builder runs."  # G-0689b (Q-1374)
+LINE_CITED_MISSING = "Sources: the builder cited a research id that is not in the research store"  # G-0689b: the tester check fails; ids follow
 READ_RE = re.compile(r"(?im)^[ \t>*_-]*Pins read\s*:\s*(\S.*?)\s*$")
 
 

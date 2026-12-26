@@ -1776,12 +1776,38 @@ LINE_NO_ROOM = ("Goal %s task %s: nothing is left of the task budget and no allo
                 "It is not started; it waits for the panel's allowance.")  # G-0687c (R2-10)
 
 
+LINE_NO_ROOM_REFUSED = ("Goal %s task %s: nothing is left of the task budget and this yes can add no allowance (%s), so a rerun would stop at once. "
+                        "The yes is refused and nothing changed.")  # G-0689b (R2-10): read before the answer is written
+
+
+def _room_for_yes(ctx, goal, task):
+    """G-0689b (R2-10, e2e34 lines 445-461: a yes queued a rerun that stopped at once for budget): in open budget mode the task's spent UU
+    are at or over its budget, and `_grant_allowance` would add nothing (the task waited as `pr_closed`, or the owner stopped the goal),
+    so the panel's yes is refused with one line before any state is written. A task whose allowance waits for a start that can happen
+    (`_cannot_start_now`) is left to the grant. Reads only; a read that fails lets the yes through, as before."""
+    try:
+        if not gr.task_budget_spent(ctx.root, goal, task) or _cannot_start_now(ctx, goal, task):
+            return
+        t = gs.read_task(ctx.root, goal, task)
+        if t.get("state") == "needs owner" and t.get("reason") == "pr_closed":
+            why = "its pull request was closed"
+        elif gs.read_goal(ctx.root, goal).get("stopped") == "owner":
+            why = "the owner stopped the goal"
+        else:
+            return
+    except Exception:  # noqa: BLE001
+        return
+    raise Refused(LINE_NO_ROOM_REFUSED % (goal, task, why))
+
+
 def _free_for_yes(ctx, goal, task):
     """G-0686c (R3-05, e2e34 lines 593, 630, 639, 720, 747): the panel's yes on a task whose start meets the worktree cap restarted nothing:
     the task ended as `worktree_cap` at once, or the allowance was held back, and the loop said "queued again" for a start that could not
     happen. Before the yes is written the sweep gives back the worktrees nobody works on (`goalrun.free_worktrees`, as the start does).
     When the cap is still met, the yes is refused with one line and nothing changes: the panel asks again after the next sweep. Only for the
-    panel's yes; a person's yes keeps its text."""
+    panel's yes; a person's yes keeps its text. G-0689b (R2-10): the same refusal when the task has nothing left of its budget and the yes
+    can add no allowance (`_room_for_yes`), read before any state changes."""
+    _room_for_yes(ctx, goal, task)
     if _cannot_start_now(ctx, goal, task) != "worktree_cap":
         return
     try:

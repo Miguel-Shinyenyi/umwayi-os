@@ -853,6 +853,32 @@ def task_holder(root, goal, task):
     return pid, True
 
 
+def _parent_of(pid):
+    """G-0689b: the parent process id of `pid` from `/proc/PID/stat` (Linux, so also Modal), or None when it cannot be read. Reads only."""
+    try:
+        with open(f"/proc/{int(pid)}/stat", "rb") as f:
+            return int(f.read(512).rsplit(b")", 1)[1].split()[1])  # fields after the command name: state, ppid
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def holder_is_own_lane(root, goal, task, me=None, parent_of=None) -> bool:
+    """G-0689b (R1-21, e2e34 lines 110-117: "Fix try 1 of 3 starts by itself" then "waits ... another umwayi goal run (process 1333)" for a task
+    that the loop's own build lane was running): True when the process that holds the task lock is this process, or a LANE of this loop, that
+    is a process with the same parent (the driver starts every lane as its own child, `deploy/driver.py` with `lanes`; flock is per open
+    file, so a second open by the same process or a sibling lane meets the lock too). Such a holder is ours: the caller waits for the lane
+    and says so, it is no foreign run. `me` is `(pid, parent pid)` and `parent_of(pid)` the parent lookup (tests). A holder that is gone is
+    not a lane. Reads only."""
+    pid, alive = task_holder(root, goal, task)
+    if pid is None or not alive:
+        return False
+    mine = me if me is not None else (os.getpid(), os.getppid())
+    if pid == mine[0]:
+        return True
+    parent = (parent_of or _parent_of)(pid)
+    return parent is not None and parent == mine[1]
+
+
 def budget_lock_rel(goal) -> str:
     return f".umwayi/budget-{goal}.lock"
 

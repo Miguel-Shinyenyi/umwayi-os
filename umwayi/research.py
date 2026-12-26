@@ -120,6 +120,16 @@ def get(root, rid: str):
     return next((i for i in load(root) if i["id"] == rid), None)
 
 
+def missing_ids(root, ids) -> list:
+    """G-0689b (Q-1374): the ids of `ids` that are not in the research store, in order. Never raises (an unreadable store reads as empty,
+    so every id is missing)."""
+    try:
+        have = {i["id"] for i in load(root)}
+    except Exception:  # noqa: BLE001
+        have = set()
+    return [r for r in ids if r not in have]
+
+
 def append(root, topic: str, source: str, excerpt: str, who: str, today: str) -> dict:
     """Store one item under the next id and return it. Refused: a secret, a bad source, a full store."""
     items = load(root)
