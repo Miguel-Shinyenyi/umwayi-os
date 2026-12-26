@@ -43,6 +43,7 @@ import dataclasses
 import json
 import re
 import shutil
+import time
 
 from umwayi import fsutil, ghwhy, goal as gl, goalfix, goalgit as gg, goallog, goalpacket as gp, goalpr, goalpublish, goalpush
 from umwayi import goalrun as gr, goalstate as gs, kill, logbook
@@ -578,6 +579,10 @@ def _killed(ctx):
     return kill.stopped(kill.state(ctx.root))
 
 
+_CI_FIRST: dict = {}  # G-0686c (R3-07): (pull request, head) -> the monotonic time of the first look at its unfinished CI
+CI_SAY_EVERY_S = 300  # G-0686c: the unfinished CI of one pull request is said again only after this many seconds
+
+
 def once(say, said, cause, number, head, line):
     """Says `line` unless `said` already has this cause for this pull request and head."""
     key = (cause, number, head)
@@ -715,7 +720,14 @@ def _step(ctx, say, held, repair_s, said, at):
         why("ci_no_run", f"CI waits: pull request #{number} has no CI run for its head, apart from skipped ones.")
         return False
     if any(r["status"] != "completed" for r in runs):
-        why("ci_going", f"CI waits: a CI run of pull request #{number} is not finished.")
+        # G-0686c (R3-07, e2e34 lines 672-675): the line came three times in 14 s with no check and no time. It names the runs
+        # that are pending and the time since the first look, and is said again only each CI_SAY_EVERY_S, not at every pass.
+        pending = sorted({str(r.get("workflowName") or "a workflow") for r in runs if r["status"] != "completed"})
+        first = _CI_FIRST.setdefault((number, head), time.monotonic())
+        gone = int(time.monotonic() - first)
+        once(say, said, "ci_going", number, f"{head}:{gone // CI_SAY_EVERY_S}",
+             f"CI waits: a CI run of pull request #{number} is not finished (pending: {', '.join(pending)}; first looked at "
+             f"{gone} s ago). The panel merges it when the checks pass.")
         return False
     again = None  # the run of the rerun, once GitHub shows its new attempt
     if rerun is not None and not refused:

@@ -1613,12 +1613,15 @@ def auto_publish(ctx, goal, only=None):
     for task in tasks:
         if _published(ctx, goal, task):
             continue
-        ctx.say(f"Auto publish: goal {goal} task {task} is in review; publishing it to {repo}.")
-        try:
-            with goalsync.publishing(ctx.root):  # G-0135: as `publish` holds it for each task
-                words[task] = _publish_checked(ctx, goal, task, repo, False)[1]
-        except UmwayiError as e:
-            ctx.warn(f"Auto publish of goal {goal} task {task} stopped: {str(e).rstrip('.')}. Nothing more was tried.")
+        with goalsync.publish_claim(ctx.root, goal, task) as mine:  # G-0686c (R3-06): one publisher per task; the second stays quiet
+            if not mine or _published(ctx, goal, task):  # held by another loop, or it finished between the first look and the claim
+                continue
+            ctx.say(f"Auto publish: goal {goal} task {task} is in review; publishing it to {repo}.")
+            try:
+                with goalsync.publishing(ctx.root):  # G-0135: as `publish` holds it for each task
+                    words[task] = _publish_checked(ctx, goal, task, repo, False)[1]
+            except UmwayiError as e:
+                ctx.warn(f"Auto publish of goal {goal} task {task} stopped: {str(e).rstrip('.')}. Nothing more was tried.")
     return words
 
 
@@ -1760,6 +1763,25 @@ def _grant_allowance(ctx, goal, task, prev_reason=None):
     return [grant_line]
 
 
+def _free_for_yes(ctx, goal, task):
+    """G-0686c (R3-05, e2e34 lines 593, 630, 639, 720, 747): the panel's yes on a task whose start meets the worktree cap restarted nothing:
+    the task ended as `worktree_cap` at once, or the allowance was held back, and the loop said "queued again" for a start that could not
+    happen. Before the yes is written the sweep gives back the worktrees nobody works on (`goalrun.free_worktrees`, as the start does).
+    When the cap is still met, the yes is refused with one line and nothing changes: the panel asks again after the next sweep. Only for the
+    panel's yes; a person's yes keeps its text."""
+    if _cannot_start_now(ctx, goal, task) != "worktree_cap":
+        return
+    try:
+        freed = gr.free_worktrees(ctx.root)
+    except (UmwayiError, ValueError, OSError):
+        freed = []
+    if freed:
+        ctx.say(gr.WORKTREE_SWEEP_LINE.format(n=len(freed)))
+    if _cannot_start_now(ctx, goal, task) == "worktree_cap":
+        raise Refused(f"Goal {goal} task {task}: eight worktrees exist and none could be given back, so a yes would start nothing. "
+                      "Nothing changed; the answer is asked again once a worktree is free.")
+
+
 def _answer(ctx, goal, task, word):
     """The answer itself; `answer` above only adds the panel refusal entry."""
     _need_goal(goal)
@@ -1768,6 +1790,8 @@ def _answer(ctx, goal, task, word):
         raise UsageError("goal answer: the answer is yes or no")
     _owner(ctx, {"type": "panel_answer", "goal": goal, "task": task, "answer": word})
     _exists(ctx, goal)
+    if word == "yes" and ctx.panel == "panel_answer" and _shadow_run(ctx):
+        _free_for_yes(ctx, goal, task)
     lock = _answer_locked(ctx, ctx.env().sleep)
     try:
         _tamper_check(ctx)
@@ -2356,7 +2380,8 @@ def _task_lines(ctx, goal, g, t, supervisor_alive):
     out.append(f"  Spent: {int(t.get('spent_uu') or 0)} of {budget} UU on this task.")
     out.append(f"  Skipped log lines: {len(skipped)}")
     if t["state"] == "in review":
-        out.append(f"  In review: branch {t['branch']}, tip {t['tip'][:12]}. Merge it yourself; umwayi never merges.")
+        out.append(f"  In review: branch {t['branch']}, tip {t['tip'][:12]}. "
+                   + _who_merges(ctx, "Merge it yourself; umwayi never merges."))  # G-0686c (R3-01)
     return out
 
 
@@ -2665,6 +2690,15 @@ LINE_CAP_SHADOW = ("%s failed (%s). Fix tries: %d (%d failed). The cap of %d fai
                    "(shadow mode, no user). No person is asked.")  # G-0686b (R1-25, R2-03, R2-05)
 
 
+PANEL_MERGES = "The panel merges it after CI and the checks pass."  # G-0686c (R3-01, R3-02): the words of a goal pull request in shadow mode
+
+
+def _who_merges(ctx, owner_text: str) -> str:
+    """G-0686c (R3-01): the closing words of a line about a pull request. In shadow mode nobody reads the log and the panel stands in
+    for the owner under the owner's rule for merges (`--by panel`, `_claim_ok`), so the line says that; with an owner it keeps its text."""
+    return PANEL_MERGES if _shadow_run(ctx) else owner_text
+
+
 def _shadow_run(ctx) -> bool:
     """G-0655: True when the root's current module is shadow mode (no user reads the log; the panel reads the report file)."""
     try:
@@ -2861,8 +2895,8 @@ def fix_run(ctx, goal, task):
         why = why + _fix_blocked_line(head, evs, len(after), _fix_builder_words(ctx, goal, evs, len(after)), _shadow_run(ctx))  # G-0542, R1-04
     if counted and after[-1] == "passed":
         t = gs.read_task(ctx.root, goal, task)
-        ctx.say(f"{head} passed: the task is in review again on branch {t['branch']}, tip {t['tip'][:12]}. Merge it "
-                "yourself; umwayi never merges.",
+        ctx.say(f"{head} passed: the task is in review again on branch {t['branch']}, tip {t['tip'][:12]}. "
+                + _who_merges(ctx, "Merge it yourself; umwayi never merges."),  # G-0686c (R3-01)
                 f"Fix tries: {len(after)} ({failed} failed). The cap is {goalfix.MAX_TRIES} failed tries.")
         return OK
     if counted and o.state == "needs owner" and o.reason == goalfix.CAP_CAUSE:
@@ -3052,7 +3086,8 @@ def _publish_checked(ctx, goal, task, repo, own_only):
         pr, number = goalpr.open_draft(ctx.root, goal, task, repo, when=ctx.when, verdicts=verdicts,
                                        files=int(files) if files.isdigit() else 0)
         if pr == goalpr.OPENED:
-            ctx.say(f"Opened draft pull request #{number} on {repo}. Nothing was merged or marked ready; only you merge it.")
+            ctx.say(f"Opened draft pull request #{number} on {repo}. Nothing was merged or marked ready yet; "
+                    + _who_merges(ctx, "only you merge it."))  # G-0686c (R3-01)
             num = goalpush.number_pr(ctx.root, goal, task, repo, number, when=ctx.when)  # the number goes into the status part, no hand step
             if num == "numbered":
                 ctx.say(f"Wrote the number {number} into the status part of task {task} and pushed it as a fast-forward of {branch}.")
@@ -3069,11 +3104,12 @@ def _publish_checked(ctx, goal, task, repo, own_only):
             number = found[-1] if found else None
         if number is not None and pr == "failed":
             ctx.say(f"Pull request #{number} is open on {repo} for {branch}, although gh did not report that it opened it. "
-                    "Nothing was merged or marked ready; only you merge it.")
+                    "Nothing was merged or marked ready yet; " + _who_merges(ctx, "only you merge it."))  # G-0686c (R3-01)
             return OK, word
         if number is not None:  # unrecorded
             ctx.warn(f"No: goal {goal} task {task}: pull request #{number} is open on {repo} for {branch}, but the logbook entry "
-                     "of the attempt could not be written (unrecorded). Nothing was merged or marked ready; only you merge it.")
+                     "of the attempt could not be written (unrecorded). Nothing was merged or marked ready yet; "
+                     + _who_merges(ctx, "only you merge it."))  # G-0686c (R3-01)
             return NO, word
         ctx.warn(f"No: goal {goal} task {task}: the branch is pushed, but no draft pull request was opened ({pr}). "
                  "Open it yourself with gh pr create --draft, or fix the cause and run goal publish again.")

@@ -231,6 +231,8 @@ class _State:
         self.skipped = set()
         self.started = 0  # G-0615: task runs that really began in this loop (the slice end line)
         self.stops = []  # G-0666a: (goal, task) of runs that stopped on their own task budget, for the slice end line
+        self.parallel = {}  # G-0686c (R2-25): (goal, task) -> the "builds beside" line, said once the start began
+        self.opened = []  # G-0686c (R3-02): (goal, task) whose pull request this loop opened, so the slice end line does not say "no PR"
         self.held = set()  # G-0077, G-0081: reruns and CI fix tries refused and main merges tried, not again in this loop
         # G-0634: loops of one slice pass the same `shared` set, so the second loop does not say what the first said
         self.said = set() if shared is None else shared  # G-0133: (cause, pull request, head) of the CI and main merge lines already said (`goalci.once`)
@@ -460,6 +462,9 @@ def blocked_by(ctx, goal, task, taken=None) -> str:
     return ", ".join(found)
 
 
+NOT_BEGUN_REASONS = ("leftover", "stale", "config", "dirty", "worktree_cap")  # G-0686c: a run that ends needs owner for one of these began no builder
+
+
 def _note_parallel(ctx, st, goal, task):
     """G-0656: one line when this task starts while a task of ANOTHER goal runs. The file guard just passed, so the two share no file.
     Proof for the log that unrelated goals build side by side. Reads only; any read fault says nothing."""
@@ -472,7 +477,9 @@ def _note_parallel(ctx, st, goal, task):
             continue
         for otask, tv in sorted(views[other].tasks.items()):
             if tv.state == "running":
-                st.note(ctx, f"Parallel: goal {goal} task {task} builds beside goal {other} task {otask}, no shared file")
+                # G-0686c (R2-25, e2e34 lines 346-537): the pick said "builds beside" and the start then ended as leftover. The line is kept
+                # here and said after the start began (`_pass_steps`).
+                st.parallel[(goal, task)] = f"Parallel: goal {goal} task {task} builds beside goal {other} task {otask}, no shared file"
                 return
 
 
@@ -689,8 +696,11 @@ def _publish_task(ctx, st, repo, goal, task):
             goalci.once(ctx.say, st.said, "publish_conflict", f"{goal} {task}", head,
                         f"Publish: goal {goal} task {task} already had its one fix try for this head, so it is not tried again.")
         return False
+    before = gl._published(ctx, goal, task)
     words = gl.auto_publish(ctx, goal, only=task)
     word = words.get(task) if isinstance(words, dict) else None
+    if not before and (goal, task) not in st.opened and gl._published(ctx, goal, task):
+        st.opened.append((goal, task))  # G-0686c (R3-02)
     if word in gl.PUBLISH_CONFLICT_WORDS and head:
         _window_note(ctx, goal, goalwindow.CONFLICT, f"{goalwindow.CONFLICT}:{task}:{head[:12]}")  # G-0564: a conflict halves the window
     if word not in gl.PUBLISH_CONFLICT_WORDS or not head or _merge_open(ctx, goal, task, head) != []:
@@ -1716,7 +1726,8 @@ def _mark_ready(ctx, st):
         return  # the rule refused in this loop; a restarted loop asks again
     word = goalpr.mark_ready(ctx.root, goal, task, repo, number, when=ctx.when)
     if word == "marked":
-        ctx.say(f"Ready: pull request #{number} was marked ready, so that CI starts. Only you merge it.")
+        ctx.say(f"Ready: pull request #{number} was marked ready, so that CI starts. "
+                + gl._who_merges(ctx, "Only you merge it."))  # G-0686c (R3-01)
     elif word in ("no", "ask", "unlogged"):
         st.held.add(key)
         ctx.warn(f"Ready: the goal_publish rule did not say Yes ({word}), so pull request #{number} stays a draft.")
@@ -1884,11 +1895,21 @@ def _end_all(ctx, st):
                 goalclaim.release(ctx.root, goal)  # G-0352: every task is merged, so the claim of this goal ends
     except UmwayiError:
         return (NO, "No: the records of a goal cannot be read. The goal loop ends."), set()
+    from umwayi import goalfix  # late, as the other readers of fix tries in this module do
     for goal, (t, kept) in halted.items():
         _feed_stuck(ctx, goal, t)
+        try:  # G-0686c (R2-09, e2e34 lines 419-421): "Nothing more starts" and a fix try of the same task seconds later said two things; one rule
+            tried = t["state"] == "failed" and goalfix.failed_tries(gl._events(ctx, goal, t["id"])[0])
+        except (UmwayiError, OSError, KeyError, TypeError):
+            tried = False
+        if tried is not False and tried < goalfix.MAX_TRIES:
+            tail = (f"Its fix try {tried + 1} of {goalfix.MAX_TRIES} starts by itself; no later task of goal {goal} starts before it "
+                    "ends, and the other goals go on. ")
+        else:
+            tail = f"Nothing more of goal {goal} starts; the other goals go on. "  # G-0658: it said the same twice and read as a stop of every goal
         st.note_once(ctx, ("halted", goal, t["id"], t["state"], t["reason"]),  # G-0646 (R12): once per slice, not each pass
                      f"Loop: goal {goal} task {t['id']} is {t['state']} ({t['reason']}), so goal {goal} is halted. "
-                     f"{_halt_why(ctx, goal, kept)} Nothing more of goal {goal} starts; the other goals go on. "  # G-0658: it said the same twice and read as a stop of every goal
+                     f"{_halt_why(ctx, goal, kept)} {tail}"
                      f"Read it with: umwayi goal report {goal}")
     _close_stale(ctx, st, set(halted))
     if remains:
@@ -2176,10 +2197,13 @@ def _runnable_goal_count(ctx):
         return 0
     n = 0
     stuck = _file_stuck(ctx)
+    other = _other_module_goals(ctx)  # G-0686c (R2-21, R1-20): goals of another module wait their turn and fill no slot of this module's lane
     for name in names:
         try:
             g = gs.read_goal(ctx.root, name)
             if not g["approved"] or g["stopped"]:
+                continue
+            if name in other:
                 continue
             kept = [t for t in (gs.read_task(ctx.root, name, i) for i in gs.list_tasks(ctx.root, name))
                     if not t["dropped"]]
@@ -2200,6 +2224,27 @@ def _runnable_goal_count(ctx):
             continue
         n += 1
     return n
+
+
+def _other_module_goals(ctx) -> set:
+    """G-0686c (R2-21, R1-20, e2e34 lines 343-557: "3 of at most 3 ready of module Shadow mode; nothing was planned" while goals of other
+    modules held the count): the goals planned from a queue row that names ANOTHER module than the root's current module. The lane
+    count is per module, in module order, as a build runs one target set at a time from the core up: a goal of a later or earlier module
+    runs when its turn comes and takes no slot of the current module. Empty when no module is named, when a row is not found (a goal
+    that cannot be placed counts as before), or when anything cannot be read."""
+    try:
+        module = gl._main_module(ctx.root)
+        if module is None:
+            return set()
+        rows = {r.id: r for r in taskqueue.list_rows(ctx.root)}
+        out = set()
+        for row_id, items in gl._row_goals(ctx).items():
+            row = rows.get(row_id)
+            if row is not None and not gl._row_of_module(row, module):
+                out |= {name for name, _g in items}
+        return out
+    except (UmwayiError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return set()
 
 
 def _file_stuck(ctx):
@@ -3473,6 +3518,8 @@ def _pass(ctx, goal, st):
 def _pass_steps(ctx, goal, st):
     """One pass. None to go on (st.idle says whether to wait first), or the exit code that ends the loop."""
     st.begin()
+    for line in gs.take_stale_releases():  # G-0686c (R1-21): a task lock of a holder that is gone is released, with one line each
+        st.note(ctx, line)
     halt = _halt(ctx, goal)
     if halt:
         return _say_halt(ctx, halt)
@@ -3574,7 +3621,9 @@ def _pass_steps(ctx, goal, st):
     _note_past(ctx, st, picked_goal, task)
     goalpr.memo_end()  # a task may run from here on, and it takes long
     taken = goalsync.take_main(ctx.root)
-    st.note(ctx, f"Loop: before goal {picked_goal} task {task}, {taken.line}")
+    st.note(ctx, f"Loop: before goal {picked_goal} task {task}, {taken.line}"
+                 + (" The task builds on main as it is (the next start after the run ends brings main up first)."  # G-0686c (R2-26): say which base the task has
+                    if taken.busy and not taken.moved and not _main_is_behind(ctx) else ""))
     if taken.busy and _main_is_behind(ctx):
         # Scan 3 and 5 (Q-0369, Q-0371): main could not be updated because a goal run or a planning run holds the lock
         # (only that: a root with a changed file does not clear by itself, and is said as before), and it is behind origin. A start now is refused as stale, and that was `needs owner`: a wait for the owner for
@@ -3606,6 +3655,9 @@ def _pass_steps(ctx, goal, st):
     st.started += 1 if o.word != "waiting" else 0
     if start_line and o.word != "waiting":
         ctx.say(start_line.pop())
+    parallel = st.parallel.pop((picked_goal, task), None)  # G-0686c (R2-25): said only when the start began, not when it ended as leftover
+    if parallel and o.word != "waiting" and not (o.state == "needs owner" and o.reason in NOT_BEGUN_REASONS):
+        ctx.say(parallel)
     if o.word != "waiting":  # G-0655: the run's own lines reach the log together, so the end line says how long the run took
         ctx.say(f"Loop: goal {picked_goal} task {task} run ended after {int(max(0, _mono() - began))} s: {o.state or 'no state'}"
                 + (f" ({o.reason})" if o.reason else "") + "." + _loop_name())
@@ -3975,7 +4027,7 @@ def soon_wait(wait_s, pid=None):
     return max(1, min(wait_s, SOON_S + pid % SOON_SPREAD))
 
 
-def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shadow=False, causes=None):
+def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shadow=False, causes=None, opened=()):
     """G-0615: the one line of a loop that ends having begun no task run: why no pull request can come from it.
     G-0652 (e2e30): the holds come first, with counts (answers, gap rows, plans that wait, halted goals). The clock is named only
     when nothing else holds: 22 minutes of held tasks were blamed on the 900 s floor."""
@@ -3999,6 +4051,9 @@ def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shado
         why.append(f"{halted} goal(s) are halted")
     if not why and left is not None and left < MIN_BUILD_START_S:
         why.append(f"no build could start ({max(left, 0)} s left, a build needs {MIN_BUILD_START_S} s)")
+    if opened:  # G-0686c (R3-02, e2e34 line 734): a pull request came from this slice, so the line must not say "no PR"
+        done = "Slice end: opened " + ", ".join(f"the pull request of goal {g} task {t}" for g, t in opened)
+        return done + ("; nothing more could start because: " + "; ".join(why) if why else ".")
     return "Slice end: no PR because: " + ("; ".join(why) or "no task could start")
 
 
@@ -4048,7 +4103,7 @@ def _slice_end(ctx, st):
         if true is not None:
             gaps = true[1]
         st.note_once(ctx, ("slice_end",), slice_end_text(st.started, _build_left(), asks, gaps, plans, halted, tuple(st.stops), gl._shadow_run(ctx),
-                                                         causes=(true[0] if true else None)))  # G-0660: once per run, not once per loop process
+                                                         causes=(true[0] if true else None), opened=tuple(st.opened)))  # G-0660: once per run, not once per loop process
     except Exception:  # noqa: BLE001 - a line of text never changes how the loop ends
         pass
 

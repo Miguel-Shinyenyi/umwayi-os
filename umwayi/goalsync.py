@@ -172,6 +172,36 @@ def publishing(root):
         yield
 
 
+@contextlib.contextmanager
+def publish_claim(root, goal, task):
+    """G-0686c (R3-06, e2e34 lines 642-648): one claim per task for publishing. Two loops of a slice both saw the task in review and
+    both pushed and opened a pull request. The claim is an exclusive flock of `.umwayi/goal.publish.<goal>.<task>.lock`, taken without
+    waiting (as the lock file of a daemon: the second starter finds it held and goes). Yields True when this caller holds it, False
+    when another publish of the same task is going. A claim that cannot be made yields True: it never stops a publish."""
+    if fcntl is None:
+        yield True
+        return
+    fd = None
+    try:
+        gs._real_dir(Path(root) / ".umwayi", True)
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        fd = os.open(Path(root) / ".umwayi" / f"goal.publish.{goal}.{task}.lock", flags, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        yield False
+        return
+    except (UmwayiError, OSError):
+        if fd is not None:
+            os.close(fd)
+        yield True
+        return
+    try:
+        yield True
+    finally:
+        os.close(fd)  # closing releases the claim
+
+
 def take_main_idle(root):
     """`take_main` for a loop that waits: also nothing while a publish or a repair is going. None when the root has no
     `origin/main`, so there is nothing to follow. It raises for no git or lock problem."""
