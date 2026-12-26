@@ -1418,6 +1418,45 @@ class Waits(Exception):
     """G-0481: the slice time ran out before a revote round; the vote is kept for the next slice (nothing is counted or decided)."""
 
 
+LINE_DEFERRED = "Queue decision %s: no seat is free to finish the vote (%s), it is kept and asked first in the next slice."  # G-0705k
+_CAUSE_TEXT = {"no_seat": "no judge of another platform and no other model of a drawn platform is free",
+               "judge_at_limit": "a judge is at its usage limit and no other seat is free"}
+
+
+def _fallback_seats(root, builder, names, roles, silent):
+    """G-0705k (E37-10): `roles` with each silent seat that has no judge of another platform given to another model of a platform already
+    drawn (`shadow.reseated_fallback`); `roles` itself when none is free. Never raises."""
+    try:
+        return shadow.reseated_fallback(root, builder, names, roles, silent)
+    except Exception:  # noqa: BLE001
+        return roles
+
+
+def _say_no_seat(root, out) -> None:
+    """G-0666b, G-0705k (E37-10: six rows said it one after the other): in shadow mode the no seat line is said once per slice; the old line elsewhere."""
+    if not _no_user(root):
+        out(REVOTE_NONE)
+        return
+    try:
+        from deploy import judgeslice
+        if not judgeslice.said_once(root, "revote_none"):
+            return
+    except Exception:  # noqa: BLE001
+        pass
+    out(REVOTE_NONE_SHADOW)
+
+
+def _defer_cause(root, roles) -> str:
+    """G-0705k (E37-08): `judge_at_limit` when a judge of the vote is at its usage limit now (its own answer set the mark), else `no_seat`."""
+    try:
+        from deploy import judgelimit
+        if set(roles.judges) & judgelimit.out_today(root):
+            return "judge_at_limit"
+    except Exception:  # noqa: BLE001
+        pass
+    return "no_seat"
+
+
 def _revote(root, builder, names, roles, first, second, round_n, what, out, ask, more=0, time_ok=None):
     """Q-1131 (owner, 2026-12-21: the panel takes a revote when a judge is silent or hits a usage limit). One revote at most:
     each silent judge is seated out for the next member of the panel list of another platform (`shadow.reseat_next`,
@@ -1433,8 +1472,11 @@ def _revote(root, builder, names, roles, first, second, round_n, what, out, ask,
     except Exception:  # noqa: BLE001  closed: with no seat the vote is as it was
         new = roles
     moved = [(old, seat) for old, seat in zip(roles.judges, new.judges) if old != seat]
+    if not moved and _no_user(root):  # G-0705k (E37-10): no judge of another platform; the same roster gives another model of a drawn platform
+        new = _fallback_seats(root, builder, names, roles, silent)
+        moved = [(old, seat) for old, seat in zip(roles.judges, new.judges) if old != seat]
     if not moved:
-        out(REVOTE_NONE_SHADOW if _no_user(root) else REVOTE_NONE)  # G-0666b
+        _say_no_seat(root, out)  # G-0666b, G-0705k: one line per slice in shadow mode; the caller defers the vote
         return roles, first, second, round_n
     if time_ok is not None and not time_ok():  # G-0481: checked before EACH round, not once
         out(_waits_line(what, time_ok))
@@ -1451,6 +1493,9 @@ def _revote(root, builder, names, roles, first, second, round_n, what, out, ask,
         except Exception:  # noqa: BLE001
             break
         moved = [(old, seat) for old, seat in zip(new.judges, nxt.judges) if old != seat]
+        if not moved and _no_user(root):  # G-0705k
+            nxt = _fallback_seats(root, builder, names, new, silent)
+            moved = [(old, seat) for old, seat in zip(new.judges, nxt.judges) if old != seat]
         if not moved:
             break
         if time_ok is not None and not time_ok():  # G-0481
@@ -1510,6 +1555,29 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
 
 
 DEFERRED = "deferred"  # G-0453: a split vote whose rechecks wait for later in the tick or for the next slice
+
+LINE_VOTE_DEFERRED = "Panel: the vote on %s has no free judge seat (%s); it is kept and asked first in the next slice."  # G-0705k (E37-18)
+
+
+def seat_or_defer(root, ref, builder, names, seed, key, out):
+    """G-0705k (E37-18, e2e37 10:59:33: `a vote of one plan ended with a fault (PanelWait)`; the plan then waited with nothing retrying it): the roles of
+    a plan or answer vote. `judges_for` as before. In shadow mode (no user) a PanelError, PanelWait too, falls back to two free seats of the same
+    roster (`shadow.judges_fallback`); with fewer than two free the vote is kept (`shadow.defer_vote`, key `ref`, cause `no_seat`), one line says
+    so and None is returned: the caller answers `DEFERRED`. Outside shadow mode the error rises as before (the PanelWait text pins hold)."""
+    try:
+        roles = shadow.judges_for(builder, names, seed, key, root=root)
+    except panel.PanelError:
+        if not _no_user(root):
+            raise
+        try:
+            roles = shadow.judges_fallback(root, builder, names, key)
+        except panel.PanelError as e:
+            if shadow.defer_vote(root, ref, "no_seat"):
+                out(LINE_VOTE_DEFERRED % (key, _CAUSE_TEXT["no_seat"]))
+                return None
+            raise e
+    shadow.undefer_vote(root, ref)
+    return roles
 
 
 LINE_DAY_HELD = "Needs you: the day ceiling of {n} goal starts is reached ({t} today), so this step goes to the owner."
@@ -1664,7 +1732,9 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
     when = shadow.log_today(root, when)
     used_seed = seed or secrets.token_hex(16)
     names = sit_out(root, names, builder, also)
-    roles = shadow.judges_for(builder, names, used_seed, f"plan {goal}", root=root)
+    roles = seat_or_defer(root, f"plan-{goal}", builder, names, used_seed, f"plan {goal}", out)  # G-0705k (E37-18)
+    if roles is None:
+        return DEFERRED
     if shadow.seats_line(roles):
         out(shadow.seats_line(roles))
         for text in shadow.rotation_lines(roles, once=True):  # G-0437
@@ -2436,7 +2506,9 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
         return ended  # G-0700a: shadow mode, the rechecks are used: the chain ends by a named answer, not by a person
     if auto and needsyou.enabled(environ) and _rechecks_used(root, goal, task, out):  # G-0441: 5 rechecks went by, no more votes
         return "owner"
-    roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"answer {goal} {task}", root=root)
+    roles = seat_or_defer(root, f"answer-{goal}-{task}", builder, names, seed or secrets.token_hex(16), f"answer {goal} {task}", out)  # G-0705k (E37-18)
+    if roles is None:
+        return DEFERRED
     if shadow.seats_line(roles):
         out(shadow.seats_line(roles))
         for text in shadow.rotation_lines(roles, once=True):  # G-0437
@@ -2724,7 +2796,12 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
     for line in queuedecide.owner_lines(root):
         out(line)
     timed = time_ok is not None
-    rows = queuedecide.candidates(root, limit if limit is not None else (queuedecide.MAX_ROWS_PER_SLICE if timed else queuedecide.MAX_ROWS_PER_TICK))
+    take = limit if limit is not None else (queuedecide.MAX_ROWS_PER_SLICE if timed else queuedecide.MAX_ROWS_PER_TICK)
+    rows = queuedecide.candidates(root, take)
+    kept = shadow.deferred(root) if panelbackup.shadow_on(root) is True else {}
+    if kept:  # G-0705k (E37-10): a vote no seat could finish is asked FIRST in the next slice (a scheduler requeues at the head, not the tail)
+        every = queuedecide.candidates(root, 10 ** 6)
+        rows = ([r for r in every if r.id in kept] + [r for r in every if r.id not in kept])[:max(0, take)]
     for n, row in enumerate(rows):
         def left(word, n=n):  # G-0538: each row that waits for the next slice says why, once
             for r in rows[n:]:
@@ -2740,7 +2817,12 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
             left("hard_stop")
             break
         try:
-            roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"queue {row.id}", root=root)
+            try:
+                roles = shadow.judges_for(builder, names, seed or secrets.token_hex(16), f"queue {row.id}", root=root)
+            except panel.PanelError:
+                if panelbackup.shadow_on(root) is not True:
+                    raise
+                roles = shadow.judges_fallback(root, builder, names, f"queue {row.id}")  # G-0705k (E37-15): two seats of the same roster; PanelError again when fewer than two are free
             text = f"Queue decision {row.id}: {row.title}\nRecommendation of the guide: {row.recommendation}"
 
             only = queuedecide.kept_word(row, panelbackup.shadow_on(root)) is not None  # G-0468, G-0646: a row that only gets a recommendation costs one judge ask
@@ -2773,9 +2855,17 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
             if not (isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict)):
                 # G-0679a (RB24, F4: e2e28 counted "recheck 1 of 5" to 5 for a judge that stayed silent): a silent judge is no vote, so no round is
                 # counted; the row waits for the next slice with one fixed line (the way a scheduler requeues a job without spending a retry)
+                if panelbackup.shadow_on(root) is True:  # G-0705k (E37-10): shadow mode never ends in no verdict; the row is kept for the head of the next slice
+                    cause = _defer_cause(root, roles)
+                    if shadow.defer_vote(root, row.id, cause):
+                        out(LINE_DEFERRED % (row.id, _CAUSE_TEXT[cause]))
+                        done.append("waits")
+                        continue
                 out(LINE_SILENT_WAITS % row.id)
                 done.append("waits")
                 continue
+            if row.id in kept:
+                shadow.undefer_vote(root, row.id)  # G-0705k: the vote got two verdicts
             said = queuedecide.meaning(first, second) or ("silent" if not (isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict)) else "split")  # G-0670i (F4, B8): a judge that gave no answer is `silent`, not a split; G-0463: the vote is in the logbook, naming the two judges, before any answer
             if not shadow.log_vote(root, f"queue decision {row.id}", roles, first, second, round_n, said, when):
                 out(queuedecide.LINE_OWNER % (row.id, "the vote could not be written to the logbook"))
@@ -2786,6 +2876,10 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
             if done[-1] in ("answered", "closed", "recheck"):
                 autocount.count_one(root, kind="queue", out=out, ref=f"row {row.id} ({done[-1]})")  # G-0654: what was counted; G-0469: every queue answer, close and recheck is an automatic start
         except (panel.PanelError, UmwayiError, OSError):
+            if panelbackup.shadow_on(root) is True and shadow.defer_vote(root, row.id, "no_seat"):  # G-0705k (E37-15): in shadow mode there is no owner; the row waits at the head of the next slice
+                out(LINE_DEFERRED % (row.id, _CAUSE_TEXT["no_seat"]))
+                done.append("waits")
+                continue
             out(queuedecide.LINE_OWNER % (row.id, "no panel could be seated"))
             done.append("owner")
     return done
