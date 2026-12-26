@@ -1674,6 +1674,7 @@ COOL_CAUSES = ("agent_exit_2", "agent_exit_nonzero")  # G-0575: a builder that e
 COOL_ROLE_CAUSES = ("tester_exit_2", "tester_exit_nonzero", "check_exit_2", "check_exit_nonzero")  # the same for a tester or a check run
 REDRAW_WORDS = ("sign_in", "payment_required", "not_started")  # G-0585: a tester or guide run refused for one of these causes is re-drawn from the agents that are ready (a usage limit has its own limit swap)
 REDRAW_TRIES = 3  # at most this many role re-draws in one run of one role
+AMEND_BENCH_S = 20 * 60  # G-0702b (E36-01): a builder refused a read only call that no rule matched is out this long (the panel votes on a Yes rule), not HARD_FAULT_S
 HARD_FAULT_S = 4 * 3600  # G-0517: how long a builder that changed nothing in that time stays out of the role draw
 
 
@@ -1872,6 +1873,7 @@ def child_argv(name, cap_uu, workdir, model_effort=(), scope_file=None, run_id=N
 # Fix 4b Q-0682: a no-rule entry ends with the Matcher fields line (rules.matcher_fields), which is not a group.
 _BLOCK_ADDED = re.compile(r"(?:Rule (?P<rule>[a-z0-9][a-z0-9_-]{0,99}) gave|No rule gave) (?P<answer>No|Ask me first); "
                           r"action type: (?P<type>tool_[A-Za-z0-9_.:-]{1,40})(?:; command word: (?P<word>[a-z0-9_.+-]{1,24}))?"
+                          r"(?:; matched word: (?P<hit>[a-z0-9.][a-z0-9_. /+-]{0,38}[a-z0-9_/]))?"  # G-0702b: the owner's word of the rule that the call held
                           r"(?:; Matcher fields: .*)?")
 BLOCK_SOURCE = "umwayi check"
 # W78 5(g): every No and Ask me first answer to a tool call or a permission request of a helper, counted and nothing else
@@ -2018,6 +2020,25 @@ def block_since(root, mark, only=None):
     if found.string.endswith("; owner path"):  # G-0621: no rule matched, but the write names a path the owner decides
         return gs.block_words("owner-path", found.group("answer"), found.group("type"), ids | {"owner-path"}, found.group("word"))
     return gs.block_words(found.group("rule"), found.group("answer"), found.group("type"), ids, found.group("word"))
+
+
+def block_hit_since(root, mark):
+    """G-0702b (E36-01, e2e36 line 1237: `tool_shell (git) by rule oc-no-guard-shell` named no reason): the owner's word of the rule that the
+    last blocked call after `mark` held (`rules.yaml`), from the `matched word` of its check entry, or None. Never a word of the call."""
+    if mark is None:
+        return None
+    try:
+        entries = logbook.read_checked(root)
+    except UmwayiError:
+        return None
+    hit = None
+    for e in own_entries(entries, mark):
+        if getattr(e, "source", None) != BLOCK_SOURCE:
+            continue
+        m = _BLOCK_ADDED.fullmatch(getattr(e, "added", "") or "")
+        if m:
+            hit = m.group("hit")
+    return hit
 
 
 def guide_run_requests(root, mark, agent):
@@ -4284,6 +4305,7 @@ class _Run:
             measured[role] = (uu0 + uu, ok0 and goalbudget.window_measured(counted, after, agent))
         if role == "builder":
             self.blocked = block_since(self.root, mark)
+            self.blocked_hit = block_hit_since(self.root, mark) if self.blocked else None  # G-0702b: the owner's word of the rule that the call held
         guard = tuple(watched.changed(guard_before, watched.snapshot(self.root)))
         if helper_started(self.root, c2_mark, before, after, agent):
             self.after_started(code, reader)
@@ -4565,11 +4587,31 @@ class _Run:
             from umwayi import roleseats
             name, platform = self.builder_words()
             call = b["type"] + (f" ({b['command']})" if "command" in b else f" (tool {b['tool']})" if "tool" in b else "")
-            roleseats.mark_out(self.root, name, until=int(self.env.now()) + HARD_FAULT_S, now=int(self.env.now()))
+            from umwayi import amend
+            votable = amend.shape_eligible(platform, "tool_" + b["tool"] if b.get("type") == "tool_other" and "tool" in b else b.get("type"), b.get("command"))  # G-0702b (E36-01): a read only call is counted and becomes a vote on a Yes rule
+            bench_s = AMEND_BENCH_S if votable else HARD_FAULT_S
+            roleseats.mark_out(self.root, name, until=int(self.env.now()) + bench_s, now=int(self.env.now()))
             self.say(f"Goal {self.goal} task {self.task}: builder {name} (platform {platform}) was refused the call {call}: no rule of that "
                      f"platform matches it, so the default {rules.ASK} applied and nobody answers in shadow mode; the call never ran. "
-                     f"The builder is out for the next {HARD_FAULT_S // 3600} hours and the next draw takes another builder"
+                     + (f"The call only reads: it is counted, and when it repeats on {amend.MIN_TASKS} runs the panel votes on a new Yes rule for it (`umwayi amend`). "
+                        f"The builder is out for the next {bench_s // 60} minutes and the next draw takes another builder"
+                        if votable else
+                        f"The builder is out for the next {HARD_FAULT_S // 3600} hours and the next draw takes another builder")
                      + ("; the panel's answer then starts the task again with another builder." if counted else "; a fix try is not counted for this."))
+        except Exception:  # noqa: BLE001  a note never changes a run
+            pass
+
+    def say_blocked_call(self, b):
+        """G-0702b (E36-01, e2e36 line 1237: `tool_shell (git) by rule oc-no-guard-shell` and no reason): one line with the builder, its platform,
+        the call (action type and command word), the rule and, when the check entry holds it, the word of that rule that the call held
+        (`rules.yaml`: a git call that names a guard file is refused by design). Fixed words only. Never raises."""
+        try:
+            name, platform = self.builder_words()
+            call = b["type"] + (f" ({b['command']})" if "command" in b else f" (tool {b['tool']})" if "tool" in b else "")
+            hit = getattr(self, "blocked_hit", None)
+            self.say(f"Goal {self.goal} task {self.task}: builder {name} (platform {platform}) was refused the call {call}: "
+                     + (f"no rule matched it, so the default {rules.ASK} applied" if b["rule"] == "none" else f"rule {b['rule']} gave {b['answer']}")
+                     + (f"; the call holds the word `{hit}` that the rule keeps for the owner" if hit else "") + ".")
         except Exception:  # noqa: BLE001  a note never changes a run
             pass
 
@@ -4598,8 +4640,12 @@ class _Run:
         elif cause_of_exit(res.code, res.reader.saw_timeout, res.reader.saw_budget) not in (
                 "agent_exit_2", "agent_exit_3", "agent_exit_nonzero"):
             return
+        if res.code != 0 and _exit_class_of(res) == "usage_limit":
+            return  # G-0702b (E36-32): the run ended at a provider limit (`provider.rate-limit`), not at the rule: one cause, one word. `after_exit` says usage_limit and swaps the builder.
         if self.unmatched_in_shadow(b) and not self.__dict__.get("blocked_failed") and type(self) is _Run:
             self.bench_unmatched_builder(b, counted=True)  # R1-03: the panel's restart then draws a builder of a platform that has rules
+        else:
+            self.say_blocked_call(b)  # G-0702b (E36-01): the line names the call and the word of the rule that it held
         self.finish("tool_blocked_by_rule", facts=[gs.blocked_fact(b)], blocked=b,
                     recommendation=block_recommendation(self.goal, self.task, b, *self.builder_words()))
 
