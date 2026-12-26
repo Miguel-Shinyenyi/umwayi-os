@@ -22,7 +22,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from deploy import bedrockproxy as bp
-from umwayi import aiderbedrock as ab, goalrun as gr
+from umwayi import aiderbedrock as ab, goalcommit, goalrun as gr
 
 MODEL = "openai.gpt-oss-20b-1:0"
 TOKEN = "L0calTokenForTests_0123456789"
@@ -125,13 +125,13 @@ class AiderE2E(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "-qm", "init")
 
-    def aider(self, task="Put hello world in hello.txt"):
+    def aider(self, task="Put hello world in hello.txt", route=False):
         """Run the real Aider with the route's own argument list and environment (`aiderbedrock`), plus `--auto-commits` and the file: the route commits
         through goalrun (`--no-auto-commits`), here Aider commits so that the test can see an end in a commit. Returns `(exit, output)`."""
         private = self.tmp / "private"
         private.mkdir(mode=0o700)
         ab.prepare(private, task, MODEL, self.info)
-        cmd = ab.argv(AIDER, private, MODEL) + ["--auto-commits", "hello.txt"]
+        cmd = ab.argv(AIDER, private, MODEL) + (["hello.txt"] if route else ["--auto-commits", "hello.txt"])
         env = ab.environment(private, {}, self.info)
         env["PATH"] += ":" + os.path.dirname(shutil.which("git") or "/usr/bin/git")
         done = subprocess.run(cmd, env=env, cwd=self.work, capture_output=True, text=True, timeout=600)
@@ -166,6 +166,64 @@ class Fixes(unittest.TestCase):
         self.assertIsNone(gr.proxy_body_line(reader))
 
 
+class RefusedBodyLine(unittest.TestCase):
+    """Q-1449: the real proxy handler writes ONE log line per refused body, with no Aider. Fails on the code before Q-1449 (no line)."""
+
+    def setUp(self):
+        self.logs = []
+        self.proxy = bp.Proxy(FAKE_ID, FAKE_SECRET, TOKEN, upstream=("127.0.0.1", 9, False), log=self.logs.append)
+        try:
+            self.server = bp.serve(self.proxy)
+        except PermissionError:
+            self.skipTest("this sandbox forbids a local port")
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (self.server.shutdown(), self.server.server_close()))
+        self.port = self.server.server_address[1]
+
+    def refuse(self, headers, body=b""):
+        """POST to the proxy and return the status. The body of a refused request is never read by the proxy."""
+        import http.client
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.putrequest("POST", f"/p/{TOKEN}/model/{MODEL}/converse")
+        for k, v in headers.items():
+            conn.putheader(k, v)
+        conn.endheaders(body)
+        try:
+            return conn.getresponse().status
+        finally:
+            conn.close()
+
+    def lines(self):
+        return [x for x in self.logs if "refused body" in x]
+
+    def test_an_over_limit_length_writes_one_line_with_status_bytes_limit_and_model(self):
+        status = self.refuse({"Content-Type": "application/json", "Content-Length": str(BIG)})
+        self.assertEqual(status, 413)
+        self.assertEqual(self.lines(), [f"Bedrock proxy refused body: status 413, {BIG} bytes, limit {bp.MAX_BODY} bytes, model {MODEL}"])
+
+    def test_a_length_over_the_model_cap_but_under_the_outer_limit_names_the_model_cap(self):
+        cap = bp.body_cap(MODEL)
+        self.assertEqual(self.refuse({"Content-Type": "application/json", "Content-Length": str(cap + 1)}), 413)
+        self.assertEqual(self.lines(), [f"Bedrock proxy refused body: status 413, {cap + 1} bytes, limit {cap} bytes, model {MODEL}"])
+
+    def test_a_missing_length_writes_one_line_with_the_size_unknown(self):
+        self.assertEqual(self.refuse({"Content-Type": "application/json"}), 411)
+        self.assertEqual(self.lines(), [f"Bedrock proxy refused body: status 411, size unknown, limit {bp.body_cap(MODEL)} bytes, model {MODEL}"])
+
+    def test_a_chunked_body_over_the_cap_writes_one_line_with_the_bytes_read(self):
+        cap = bp.body_cap(MODEL)
+        chunk = cap + 1
+        status = self.refuse({"Content-Type": "application/json", "Transfer-Encoding": "chunked"}, f"{chunk:x}\r\n".encode())
+        self.assertEqual(status, 413)
+        self.assertEqual(self.lines(), [f"Bedrock proxy refused body: status 413, {chunk} bytes, limit {cap} bytes, model {MODEL}"])
+
+    def test_the_line_holds_no_key_and_no_body(self):
+        self.refuse({"Content-Type": "application/json", "Content-Length": str(BIG)}, b"")
+        text = "\n".join(self.lines())
+        self.assertNotIn(TOKEN, text)
+        self.assertNotIn(FAKE_SECRET, text)
+
+
 class SmallEdit(AiderE2E):
     def test_1_a_small_edit_ends_in_a_commit_and_the_summary_counts_the_calls(self):
         self.start("hi\n")
@@ -179,6 +237,29 @@ class SmallEdit(AiderE2E):
         self.assertNotIn("answered 4", self.proxy_text())
 
 
+class RouteFlags(AiderE2E):
+    def test_4_the_route_flags_leave_the_edit_uncommitted_and_goalrun_commits_it(self):
+        """The route runs Aider with `--no-auto-commits` (ab.argv, unchanged here): the file is edited, Aider commits nothing, then the supervisor
+        commit of goalrun (goalcommit.argvs, the argument lists `commit_for_builder` runs) makes the one commit."""
+        self.start("hi\n")
+        before = self.commits()
+        cmd = ab.argv("aider", self.tmp, MODEL)
+        self.assertIn("--no-auto-commits", cmd)
+        self.assertNotIn("--auto-commits", cmd)
+        code, out = self.aider(route=True)
+        print("\n--- case 4: exit", code, "\n" + out[-400:], file=sys.stderr)
+        self.assertEqual(code, 0)
+        self.assertEqual((self.work / "hello.txt").read_text().strip(), "hello world")
+        self.assertEqual(self.commits(), before, "Aider itself committed nothing")
+        self.assertIn("hello.txt", self.git("status", "--porcelain"))
+        stage, commit = goalcommit.argvs(str(self.work), "umwayi/g-0704-t-01")
+        self.assertEqual(goalcommit._git(stage)[0], 0)
+        self.assertEqual(goalcommit._git(commit)[0], 0)
+        self.assertEqual(self.commits(), before + 1)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertIn("umwayi-os supervisor", self.git("log", "-1", "--format=%an"))
+
+
 class BigFile(AiderE2E):
     def test_2_a_5_mb_file_ends_with_no_commit_and_the_line_names_the_sizes(self):
         self.start(("y" * 99 + "\n") * (BIG // 100))
@@ -187,6 +268,7 @@ class BigFile(AiderE2E):
         print("\n--- case 2: exit", code, "\n" + out[-900:] + "\n--- proxy log\n" + self.proxy_text(), file=sys.stderr)
         self.assertEqual(self.commits(), before)
         self.assertEqual(self.up.seen, [], "the proxy refused the body before it reached the upstream")
+        self.assertRegex(self.proxy_text(), r"Bedrock proxy refused body: status 413, \d+ bytes, limit 4194304 bytes, model openai\.gpt-oss-20b-1:0")
         sized = re.search(r"Bedrock proxy: the body is over the outer limit of 4 MiB \((\d+) bytes, limit 4194304\)", out)
         self.assertTrue(sized, "Aider's own output must carry the proxy line with its sizes: " + out[-600:])
         self.assertGreater(int(sized.group(1)), 4194304)

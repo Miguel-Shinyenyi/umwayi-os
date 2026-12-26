@@ -358,6 +358,11 @@ class Proxy:
     def log(self, text):
         self._log(scrub(text, (self.local_token, self.access, self.secret, self.session_token or "")))
 
+    def refused_body(self, status, got, cap, model):
+        """Q-1449 (E36-35): ONE line per refused request body, so the Modal log shows the cause without Aider's own output: `Bedrock proxy refused body: status 413, N bytes, limit M bytes, model X`. Numbers and the model id only: no body text and no key."""
+        size = f"{got} bytes" if isinstance(got, int) and got >= 0 else "size unknown"
+        self.log(f"Bedrock proxy refused body: status {status}, {size}, limit {cap} bytes, model {model}")
+
     def call_label(self, number, run=None, label=None):
         """G-0613: `Bedrock proxy: YYYY-MM-DD HH:MM:SS call N` (G-0680e: the tag of the other lines and the date; N unique in this process, taken when the call was reserved) and the run word when the caller sent one."""
         stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(self.clock()))
@@ -588,15 +593,17 @@ def make_handler(proxy: Proxy):
 
         do_GET = do_PUT = do_DELETE = do_HEAD = do_PATCH = do_OPTIONS = _other
 
-        def _read_chunked(self, cap):
+        def _read_chunked(self, cap, model=""):
             """G-0702e (E36-35): the body of a chunked request, read chunk by chunk and never past `cap` bytes. Returns `(body, None)` or `(None, (status, line))`."""
             out, total = [], 0
             while True:
                 try:
                     size = int(self.rfile.readline(70).split(b";", 1)[0].strip() or b"x", 16)
                 except ValueError:
+                    proxy.refused_body(400, -1, cap, model)
                     return None, (400, LINES["body"])
                 if size < 0:
+                    proxy.refused_body(400, -1, cap, model)
                     return None, (400, LINES["body"])
                 if size == 0:
                     while self.rfile.readline(65537).strip():  # the trailer lines, until the empty one
@@ -604,9 +611,11 @@ def make_handler(proxy: Proxy):
                     return b"".join(out), None
                 total += size
                 if total > cap:
+                    proxy.refused_body(413, total, cap, model)
                     return None, (413, sized(LINES["too_big"] if cap < MAX_BODY else LINES["over_max"], total, cap) + " (chunked)")
                 data = self.rfile.read(size)
                 if len(data) != size:
+                    proxy.refused_body(400, -1, cap, model)
                     return None, (400, LINES["body"])
                 out.append(data)
                 self.rfile.readline(3)  # the CRLF after the chunk
@@ -620,7 +629,7 @@ def make_handler(proxy: Proxy):
                 return self._fail(415, LINES["type"])
             cap = body_cap(model)
             if "chunked" in self.headers.get("Transfer-Encoding", "").lower():  # G-0702e (E36-35): a client that streams its body has no Content-Length
-                body, refused = self._read_chunked(cap)
+                body, refused = self._read_chunked(cap, model)
                 if refused:
                     return self._fail(*refused)
             else:
@@ -629,10 +638,13 @@ def make_handler(proxy: Proxy):
                 except ValueError:
                     length = -1
                 if length < 0:
+                    proxy.refused_body(411, -1, cap, model)
                     return self._fail(411, LINES["body"])
                 if length > MAX_BODY:
+                    proxy.refused_body(413, length, MAX_BODY, model)
                     return self._fail(413, sized(LINES["over_max"], length, MAX_BODY))
                 if length > cap:  # G-0582: refused before it is read, so it is never held, forwarded or logged
+                    proxy.refused_body(413, length, cap, model)
                     return self._fail(413, sized(LINES["too_big"], length, cap))
                 body = self.rfile.read(length)
             try:
