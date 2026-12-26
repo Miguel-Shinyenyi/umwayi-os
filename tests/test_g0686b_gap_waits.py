@@ -194,7 +194,7 @@ class Remaining(Deadlock):
             gl.park_stale_rows(gl.make_ctx(self.root, out=[].append, now=T0 + i * 70))
         self.assertEqual((before, waiting()), (4, 0))
 
-    def test_the_shadow_grace_after_the_24_h_wait_is_bounded(self):  # R2-06: 24 h, then at most 6 h, then the old denial
+    def test_the_shadow_grace_after_the_shadow_wait_is_bounded(self):  # R2-06 (G-0688a: the wait is SHADOW_WAIT_HOURS, 2 h, not 24 h): the wait, then at most 6 h, then the old denial
         Path(self.root, "main-goal.md").write_text(SHADOW, encoding="utf-8")
         self.assertEqual(gs.grace_s(self.root), gs.PANEL_GRACE_S)
         self.assertLessEqual(gs.PANEL_GRACE_S, 6 * 3600)

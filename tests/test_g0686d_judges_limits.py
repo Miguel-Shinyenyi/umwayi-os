@@ -196,8 +196,7 @@ class WordsTests(unittest.TestCase):
     # G-0687c: the source text check of `assumed signed in` is replaced by a test of the signin_report line (tests/test_g0687c_partials.py SigninLineTests)
 
     def test_the_guide_repeat_also_says_the_pool_counts(self):
-        src = (Path(__file__).resolve().parent.parent / "umwayi" / "goalloop.py").read_text(encoding="utf-8")
-        self.assertIn('roleseats.pool_line(ctx.root, "guide")', src)
+        # G-0688a: the behaviour of the guide seat line (`goalloop._note_guide` with fake agents) is in tests/test_g0688a_leftovers.py GuideSeatLineTests
         self.assertEqual(roleseats.LINE_POOL % ("guide", 1, 31, "no_role 12"), "Draw: guide seat: 1 of 31 agents can be drawn (no_role 12).")
 
     def test_the_data_rule_reason_is_said_once(self):

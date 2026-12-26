@@ -1795,7 +1795,7 @@ def _shadow_panel(ctx, goal, task, reason):
 
 
 def _panel_day(ctx):
-    """G-0671 (B16): {(goal, task)} that waited 24 h and are in the panel's day (`goalstate.with_panel`). Such a task is handled, not
+    """G-0671 (B16): {(goal, task)} that waited out the shadow wait (`goalstate.SHADOW_WAIT_HOURS`, 2 h) and are in the panel's day (`goalstate.with_panel`). Such a task is handled, not
     waiting for the owner. Reads only; never raises."""
     try:
         return set(gs.with_panel(ctx.root, ctx.now))
@@ -1804,7 +1804,7 @@ def _panel_day(ctx):
 
 
 def _hand_to_panel(ctx, st):
-    """G-0646 (R12): an ask that nobody answered in 24 h is not stopped in shadow mode: the panel has the next 24 h (`goalstate.with_panel`).
+    """G-0646 (R12): an ask that nobody answered within the shadow wait (`goalstate.SHADOW_WAIT_HOURS`, 2 h) is not stopped in shadow mode: the panel has `goalstate.PANEL_GRACE_S` (6 h) more (`goalstate.with_panel`).
     One line per task and slice. Never raises."""
     try:
         for goal, task in gs.with_panel(ctx.root, ctx.now):

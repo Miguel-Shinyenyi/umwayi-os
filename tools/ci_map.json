@@ -716,6 +716,7 @@
   "tests/test_g0687g_merge_order.py": [],
   "tests/test_g0687h_auditor.py": [],
   "tests/test_g0687i_story_refusal.py": ["umwayi.json"],
+  "tests/test_g0688a_leftovers.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

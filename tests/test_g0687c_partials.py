@@ -96,11 +96,11 @@ class PassHarness(unittest.TestCase):
     """`_pass_steps` from the start of a task to the run end line, with every step before it stood in by a quiet one."""
 
     def run_pass(self, outcome, parallel="Parallel: goal G-0001 task T-01 builds beside goal G-0002 task T-01, no shared file", shadow=True,
-                 notes=()):
-        said = []
-        root = tmp(self)
+                 notes=(), root=None, taken=None, st=None, said=None):  # G-0688a: a given root, take_main answer, state and sink, for the loop level tests
+        said = [] if said is None else said
+        root = root or tmp(self)
         ctx = gl.make_ctx(root, out=said.append, now=1_800_000_000)
-        st = goalloop._State()
+        st = st or goalloop._State()
         if parallel:
             st.parallel[("G-0001", "T-01")] = parallel
         quiet = ("_observe", "_slice_summary", "_window_events", "_requeue_stale", "_clear_leftover", "_adopt", "_publish", "_combine", "_ready",
@@ -114,7 +114,7 @@ class PassHarness(unittest.TestCase):
             (goalloop.gr, "next_queued"): "T-01", (goalloop, "goalbudget_ids"): frozenset(), (goalloop, "settle_notes"): list(notes),
             (goalloop, "_after"): None, (goalloop, "budget_stop"): False, (goalloop, "_loop_name"): "", (goalloop.gl, "_shadow_run"): shadow,
             (goalloop.gl, "_run_one"): outcome,
-            (goalloop.goalsync, "take_main"): types.SimpleNamespace(line="main is current.", busy=False, moved=False, current=True)}
+            (goalloop.goalsync, "take_main"): taken or types.SimpleNamespace(line="main is current.", busy=False, moved=False, current=True)}
         with contextlib.ExitStack() as stack:
             for n in quiet:
                 stack.enter_context(mock.patch.object(goalloop, n))

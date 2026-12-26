@@ -28,4 +28,5 @@ Risk first: a hands-off run may loop on a weak writer. The bound is the fix cap 
 
 - A short story (under 100 words) is still not refused and gets the fixed story. Should it be refused too? That would make every story obligatory, a stronger rule than the owner's words.
 - A task already in review with a no-analogy story gets a pull request with the soft line only. Say if those should be sent to a fix try as well.
+- When the fix cap ends the refusal as `needs owner (fix_cap)` in shadow mode, should umwayi instead fall back to its fixed story (as for a missing story) so the pull request opens and the panel is not left waiting on a weak writer? It would make the refusal a soft rule after 3 tries. Say which you want; no code changes until then.
 - The refusal is a failed try. If the owner prefers a cause word of its own (`story_no_analogy`) for the logbook, it needs a row in `CAUSES` and its pins (`tests/test_goalpacket.py`).

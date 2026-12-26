@@ -5592,6 +5592,7 @@ def run_task(env, goal, task):
 # fix_scope included) is a failed try; the third one leaves the task `needs owner` with the cause `fix_cap`. A try that
 # ends `needs owner` or `stopped` for another cause is not counted.
 
+NO_CHANGE_FREE = 3  # G-0688a: a task has at most this many fix tries that end with no change and are not counted (the builder is benched each time); the next one counts as any other
 SATISFIED_FREE = 2  # G-0687c: a task found satisfied is a free (not counted) fix try while its log holds fewer than this many `failed (empty)` moves
 FIX_DATA_BEGIN = "-----BEGIN FIX DATA-----"
 FIX_DATA_END = "-----END FIX DATA-----"
@@ -6130,6 +6131,10 @@ class _FixRun(_Run):
         except OSError:
             return []
 
+    def no_change_runs(self):
+        """G-0688a: how many fix tries of the task ended with no change and were not counted (`no_change_free` events of its own log)."""
+        return sum(1 for e in self.read_fix_events() if isinstance(e, dict) and e.get("kind") == goallog.NO_CHANGE_FREE_KIND)
+
     def satisfied_runs(self):
         """G-0687c (R1-05): how many times the task already moved to `failed` with the reason `empty` (a build or a free fix try that found
         it satisfied). Read from the task's own log (`read_fix_events`; an unreadable log reads as empty)."""
@@ -6291,11 +6296,14 @@ class _FixRun(_Run):
         cap = False
         if (self.fix_started and new == "failed" and not self.try_done and getattr(self, "no_change_swap", False)
                 and self.origin[0] == "failed" and self.origin[1] in gp.REASONS["failed"]
-                and next((d.get("word") for name, d in kw.get("facts") or () if name == "cause"), None) == "no_commit"):
+                and next((d.get("word") for name, d in kw.get("facts") or () if name == "cause"), None) == "no_commit"
+                and self.no_change_runs() < NO_CHANGE_FREE):
             # R2-02, R3-10 (e2e34: three builders in a row ended exit 0 with no change, and each used a fix try): the builder was marked out
             # (`note_fast_no_commit`), so the next try draws another one. This try is not counted: no `fix_try` event, the task keeps the
-            # state and reason it had. Each such run marks one builder out, so the number of these tries is bounded by the builders.
+            # state and reason it had. G-0688a: bounded by NO_CHANGE_FREE per task (not only by the pool); from the next one a try counts as any other.
             self.try_done = True
+            self.record_event(goallog.NO_CHANGE_FREE_KIND, {"n": self.no_change_runs() + 1})
+            self.say(f"Goal {self.goal} task {self.task}: the builder changed nothing, so this fix try is NOT counted (no_commit, at most {NO_CHANGE_FREE} per task).")
             return super().move("failed", self.origin[1], facts=[("cause", {"word": "no_commit"})])
         if (self.fix_started and new == "failed" and not self.try_done and getattr(self, "satisfied_swap", False)
                 and self.origin[0] == "failed" and self.origin[1] in gp.REASONS["failed"]

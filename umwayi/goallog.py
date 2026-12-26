@@ -160,6 +160,7 @@ MAIN_MERGE_KIND = "main_merge"  # G-0081: how the goal loop ended the merge of m
 # (Q-0543: also into the branch of a task in review whose publish said the merge conflicts, before any pull request is open)
 MAIN_MERGE_RESULTS = ("pushed", "asked", "try")  # `try` (G-0127): written before the one fix try of a conflict
 PR_CLOSED_KIND = "pr_closed"  # Q-0646: the loop found the task's pull request CLOSED on GitHub without a merge
+NO_CHANGE_FREE_KIND = "no_change_free"  # G-0688a: one fix try that ended with no change and was not counted (`goalrun.NO_CHANGE_FREE` bounds them)
 STATUS_BY_UMWAYI_KIND = "status_by_umwayi"  # G-0592: umwayi, not the helper, wrote the task's status part
 FIX_PUBLISH_KIND = "fix_publish"  # G-0090: the goal loop ran `goal publish` for this tip of a passed fix try
 AMEND_KIND = "amend"  # muse try 6, step 1: one step of an amendment (proposed, evidence, vote, accepted, refused,
@@ -208,6 +209,7 @@ ADDED_KINDS = {
     FIX_PUBLISH_KIND: ({"pr": _big, "tip": lambda v: isinstance(v, str) and bool(_HEX40.fullmatch(v))}, True),
     # G-0592: the flag of a status part that umwayi wrote at the scope check: the fixed word `umwayi` only
     STATUS_BY_UMWAYI_KIND: ({"by": lambda v: v == "umwayi"}, True),
+    NO_CHANGE_FREE_KIND: ({"n": lambda v: _int(v) and v >= 1}, True),
     # Q-0646: the task's pull request was closed on GitHub without a merge: its number only, never other text
     PR_CLOSED_KIND: ({"pr": _big}, True),
     # muse try 6, step 1: one step of an amendment: its id and the fixed step word only, never rule text

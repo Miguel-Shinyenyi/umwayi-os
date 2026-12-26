@@ -238,8 +238,10 @@ class NoChangeTests(unittest.TestCase):
     def fix_run(self, swap):
         run = gr._FixRun.__new__(gr._FixRun)
         run.__dict__.update(fix_started=True, try_done=False, origin=("failed", "builder"), blocked_failed=False, no_change_swap=swap,
-                            repair=False, capped=False)
+                            repair=False, capped=False, goal="G-0001", task="T-01")
         run.record_event = mock.Mock()
+        run.read_fix_events = lambda: []  # G-0688a: the free tries are read from the task's own log
+        run.say = mock.Mock()
         run.note_failed_try = mock.Mock()
         run.try_n = 1
         run.stamp_builder = lambda d: d
@@ -251,7 +253,7 @@ class NoChangeTests(unittest.TestCase):
         with mock.patch.object(gr._Run, "move", return_value="moved") as base:
             out = gr._FixRun.move(run, "failed", "empty", facts=[("cause", {"word": "no_commit"})])
         self.assertEqual(out, "moved")
-        run.record_event.assert_not_called()
+        self.assertEqual([c.args[0] for c in run.record_event.call_args_list], ["no_change_free"])  # G-0688a: only the free-try mark, no fix_try
         self.assertEqual(base.call_args.args[:2], ("failed", "builder"))
 
     def test_without_the_mark_the_try_is_counted_as_before(self):
