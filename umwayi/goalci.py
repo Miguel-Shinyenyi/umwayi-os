@@ -521,7 +521,34 @@ def one_of(root, kind, mine):
         return mine
     key = (str(root), kind)
     _TURNS[key] = n = _TURNS.get(key, -1) + 1
-    return [sorted(mine, key=lambda m: m[2])[n % len(mine)]]
+    return [by_merge_order(root, mine)[n % len(mine)]]
+
+
+def by_merge_order(root, mine):
+    """Q-1373: the entries of `_published` in merge order (module order core up, then goal id, then number): `goalfiles.merge_order`. Before
+    this the order was the pull request number alone, which is the order the pull requests were opened, not the order of the modules."""
+    from umwayi import goalfiles  # late: goalfiles imports goalrun, and goalrun imports this module
+
+    rank = {g: i for i, (g, _why) in enumerate(goalfiles.merge_order(root, {m[0] for m in mine}))}
+    return sorted(mine, key=lambda m: (rank.get(m[0], len(rank)), m[2]))
+
+
+def merge_notes(root, mine, why):
+    """Q-1373: one fixed line per merge decision, said once per goal, pull request and place in the order, when pull requests of more than one
+    goal are open. `why(cause, line)` says it. Reads only; never raises."""
+    try:
+        from umwayi import goalfiles  # late, as in by_merge_order
+
+        order = goalfiles.merge_order(root, {m[0] for m in mine})
+        if len(order) < 2:
+            return
+        number = {m[0]: m[2] for m in sorted(mine, key=lambda m: m[2])}
+        first = None
+        for goal, reason in order:
+            why(f"merge_order_{goal}_{number[goal]}_{first}", goalfiles.merge_line(goal, number[goal], first, reason))
+            first = first or goal
+    except Exception:  # noqa: BLE001  a notice never stops the CI step
+        return
 
 
 class GateUnreadable(UmwayiError):
@@ -648,6 +675,7 @@ def _step(ctx, say, held, repair_s, said, at):
              f"CI waits: pull request {numbers(published)} of a task in review is not open on {repo}, so no CI is read.")
         return False
     mine = _collapse_goal_pulls(ctx, mine)
+    merge_notes(ctx.root, mine, lambda cause, line: once(say, said, cause, numbers(mine), None, line))  # Q-1373
     mine = one_of(ctx.root, "ci", mine)
     if len(mine) != 1:
         once(say, said, "ci_two", numbers(mine), None,

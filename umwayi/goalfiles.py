@@ -238,17 +238,70 @@ HALT_STATES = ("failed", "stopped", "needs owner")  # Q-1325: a goal with such a
 _IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([A-Za-z_][\w.]*)[ \t]+import[ \t]+([^\n#]+)|import[ \t]+([A-Za-z_][\w., \t]*))", re.M)
 
 
+_JS_EXT = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")
+_OTHER_EXT = _JS_EXT + (".go", ".rs")
+# Q-1372: plain text scans, no parser and no tool run (as `go list` or cargo would, but read only). JS and TS: a relative specifier of
+# `import ... from 'x'`, `import 'x'`, `export ... from 'x'` and `require('x')`. Go: the quoted paths of `import`, below the `module` of go.mod.
+# Rust: `mod name;` (a file beside it) and `use crate::a::b` (src/a/b.rs, src/a/b/mod.rs, src/a.rs).
+_JS_SPEC = re.compile(r"""(?:\bfrom|\bimport|\brequire\s*\()\s*['"](\.{1,2}/[^'"\n]*|\.{1,2})['"]""")
+_GO_IMPORT = re.compile(r"^[ \t]*import[ \t]*(?:\(([^)]*)\)|(?:[\w.]+[ \t]+)?\"([^\"\n]+)\")", re.M)
+_GO_QUOTED = re.compile(r"\"([^\"\n]+)\"")
+_RS_MOD = re.compile(r"^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?mod[ \t]+([A-Za-z_]\w*)[ \t]*;", re.M)
+_RS_USE = re.compile(r"^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?use[ \t]+(?:crate|self|super)((?:::[A-Za-z_]\w*)+)", re.M)
+
+
+def _other_imports(root, f, body) -> set:
+    """The repo paths a JS, TS, Go or Rust file imports (Q-1372). Paths that do not exist are named too, as for Python: the caller only
+    compares them with the files another goal writes. A Go package is the folder (an entry that ends with `/`)."""
+    out, here = set(), os.path.dirname(f)
+    if f.endswith(_JS_EXT):
+        for spec in _JS_SPEC.findall(body):
+            base = os.path.normpath(os.path.join(here, spec)).replace("\\", "/")
+            if base.startswith("..") or base == ".":
+                continue
+            if base.endswith(_JS_EXT):
+                out.add(base)
+            else:
+                out |= {base + e for e in _JS_EXT} | {f"{base}/index{e}" for e in _JS_EXT}
+    elif f.endswith(".go"):
+        mod = ""
+        try:
+            with open(os.path.join(str(root), "go.mod"), encoding="utf-8") as fh:
+                m = re.search(r"^module[ \t]+(\S+)", fh.read(20_000), re.M)
+                mod = m.group(1) if m else ""
+        except (OSError, UnicodeDecodeError, ValueError):
+            pass
+        for m in _GO_IMPORT.finditer(body):
+            for path in (_GO_QUOTED.findall(m.group(1)) if m.group(1) is not None else [m.group(2)]):
+                if mod and path.startswith(mod + "/"):
+                    out.add(path[len(mod) + 1:] + "/")
+    else:
+        for name in _RS_MOD.findall(body):
+            stem = here if os.path.basename(f) in ("mod.rs", "lib.rs", "main.rs") else os.path.splitext(f)[0]
+            out |= {os.path.join(stem, name + ".rs"), os.path.join(stem, name, "mod.rs")}
+        src = f.split("/src/")[0] + "/src" if "/src/" in f else ("src" if f.startswith("src/") else "")
+        for path in _RS_USE.findall(body):
+            parts = [p for p in path.split("::") if p]
+            for i in range(1, len(parts) + 1):
+                p = "/".join(parts[:i])
+                out |= {f"{src}/{p}.rs".lstrip("/"), f"{src}/{p}/mod.rs".lstrip("/")}
+    return {p.replace("//", "/") for p in out}
+
+
 def _imports(root, files) -> set:
     """The repo paths the existing Python files of `files` import: `from umwayi import a, b` gives umwayi/a.py and umwayi/b.py; `import
     umwayi.x` gives umwayi/x.py; `from umwayi.x import y` gives umwayi/x.py. Reads only; a file that cannot be read gives nothing."""
     out = set()
     for f in files:
-        if not (isinstance(f, str) and f.endswith(".py")):
+        if not (isinstance(f, str) and f.endswith((".py",) + _OTHER_EXT)):
             continue
         try:
             with open(os.path.join(str(root), f), encoding="utf-8") as fh:
                 body = fh.read(400_000)
         except (OSError, UnicodeDecodeError, ValueError):
+            continue
+        if not f.endswith(".py"):
+            out |= _other_imports(root, f, body)  # Q-1372: JS and TS, Go, Rust
             continue
         for m in _IMPORT.finditer(body):
             if m.group(1):
@@ -321,3 +374,38 @@ def order_map(root, views=None) -> dict:
 def order_line(goal, other, files) -> str:
     return (f"Order: goal {goal} waits for goal {other}: it reads {', '.join(files)}, which goal {other} changes; "
             "modules are built from the core up, a goal after the goals it depends on")
+
+
+def merge_order(root, goals, views=None) -> list:
+    """Q-1373 (owner flow step 4): [(goal, why)] over `goals` (goal ids whose pull request is open), in the order the pull requests merge: a goal
+    after the goal it depends on (`order_map`: it reads files that goal changes, so the core merges first), otherwise by goal id. As a merge
+    queue lands its entries in order and a build graph builds a target after its prerequisites. `why` is a fixed sentence for the log line.
+    A cycle or an unreadable logbook adds no dependency, so the order is by goal id alone. Never raises."""
+    ids = sorted({g for g in goals if isinstance(g, str)})
+    held = order_map(root, views)  # {} on a fault
+    out, done = [], set()
+    while len(out) < len(ids):
+        for g in ids:
+            if g in done:
+                continue
+            need = held.get(g, (None, []))[0]
+            if need in ids and need not in done:
+                continue  # its prerequisite merges first (order_map has no cycle, so one goal is always free)
+            why = (f"it reads {', '.join(held[g][1])}, which goal {need} changes" if need in ids
+                   else "no open goal changes a file it reads, so the goal id decides")
+            out.append((g, why))
+            done.add(g)
+            break
+        else:
+            out.extend((g, "no order could be found, so the goal id decides") for g in ids if g not in done)
+            break
+    return out
+
+
+def merge_line(goal, number, first, why) -> str:
+    """Q-1373: the one fixed line of a merge decision. `first` is the goal that merges before this one (None when this goal goes first)."""
+    if first is None:
+        return (f"Merge order: pull request #{number} of goal {goal} merges first among the open goal pull requests: {why}; "
+                "modules are merged from the core up")
+    return (f"Merge order: pull request #{number} of goal {goal} waits for goal {first}: {why}; "
+            "modules are merged from the core up, a goal after the goals it depends on")
