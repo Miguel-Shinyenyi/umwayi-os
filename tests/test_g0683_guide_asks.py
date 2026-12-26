@@ -185,7 +185,8 @@ class Ask3PatchReuse(unittest.TestCase):
     def test_the_check_the_fix_run_hands_to_the_reuse_refuses_protected_and_out_of_scope_paths(self):
         seen = {}
         run = SimpleNamespace(outside_patch="T-01.outside.patch", worktree="/wt", packet=SimpleNamespace(files=["umwayi/a.py"]), own=(), root=self.base,
-                              goal="G-1", task="T-01", say=lambda line: None, keep_why=lambda lines: None)
+                              goal="G-1", task="T-01", say=lambda line: None, keep_why=lambda lines: None,
+                              refused_file=gr._FixRun.refused_file)  # G-0702a: the refusal line names its file
         run.root = self.base
         with mock.patch.object(gs, "goal_dir", return_value=self.base), \
                 mock.patch.object(goalpatch, "reuse", side_effect=lambda patch, wt, ok: seen.update(ok=ok) or (0, "path_refused")):
