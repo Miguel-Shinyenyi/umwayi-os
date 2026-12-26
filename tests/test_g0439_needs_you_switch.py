@@ -191,7 +191,10 @@ class GuideRoleRecordTests(tg.GuideTurnTests):
         self.assertEqual(rolerotation.last_helpers(self.root)["guide"], "opencode")
         self.assertEqual(said, [])
         goalloop._note_guide(ctx, "oc-guide")
-        self.assertEqual(said, [rolerotation.repeat_line("oc-guide", "guide")])
+        # G-0686d: the same moment adds the one fixed `Draw:` line that counts why the pool is small
+        self.assertEqual(said[0], rolerotation.repeat_line("oc-guide", "guide"))
+        self.assertEqual(len(said), 2)
+        self.assertTrue(said[1].startswith("Draw: guide seat: "), said[1])
         goalloop._note_guide(ctx, "not-listed")
         self.assertEqual(rolerotation.last_helpers(self.root)["guide"], "opencode")
 
