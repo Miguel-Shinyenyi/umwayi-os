@@ -839,6 +839,9 @@ def _stage_lines(found) -> list:
         lines.append("refined %d leaf(s) of stopped goals (%s); judges kept %s" % (
             len(made), ", ".join(made) or "none",
             ", ".join(k for k in made if k in kept) or "none"))
+    cut_up = sorted(k for k, v in refined.items() if v == "split")
+    if cut_up:  # G-0705g (E36-14): a back leaf the refine could not change was split into goals of its own
+        lines.append("split %d back leaf(s) into goals (%s)" % (len(cut_up), ", ".join(cut_up)))
     return lines
 
 
@@ -1111,7 +1114,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
          max_per_day=DEFAULT_MAX_PER_DAY, judges=DEFAULT_JUDGES,
          kind=DEFAULT_KIND, limits=None,
          evidence_limit=EVIDENCE_LIMIT, max_proven=DEFAULT_MAX_PROVEN,
-         proven_all=False, guide=None, environ=None, collect=None) -> dict:
+         proven_all=False, guide=None, environ=None, collect=None, back_only=False) -> dict:
     """Run one pass from the main goal to a vetted tree.
 
     root holds the main goal file; ask(role, prompt) is the panel;
@@ -1141,6 +1144,10 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
     call, so a crash keeps what was spent. No proposal vanishes silently:
     what the tree cannot hold is reported as over capacity and kept
     in the grow state file.
+
+    G-0705g (E37-04, E36-14): with back_only the pass takes only the `back` leaves (stopped or failed goals): no there, gaps or proven
+    stage, no day bound and no checkpoint. Each back leaf is refined, or split when the refine gave nothing, then vetted and voted on by
+    the two judges. It runs while other leaves are queued or building, so a stopped goal no longer waits for the whole tree to be idle.
 
     Returns the summary record: counts per stage, open questions,
     fixed reason words, the vetted leaf ids in forecast order, and
@@ -1277,7 +1284,7 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
     code_version = prompt_version()
     key = goalevidence.ask_key(text, tree, gathered, code_version)
     ckey = _checkpoint_key(text, code_map, code_version)
-    cp = _clean_checkpoint(state.get("checkpoint"))
+    cp = {} if back_only else _clean_checkpoint(state.get("checkpoint"))  # G-0705g: a back pass never touches the checkpoint of a whole pass
     resumed = bool(cp) and cp["key"] == ckey
     ok, why = goalevidence.should_ask(key, state["asked_keys"], today,
                                       asked_today, max_per_day)
@@ -1285,6 +1292,8 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
         ok = True  # G-0421: the owner pauses the limits while testing: the day bound is counted, not enforced
     if not ok and resumed and why == "limit":
         ok = True  # G-0416: a pass that continues a checkpoint is not a new ask of the day; the day cap on calls still holds
+    if back_only:
+        ok = True  # G-0705g: a back leaf is always asked: neither the day bound nor an earlier same ask holds it
     if ok:
         if resumed:
             head["line"] = LINE_RESUMED % (len(cp["proven"]) + 2 * len(cp["voted"]))
@@ -1464,6 +1473,29 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
             return None
         return made
 
+    def _split_back(cur, leaf):
+        """G-0705g (E36-14, emulates a Kubernetes Job that a controller replaces by smaller Jobs): a back leaf the refine could not change is
+        split by the guide into 2 or more children inside its own claims, each a goal of its own. The parent goes back to draft with the
+        children as its leaves. None when the leaf is at the depth cap, the guide answers nothing usable or gives fewer than two children."""
+        if goalsplit._depth_of(leaf["id"]) >= goalsplit.MAX_DEPTH or calls["n"] >= max_asks:
+            return None
+        nonce = secrets.token_hex(8)
+        try:
+            reply = _panel("split", goalsplit.split_prompt(leaf, code_map, nonce))
+        except _Stop:
+            return None
+        kids, _dropped = goalsplit.parse_split(reply, nonce, leaf, code_map)
+        if len(kids) < 2:
+            return None
+        try:
+            trial = cur
+            for kid in kids:
+                trial = goaltree.add_child(trial, leaf["id"], kid["title"], kid["aim"], [kid["area"]],
+                                           new=kid["new"], checks=kid["checks"])
+            return goaltree.set_state(trial, leaf["id"], "draft")
+        except Exception:  # noqa: BLE001  any doubt keeps the leaf as it was
+            return None
+
     def _refine_back(cur):
         """G-0703c (owner 2026-12-26): each `back` leaf whose goal stopped gets one refine ask (smaller or changed, knowing the stop
         reason). The refined text goes on through vet and the two judge vote; a judge refusal drops the leaf as for any leaf. An
@@ -1480,7 +1512,12 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                 break
             got = goalrefine.parse(reply, leaf.get("title"), leaf.get("aim"))
             if got is None:
-                found.setdefault("refined", {})[leaf["id"]] = "same"
+                split_made = _split_back(made, leaf)  # G-0705g (E36-14): no usable refine: the leaf splits into 2 or more goals
+                if split_made is not None:
+                    made = split_made
+                    found.setdefault("refined", {})[leaf["id"]] = "split"
+                else:
+                    found.setdefault("refined", {})[leaf["id"]] = "same"
                 continue
             title, aim, checks = got
             try:
@@ -1513,115 +1550,117 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
                 tree = _gb.stamp_tree(tree, brief_end)
             except Exception:
                 pass
-        rows = goalthere.end_lines(text)
-        if skip_early:
-            there = {"met": [], "not_met": [], "downgraded": 0}
-            found["there"] = {"resumed": True}
-        else:
-            nonce = secrets.token_hex(8)
-            folders = goalthere.excerpt_folders(rows, code_map)
-            reply = _panel("there", goalthere.there_prompt(rows, code_map,
-                                                           nonce, brief, today,
-                                                           excerpts=_guide_excerpts(folders)))
-            there = goalthere.parse_there(reply, nonce, rows, code_map)
-            found["there"] = {"rows": len(rows), "met": len(there["met"]),
-                              "not_met": len(there.get("not_met", [])),
-                              "downgraded": there["downgraded"]}
-            if not there.get("not_met"):
-                found["asks"] = calls["n"]
-                found["line"] = _finish_line("All %d row(s) under 'Where this ends' are "
-                                             "met with proof: no node is added."
-                                             % len(rows))
-                state["checkpoint"] = {}
-                _remember(state, key, today, asked_today + calls["day"], None,
-                          calls_today + calls["n"])
-                _save_state(base, state)
-                return found
+        prows = []  # G-0705g: a back pass has no proven rows
+        if not back_only:
+            rows = goalthere.end_lines(text)
+            if skip_early:
+                there = {"met": [], "not_met": [], "downgraded": 0}
+                found["there"] = {"resumed": True}
+            else:
+                nonce = secrets.token_hex(8)
+                folders = goalthere.excerpt_folders(rows, code_map)
+                reply = _panel("there", goalthere.there_prompt(rows, code_map,
+                                                               nonce, brief, today,
+                                                               excerpts=_guide_excerpts(folders)))
+                there = goalthere.parse_there(reply, nonce, rows, code_map)
+                found["there"] = {"rows": len(rows), "met": len(there["met"]),
+                                  "not_met": len(there.get("not_met", [])),
+                                  "downgraded": there["downgraded"]}
+                if not there.get("not_met"):
+                    found["asks"] = calls["n"]
+                    found["line"] = _finish_line("All %d row(s) under 'Where this ends' are "
+                                                 "met with proof: no node is added."
+                                                 % len(rows))
+                    state["checkpoint"] = {}
+                    _remember(state, key, today, asked_today + calls["day"], None,
+                              calls_today + calls["n"])
+                    _save_state(base, state)
+                    return found
 
-        files = {}
-        areas = code_map.get("areas")
-        nameset = set()
-        if isinstance(areas, list):
-            for entry in areas:
-                if not isinstance(entry, dict):
-                    continue
-                name = entry.get("area")
-                if isinstance(name, str) and name:
-                    nameset.add(name)
-                for found_file in entry.get("files") or ():
-                    if isinstance(found_file, dict) \
-                            and isinstance(found_file.get("path"), str):
-                        files[found_file["path"]] = found_file
-        ctx["files"], ctx["nameset"] = files, nameset
-        try:
-            test_cmd = anyproject.test_command(base)
-        except Exception:
-            test_cmd = None
-        if skip_early:
-            fixed_gaps, over_gaps, causes_gaps = [], [], []
-            found["gaps"] = {"resumed": True}
-        else:
-            nonce = secrets.token_hex(8)
-            reply = _panel("gaps", goalgaps.gap_prompt(there["not_met"], module,
-                                                       elines, code_map, nonce, brief, today,
-                                                       test_command=test_cmd,
-                                                       excerpts=_guide_excerpts(["."])))
-            goals, opened, dropped = goalgaps.parse_gaps(reply, nonce, module,
-                                                          code_map)
-            fixed_gaps, lost_gaps = _fixed_goals(goals, files, nameset)
-            tree, added, over_gaps, note, causes_gaps = goalgaps.place_grouped_causes(
-                tree, "1", fixed_gaps)
-            found["gaps"] = {"proposals": len(goals), "fixed": len(fixed_gaps),
-                             "added": list(added), "open": len(opened),
-                             "dropped": dropped + lost_gaps, "note": note}
-            found["open_questions"].extend(opened)
+            files = {}
+            areas = code_map.get("areas")
+            nameset = set()
+            if isinstance(areas, list):
+                for entry in areas:
+                    if not isinstance(entry, dict):
+                        continue
+                    name = entry.get("area")
+                    if isinstance(name, str) and name:
+                        nameset.add(name)
+                    for found_file in entry.get("files") or ():
+                        if isinstance(found_file, dict) \
+                                and isinstance(found_file.get("path"), str):
+                            files[found_file["path"]] = found_file
+            ctx["files"], ctx["nameset"] = files, nameset
+            try:
+                test_cmd = anyproject.test_command(base)
+            except Exception:
+                test_cmd = None
+            if skip_early:
+                fixed_gaps, over_gaps, causes_gaps = [], [], []
+                found["gaps"] = {"resumed": True}
+            else:
+                nonce = secrets.token_hex(8)
+                reply = _panel("gaps", goalgaps.gap_prompt(there["not_met"], module,
+                                                           elines, code_map, nonce, brief, today,
+                                                           test_command=test_cmd,
+                                                           excerpts=_guide_excerpts(["."])))
+                goals, opened, dropped = goalgaps.parse_gaps(reply, nonce, module,
+                                                              code_map)
+                fixed_gaps, lost_gaps = _fixed_goals(goals, files, nameset)
+                tree, added, over_gaps, note, causes_gaps = goalgaps.place_grouped_causes(
+                    tree, "1", fixed_gaps)
+                found["gaps"] = {"proposals": len(goals), "fixed": len(fixed_gaps),
+                                 "added": list(added), "open": len(opened),
+                                 "dropped": dropped + lost_gaps, "note": note}
+                found["open_questions"].extend(opened)
 
-        kept = state["proven"] if isinstance(state.get("proven"),
-                                             dict) else {}
-        kept = {area: prow for area, prow in kept.items()
-                if isinstance(prow, dict) and prow.get("reason") != "skipped"}
-        if resumed:
-            kept.update(cp["proven"])  # G-0416: the rows the stopped pass finished
-        gaps_areas = set(cp["gaps_areas"]) if skip_early else set()
-        for goal in fixed_gaps:
-            gaps_areas |= _areas_for_claim(goal.get("area"), nameset)
-        if not skip_early:
-            _checkpoint("gaps", gaps_areas=sorted(gaps_areas))
+            kept = state["proven"] if isinstance(state.get("proven"),
+                                                 dict) else {}
+            kept = {area: prow for area, prow in kept.items()
+                    if isinstance(prow, dict) and prow.get("reason") != "skipped"}
+            if resumed:
+                kept.update(cp["proven"])  # G-0416: the rows the stopped pass finished
+            gaps_areas = set(cp["gaps_areas"]) if skip_early else set()
+            for goal in fixed_gaps:
+                gaps_areas |= _areas_for_claim(goal.get("area"), nameset)
+            if not skip_early:
+                _checkpoint("gaps", gaps_areas=sorted(gaps_areas))
+                _save_checkpoint()
+            chosen = _proven_choice(code_map, gaps_areas, gathered, max_proven,
+                                    proven_all)
+            prows, gap_goals, _asked = goalproven.register_rows(
+                code_map, lambda prompt: _panel("proven", prompt), kind, kept,
+                only=chosen, test_command=test_cmd,
+                excerpts=lambda area: _guide_excerpts([area]), each=_each)
+            fams = goalproven.goal_families(prows)
+            fixed_proven, lost_proven = _fixed_goals(gap_goals, files, nameset)
+            tree, added_more, over_proven, note_more, causes_proven = goalgaps.place_grouped_causes(
+                tree, "1", fixed_proven, families=fams)
+            refused_rows = []
+            for prow in prows:
+                if isinstance(prow, dict) \
+                        and (prow.get("refused") or prow.get("reason")):
+                    refused_rows.append(prow.get("reason")
+                                        or ("refused:" + str(prow.get("refused"))))
+            skipped = sum(1 for prow in prows
+                          if isinstance(prow, dict)
+                          and prow.get("reason") == "skipped")
+            found["proven"] = {"asked": _asked, "proposals": len(gap_goals),
+                               "fixed": len(fixed_proven),
+                               "added": list(added_more),
+                               "dropped": lost_proven, "refused": refused_rows,
+                               "skipped": skipped, "note": note_more}
+            found["over_capacity"] = list(over_gaps) + list(over_proven)
+            found["over_capacity_causes"] = _count_causes(
+                list(causes_gaps) + list(causes_proven))
+            old_back = state.get("backlog") if isinstance(state.get("backlog"),
+                                                          list) else []
+            state["backlog"] = _push_backlog(old_back, found["over_capacity"])
+            _checkpoint("vote", proven={prow["area"]: prow for prow in prows
+                                        if isinstance(prow, dict) and "area" in prow
+                                        and prow.get("reason") != "skipped"})
             _save_checkpoint()
-        chosen = _proven_choice(code_map, gaps_areas, gathered, max_proven,
-                                proven_all)
-        prows, gap_goals, _asked = goalproven.register_rows(
-            code_map, lambda prompt: _panel("proven", prompt), kind, kept,
-            only=chosen, test_command=test_cmd,
-            excerpts=lambda area: _guide_excerpts([area]), each=_each)
-        fams = goalproven.goal_families(prows)
-        fixed_proven, lost_proven = _fixed_goals(gap_goals, files, nameset)
-        tree, added_more, over_proven, note_more, causes_proven = goalgaps.place_grouped_causes(
-            tree, "1", fixed_proven, families=fams)
-        refused_rows = []
-        for prow in prows:
-            if isinstance(prow, dict) \
-                    and (prow.get("refused") or prow.get("reason")):
-                refused_rows.append(prow.get("reason")
-                                    or ("refused:" + str(prow.get("refused"))))
-        skipped = sum(1 for prow in prows
-                      if isinstance(prow, dict)
-                      and prow.get("reason") == "skipped")
-        found["proven"] = {"asked": _asked, "proposals": len(gap_goals),
-                           "fixed": len(fixed_proven),
-                           "added": list(added_more),
-                           "dropped": lost_proven, "refused": refused_rows,
-                           "skipped": skipped, "note": note_more}
-        found["over_capacity"] = list(over_gaps) + list(over_proven)
-        found["over_capacity_causes"] = _count_causes(
-            list(causes_gaps) + list(causes_proven))
-        old_back = state.get("backlog") if isinstance(state.get("backlog"),
-                                                      list) else []
-        state["backlog"] = _push_backlog(old_back, found["over_capacity"])
-        _checkpoint("vote", proven={prow["area"]: prow for prow in prows
-                                    if isinstance(prow, dict) and "area" in prow
-                                    and prow.get("reason") != "skipped"})
-        _save_checkpoint()
 
         tree = _refine_back(tree)  # G-0703c: a stopped goal's leaf is refined before it is split, vetted and voted on
 
@@ -1759,9 +1798,14 @@ def grow(root, ask, now, max_asks=DEFAULT_MAX_ASKS,
         found["vetted"] = vetted
 
         goaltree.write(base, tree)
-        state["checkpoint"] = {}  # G-0416: the pass ran whole
+        if not back_only:
+            state["checkpoint"] = {}  # G-0416: the pass ran whole
         voted = len(found["vote"].get("kept", ())) + len(found["vote"].get("dropped", {}))
-        if voted > 0:
+        if back_only:  # G-0705g: only the day's counts move; the whole pass's ask key and proven rows are not its to set
+            state["day"] = today
+            state["asked_today"] = asked_today + calls["day"]
+            state["calls_today"] = calls_today + calls["n"]
+        elif voted > 0:
             _remember(state, goalevidence.ask_key(text, tree, gathered, code_version),
                       today, asked_today + calls["day"],
                       {prow["area"]: prow for prow in prows

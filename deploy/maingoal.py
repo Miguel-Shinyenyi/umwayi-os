@@ -615,7 +615,7 @@ def ask(root, guide: str, when: str, run=None, out=print, nonce=lambda: secrets.
     return answer
 
 
-def grow(root, guide, judges, when: str, max_asks=32, run=None, out=print, proven_all=False) -> dict:
+def grow(root, guide, judges, when: str, max_asks=32, run=None, out=print, proven_all=False, back_only=False) -> dict:
     """One real grow pass from the main goal to a vetted tree (Muse try 7, integration B).
 
     root holds the main goal file; guide names the guide agent and judges holds the two judge names;
@@ -641,7 +641,7 @@ def grow(root, guide, judges, when: str, max_asks=32, run=None, out=print, prove
     try:
         with fsutil.file_lock(goaltree.lock_path(Path(root))):
             found = treegrow.run_pass(Path(root), guide, list(judges), max_asks=max_asks, run=_run, now=when,
-                                      proven_all=proven_all, collect=growresearch.collector(root, out=out))
+                                      proven_all=proven_all, collect=growresearch.collector(root, out=out), back_only=back_only)
     except fsutil.TreeLocked:
         out(fsutil.LOCK_BUSY_TEXT)
         return {"line": fsutil.LOCK_BUSY_TEXT, "stopped": "locked"}
@@ -1036,6 +1036,8 @@ def _project_guides(root) -> tuple:
 
 BACK_REVETS = 3  # G-0695a: a leaf sent back is vetted again at most this many times (SQS maxReceiveCount, Job backoffLimit)
 BACK_FILE = ".umwayi/back-revets.json"
+BACK_PASS_LINE = ("Main goal: %d back leaf(s) go through goal creation now (refine or split, then the judges) while %d other leaf(s) are still "
+                  "queued or building (shadow mode, no user).")  # G-0705g (E37-04, E36-14)
 
 
 def _back_counts(base) -> dict:
@@ -1064,8 +1066,11 @@ def _back_gate(base, tree, open_leaves, today, out):
     building or draft) the grow pass may run and vet the back leaves again. Returns (open_leaves that still block, ids to count).
     A leaf already vetted BACK_REVETS times is dropped from the tree and a queue task row names it. The old queue rows of the
     others are closed so `treedraw` can draw the re-vetted leaf."""
-    if not open_leaves or any(n.get("state") != "back" for n in open_leaves):
+    backs = [n for n in open_leaves if n.get("state") == "back"]
+    others = [n for n in open_leaves if n.get("state") != "back"]
+    if not backs:
         return open_leaves, []
+    open_leaves = backs  # G-0705g (E37-04, E36-14): the back leaves are handled even while other leaves are queued or building; `others` still block a whole pass
     from umwayi import fsutil, goalgrow, goaltree, taskqueue
     from umwayi.goaldraw import node_of
     counts = _back_counts(base)
@@ -1090,9 +1095,9 @@ def _back_gate(base, tree, open_leaves, today, out):
                     f"The leaf was sent back and vetted again {BACK_REVETS} times and was closed as stuck. Plan it again with a smaller aim.", today)
                 out(f"Main goal: leaf {leaf_id} was sent back {BACK_REVETS} times and is closed as stuck (queue row {row.id}).")
             goaltree.write(base, live)
-        return [], keep
+        return others, keep
     except Exception:  # noqa: BLE001 closed: any doubt keeps the wait, as before
-        return open_leaves, []
+        return others + open_leaves, []
 
 
 def _vetted_again_lines(base, ids, out) -> None:
@@ -1176,8 +1181,11 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, proj
     back_ids = []
     if open_leaves and make_tree:  # G-0695a: shadow mode only; outside it the owner decides for a leaf sent back
         open_leaves, back_ids = _back_gate(base, tree, open_leaves, today, out)
-    if open_leaves:
+    back_only = bool(open_leaves) and bool(back_ids)  # G-0705g: the gate kept back leaves and other leaves are in flight: only the back leaves are passed
+    if open_leaves and not back_only:
         return _say("open_leaves", "Main goal: the goal tree still has open leaves.")
+    if back_only:
+        out(BACK_PASS_LINE % (len(back_ids), len(open_leaves)))
     try:
         unreadable = goalgrow._state_unreadable(base)
     except Exception:  # noqa: BLE001 closed: any doubt means the cap cannot be trusted
@@ -1191,7 +1199,7 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, proj
     except Exception:  # noqa: BLE001 closed: the state was just checked readable; any remnant reads as fresh
         state = {"day": "", "asked_today": 0, "calls_today": 0}
     paused = goalgrow.limits_pause(None, today) is not None  # G-0421: the owner pauses the limits while testing: counted, not enforced
-    if state.get("day") == today and state.get("asked_today", 0) >= goalgrow.DEFAULT_MAX_PER_DAY \
+    if state.get("day") == today and state.get("asked_today", 0) >= goalgrow.DEFAULT_MAX_PER_DAY and not back_only \
             and not goalgrow.has_checkpoint(state) and not paused:  # G-0416: a pass that continues a checkpoint still runs, the day cap on calls holds
         return _say("bound", "Main goal: the grow day bound is used.")
     if state.get("day") == today and state.get("calls_today", 0) >= goalgrow.MAX_CALLS_PER_DAY and not paused:
@@ -1213,7 +1221,7 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, proj
         return _say("no_triple", "Main goal: no guide and two judges can be taken from the project's panel.")
     collected = []
     try:
-        found = grow(base, guide, judges, today, run=run, out=collected.append)
+        found = grow(base, guide, judges, today, run=run, out=collected.append, **({"back_only": True} if back_only else {}))
     except (UsageError, ConfigError) as e:
         line = f"umwayi: error: {e}"
         out(line)

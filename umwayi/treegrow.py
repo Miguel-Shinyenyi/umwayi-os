@@ -66,7 +66,7 @@ def make_ask(guide, judges, run):
 
 
 def run_pass(root, guide, judges, max_asks=32, run=None, now=None,
-             proven_all=False, collect=None) -> dict:
+             proven_all=False, collect=None, back_only=False) -> dict:
     """Run the real grow pass with the named helpers.
 
     root holds the main goal file; guide names the guide agent and
@@ -87,4 +87,4 @@ def run_pass(root, guide, judges, max_asks=32, run=None, now=None,
     ask = make_ask(guide, list(judges), run)
     return goalgrow.grow(base, ask, day, max_asks=max_asks,
                          judges=tuple(judges), proven_all=proven_all,
-                         guide=guide, collect=collect)
+                         guide=guide, collect=collect, back_only=back_only)
