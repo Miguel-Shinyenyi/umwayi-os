@@ -34,6 +34,63 @@ def row_of_goal(goal) -> str | None:
     return found.group(1) if found else None
 
 
+REPLAN_TITLE = "Replan stopped goal %s task %s (%s): plan its aim again as a smaller goal"
+REPLAN_LINE = "Replan row %s filed: goal %s task %s stopped (%s) and its goal has no leaf in the goal tree; goal creation plans it again."
+REPLAN_TEXT = "The task stopped and its goal has no leaf in the goal tree. Plan its aim again as a smaller goal. Answering this queue item starts nothing."
+
+
+def leaf_of_goal(base, goal_id) -> str | None:
+    """G-0705g (E37-04): the tree node id the goal was drawn from, or None when it was not drawn from a leaf. Never raises."""
+    try:
+        goal = goalstate.read_goal(Path(base), goal_id)
+        row_id = row_of_goal(goal)
+        if row_id is None:
+            return None
+        rows = {row.id: row for row in taskqueue.list_rows(Path(base))}
+        node_id = node_of_row(rows.get(row_id))
+        tree = goaltree.read(Path(base))
+        return node_id if node_id is not None and tree is not None and goaltree.node(tree, node_id) is not None else None
+    except Exception:  # noqa: BLE001  closed: no leaf is named
+        return None
+
+
+def replan_row(base, goal_id, task_id, reason):
+    """G-0705g (E37-04): the queue row (open or closed) that replans a stopped task whose goal has no leaf, or None. Never raises."""
+    try:
+        title = REPLAN_TITLE % (goal_id, task_id, one_word(reason))
+        for row in taskqueue.list_rows(Path(base)):
+            if row.kind == "task" and row.title == title:
+                return row
+    except Exception:  # noqa: BLE001  closed: no row is named
+        pass
+    return None
+
+
+def file_replan_rows(base, when) -> list:
+    """G-0705g (E37-04, emulates a Kubernetes Job controller that replaces a terminal Job by a new one): a stopped task whose goal has
+    no tree leaf has no exit through the tree, so it becomes one queue row that goal creation plans again. A row filed once, open or
+    closed, is never filed again. The kill switch (`kill`) is the owner's and files nothing. Returns the new row ids. Never raises."""
+    made = []
+    try:
+        for goal_id in sorted(goalstate.list_goals(Path(base))):
+            if leaf_of_goal(base, goal_id) is not None:
+                continue  # the tree sync sends its leaf back and the grow pass refines or splits it
+            for task_id in sorted(goalstate.list_tasks(Path(base), goal_id)):
+                task = goalstate.read_task(Path(base), goal_id, task_id)
+                if task.get("state") != "stopped" or task.get("dropped") or one_word(task.get("reason")) == "kill":
+                    continue
+                if replan_row(base, goal_id, task_id, task.get("reason")) is not None:
+                    continue
+                row, added = taskqueue.add_once(Path(base), "task", REPLAN_TITLE % (goal_id, task_id, one_word(task.get("reason"))), REPLAN_TEXT, when)
+                if added:
+                    made.append(row.id)
+                    from umwayi import gapfeed  # the one log writer of the loop's fixed lines
+                    gapfeed.say(REPLAN_LINE % (row.id, goal_id, task_id, one_word(task.get("reason"))))
+    except Exception:  # noqa: BLE001  closed: a row that cannot be filed is filed on the next pass
+        pass
+    return made
+
+
 def node_of_row(row) -> str | None:
     """The node id from the tail of a queue row, or None."""
     if row is None:
@@ -92,6 +149,11 @@ def one_word(value) -> str:
     """G-0702c: a goal stop reason as one word (the tree reason is one word), or "stopped"."""
     words = str(value).split() if isinstance(value, str) else []
     return words[0] if words else "stopped"
+
+
+def _today() -> str:
+    import datetime
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
 
 
 def collect(root):
@@ -201,11 +263,16 @@ def run(root, dry_run=False) -> dict:
                         "next": goalback.next_step(tree)}
             made = tree
             applied = []
+            when = _today()
+            replanned = file_replan_rows(base, when)  # G-0705g (E37-04): a stopped task with no leaf gets its exit as a queue row
             for event in events:
                 try:
                     before = made
                     made, result = goalback.apply_event(made, event)
                 except Exception:
+                    continue
+                if (event["node"], result.get("word")) in {(a["node"], a["word"]) for a in applied}:
+                    made = before  # G-0705g: a leaf is listed once per word (a stopped goal and its stopped task are one leaf, not two)
                     continue
                 if made == before:  # G-0702c (E36-14): a leaf already sent back is no new change (the line said "1 sent back" each pass)
                     continue
@@ -218,7 +285,7 @@ def run(root, dry_run=False) -> dict:
                 goaltree.write(base, made)
                 tree = made
             return {"applied": applied, "unmapped": unmapped, "words": words,
-                    "next": goalback.next_step(tree)}
+                    "next": goalback.next_step(tree), "replanned": replanned}
     except fsutil.TreeLocked:
         return {"applied": [], "unmapped": [], "words": [],
                 "next": "more", "locked": True}

@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 from deploy import notify, shadow
-from umwayi import amend, panel
+from umwayi import amend, needsyou, panel, panelbackup
 from umwayi.errors import UmwayiError
 
 USAGE = ("usage: python3 -m deploy.amendvote ROOT AID --author NAME --panel A B C [--seed HEX] "
@@ -53,16 +53,84 @@ def start_vote(root, aid: str, author: str, names: list, run=None, seed: str | N
     if record["status"] != amend.OPEN:
         raise amend.AmendError(f"refused: amendment {aid} is not open for a vote ({record['status']}). "
                                "Nothing was changed.")
+    shadow_mode = _shadow(root)
     try:
         roles = shadow.judges_for(author, names, seed or _secrets.token_hex(16), f"amend {aid}", root=root)
     except panel.PanelError as e:
-        raise amend.AmendError(f"refused: the panel cannot judge ({e}). Nothing was changed.") from e
-    judges = [(roles.judges[0], _platform_of(root, names, roles.judges[0])),
-              (roles.judges[1], _platform_of(root, names, roles.judges[1]))]
+        roles = _fallback_roles(root, author, names, aid) if shadow_mode else None  # G-0706b (NEW-A-06): the same fallback as the queue and plan votes
+        if roles is None:
+            _keep(root, aid, shadow_mode)
+            raise amend.AmendError(f"refused: the panel cannot judge ({e}). Nothing was changed."
+                                   + (" The vote is kept and asked first in the next slice." if shadow_mode else "")) from e
     ask = run or shadow._agent_run
     nonce = _secrets.token_hex(8)
-    texts = [ask(str(root), name, amend._judge_prompt(record, nonce)) for name, _p in judges]
-    return amend.record_vote(root, aid, judges, texts, nonce, today=today, now=now, send=_send)
+    prompt = amend._judge_prompt(record, nonce)
+    judges = list(roles.judges)
+    texts = [ask(str(root), name, prompt) for name in judges]
+    if shadow_mode:
+        for _round in range(needsyou.MAX_RESEATS + 1):  # G-0706b: a silent seat is replaced by another model of the roster, as the other panel votes do
+            silent = [j for j, t in zip(judges, texts) if panel.parse_verdict(t, nonce) is None]
+            if not silent:
+                break
+            new = _reseat(root, author, names, judges, silent)
+            if new == judges:
+                break
+            out(f"Amendment {aid}: judge {', '.join(silent)} was silent; {', '.join(n for n in new if n not in judges)} sits in (same roster).")
+            judges = new
+            texts = [ask(str(root), name, prompt) for name in judges]
+        silent = [j for j, t in zip(judges, texts) if panel.parse_verdict(t, nonce) is None]
+        if silent:
+            _keep(root, aid, True)
+            raise amend.AmendError(f"refused: judge {', '.join(silent)} gave no verdict and no seat of the roster was free to sit in. "
+                                   "Nothing was changed. The vote is kept and asked first in the next slice.")
+        shadow.undefer_vote(root, aid)
+    return amend.record_vote(root, aid, [(n, _platform_of(root, names, n)) for n in judges], texts, nonce, today=today, now=now, send=_send)
+
+
+def _shadow(root) -> bool:
+    try:
+        return panelbackup.shadow_on(root) is True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _keep(root, aid, shadow_mode) -> None:
+    """G-0706b: the vote no seat could finish is written to the deferred file (`shadow.defer_vote`) so it is asked first next slice. Never raises."""
+    try:
+        if shadow_mode:
+            shadow.defer_vote(root, aid, "no_seat")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _plat(root, names, name):
+    try:
+        return dict(zip(list(names), shadow.platforms_of(root, list(names)))).get(name)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _fallback_roles(root, author, names, aid):
+    """G-0706b (NEW-A-06, e2e37 11:20:04: five amendments `the panel cannot judge`): two free seats of the same roster, of two platforms (the
+    floor of `amend.check_judges` stays). None when `shadow.judges_fallback` finds only one platform or fewer than two seats."""
+    try:
+        roles = shadow.judges_fallback(root, author, names, f"amend {aid}")
+    except Exception:  # noqa: BLE001
+        return None
+    a, b = (_plat(root, names, n) for n in roles.judges)
+    return roles if a and b and a != b else None
+
+
+def _reseat(root, author, names, judges, silent) -> list:
+    """The judges with each silent seat given to another agent of the roster, of a platform other than the other seat's. `judges` when none is free."""
+    roles = panel.Roles(author, tuple(judges))
+    new = shadow._reseated(root, author, names, roles, silent)
+    if new.judges == roles.judges:
+        new = shadow.reseated_fallback(root, author, names, roles, silent)
+    out = list(new.judges)
+    if len(set(out)) != len(out) or _plat(root, names, out[0]) == _plat(root, names, out[1]):
+        return list(judges)  # check_judges would refuse two seats of one platform
+    return out
 
 
 def main(argv=None, out=print, **kw) -> int:

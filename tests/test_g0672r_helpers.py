@@ -84,7 +84,7 @@ class JudgeLineTests(unittest.TestCase):
         nr = self.ask("copilot", 3, ["cannot start", "see log"])
         self.assertIn(", no answer (exit 3)", self.lines[0])
         self.assertIn("Helper's last lines: cannot start | see log", self.lines[0])
-        self.assertEqual(len(self.lines), 1)  # not asked again
+        self.assertEqual(len([x for x in self.lines if "silent ask" not in x]), 1)  # not asked again; G-0706b (E37-12) adds one `silent ask` line per silent ask (same filter as test_g0385)
         nr.assert_called_once_with("u-x", "exit_2", code=3)  # G-0677u: the mark keeps the helper's real exit code for the seat line (a pin updated on purpose)
 
     def test_another_platform_is_not_labelled_but_still_shows_the_lines(self):

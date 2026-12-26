@@ -13,6 +13,8 @@ from __future__ import annotations
 import json
 import re
 
+from umwayi import failcause
+
 SIGNED, NOT_SIGNED, UNKNOWN = "signed in", "not signed in", "not known"
 LINE = "Sign-in check: %s %s (by its status command)"
 UNKNOWN_LINE = "Sign-in check: %s not known (its status command gave no clear answer)"
@@ -95,6 +97,26 @@ def _auth_state(node, depth=0):
     return None
 
 
+# G-0707c: a status text that says a limit, a rate limit, a model or a network fault is not a sign in answer, even if it also holds a word of
+# `_NEGATIVE` (`no accounts left in this quota`). These causes of `umwayi/failcause.py` make the state `not known`, never `not signed in`.
+_FAULTS = (failcause.OUT_OF_USAGE, failcause.RATE_LIMITED, failcause.MODEL_UNAVAILABLE, failcause.NETWORK, failcause.CRASHED, failcause.NOT_INSTALLED)
+
+
+def _negative(cli, code, text) -> bool:
+    """True when the text says not signed in. `failcause.classify` is the one classifier (the code is forced to a failure, a status command may exit 0
+    with the words); the status words of `_NEGATIVE` count only when the classifier names no other fault."""
+    cause = failcause.classify(cli, 1 if code in (None, 0) else code, text)[0]
+    if cause == failcause.NOT_SIGNED_IN:
+        return True
+    return cause not in _FAULTS and _NEGATIVE.search(text) is not None
+
+
+def fault_of(cli, code, text, timed_out=False):
+    """The cause word of `failcause` of a status command that was not clear, or None for the cause `unknown`: the line can name the exact issue."""
+    cause = failcause.classify(cli, 1 if code in (None, 0) else code, text if isinstance(text, str) else "", timed_out)[0]
+    return None if cause in (failcause.UNKNOWN, failcause.SIGNED_IN_OK) else cause
+
+
 def judge(cli, code, text, timed_out=False) -> str:
     """SIGNED, NOT_SIGNED or UNKNOWN for one status command's result. Never raises."""
     if cli not in COMMANDS or timed_out or not isinstance(text, str):
@@ -104,13 +126,15 @@ def judge(cli, code, text, timed_out=False) -> str:
         data = _json_of(text)
         state = _auth_results(data)
         state = _auth_state(data) if state is None else state
+        if state is None and data is None and _negative(cli, code, text):  # G-0707c: a plain text error ("Authentication failed. Please log in") is the same cause here as anywhere
+            return NOT_SIGNED
         return UNKNOWN if state is None else (SIGNED if state else NOT_SIGNED)
     if cli == "opencode":  # `auth list` exits 0 with no account: the JSON decides, an empty list is not signed in
         data = _json_of(text)
         if isinstance(data, (list, dict)):
             return SIGNED if data else NOT_SIGNED
-        return NOT_SIGNED if _NEGATIVE.search(text) else UNKNOWN
-    if _NEGATIVE.search(text):
+        return NOT_SIGNED if _negative(cli, code, text) else UNKNOWN
+    if _negative(cli, code, text):
         return NOT_SIGNED
     if code != 0:
         return UNKNOWN

@@ -45,7 +45,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from deploy import judgelog, notify, projects as pj, rootstate, safety, seed, shadow, testmode, votepool
-from umwayi import budget, fsutil, headroom, logbook, rolerotation, trouble
+from umwayi import amend, budget, fsutil, headroom, logbook, rolerotation, trouble
 from umwayi.errors import UmwayiError
 
 TOOL = str(Path(__file__).resolve().parent.parent)
@@ -128,6 +128,16 @@ LINE_VOTE_TIME = "Panel: vote time used up for this slice ({n} s), the rest wait
 LINE_VOTE_FAULT = "Panel: a vote of one %s ended with a fault (%s); the counts and the later lists are kept and the pass goes on."  # G-0697b
 LINE_SKIP = "Panel skipped {kind} {ident}: {word}."  # G-0538: one line per waiting item and slice; ids and a fixed word only
 MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper runs
+
+
+def cap_applies(root) -> bool:
+    """G-0706b (E37-22, e2e37: `Panel skipped plan G-M0134: plan_cap` in every pass; owner 2026-12-26: nothing may limit umwayi-os in shadow mode): the
+    count cap of plan votes (MAX_JUDGED) holds outside shadow mode only. In shadow mode the vote time of the slice (`vote_time_ok`) is the limit. Never raises."""
+    try:
+        from umwayi import panelbackup
+        return panelbackup.shadow_on(root) is not True
+    except Exception:  # noqa: BLE001  closed: the cap stands
+        return True
 REVET_MAX_DAYS = 3  # G-0401 (Q-1155): a plan that waited longer than this is stopped by the panel at the start of a slice
 REVET_HEAD = "Re-vet: {n} waiting plans, {m} voted, {k} stopped."
 REVET_ORDER = "Panel pick order of {n} waiting plans: {items}. Rule: the plan with the most tasks behind it first, then the newest goal."  # G-0674a (Q-1335, Q-1333)
@@ -156,6 +166,11 @@ KEPT_LINES = 200
 SEAT_LINE = re.compile(r"(?:^|\s)(Seat (?:[A-Za-z0-9_.-]{1,40}|\?): .{1,200})$")
 SEAT_FAULT = re.compile(r"\([A-Za-z_]\w*\)\.$")  # a fault line ends with the class of the exception (G-0328 point 3)
 MAX_SEAT_LINES = 20  # different lines kept
+# G-0705e: what the slice end lines read from the lines of the loops and the panel. Fixed words and numbers only.
+LANE_END = re.compile(r"Loop: (?:goal \S+ task \S+ run ended|fix try [0-9] of goal \S+ task \S+ ended) after ([0-9]{1,6}) s.*\(loop ([a-z]{2,8}-[0-9]{1,2})\)")
+VOTE_LINE = re.compile(r"Panel vote of .{1,200}?; ([0-9]{1,3}) asks?")
+MAX_RUN_ROWS = 5000
+LINE_APPLIED_NONE = "Amendments applied: none."
 SEAT_SHOWN = 5
 STALE_DAYS = 14  # a goal with a stopped or failed task and no logbook event for this long is stale
 MAX_STOPS = 20  # goals stopped in one slice
@@ -309,6 +324,7 @@ class Driver:
         self.post, self.fetch = post, fetch
         self.tail = collections.deque(maxlen=KEPT_LINES)
         self.seat_counts = collections.Counter()  # G-0327 point 2: the seat lines of the loops, by their fixed text
+        self.run_log, self.lane_busy, self.vote_asks, self.vote_count, self._loop_total = [], collections.Counter(), 0, 0, 0  # G-0705e: the slice end lines
         self.now = time.time  # the wall clock of a veto window; it is kept in a file, so it outlives a restart
         self.code_root = Path(__file__).resolve().parent.parent  # where this driver's own code was loaded from
         self.restart, self.started_head = _restart, None
@@ -803,11 +819,39 @@ class Driver:
 
     # ---- the loop child
 
+    def note_line(self, line) -> None:
+        """G-0705e: read one line of a loop, the review lane or the panel for the slice end lines: the runs with their UU (Q-1450), the seconds each
+        lane was busy (Q-1442), and the asks of each vote (Q-1459). A line of another shape adds nothing; this never raises."""
+        try:
+            text = str(line)
+            if "Loop: " in text and " ended after " in text:
+                if len(self.run_log) < MAX_RUN_ROWS:
+                    self.run_log.extend(budget.run_rows(text))
+                m = LANE_END.search(text)
+                if m:
+                    self.lane_busy[m.group(2)] += int(m.group(1))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def note_vote(self, line) -> None:
+        """G-0705e (Q-1459): one `Panel vote of ...; N asks` line adds N asks and one vote to this slice's count. Every line the driver prints passes here,
+        the review lane's lines too (`_read` prints them). Never raises."""
+        try:
+            text = str(line)
+            if "Panel vote of " in text:
+                m = VOTE_LINE.search(text)
+                if m:
+                    self.vote_asks += int(m.group(1))
+                    self.vote_count += 1
+        except Exception:  # noqa: BLE001
+            pass
+
     def _read(self, proc, tail):
         for line in proc.stdout:
             line = line.rstrip("\n")
             tail.append(line)
             self.tail.append(line)
+            self.note_line(line)
             seat = SEAT_LINE.search(line)
             if seat and (seat.group(1) in self.seat_counts or len(self.seat_counts) < MAX_SEAT_LINES):
                 self.seat_counts[seat.group(1)] += 1
@@ -843,8 +887,7 @@ class Driver:
         if stop is not None:  # G-0501: the loop does not start a build it has no time to finish (MIN_BUILD_START_S there)
             env = dict(env, **{LEFT_ENV: str(max(0, int(stop - self.mono())))})
         try:
-            from deploy import bedrockproxy
-            env = dict(env, UMWAYI_PROXY_CAPS=f"{bedrockproxy.RUN_CALLS} calls a run, {bedrockproxy.SLICE_CALLS} a slice")  # G-0698b: the loop prints the caps (umwayi/loopspend.py)
+            env = dict(env, UMWAYI_PROXY_CAPS="no call cap (only the 5 percent stop and the upstream limit)")  # G-0698b: the loop prints the caps (umwayi/loopspend.py); G-0706a: there is none by default
         except Exception:  # noqa: BLE001  a notice never stops a slice
             pass
         env = dict(env, PYTHONUNBUFFERED="1")  # G-0672p (B36, e2e28: many lines shared one stamp): the child's lines come as it prints them, so `_read` stamps each at its own time
@@ -1033,8 +1076,8 @@ class Driver:
         return (f" Waiting: {waiting}." if waiting else "") + (f" Failed: {failed}." if failed else "")
 
     HOLD_LOOK_S = 15  # G-0702f: how often the drain hold reads the task states
-    LINE_DRAIN_HELD = ("Loop: slice end held: {n} fix try(s) ready and {left} s before the loop deadline; the end is asked {when} s before it "
-                       "(a build needs {when} s)")
+    LINE_DRAIN_HELD = ("Loop: slice end held: {n} fix try(s) ready, {left} s left; the end is asked {when} s before the loop deadline "
+                       "(a build needs {when} s)")  # G-0706d: the same first words as goalloop.LINE_SLICE_END_HELD
 
     def fix_ready_count(self) -> int:
         """G-0702f (E36-53): how many failed or stopped tasks have a fix try left (`gapfeed.failed_tries` below `goalfix.MAX_TRIES`). Never raises: 0."""
@@ -1238,6 +1281,13 @@ class Driver:
         except Exception:  # noqa: BLE001
             return frozenset()
 
+    def merged_keys(self) -> frozenset:
+        """G-0706d (NEW-A-04, NEW-C-04): the (goal, task) pairs the root state calls merged now. Never raises: an empty set."""
+        try:
+            return frozenset(k for k, v in (rootstate.read(self.root, self.today()).tasks or {}).items() if v == "merged")
+        except Exception:  # noqa: BLE001
+            return frozenset()
+
     def spent_line(self, minutes) -> str:
         """G-0702f (E36-52): one end of slice line from the ledger: the runs of this slice with the measured and declared UU, the UU reserved and the UU
         given back, and why the reserve is larger than the figure. Fixed words and numbers. Empty when the ledger cannot be read."""
@@ -1266,12 +1316,56 @@ class Driver:
             mode = "open" if budget.open_mode(self.root, self.today()) else "capped"
             state = rootstate.read(self.root, self.today())
             tasks = (state.tasks or {}).values()
-            return (f"Slice spent: {runs} runs, measured {uu(measured)} UU, declared {uu(declared)} UU, unknown {uu(unknown)} UU, reserved {uu(reserved)} UU "
-                    f"(released {uu(released)} UU, {open_runs} not settled); merged {sum(1 for v in tasks if v == 'merged')}, "
+            merged_now = {k for k, v in (state.tasks or {}).items() if v == "merged"}  # G-0706d (NEW-A-04): this slice's merges beside the running total
+            merged_here = len(merged_now - set(getattr(self, "_merged_before", ())))
+            text = (f"Slice spent: {runs} runs, measured {uu(measured)} UU, declared {uu(declared)} UU, unknown {uu(unknown)} UU, reserved {uu(reserved)} UU "
+                    f"(released {uu(released)} UU, {open_runs} not settled); merged this slice {merged_here}, total {len(merged_now)}, "
                     f"in review {sum(1 for v in tasks if v == 'in review')}, minutes {int(minutes) // 60}. "
                     f"Each run reserves the per run cap of units.yaml ({mode} mode) and gives back what it did not use; the cap is an owner file.")
+            try:  # Q-1452: a fast failure shows its raw reading beside the cut figure and keeps its tag
+                cuts = budget.fast_failure_cuts(logbook.read_checked(self.root), before)
+                if cuts:
+                    text += (f" Fast failures cut: {len(cuts)}, raw {uu(sum(c[2] for c in cuts))} UU cut to {uu(sum(c[3] for c in cuts))} UU "
+                             f"(tags {', '.join(sorted({c[1] for c in cuts}))} kept).")
+            except Exception:  # noqa: BLE001
+                pass
+            top = budget.top_line(getattr(self, "run_log", []), led)  # Q-1450 (G-0400 ask 1): where the UU went, the three largest runs
+            return text + (" " + top if top else "")
         except Exception:  # noqa: BLE001
             return ""
+
+    def lane_names(self) -> list:
+        """G-0705e (Q-1442 item 3): the loop names of this project as `_start` gives them (build-1.. with lanes, loop-1.. without, plan-1 as the plan lane)."""
+        lanes = getattr(self.p, "lanes", False) is True
+        names = [f"{'build' if lanes else 'loop'}-{i + 1}" for i in range(getattr(self.p, "loops", 1))]
+        return names + (["plan-1"] if lanes else [])
+
+    def slice_end_lines(self) -> list:
+        """G-0705e: the fixed lines after `Slice spent:`. `Votes: N judge runs for M asks in V votes.` (Q-1459, guide G-0401 ask 8), one
+        `Lane NAME busy S s of T s (P percent).` for each loop (Q-1442 item 3, E36-20), and the amendments that are applied with their revert command
+        (Q-1460, `umwayi.amend.applied_lines`, built in its own lane: until it exists nothing is printed). Numbers and fixed words only. Never raises."""
+        lines = []
+        try:
+            runs = judgelog.COUNTS["runs"]
+            try:
+                from deploy import judgeslice
+                runs = max(runs, judgeslice.tallies(self.root).get("runs", 0))
+            except Exception:  # noqa: BLE001
+                pass
+            lines.append(f"Votes: {runs} judge runs for {self.vote_asks} asks in {self.vote_count} votes.")
+        except Exception:  # noqa: BLE001
+            pass
+        total = int(self._loop_total)
+        if total > 0:
+            for name in self.lane_names():
+                busy = min(int(self.lane_busy.get(name, 0)), total)
+                lines.append(f"Lane {name} busy {busy} s of {total} s ({busy * 100 // total} percent).")
+        try:  # G-0706d (Q-1460): a plain import and a direct call, so the slice end line has a caller that a test and a reader can see
+            got = list(amend.applied_lines(self.root))
+            lines.extend(got if got else [LINE_APPLIED_NONE])
+        except Exception:  # noqa: BLE001
+            pass
+        return lines
 
     def print_role_candidates(self) -> None:
         """G-0485: one line with the candidates of each role from the project's agents.yaml, and one fixed warning line when a role has
@@ -1296,7 +1390,12 @@ class Driver:
         self._passed_over = {}  # G-0501: pull request number -> head the panel passed over this slice while its checks ran
         self._answer_skips = []
         self._hold_said, self._hold_read, self._ids_before = False, None, self.ledger_ids()  # G-0702f: the drain hold line once a slice; the runs before the slice
+        self._merged_before = self.merged_keys()  # G-0706d (NEW-A-04): the tasks merged before this slice, so the slice end line counts only the new ones
         self._phase_s, self._answer_turns = {}, (0, 0)  # G-0485: the seconds of each panel phase and the answers that got a turn
+        self.run_log, self.lane_busy, self.vote_asks, self.vote_count, self._loop_total = [], collections.Counter(), 0, 0, 0  # G-0705e: counted again for each slice
+        if not getattr(self, "_out_noted", False):  # G-0705e (Q-1459): every line the driver prints is read once for the vote asks; the loops' lines are read in `_read`
+            self._out_noted, plain = True, self.out
+            self.out = lambda line="": (self.note_vote(line), plain(line))[1]
         if not self.p.enabled:
             self.out(f"Ask me first: project {self.p.id} is not enabled in the projects file. Nothing was started. "
                      "The owner enables the project in deploy/projects.json (one setting) before a slice runs.")
@@ -1340,6 +1439,7 @@ class Driver:
         loop_from = slice_from = self.mono()
         result = self.slice()
         loop_s = int(self.mono() - loop_from)
+        self._loop_total += loop_s  # G-0705e: the loop time the lane lines are counted against
         panel_from = self.mono()
         self._slice_why = result.reason  # G-0468: `queue_turn` reads how the loop ended
         self._timed("seats", self.seat_summary)  # G-0556: `_queued_before` (read before the loop, G-0666a) is what the restart is told from; Q-1441: timed
@@ -1357,6 +1457,7 @@ class Driver:
             self._queued_before = self.queued_tasks()  # G-0666a: the next restart is told from what was queued when this one began
             result = self.slice(until=self._reserve_start)
             loop_s = int(self.mono() - loop_from)
+            self._loop_total += loop_s
             panel_from = self.mono()
             self._slice_why = result.reason
             self._timed("review wait", self.review_wait)
@@ -1366,6 +1467,8 @@ class Driver:
         line = self.spent_line(self.mono() - slice_from)  # G-0702f (E36-52): one spend line at the end of the slice
         if line:
             self.out(f"Project {self.p.id}: {line}")
+        for extra in self.slice_end_lines():  # G-0705e: the votes, the lanes, the amendments applied
+            self.out(f"Project {self.p.id}: {extra}")
         self.maybe_scan()  # muse try 6, step 15: at most one scan a day, in an idle pass only, code only
         self.maybe_scan_dead()  # G-0505: the daily dead code scan feeds queue rows to goal creation
         return result
@@ -1703,8 +1806,9 @@ class Driver:
                 self.out(f"Budget mode: open (limits.mode in units.yaml); a task may end over its limit by up to one run, "
                          f"the per run ceiling is {ceiling} UU; worst case of panel renewals: {task_worst} UU for one task of {big} UU "
                          f"({needsyou.MAX_RECHECKS + 1} allowances, each ends at most one run of {ceiling} UU over), {task_worst * gapfeed.MAX_OPEN} UU for a slice "
-                         f"with {gapfeed.MAX_OPEN} open gap rows; with {goalfix.MAX_TRIES} free fix tries in each allowance "
-                         f"(a yes of the panel starts them again): {budget.task_worst_case_uu(big, ceiling, needsyou.MAX_RECHECKS, True, None, goalfix.MAX_TRIES)} UU")  # G-0690h (G-0397 ask 1)
+                         f"with {gapfeed.MAX_OPEN} open gap rows; with {goalfix.MAX_TRIES} fix tries in each allowance "
+                         f"(a paper bound: a yes of the panel does not give counted fix tries again, a task with its tries used ends at fix_cap): "
+                         f"{budget.task_worst_case_uu(big, ceiling, needsyou.MAX_RECHECKS, True, None, goalfix.MAX_TRIES)} UU")  # G-0690h (G-0397 ask 1); Q-1410: the old text said a yes starts the tries again, the code does not (tests/test_g0698c_open_chain.py)
             else:
                 # G-0690h (guide G-0397 ask 1): the capped line states its worst case too, from the same function as the open one
                 from umwayi import bedrockgate, taskuu
@@ -2133,7 +2237,7 @@ class Driver:
                 self.out(REVET_ORDER.format(n=len(waiting), items=", ".join(f"{g} ({self.plan_blocks(g)})" for g in waiting[:MAX_ORDER_SHOWN])
                                             + (f" and {len(waiting) - MAX_ORDER_SHOWN} more" if len(waiting) > MAX_ORDER_SHOWN else "")))
             for pos, goal in enumerate(waiting):
-                if goal in done_today or voted >= MAX_JUDGED:
+                if goal in done_today or (voted >= MAX_JUDGED and cap_applies(self.root)):  # G-0706b (E37-22)
                     self.skip_say("plan", goal, "revet_done" if goal in done_today else "plan_cap")
                     continue
                 if not self.vote_time_ok():  # G-0453
@@ -2290,7 +2394,7 @@ class Driver:
         """G-0694e (S3-02, e2e35: `Vote skipped` 12 times for the same waits): the line goes through the slice memory (`saidmemo.once`), so the loops and the
         passes of one slice say it once for a task while its words stay the same; the per Driver memory stays as the first guard."""
         from umwayi import saidmemo
-        line = gapfeed.LINE_CANNOT_MOVE % (goal, task, gapfeed.open_count(self.root), gapfeed.MAX_OPEN, gapfeed.holders(self.root))
+        line = gapfeed.cannot_move_line(self.root, goal, task)  # G-0706c (E37-02): names the older wait or the holders, never `held by none`
         shown = saidmemo.once(self.root, f"vote_skipped:{goal}:{task}", line, int(time.time()), environ=self.environ)
         if shown:
             self.out(shown)
@@ -2401,9 +2505,14 @@ class Driver:
                 self._answer_turns = (0, sum(1 for st in (state.tasks or {}).values() if st == "needs owner"))  # G-0485
                 self._answer_skips = []  # G-0525
                 self._answer_whys = []
-            for (goal, task), st in (sorted((state.tasks or {}).items(), key=lambda kv: (self.answer_rank(*kv[0]), kv[0])) if do_answers else ()):
+            for (goal, task), st in (shadow.deferred_first(self.root, sorted((state.tasks or {}).items(), key=lambda kv: (self.answer_rank(*kv[0]), kv[0])), lambda kv: f"answer-{kv[0][0]}-{kv[0][1]}") if do_answers else ()):  # G-0706b (Q-1488)
                 builder = gs.builder_of(self.root, goal, task) if st == "needs owner" else None
                 if st != "needs owner":
+                    continue
+                if auto and panelstep.chain_end_due(str(self.root), goal, task, self.environ):  # G-0706b (E37-23): the chain end asks no judge and needs no gap row, so no cap, no kept vote and no full gap slots hold it
+                    if (ended := vote_answer(goal, task, builder, hold)) != "answered_no":
+                        self._answer_skips.append(f"{goal} {task} chain_end_{ended}")
+                    done += 1
                     continue
                 if asked_n >= MAX_ANSWERS or not self.answer_builder_ok(builder):  # G-0525: a task the panel did not take says why
                     self._answer_skips.append(f"{goal} {task} " + ("turn_cap" if asked_n >= MAX_ANSWERS else "builder_unknown"))
@@ -2474,7 +2583,7 @@ class Driver:
                 return done
             plans_n = 0
             plans_from = self.mono()  # G-0485
-            waiting_plans = sorted(state.plans or (), reverse=True) if do_rest else []
+            waiting_plans = shadow.deferred_first(self.root, sorted(state.plans or (), reverse=True), lambda g: f"plan-{g}") if do_rest else []  # G-0706b (Q-1488): a plan whose vote no seat could finish goes first
             for pos, goal in enumerate(waiting_plans):  # the newest plan first: an old plan that waits is rarely the one to build
                 guide, also = self.plan_author(goal)
                 # Both judges accepted this plan before and it still waits (2026-12-13: the approval of G-0173 could not
@@ -2488,7 +2597,7 @@ class Driver:
                                               environ=self.environ,
                                               **({} if self.post is None else {"post": self.post}), **more_of(guide))
                     continue
-                if plans_n >= MAX_JUDGED:
+                if plans_n >= MAX_JUDGED and cap_applies(self.root):  # G-0706b (E37-22)
                     self.skip_say("plan", goal, "plan_cap")
                     continue
                 if f"plan:{goal}" in voted:

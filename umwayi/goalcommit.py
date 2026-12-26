@@ -42,6 +42,34 @@ def argvs(directory: str, branch: str) -> tuple:
     return stage, commit
 
 
+MAX_WIP_PATHS = 200
+
+
+def wip_message(branch: str) -> str:
+    return f"umwayi-os supervisor: WIP of a failed builder step on {branch}"
+
+
+def wip_argvs(directory: str, branch: str, paths) -> tuple:
+    """G-0706e (E36-10b, Q-1494): (stage, commit) lists of the ONE WIP commit of a failed builder step: the named paths only, so a path that
+    was staged by the builder but is not named stays out (`commit -- PATHS` is `--only`). Pure. A bad directory, branch or path is a ValueError."""
+    stage, _commit = argvs(directory, branch)
+    paths = list(paths)
+    if not paths or len(paths) > MAX_WIP_PATHS or not all(safe_relative(p) and not p.startswith("-") for p in paths):
+        raise ValueError("bad paths")
+    lit = [*_PREFIX[:-1], "--literal-pathspecs", "-C", directory]
+    return [*lit, "add", "--all", "--", *paths], [*lit, "commit", "--no-verify", "--quiet", "--message", wip_message(branch), "--", *paths]
+
+
+def commit_paths(root, worktree: str, branch: str, paths) -> bool:
+    """Stage exactly `paths` and commit them as the supervisor (the identity above). True when both ran with exit 0. Never a push."""
+    directory = gg.check_path(root, worktree)
+    stage, commit = wip_argvs(directory, branch, paths)
+    try:
+        return _git(stage)[0] == 0 and _git(commit)[0] == 0
+    except gg.GitError:
+        return False
+
+
 def _git(argv: list) -> tuple:
     """The one way this module starts git. A test replaces it to see every argument list."""
     return gg._spawn(argv)

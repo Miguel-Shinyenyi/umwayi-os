@@ -72,7 +72,9 @@ class SetAsideTests(FixCase):
     def test_a_changed_tracked_file_after_a_scope_failure_is_saved_as_a_patch_that_applies(self):
         goal = self.failed_task()
         before = rs.git(self.wt(goal), "rev-parse", "HEAD")
-        o = self.stray_try(goal, [{"write": "umwayi/piece1.py", "text": "x = 777\n"}],
+        # G-0706e (E36-10b): an uncommitted change in the task's scope is now kept in one WIP commit; the changed tracked file that is saved
+        # as a patch is one outside the scope (an owner file here)
+        o = self.stray_try(goal, [{"write": "rules.yaml", "text": "x = 777\n"}],
                            files={"umwayi/piece1.py": "x = 5\n", "tests/goal/test_unplanned.py": "assert True\n"})
         self.assertEqual((o.state, o.reason, o.word), ("failed", "scope", "fix_scope"))
         tip = rs.git(self.wt(goal), "rev-parse", "HEAD")

@@ -83,6 +83,14 @@ def main(argv, stdin, stdout, stderr) -> int:
         cwd = gate.clean_cwd(data.get("cwd"))  # W57: Claude Code documents cwd in every hook input
         if cwd is not None:
             action["cwd"] = cwd
+        refused = gate.rm_guard(action, root)  # G-0704a: an rm path that a link leads out of the task worktree
+        if refused:
+            gate.log_guard_refusal(action, root, umwayi_src)  # Q-1448: a No row named rm-path-guard
+            out = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                          "permissionDecisionReason": f"umwayi hook: blocked, {refused}."}}
+            stdout.write(json.dumps(out) + "\n")
+            stdout.flush()
+            return 0
     except gate.AdapterError as e:
         return _block(stderr, f"umwayi hook: blocked, {e}.")
 

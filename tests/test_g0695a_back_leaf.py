@@ -49,12 +49,15 @@ class BackLeafCase(FlowCase):
         self.assertEqual(result["word"], "open_leaves")
         grow.assert_not_called()
 
-    def test_a_leaf_that_is_queued_or_building_still_blocks_in_shadow_mode(self):
+    def test_a_leaf_that_is_queued_or_building_still_blocks_a_whole_pass_in_shadow_mode(self):
+        """G-0705g (E37-04, E36-14) changed this pin on purpose: a queued leaf still blocks a WHOLE pass, but the back leaf beside it is no longer
+        held: the back pass (`back_only`) takes it (tests/test_g0705g_stopped_exit.py). With no back leaf the wait is unchanged."""
         self.back_one()
         tree = goaltree.read(self.root)
         tree = goaltree.set_state(tree, "1.2", "back")  # done to back is the only move out of done; then vetted, queued
         tree = goaltree.set_state(tree, "1.2", "vetted")
         tree = goaltree.set_state(tree, "1.2", "queued")
+        tree = goaltree.set_state(tree, "1.1", "vetted")  # no back leaf is left: only the queued and the vetted one
         goaltree.write(self.root, tree)
         result, said, grow = self.due(make_tree=True)
         self.assertEqual(result["word"], "open_leaves")

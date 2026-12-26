@@ -904,7 +904,7 @@ def fast_failure(units: Units, rd: Reading, report: dict | None, code, seconds) 
     cut = max(current_micros(units, "", report), -(-int(rd.micros * share * 1000) // 1000))
     if cut >= rd.micros:
         return rd
-    return Reading(rd.tag, cut, rd.why + f"; fast failure share {share}")
+    return Reading(rd.tag, cut, rd.why + f"; fast failure share {share}, raw reading {rd.micros} micros")  # Q-1452: the raw figure is kept beside the cut (budget.fast_failure_cuts reads it)
 
 
 def current_micros(units: Units, platform: str, report: dict | None) -> int:

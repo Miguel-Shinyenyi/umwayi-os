@@ -226,6 +226,16 @@ def said_change(root, key, state) -> int:
         return 1
 
 
+def said_blocked(root, goal, task) -> bool:
+    """G-0706d (E37-20): True when the panel already said `Blocked, the panel cannot free it: goal G task T ...` for this task (the record of `said_change`
+    under the key `blocked G T`), so the loop's numbered list of the same name does not say the task a second time. Reads only. Never raises: False."""
+    try:
+        data = json.loads(fsutil.read_regular(Path(root) / SAID_FILE, MAX_FILE + 1).decode("utf-8"))
+        return isinstance(data, dict) and f"blocked {goal} {task}" in data
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def closed_gap(root, text) -> bool:
     """True when a closed task row has this title. No queue file means none."""
     try:
@@ -369,6 +379,9 @@ def feed(root, goal, task, reason, facts, when):
 
 LINE_FULL_ONCE = ("Gap not queued for goal %s task %s (reason %s): %d of %d gap rows are open (held by %s). "
                   "It is queued when a slot frees; a row with no progress for %d passes is parked.")
+LINE_BEHIND = ("Gap not queued for goal %s task %s (reason %s): waits behind older %s, which is fed first; "
+               "it is skipped when it is not taken again for %d s.")
+LINE_NEXT = "Gap not queued for goal %s task %s (reason %s): %s."
 _FULL_SAID: set = set()  # (root, goal, task, word) said in this process: one line, as a controller logs a state change
 
 
@@ -377,8 +390,17 @@ def _say_full_once(root, goal, task, word) -> None:
     if key in _FULL_SAID:
         return
     _FULL_SAID.add(key)
-    held = holders(root)
+    full = is_full(root)
+    held = None if full else behind(root, goal, task, word)  # G-0705h (E37-02): a refusal with no full table names the older wait
+    if held is None:
+        held = holders(root)
     if not said_change(root, "full %s %s %s" % (goal, task, word), held):  # G-0686b (R2-04): the file says it across passes: again only when the holders change
+        return
+    if not full and held != "none" and "(" in held:
+        say(LINE_BEHIND % (goal, task, word, held, WAIT_STALE_S))
+        return
+    if not full:  # G-0706c (E37-02): no full table and no older wait ahead: the line never prints `0 of 5 ... held by none` beside a refusal
+        say(LINE_NEXT % (goal, task, word, WAIT_NEXT))
         return
     say(LINE_FULL_ONCE % (goal, task, word, open_count(root), MAX_OPEN, held, PASSES_BEFORE_PARK))
 
@@ -635,17 +657,17 @@ def diagnose(root, goal, task, reason) -> str | None:
 
 GAP_VOTE_REASONS = ("fix_cap", "leftover")  # the waits whose answer is a gap row (the same two words as `panelstep.GAP_REASONS`)
 WORD_CANNOT_MOVE = "gap_slots_full"
-LINE_CANNOT_MOVE = "Vote skipped: goal %s task %s waits for a free gap row (%d of %d open, held by %s). It is voted when a slot frees."
 
 
 def say_cannot_move_once(root, goal, task, out) -> bool:
-    """G-0694b (e2e35 S3-03: `Vote skipped` x12 for one goal): say `LINE_CANNOT_MOVE` once for this wait and holders, across passes and programs
-    (the record is a file, `said_change`); again only when the holders change. True when said. Never raises."""
+    """G-0694b (e2e35 S3-03: `Vote skipped` x12 for one goal): say `cannot_move_line` once for this wait and state, across passes and programs
+    (the record is a file, `said_change`); again only when the line or the holders change. G-0706c: the line names the true cause, not
+    `held by none`. True when said. Never raises."""
     try:
-        held = holders(root)
-        if not said_change(root, "skip %s %s" % (goal, task), held):
+        line = cannot_move_line(root, goal, task)
+        if not said_change(root, "skip %s %s" % (goal, task), line + "|" + holders(root)):
             return False
-        out(LINE_CANNOT_MOVE % (goal, task, open_count(root), MAX_OPEN, held))
+        out(line)
         return True
     except Exception:  # noqa: BLE001
         return False
@@ -688,16 +710,14 @@ def _key(goal, task, reason) -> str:
     return "%s %s %s" % (goal, task, reason)
 
 
-def older_waiter(root, goal, task, reason) -> bool:
-    """G-0681c (RB-26): True when another task has waited longer for a free gap row (`take` stamps `since`, the first pass of its wait) and still
-    waits (its task needs the owner or failed). A freed slot goes to the OLDEST waiting task first, as a ticket queue serves its oldest ticket
-    and as a work queue ages its items so none starves. A task that has no record yet is the newest. Reads only; never raises."""
+def _blocker(root, goal, task, reason):
+    """The key (`G T reason`) of the older live wait that goes first, or None. See `older_waiter`. Never raises."""
     try:
         from umwayi import goalstate as gs
         data = waits(root)
         mine = data.get(_key(goal, task, reason), {})
         mine_since = mine.get("since") if isinstance(mine.get("since"), int) else None
-        for key, got in data.items():
+        for key, got in sorted(data.items(), key=lambda kv: (kv[1].get("since") if isinstance(kv[1].get("since"), int) else 0, kv[0])):
             parts = key.split(" ", 2)
             if key == _key(goal, task, reason) or len(parts) != 3 or got.get("word") != FULL or not isinstance(got.get("since"), int):
                 continue
@@ -708,10 +728,60 @@ def older_waiter(root, goal, task, reason) -> bool:
             if _unfed(root, parts, got):
                 drop(root, *parts)  # G-0694b (S3-02, S2-02): a wait that can never be fed holds no line
                 continue
-            return True
+            return key
     except Exception:  # noqa: BLE001  no answer: the old order
         pass
-    return False
+    return None
+
+
+def older_waiter(root, goal, task, reason) -> bool:
+    """G-0681c (RB-26): True when another task has waited longer for a free gap row (`take` stamps `since`, the first pass of its wait) and still
+    waits (its task needs the owner or failed). A freed slot goes to the OLDEST waiting task first, as a ticket queue serves its oldest ticket
+    and as a work queue ages its items so none starves. A task that has no record yet is the newest. Reads only; never raises."""
+    return _blocker(root, goal, task, reason) is not None
+
+
+def behind(root, goal, task, reason) -> str | None:
+    """G-0705h (E37-02): `G T (word)` of the older wait that a refusal waits behind, or None. Names the true cause of a refusal when no row holds a slot."""
+    key = _blocker(root, goal, task, reason)
+    if key is None:
+        return None
+    return "%s %s (%s)" % tuple(key.split(" ", 2))
+
+
+WAIT_BEHIND = "waits behind older %s, which is fed first"
+WAIT_NEXT = "waits for the next pass to take it (no gap row is held and no older wait is ahead)"
+WAIT_FULL = "waits for a free gap row (%d of %d open, held by %s)"
+
+
+def wait_clause(root, goal, task, word) -> str:
+    """G-0706c (E37-02): the one sentence that says WHY a task waits for a gap row, so no line prints `0 of 5 open, held by none` beside a refusal.
+    A full table names its holders; no full table and an older wait ahead names that wait (head of line, `behind`); neither is the next pass
+    (the refusal was a moment ago). Fixed words, ids and numbers. Reads only; never raises."""
+    try:
+        if not is_full(root):
+            older = behind(root, goal, task, word)
+            return WAIT_BEHIND % older if older else WAIT_NEXT
+        return WAIT_FULL % (open_count(root), MAX_OPEN, holders(root))
+    except Exception:  # noqa: BLE001  a notice never fails for this
+        return WAIT_FULL % (MAX_OPEN, MAX_OPEN, "unknown")
+
+
+def cannot_move_line(root, goal, task, word=None) -> str:
+    """G-0706c (E37-02): the `Vote skipped` line of a wait whose vote can change nothing yet, with the true cause (`wait_clause`). The word is the
+    task's own reason unless given. Never raises."""
+    try:
+        if word is None:
+            from umwayi import goalstate as gs
+            try:
+                word = gs.read_task(Path(root), goal, task).get("reason") or ""
+            except Exception:  # noqa: BLE001  no record of the task: the table alone says it
+                word = ""
+        clause = wait_clause(root, goal, task, word)
+        tail = "that wait is fed or skipped" if clause.startswith("waits behind") else "the next pass takes it" if clause == WAIT_NEXT else "a slot frees"
+        return "Vote skipped: goal %s task %s %s. It is voted when %s." % (goal, task, clause, tail)
+    except Exception:  # noqa: BLE001
+        return "Vote skipped: goal %s task %s waits for a gap row. It is voted when a slot frees." % (goal, task)
 
 
 def _unfed(root, parts, got) -> bool:
@@ -722,7 +792,12 @@ def _unfed(root, parts, got) -> bool:
     try:
         if closed_gap(root, title(parts[0], parts[1], parts[2])):
             return True
-        return got.get("passes", 0) >= PASSES_BEFORE_PARK and not held_rows(root)
+        if held_rows(root):
+            return False
+        last = got.get("last") if isinstance(got.get("last"), int) else got.get("since")
+        # G-0705h (E37-02): a head that is not taken again within WAIT_STALE_S loses its place at once (head of line blocking: a consumer that
+        # does not come forward within its timeout is skipped, as a visibility timeout returns a message); it stays recorded
+        return got.get("passes", 0) >= PASSES_BEFORE_PARK or int(time.time()) - last > WAIT_STALE_S
     except Exception:  # noqa: BLE001  no answer: the old order
         return False
 
@@ -757,7 +832,7 @@ def take(root, goal, task, reason, word, tip=None) -> int | None:
     old = data.get(_key(goal, task, reason), {})
     passes = old.get("passes", 0) + 1 if old.get("word") == word else 1
     since = old.get("since") if old.get("word") == word and isinstance(old.get("since"), int) and not isinstance(old.get("since"), bool) else int(time.time())
-    data[_key(goal, task, reason)] = {"word": word, "passes": min(passes, 10000), "tip": tip if tip is not None else old.get("tip", ""), "since": since}
+    data[_key(goal, task, reason)] = {"word": word, "passes": min(passes, 10000), "tip": tip if tip is not None else old.get("tip", ""), "since": since, "last": int(time.time())}
     return passes if _save(root, data) else None
 
 
@@ -779,6 +854,7 @@ LINE_PARKED = "Gap row %s parked (%s): no progress for %d min over %d passes, so
 # PASSES_BEFORE_PARK passes is parked. Method of a queue with a max receive count (SQS `maxReceiveCount`): the count is of deliveries, not of clock time.
 PASS_S = 60
 PASSES_BEFORE_PARK = 8
+WAIT_STALE_S = 300  # G-0705h: an older wait that no pass took for this long, while no row holds a slot, does not hold the line
 # G-0694b (e2e35 S3-03: 11 rows parked after 8 passes before goal creation, which takes 3 rows a pass, reached them): a row ages only while it is
 # among the first DELIVER_WINDOW rows goal creation picks next (`goal._next_row` order). SQS counts `maxReceiveCount` in deliveries: a message
 # that was never delivered has count 0. Linux CFS and Kubernetes priority with aging give every item its turn; a row behind the window waits

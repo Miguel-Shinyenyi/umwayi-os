@@ -59,7 +59,7 @@ class CapTests(ProxyBase):
         self.assertEqual(self.up.seen, [])
 
     def test_rotating_run_words_meets_the_word_limit(self):
-        self.proxy.max_calls = 10_000
+        self.proxy.max_calls, self.proxy.run_calls = 10_000, bp.RUN_CALLS  # G-0706a: the proxy has no caps by default, so this test asks for the run cap by number
         for i in range(bp.MAX_RUNS):
             self.assertIsNone(self.proxy.reserve_call(f"w{i}"))
         self.assertEqual(self.proxy.reserve_call("one-more"), (429, bp.LINES["run_cap"]))
@@ -165,7 +165,8 @@ class StopWatcherTests(unittest.TestCase):
                     break
                 time.sleep(0.01)
             self.assertEqual(Path(stop).read_text(encoding="utf-8"), "Bedrock: stop, test")
-        self.assertIn("call caps 600 a slice, 150 a run", lines[0])
+        # G-0706a (E37-17): the owner's open budget mode limits nothing, so the proxy has no call cap by default and the line says so
+        self.assertIn("no call cap of its own", lines[0])
 
     def test_the_ledger_spend_of_a_root_with_no_files_is_zero(self):
         self.assertEqual(container.ledger_spend(tempfile.mkdtemp()), 0)

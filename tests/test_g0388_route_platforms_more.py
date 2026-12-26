@@ -65,7 +65,7 @@ class ArgvTests(unittest.TestCase):
         self.assertEqual(routeplatform.exec_argv("vibe", "/x/vibe", "P"),
                          ["/x/vibe", "--trust", "--approval-policy", "ask", "--output", "json", "-p", "P"])
         self.assertEqual(routeplatform.exec_argv("vibe", "/x/vibe", "P", UUID1, True, write=True),
-                         ["/x/vibe", "--trust", "--auto-approve", "--output", "json", "--resume", UUID1, "-p", "P"])
+                         ["/x/vibe", "--trust", "--auto-approve", "--output", "streaming", "--resume", UUID1, "-p", "P"])  # E37-08: a resumed turn prints this turn only
 
     def test_antigravity_is_the_program_agy_in_plan_mode_for_a_reader(self):
         self.assertEqual(routeplatform.exec_argv("antigravity", "/x/agy", "P"),

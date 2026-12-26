@@ -142,6 +142,30 @@ def mark_out(root, name, day=None, until=None, now=None, window=None) -> bool:
     return isinstance(name, str) and _NAME.fullmatch(name) is not None and set_mark(root, LIMIT_FILE, "names", name, until, day, now, window)
 
 
+PLATFORM_LIMIT_FILE = ".umwayi/platforms-at-limit.json"  # G-0705k (E37-13): a usage limit of one login is held by the platform and provider, whatever the model
+
+
+def _platform_key(platform, provider) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]", "_", f"{platform}.{provider or 'any'}")[:64]
+
+
+def platform_limited(root, loaded=None, now=None) -> set:
+    """G-0705k (E37-13, e2e37: u-vibe-build was drawn as a swap target at 10:49:40 while judge u-vibe was at its usage limit until 11:42): the
+    names of every agent of a platform and provider that a usage limit (`mark_out_shared`) holds out now, whatever its model. Reads only;
+    unreadable: none."""
+    try:
+        t = time.time() if now is None else now
+        live_keys = {k for k, until in read_until(root, PLATFORM_LIMIT_FILE, "names").items() if until > t}
+        if not live_keys:
+            return set()
+        if loaded is None:
+            from umwayi import agents
+            loaded = agents.load(Path(root))
+        return {a.name for a in loaded if _platform_key(a.platform, getattr(a, "provider", None)) in live_keys}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 def mark_out_shared(root, name, day=None, until=None, now=None, window=None) -> bool:
     """G-0686d (R1-23, e2e 34: u-agy-build hit its limit and u-agy was drawn as a judge nine minutes later, 34 s wasted): a usage limit is the
     quota of one login and model, not of one agent name. Marks `name` as `mark_out` does, then every other agent of the same platform, provider
@@ -155,6 +179,7 @@ def mark_out_shared(root, name, day=None, until=None, now=None, window=None) -> 
         loaded = agents.load(Path(root))
         me = agents.find(loaded, name)
         if ok and back and back > t:
+            set_mark(root, PLATFORM_LIMIT_FILE, "names", _platform_key(me.platform, me.provider), until=back, now=t)  # G-0705k (E37-13)
             for a in loaded:
                 if a.name != name and a.platform == me.platform and a.provider == me.provider and a.model == me.model and a.models == me.models:
                     set_mark(root, LIMIT_FILE, "names", a.name, until=back, now=t)
@@ -187,7 +212,23 @@ def out_today(root, day=None, now=None) -> set:
             names = names | {a.name for a in agents.load(Path(root)) if a.platform in helpers}
         except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
             pass
-    return names
+    return names  # G-0707a: a usage limit only; a route pause is no usage limit (see `draw_gone`)
+
+
+def draw_gone(root, kind, now=None, loaded=None) -> set:
+    """G-0707a (E37-13, L1): the ONE decider of who is left out of a draw of `kind` (builder, tester, guide, judge): usage limits (`out_today`), a
+    platform at its usage limit (`platform_limited`), agents cooling or not ready (`cooling`), unproven guides of the day (`guides_blocked`, guide
+    only) and every Bedrock agent while the route is paused (`route_paused_names`). Every draw path reads it. A route pause is not a usage limit:
+    it leaves agents out of the draw only and never counts as a judge at its limit. Never raises."""
+    try:
+        gone = set(out_today(root, now=now))
+        gone |= guides_blocked(root) if kind == "guide" else set()  # G-0524
+        gone |= cooling(root, now)  # G-0575: every role
+        gone |= platform_limited(root, loaded, now)  # G-0705k (E37-13)
+        gone |= route_paused_names(root, now)  # G-0706a (NEW-A-01)
+        return gone
+    except Exception:  # noqa: BLE001
+        return set()
 
 
 def fits(agent, kind) -> bool:
@@ -596,8 +637,7 @@ def eligible(root, kind, environ=None, now=None) -> list:
         loaded = agents.load(Path(root))
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
         return []
-    gone = out_today(root) | (guides_blocked(root) if kind == "guide" else set())  # G-0524
-    gone |= cooling(root, now)  # G-0575: every role
+    gone = draw_gone(root, kind, now, loaded)  # G-0707a: the one decider
     out = []
     for a in loaded:
         if a.name in gone or not fits(a, kind) or not clienable.agent_is_on(a.platform, environ, getattr(a, "provider", None)):
@@ -631,7 +671,7 @@ def pool_counts(root, kind, environ=None, now=None) -> tuple:
         loaded = agents.load(Path(root))
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
         return 0, 0, {}
-    out, cool = out_today(root), cooling(root, now)
+    out, cool = out_today(root) | platform_limited(root, loaded, now) | route_paused_names(root, now), cooling(root, now)  # G-0707a: the same bench as `draw_gone`
     blocked = guides_blocked(root) if kind == "guide" else set()
     why, drawn = {}, 0
     for a in loaded:
@@ -690,8 +730,7 @@ def pool(root, kind, listed, environ=None, now=None) -> tuple:
     names = [n for n in (listed or ()) if isinstance(n, str)]
     if not names:
         return ()
-    gone = out_today(root) | (guides_blocked(root) if kind == "guide" else set())  # G-0524
-    gone |= cooling(root, now)  # G-0575: an agent with a readiness mark is not drawn for any role
+    gone = draw_gone(root, kind, now)  # G-0707a: the one decider (usage limit, platform limit, cooling, route pause)
     env = os.environ if environ is None else environ
     gone = gone | switched_off(root, names, environ)  # G-0565: an agent whose CLI switch is off is not drawn from the owner's list either
     extra = [n for n in eligible(root, kind, environ, now) if n not in names] if len(names) >= 2 and str(env.get(ALL_ENV, "")).strip() == "1" else []
@@ -771,10 +810,48 @@ def bedrock_names(root) -> frozenset:
         return frozenset()
 
 
+ROUTE_PAUSE_FILE = ".umwayi/bedrock-route-pause.json"  # G-0706a (NEW-A-01, NEW-C-01): the deadline of a throttled Bedrock route, shared by every loop process of the root
+
+
+def route_pause_read(root) -> tuple:
+    """`(until, level)` of the shared Bedrock route pause: the return epoch (0 when none or cleared) and how many pauses followed each other with no
+    answer 200 between them. Reads only; unreadable: `(0, 0)`."""
+    try:
+        data = json.loads((Path(root) / ROUTE_PAUSE_FILE).read_text(encoding="utf-8"))
+        until, level = data.get("until"), data.get("level")
+        ok = lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 0  # noqa: E731
+        return (until if ok(until) else 0, level if ok(level) else 0)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return (0, 0)
+
+
+def route_pause_write(root, until, level) -> bool:
+    try:
+        path = Path(root) / ROUTE_PAUSE_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fsutil.atomic_write(path, (json.dumps({"until": int(until), "level": int(level)}, sort_keys=True) + "\n").encode("utf-8"), 0o600)
+        return True
+    except (OSError, UmwayiError, ValueError):
+        return False
+
+
+def route_paused(root, now=None) -> bool:
+    """True while a Bedrock route pause runs: its deadline is later than `now`. Reads only."""
+    return route_pause_read(root)[0] > (time.time() if now is None else now)
+
+
+def route_paused_names(root, now=None) -> frozenset:
+    """G-0706a (NEW-A-01, e2e37 lines 422 and 458: two goals drew Bedrock builders while the route was paused for 30 minutes and sat still): the
+    Bedrock agents are out of every draw while the route pause runs; the other platforms build. Empty when no pause runs."""
+    return bedrock_names(root) if route_paused(root, now) else frozenset()
+
+
 def bedrock_clear(root, today=None) -> bool:
     """True only when a credit reading exists and the Bedrock credits are above the 5 percent stop (`bedrockgate.check` says None). No reading,
     a broken file or a stop gives False: nothing is preferred then. Reads files of the root; no network, no AWS call."""
     try:
+        if route_paused(root):
+            return False  # G-0706a (NEW-A-01): no Bedrock preference while the route is paused
         from umwayi import bedrockgate, budget, credits
         day = today or time.strftime("%Y-%m-%d", time.gmtime())
         return bedrockgate.check(credits.read(Path(root)), budget.read_ledger(Path(root)), day, budget.harness_names(Path(root))) is None

@@ -35,6 +35,7 @@ class Jam(Deadlock):
 
     def test_a_live_older_waiter_still_goes_first(self):  # the ticket order stays (RB-26)
         self.old_waiter(passes=1)
+        gapfeed.take(self.root, "G-M0111", "T-01", "failed_builder", gapfeed.FULL)  # G-0705h: a live head was taken a moment ago
         with mock.patch("umwayi.goalstate.read_task", return_value={"state": "failed"}):
             self.assertIsNone(gapfeed.feed_failed(self.root, "G-M0222", "T-01", "builder", False, self.when))
             self.assertIsNotNone(gapfeed.feed_failed(self.root, "G-M0111", "T-01", "builder", False, self.when))

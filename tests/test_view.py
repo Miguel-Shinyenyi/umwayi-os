@@ -837,7 +837,7 @@ class ExitTests(Case):
         before = self.w.tree()
         self.run_ok()
         after = self.w.tree()
-        changed = {k for k in set(before) | set(after) if before.get(k) != after.get(k)} - {".umwayi/logbook.lock"}
+        changed = {k for k in set(before) | set(after) if before.get(k) != after.get(k)} - {".umwayi/logbook.lock", ".umwayi/logbook.verified"}  # E36-34: the chained write keeps its checked-part cache
         self.assertEqual(changed, {"LOGBOOK.md", ".umwayi/logbook.sha256", SNAP})
 
     def test_it_changes_no_other_file_even_with_the_kill_switch_on_and_a_schedule(self):
@@ -845,7 +845,7 @@ class ExitTests(Case):
         before = self.w.tree()
         self.run_ok()
         after = self.w.tree()
-        changed = {k for k in set(before) | set(after) if before.get(k) != after.get(k)} - {".umwayi/logbook.lock"}
+        changed = {k for k in set(before) | set(after) if before.get(k) != after.get(k)} - {".umwayi/logbook.lock", ".umwayi/logbook.verified"}  # E36-34
         self.assertEqual(changed, {"LOGBOOK.md", ".umwayi/logbook.sha256", SNAP})
         self.assertEqual(self.w.read()["kill_switch"], "on")
 

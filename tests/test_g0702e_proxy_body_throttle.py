@@ -120,7 +120,7 @@ class ThrottleTests(ProxyBase):
         self.make(upstream=("127.0.0.1", self.up.port, False), fold_s=300, throttle_retries=0, clock=lambda: self.t[0], sleep=self.nap)
         self.up._seq = [429]
         self.call(f"/model/{GPT_PATH}/converse")
-        self.proxy.max_calls = 1
+        self.proxy.max_calls = 1  # G-0706a: the proxy has no cap by default; this test asks for one by number to check the `own cap` count
         self.call(f"/model/{GPT_PATH}/converse")
         self.proxy.flush_summary()
         text = "\n".join(self.logs)

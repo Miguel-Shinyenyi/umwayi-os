@@ -22,6 +22,7 @@ from deploy import judgecache, judgelimit, judgeprime, judgeslice, shadow
 from umwayi import failurectx, limitwindows, panel, verdictwhy
 
 NO_ANSWER_PLATFORMS = ("copilot", "codex")  # G-0672: platforms whose bad exit with no reply is labelled `no answer`
+LINE_SILENT_ASK = "Panel judge %s: silent ask, cause %s, %s s."  # G-0706b (E37-12): one line per silent ask, with the cause word of the results table and the seconds
 LINE_UNCLEAR = "gave no verdict line, counted as an abstention (unclear), another helper is asked in its place"  # G-0681d (e2e33: u-codex counted as reject four times): a silent judge is an abstention, never a reject
 LINE_FIRST_UNCLEAR = "gave no verdict line on this ask, it is asked again before its vote counts"  # G-0618: counted only after the last ask
 LINE_SLOW_START = "Panel judge %s: no output at all in %s s (slow_start), the run is cut."  # G-0486
@@ -90,6 +91,7 @@ LINE_SLOW_PRIMER = "Panel judge %s: its primer took %s s and ended in a refusal,
 LINE_SLOW_PRIMER_LIMIT = "Panel judge %s: its primer took %s s and ended in a usage limit, the judge is out for this slice."  # G-0647 (e2e29)
 LINE_RESET_CUT = "Panel judge %s: its limit text names a reset in %s h, longer than the cap, so it is out for %s h and then probed again."  # G-0686d (R1-22)
 LINE_LOGBOOK_BUSY = "Panel judge %s: logbook_busy, the run ended but its end record met the logbook lock after %s s (no fault of the judge, nobody is benched)."  # G-0686d (R2-14)
+LINE_LOGBOOK_HOLDER = "Panel judge %s: logbook_busy, the run ended but its end record met the logbook lock after %s s, held by %s (no fault of the judge, nobody is benched)."  # E37-11 (E36-34)
 LINE_REFUSED = "Panel judge %s: its run was refused by agent run (%s)."  # G-0472: a fixed word of `verdictwhy.REFUSAL_WORDS`, never the sentence
 
 
@@ -181,6 +183,7 @@ class JudgeLog:
         self.per, self.mark = {}, judgecache.reused()  # G-0640 (f): asks per judge in this vote; the cache reuses at its start
         self.retry, self.retried, self._again = retry, set(), None  # G-0415: one more ask per silent judge per vote
         self.reasoned = set()  # G-0702d: judges asked once for the reason of a reject in this vote
+        self.noreason = set()  # G-0705k: judges whose reject stayed without a reason after the second ask (unclear, but they did answer)
         self.unavailable, self.one_word = set(), set()  # G-0446: judges out for this vote; judges asked for one word
         self.subject = ""  # G-0681d (N7-C6): what the vote is on, from the first fixed lines of the prompt, said at the end of the lines that name no verdict
         self.silent = set()  # G-0681d: judges that gave no usable answer in this vote: an abstention, re-asked on another helper
@@ -232,7 +235,9 @@ class JudgeLog:
         try:
             if self.last.get(agent) is not None and agent not in self.silent and (agent in self.retried or agent in self.one_word):
                 judgeslice.remember_shape(root, agent, "reminder")  # G-0681d (N7-C3): it answered only after a repair
-            if agent in self.silent:
+            if agent in self.noreason:  # G-0705k (E37-16, e2e37: u-codex benched for an hour after three reasonless rejects): an answer, so the silent count starts again
+                judgeslice.answered(root, agent)
+            elif agent in self.silent:
                 n = judgeslice.silent(root, agent)
                 if n >= judgeslice.SILENT_LIMIT and judgelimit.mark(root, agent, until=int(time.time()) + SILENT_OUT_S, now=time.time()):
                     self.out(LINE_SILENT_OUT % (agent, n))
@@ -271,7 +276,10 @@ class JudgeLog:
                 word = "timeout" if agent in self.timed else "exit_nonzero"  # G-0666b: e2e 31 said `timeout` for an empty reply that left no verdict (exit 3): one cause word per run, from the exit class
             else:
                 word = "unclear"
-            agentresults.record(root, agent, "judge", word, time.monotonic() - began)
+            took = time.monotonic() - began
+            agentresults.record(root, agent, "judge", word, took)
+            if word != agentresults.OK:
+                self.out(LINE_SILENT_ASK % (agent, word, round(took, 1)))  # G-0706b (E37-12): e2e37 said five judges silent and nothing of why
         except Exception:  # noqa: BLE001  a record never breaks a vote
             pass
 
@@ -359,6 +367,7 @@ class JudgeLog:
             if not self._no_reason(text, found[-1]):
                 return text
         self.out(LINE_NO_REASON % agent + self._on())
+        self.noreason.add(agent)  # G-0705k (E37-16): it answered; the unclear count stands (G-0702d) but the judge is not benched for it
         return self._abstain(agent)
 
     def _short(self, root, agent, nonce, tail) -> str | None:
@@ -509,7 +518,8 @@ class JudgeLog:
                 self.bad.pop(agent, None)
                 self.unavailable.add(agent)
                 self._again = None
-                self.out(LINE_LOGBOOK_BUSY % (agent, took) + self._on())
+                holder = (shadow.last_outcome() or {}).get("holder")
+                self.out((LINE_LOGBOOK_HOLDER % (agent, took, holder) if holder else LINE_LOGBOOK_BUSY % (agent, took)) + self._on())
                 return
             self.last[agent] = None
             note = shadow.last_outcome()
@@ -617,6 +627,18 @@ class JudgeLog:
                                 code=code if isinstance(code, int) else None, seconds=took, limit=limit)
         except Exception:  # noqa: BLE001  a line about a judge never breaks a vote
             pass
+
+    def next_vote(self) -> None:
+        """G-0706b (E37-12, e2e37 10:48:25: five judges silent in 16 asks): one JudgeLog serves every row of a queue pass, so a judge that was out for the
+        first row stayed out for all later ones, and each later call still counted as one more silent vote (`_streak`) with no ask at all. A new row is a new
+        vote: the per vote sets start again. The files (`judgeslice`, `judgelimit`) keep what is out for the slice or the hour. Never raises."""
+        for name in ("unavailable", "silent", "slow", "hard", "timed", "retried", "one_word", "reasoned", "noreason", "noted"):
+            try:
+                getattr(self, name).clear()
+            except Exception:  # noqa: BLE001
+                pass
+        self.bad.clear()
+        self._again = None
 
     def expect(self, *agents) -> None:
         """G-0654: name the judges of a round before they run, in the order the vote says them. Never raises."""

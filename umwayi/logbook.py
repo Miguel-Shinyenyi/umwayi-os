@@ -50,6 +50,7 @@ import os
 import re
 import signal
 import stat
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -73,6 +74,8 @@ RECORD_NAME = "logbook.sha256"
 LOCK_NAME = "logbook.lock"
 PENDING_NAME = "logbook.pending"
 LOCK_WAIT_SECONDS = 3.0  # how long a write waits for another writer
+LOCK_HOLD_NOTE_SECONDS = 5.0  # E36-34: a lock held longer than this prints one fixed line on standard error that names the step
+VERIFIED_NAME = "logbook.verified"  # E36-34: size, hash, newest date and newest Chain value of the part of the logbook that a write already checked
 _LOCK_POLL_SECONDS = 0.02
 READ_SETTLE_SECONDS = 1.0  # how long a reader waits for a write it saw half way to settle
 
@@ -778,15 +781,22 @@ def _unchanged(root: Path, data: bytes | None) -> bool:
 
 def _holder(fd: int) -> str:
     try:
-        words = os.pread(fd, 64, 0).decode("ascii", "replace").split()
+        raw = os.pread(fd, 64, 0).decode("ascii", "replace")
     except OSError:
         return "PID unknown"
-    return f"PID {words[0]}" if words and words[0].isdigit() else "PID unknown"
+    words = raw.split()
+    step = raw[32:52].strip() if raw[31:32] == " " else ""  # a line that ends at column 31 (a writer without a step) leaves old text behind it; E37-11: the step the holder named in its fixed width line (`_lock` writes it); an older line has none
+    if words and words[0].isdigit():
+        return f"PID {words[0]}, step {step}" if re.fullmatch(r"[a-z_]{1,20}", step) else f"PID {words[0]}"
+    return "PID unknown"
 
 
 @contextmanager
-def _lock(root: Path):
-    """fcntl.flock on .umwayi/logbook.lock for the whole block. The kernel lets go when the holder dies."""
+def _lock(root: Path, step: str = "write"):
+    """fcntl.flock on .umwayi/logbook.lock for the whole block. The kernel lets go when the holder dies.
+
+    E36-34 (e2e36: judges met `logbook_busy`): the time the lock is held is measured. Above LOCK_HOLD_NOTE_SECONDS one fixed line names the
+    step and the seconds on standard error (no entry text, no path), so a slow holder is seen and not guessed."""
     state_dir = Path(root) / STATE_DIR
     if state_dir.is_symlink() or (state_dir.exists() and not state_dir.is_dir()):
         raise UmwayiError("logbook: .umwayi must be a normal folder")
@@ -841,10 +851,19 @@ def _lock(root: Path):
     try:
         pid, start = _writer()
         try:
-            os.pwrite(fd, f"{pid:>10} {start:>20}\n".encode("ascii"), 0)  # fixed width: names the holder in messages
+            os.pwrite(fd, f"{pid:>10} {start:>20} {step[:20]:<20}\n".encode("ascii", "replace"), 0)  # fixed width: names the holder and its step in messages
         except OSError:
             pass
-        yield
+        held_from = time.monotonic()
+        try:
+            yield
+        finally:
+            held = time.monotonic() - held_from
+            if held > LOCK_HOLD_NOTE_SECONDS:
+                try:
+                    sys.stderr.write(f"logbook: the lock was held {held:.1f} s by {step}\n")
+                except (OSError, ValueError):
+                    pass
     finally:
         os.close(fd)  # lets go of the lock
 
@@ -908,6 +927,68 @@ def _recover(root: Path, when: str) -> str | None:
 # ------------------------------------------------------------------ append
 
 
+def verified_path(root: Path) -> Path:
+    return Path(root) / STATE_DIR / VERIFIED_NAME
+
+
+def _read_verified(root: Path):
+    """(size, sha256 hex, newest date, newest Chain value) of the checked part, or None. Never raises."""
+    try:
+        fd = _no_follow(verified_path(root), os.O_RDONLY)
+        try:
+            raw = os.read(fd, 512)
+        finally:
+            os.close(fd)
+        size, digest, date, chain = raw.decode("ascii").split()
+        if not (size.isdigit() and _HEX.fullmatch(digest) and _HEX.fullmatch(chain) and real_date(date)):
+            return None
+        return int(size), digest, date, chain
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+
+
+def _write_verified(root: Path, size: int, digest: str, date: str, chain: str) -> None:
+    """Remember what a finished write checked. A failure only costs the next write a full check, so it is not raised."""
+    try:
+        atomic_write(verified_path(root), f"{size} {digest} {date} {chain}\n".encode("ascii"))
+    except (OSError, UnicodeEncodeError):
+        pass
+
+
+def _verified_tail(root: Path, data: bytes, when: str):
+    """E36-34: the full check of a logbook reads and parses every entry under the lock, so a long logbook holds the lock for seconds and other
+    writers meet `logbook_busy`. A write remembers the size and hash of the part it checked and its newest Chain value. When the first
+    `size` bytes still hash the same, only the entries after them are parsed and chained, and the answer is the same as the full check's.
+    Returns (the previous Chain value,) or None, and None on any doubt: the full check then runs and gives the real message."""
+    seen = _read_verified(root)
+    if seen is None or not data:
+        return None
+    size, digest, date, chain = seen
+    if size > len(data) or hashlib.sha256(data[:size]).hexdigest() != digest:
+        return None
+    if when < date:
+        return None  # the full check words the refusal
+    if size == len(data):
+        return (chain,)
+    try:
+        tail = data[size:].decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if not tail.startswith("\n## "):
+        return None
+    entries, problems = parse(HEADER + tail)
+    if problems or not entries:
+        return None
+    prev, last = chain, date
+    for p in entries:
+        if p.chain is None or p.chain != chain_value(prev, p.text) or p.entry.date < last:
+            return None
+        prev, last = p.chain, p.entry.date
+    if when < last:
+        return None
+    return (prev,)
+
+
 def _check_before_write(root: Path, when: str) -> tuple:
     """The shared checks for append and check_writable: the hash record, the format, the date, then the hash
     chain. Returns (the current bytes, the previous Chain value for the next entry or None)."""
@@ -916,6 +997,9 @@ def _check_before_write(root: Path, when: str) -> tuple:
     if state not in ("ok", "none"):
         raise UmwayiError("logbook: " + _STATE_MESSAGES[state])
     prev = None
+    fast = _verified_tail(root, data, when) if data else None
+    if fast is not None:
+        return data, fast[0]
     if data:
         text = _decode(data)
         entries, problems = parse(text)
@@ -1005,7 +1089,7 @@ def check_writable(root: Path, when: str) -> None:
     running agent is not stopped by something the next write would finish anyway.
     Used by `umwayi agent run` to stop an agent once the logbook can no longer record its checks.
     """
-    with _lock(root):
+    with _lock(root, "check_writable"):
         _recover(root, when)
         _check_before_write(root, when)
 
@@ -1013,12 +1097,14 @@ def check_writable(root: Path, when: str) -> None:
 def append(root: Path, entry: Entry) -> None:
     """Append one entry. Checked: lock, interrupted writes, hash record, format, date order."""
     block = render(entry)
-    with _lock(root):
+    with _lock(root, "append"):
         _recover(root, entry.date)
         data, prev = _check_before_write(root, entry.date)
         if prev is not None:
             block = render(entry, prev)  # chained: under the same lock and the same intent as every write
-        _write(root, data, block, "write", _record_value(root))
+        after = _write(root, data, block, "write", _record_value(root))
+        if prev is not None:
+            _write_verified(root, len(data or b"") + len(block.encode("utf-8")), after, entry.date, block.rstrip("\n").rsplit("\n", 1)[-1][len(CHAIN_PREFIX):])
 
 
 def append_with(root: Path, when: str, build) -> bool:
@@ -1028,7 +1114,7 @@ def append_with(root: Path, when: str, build) -> bool:
     the Entry to append (dated `when`) or None for nothing. So two writers that saw the same change before taking
     the lock write it once. Returns True if an entry was appended.
     """
-    with _lock(root):
+    with _lock(root, "append_with"):
         _recover(root, when)
         data, prev = _check_before_write(root, when)
         entries = [p.entry for p in parse(_decode(data))[0]] if data else []
@@ -1037,7 +1123,10 @@ def append_with(root: Path, when: str, build) -> bool:
             return False
         if not isinstance(entry, Entry) or entry.date != when:
             raise UmwayiError("logbook: internal check failed, nothing was written")
-        _write(root, data, render(entry, prev), "write", _record_value(root))
+        block = render(entry, prev)
+        after = _write(root, data, block, "write", _record_value(root))
+        if prev is not None:
+            _write_verified(root, len(data or b"") + len(block.encode("utf-8")), after, entry.date, block.rstrip("\n").rsplit("\n", 1)[-1][len(CHAIN_PREFIX):])
     return True
 
 

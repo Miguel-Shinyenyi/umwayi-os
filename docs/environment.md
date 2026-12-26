@@ -64,6 +64,7 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 
 ### Set by the loop for its children
 
+- `UMWAYI_RUN_ROLE`: the role (`guide`, `builder`, `tester` or another role word of 3 to 16 lower case letters) of the panel that a caller names when it starts `agent run`; `agents.py` writes it on the reserve entry as `; role NAME` (G-0706d, E37-24). The caller sets it. Default none.
 - `UMWAYI_ROW`: the platforms a busy role may go to, comma separated. The loop sets it at each helper start and removes it when there is none.
 - `UMWAYI_WORK_READER`: `1` starts a helper as a reader of the worktree lock. The loop sets it for helpers that only read.
 - `UMWAYI_FINAL_LOOK`: `1` marks the final look run in a log and for a test double. Nothing in umwayi reads it.

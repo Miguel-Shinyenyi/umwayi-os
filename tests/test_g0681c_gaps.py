@@ -197,7 +197,7 @@ class Rows(Base):
         fill(self.root, self.when)
         goal, task = self.wait()
         self.assertEqual(gapfeed.cannot_move(self.root, goal, task), "gap_slots_full")
-        line = gapfeed.LINE_CANNOT_MOVE % (goal, task, 5, 5, gapfeed.holders(self.root))
+        line = gapfeed.cannot_move_line(self.root, goal, task)
         self.assertTrue(line.startswith("Vote skipped: goal "))
 
     def test_rc15_with_a_free_slot_the_vote_is_taken(self):
@@ -222,6 +222,7 @@ class Rows(Base):
     def test_rb26_a_free_slot_is_kept_for_the_oldest_wait(self):
         with mock.patch.object(gapfeed.time, "time", return_value=1000):  # long ago: older than the real clock the newer wait is stamped with
             gapfeed.take(self.root, "G-M0111", "T-01", "failed_scope", gapfeed.FULL)
+        gapfeed.take(self.root, "G-M0111", "T-01", "failed_scope", gapfeed.FULL)  # G-0705h: a live head was taken a moment ago (a head not taken for WAIT_STALE_S is skipped)
         with mock.patch("umwayi.goalstate.read_task", return_value={"state": "failed"}):
             self.assertIsNone(gapfeed.feed_failed(self.root, "G-M0222", "T-01", "scope", False, self.when), "the newer wait leaves the slot")
             self.assertEqual(gapfeed.open_count(self.root), 0)

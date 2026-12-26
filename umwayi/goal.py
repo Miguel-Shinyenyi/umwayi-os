@@ -385,6 +385,75 @@ def _gap_first(row) -> bool:
     return gapfeed.MARK in row.title or gapfeed.BLOCKED_WORD in row.title
 
 
+def _gap_task_done(ctx, row) -> str | None:
+    """G-0706c (NEW-A-02, e2e37 lines 407 and 424: goals G-M0135 and G-M0136 were made for rows whose guide then found the work done): `merged` or
+    `dropped` when the task that a gap row names (`G T parked as W` or `G T gap_rows_blocked`) is already merged or dropped, else None. No record
+    of the task, or any doubt, is None (the parking of stale rows handles a goal that is gone). Reads only; never raises."""
+    try:
+        if gapfeed.MARK not in row.title and gapfeed.BLOCKED_WORD not in row.title:
+            return None
+        parts = row.title.split()
+        if len(parts) < 3 or not (gapfeed._ID[0].match(parts[0]) and gapfeed._ID[1].match(parts[1])):
+            return None
+        t = gs.read_task(ctx.root, parts[0], parts[1])
+        return "dropped" if t["dropped"] else "merged" if t["state"] == "merged" else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _files_on_main(root, files) -> str | None:
+    """The tip of `main` (12 characters) when every plain file in `files` is in that commit, else None. Reads git only; any doubt is None."""
+    try:
+        sha = gg.read_base(root)
+        if not files:
+            return None
+        for f in files:
+            if not gg.file_in_commit(root, sha, f):
+                return None
+        return sha
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def close_satisfied(ctx, goal, task) -> bool:
+    """G-0706c (NEW-C-06, e2e37 lines 160 to 166: G-M0083 got a 168 s builder run for a task the earlier run had found already satisfied, and the goal
+    was not closed): a `failed` task whose last cause is `already_done` (a build that changed nothing, every file the task lists there, every check that
+    umwayi can run passing) is re-checked against `main` with git alone: when every plain file the task lists is in the tip of `main`, the task is
+    recorded `merged (observed)` with that commit and no builder runs, as a task whose pull request was merged after it failed (`failed` to `merged`,
+    Q-0592). Returns True when the task was closed. Anything unreadable is False and the fix try starts as before. Never raises."""
+    try:
+        t = gs.read_task(ctx.root, goal, task)
+        if t["state"] != "failed" or t["dropped"] or t["reason"] != "empty":
+            return False
+        tv = gs.view(ctx.root).get(goal)
+        if tv is None or tv.tasks.get(task) is None or tv.tasks[task].cause != "already_done":
+            return False
+        packet = gp.packet_from_dict(t["packet"])
+        own = tuple(_project_own(ctx.root, goal, task))
+        files = [f for f in packet.files if isinstance(f, str) and f and f not in own]
+        if not files or any(f.endswith("/") for f in files):
+            return False  # a folder entry or nothing listed cannot be proved by name
+        sha = _files_on_main(ctx.root, files)
+        if sha is None:
+            return False
+        lock = _locked(ctx)
+        try:
+            gs.change_state(ctx.root, goal, task, "merged", "observed", when=ctx.when, now=ctx.now, commit=sha)
+        finally:
+            lock.__exit__(None, None, None)
+        ctx.say(f"Goal {goal} task {task}: the task is already satisfied on main (every file it lists is in commit {sha[:12]}), so it is closed as merged "
+                "(observed) and no builder runs.")
+        try:
+            gr.cleanup_merged(ctx.env(), goal, task, "observed")
+        except Exception:  # noqa: BLE001  the tree is cleaned up later
+            pass
+        return True
+    except gs.RecordFailed:
+        raise
+    except Exception:  # noqa: BLE001  any doubt keeps the fix try
+        return False
+
+
 def _row_of_module(row, module) -> bool:
     """Muse try 6, step 3 (Q-0554): True when the queue row is of the module: its title starts with the first word
     of the module name and a colon, without regard to case (`Shadow: ...` for `Shadow mode`), or its title or
@@ -479,6 +548,16 @@ HANDLED_WAIT = {
 }
 
 
+WAIT_BEHIND = "waits behind older %s, which is fed first"
+
+
+def _full_text(root, goal, task, word):
+    """G-0705h (E37-02): the wait sentence of a task that waits for a free gap row. When the table is not full, the cause is an older wait
+    (head of line), and the sentence names it; `0 of 5 open, held by none` never stands beside a refusal. G-0706c: one sentence for every line
+    (`gapfeed.wait_clause`), also the next pass when nothing refuses."""
+    return gapfeed.wait_clause(root, goal, task, word)
+
+
 def waiting_gap(root, goal, task, reason, environ=None):
     """G-0556: the sentence of a wait the panel took but that has no open gap row yet (`gapfeed.panel_wait`), else None. Fixed words and
     numbers only: `waits for a free gap row (5 of 5 open)`. Reads only; never raises."""
@@ -487,7 +566,7 @@ def waiting_gap(root, goal, task, reason, environ=None):
         if got is None:
             return None
         if got[0] == gapfeed.FULL:
-            return HANDLED_WAIT[got[0]] % (gapfeed.open_count(root), gapfeed.MAX_OPEN, gapfeed.holders(root))
+            return _full_text(root, goal, task, reason)
         return HANDLED_WAIT[got[0]] % (needsyou.recheck_count(root, goal, task, reason) or 0, needsyou.MAX_RECHECKS)
     except Exception:  # noqa: BLE001  a notice never fails for this
         return None
@@ -503,7 +582,7 @@ def failed_wait(root, goal, task, state, reason):
         got = gapfeed.failed_wait(root, goal, task, "failed_" + reason)
         if got is None or got[0] != gapfeed.FULL:
             return None
-        return HANDLED_WAIT[got[0]] % (gapfeed.open_count(root), gapfeed.MAX_OPEN, gapfeed.holders(root))
+        return _full_text(root, goal, task, "failed_" + reason)
     except Exception:  # noqa: BLE001  a notice never fails for this
         return None
 
@@ -516,6 +595,16 @@ def shadow_failed(root, goal, task, state, reason):
     Its gap row is open (`gapfeed.feed_failed`), or the row waits for a free slot or the next slice, when the loop feeds it again. Reads only;
     never raises."""
     try:
+        if state == "stopped" and gapfeed.shadow_on_root(root):  # G-0705g (E37-04): a stopped task is the panel's too: its leaf is refined or split, or a replan row is filed
+            if str(reason).split()[:1] in (["kill"], ["kill_switch"]):  # G-0706c: the task reason is `kill`, the cause word of the same stop is `kill_switch`
+                return None  # the kill switch is the owner's
+            from umwayi import treesync
+            leaf = treesync.leaf_of_goal(root, goal)
+            if leaf is not None:
+                return SHADOW_FAILED % ("leaf %s goes back to goal creation, which refines or splits it" % leaf)
+            row = treesync.replan_row(root, goal, task, reason)
+            return SHADOW_FAILED % (("replan row %s is with goal creation" % row.id) if row is not None
+                                    else "its replan row is filed on the next tree pass")
         if state != "failed" or not gapfeed.shadow_on_root(root):
             return None
         for word in ("failed_" + str(reason), "fix_cap"):
@@ -692,6 +781,8 @@ def _twin_in_work(ctx, row, planned, others):
     gap row that has the same cause word and the same files in the packet of its task, and a goal of it that waits or runs, else None. A row
     whose task or files cannot be read has no key and no twin. Reads only."""
     def key(r):
+        if gapfeed.BLOCKED_WORD in r.title:  # G-0706c (E37-21, e2e37: G-M0134, G-M0138, G-M0139 for Q-M0204, Q-M0260, Q-M0261): every `gap_rows_blocked` row asks for the one same
+            return (gapfeed.BLOCKED_WORD, ())  # act (free a held gap row), so rows of that word are one jam and one goal, whatever task each names
         if gapfeed.MARK not in r.title:
             return None
         head, _s, tail = r.title.partition(gapfeed.MARK)
@@ -768,6 +859,14 @@ def _next_row(ctx, sweep=False):
     for row in rows:
         if row.id in held and not sweep:
             continue
+        gone = _gap_task_done(ctx, row)  # G-0706c (NEW-A-02): the task the gap row is about is merged or dropped: no plan, no guide run
+        if gone is not None:
+            try:
+                taskqueue.close(ctx.root, row.id, ctx.when, reason=f"the task of this gap is {gone}, so nothing is left to plan")
+                ctx.say(f"Queue row {row.id} is closed: its task is {gone}. No plan was made.")
+            except (UmwayiError, OSError):
+                ctx.say(f"Queue row {row.id} is about a task that is {gone}, but could not be closed. It is passed over.")
+            continue
         if sweep and gapfeed.MARK not in row.title:
             continue
         if module is not None and not _row_of_module(row, module):
@@ -814,7 +913,7 @@ def _next_row(ctx, sweep=False):
             continue
         if sweep:
             continue
-        twin = _twin_in_work(ctx, row, planned, opened) if gapfeed.MARK in row.title else None
+        twin = _twin_in_work(ctx, row, planned, opened) if gapfeed.MARK in row.title or gapfeed.BLOCKED_WORD in row.title else None  # G-0706c: blocked rows too
         if twin is not None:  # G-0666d (B32): one goal per cause and files; this row is planned when the other goal is done
             key = (str(ctx.root), row.id, twin)
             if key not in _TWIN_SAID:
@@ -907,7 +1006,19 @@ def _say_off_module(ctx, off_module, module):
         return
     _OFF_SAID[key] = off_module
     ctx.say(f"{off_module} open queue row(s) are not of module {module}: nothing is planned from them. "
-            f"A row is marked for the module when its title starts with \"{_module_mark(module)}\".")
+            f"A row is marked for the module when its title starts with \"{_module_mark(module)}\". " + RETITLE_HINT)
+
+
+RETITLE_HINT = "To plan one, retitle it with that prefix; umwayi does not edit the rows of queue.md by itself."  # G-0706c (NEW-A-03, e2e37: `no open queue task row of module Shadow mode is left to plan` beside 412 untitled rows)
+
+
+def off_module_count(ctx, module) -> int:
+    """G-0706c (NEW-A-03): how many open rows are not of the module (untitled rows never join it), so the loop's `no row is left to plan` line names
+    them. Reads only; never raises."""
+    try:
+        return sum(1 for r in taskqueue.open_tasks(ctx.root) if not _row_of_module(r, module))
+    except Exception:  # noqa: BLE001
+        return 0
 
 
 def _owner_file_twice(ctx, counted) -> bool:
@@ -1061,6 +1172,17 @@ def _tree_lines(root, packets):
         return {}
 
 
+UNSET_PROPOSED = {"model": "chosen at approval (the builder's draw)", "effort": "chosen at approval (the builder's draw)",
+                  "budget": "set at approval (the task budget)"}
+
+
+def _unset(field, state) -> str:
+    """G-0706c (E37-14, NEW-A-12, e2e37: `model not set effort not set budget not set` on every new plan): a plan that waits is not approved, and the guide
+    does not choose a model, an effort or a budget: the approval does (the panel in shadow mode, from the builder draw). The line says where each one
+    comes from. A task that is approved or running keeps the plain `not set`."""
+    return UNSET_PROPOSED.get(field, "not set") if state == "proposed" else "not set"
+
+
 def _print_show(ctx, goal, proposal=None, builder=None, tester=None):
     g = gs.read_goal(ctx.root, goal)
     if g["approved"]:
@@ -1077,8 +1199,8 @@ def _print_show(ctx, goal, proposal=None, builder=None, tester=None):
     for p, t in _packets(ctx, goal):
         state = ("dropped" if t["dropped"] else t["state"]) if t else "proposed"
         own = _project_own(ctx.root, goal, p.id)
-        ctx.say(f"  {p.id}  {state}  {p.size} min  model {p.model or 'not set'}  effort {p.effort or 'not set'}  "  # G-0655: "not set", a word that says what it is
-                f"budget {str(p.budget_uu) + ' UU' if p.budget_uu is not None else 'not set'}",
+        ctx.say(f"  {p.id}  {state}  {p.size} min  model {p.model or _unset('model', state)}  effort {p.effort or _unset('effort', state)}  "  # G-0655: "not set", a word that says what it is
+                f"budget {str(p.budget_uu) + ' UU' if p.budget_uu is not None else _unset('budget', state)}",
                 f"    Goal: {p.goal}")
         for i, c in enumerate(p.checks, 1):
             ctx.say(f"    Check {i}: {c}")
@@ -2950,6 +3072,9 @@ def _fix_blocked_line(head, events, n, who=(None, None), shadow=False):
             return (f"{head}: a tool was blocked: {what}{by}: no rule of that platform matches the call, so the default {rules.ASK} applied "
                     "and no person is there to answer; the call never ran. The builder is out for the slice and the next try draws another.",)
         return (f"{head}: a tool was blocked: {what}{by}: no rule matched, so the default {rules.ASK} applies; the builder was told.",)
+    if goalfix.is_chain_block(b):  # G-0705a (E37-06): name the allowed form, not only that the builder was told
+        return (f"{head}: a tool was blocked: {what} by rule {b['rule']}{by}: the builder was told the allowed form, one command per call with no cd, "
+                "no pipe and no &&.",)
     return (f"{head}: a tool was blocked: {what} by rule {b['rule']}{by}: the builder was told.",)  # G-0696a (S2-04): the named form names the builder too
 
 

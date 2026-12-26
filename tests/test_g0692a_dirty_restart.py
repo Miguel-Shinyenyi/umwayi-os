@@ -6,6 +6,7 @@ reason in shadow mode); restarts that cannot be saved are bounded (`goalrun.NOT_
 line of two lanes is said once (`saidmemo`)."""
 from __future__ import annotations
 
+import subprocess
 import os
 import types
 import unittest
@@ -39,8 +40,11 @@ class DirtyRestart(FixCase):
         self.out.clear()
         o = self.passing_try(goal, 1)
         self.assertEqual((o.exit, o.state), (0, "in review"), self.out)
-        saved = gs.goal_dir(self.root, goal) / "T-01.outside" / "umwayi" / "piece1.py"  # a new file of the builder: saved whole
-        self.assertIn("x = 99", saved.read_text())
+        # G-0708: since G-0706e (the WIP commit) the builder's in-scope leftover is committed on the task branch when the try fails, so the tree
+        # is clean at the next try and nothing is moved to a `.outside` folder (that folder is for files the WIP commit may not take: see the stray tests)
+        self.assertFalse((gs.goal_dir(self.root, goal) / "T-01.outside" / "umwayi" / "piece1.py").exists())
+        wip = subprocess.run(["git", "-C", str(self.root), "log", "--format=%s", "--all", "--", "umwayi/piece1.py"], capture_output=True, text=True).stdout
+        self.assertIn("WIP", wip)
         self.assertEqual([(e["kind"], e["data"].get("result")) for e in self.tries(goal)], [("fix_try", "passed")])
 
     def test_a_failed_tests_tree_that_is_not_ours_still_refuses_not_counted(self):

@@ -509,9 +509,10 @@ class OpenCodeStarterRulesTest(unittest.TestCase):
             *[(f"permission {k}", perm(k), ASK, "oc-perm-ask")
               for k in ("edit", "delete", "move", "execute", "think", "fetch", "switch_mode", "other")],
             ("permission, a kind never seen", perm("brand_new"), ASK, None),
-            # Code Mode has no rule on purpose (OC15): Ask me first by default, so an owner's Yes can take effect
-            ("execute", tool("execute", code="1+1"), ASK, None),
-            ("execute with fetch", tool("execute", code="await fetch('http://x')"), ASK, None),
+            # Code Mode has no rule of its own on purpose (OC15). Since E37-09 the action is a shell call (type tool_shell), so the shell Ask
+            # rule answers here; the gate (run_check) asks again under tool_execute, so an owner's Yes for that type still takes effect.
+            ("execute", tool("execute", code="1+1"), ASK, "oc-ask-shell"),
+            ("execute with fetch", tool("execute", code="await fetch('http://x')"), ASK, "oc-ask-shell"),
             ("opencode_worktree_list", tool("opencode_worktree_list"), ASK, None),
             ("opencode_worktree_remove", tool("opencode_worktree_remove", directory="/x"), ASK, None),
             ("opencode_session_move", tool("opencode_session_move", directory="/x"), ASK, None),
@@ -631,7 +632,8 @@ class OpenCodePlantedFaultTests(unittest.TestCase):
         # and the reason it matters, with the real command: an owner's Yes for tool_execute is turned into Ask me first
         owner = ("\n  - id: owner-yes-execute\n    title: Code Mode is fine here\n    text: The owner allows Code Mode.\n"
                  "    cause: Test.\n    verdict: yes\n    matchers:\n      platform: opencode\n      type: tool_execute\n")
-        action = gate.generic_action("opencode", "execute", {"code": "1+1"})
+        # E37-09: generic_action gives tool_shell; run_check checks again under tool_execute, so that is the action an owner's Yes meets
+        action = dict(gate.generic_action("opencode", "execute", {"code": "1+1"}), type="tool_execute")
         good = decide(parse_rules(self.text + owner), action, today="2026-11-11")
         bad = decide(parse_rules(self.text + extra + owner), action, today="2026-11-11")
         self.assertEqual((good.answer, good.rule_id), (YES, "owner-yes-execute"))

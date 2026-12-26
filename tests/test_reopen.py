@@ -429,7 +429,7 @@ class HappyPathTests(ReopenCase):
                                               f"{D5} by Owner: New facts came in |  |  |\n")
         self.assertEqual(self.row("Q-0001"), "| Q-0001 | decision | Pick a name | answered |  | Use umwayi | 2026-11-03 |")
 
-        changed = {k for k in set(before) | set(snapshot(self.root)) if before.get(k) != snapshot(self.root).get(k)}
+        changed = {k for k in set(before) | set(snapshot(self.root)) if before.get(k) != snapshot(self.root).get(k)} - {".umwayi/logbook.verified"}  # E36-34: the chained write also keeps its checked-part cache beside the hash record
         self.assertEqual(changed, {"LOGBOOK.md", "queue.md", ".umwayi/logbook.sha256"})
 
         self.assertEqual(self.u("logbook", "verify").returncode, 0)

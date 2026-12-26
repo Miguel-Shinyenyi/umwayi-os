@@ -413,6 +413,7 @@ LINE_LOCK_RETRY = "Panel judge %s: the run lock was busy, so it is started once 
 LINE_LOCK_HOLDER = "Panel judge %s: the run lock is held by %s."  # G-0681d: said once per ask that is refused, with the note the holder left
 LOCK_WORDS = "holds the run lock"  # the words of umwayi/runlock.py BUSY_REASON, in the refusal of `agent run`
 _HOLDER = re.compile(r"Held by: ([^\n]{1,120}?)\.(?:\n|$)")
+LOGBOOK_HOLDER = re.compile(r"\((PID [0-9]{1,10}(?:, step [a-z_]{1,20})?)\) holds the logbook lock")  # E37-11: the holder of a busy logbook lock, from the refusal text
 
 
 def lock_busy(p) -> bool:
@@ -440,7 +441,7 @@ def _proc(root: str, helper: str, text: str):
     def go():
         return subprocess.run(judge_argv(root, helper), input=text, text=True,
                               capture_output=True, cwd=TOOL, timeout=ask_timeout(), check=False,
-                              env={**os.environ, "PYTHONPATH": TOOL, "UMWAYI_READ_RUN": "1", "UMWAYI_WORK_READER": "1"})
+                              env={**os.environ, "PYTHONPATH": TOOL, "UMWAYI_READ_RUN": "1", "UMWAYI_WORK_READER": "1", "UMWAYI_RUN_ROLE": "panel"})  # G-0706d (E37-24): the reserve entry names the role
     p = go()
     for n in range(1, LOCK_TRIES):
         if not lock_busy(p):
@@ -589,6 +590,10 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
     except Exception:  # noqa: BLE001  a note never changes a run
         pass
     _note("ran", p.returncode, any(w in both.lower() for w in LIMIT_WORDS), klass=klass, refusal=refusal, split=split, ready=ready)
+    if (refusal or {}).get("words") == "logbook_busy":  # E37-11 (E36-34): the judge line names who held the logbook lock, from the refusal's own words
+        held = LOGBOOK_HOLDER.search(both)
+        if held:
+            _LAST["holder"] = held.group(1)
     if p.returncode not in (0, None):  # G-0672 (Q-1353): a bad exit shows the helper's own last lines, redacted, in the judge log line
         _LAST["tail"] = _tail_lines(both)
     from umwayi import muse  # a Muse run prints an event stream: its answer is inside the last event, not on a line
@@ -619,7 +624,7 @@ def agent_run_code(root: str, agent: str, prompt: str, timeout_s: int = 1800) ->
     past the timeout is (-1, ""). The text is not parsed and not kept here."""
     try:
         p = subprocess.run(judge_argv(root, agent), input=prompt, text=True, capture_output=True, cwd=TOOL,
-                           timeout=timeout_s, check=False, errors="replace", env={**os.environ, "PYTHONPATH": TOOL})
+                           timeout=timeout_s, check=False, errors="replace", env={**os.environ, "PYTHONPATH": TOOL, "UMWAYI_RUN_ROLE": "seat"})  # G-0706d (E37-24)
     except (OSError, subprocess.SubprocessError):
         return -1, ""
     return p.returncode, (p.stdout or "") + "\n" + (p.stderr or "")
@@ -1167,7 +1172,8 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
     writers = writers_of(root, names)
     from umwayi import rolerotation
     from deploy import judgelimit, judgeslice
-    gone = judgelimit.out_today(root) | judgeslice.out_slice(root) | judgeprime.hold_due(root, names, out=_say_line)  # G-0446: a judge at its usage limit today is not drawn; G-0453: nor one that is out for the slice; G-0618: nor one held out after a refusal
+    from umwayi import roleseats as _rs
+    gone = judgelimit.out_today(root) | _rs.draw_gone(root, "judge") | judgeslice.out_slice(root) | judgeprime.hold_due(root, names, out=_say_line)  # G-0707a: the one bench decider (platform limit, route pause); G-0446: a judge at its usage limit today is not drawn; G-0453: nor one that is out for the slice; G-0618: nor one held out after a refusal
     off = switched_off(root, names)  # G-0557: a row whose own switch is off is not drawn
     try:  # G-0647 (e2e29: u-droid was drawn right after its probe said not signed in): an agent with a live readiness mark is not drawn
         from umwayi import roleseats
@@ -1189,6 +1195,28 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
         if roles.reserve:  # G-0686d (R3-17, e2e 34: the reserve column of the seat table was 0 for every helper although a reserve sat in): the reserve seat is counted as its own kind too
             rolerotation.mark_used(root, "reserve", [plat.get(roles.reserve, "")], [roles.reserve])
     return roles
+
+
+def judges_fallback(root, builder, names, key=""):
+    """G-0705k (E37-15: six queue rows went to the owner with `no panel could be seated` in shadow mode, where there is no owner): two free seats
+    of the SAME roster when `judges_for` found no two platforms. Two platforms first, else two agents of one platform; closed seats as
+    `reseat_fallback` (builder, writers, out of usage or at a platform limit, held out, switched off, not ready, platform not in `judge_pool()`).
+    Raises `panel.PanelError` when fewer than two seats are free. The caller says which rule it fell back to."""
+    names = list(names)
+    plats = platforms_of(root, names)
+    closed = writers_of(root, names) | _limit_names(root, names) | switched_off(root, names)
+    try:
+        from umwayi import roleseats
+        closed |= set(roleseats.not_ready(root)) | roleseats.draw_gone(root, "judge")  # G-0707a
+    except Exception:  # noqa: BLE001
+        pass
+    pool = judge_pool()
+    free = [(n, p) for n, p in zip(names, plats) if n != builder and n not in closed and p is not None and p in pool]
+    if len(free) < 2:
+        raise panel.PanelError("fewer than two judge seats are free")
+    first = free[0]
+    other = next((x for x in free[1:] if x[1] != first[1]), free[1])
+    return panel.Roles(builder, (first[0], other[0]))
 
 
 def seat_of(root, author: str, names) -> str | None:
@@ -1415,7 +1443,8 @@ JUDGE_RESUME_PLATFORMS = ("claude-code", "muse", "opencode", "copilot", "droid",
 def _limit_names(root, names=()) -> set:
     from deploy import judgelimit, judgeslice
     # G-0453: a judge out for the slice never sits in as a reserve; G-0618: nor one that is held out after a refusal (`judgeprime.hold_due`)
-    return judgelimit.out_today(root) | judgeslice.out_slice(root) | judgeprime.hold_due(root, names, out=_say_line)
+    from umwayi import roleseats
+    return judgelimit.out_today(root) | judgeslice.out_slice(root) | judgeprime.hold_due(root, names, out=_say_line) | roleseats.draw_gone(root, "judge")  # G-0707a: the one decider (platform limit, route pause, cooling)
 
 
 def reseat_next(root, builder, names, roles: panel.Roles, silent: str):
@@ -1429,7 +1458,7 @@ def reseat_next(root, builder, names, roles: panel.Roles, silent: str):
         writers = writers_of(root, order) | _limit_names(root, order) | switched_off(root, order)  # G-0446: a judge at its limit today does not sit in; G-0557: nor a row whose switch is off
         try:  # G-0677p (e2e32: u-droid, u-cursor and u-grok sat in while out of usage): a readiness mark or a usage limit of the roles also closes a seat
             from umwayi import roleseats
-            writers = writers | (set(roleseats.not_ready(root)) | set(roleseats.out_today(root))) & set(order)
+            writers = writers | (set(roleseats.not_ready(root)) | roleseats.draw_gone(root, "judge")) & set(order)  # G-0707a
         except Exception:  # noqa: BLE001  a lookup that fails closes nothing more
             pass
         pool = judge_pool()
@@ -1464,6 +1493,113 @@ def _reseated(root, builder, names, roles: panel.Roles, silent: list):
             if seat is not None:
                 judges[pos] = seat
     return panel.Roles(roles.builder, tuple(judges), roles.same_helper, roles.reserve)
+
+
+def reseat_fallback(root, builder, names, roles: panel.Roles, silent: str):
+    """G-0705k (E37-10, E37-08; quorum degradation as a scheduler does it: fewer seats, the same rule, then wait). Used only in shadow mode
+    and only after `reseat_next` found no judge of another platform. The next seat of the SAME roster that is free: another model of a
+    platform that is already drawn (the silent judge's or a seated judge's), a platform of `judge_pool()`. The roster is `names` (agents.yaml,
+    never edited here). Closed as `reseat_next`: not the author, not a seated judge, not a writer, not out of usage (the limit marks
+    that a judge's own `usage limit` answer set, E37-08), not a row with its switch off. None when no seat is free."""
+    try:
+        order = list(names)
+        plats = platforms_of(root, order)
+        closed = writers_of(root, order) | _limit_names(root, order) | switched_off(root, order)
+        try:
+            from umwayi import roleseats
+            closed = closed | (set(roleseats.not_ready(root)) | roleseats.draw_gone(root, "judge")) & set(order)  # G-0707a
+        except Exception:  # noqa: BLE001
+            pass
+        pool = judge_pool()
+        seated = [j for j in roles.judges if j != silent]
+        drawn = {plats[order.index(j)] for j in (silent, *seated) if j in order}
+        start = order.index(silent) + 1 if silent in order else 0
+        for pos in range(len(order)):
+            name = order[(start + pos) % len(order)]
+            if name in (silent, builder, *seated) or name in closed:
+                continue
+            plat = plats[order.index(name)]
+            if plat is not None and plat in drawn and plat in pool:
+                return name
+    except Exception:  # noqa: BLE001  closed: with no seat the vote is as it was
+        return None
+    return None
+
+
+def reseated_fallback(root, builder, names, roles: panel.Roles, silent: list):
+    """G-0705k: `roles` with every silent seat that `_reseated` could not fill given to `reseat_fallback`. Seats are given one at a time, so
+    two silent judges never get the same agent."""
+    judges = list(roles.judges)
+    for pos, name in enumerate(judges):
+        if name in silent:
+            seat = reseat_fallback(root, builder, names, panel.Roles(roles.builder, tuple(judges), False, roles.reserve), name)
+            if seat is not None:
+                judges[pos] = seat
+    return panel.Roles(roles.builder, tuple(judges), roles.same_helper, roles.reserve)
+
+
+DEFERRED_FILE = ".umwayi/votes-deferred.json"  # G-0705k: key (a queue row id) -> the cause word of a vote no seat could finish
+DEFERRED_CAUSES = ("no_seat", "judge_at_limit", "logbook_failed")  # G-0707a: logbook_failed is a vote that could not be written to the logbook
+MAX_DEFERRED = 200
+_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def deferred(root) -> dict:
+    """G-0705k: the votes kept for the next slice, `{key: cause}`. Unreadable or malformed: none."""
+    try:
+        data = json.loads((Path(root) / DEFERRED_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(k, str) and _KEY.fullmatch(k) and v in DEFERRED_CAUSES}
+
+
+def _deferred_write(root, data) -> bool:
+    try:
+        from umwayi import fsutil
+        path = Path(root) / DEFERRED_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fsutil.atomic_write(path, (json.dumps(data, sort_keys=True) + "\n").encode("utf-8"), mode=0o600)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def defer_vote(root, key, cause) -> bool:
+    """G-0705k: keep a vote that no seat could finish; the next slice asks it first. False when it cannot be written or `key` or `cause` is bad."""
+    if not (isinstance(key, str) and _KEY.fullmatch(key)) or cause not in DEFERRED_CAUSES:
+        return False
+    data = deferred(root)
+    if data.get(key) == cause:
+        return True
+    data[key] = cause
+    for old in list(data)[:-MAX_DEFERRED]:
+        del data[old]
+    return _deferred_write(root, data)
+
+
+def deferred_first(root, items, key) -> list:
+    """G-0706b (Q-1488; a scheduler requeues at the head): `items` with those whose `key(item)` is in `deferred(root)` moved to the front, the order
+    inside each part unchanged. Plans (`plan-GOAL`) and answers (`answer-GOAL-TASK`) kept by `seat_or_defer` are asked first in the next slice, as
+    queue rows already are. Never raises: on a fault the order stands."""
+    items = list(items)
+    try:
+        kept = deferred(root)
+        if not kept:
+            return items
+        return [i for i in items if key(i) in kept] + [i for i in items if key(i) not in kept]
+    except Exception:  # noqa: BLE001
+        return items
+
+
+def undefer_vote(root, key) -> bool:
+    """G-0705k: a vote that got two verdicts is no longer deferred."""
+    data = deferred(root)
+    if key not in data:
+        return True
+    del data[key]
+    return _deferred_write(root, data)
 
 
 def _sound_row(r) -> bool:

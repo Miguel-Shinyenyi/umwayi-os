@@ -187,11 +187,30 @@ def run_broker_check(action: dict, sock: str, run: str, timeout: float = DEFAULT
 
 def run_check(action: dict, root: Path, umwayi_src: Path | None = None,
               timeout: float = DEFAULT_TIMEOUT, python: str | None = None, scope: str | None = None) -> CheckResult:
-    """Run `umwayi check - --json --kill-switch` with the action on stdin. Never raises for a child problem."""
+    """Run `umwayi check - --json --kill-switch` with the action on stdin. Never raises for a child problem.
+
+    An OpenCode `execute` call (Code Mode) is checked as a shell call first, so every No rule on a shell command applies (E37-09). The
+    owner's rules.yaml says a Yes rule for the type `tool_execute` allows Code Mode, so when the shell check only asks, the call is checked
+    once more under its own type, and a Yes there is kept. A No, or an answer that is not Yes, stays the shell answer."""
+    if not (isinstance(action, dict) and action.get("platform") == "opencode" and action.get("tool") == "execute"
+            and action.get("type") == "tool_shell"):
+        return _run_check_once(action, root, umwayi_src, timeout, python, scope)
+    # Dry runs first, then exactly one logbook row for the answer that decides.
+    shell = _run_check_once(action, root, umwayi_src, timeout, python, scope, dry=True)
+    if shell.exit_code == 3:
+        own_action = dict(action, type="tool_execute")
+        own = _run_check_once(own_action, root, umwayi_src, timeout, python, scope, dry=True)
+        if own.exit_code == 0 and isinstance(own.data, dict) and own.data.get("answer") == "Yes":
+            return _run_check_once(own_action, root, umwayi_src, timeout, python, scope)
+    return _run_check_once(action, root, umwayi_src, timeout, python, scope)
+
+
+def _run_check_once(action: dict, root: Path, umwayi_src: Path | None, timeout: float, python: str | None, scope: str | None,
+                    dry: bool = False) -> CheckResult:
     env = _child_env(umwayi_src)
     try:
         proc = subprocess.run(
-            check_command(root, python, scope),
+            check_command(root, python, scope) + (["--no-log"] if dry else []),
             input=json.dumps(action).encode("utf-8"),
             capture_output=True,
             timeout=timeout,
@@ -238,7 +257,13 @@ NEXT_STEPS = {
     "no": "do not do this; ask the owner to do it, or to change the rule",
     "ask": "do not do this yet; wait for the owner's answer",
     "blocked": "ask the owner to look at the logbook and at rules.yaml",
+    # G-0705a (E37-06): a refused chain is not an owner matter; the helper retries the same work in the allowed form, in the same run
+    "chain": "one command per call, no && ; | > or cd (you are in the worktree); use read and search tools",
 }
+# G-0707b (E37-09): an OpenCode `execute` call (Code Mode) is a shell call to the rules, so the chain rule can refuse its JavaScript (`;`, `|`).
+# The shell advice does not fit it, so that call is told it is the execute tool and which forms are allowed.
+NEXT_STEPS["chain_execute"] = "`execute` code may not chain (&& ; | >): use read and search tools, or one shell command per call"
+CHAIN_RULE_WORD = "no-chain"
 
 
 def _next(step: str, text: str) -> str:
@@ -248,8 +273,8 @@ def _next(step: str, text: str) -> str:
     return f"{text} Allowed next: {NEXT_STEPS[step]}.".strip()
 
 
-def decide(result: CheckResult) -> Verdict:
-    """Exit 0 allow, exit 2 deny, exit 3 ask; anything else is deny. Fail closed at every step."""
+def decide(result: CheckResult, action: dict | None = None) -> Verdict:
+    """Exit 0 allow, exit 2 deny, exit 3 ask; anything else is deny. Fail closed at every step. `action` (optional) only picks the advice text."""
     if result.problem is not None or result.data is None:
         return Verdict(DENY, _next("blocked", f"umwayi: blocked, {result.problem or 'no answer'}."))
     data, code = result.data, result.exit_code
@@ -261,6 +286,10 @@ def decide(result: CheckResult) -> Verdict:
     if data.get("rules_ok") is not True:
         return Verdict(DENY, _next("blocked", f"umwayi: blocked, rules.yaml could not be used. {text}".strip()))
     if code == 2 or answer == "No":
+        rid = data.get("rule_id")
+        if isinstance(rid, str) and CHAIN_RULE_WORD in rid and _PLAIN.match(rid):  # G-0705a (E37-06): the helper is told the allowed form, not to ask the owner
+            step = "chain_execute" if isinstance(action, dict) and action.get("platform") == "opencode" and action.get("tool") == "execute" else "chain"
+            return Verdict(DENY, _next(step, f"umwayi: No ({who}). {text}".strip()))
         return Verdict(DENY, _next("no", f"umwayi: No ({who}). {text}".strip()))
     if code == 0 and answer == "Yes":
         return Verdict(ALLOW, f"umwayi: Yes ({who}). {text}".strip())
@@ -332,6 +361,14 @@ def generic_action(platform: str, tool_name, tool_input, cwd=None) -> dict:
     for key, value in tool_input.items():
         if isinstance(key, str) and _KEY.match(key) and isinstance(value, str):
             action[f"input_{key}"] = value
+    # E37-09: OpenCode Code Mode (`execute`, JavaScript in `code`) is a shell call to the rules: the type is tool_shell and the code is the
+    # `input_command`, so every No rule on a shell command (guard files, owner commands, push to main) applies to it. A call that no rule
+    # names is still Ask me first (the owner's text in rules.yaml), now with one rule or the shell type to name in the block.
+    if platform == "opencode" and part == "execute":
+        action["type"] = "tool_shell"
+        text = action.get("input_command", action.get("input_code"))
+        if text is not None:
+            action["input_command"] = text
     # G-0703a: the folder the call runs in, as `cwd` (the field the Muse and Claude Code actions carry), so a rule that holds a call to the task
     # worktrees (`cwd__prefix`) can match an OpenCode shell call too. The `workdir` of the call is joined to the hook's cwd and the links are
     # followed, so a link inside the folder cannot name a place outside it. A cwd that is not plain is left out and such a rule does not match.
@@ -359,6 +396,109 @@ def generic_action(platform: str, tool_name, tool_input, cwd=None) -> dict:
             action[f"input_{key}_given"] = given
             action[f"input_{key}"] = resolved
     return action
+
+
+# G-0704a: the path check for a shell call that starts with `rm`. The scoped Yes rule of G-0703a matches text and the call's cwd only, so a
+# link made inside a task worktree by a tool other than `ln` (a written git checkout, an archive extract, a file write of a link) would let
+# `rm link/x` delete outside it. This check runs in the adapters before any rule is asked: every argument is made absolute against the cwd
+# with the links followed, and the call is refused when it leaves the real task worktree folder, names an owner file, or is in a guard folder.
+WORKTREES_SUFFIX = "-worktrees"  # umwayi.goalgit.SUFFIX: the folder that holds the task worktrees is the real root path plus this
+RM_GUARD_NAMES = ("rules.yaml", "queue.md", "agents.yaml", "units.yaml", "autonomy.yaml", "guidance.yaml", "credits.yaml", "jobs.yaml",
+                  "main-goal.md", "projects.json", "logbook.md", ".git", ".umwayi", ".opencode", "opencode.json")  # umwayi.amend.OWNER_WORDS (a test pins them equal)
+_GLOB = re.compile(r"[*?\[\]{}]")
+RM_REASON = ("an rm argument crosses a symbolic link, resolves outside the task worktree, or names an owner file or a guard folder "
+             "(.git, .umwayi, .opencode); give the real path with no link in it")
+RM_GUARD_RULE = "rm-path-guard"  # Q-1448: the rule name of the logbook row that a refusal writes (umwayi.rules.log_guard_block)
+
+
+def _under(path: str, folder: str) -> bool:
+    return path.startswith(folder.rstrip("/") + "/")
+
+
+def _crosses_link(base: str, arg: str, floor: str) -> bool:
+    """Q-1453 (G-0401 ask 1, openat2 RESOLVE_NO_SYMLINKS): True when the folder of the call (below `floor`) or the walk of `arg` from `base`,
+    step by step, meets a symbolic link (also a dangling one). No link is followed, so `..` is exact: it is only taken before any link was met."""
+    import os
+    cur = floor
+    for part in [p for p in base[len(floor):].split("/") if p]:
+        cur = cur.rstrip("/") + "/" + part
+        if os.path.islink(cur):
+            return True
+    cur = base
+    for part in arg.split("/"):
+        if part in ("", "."):
+            continue
+        cur = posixpath.dirname(cur) if part == ".." else cur.rstrip("/") + "/" + part
+        if part != ".." and os.path.islink(cur):
+            return True
+    return False
+
+
+def rm_guard(action: dict, root) -> str | None:
+    """G-0704a: why a shell call that starts with `rm` is refused, or None (not an rm call, or not run in a task worktree: the rules decide).
+    `action` is the action of the call (`cwd`, and `command` or `input_command`); `root` is the umwayi root. Every refusal is a No."""
+    import glob
+    import os
+    import shlex
+    command = action.get("command") if isinstance(action.get("command"), str) else action.get("input_command")
+    if not isinstance(command, str) or not re.match(r"\s*rm(\s|$)", command):
+        return None
+    cwd = action.get("cwd")
+    if not isinstance(cwd, str) or not cwd.startswith("/"):
+        return None
+    wt = os.path.realpath(str(root)) + WORKTREES_SUFFIX
+    real_cwd = os.path.realpath(cwd)
+    if not (_under(real_cwd, wt) or _under(posixpath.normpath(cwd), wt) or real_cwd == wt):
+        return None  # not a task worktree call: the other rules decide
+    if not _under(real_cwd, wt):
+        return RM_REASON  # the folder is named inside the worktrees but a link leads out of them
+    task = wt + "/" + real_cwd[len(wt) + 1:].split("/", 1)[0]
+    base = posixpath.normpath(cwd)
+    if not _under(base, wt):
+        return RM_REASON
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return RM_REASON
+    args, options = [], True
+    for w in words[1:]:
+        if options and w == "--":
+            options = False
+        elif options and w.startswith("-") and len(w) > 1:
+            continue
+        else:
+            args.append(w)
+    for arg in args:
+        if not arg or "\x00" in arg or arg.startswith("~") or "$" in arg or "`" in arg:
+            return RM_REASON
+        found = [arg]
+        if _GLOB.search(arg):
+            head = re.split(r"[*?\[\]{}\\]", arg, maxsplit=1)[0]
+            found = [head.rsplit("/", 1)[0] if "/" in head else "."]
+            found += [os.path.relpath(m, real_cwd) for m in glob.glob(os.path.join(real_cwd, arg))]
+        for one in found:
+            if _crosses_link(base, one, wt):  # Q-1453: any link on the way is refused, inside the worktree or out of it
+                return RM_REASON
+            path = os.path.realpath(os.path.join(real_cwd, one))
+            if not _under(path, task):
+                return RM_REASON
+            if any(part.lower() in RM_GUARD_NAMES for part in path[len(task) + 1:].split("/")):
+                return RM_REASON
+    return None
+
+
+def log_guard_refusal(action: dict, root, umwayi_src=None, timeout: float = 5.0) -> bool:
+    """Q-1448: write the refusal of rm_guard as the logbook row of a No (rule `rm-path-guard`, command word `rm`, matched word `rm`, never the
+    call text) through `umwayi.rules.log_guard_block`, so `Blocked:` counts, `goalrun.block_hit_since` and the 5 minute swap see it. Runs the
+    umwayi package in a child like `run_check` does (this module imports nothing of umwayi). True when the row was written; never raises."""
+    code = ("import json,sys;from pathlib import Path;from umwayi import rules;"
+            "rules.log_guard_block(Path(sys.argv[1]), sys.argv[2], json.loads(sys.stdin.read()))")
+    try:
+        proc = subprocess.run([sys.executable, "-c", code, str(root), RM_GUARD_RULE], input=json.dumps(action).encode("utf-8"),
+                              capture_output=True, timeout=timeout, env=_child_env(umwayi_src), cwd=str(root), shell=False, check=False)
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    return proc.returncode == 0
 
 
 MUSE_FOLDER = ".muse"  # the folder of the hook file that umwayi writes for a Muse run that writes

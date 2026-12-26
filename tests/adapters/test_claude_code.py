@@ -300,8 +300,11 @@ class LogbookTests(AdapterBase):
         text = self.log.read_text(encoding="utf-8")
         self.assertNotIn(SECRET, text)
         # G-0702b: the owner's matched word of a No rule may show (here the rule's own word is `rm -rf`), but never the call's text
-        self.assertNotIn("rm -rf /home/me/project", text)
-        self.assertEqual(text.count("rm -rf"), text.count("matched word: rm -rf"))
+        # Q-1457: exactly one logbook line holds `rm -rf`, it is the rule entry of the rm call, and it carries the matched word and no part of the call text
+        hits = [line for line in text.splitlines() if "rm -rf" in line]
+        self.assertEqual(len(hits), 1, hits)
+        self.assertRegex(hits[0], r"^- Added: Rule \S+ gave No; action type: \w+; command word: rm; matched word: rm -rf$")
+        self.assertNotIn("/home/me/project", text)
         self.assertIn("action type: tool_bash", text)
 
     def test_a_broken_logbook_denies(self):

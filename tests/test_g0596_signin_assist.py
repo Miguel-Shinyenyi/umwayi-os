@@ -12,6 +12,9 @@ ID = "0123456789abcdef"
 SECRET = "sk-live-THIS-MUST-NEVER-BE-PRINTED-0123456789"
 
 
+SIGNED_OUT = b"Error: Your sign-in has expired. Run `vibe --setup` to sign in again"  # G-0706g: the real vibe text of a missing sign in
+
+
 class Home(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -38,14 +41,16 @@ class Probe(Home):
     def test_signed_in_needs_exit_zero_and_the_word_ok(self):
         self.assertEqual(self.state("vibe", 0, b"ok"), sa.SIGNED)
         self.assertEqual(self.state("vibe", 0, b"Not signed in, run login"), sa.UNKNOWN)  # an exit 0 with no answer proves nothing
-        self.assertEqual(self.state("vibe", 1, b"ok"), sa.NOT_SIGNED)
-        self.assertEqual(self.state("droid", 2, b""), sa.NOT_SIGNED)
+        # G-0706g (owner 2026-12-26): a bare non-zero exit is no longer "not signed in"; only a sign in word in the text says it (umwayi/failcause.py)
+        self.assertEqual(self.state("vibe", 1, b"ok"), sa.UNKNOWN)
+        self.assertEqual(self.state("droid", 2, b""), sa.UNKNOWN)
+        self.assertEqual(self.state("droid", 1, b"Authentication failed. Please log in"), sa.NOT_SIGNED)
 
     def test_a_login_file_is_never_proof(self):
         for rel in (".vibe/.env", ".factory/auth.v2.file", ".factory/auth.v2.key", ".codex/auth.json"):
             self.write(rel, "MISTRAL_API_KEY=" + SECRET)
-        self.assertEqual(self.state("vibe", 1, b""), sa.NOT_SIGNED)
-        self.assertEqual(self.state("droid", 1, b""), sa.NOT_SIGNED)
+        self.assertEqual(self.state("vibe", 1, b""), sa.UNKNOWN)  # G-0706g: a bare exit 1 is a failure of unknown cause, not a missing sign in
+        self.assertEqual(self.state("droid", 1, b""), sa.UNKNOWN)
         self.assertEqual(sa.state_of("bedrock", self.home, {}, self.runner(0), which=lambda p: "/bin/" + p), sa.UNKNOWN)  # no probe: not known
         self.assertEqual(sa.state_of("claude", self.home, {}, self.runner(0), which=lambda p: "/bin/" + p), sa.UNKNOWN)
 
@@ -98,12 +103,12 @@ class Main(Home):
             self.write(".vibe/auth.json", "token")  # the CLI writes its own login; this program never sees it typed
             return 0
         code = sa.main(argv + ["--home", self.home], environ={}, out=out.append, ask=lambda q: next(it), tty=tty,
-                       runner=runner or (lambda a, **kw: SimpleNamespace(returncode=1, stdout=b"", stderr=b"")), which=which, call=call)
+                       runner=runner or (lambda a, **kw: SimpleNamespace(returncode=1, stdout=SIGNED_OUT, stderr=b"")), which=which, call=call)  # G-0706g: the text says the sign in is missing
         return code, out, started
 
     def signed_after_login(self):
         return lambda a, **kw: SimpleNamespace(returncode=0 if os.path.exists(os.path.join(self.home, ".vibe", "auth.json")) else 1,
-                                               stdout=b"ok", stderr=b"")
+                                               stdout=b"ok" if os.path.exists(os.path.join(self.home, ".vibe", "auth.json")) else SIGNED_OUT, stderr=b"")
 
     def test_it_offers_each_login_starts_it_on_a_yes_and_probes_again(self):
         code, out, started = self.run_main(["--only", "vibe"], ["y"], runner=self.signed_after_login())
@@ -120,7 +125,7 @@ class Main(Home):
 
         def call_probe(a, **kw):
             gone.append(os.path.exists(os.path.join(self.home, ".vibe", ".env")))
-            return SimpleNamespace(returncode=1, stdout=b"", stderr=b"")
+            return SimpleNamespace(returncode=1, stdout=SIGNED_OUT, stderr=b"")
         code, out, started = self.run_main(["--only", "vibe"], ["y"], runner=call_probe)
         self.assertTrue(any("stale" in x for x in out))
         self.assertTrue(any("deleted" in x for x in out))

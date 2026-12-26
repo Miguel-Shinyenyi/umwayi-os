@@ -89,7 +89,7 @@ class FactoryTests(Fixture):
         self.assertEqual(kw["env"]["HOME"], self.home)
 
     def test_non_zero_exit_is_not_signed_in_and_timeout_is_not_known(self):
-        run, _ = self.runner(1, b"")
+        run, _ = self.runner(1, b"Error: not logged in")  # G-0706g: the text must say it; a bare exit 1 is not known
         probe = container.signin_probe(self.project, {"UMWAYI_PROBE": "1"}, lambda n: "/bin/" + n, runner=run)
         self.assertIs(probe("vibe"), False)
 

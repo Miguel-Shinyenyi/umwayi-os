@@ -262,11 +262,16 @@ KEPT_COMMANDS = {
 PRUNE_COMMANDS = {
     "worktree_prune": ("root", ("worktree", "prune"), True),
 }
+# G-0708 (CI of PR 575): the one read of a plain file in a commit, for `files_on_main` (moved here from goal.py, which may not start a program).
+FILE_COMMANDS = {
+    "file_in_commit": ("root", ("cat-file", "-e", "{SHA}:{FILE}"), False),
+}
+_FILE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./+@=,-]{0,199}")
 _PREFIX = ("git", "-c","core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C")
 _GOALBRANCH = re.compile(r"umwayi/g-[a-z]?[0-9]{4,6}")
 _KEPT = re.compile(r"umwayi/kept/g-[a-z]?[0-9]{4,}-t-[0-9]{2}-[1-9][0-9]*")
 _PATTERNS = {"BRANCH": _BRANCH, "BASE": _SHA, "TIP": _SHA, "SHA": _SHA, "GOALBRANCH": _GOALBRANCH,
-             "GOAL": _GOAL, "TASK": _TASK, "KEPT": _KEPT}
+             "GOAL": _GOAL, "TASK": _TASK, "KEPT": _KEPT, "FILE": _FILE}
 
 
 def _names(root=None):
@@ -325,7 +330,7 @@ def _patterns_for(root=None) -> dict:
     if prefix == anyproject.DEFAULT_BRANCH_PREFIX:
         return _PATTERNS
     return {"BRANCH": _branch_re(prefix), "BASE": _SHA, "TIP": _SHA, "SHA": _SHA,
-            "GOALBRANCH": _goalbranch_re(prefix), "GOAL": _GOAL, "TASK": _TASK, "KEPT": _kept_re(prefix)}
+            "GOALBRANCH": _goalbranch_re(prefix), "GOAL": _GOAL, "TASK": _TASK, "KEPT": _kept_re(prefix), "FILE": _FILE}
 
 
 def git_env(environ=None) -> dict:
@@ -390,6 +395,8 @@ def _command(name: str, root=None) -> tuple:
             entry = KEPT_COMMANDS[name]
         elif name in PRUNE_COMMANDS:
             entry = PRUNE_COMMANDS[name]
+        elif name in FILE_COMMANDS:
+            entry = FILE_COMMANDS[name]
     if entry is None:
         raise ValueError("unknown git command")
     if root is None:
@@ -747,6 +754,13 @@ def read_base(root) -> str:
     if not r.ok or _SHA.fullmatch(sha) is None:
         raise Refused("config")
     return sha
+
+
+def file_in_commit(root, sha: str, path: str) -> bool:
+    """True when the plain file `path` is in commit `sha` (git alone). False for any doubt, a path outside the safe shape included."""
+    if not isinstance(path, str) or ".." in path.split("/") or _FILE.fullmatch(path) is None:
+        return False
+    return run_git("file_in_commit", root, SHA=sha, FILE=path).ok
 
 
 def stale(root) -> bool:

@@ -10,14 +10,23 @@ from umwayi import goal, handover
 
 
 class NoCommitReportTests(tfr.FailedReportCase):
-    def test_a_builder_that_left_files_uncommitted_says_where_they_are(self):
+    def test_a_builder_that_left_a_file_of_its_scope_has_it_in_the_wip_commit(self):
+        # G-0708: since G-0706e a file of the task's scope is kept in one WIP commit, so the branch and tip are recorded and nothing waits uncommitted
         goal_id, code = self.run_goal([{"steps": [{"write": "umwayi/piece1.py", "text": "x\n"}, {"exit": 0}], "spend": 1}])
+        self.assertEqual(code, 2, self.err)
+        text = self.report(goal_id)
+        self.assertIn("- Branch: umwayi/g-0001-t-01, tip ", text)
+        self.assertNotIn("- Uncommitted:", text)
+
+    def test_a_builder_that_left_files_uncommitted_says_where_they_are(self):
+        # G-0708: a file outside the scope is never put in the WIP commit, so it still waits in the worktree and the report says where
+        goal_id, code = self.run_goal([{"steps": [{"write": "docs/outside-scope.md", "text": "x\n"}, {"exit": 0}], "spend": 1}])
         self.assertEqual(code, 2, self.err)
         text = self.report(goal_id)
         self.assertIn("- Branch: (none), tip (none) (no commit was recorded)", text)
         line = next(x for x in text.splitlines() if x.startswith("- Uncommitted:"))
         self.assertIn("1 file(s) stay in the worktree, not committed", line)
-        self.assertIn("umwayi/piece1.py", line)
+        self.assertIn("docs/outside-scope.md", line)
         self.assertIn("not dropped", line)
         self.assertIn("Files changed 0", line)
 

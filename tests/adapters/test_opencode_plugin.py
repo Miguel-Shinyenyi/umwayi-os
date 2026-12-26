@@ -727,7 +727,8 @@ class RealHookTests(AdapterCase):
         added = self.check_lines()
         self.assertIn("Rule oc-read gave Yes; action type: tool_read", added[0])
         self.assertIn("Rule oc-no-secrets gave No; action type: tool_read", added[1])
-        self.assertIn("No rule gave Ask me first; action type: tool_execute", added[2])  # Code Mode has no rule
+        # Code Mode has no rule of its own; since E37-09 it is a shell call, so the shell Ask rule decides (and the owner's Yes for tool_execute still wins)
+        self.assertIn("Rule oc-ask-shell gave Ask me first; action type: tool_shell", added[2])
 
     def test_code_mode_goes_on_when_the_owner_writes_a_yes(self):
         with open(self.root / "rules.yaml", "a", encoding="utf-8") as f:

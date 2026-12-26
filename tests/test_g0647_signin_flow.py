@@ -45,7 +45,7 @@ class Flow(unittest.TestCase):
 
     # a: detect
     def test_a_probe_words(self):
-        self.assertEqual(signin_assist.judge(1, "x"), signin_assist.NOT_SIGNED)
+        self.assertEqual(signin_assist.judge(1, "not logged in"), signin_assist.NOT_SIGNED)  # G-0706g: the text must say it; judge(1, "x") is now not known
         self.assertEqual(signin_assist.judge(0, "ok"), signin_assist.SIGNED)
         self.assertEqual(signin_assist.judge(None, "", True), signin_assist.UNKNOWN)
 
