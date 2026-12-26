@@ -133,6 +133,7 @@ class DriverHook(unittest.TestCase):
             self.assertEqual(m.call_args.kwargs["cap"], 1)
         finally:
             c.tearDown()
+            c.doCleanups()  # the patches that `setUp` started must end here, or later tests in the same process read them
 
 
 if __name__ == "__main__":
