@@ -187,11 +187,30 @@ def run_broker_check(action: dict, sock: str, run: str, timeout: float = DEFAULT
 
 def run_check(action: dict, root: Path, umwayi_src: Path | None = None,
               timeout: float = DEFAULT_TIMEOUT, python: str | None = None, scope: str | None = None) -> CheckResult:
-    """Run `umwayi check - --json --kill-switch` with the action on stdin. Never raises for a child problem."""
+    """Run `umwayi check - --json --kill-switch` with the action on stdin. Never raises for a child problem.
+
+    An OpenCode `execute` call (Code Mode) is checked as a shell call first, so every No rule on a shell command applies (E37-09). The
+    owner's rules.yaml says a Yes rule for the type `tool_execute` allows Code Mode, so when the shell check only asks, the call is checked
+    once more under its own type, and a Yes there is kept. A No, or an answer that is not Yes, stays the shell answer."""
+    if not (isinstance(action, dict) and action.get("platform") == "opencode" and action.get("tool") == "execute"
+            and action.get("type") == "tool_shell"):
+        return _run_check_once(action, root, umwayi_src, timeout, python, scope)
+    # Dry runs first, then exactly one logbook row for the answer that decides.
+    shell = _run_check_once(action, root, umwayi_src, timeout, python, scope, dry=True)
+    if shell.exit_code == 3:
+        own_action = dict(action, type="tool_execute")
+        own = _run_check_once(own_action, root, umwayi_src, timeout, python, scope, dry=True)
+        if own.exit_code == 0 and isinstance(own.data, dict) and own.data.get("answer") == "Yes":
+            return _run_check_once(own_action, root, umwayi_src, timeout, python, scope)
+    return _run_check_once(action, root, umwayi_src, timeout, python, scope)
+
+
+def _run_check_once(action: dict, root: Path, umwayi_src: Path | None, timeout: float, python: str | None, scope: str | None,
+                    dry: bool = False) -> CheckResult:
     env = _child_env(umwayi_src)
     try:
         proc = subprocess.run(
-            check_command(root, python, scope),
+            check_command(root, python, scope) + (["--no-log"] if dry else []),
             input=json.dumps(action).encode("utf-8"),
             capture_output=True,
             timeout=timeout,
@@ -243,8 +262,7 @@ NEXT_STEPS = {
 }
 # G-0707b (E37-09): an OpenCode `execute` call (Code Mode) is a shell call to the rules, so the chain rule can refuse its JavaScript (`;`, `|`).
 # The shell advice does not fit it, so that call is told it is the execute tool and which forms are allowed.
-NEXT_STEPS["chain_execute"] = ("you called the `execute` tool (Code Mode) and its code holds a chain character (`&&`, `;`, `|`, `>`): "
-                               "do not use `execute`; use the read and search tools, or one shell command per call")
+NEXT_STEPS["chain_execute"] = "`execute` code may not chain (&& ; | >): use read and search tools, or one shell command per call"
 CHAIN_RULE_WORD = "no-chain"
 
 
