@@ -44,6 +44,7 @@ FIX = {
     "check_unclear": "make its checks decisive so a tester can say pass or fail",
     "guide_unclear": "make its packet and checks plain so the guide can judge the result",
     "unclear": "name the cause of the wait and make the step decisive",
+    "stale": "merge main into the task branch and settle the conflict, so the task can start again",
     "config": "plan how the task runs with a helper that needs no allow flag, or with another helper, without the owner",
     "result_unparsed": "make the helper result parse, or the result format forgiving",
     "result_incomplete": "make the helper result complete, or ask for the missing part itself",
@@ -75,7 +76,8 @@ FAILED_REASONS = tuple(w[len("failed_"):] for w in FIX if w.startswith("failed_"
 # controls and a closed pull request are not in this table: they stay the owner's (`needsyou.TABLE`).
 # G-0687d (owner, chat 2026-12-26): `worktree_cap` is NOT here any more. A task held by the cap of eight trees is not a gap in umwayi: the loop's sweep
 # gives trees back and `goalloop._requeue_capped` queues the task again. A row would hold a gap slot for a wait that clears itself (`cap_held`).
-SHADOW_CAUSES = {"helper_denied": "config", "agent_exit_64": "config", "worktree_not_made": "config"}  # G-0702g (E36-19): worktree_not_made added
+SHADOW_CAUSES = {"helper_denied": "config", "agent_exit_64": "config", "worktree_not_made": "config",
+                 "agent_cannot_be_gated": "config"}  # G-0702g (E36-19): worktree_not_made added; Q-1439: a gate that said no is a gap row too
 
 
 def cap_held(root, goal, task) -> bool:
@@ -99,10 +101,25 @@ def shadow_on_root(root) -> bool:
         return False
 
 
+def stale_stuck(root, goal, task) -> bool:
+    """Q-1440 (e2e36: G-M0087 and G-M0126 stayed `needs owner (stale)` for 40 minutes while the panel said `the loop queues it again`): in shadow
+    mode a stale wait whose merge tool failed for the branch as it is (`goalrun.merge_failed_cause`) is NOT queued again by the loop
+    (`goalloop._requeue_stale` skips it until the branch changes, and nobody changes it). It is a gap row. Reads only; never raises."""
+    try:
+        if not shadow_on_root(root):
+            return False
+        from umwayi import goalrun
+        return bool(goalrun.merge_failed_cause(root, goal, task))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def shadow_cause(root, goal, task, reason) -> bool:
     """True in shadow mode for a wait whose reason is `config` or `leftover` and whose recorded cause is in SHADOW_CAUSES for that reason.
     Reads only; never raises."""
     try:
+        if reason == "stale":
+            return stale_stuck(root, goal, task)
         if reason not in SHADOW_CAUSES.values() or not shadow_on_root(root):
             return False
         from umwayi import goalstate as gs
@@ -291,6 +308,27 @@ def sweep_clears(root, goal, task) -> bool:
         return False
 
 
+DETAIL = "Plan this gap as a task. Answering this queue item starts nothing."
+GATE_STEP = ("Run `umwayi agent check %s` and plan its first failed check as a task (the adapter, the scope file or the run lock path). "
+             "Do not edit agents.yaml, units.yaml or any owner file, and set no allow flag.")
+
+
+def gate_detail(root, goal, task) -> str:
+    """Q-1439: the row text of a task whose gate said no (`agent_cannot_be_gated`): it names the helper and the one set up step. The helper is the
+    agent of the newest gate refusal of this goal (`failurectx`), else the builder of the task. Fixed words and agent names only.
+    Never raises."""
+    try:
+        from umwayi import failurectx, goalstate as gs
+        names = [r["agent"] for r in failurectx.read_rows(root) if r.get("source") == "gate" and r.get("goal") == goal and r.get("agent") != "none"]
+        if not names:
+            g = gs.read_goal(root, goal)
+            names = [n for n in (gs.task_roles(g, gs.read_task(root, goal, task)).get("builder"),) if n]  # the builder is gated first
+        agent = names[-1] if names else "NAME"
+        return (f"The gate refused helper {agent} for task {task}. " + GATE_STEP % agent)[:400]
+    except Exception:  # noqa: BLE001  the plain text stands
+        return DETAIL
+
+
 def feed(root, goal, task, reason, facts, when):
     """Queue one gap row for a task that has just parked as needs you. Returns the row id when a row was added, else None.
     Never raises: a failure is one line and the loop goes on."""
@@ -298,9 +336,11 @@ def feed(root, goal, task, reason, facts, when):
         word = cause_word(reason, facts)
         if word == "worktree_cap" and shadow_on_root(root) or cap_held(root, goal, task):
             return None  # G-0687d: the loop retries a task held by the cap; no gap row
-        shadowed = False
+        shadowed, cause = False, word
         if SHADOW_CAUSES.get(word) == reason and shadow_on_root(root):
             word, shadowed = reason, True  # G-0677r: a config or leftover cause in shadow mode is fed under its reason word
+        elif word == "main_behind_origin" and reason == "stale" and stale_stuck(root, goal, task):
+            word, shadowed = reason, True  # Q-1440: the loop will not queue it again, so it is a gap row
         elif word is None and reason == "unclear" and shadow_on_root(root):
             word = reason  # G-0677r: an unclear wait with no named cause is a gap in shadow mode
         if word is None or not (shadowed or feedable(word)):
@@ -314,7 +354,7 @@ def feed(root, goal, task, reason, facts, when):
             return None  # G-0503: this gap went round goal creation and the row is closed (done or discarded): it is not fed again
         if (is_full(root) or older_waiter(root, goal, task, word)) and taskqueue.find_open(root, "task", text) is None:
             return None
-        row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
+        row, added = taskqueue.add_row(root, "task", text, gate_detail(root, goal, task) if cause == "agent_cannot_be_gated" else DETAIL, when, True)
         if added:
             say_row(root, row.id, goal, task, word)
             return row.id

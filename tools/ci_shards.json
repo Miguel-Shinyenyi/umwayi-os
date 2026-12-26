@@ -2932,15 +2932,40 @@
    "seconds": 6.1,
    "shard": 3
   },
-  "tests/test_g0703c_loop_caps.py": {
+  "tests/test_g0703d_allowance_once.py": {
    "estimated": true,
    "seconds": 6.1,
    "shard": 4
   },
-  "tests/test_g0703c_refine_stopped.py": {
+  "tests/test_g0703d_ask_renewal.py": {
    "estimated": true,
    "seconds": 6.1,
    "shard": 7
+  },
+  "tests/test_g0703d_fix_cap_park.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 6
+  },
+  "tests/test_g0703d_gate_gap.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 8
+  },
+  "tests/test_g0703d_idle_release.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 10
+  },
+  "tests/test_g0703d_phases.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 9
+  },
+  "tests/test_g0703d_stale_stuck.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 5
   },
   "tests/test_generated_files.py": {
    "seconds": 0.0,

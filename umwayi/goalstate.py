@@ -1265,6 +1265,13 @@ def approval_requested_entry(when, goal, task, reason, deadline):
     return _entry(when, s, [("queue", {}), ("default_no", {})], "nothing")
 
 
+def approval_renewed_entry(when, goal, task, reason, deadline):
+    """Q-1437: the one renewal of an ask nobody answered in shadow mode (a new deadline, the same task, the same reason)."""
+    _need(_DT_RX, deadline)
+    return _entry(when, f"Approval renewed: task {_tid(task)} of goal {_gid(goal)} needs the owner (reason "
+                        f"{_need(_REASON_RX, reason)}), deadline {deadline} UTC", [("queue", {}), ("default_no", {})], "nothing")
+
+
 def approval_answered_entry(when, goal, task, answer):
     if answer not in ("yes", "no"):
         raise ValueError("answer")
@@ -1340,6 +1347,9 @@ _SHAPES = (
         rf"(?P<deadline>{_DT_RX}) UTC")),
     ("approval_requested", re.compile(
         rf"Approval requested: plan of goal {_G} waits for the owner, deadline (?P<deadline>{_DT_RX}) UTC")),
+    ("approval_renewed", re.compile(
+        rf"Approval renewed: task {_T} of goal {_G} needs the owner \(reason (?P<reason>{_REASON_RX})\), deadline "
+        rf"(?P<deadline>{_DT_RX}) UTC")),
     ("approval_answered", re.compile(rf"Approval answered: task {_T} of goal {_G}, answer (?P<answer>yes|no)")),
     ("approval_answered", re.compile(rf"Approval answered: plan of goal {_G}, answer (?P<answer>yes|no)")),
     ("approval_denied", re.compile(
@@ -1388,7 +1398,7 @@ def parse_entry(entry):
                 raise bad
         if kind == "state" and (rec.branch is not None) != (rec.tip is not None):
             raise bad
-        if kind in ("approval_requested", "approval_answered", "approval_denied"):
+        if kind in ("approval_requested", "approval_renewed", "approval_answered", "approval_denied"):
             rec.is_plan = not rec.task
         return rec
     raise bad
@@ -1401,6 +1411,7 @@ class TaskView:
     def __init__(self, tid):
         self.id, self.state, self.reason, self.prev, self.seq = tid, "queued", "approved", None, 0
         self.role = self.agent = self.base = self.branch = self.tip = self.commit = self.deadline = None
+        self.renewed = False  # Q-1437: the ask was renewed once (reset by a new ask or its end)
         self.cause = None  # W55a: the cause word of the last state entry, when it named one
         self.blocked = None  # W56: the fixed words of the block named by the last state entry, when it named one
 
@@ -1486,7 +1497,12 @@ def parse_entries(entries):
                 t = v.tasks.get(r.task)
                 if t is None or t.state in ("merged", "failed", "stopped"):
                     raise bad
-                t.deadline = r.deadline
+                t.deadline, t.renewed = r.deadline, False
+        elif k == "approval_renewed":
+            t = v.tasks.get(r.task)
+            if t is None or t.state != "needs owner" or t.deadline is None or t.renewed or t.reason != r.reason:
+                raise bad  # Q-1437: once per ask, and only an ask that waits
+            t.deadline, t.renewed = r.deadline, True
         else:  # answered or denied
             if r.is_plan:
                 if v.plan_deadline is None:
@@ -1496,7 +1512,7 @@ def parse_entries(entries):
                 t = v.tasks.get(r.task)
                 if t is None or t.deadline is None:
                     raise bad
-                t.deadline = None
+                t.deadline, t.renewed = None, False
     return goals
 
 
@@ -2093,8 +2109,11 @@ def answer_approval(root, goal, task, answer, *, when, now, panel=False):
     held = now >= a["deadline"] and _panel_holds(root, goal, task, t)  # G-0681c (RB-06): a wait the panel works on is not timed out
     if now >= a["deadline"] + (grace_s(root) if panel else 0) and not (held and panel):
         if now >= a["deadline"] + grace_s(root) and not held:  # G-0646: a person's late answer in the panel's day denies nothing
-            _deny_task(root, goal, task, a, when, now)
-        raise _timed_out()
+            if _expire_task(root, goal, task, a, when, now) == "denied":
+                raise _timed_out()
+            a = read_task(root, goal, task)["approval"]  # Q-1437: renewed once, so this answer goes to the renewed ask
+        else:
+            raise _timed_out()
     new, reason = ("queued", "answered") if answer == "yes" else ("stopped", "owner")
     change_state(root, goal, task, new, reason, when=when, now=now, pre=[approval_answered_entry(when, goal, task, answer)],
                  close_row=(a["row"], "Yes" if answer == "yes" else "No"))
@@ -2114,6 +2133,33 @@ def merged_while_waiting(root, goal, task, commit, *, when, now, by=None, words=
                         close_row=(a["row"], "Merged"), by=by, words=words)
 
 
+def _expire_task(root, goal, task, a, when, now, notes=None):
+    """Q-1437: an ask past its deadline and the panel's grace. In shadow mode it is renewed ONCE (a new deadline, one `Approval renewed`
+    entry) so the panel answers it again; an ask already renewed ends in the denial. Returns `renewed` or `denied`. `notes` (a list) takes
+    one named line per renewal and per terminal stop. Never renews outside shadow mode."""
+    t = read_task(root, goal, task)
+    if grace_s(root) and not a.get("renewed"):
+        deadline = int(now) + wait_hours_for(root, read_goal(root, goal)) * 3600
+        obj = dict(t, approval=dict(a, deadline=deadline, renewed=True))
+        _commit(root, when, now, events_path(root, goal, task),
+                [approval_renewed_entry(when, goal, task, t["reason"], _dt(deadline))],
+                lambda ctx: [(goal_dir(root, goal) / f"{task}.json", _dump(obj, MAX_TASK_FILE))],
+                event=("approval_renewed", {"kind": "needs-owner"}))
+        if notes is not None:
+            notes.append(RENEWED_LINE % (_gid(goal), _tid(task), wait_hours_for(root, read_goal(root, goal))))
+        return "renewed"
+    _deny_task(root, goal, task, a, when, now)
+    if notes is not None and a.get("renewed"):
+        notes.append(RENEWED_END_LINE % (_gid(goal), _tid(task)))
+    return "denied"
+
+
+RENEWED_LINE = ("Ask renewed: goal %s task %s had no answer after its deadline and the panel's time, so the ask is renewed once for %s h "
+                "(shadow mode); the panel answers it again.")
+RENEWED_END_LINE = ("Ask ended: goal %s task %s was renewed once and still has no answer, so it stops (deadline_passed). "
+                    "Goal creation replans from the gap row.")
+
+
 def _deny_task(root, goal, task, a, when, now):
     change_state(root, goal, task, "stopped", "unanswered", when=when, now=now,
                  pre=[approval_denied_entry(when, goal, task, _dt(a["deadline"]))], close_row=(a["row"], "No: timed out"))
@@ -2130,7 +2176,7 @@ def _panel_holds(root, goal, task, t) -> bool:
         return False
 
 
-def deny_expired(root, *, when, now):
+def deny_expired(root, *, when, now, notes=None):
     """Every writing command begins here (W9.R9.5): each approval past its deadline is denied and logged, once, even if no
     process ran in between. Returns [(goal, task or "")]."""
     done = []
@@ -2144,8 +2190,8 @@ def deny_expired(root, *, when, now):
             t = read_task(root, goal, task)
             a = t["approval"]
             if t["state"] == "needs owner" and a and now >= a["deadline"] + grace_s(root) and not _panel_holds(root, goal, task, t):  # G-0646, G-0681c
-                _deny_task(root, goal, task, a, when, now)
-                done.append((goal, task))
+                if _expire_task(root, goal, task, a, when, now, notes) == "denied":
+                    done.append((goal, task))
     return done
 
 
@@ -2227,6 +2273,17 @@ def repair(root, *, when, now):
                     change_state(root, goal, task, "needs owner", "unclear", when=when, now=now)
                 continue
             fixed = dict(t)
+            a = t.get("approval")
+            if t["state"] == "needs owner" and tv.state == "needs owner" and a and tv.deadline and t["seq"] == tv.seq \
+                    and (_dt(a["deadline"]) != tv.deadline or bool(a.get("renewed")) != tv.renewed):
+                # Q-1437: the renewal entry is written before the task file; a crash between them leaves the old deadline
+                fixed["approval"] = dict(a, deadline=_dt_epoch(tv.deadline))
+                fixed["approval"].pop("renewed", None)
+                if tv.renewed:
+                    fixed["approval"]["renewed"] = True
+                _run_step("file", _write_file, goal_dir(root, goal) / f"{task}.json", _dump(fixed, MAX_TASK_FILE))
+                done.append(f"{goal} {task} ask deadline")
+                continue
             if t["state"] == "plan" or t["seq"] < tv.seq:
                 fixed.update(state=tv.state, reason=tv.reason, seq=tv.seq)
                 fixed.pop(BLOCKED_KEY, None)  # W56: the logbook's block, if its last state entry named one

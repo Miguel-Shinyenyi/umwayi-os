@@ -160,6 +160,7 @@ SEAT_SHOWN = 5
 STALE_DAYS = 14  # a goal with a stopped or failed task and no logbook event for this long is stale
 MAX_STOPS = 20  # goals stopped in one slice
 READING_FILE = "credits.yaml"  # the one tracked file the owner changes in the root between slices
+EXTRA_PHASES = ("seats", "review wait", "clip", "amendments")  # Q-1441 (E36-51): timed parts of the panel window, printed in `Panel phases` when above 0 s
 MAX_SLICES = 24  # `run --slices N`: slices one after another in one call
 KEEP_PAUSE_S, MIN_KEEP_PAUSE_S, MAX_KEEP_PAUSE_S = 600, 60, 3600  # `keep`: the wait between two rounds of slices
 KEEP_STEP_S = 15       # how often the stop flag is looked at during that wait
@@ -1223,8 +1224,11 @@ class Driver:
         s = getattr(self, "_phase_s", {})
         names = ("answers", "pull requests", "plans", "queue", "late")
         text = "Panel phases: " + ", ".join(f"{name} {int(s.get(name, 0))} s" for name in names)
+        extra = [(name, int(s[name])) for name in EXTRA_PHASES if int(s.get(name, 0)) > 0]  # Q-1441: the parts of the panel window that no phase named
+        text += "".join(f", {name} {sec} s" for name, sec in extra)
         if wall is not None:
-            text += f", other {max(0, int(wall) - sum(int(s.get(name, 0)) for name in names))} s (of {int(wall)} s)"
+            named = sum(int(s.get(name, 0)) for name in names) + sum(sec for _n, sec in extra)
+            text += f", other {max(0, int(wall) - named)} s (of {int(wall)} s)"
         return text
 
     def ledger_ids(self) -> frozenset:
@@ -1338,9 +1342,9 @@ class Driver:
         loop_s = int(self.mono() - loop_from)
         panel_from = self.mono()
         self._slice_why = result.reason  # G-0468: `queue_turn` reads how the loop ended
-        self.seat_summary()  # G-0556: `_queued_before` (read before the loop, G-0666a) is what the restart is told from
-        self.review_wait()  # the review lane of this slice ends before the steps after it: never two at once
-        self.make_clip()
+        self._timed("seats", self.seat_summary)  # G-0556: `_queued_before` (read before the loop, G-0666a) is what the restart is told from; Q-1441: timed
+        self._timed("review wait", self.review_wait)  # the review lane of this slice ends before the steps after it: never two at once
+        self._timed("clip", self.make_clip)
         again = 0
         self.panel_steps(loop_s, panel_from, again)
         self.tell(before)  # G-0618: after the panel step, so a wait the panel just answered or handed on is not announced as needing the owner
@@ -1355,7 +1359,7 @@ class Driver:
             loop_s = int(self.mono() - loop_from)
             panel_from = self.mono()
             self._slice_why = result.reason
-            self.review_wait()
+            self._timed("review wait", self.review_wait)
             self.panel_steps(loop_s, panel_from, again)
             self.tell(before)  # G-0618: the same order after a restart; a message already sent is not sent again (its key is kept)
         self.slice_early_line(result)
@@ -1422,7 +1426,7 @@ class Driver:
     def _panel_steps(self, loop_s, panel_from, restarts=0) -> None:
         self.out("Panel steps: after the loop" if not restarts else f"Panel steps: after loop restart {restarts}")  # G-0671m (B40): each pass has a header, the last ones had none
         self.vote_waiting(phase="answers")  # G-0476: the needs you answers first: a builder waits on each
-        self.amend_lane()  # G-0702b (E36-01): a call that no rule matches, counted, becomes a vote on a new Yes rule
+        self._timed("amendments", self.amend_lane)  # G-0702b (E36-01): a call that no rule matches, counted, becomes a vote on a new Yes rule; Q-1441: timed
         self._timed("pull requests", lambda: (self.judge_new(), self.merge_judged()))
         self.vote_waiting(phase="first")  # G-0476: then the plans and the queue decisions (G-0485: it times both itself)
         self._timed("late", lambda: self.vote_waiting(phase="late"))  # the rechecks last
