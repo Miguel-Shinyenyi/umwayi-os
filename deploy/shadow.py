@@ -29,6 +29,7 @@ import os
 import secrets
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -334,7 +335,35 @@ SEAT_FAULT_LINE = "seats: the seat code failed, so a run that carries a user's t
 
 
 LIMIT_WORDS = ("usage limit", "limit reached", "rate limit", "quota", "out of free usage")  # G-0454: Droid's free pool used up;  the words of umwayi/acp.py `_LIMIT_WORDS`
-_LAST: dict = {}
+
+
+class _PerThread:
+    """G-0697b: the fixed facts of the last run, kept for each thread. The votes of one pass run at the same time (deploy/votepool.py), and each
+    judge reads the outcome of its own run right after it, so one shared dict let a judge read the outcome of another (wrong limit swap, retry,
+    bench). Method: Python `threading.local`, one value for each thread. Has the calls of a dict that the code here uses."""
+
+    def __init__(self):
+        self._t = threading.local()
+
+    def _d(self) -> dict:
+        d = getattr(self._t, "d", None)
+        if d is None:
+            d = self._t.d = {}
+        return d
+
+    def clear(self): self._d().clear()
+    def update(self, *a, **k): self._d().update(*a, **k)
+    def get(self, key, default=None): return self._d().get(key, default)
+    def __setitem__(self, key, value): self._d()[key] = value
+    def __getitem__(self, key): return self._d()[key]
+    def __contains__(self, key): return key in self._d()
+    def __iter__(self): return iter(self._d())
+    def __len__(self): return len(self._d())
+    def keys(self): return self._d().keys()
+    def items(self): return self._d().items()
+
+
+_LAST = _PerThread()
 
 
 def last_outcome() -> dict:

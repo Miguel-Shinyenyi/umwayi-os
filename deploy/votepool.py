@@ -12,11 +12,13 @@ Standard library only. Starts no program itself."""
 from __future__ import annotations
 
 import concurrent.futures
+import threading
 
 ENV = "UMWAYI_VOTE_PARALLEL"
 DEFAULT = 2  # asks voted at the same time (each ask already runs two judges at the same time)
 MAX_WORKERS = 4  # four asks are eight helper runs at once: the cap keeps a usage limit from being hit by speed alone
 SKIPPED = object()
+FAULT = object()  # G-0697b: a job that raised
 
 
 def workers(environ=None) -> int:
@@ -28,9 +30,12 @@ def workers(environ=None) -> int:
         return DEFAULT
 
 
-def run(jobs, n_workers, out, ok=None) -> list:
+def run(jobs, n_workers, out, ok=None, faults=None) -> list:
     """Run each job (a callable that takes its own `out`) and return the results in the order of the jobs. A job that has not started when
-    `ok()` is false gives SKIPPED. The first fault of a job is raised after every job has ended."""
+    `ok()` is false gives SKIPPED. G-0697b: the lines of the first unfinished job go out at once; the lines of a later job are kept and go out
+    when every job before it has ended (ask order, as an ordered log of a build farm), so a hard kill loses at most the lines of jobs behind a
+    running one. A job fault gives FAULT in its place. With a `faults` list the fault is appended there and not raised (the caller finishes its
+    counts and says it); without one the first fault is raised after every job has ended, as before."""
     jobs = list(jobs)
     if n_workers <= 1 or len(jobs) <= 1:
         res = []
@@ -40,24 +45,47 @@ def run(jobs, n_workers, out, ok=None) -> list:
                 continue
             res.append(job(out))
         return res
+    lock = threading.Lock()
     buffers = [[] for _ in jobs]
+    ended = [False] * len(jobs)
+    head = [0]
+
+    def emit(i, line):
+        with lock:
+            if i == head[0]:
+                out(line)
+            else:
+                buffers[i].append(line)
+
+    def finish(i):
+        with lock:
+            ended[i] = True
+            while head[0] < len(jobs) and ended[head[0]]:
+                head[0] += 1
+                if head[0] < len(jobs):
+                    for line in buffers[head[0]]:  # the new head: what it kept goes out now, and its next lines go out directly
+                        out(line)
+                    buffers[head[0]] = []
 
     def one(i):
-        if ok is not None and not ok():
-            return SKIPPED
-        return jobs[i](lambda line="", _b=buffers[i]: _b.append(line))
+        try:
+            if ok is not None and not ok():
+                return SKIPPED
+            return jobs[i](lambda line="", _i=i: emit(_i, line))
+        finally:
+            finish(i)
 
     results, fault = [], None
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(n_workers, len(jobs))) as pool:
         futures = [pool.submit(one, i) for i in range(len(jobs))]
-        for i, f in enumerate(futures):
+        for f in futures:
             try:
                 results.append(f.result())
             except Exception as e:  # noqa: BLE001  kept; the other jobs end first
-                results.append(SKIPPED)
+                results.append(FAULT)
+                if faults is not None:
+                    faults.append(e)
                 fault = fault or e
-            for line in buffers[i]:
-                out(line)
-    if fault is not None:
+    if fault is not None and faults is None:
         raise fault
     return results

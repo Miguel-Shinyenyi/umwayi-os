@@ -124,6 +124,7 @@ QUEUE_AGE_SLICES = 2
 LINE_QUEUE_LATER = "Panel: the queue decisions wait for the reserved end of a slice (the loop was ended early; {n} of {m})."
 VOTE_SHARE = 0.6  # G-0453: the panel's vote steps after a slice (and the one before it) use at most this share of slice_seconds
 LINE_VOTE_TIME = "Panel: vote time used up for this slice ({n} s), the rest waits for the next slice."
+LINE_VOTE_FAULT = "Panel: a vote of one %s ended with a fault (%s); the counts and the later lists are kept and the pass goes on."  # G-0697b
 LINE_SKIP = "Panel skipped {kind} {ident}: {word}."  # G-0538: one line per waiting item and slice; ids and a fixed word only
 MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper runs
 REVET_MAX_DAYS = 3  # G-0401 (Q-1155): a plan that waited longer than this is stopped by the panel at the start of a slice
@@ -2282,9 +2283,14 @@ class Driver:
                 asked_n += 1  # G-0696b (S3-19): the asks are collected here and voted side by side after the loop (deploy/votepool.py)
                 answer_batch.append((goal, task, builder))
             if answer_batch:
+                vfaults: list = []  # G-0697b: a job fault is said and the counts and later lists are finished
                 ran = votepool.run([(lambda o, g=g, t=t, b=b: vote_answer(g, t, b, hold, o)) for g, t, b in answer_batch],
-                                   votepool.workers(self.environ), self.out, ok=self.vote_time_ok)
+                                   votepool.workers(self.environ), self.out, ok=self.vote_time_ok, faults=vfaults)
+                for e in vfaults:
+                    self.out(LINE_VOTE_FAULT % ("answer", type(e).__name__))
                 for (g, t, b), what in zip(answer_batch, ran):
+                    if what is votepool.FAULT:
+                        continue
                     if what is votepool.SKIPPED:
                         asked_n -= 1
                         continue
@@ -2340,9 +2346,14 @@ class Driver:
                 plans_n += 1
                 plan_batch.append((goal, guide, also))  # G-0696b (S3-19): voted side by side after the loop
             if plan_batch:
+                vfaults: list = []  # G-0697b: as for the answers above
                 ran = votepool.run([(lambda o, g=g, gd=gd, a=a: vote_plan(g, gd, hold, a, o)) for g, gd, a in plan_batch],
-                                   votepool.workers(self.environ), self.out, ok=self.vote_time_ok)
+                                   votepool.workers(self.environ), self.out, ok=self.vote_time_ok, faults=vfaults)
+                for e in vfaults:
+                    self.out(LINE_VOTE_FAULT % ("plan", type(e).__name__))
                 for (g, gd, a), what in zip(plan_batch, ran):
+                    if what is votepool.FAULT:
+                        continue
                     if what is votepool.SKIPPED:
                         plans_n -= 1
                         continue

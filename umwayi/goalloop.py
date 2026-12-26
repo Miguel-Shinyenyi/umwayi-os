@@ -1566,6 +1566,9 @@ def _check_module_missing(ctx, goal, task):
         return None
 
 
+LINE_RETRY_SKIP = "Loop: no fix try starts now for goal {g} task {t}: {why}."  # G-0697b (Q-1403): a skipped failed task is named once per slice
+
+
 def _retry_failed(ctx, goal, st):
     """G-0256 (queue rows Q-0187 and Q-0202): a failed task gets a fix try by itself, on its own branch, while it has
     tries left (`goalfix.MAX_TRIES`). One try in a pass, and one for each count of failed tries in a run of the loop, so
@@ -1584,9 +1587,12 @@ def _retry_failed(ctx, goal, st):
                 failed = goalfix.failed_tries(gl._events(ctx, g, t["id"])[0])
                 key = ("retry", g, t["id"], failed)
                 if failed >= goalfix.MAX_TRIES or key in st.held:
+                    why = "the fix tries are used" if failed >= goalfix.MAX_TRIES else "the try for this count was already asked"
+                    st.note_once(ctx, ("retry_skip", g, t["id"], why), LINE_RETRY_SKIP.format(g=g, t=t["id"], why=why))  # G-0697b (Q-1403)
                     continue
                 busy = st.busy.get(key)
                 if busy is not None and st.passes < busy[0]:
+                    st.note_once(ctx, ("retry_skip", g, t["id"], "wait"), LINE_RETRY_SKIP.format(g=g, t=t["id"], why="it waits for a free lock or slot"))
                     if goal == ALL:
                         continue  # scan 7: the lock was busy; this goal waits for its next ask and the other goals go on
                     st.idle = True  # a loop of one goal waits and does not end on the failed task
