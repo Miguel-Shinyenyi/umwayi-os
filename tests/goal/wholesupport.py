@@ -165,6 +165,53 @@ def check_steps(verdict="accept"):
     return [{"result": "UMWAYI-CHECK", "body": {"verdict": verdict, "reason": "Looks right to me."}}]
 
 
+PERSON_STEPS = ("queue", "builder", "tester", "check", "publish", "merge")
+
+
+def person_needed(world):
+    """The scenario helper of G-M0090-T-01: the name of the first step of a goal day that needed a person, or None.
+
+    It reads only what the world holds: an open DECISION row in queue.md (step `queue`), a builder script that exits with a
+    code other than 0 (`builder`), a tester verdict other than pass (`tester`), a check verdict other than accept (`check`), a
+    rule of rules.yaml that asks first for a publish action (`publish`) or a merge action (`merge`). A day that needs nobody
+    gives None. `assert_nobody_needed` is the failing form: it names the step in its message."""
+    import re
+    queue = world.root / "queue.md"
+    if queue.exists():
+        for line in queue.read_text(encoding="utf-8").splitlines():
+            low = line.lower()
+            if (re.search(r"\bq-[a-z]?\d{4,}\b", low) and "decision" in low
+                    and not re.search(r"\b(closed|answered)\b", low)):
+                return "queue"
+    scripts = json.loads(world.scripts.read_text(encoding="utf-8")) if world.scripts.exists() else {}
+    for step in scripts.get("builder", []):
+        if isinstance(step, dict) and step.get("exit", 0) != 0:
+            return "builder"
+    for step in scripts.get("tester", []):
+        body = step.get("body", {}) if isinstance(step, dict) else {}
+        if any(c.get("verdict") != "pass" for c in body.get("checks", [])):
+            return "tester"
+    for step in scripts.get("check", []):
+        body = step.get("body", {}) if isinstance(step, dict) else {}
+        if body.get("verdict", "accept") != "accept":
+            return "check"
+    rules = (world.root / "rules.yaml").read_text(encoding="utf-8")
+    for block in re.split(r"(?m)^\s*- id:", rules)[1:]:
+        if re.search(r"""(?mi)^\s*verdict:\s*["']?ask\b""", block):
+            kinds = re.findall(r"""(?mi)^\s*(?:-\s*)?type:\s*["']?([^"'\s#]+)""", block)
+            for step in ("publish", "merge"):
+                if any(step in kind.lower() for kind in kinds):
+                    return step
+    return None
+
+
+def assert_nobody_needed(world):
+    """Fail, naming the step, when the goal day of `world` needed a person."""
+    step = person_needed(world)
+    if step is not None:
+        raise AssertionError(f"the goal run needed a person at the {step} step")
+
+
 class GoalWorld:
     def __init__(self):
         self.base = Path(os.path.realpath(tempfile.mkdtemp(prefix="umwayi-w9-")))

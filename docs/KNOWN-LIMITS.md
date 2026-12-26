@@ -4953,3 +4953,11 @@ Review G-0363 of pull request 541 (G-0474 answers it). Where the 624 of 772 UU w
 ### 571. What the remeasure test does not cover
 
 `python -m tools.ci_shards balance --times FILE` gives a file missing from FILE 1.0 seconds; it does not read the old assignment. When `times` omits a file that no report measured, a caller must carry that file's old seconds into FILE before `balance` to keep them, as `tests/test_ci_shards_remeasure.py` does. The new test does not run real shard reports or measure real times; its reports and numbers are synthetic. It also does not change the shard runner, the verify command, or the real assignment file.
+
+## Goal shadow scenario helper (G-M0090)
+
+### 572. The scenario helper reads test-world files by simple text patterns
+
+- `person_needed` reads `queue.md` with a line pattern for a row id, the word decision, and no closed or answered word. It does not use the queue parser.
+- It reads `rules.yaml` by splitting rule blocks on `- id:` and looking for an ask verdict and a matcher type containing publish or merge. It does not ask the real rules engine or evaluate other matcher fields.
+- It inspects the scripted builder, tester and check steps in `scripts.json` rather than the output or exit code of a real goal run. It is a test-world helper, not a live monitor.
