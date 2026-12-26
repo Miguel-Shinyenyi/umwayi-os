@@ -99,7 +99,7 @@ import sys
 import threading
 import time
 
-from umwayi import budget, fsutil, goal as gl, goalci, goalclaim, goalcombine, goalconflict, goaldraw, goalfiles, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, rowpass, treedraw, treesync
+from umwayi import budget, fsutil, goal as gl, goalci, goalclaim, goalcombine, goalconflict, goaldraw, goalfiles, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, loopspend, rowpass, treedraw, treesync
 from umwayi import needsyou, refusalnote, saidmemo
 from umwayi import goalbranch, goalsync, guidance, kill, rolerotation, roleseats, rules, taskqueue, trouble, units, goalwindow
 from umwayi.errors import ConfigError, UmwayiError, UsageError
@@ -1659,8 +1659,12 @@ def _retry_failed(ctx, goal, st):
                     ctx.say(f"Loop: goal {g} task {t['id']} failed. Fix try {failed + 1} of {goalfix.MAX_TRIES} starts by itself, "
                             "on the task's own branch.")
                 _flush()  # G-0616: the start line leaves before the try writes (a try 3 verdict showed above its own start line)
+                fix_mark = loopspend.mark()  # G-0698b (Q-1408)
                 try:
                     gl.fix_run(ctx, g, t["id"])
+                    spent = loopspend.runs_text(loopspend.runs_since(fix_mark))
+                    if spent:
+                        ctx.say(f"Loop: fix try {failed + 1} of goal {g} task {t['id']} ended.{spent}")
                 except gl.AskFirst as e:
                     # Scan 7 (Q-0373): a busy lock clears by itself (another loop's build ends). It was final for the
                     # whole loop run, and the next pass ended the loop on the failed task. Now the try is asked for
@@ -2846,6 +2850,19 @@ def summary_line(module, rows, order, shadow=False) -> str:
     return f"Loop: slice summary: {head}; {len(rows)} goal{'s' if len(rows) != 1 else ''}, from the core up: " + "; ".join(parts) + "."
 
 
+def _limits_line(ctx, st):
+    """G-0698b: `loopspend.limits_line` once per loop run and once per slice (`saidmemo.once`), inside a driver slice only. Never raises."""
+    if ("limits",) in st.said or not loopspend.in_slice():
+        return
+    st.said.add(("limits",))
+    try:
+        text = loopspend.limits_line(ctx.root, ctx.when, start_floor(), median_run_s(), len(_RUNS))
+        if saidmemo.once(ctx.root, "limits", text, ctx.now) is not None:
+            ctx.say(text)
+    except Exception:  # noqa: BLE001  a notice never fails the loop
+        return
+
+
 def _slice_summary(ctx, st):
     """G-0674b (F13): say `summary_line` once per loop run (`note_once`) when at least one approved goal that is not stopped exists. A record
     that cannot be read says nothing. Never raises."""
@@ -3664,6 +3681,7 @@ def _pass_steps(ctx, goal, st):
     except (gl.AskFirst, guidance.AskFirst):
         _ended_by(ctx, "the guard")
         raise
+    _limits_line(ctx, st)  # G-0698b (guide G-0399 asks 1, 4): the stops that remain and the start floor, once per loop run
     if lane() == PLAN_LANE:
         return _plan_pass(ctx, goal, st)
     try:
@@ -3789,6 +3807,7 @@ def _pass_steps(ctx, goal, st):
             real_out(start_line.pop())
         real_out(text)
     began = _mono()
+    spend_mark = loopspend.mark()  # G-0698b (Q-1408): the runs counted from here on are this task run's
     ids_before = goalbudget_ids(ctx.root)  # G-0681f: the runs the ledger already held, so the end line can name the new ones
     try:
         o = gl._run_one(dataclasses.replace(ctx, out=_out_after_start_line), picked_goal, task if task != gr.next_queued(ctx.root, picked_goal) else None)  # G-0563: the task the pick named, when it is not the one the supervisor takes first
@@ -3806,7 +3825,7 @@ def _pass_steps(ctx, goal, st):
         state_word = "waits for the panel" if o.state == "needs owner" and gl._shadow_run(ctx) else (o.state or "no state")  # G-0686e (R3-18): no owner in shadow mode
         _RUNS.append(int(max(0, _mono() - began)))  # G-0694a: the measure the start floor follows
         ctx.say(f"Loop: goal {picked_goal} task {task} run ended after {int(max(0, _mono() - began))} s: {state_word}"
-                + (f" ({o.reason})" if o.reason else "") + "." + _loop_name())
+                + (f" ({o.reason})" if o.reason else "") + "." + loopspend.runs_text(loopspend.runs_since(spend_mark)) + _loop_name())  # G-0698b (Q-1408)
         for note in settle_notes(ctx.root, ids_before):  # G-0681f (e2e33: 0 settle notes in the log): the goal build's own result lines never reach this log
             ctx.say(note + _loop_name())
         _flush()
@@ -4339,9 +4358,22 @@ def run_loop(ctx, goal, wait_s=DEFAULT_WAIT_S, max_passes=None, sleep=None):
         return _run_loop(ctx, goal, wait_s, max_passes, sleep)
 
 
+def _with_spend_tail(ctx):
+    """G-0698b: `ctx` whose `out` adds ` [UU slice N, day M]` to each line that starts `Loop:`, inside a driver slice only. The tail is not part of a
+    line the loop remembers (`_State.note` compares the raw line), so a changing total never makes a line say again."""
+    if not loopspend.in_slice():
+        return ctx
+    base, real = frozenset(goalbudget_ids(ctx.root)), ctx.out
+
+    def out(text):
+        real(text + loopspend.tail(ctx.root, base, ctx.when) if isinstance(text, str) and text.startswith("Loop:") else text)
+    return dataclasses.replace(ctx, out=out)
+
+
 def _run_loop(ctx, goal, wait_s, max_passes, sleep):
     check_wait(wait_s)
     sleep = sleep or time.sleep
+    ctx = _with_spend_tail(ctx)  # G-0698b (guide G-0399 ask 1): every `Loop:` line of a driver slice ends with the UU of the slice and the day
     st = _State(shared_said(ctx.root))
     st.published0 = _published_now(ctx)  # G-0694e (S2-06): the pull requests that were open before this loop began
     passes = 0

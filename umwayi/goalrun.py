@@ -59,7 +59,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from umwayi import agentresults, agents, anyproject, budget, fsutil, goalbudget, goaldocs, goalfix as gf, goalgit as gg, goallog
+from umwayi import agentresults, agents, anyproject, budget, fsutil, goalbudget, loopspend, goaldocs, goalfix as gf, goalgit as gg, goallog
 from umwayi import diligence, goalci, goalclaim
 from umwayi import goalpacket as gp
 from umwayi import goalstate as gs, goalwatch as gw, goalwhy, goalworktree
@@ -4277,6 +4277,7 @@ class _Run:
         counted = goalbudget.own_before(before, after, agent, run)  # W9.R15.2: this child's run, when the ledger has it
         uu = goalbudget.spent_uu(counted, after, agent)
         self.spent[role] = self.spent.get(role, 0) + uu
+        loopspend.note_run(role, run, uu)  # G-0698b (Q-1408): the loop prints each run's UU with its role and id
         measured = getattr(self, "measured", None)  # W54: a task's runs only; the planning run keeps none
         if measured is not None:
             uu0, ok0 = measured.get(role, (0, True))

@@ -817,6 +817,11 @@ class Driver:
         stop = getattr(self, "_loop_deadline", None)
         if stop is not None:  # G-0501: the loop does not start a build it has no time to finish (MIN_BUILD_START_S there)
             env = dict(env, **{LEFT_ENV: str(max(0, int(stop - self.mono())))})
+        try:
+            from deploy import bedrockproxy
+            env = dict(env, UMWAYI_PROXY_CAPS=f"{bedrockproxy.RUN_CALLS} calls a run, {bedrockproxy.SLICE_CALLS} a slice")  # G-0698b: the loop prints the caps (umwayi/loopspend.py)
+        except Exception:  # noqa: BLE001  a notice never stops a slice
+            pass
         env = dict(env, PYTHONUNBUFFERED="1")  # G-0672p (B36, e2e28: many lines shared one stamp): the child's lines come as it prints them, so `_read` stamps each at its own time
         proc = self.spawn(argv or loop_argv(str(self.root)), env)
         tail = collections.deque(maxlen=KEPT_LINES)
