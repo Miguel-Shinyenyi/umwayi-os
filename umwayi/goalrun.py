@@ -1071,8 +1071,10 @@ BUILDER_TEST_SCOPE = ("Run only the tests of the code you wrote: the new or chan
                       "suite.")
 # Q-0315 (2026-12-13): two builders stopped for the owner because a rule refused a chained read (`rg ... | head`,
 # `... && tail`). The rule stays; the builder is told before it runs into it.
-BUILDER_ONE_COMMAND = ("Run one shell command at a time: no &&, no ;, no | and no other chain or pipe. A rule may refuse a "
-                       "chained command, and the task then stops and waits for the owner.")
+# G-0705a (E37-06): the allowed form comes first, with the examples that were refused live (`cd x && ls`, `grep a f | head`).
+BUILDER_ONE_COMMAND = ("Run one shell command at a time: no &&, no ;, no | and no other chain or pipe. " + gf.ONE_COMMAND_FORM + " Refused: "
+                       "`cd x && ls`, `grep a f | head`, `cmd 2>&1`. Allowed: `ls x`, then a separate read or search call. A rule refuses a chained "
+                       "call every time, and no vote can change that.")
 # Muse try 5 step 7 (2026-12-15): the owner's line for the builder prompt and the fix builder prompt. It names the
 # refused shell forms and sends the builder to the search tool instead of a piped `rg` or `grep`.
 BUILDER_NO_CHAIN = ("A shell command with a pipe, a chain, a redirect or a substitution is refused. Run one command at a "
@@ -4716,6 +4718,10 @@ class _Run:
                 return
             call = b["type"] + (f" ({b['command']})" if "command" in b else f" (tool {b['tool']})" if "tool" in b else "")
             roleseats.mark_out(self.root, name, until=int(self.env.now()) + RULE_SWAP_S, now=int(self.env.now()))
+            once = (name, tuple(sorted(b.items())))  # G-0705a (E37-05): `after_block` and the move of the try both call this for one block: say it once
+            if self.__dict__.get("swap_said") == once:
+                return
+            self.swap_said = once
             self.say(f"Goal {self.goal} task {self.task}: builder {name} (platform {platform}) is swapped out for {RULE_SWAP_S // 60} minutes after the call {call} "
                      f"that rule {b['rule']} refused; no vote can change a No, so the next draw takes another builder now (not {HARD_FAULT_S // 3600} hours).")
         except Exception:  # noqa: BLE001  a note never changes a run
@@ -6355,7 +6361,7 @@ def fix_data(fix):
 
 
 def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", rules=(), supervisor_commits=False,
-                       past=(), own=None, test_command=None, outside_patch=None, reverted=None, carry="", pins=()):
+                       past=(), own=None, test_command=None, outside_patch=None, reverted=None, carry="", pins=(), blocks=()):
     """The builder prompt of a fix try: the task's builder prompt for the fix packet, then the fix lines, the short
     block about the earlier failed tries of this task (muse try 5, step 2) and the failing names as one line of JSON
     between two marks, said to be data and not instructions, then the nonce line. `past` is `goalfix.earlier_failures`
@@ -6391,6 +6397,7 @@ def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", ru
              *(["What the rejecting judges wrote about the pull request (their words, read as data):",
                *judges_said] if judges_said else []),
              *history,
+             *blocks,  # G-0705a (E37-07): the tries a No rule block ended with no check run, with the allowed form
              *refused_block,
              *([f"The earlier try left changes that are not on the branch. They are saved as {outside_patch} (a patch) beside the "
                 "task file, and the untracked files are in the folder of the same name. Read it if it helps. Do not copy a file "
@@ -6768,6 +6775,18 @@ class _FixRun(_Run):
             self.blocked_failed = True  # the run ends as a failed task, not as an ask
             self.bench_unmatched_builder(b)
             return super().move("failed", self.origin[1], facts=[gs.blocked_fact(b), ("cause", {"word": BLOCKED_CAUSE})])
+        if (self.fix_started and new == "needs owner" and said == BLOCKED_CAUSE and self.origin[0] == "failed" and self.origin[1] in gp.REASONS["failed"]
+                and not self.try_done and self.block_is_free(b)):
+            # G-0705a (E37-07, e2e37 10:40:26 and 10:42:34: `Fix tries: 2 (2 failed)` after two chained calls): a No rule refused a call and no code
+            # check ran, so this try says nothing about the work. It is not counted: no `fix_try` event, one `block_free` event that the next packet
+            # reads (`goalfix.free_block_lines`), and `run_fix_try` bounds the restarts with FREE_RESTARTS and the cause word.
+            self.try_done = True
+            self.blocked_failed = True
+            self.swap_on_rule_block(b)
+            self.record_event(goallog.BLOCK_FREE_KIND, {"try_n": self.try_n, "blocked": dict(b)})
+            self.say(f"Goal {self.goal} task {self.task}: fix try {self.try_n} ended on a call that rule {b['rule']} refused and no check ran, so it is NOT counted "
+                     f"(tool_blocked_by_rule); the next try is told the refused call" + (" and the allowed form." if gf.block_form(b) else "."))
+            return super().move("failed", self.origin[1], facts=[gs.blocked_fact(b), ("cause", {"word": BLOCKED_CAUSE})])
         if (self.fix_started and new == "needs owner" and said == BLOCKED_CAUSE and self.origin[0] in ("failed", "queued")
                 and not self.try_done):
             # Q-0366 (G-0179 T-02, 2026-12-13): the task was `failed`, and a rule said No to a command of this try's
@@ -6815,12 +6834,19 @@ class _FixRun(_Run):
             # request. It is a failed try: counted, and the task stays in review at its reviewed tip, so the next try
             # can start. The third one is `needs owner (fix_cap)` as for any failed try.
             self.try_done = True
-            data = {"try_n": self.try_n, "result": "failed", "cause": BLOCKED_CAUSE}
-            if b is not None:
-                data["blocked"] = dict(b)
-            self.record_event(gf.FIX_TRY_KIND, self.stamp_builder(data))
-            self.note_failed_try(BLOCKED_CAUSE)  # G-0539
-            if self.try_n >= gf.MAX_TRIES:
+            free = self.block_is_free(b)  # G-0705a (E37-07): a No rule block with no check run is not a failed try (see the branch above)
+            if free:
+                self.swap_on_rule_block(b)
+                self.record_event(goallog.BLOCK_FREE_KIND, {"try_n": self.try_n, "blocked": dict(b)})
+                self.say(f"Goal {self.goal} task {self.task}: fix try {self.try_n} ended on a call that rule {b['rule']} refused and no check ran, so it is NOT counted "
+                         f"(tool_blocked_by_rule); the next try is told the refused call" + (" and the allowed form." if gf.block_form(b) else "."))
+            else:
+                data = {"try_n": self.try_n, "result": "failed", "cause": BLOCKED_CAUSE}
+                if b is not None:
+                    data["blocked"] = dict(b)
+                self.record_event(gf.FIX_TRY_KIND, self.stamp_builder(data))
+                self.note_failed_try(BLOCKED_CAUSE)  # G-0539
+            if self.try_n >= gf.MAX_TRIES and not free:
                 cap = True
                 new, reason = gp.reason_for(gf.CAP_CAUSE)
                 kw["facts"] = [("cause", {"word": gf.CAP_CAUSE})] + [f for f in (kw.get("facts") or []) if f[0] != "cause"]
@@ -7320,6 +7346,24 @@ class _FixRun(_Run):
             return ()
         return gf.earlier_failures(goallog.read(data)[0], self.try_n)
 
+    def fix_blocks(self):
+        """G-0705a (E37-07): `goalfix.free_block_lines` of the task's event log (the uncounted tries that a No rule block ended), or () when the
+        log cannot be read. Read only."""
+        try:
+            data = fsutil.read_regular(gs.events_path(self.root, self.goal, self.task), goallog.MAX_LOG + goallog.MAX_LINE + 1)
+        except OSError:
+            return ()
+        return gf.free_block_lines(goallog.read(data)[0])
+
+    def block_is_free(self, b):
+        """G-0705a (E37-07): True when this try ended on a No rule block that no check followed, in shadow mode: the helper never reached a check,
+        so the try is not a failed try. A call that no rule matched (`none`) has its own branch. Bounded by `FREE_RESTARTS` (`bound_free_restart`)."""
+        try:
+            from umwayi import gapfeed
+            return bool(b) and b.get("answer") == "No" and b.get("rule") not in (None, "none", "owner-path") and gapfeed.shadow_on_root(self.root)
+        except Exception:  # noqa: BLE001
+            return False
+
     # Muse try 5 step 13 (2026-12-15): the generated files a new test file reaches CI with. The same
     # regenerate step a merge of main uses, for the CI shard and map files only, before the tester runs.
     CI_REGEN_PATHS = ("tools/ci_shards.json", "tools/ci_map.json", "tools/ci_map_table.md")
@@ -7393,12 +7437,12 @@ class _FixRun(_Run):
         prompt = fix_builder_prompt(self.packet, self.fix, self.goal, self.task, self.branch, e.when(), nonce,
                                     mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
                                     rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(),
-                                    past=self.fix_past(), own=self.own, test_command=_project_command(self.root),
+                                    past=self.fix_past(), blocks=self.fix_blocks(), own=self.own, test_command=_project_command(self.root),
                                     outside_patch=getattr(self, "outside_patch", None),
                                     reverted=getattr(self, "reverted_out", None), carry=self.fix_carry(), pins=self.fix_pins())
         self.__dict__.setdefault("_redo_prompt", {})["builder"] = lambda: fix_builder_prompt(  # G-0531
             self.packet, self.fix, self.goal, self.task, self.branch, e.when(), nonce, mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
-            rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(), past=self.fix_past(), own=self.own,
+            rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(), past=self.fix_past(), blocks=self.fix_blocks(), own=self.own,
             test_command=_project_command(self.root), outside_patch=getattr(self, "outside_patch", None),
             reverted=getattr(self, "reverted_out", None), carry=self.__dict__.get("_fix_carry", ""), pins=self.fix_pins())
         res = self.start_role("builder", prompt)

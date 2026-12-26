@@ -164,6 +164,7 @@ PR_CLOSED_KIND = "pr_closed"  # Q-0646: the loop found the task's pull request C
 NO_CHANGE_FREE_KIND = "no_change_free"  # G-0688a: one fix try that ended with no change and was not counted (`goalrun.NO_CHANGE_FREE` bounds them)
 NOT_CLEAN_FREE_KIND = "not_clean_free"  # G-0692a: one fix try refused at `worktree_not_clean` and not counted (`goalrun.NOT_CLEAN_FREE` bounds them in a row)
 FREE_RESTART_KIND = "free_restart"  # G-0702a (E36-09): one fix try that ended for any uncounted cause and starts again by itself (`goalrun.FREE_RESTARTS` bounds them in a row)
+BLOCK_FREE_KIND = "block_free"  # G-0705a (E37-07): one fix try that a No rule block ended with no code check run; it is not counted and the next packet carries the allowed form
 SOURCE_REFUSED_KIND = "source_refused"  # G-0689b (Q-1374): one refusal of a builder report that cites no stored research id; two make the line a note only
 SOURCE_NOTE_KIND = "source_note"  # G-0691b (guide ask 4): a builder report with no research id was accepted with a note after the refusals; the pull request and the slice end line name it
 STORY_REFUSED_KIND = "story_refused"  # G-0688b: one refusal of the builder's story (no analogy, or under 100 words); two make umwayi use its fixed story
@@ -221,6 +222,8 @@ ADDED_KINDS = {
     NO_CHANGE_FREE_KIND: ({"n": lambda v: _int(v) and v >= 1}, True),
     NOT_CLEAN_FREE_KIND: ({"n": lambda v: _int(v) and v >= 1}, True),
     FREE_RESTART_KIND: ({"n": lambda v: _int(v) and v >= 1, "cause": lambda v: isinstance(v, str) and 0 < len(v) <= 60}, True),
+    BLOCK_FREE_KIND: ({"try_n": lambda v: _int(v) and v >= 1,
+                       "blocked": lambda v: isinstance(v, dict) and 3 <= len(v) <= 4 and all(isinstance(k, str) and isinstance(x, str) and 0 < len(x) <= 80 for k, x in v.items())}, True),
     STORY_REFUSED_KIND: ({"n": lambda v: _int(v) and v >= 1}, True),
     SOURCE_REFUSED_KIND: ({"n": lambda v: _int(v) and v >= 1}, True),
     STORY_FALLBACK_KIND: ({"by": lambda v: v == "umwayi"}, True),

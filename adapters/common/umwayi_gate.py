@@ -238,7 +238,10 @@ NEXT_STEPS = {
     "no": "do not do this; ask the owner to do it, or to change the rule",
     "ask": "do not do this yet; wait for the owner's answer",
     "blocked": "ask the owner to look at the logbook and at rules.yaml",
+    # G-0705a (E37-06): a refused chain is not an owner matter; the helper retries the same work in the allowed form, in the same run
+    "chain": "one command per call, no && ; | > or cd (you are in the worktree); use read and search tools",
 }
+CHAIN_RULE_WORD = "no-chain"
 
 
 def _next(step: str, text: str) -> str:
@@ -261,6 +264,9 @@ def decide(result: CheckResult) -> Verdict:
     if data.get("rules_ok") is not True:
         return Verdict(DENY, _next("blocked", f"umwayi: blocked, rules.yaml could not be used. {text}".strip()))
     if code == 2 or answer == "No":
+        rid = data.get("rule_id")
+        if isinstance(rid, str) and CHAIN_RULE_WORD in rid and _PLAIN.match(rid):  # G-0705a (E37-06): the helper is told the allowed form, not to ask the owner
+            return Verdict(DENY, _next("chain", f"umwayi: No ({who}). {text}".strip()))
         return Verdict(DENY, _next("no", f"umwayi: No ({who}). {text}".strip()))
     if code == 0 and answer == "Yes":
         return Verdict(ALLOW, f"umwayi: Yes ({who}). {text}".strip())
