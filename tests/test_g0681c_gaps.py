@@ -197,7 +197,7 @@ class Rows(Base):
         fill(self.root, self.when)
         goal, task = self.wait()
         self.assertEqual(gapfeed.cannot_move(self.root, goal, task), "gap_slots_full")
-        line = gapfeed.LINE_CANNOT_MOVE % (goal, task, 5, 5, gapfeed.holders(self.root))
+        line = gapfeed.cannot_move_line(self.root, goal, task)
         self.assertTrue(line.startswith("Vote skipped: goal "))
 
     def test_rc15_with_a_free_slot_the_vote_is_taken(self):

@@ -204,8 +204,7 @@ class SaidOnceTests(unittest.TestCase):
         said = []
         with tempfile.TemporaryDirectory() as d:
             fake = types.SimpleNamespace(root=d, environ={"UMWAYI_SLICE_ID": "slice-1"}, out=said.append)
-            fake_gap = types.SimpleNamespace(LINE_CANNOT_MOVE="Vote skipped: goal %s task %s waits (%d of %d, held by %s).", open_count=lambda r: 0, MAX_OPEN=5,
-                                             holders=lambda r: "none")
+            fake_gap = types.SimpleNamespace(cannot_move_line=lambda r, g, t: "Vote skipped: goal %s task %s waits." % (g, t))
             for _ in range(4):  # four passes (four Driver objects each said it once before)
                 Driver._say_cannot_move(fake, fake_gap, "G-M0119", "T-01")
         self.assertEqual(len(said), 1)

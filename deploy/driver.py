@@ -2378,7 +2378,7 @@ class Driver:
         """G-0694e (S3-02, e2e35: `Vote skipped` 12 times for the same waits): the line goes through the slice memory (`saidmemo.once`), so the loops and the
         passes of one slice say it once for a task while its words stay the same; the per Driver memory stays as the first guard."""
         from umwayi import saidmemo
-        line = gapfeed.LINE_CANNOT_MOVE % (goal, task, gapfeed.open_count(self.root), gapfeed.MAX_OPEN, gapfeed.holders(self.root))
+        line = gapfeed.cannot_move_line(self.root, goal, task)  # G-0706c (E37-02): names the older wait or the holders, never `held by none`
         shown = saidmemo.once(self.root, f"vote_skipped:{goal}:{task}", line, int(time.time()), environ=self.environ)
         if shown:
             self.out(shown)
