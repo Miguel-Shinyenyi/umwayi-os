@@ -19,7 +19,7 @@ class SplitRowTests(unittest.TestCase):
         self.asked = []
         self.said = []
         self.answers = {}
-        self.facts = {"paths": ["docs/a.md"], "merged": False, "mergeable": True, "ci_green": True,
+        self.facts = {"paths": ["tests/test_a.py"], "merged": False, "mergeable": True, "ci_green": True,
                       "diff": "+ one added line\n"}
         from unittest import mock
         p = mock.patch.object(shadow, "platforms_of", fake_platforms)
