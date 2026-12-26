@@ -275,6 +275,7 @@ class _State:
         self.opened = []  # G-0686c (R3-02): (goal, task) whose pull request this loop opened, so the slice end line does not say "no PR"
         self.published0 = None  # G-0694e (S2-06): the tasks with a draft pull request on record when the loop began (None: not read)
         self.nostart = set()  # CI fix: (goal, task) pairs whose fix try was refused or waits in this pass: the halt line must not say it starts
+        self.running_fix = set()  # G-0713d (E39-20): (goal, task) whose fix try another lane holds right now (its claim is taken)
         self.held = set()  # G-0077, G-0081: reruns and CI fix tries refused and main merges tried, not again in this loop
         # G-0634: loops of one slice pass the same `shared` set, so the second loop does not say what the first said
         self.said = set() if shared is None else shared  # G-0133: (cause, pull request, head) of the CI and main merge lines already said (`goalci.once`)
@@ -1745,6 +1746,7 @@ def _retry_failed_claimed(ctx, goal, st, claims):
                     return False  # G-0514: no builder starts, the try is not marked held and not counted
                 if not claims.enter_context(_fix_claim(ctx.root, g, t["id"])):
                     st.nostart.add((g, t["id"]))  # G-0705f (E37-03): another lane claimed this fix try first; it says the start, this lane says nothing
+                    st.running_fix.add((g, t["id"]))  # G-0713d (E39-20): the halt line then says it is halted after that running try
                     continue
                 if goalfix.failed_tries(gl._events(ctx, g, t["id"])[0]) != failed:
                     st.nostart.add((g, t["id"]))  # the lane that held the claim ended its try after this pass read the count: the next pass reads it again
@@ -2106,6 +2108,8 @@ def _end_all(ctx, st):
         if tried is not False and tried < goalfix.MAX_TRIES and (goal, t["id"]) not in (lambda n: n if isinstance(n, (set, frozenset)) else ())(getattr(st, "nostart", None)):  # a refused or waiting try does not "start by itself"
             tail = (f"Its fix try {tried + 1} of {goalfix.MAX_TRIES} starts by itself; no later task of goal {goal} starts before it "
                     "ends, and the other goals go on. ")
+        elif (goal, t["id"]) in getattr(st, "running_fix", ()):  # G-0713d (E39-20): a fix try of this task runs on another lane, so the goal is not stopped for good
+            tail = f"Goal {goal} is halted after the running fix try; no later task of it starts before that try ends, and the other goals go on. "
         else:
             tail = f"Nothing more of goal {goal} starts; the other goals go on. "  # G-0658: it said the same twice and read as a stop of every goal
         st.note_once(ctx, ("halted", goal, t["id"], t["state"], t["reason"]),  # G-0646 (R12): once per slice, not each pass

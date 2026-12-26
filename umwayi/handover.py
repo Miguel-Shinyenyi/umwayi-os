@@ -40,7 +40,17 @@ NO_NOTES = "no notes were kept"
 NO_SLICE = "no code map slice was kept"
 NO_DIFF = "no changes are in the worktree yet"
 LINE_FAILED = "Hand over: it failed, the next helper starts without it."
-LINE_SENT = "Hand over: %s reached its usage limit; %s gets the notes, the code map slice and the diff (%d bytes in all)."
+LINE_SENT = "Hand over: %s %s; %s gets the notes, the code map slice and the diff (%d bytes in all)."  # G-0713d (E39-12): the second word is `cause_words(cause)`
+CAUSE_WORDS = {None: "reached its usage limit", "not_started": "did not start", "sign_in": "was refused (sign in)",
+               "payment_required": "was refused (payment required)", "bedrock_route": "lost its Bedrock route (paused)",
+               "log_fault": "stopped on a log fault"}
+
+
+def cause_words(cause) -> str:
+    """G-0713d (E39-12): the words of the hand over line for the real cause of the swap. None is a usage limit. An unknown cause word is named as it is."""
+    if cause in CAUSE_WORDS:
+        return CAUSE_WORDS[cause]
+    return "was swapped out (%s)" % _plain(cause, 40)
 LINE_DIFF = "The diff part is %d bytes; %d file(s) are not committed and stay in the worktree for the next helper to finish and commit."
 LINE_DIFF_NONE = "The diff part is 0 bytes: nothing is uncommitted in the worktree, so the next helper starts from what the branch holds (G-0686d: a zero is no lost work)."  # G-0686d (R2-31)
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")

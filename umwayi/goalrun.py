@@ -3176,7 +3176,7 @@ class _Run:
         if not self.__dict__.get("_handover_said"):
             self.__dict__["_handover_said"] = True
             size, waiting = self.__dict__.get("_handover_stats", (0, 0))  # G-0645: the diff part alone, and the files left uncommitted
-            self.say(handover.LINE_SENT % (came_from, agent, len(text.encode("utf-8", "replace"))) + " " + (handover.LINE_DIFF % (size, waiting) if size or waiting else handover.LINE_DIFF_NONE))  # G-0686d (R2-31)
+            self.say(handover.LINE_SENT % (came_from, handover.cause_words(self.__dict__.get("_swap_cause", {}).get("builder")), agent, len(text.encode("utf-8", "replace"))) + " " + (handover.LINE_DIFF % (size, waiting) if size or waiting else handover.LINE_DIFF_NONE))  # G-0686d (R2-31)
         return prompt + "\n\n" + text
 
     def _guide_handover(self, role, agent, prompt):
@@ -3201,7 +3201,7 @@ class _Run:
             return prompt
         if not self.__dict__.get("_handover_said_" + role):
             self.__dict__["_handover_said_" + role] = True
-            self.say(handover.LINE_SENT % (came_from, agent, len(text.encode("utf-8", "replace"))))
+            self.say(handover.LINE_SENT % (came_from, handover.cause_words(self.__dict__.get("_swap_cause", {}).get(role)), agent, len(text.encode("utf-8", "replace"))))
         return prompt + "\n\n" + text
 
     def _handover_diff(self):
@@ -4233,6 +4233,7 @@ class _Run:
         new = picked
         platform = self.platform_of(new)
         self.__dict__.setdefault("_limit_agents", {})[role] = new
+        self.__dict__.setdefault("_swap_cause", {})[role] = redraw  # G-0713d (E39-12): the hand over line names the real cause (None is a usage limit)
         if role == "builder":
             self.__dict__["_seat_changed"] = True
             self.__dict__["_seat_from"] = agent

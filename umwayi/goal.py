@@ -2430,6 +2430,13 @@ def _goal_word(ctx, goal):
         return "unknown"
 
 
+def _state_word(ctx, goal):
+    """G-0713d (E39-34): the goal state of the report header. In shadow mode a `waiting` goal waits for a task that the panel answers, so the word says
+    it is answered by the panel and that nothing is asked of the user (the line of `_needs_you_lines` says the same). Elsewhere the plain word."""
+    word = _goal_word(ctx, goal)
+    return word + " (answered by the panel, nothing is asked of you)" if word == "waiting" and _shadow_run(ctx) else word
+
+
 CONFIG_UNREADABLE_NOTE = "umwayi.json cannot be read, so every path counts as private"
 
 
@@ -2837,7 +2844,7 @@ def report_lines(ctx, goal):
     g = gs.read_goal(ctx.root, goal)
     lines = [f"# Report of goal {goal}", "",
              f"Goal ({g['length']} characters, the owner's text): {g['text']}", "",
-             f"State: {_goal_word(ctx, goal)}. Guide {g['guide']}, builder {_ran_word(g['builder'], (_last_ran(ctx, goal) or {}).get('builder'))}, "
+             f"State: {_state_word(ctx, goal)}. Guide {g['guide']}, builder {_ran_word(g['builder'], (_last_ran(ctx, goal) or {}).get('builder'))}, "
              f"tester {_ran_word(g['tester'], (_last_ran(ctx, goal) or {}).get('tester'))}.", ""]
     needs, review, causes = [], [], _causes(ctx)
     bases = _start_bases(ctx, goal)

@@ -132,8 +132,16 @@ def suggest(root, files_count, role="task", floor=1, ceiling=CEILING_UU) -> tupl
     return choose(vals, floor, ceiling), len(vals), cls, vals
 
 
-def log_line(goal, task, uu, n, cls, floor, vals=()) -> str:
-    """The logbook line of one task budget the panel set."""
+OPEN_NOTE = " In open mode this budget is not a limit: a run is capped by the per run cap only."  # G-0713d (E39-21)
+
+
+def log_line(goal, task, uu, n, cls, floor, vals=(), open_mode=False) -> str:
+    """The logbook line of one task budget the panel set. With `open_mode` the same line says that the figure is not a limit (G-0713d, E39-21)."""
+    line = _log_line(goal, task, uu, n, cls, floor, vals)
+    return line + OPEN_NOTE if open_mode else line
+
+
+def _log_line(goal, task, uu, n, cls, floor, vals=()) -> str:
     if n < MIN_SAMPLE and vals:  # G-0643: the pool of every size class gave the figure
         how = "highest" if len(vals) < MIN_SAMPLE else "median"
         return (f"Panel: task budget {goal} {task} {uu} UU (the {how} of {len(vals)} past tasks of any size class; "
