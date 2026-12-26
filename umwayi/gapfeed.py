@@ -172,6 +172,7 @@ def failed_tries(root, goal, task) -> int | None:
 # its last causes, its last report line and its branch, and says what a plan from it must do. `ALREADY_DONE_MARK` is how the plan check
 # (`goalrun.plan_only_gap_text`) knows the row's task ended as already_done.
 ALREADY_DONE_MARK = "Cause already_done."
+STUCK_MARK = "Stuck task "  # G-0713c (E39-30): the first words of every row body `stuck_detail` makes, whatever the cause (check_unclear, fix_cap, already_done ...)
 MUST = ("Plan one task that makes %s %s pass, or closes it when every file is there and its checks pass. "
         "Do not plan a change that only rewords gapfeed or goalloop text.")
 GAP_TEXT_FILES = ("umwayi/gapfeed.py", "umwayi/goalloop.py")
