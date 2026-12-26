@@ -29,11 +29,17 @@ Checked on 2026-11-23 (task M0, read only, no model call, no key or token read):
 
 ### Data use on free credits
 
-The billing page says that while free credits are in use, the content sent may be used for product improvement. This is the free-credit form of contributor mode. The `--contributor-mode` flag is for subscriptions and is not known to change it. So treat everything sent to Muse on free credits as something that may train Meta models.
+The billing page says that while free credits are in use, the content sent may be used for product improvement. This is the free-credit form of contributor mode. The `--contributor-mode` flag is for subscriptions and is not known to change it. So content sent to Muse on free credits may train Meta models.
+
+The data rule now (`umwayi/datarule.py`, owner order 2026-12-26: the projects are open source):
+
+- A root with `public: true` in `units.yaml`: every known helper, Muse included, may be sent the user's text and the main goal.
+- A root without that mark: the old rule holds. A free route or free credits provider never receives the user's text.
+- Fail closed in every root: an unknown helper or an unreadable agents or units file gets no text.
 
 Rules that follow:
 
-- Only public umwayi-os work goes to Muse. Never code of Global Link+ or of any private or confidential repository. Never a secret, a key or a private journal entry.
+- Muse gets only work of a root marked public. Never code of Global Link+ or of any private or confidential repository. Never a secret, a key or a private journal entry.
 - The route reads a `public: true` mark that the owner sets for the root. It never infers one. No mark, no run (refusal `private_repo_named`).
 - The owner accepts this trade once, in writing, in `units.yaml` (M4 a). Until then the governor asks first.
 - Every doc, post or video that mentions a Muse run says plainly: on free credits, content sent to Muse may be used by Meta for product improvement (M5).
