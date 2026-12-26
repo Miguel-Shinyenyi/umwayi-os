@@ -3258,6 +3258,17 @@ def _tree_observe(ctx, st):
         st.note(ctx, "Loop: tree sync waits: merges could not be observed.")
 
 
+def _vet_count(root, node):
+    """G-0705f: how many times the grow pass vetted this leaf again (`deploy.maingoal.BACK_FILE`, written after each vetting). Never raises; 0 when unread."""
+    import json
+    try:
+        with open(os.path.join(str(root), ".umwayi", "back-revets.json"), encoding="utf-8") as f:
+            n = json.load(f).get(str(node), 0)
+        return n if isinstance(n, int) and not isinstance(n, bool) else 0
+    except (OSError, ValueError, AttributeError):
+        return 0
+
+
 def _tree_sync(ctx, st):
     """Auto-6, step A: run `treesync.run` once per pass. It is idempotent, so running it again changes nothing new.
     One logbook entry, only when it changed a node. Never an error that stops the pass: any problem is one fixed
@@ -3283,7 +3294,7 @@ def _tree_sync(ctx, st):
         return
     for a in applied:
         if a.get("word") == "back":  # G-0702c (E36-14): the next line of a sent back leaf; the grow pass prints "vetted again" when it ran
-            st.note_once(ctx, ("leaf_back", a.get("node")),  # G-0705f (E37-01): said once for a leaf and loop
+            st.note_once(ctx, ("leaf_back", a.get("node"), _vet_count(ctx.root, a.get("node"))),  # G-0705f (E37-01): once for each send back (the key moves with each vetting), not once for each pass
                          f"Loop: leaf {a.get('node')} is back: its goal is halted. The grow pass vets it again, "
                          "then it is planned as a new goal.")  # G-0705f: the text promised a split into tasks that no pass makes (E36-14 residual)
     try:
