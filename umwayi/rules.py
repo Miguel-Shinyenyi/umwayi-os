@@ -813,6 +813,18 @@ def log_entry(decision: Decision, when: str, run: str | None = None) -> logbook.
     )
 
 
+def log_guard_block(root: Path, rule_name: str, action: dict, when: str | None = None) -> None:
+    """Q-1448: one logbook entry for a call that an adapter guard refused in code (`rm-path-guard`), written as the entry of a No rule: the
+    rule name, answer No, the action type, the command word and the matched word (the command word). Never the call text. Raises
+    UmwayiError when the logbook cannot be written (the caller refuses the call anyway)."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,99}", rule_name):
+        raise UmwayiError("guard block: the rule name is not plain")
+    decision = Decision(NO, rule_name, f"The adapter guard {rule_name} refused the call.", action_ok=True, rules_ok=True,
+                        action_type=safe_action_type(action), command_word=command_word(action))
+    decision.hit = decision.command_word if decision.command_word and _HIT_WORD.fullmatch(decision.command_word) else None
+    logbook.append(Path(root), log_entry(decision, when or _date.today().isoformat(), logbook.supervised_run(Path(root))))
+
+
 def check_and_log(
     action_text: str | None, rules_path: Path, root: Path, when: str, log: bool = True,
     kill_state: str | None = None, stop_reason: str | None = None, stopped_by: str = "the kill switch",

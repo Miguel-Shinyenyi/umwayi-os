@@ -85,6 +85,7 @@ def main(argv, stdin, stdout, stderr) -> int:
             action["cwd"] = cwd
         refused = gate.rm_guard(action, root)  # G-0704a: an rm path that a link leads out of the task worktree
         if refused:
+            gate.log_guard_refusal(action, root, umwayi_src)  # Q-1448: a No row named rm-path-guard
             out = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                           "permissionDecisionReason": f"umwayi hook: blocked, {refused}."}}
             stdout.write(json.dumps(out) + "\n")

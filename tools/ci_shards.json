@@ -2992,6 +2992,11 @@
    "seconds": 6.1,
    "shard": 7
   },
+  "tests/test_g0705_cwd_rules.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 6
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 3

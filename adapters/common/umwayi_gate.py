@@ -332,6 +332,14 @@ def generic_action(platform: str, tool_name, tool_input, cwd=None) -> dict:
     for key, value in tool_input.items():
         if isinstance(key, str) and _KEY.match(key) and isinstance(value, str):
             action[f"input_{key}"] = value
+    # E37-09: OpenCode Code Mode (`execute`, JavaScript in `code`) is a shell call to the rules: the type is tool_shell and the code is the
+    # `input_command`, so every No rule on a shell command (guard files, owner commands, push to main) applies to it. A call that no rule
+    # names is still Ask me first (the owner's text in rules.yaml), now with one rule or the shell type to name in the block.
+    if platform == "opencode" and part == "execute":
+        action["type"] = "tool_shell"
+        text = action.get("input_command", action.get("input_code"))
+        if text is not None:
+            action["input_command"] = text
     # G-0703a: the folder the call runs in, as `cwd` (the field the Muse and Claude Code actions carry), so a rule that holds a call to the task
     # worktrees (`cwd__prefix`) can match an OpenCode shell call too. The `workdir` of the call is joined to the hook's cwd and the links are
     # followed, so a link inside the folder cannot name a place outside it. A cwd that is not plain is left out and such a rule does not match.
@@ -369,11 +377,32 @@ WORKTREES_SUFFIX = "-worktrees"  # umwayi.goalgit.SUFFIX: the folder that holds 
 RM_GUARD_NAMES = ("rules.yaml", "queue.md", "agents.yaml", "units.yaml", "autonomy.yaml", "guidance.yaml", "credits.yaml", "jobs.yaml",
                   "main-goal.md", "projects.json", "logbook.md", ".git", ".umwayi", ".opencode", "opencode.json")  # umwayi.amend.OWNER_WORDS (a test pins them equal)
 _GLOB = re.compile(r"[*?\[\]{}]")
-RM_REASON = "an rm argument resolves outside the task worktree, or to an owner file or a guard folder (.git, .umwayi, .opencode)"
+RM_REASON = ("an rm argument crosses a symbolic link, resolves outside the task worktree, or names an owner file or a guard folder "
+             "(.git, .umwayi, .opencode); give the real path with no link in it")
+RM_GUARD_RULE = "rm-path-guard"  # Q-1448: the rule name of the logbook row that a refusal writes (umwayi.rules.log_guard_block)
 
 
 def _under(path: str, folder: str) -> bool:
     return path.startswith(folder.rstrip("/") + "/")
+
+
+def _crosses_link(base: str, arg: str, floor: str) -> bool:
+    """Q-1453 (G-0401 ask 1, openat2 RESOLVE_NO_SYMLINKS): True when the folder of the call (below `floor`) or the walk of `arg` from `base`,
+    step by step, meets a symbolic link (also a dangling one). No link is followed, so `..` is exact: it is only taken before any link was met."""
+    import os
+    cur = floor
+    for part in [p for p in base[len(floor):].split("/") if p]:
+        cur = cur.rstrip("/") + "/" + part
+        if os.path.islink(cur):
+            return True
+    cur = base
+    for part in arg.split("/"):
+        if part in ("", "."):
+            continue
+        cur = posixpath.dirname(cur) if part == ".." else cur.rstrip("/") + "/" + part
+        if part != ".." and os.path.islink(cur):
+            return True
+    return False
 
 
 def rm_guard(action: dict, root) -> str | None:
@@ -395,6 +424,9 @@ def rm_guard(action: dict, root) -> str | None:
     if not _under(real_cwd, wt):
         return RM_REASON  # the folder is named inside the worktrees but a link leads out of them
     task = wt + "/" + real_cwd[len(wt) + 1:].split("/", 1)[0]
+    base = posixpath.normpath(cwd)
+    if not _under(base, wt):
+        return RM_REASON
     try:
         words = shlex.split(command)
     except ValueError:
@@ -416,12 +448,28 @@ def rm_guard(action: dict, root) -> str | None:
             found = [head.rsplit("/", 1)[0] if "/" in head else "."]
             found += [os.path.relpath(m, real_cwd) for m in glob.glob(os.path.join(real_cwd, arg))]
         for one in found:
+            if _crosses_link(base, one, wt):  # Q-1453: any link on the way is refused, inside the worktree or out of it
+                return RM_REASON
             path = os.path.realpath(os.path.join(real_cwd, one))
             if not _under(path, task):
                 return RM_REASON
             if any(part.lower() in RM_GUARD_NAMES for part in path[len(task) + 1:].split("/")):
                 return RM_REASON
     return None
+
+
+def log_guard_refusal(action: dict, root, umwayi_src=None, timeout: float = 5.0) -> bool:
+    """Q-1448: write the refusal of rm_guard as the logbook row of a No (rule `rm-path-guard`, command word `rm`, matched word `rm`, never the
+    call text) through `umwayi.rules.log_guard_block`, so `Blocked:` counts, `goalrun.block_hit_since` and the 5 minute swap see it. Runs the
+    umwayi package in a child like `run_check` does (this module imports nothing of umwayi). True when the row was written; never raises."""
+    code = ("import json,sys;from pathlib import Path;from umwayi import rules;"
+            "rules.log_guard_block(Path(sys.argv[1]), sys.argv[2], json.loads(sys.stdin.read()))")
+    try:
+        proc = subprocess.run([sys.executable, "-c", code, str(root), RM_GUARD_RULE], input=json.dumps(action).encode("utf-8"),
+                              capture_output=True, timeout=timeout, env=_child_env(umwayi_src), cwd=str(root), shell=False, check=False)
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    return proc.returncode == 0
 
 
 MUSE_FOLDER = ".muse"  # the folder of the hook file that umwayi writes for a Muse run that writes

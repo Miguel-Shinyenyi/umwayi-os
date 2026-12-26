@@ -771,6 +771,7 @@
   "tests/test_g0703d_phases.py": [],
   "tests/test_g0703d_stale_stuck.py": ["umwayi.json"],
   "tests/test_g0704a_rm_symlink_guard.py": ["adapters", "rules.yaml"],
+  "tests/test_g0705_cwd_rules.py": ["adapters", "rules.yaml"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
