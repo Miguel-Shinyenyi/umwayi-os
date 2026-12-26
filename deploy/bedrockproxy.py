@@ -92,6 +92,16 @@ _AUTH = re.compile(r"(?i)(authorization|x-amz-security-token|x-amz-signature|sig
 _PASS = ("content-type", "accept", "x-amzn-bedrock-accept")  # the client headers that go on; everything else is dropped
 
 
+def _stderr_line(text) -> None:
+    """G-0686e: one line of the proxy to the run log as `TIME [tag] Bedrock proxy: ...` (`umwayi.logline.tagged`; the tag is `UMWAYI_LOG_TAG`, set by the container). A fault in the form never loses the line."""
+    try:
+        from umwayi import logline
+        text = logline.tagged(text, os.environ.get("UMWAYI_LOG_TAG") or "")
+    except Exception:  # noqa: BLE001
+        pass
+    sys.stderr.write(str(text) + "\n")
+
+
 class ProxyError(Exception):
     """A fixed line, never a path or a value."""
 
@@ -295,7 +305,7 @@ class Proxy:
         self.lock = threading.Lock()
         self.upstream = upstream or (HOST, 443, True)
         self.clock = clock
-        self._log = log or (lambda text: sys.stderr.write(text + "\n"))
+        self._log = log or _stderr_line  # G-0686e (R1-07, R2-30, R3-15): a line to the run log has the time first and the project tag, as every other line of the slice
         self.models = tuple(models) if models is not None else _models()
         self.fd = None
         if usage_file:

@@ -249,6 +249,16 @@ def _print(line="") -> None:
     print("\n".join(_stamped(part) for part in str(line).split("\n")), flush=True)
 
 
+def _tagged_print(tag):
+    """G-0686e (R1-07, R3-15): the default output of a Driver: each line with its time (`_stamped`) and one project tag form, `[tag]`
+    (`umwayi.logline.tagged`): `project self:` and `Project self:` become `[self]`, a line with no tag gets it."""
+    from umwayi import logline
+
+    def say(line="") -> None:
+        print("\n".join(logline.tagged(_stamped(part), tag) for part in str(line).split("\n")), flush=True)
+    return say
+
+
 SEED_GOAL_IDLE = {"none": "nothing to seed (no seeded main goal waits)", "same": "nothing to push (this main goal was pushed before)"}
 SEED_QUEUE_IDLE = {"none": "nothing to start (no seeded queue waits)", "stopped": "not started (a stop flag or the kill flag is set)"}
 
@@ -265,7 +275,7 @@ class Driver:
         self.cap_why, self.cap_said, self._open_seen = "spend over cap", set(), None  # G-0593: see over_cap
         self.p, self.home = project, Path(home or project.home)
         self.root = self.home / "root"
-        self.slice_s, self.out = slice_s, out
+        self.slice_s, self.out = slice_s, (_tagged_print(project.id) if out is _print else out)  # G-0686e: the default printer adds the one tag form
         self.spawn, self.clone, self.mono, self.sleep, self.today = spawn, clone, mono, sleep, today
         self.environ = dict(os.environ if environ is None else environ)
         self.environ.setdefault(notify.STATE_ENV, str(self.home / STATE_FILE))  # G-0619: the panel step and `tell` share one sent store
@@ -3370,12 +3380,28 @@ class Driver:
         except Exception:  # noqa: BLE001  housekeeping never changes a slice
             pass
 
+    def _backup_is_old(self, bid) -> bool:
+        """G-0686e: True when the id `YYYYMMDD-HHMMSS-...` of a panel backup names a time before this slice began (the id is the local time of the
+        backup, as `panelbackup` writes it). An id or a slice start that cannot be read is not old."""
+        try:
+            made = datetime.datetime.strptime(str(bid)[:15], "%Y%m%d-%H%M%S").timestamp()
+            began = getattr(self, "_slice_from", None)
+            return began is not None and made < began
+        except (ValueError, OSError, OverflowError):
+            return False
+
     def purge_panel_backups(self) -> None:
         """G-0631: once per slice, delete the panel's backups older than 30 days, inside `.umwayi/panel-backups` only. It never stops a slice."""
         try:
             from umwayi import panelbackup
+            older = 0
             for bid in panelbackup.seal_changed(self.root):  # G-0646: the state after the change, recorded at the pull
+                if self._backup_is_old(bid):  # G-0686e (R1-10): a backup of an earlier slice is counted, not named
+                    older += 1
+                    continue
                 self.out(f"Project {self.p.id}: panel backup {bid} was sealed (the change is in the files now).")
+            if older:
+                self.out(f"Project {self.p.id}: {older} panel backup(s) made in earlier slices were sealed (the change is in the files now).")
             gone = panelbackup.purge(self.root, datetime.datetime.now())
             if gone:
                 self.out(f"Project {self.p.id}: {gone} panel backup(s) older than {panelbackup.KEEP_DAYS} days were deleted.")

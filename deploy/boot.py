@@ -72,6 +72,14 @@ ADVICE = {  # G-0671 (e2e31 Fmin2, X12, Q-1320): a task line names its goal too,
     "failed": "Task {task} of goal {first} failed: a fix try runs by itself; or stop the goal with `goal stop {first}`.",
     "run": "It is building and ends by itself; or stop it with `goal stop {first}`.",
 }
+ADVICE_SHADOW = {  # G-0686e (R1-11, R1-12): shadow mode has no user, so no advice names a command or the owner; the panel decides and the loops go on
+    "no plan": "Goal creation plans it by itself.",
+    "plan": "Its plan waits for the panel's vote.",
+    "ask": "Task {task} of goal {first} waits for the panel's answer.",
+    "handled": "Task {task} of goal {first} is with goal creation or the panel.",
+    "failed": "Task {task} of goal {first} failed: a fix try runs by itself.",
+    "run": "It is building and ends by itself.",
+}
 LINE_SKIP_PLAIN = "Boot: skipped, a goal is still in play (not stopped, not refused)."
 LINE_WAITING_PLAN = "Boot: goal {goal} waits for approval: {approve}"
 LINE_OR_PANEL = ", or the panel approves it after {n} agreeing shadow rows."
@@ -314,10 +322,11 @@ def _play_state(root, name, g):
     return "run", ""
 
 
-def skip_play_line(seen) -> str:
-    """G-0619: the skip line of a goal in play, with the advice of its state."""
+def skip_play_line(seen, shadow=False) -> str:
+    """G-0619: the skip line of a goal in play, with the advice of its state. G-0686e: `shadow` uses the advice that names no command."""
     how = seen[2] if len(seen) > 2 and seen[2] else ("run", "")
-    return LINE_SKIP_PLAY.format(what=seen[0], advice=ADVICE.get(how[0], ADVICE["run"]).format(first=seen[1], task=how[1]))
+    table = ADVICE_SHADOW if shadow is True else ADVICE
+    return LINE_SKIP_PLAY.format(what=seen[0], advice=table.get(how[0], table["run"]).format(first=seen[1], task=how[1]))
 
 
 def in_play_describe(root) -> str | None:
@@ -403,7 +412,7 @@ def step(*, root, project_id, guides, panel_approves, daily_cap_uu, spent_uu, to
             return False
         if not (no_goal or no_goal_in_play)(root):
             seen = in_play_describe(root)
-            out(skip_play_line(seen) if seen else LINE_SKIP_PLAIN)
+            out(skip_play_line(seen, shadow=_shadow_on(root)) if seen else LINE_SKIP_PLAIN)
             waits = (waiting_plan or waiting_plan_of)(root)
             if waits:  # G-0383 (Q-1114): a plan that waits is said again each slice, with its approve line; nothing is approved
                 out(waiting_line(waits, panel_approves, rows_needed, shadow=_shadow_on(root)))

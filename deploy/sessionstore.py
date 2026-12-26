@@ -33,6 +33,8 @@ UNIT_CAP = 50 * 1024 * 1024
 TOTAL_CAP = 400 * 1024 * 1024
 PASS_CAP = 40 * 1024 * 1024  # G-0670j (Q-1352: one save wrote 81 MB with every file under FILE_CAP): one pass copies at most this many bytes; the rest waits for the next pass
 LINE_PASS_CAP = "Session store: pass cap %d MB reached, %d unit(s) wait for the next pass: %s."  # G-0670j
+LINE_BIG = "Session store: %s is %d KB, more than the %d MB one pass takes; a unit is never split, so it was saved alone."  # G-0686e (R3-16)
+LINE_CAP_CLEARED = "Session store: the %d unit(s) that waited are saved now."  # G-0686e (R3-16)
 LINE_RESTORED = "Session store: restored %d agents (%d KB)."
 LINE_SAVED = "Session store: saved %s (%d KB)."  # kept for the record; a pass now prints LINE_SUMMARY
 LINE_SUMMARY = "Session store: saved %d changed, %d unchanged, %d KB."  # G-0613: one line per pass (Buildkite style fold of repeated lines)
@@ -444,8 +446,18 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
             if kb >= 1024 and top:  # G-0666c: only a pass that wrote a megabyte or more says where it went
                 say(LINE_LARGEST % ", ".join(f"{name} {size} KB" for name, size in top))
         seen["q:waiting"] = seen.pop("q:next", set())
+        said_big = seen.setdefault("q:big", set())  # G-0686e (R3-16): one unit over the pass cap is saved alone (a unit is never split); say so once for it
+        for name, size in sizes:
+            if size * 1024 > PASS_CAP and name not in said_big:
+                said_big.add(name)
+                say(LINE_BIG % (name, size, PASS_CAP >> 20))
         if waiting:
-            say(LINE_PASS_CAP % (PASS_CAP >> 20, len(waiting), ", ".join(waiting[:5]) + (f" and {len(waiting) - 5} more" if len(waiting) > 5 else "")))
+            waiting = list(dict.fromkeys(waiting))  # G-0686e (R3-16: u-bedrock-opencode-gptoss120b named twice): each unit once
+            if seen.get("q:capsaid") != tuple(waiting):  # the same units waiting again say nothing new
+                seen["q:capsaid"] = tuple(waiting)
+                say(LINE_PASS_CAP % (PASS_CAP >> 20, len(waiting), ", ".join(waiting[:5]) + (f" and {len(waiting) - 5} more" if len(waiting) > 5 else "")))
+        elif seen.get("q:capsaid"):
+            say(LINE_CAP_CLEARED % len(seen.pop("q:capsaid")))  # G-0686e: the units that waited are saved now
         said_over = seen.setdefault("q:overs", set())  # G-0677r: a file over the cap is named once, not every pass (e2e32: Muse 49 MB, Copilot 20.5 MB)
         for name, files in over:
             files = [f for f in files if (name, f[0]) not in said_over]

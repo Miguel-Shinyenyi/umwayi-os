@@ -156,6 +156,7 @@ REFUSED_LAST_KEY = "refused_last"
 LAST_LINE_MAX = 120
 _LAST_URL = re.compile(r"https?://\S+")
 _LAST_BAD = re.compile(r"[^A-Za-z0-9 _.:=,-]+")
+_LAST_BAD_SLASH = re.compile(r"[^A-Za-z0-9 _.:=,/-]+")  # G-0686e (R1-28): the log line keeps a slash, so `umwayi/codemap.py` is not `umwayi codemap.py`; the stored refusal word (`_LAST_OK`) does not
 _LAST_OK = re.compile(r"[A-Za-z0-9 _.:=,-]{1,120}")
 # Muse try 6, step 18 (Q-0604): how the goal is published. "task" is one pull request per task, as before; "goal" is
 # one pull request for the whole goal. Optional: a goal approved before this key keeps going as "task".
@@ -193,7 +194,7 @@ def _check_refused_requests(v):
     return v
 
 
-def last_line_words(lines, limit=LAST_LINE_MAX):
+def last_line_words(lines, limit=LAST_LINE_MAX, slash=False):
     """G-0543: the last non empty line of the printed lines as plain words: secrets, emails and home paths redacted, links and every
     character outside letters, digits, space and `_.:=,-` dropped, words of 31 or more characters dropped, at most LAST_LINE_MAX
     characters (`limit`, G-0586: 200 for the no commit line). None when nothing is left. Never raises."""
@@ -201,8 +202,9 @@ def last_line_words(lines, limit=LAST_LINE_MAX):
         from umwayi import feedback
         text = next((str(x) for x in reversed(list(lines or [])) if str(x).strip()), "")
         text = _LAST_URL.sub(" ", feedback.redact(text)[0])
-        words = [w for w in _LAST_BAD.sub(" ", text).split() if len(w) <= 30]
-        out = " ".join(words)[:limit].strip()
+        words = [w for w in (_LAST_BAD_SLASH if slash else _LAST_BAD).sub(" ", text).split() if len(w) <= 30]
+        from umwayi import logline
+        out = logline.cut_words(" ".join(words).strip(), limit)  # G-0686e (R1-28): cut at a word, with `...`
         return out or None
     except Exception:  # noqa: BLE001  a log line never fails for this
         return None

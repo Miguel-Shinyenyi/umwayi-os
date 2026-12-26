@@ -63,9 +63,12 @@ def cost_line(root, day: str):
         return None
     if not rows:
         return None
-    shown = ", ".join(f"{g} {t} {s} of {b} UU" + (" (over)" if s > b else "") for g, t, s, b in rows[:MAX_SHOWN])  # G-0643
+    opened = _open_mode(root, day)
+    cap = _per_run(root, day) if opened else None  # G-0686e (R3-08): in open mode a task may pass its budget on purpose, so `(over)` marks only a task over the per-run cap too
+    over = lambda s, b: s > b and (cap is None or s > cap)  # noqa: E731
+    shown = ", ".join(f"{g} {t} {s} of {b} UU" + (" (over)" if over(s, b) else "") for g, t, s, b in rows[:MAX_SHOWN])  # G-0643
     line = f"Goal PR cost: {shown}; total of these tasks {sum(r[2] for r in rows)} UU"
-    if any(s > b for _g, _t, s, b in rows[:MAX_SHOWN]) and _open_mode(root, day):
+    if any(over(s, b) for _g, _t, s, b in rows[:MAX_SHOWN]) and opened:
         line += OPEN_REASON  # G-0677r (e2e32: `440 of 120 UU (over)` said nothing of why runs went on): the reason is the mode, which is the owner's choice and is not changed here
     return line
 
@@ -86,6 +89,15 @@ def feed_over(root, day: str, when) -> list:
 
 
 OPEN_REASON = "; over because the budget mode is open (a run starts with the per-run cap)"
+
+
+def _per_run(root, day):
+    """G-0686e: the per-run cap in UU from units.yaml, or None when it cannot be read. Reads only; never raises."""
+    try:
+        from umwayi import units
+        return int(units.load(root, day).limits["per_run"])
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _open_mode(root, day) -> bool:
