@@ -53,7 +53,7 @@ def propose_new(root, today, out) -> list:
         try:
             record = amend.propose_new_rule(root, row["platform"], row["type"], row["word"], "shadow", today)
         except amend.AmendError as e:
-            out(LINE_FAILED.format(aid="A-????", rule=rid, step="the proposal", why=str(e)[:80]))
+            out(LINE_FAILED.format(aid="A-????", rule=rid, step="the proposal", why=str(e)))
             continue
         filed.append(record["id"])
         out(LINE_PROPOSED.format(aid=record["id"], rule=rid, harms=row["harms"], runs=row["tasks"], platform=row["platform"], call=_call(row)))
@@ -79,9 +79,9 @@ def run(root, names, today=None, now=None, out=print, ask=None, seed=None) -> li
                     continue
             if status == amend.OPEN:
                 try:
-                    record = amendvote.start_vote(root, aid, list(names)[0], list(names), run=ask, seed=seed, today=today, now=now)
+                    record = amendvote.start_vote(root, aid, list(names)[0], list(names), run=ask, seed=seed, today=today, now=now, out=out)
                 except (amend.AmendError, UmwayiError, OSError) as e:
-                    out(LINE_FAILED.format(aid=aid, rule=target, step="the vote", why=str(e)[:80]))
+                    out(LINE_FAILED.format(aid=aid, rule=target, step="the vote", why=str(e)))  # G-0706b (NEW-A-06): the full cause, not a cut text
                     continue
                 out(LINE_VOTED.format(aid=aid, rule=target, status=record["status"]))
                 status = record["status"]
@@ -90,7 +90,7 @@ def run(root, names, today=None, now=None, out=print, ask=None, seed=None) -> li
                 try:
                     record = amend.apply_in_shadow(root, aid, today=today, now=now)
                 except (amend.AmendError, UmwayiError, OSError) as e:
-                    out(LINE_FAILED.format(aid=aid, rule=target, step="the apply", why=str(e)[:80]))
+                    out(LINE_FAILED.format(aid=aid, rule=target, step="the apply", why=str(e)))
                     continue
                 out(LINE_APPLIED.format(aid=aid, rule=target, backup=record.get("backup")))
                 moved.append(aid)

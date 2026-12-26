@@ -1573,6 +1573,20 @@ def defer_vote(root, key, cause) -> bool:
     return _deferred_write(root, data)
 
 
+def deferred_first(root, items, key) -> list:
+    """G-0706b (Q-1488; a scheduler requeues at the head): `items` with those whose `key(item)` is in `deferred(root)` moved to the front, the order
+    inside each part unchanged. Plans (`plan-GOAL`) and answers (`answer-GOAL-TASK`) kept by `seat_or_defer` are asked first in the next slice, as
+    queue rows already are. Never raises: on a fault the order stands."""
+    items = list(items)
+    try:
+        kept = deferred(root)
+        if not kept:
+            return items
+        return [i for i in items if key(i) in kept] + [i for i in items if key(i) not in kept]
+    except Exception:  # noqa: BLE001
+        return items
+
+
 def undefer_vote(root, key) -> bool:
     """G-0705k: a vote that got two verdicts is no longer deferred."""
     data = deferred(root)
