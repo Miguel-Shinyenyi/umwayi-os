@@ -442,10 +442,7 @@ class WhoMergesTests(unittest.TestCase):
         t = {"id": "T-01", "state": "in review", "reason": "", "branch": "umwayi/b", "tip": "c" * 40, "packet": {"budget_uu": 5}, "spent_uu": 1}
         for shadow, want in ((True, "The panel merges it after CI"), (False, "Merge it yourself; umwayi never merges.")):
             with mock.patch.object(gl, "_shadow_run", return_value=shadow), mock.patch.object(gl, "_events", return_value=([], [])):
-                try:
-                    lines = gl._task_lines(self.ctx(), "G-0001", {"goal": "x"}, t, False)
-                except Exception as e:  # noqa: BLE001  the block reads a lot of state; the closing words are what this test pins
-                    self.skipTest("status block needs a planted root: %s" % e)
+                lines = gl._task_lines(self.ctx(), "G-0001", {"goal": "x"}, t, False)  # G-0691b: no skipTest; any exception is a failure
             self.assertIn(want, " ".join(lines), shadow)
 
     def test_r3_01_the_ready_line_names_the_panel_in_shadow_mode(self):
@@ -459,10 +456,7 @@ class WhoMergesTests(unittest.TestCase):
                     mock.patch.object(goalloop.goalpush, "origin_repo", return_value="o/p"), \
                     mock.patch.object(goalloop.goalci, "_published", return_value=[("G-0001", "T-01", 7, "umwayi/b")]), \
                     mock.patch.object(goalloop.goalpr, "open_numbers", return_value={7}), mock.patch.object(goalloop.goalpr, "draft_numbers", return_value={7}, create=True):
-                try:
-                    goalloop._mark_ready(ctx, st)
-                except Exception as e:  # noqa: BLE001
-                    self.skipTest("ready step needs a planted root: %s" % e)
+                goalloop._mark_ready(ctx, st)  # G-0691b: no skipTest; any exception is a failure
             self.assertIn(want, " ".join(said), shadow)
 
 

@@ -1703,7 +1703,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         threading.Thread(target=keep_flag, daemon=True).start()
         argv = as_user(project, ["python3", "-B", "-m", "deploy.driver", "run", project.id, "--slice-seconds", str(driver_s)])
         try:
-            with harness_proxy(login_base, environ, out, project.id, starter=proxy_starter, root=os.path.join(project.home, "root"), now=now) as proxy_env:  # G-0560
+            with harness_proxy(login_base, environ, out, project.id, starter=proxy_starter, root=os.path.join(project.home, "root"), now=now, owner=(owner_of or _owner_of)(project)) as proxy_env:  # G-0560, G-0691b
                 env.update(proxy_env)
                 result["exit"] = run(argv, cwd=TOOL, env=env, timeout=slice_s + MARGIN_S)
         except subprocess.TimeoutExpired:
@@ -1765,7 +1765,7 @@ def logins_off(environ=None) -> tuple:
 
 
 @__import__("contextlib").contextmanager  # G-0560: no new import line above (the docs pin line numbers of this file)
-def harness_proxy(login_base, environ, out, project_id, starter=None, root=None, verdict=None, now=time.time, every=None):
+def harness_proxy(login_base, environ, out, project_id, starter=None, root=None, verdict=None, now=time.time, every=None, owner=None):
     """G-0560: while a Bedrock harness route (`bedrock-opencode`, `bedrock-aider`) is on and the project has a login folder, run the credential proxy
     (deploy/proxylaunch.py) around the driver. Yields the two environment words for the driver, or `{}` (switch off, no folder, or the proxy did not
     start: then every harness run is refused by umwayi with `Bedrock harness: no credential proxy, run refused`; the files are never handed over instead).
@@ -1778,7 +1778,7 @@ def harness_proxy(login_base, environ, out, project_id, starter=None, root=None,
         return
     from deploy import proxylaunch
     start = starter or proxylaunch.running
-    manager = start(os.path.join(login_base, ".aws"), require_root=True)
+    manager = start(os.path.join(login_base, ".aws"), require_root=True, **({"owner": owner} if owner else {}))  # G-0691b: the token folder is the project user's alone
     try:
         info = manager.__enter__()
     except proxylaunch.ProxyUnavailable as e:

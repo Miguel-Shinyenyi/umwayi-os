@@ -4663,6 +4663,8 @@ class _Run:
                 refuse = self.story_refusals(goallog.SOURCE_REFUSED_KIND) < SOURCE_REFUSALS_MAX
                 self.say(f"Goal {self.goal} task {self.task}: {pinning.LINE_SOURCE_TRY if refuse else pinning.LINE_NO_SOURCE}")
                 self.keep_why(["builder report refused: " + pinning.LINE_NO_SOURCE])
+                if not refuse:
+                    self.record_event(goallog.SOURCE_NOTE_KIND, {"by": "umwayi"})  # G-0691b: the pull request text and the slice end line name this fallback
         except Exception:  # noqa: BLE001
             refuse = False
         if refuse:
