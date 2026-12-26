@@ -73,6 +73,8 @@ TABLE = {
     # itself (`goalrun` reclaim, its line says so); what it cannot give back goes to a gap row. No person chooses.
     "worktree_cap": (PANEL, "no gap row (G-0687d): the loop reclaims idle worktrees and queues the task again (`goalloop._requeue_capped`)",
                      "the loop reclaims clean worktrees of idle tasks; a tree that holds work needs a plan, not a person to choose"),
+    "file_ahead_of_logbook": (PANEL, "a gap row for goal creation: plan a decisive step that settles which record is right",
+                              "the repair already made the files agree with the logbook; no decision of the owner's is left, only a step to plan"),
     "broker_lost": (OWNER, "none", "a security control ended"),
     "provenance_not_recorded": (OWNER, "none", "the owner's own setting"),
     "unchecked_tool_call": (OWNER, "none", "a security control saw something it could not check"),

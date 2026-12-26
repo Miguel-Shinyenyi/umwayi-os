@@ -145,6 +145,8 @@ CAUSES = {
     "unchecked_tool_call": ("needs owner", "unclear"),  # W78 step 8 (W41 C2): a tool call the platform reported and no hook checked
     "guard_file_changed": ("needs owner", "unclear"),  # W78 step 3 (W41 C1): a watched file changed during a run (Q5: stop)
     "worktree_cap": ("needs owner", "leftover"),
+    # M0128: `goalstate.repair` found a task file ahead of the logbook and parked the task; the wait names why (a fixed reason word, as a status condition does)
+    "file_ahead_of_logbook": ("needs owner", "unclear"),
     "main_behind_origin": ("needs owner", "stale"),
     "agent_cannot_be_gated": ("needs owner", "config"),
     "worktree_not_made": ("needs owner", "config"),

@@ -2270,7 +2270,8 @@ def repair(root, *, when, now):
                 _run_step("file", _write_file, goal_dir(root, goal) / f"{task}.json", _dump(fixed, MAX_TASK_FILE))
                 done.append(f"{goal} {task} file ahead")
                 if gp.can_move(tv.state, "needs owner"):
-                    change_state(root, goal, task, "needs owner", "unclear", when=when, now=now)
+                    change_state(root, goal, task, "needs owner", "unclear", when=when, now=now,
+                                 facts=[("cause", {"word": "file_ahead_of_logbook"})])
                 continue
             fixed = dict(t)
             a = t.get("approval")
