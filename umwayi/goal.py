@@ -66,6 +66,8 @@ from umwayi.errors import ConfigError, UmwayiError, UsageError
 OK, NO, ASK, USAGE = 0, 2, 3, 64
 NOT_A_TERMINAL = ("This is an owner command: it needs a terminal on standard input and output, so it was refused "
                   "and nothing changed (exit 2).")
+NOT_LOGGED = ("The panel's Yes to this action was not given: it could not be logged ({why}), so the rules answer "
+              "Ask me first. Nothing changed (exit 2).")  # E38-16: before, this read as the terminal sentence above
 QUIET_S = 5 * 60
 _GOAL = re.compile(r"^G-[A-Z]?\d{4,}$")
 _TASK = re.compile(r"^T-\d{2}$")
@@ -179,8 +181,12 @@ def _owner(ctx, panel=None):
     command still refuses a commit that is not on the local main, so only a merge that really happened can be recorded."""
     if ctx.tty():
         return
-    if panel is not None and ctx.panel == panel.get("type") and _panel_yes(ctx, panel):
-        return
+    if panel is not None and ctx.panel == panel.get("type"):
+        if _panel_yes(ctx, panel):
+            return
+        why = getattr(ctx, "panel_why", None)
+        if why:
+            raise Refused(NOT_LOGGED.format(why=why))
     raise Refused(NOT_A_TERMINAL)
 
 
@@ -194,6 +200,8 @@ def _panel_yes(ctx, action) -> bool:
                                                kill_state=kill.state(ctx.root))
     except UmwayiError:
         return False
+    if logged is not True and decision.answer != rules.NO:  # a Yes that lost its entry became Ask me first (rules.check_and_log)
+        ctx.panel_why = " ".join((decision.reason or "the entry was not written").split())[:200]
     return decision.answer == rules.YES and decision.autonomy is None and logged is True
 
 

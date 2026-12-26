@@ -1210,7 +1210,10 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
         last = (g["tester"], (g.get("tester_model") or "", g.get("tester_effort") or ""))
         if _tester_words(root, last[0], approved) is None:
             last = (None, ("", ""))  # G-0487: the last tester cannot test (a read only Muse agent): it is no fall back
+        cmd_why, cmd_pairs, cmd_count, halt = "", 0, {}, False
         for builder, (builder_model, builder_effort) in tries:
+            if halt:
+                break
             turn = [(t, _tester_words(root, t, approved)) for t in roleseats.lru(root, "tester", next_builders(testers, last_roles["tester"], (builder, mine.get("guide"))), helper_of)]
             turn = [(t, w) for t, w in turn if w is not None]
             t_order, tester_repeat = rolerotation.order([t for t, _w in turn], held.get("tester"), helper_of)  # G-0439: the repeat line only when no other candidate was left
@@ -1259,6 +1262,14 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                                 f"{own['tester']}: the helpers take turns for each task.")
                     return True
                 why = _refusal(said)
+                if _about_the_command(why):  # E38-16: the refusal is about the command, not the pair: said once, the pairs stop
+                    cmd_why = cmd_why or why
+                    cmd_pairs += 1
+                    cmd_count[why] = cmd_count.get(why, 0) + 1
+                    if cmd_count[why] >= COMMAND_REFUSALS:
+                        halt = True
+                        break
+                    continue
                 failed = skip_failed_check(root, said, builder, bad_testers, out)  # G-0677p (e2e32), G-0679a (RA7, RB10): one function, tested with fakes
                 if testers:
                     out(f"Panel: {tester} could not be the tester of goal {goal} with the builder {builder} (the approval "
@@ -1267,9 +1278,14 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                     out(f"Panel: the approval of goal {goal} with the builder {builder} was refused{why}.")
                 if failed == builder:
                     break  # the builder itself cannot be gated: no other tester helps
-            if builders:
+            if halt:
+                break
+            if builders and not _about_the_command(why):
                 out(f"Panel: {builder} could not be the builder of goal {goal} (the approval was refused{why}). The next "
                     "builder is tried.")
+        if cmd_why:  # E38-16: one line for the goal, not one for each of the pairs
+            out(f"Panel: the approval of goal {goal} was refused by the command itself{cmd_why} ({cmd_pairs} "
+                f"builder and tester pair{'s' if cmd_pairs != 1 else ''} tried{', then stopped: the same refusal came ' + str(COMMAND_REFUSALS) + ' times' if halt else ''}).")
         return False
     except (UmwayiError, OSError, KeyError, TypeError, ValueError):
         return False
@@ -1356,6 +1372,16 @@ def skip_failed_check(root, said, builder, bad_testers, out):
     if failed != builder:
         bad_testers.add(failed)
     return failed
+
+
+COMMAND_REFUSALS = 3  # E38-16: the same command refusal this many times ends the tries of the other pairs
+
+
+def _about_the_command(why: str) -> bool:
+    """E38-16 (e2e38: 95 pairs refused with the terminal sentence): a refusal that no pair can change, because it comes before the
+    pair is looked at (`goal approve` asks the owner check first)."""
+    from umwayi import goal as gl
+    return bool(why) and (gl.NOT_A_TERMINAL in why or "The panel's Yes to this action was not given" in why)
 
 
 def _refusal(said) -> str:
