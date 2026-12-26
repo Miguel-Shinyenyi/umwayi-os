@@ -21,7 +21,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from umwayi import routetable
+from umwayi import failcause, routetable
 
 PROMPT = "Reply with the single word: ready"
 TIMEOUT_S = 60
@@ -196,11 +196,15 @@ def _attempt(route, exe, model, run):
 
 
 def _record_of(route, code, text, timed_out, seconds, now):
+    # G-0707c: the cause is `failcause.classify` (one classifier). `signin_enough` is "no" only for a real sign in cause; a usage limit, a
+    # 403 or a crash that mentions a login is a fault of its own, kept as `fail_cause` so `probecount.why_not` names it.
+    cause = failcause.classify(route.name, 1 if code in (None, 0) else code, text, timed_out)[0]  # exit 0 with sign in words still counts: the text decides
     signin = "unknown"
-    if SIGNIN.search(text):
+    if cause == failcause.NOT_SIGNED_IN:
         signin = "no"
     elif code == 0:
         signin = "yes"
+    rec_cause = {"fail_cause": cause} if cause != failcause.UNKNOWN else {}
     return {
         "ran": True,
         "exit_code": code,
@@ -209,6 +213,7 @@ def _record_of(route, code, text, timed_out, seconds, now):
         "output_chars": len(text),
         "needs_terminal": bool(timed_out or TTY.search(text)),
         "signin_enough": signin,
+        **rec_cause,
         "limit_signal_seen": _limit(route, code, text),
         "seconds": seconds,
         "when": now if isinstance(now, str) else time.strftime("%Y-%m-%d", time.gmtime()),

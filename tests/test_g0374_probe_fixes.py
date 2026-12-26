@@ -107,7 +107,9 @@ class MuseFallbackTests(Base):
         run = Runner(lambda w: Done(1, b"not logged in") if os.path.basename(w[0]) == "muse" else None)
         self.step(run)
         text = self.text()
-        self.assertIn("did not work (no_answer)", text)
+        # G-0707c: `not logged in` is a real sign in text. The old word list (`log.?in`) did not match "logged in" and printed no_answer,
+        # a misnamed cause; the one classifier (umwayi/failcause.py) says not_signed_in.
+        self.assertIn("did not work (not_signed_in)", text)
         self.assertIn("first turn failed (exit 1: not logged in)", text)
 
 

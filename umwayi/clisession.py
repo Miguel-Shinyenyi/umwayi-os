@@ -16,6 +16,8 @@ from __future__ import annotations
 import json
 import re
 
+from umwayi import failcause
+
 GIVEN, READ = "given", "read"
 # Owner 2026-12-20: "do not create the session id externally: you start a session, the CLI creates its own id, you grab it and use it
 # when resuming." So every CLI of this table is READ. (Claude Code and Muse keep the ids they already hold: `helpersession.flags`.)
@@ -148,20 +150,30 @@ LIMIT_WORDS = re.compile(r"(?i)\b(usage limit|rate limit|quota|out of credits|in
 
 def resume_gives_up(word, text) -> bool:
     """True when a failed resume must end the flow with no create: a timeout, a CLI's own `failed` word, or a limit. A
-    `not_signed_in` word is not enough to stop it (a notice with login words can ride on a lost session)."""
-    if word in ("timed_out", "failed"):
+    `not_signed_in` word is not enough to stop it (a notice with login words can ride on a lost session).
+    G-0707c: a limit text is a cause of its own (`out_of_usage`, `rate_limited`), so it stops the flow by its word."""
+    if word in ("timed_out", "failed") or word in FAULT_WORDS:
         return True
     return bool(word == "not_signed_in" and isinstance(text, str) and LIMIT_WORDS.search(text))
 
 
+# G-0707c (owner order 2026-12-26: a fault is never told as a sign in): the words of `umwayi/failcause.py` a failed turn may carry besides
+# `not_signed_in`. The flow stops on them (asking again cannot help) and the failed line names the exact fault.
+FAULT_WORDS = (failcause.OUT_OF_USAGE, failcause.RATE_LIMITED, failcause.MODEL_UNAVAILABLE)
+
+
 def fail_word(text) -> str:
-    """The fixed word of a turn that gave no answer, from what it printed: `not_signed_in`, `failed` (kimi's own words) or
-    `no_answer`. Never a piece of the output. A session that is gone is `no_answer`, which the flow answers with a new session."""
-    from umwayi import routeprobe
+    """The fixed word of a turn that gave no answer, from what it printed: `not_signed_in`, one of FAULT_WORDS (`out_of_usage`,
+    `rate_limited`, `model_unavailable`), `failed` (kimi's own words) or `no_answer`. Never a piece of the output. A session that is gone is
+    `no_answer`, which the flow answers with a new session. G-0707c: the cause comes from `failcause.classify`, the one classifier, so a
+    usage limit or a 403 that mentions a login is never `not_signed_in`."""
     if not isinstance(text, str):
         return "no_answer"
     text = KEYRING_NOTICE.sub("", text)
-    if routeprobe.SIGNIN.search(text) or SIGNIN_EXTRA.search(text):
+    cause = failcause.classify("", 1, text)[0]
+    if cause in FAULT_WORDS:
+        return cause
+    if cause == failcause.NOT_SIGNED_IN or (cause == failcause.UNKNOWN and SIGNIN_EXTRA.search(text)):
         if not (SESSION_LOST.search(text) and not _LOGIN_WORDS.search(text)):
             return "not_signed_in"
         return "no_answer"
