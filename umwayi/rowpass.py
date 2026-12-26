@@ -42,3 +42,13 @@ def batch(rows, files_of, cap, busy=()) -> tuple:
 def pass_line(taken, waiting) -> str:
     return LINE_PASS % (len(taken), len(waiting))
 
+
+LINE_HELD = "Goal creation pass: held, %d row(s) wait, no goal is planned now: %s."  # G-0702c (E36-15)
+
+
+def held_line(taken, waiting, reason) -> str:
+    """G-0702c (E36-15, e2e36: "took 5 row(s), 20 waiting" three times, the waiting count grew to 22, no goal was made): the line a pass says
+    when the rows were looked at but no plan will be made, with the one reason. A state, not a count of rows "taken". As journald says a
+    state once and drops the repeats, the caller says it once for each reason."""
+    return LINE_HELD % (len(taken) + len(waiting), " ".join(str(reason).split()))
+

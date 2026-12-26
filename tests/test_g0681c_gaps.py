@@ -118,10 +118,10 @@ class Cap(Base):
 
 class PassLine(Base):
     def test_the_pass_runs_when_no_plan_was_made(self):
-        calls = []
+        calls = []  # G-0702c: _row_batch takes a fourth argument, the hold reason
         st = mock.Mock(plan_misses=0)
         ctx = self.qc(T0)
-        with mock.patch.object(goalloop, "_row_batch", side_effect=lambda c, s, m: calls.append(1) or set()), \
+        with mock.patch.object(goalloop, "_row_batch", side_effect=lambda c, s, m, h=None: calls.append(1) or set()), \
                 mock.patch.object(goalloop, "lane", return_value="plan"):
             goalloop._fill_ready(ctx, "G-1", st, "nothing")
             goalloop._fill_ready(ctx, "G-1", st, "failed")
@@ -136,7 +136,8 @@ class PassLine(Base):
         with mock.patch.object(goalloop, "lane", return_value="plan"), mock.patch.object(goalloop.goalfiles, "busy_files", return_value=[]):
             goalloop._fill_ready(ctx, "G-1", st, "nothing")
         self.assertEqual(len(lines), 1, lines)
-        self.assertRegex(lines[0], r"^Goal creation pass: took \d+ row\(s\), \d+ waiting\.$")
+        # G-0702c (E36-15): no plan was made, so no row was "taken": the line says the hold and its reason
+        self.assertRegex(lines[0], r"^Goal creation pass: held, \d+ row\(s\) wait, no goal is planned now: the plan lane made no new plan in this pass \(nothing\)\.$")
 
 
 class RefillBudgetHold(Base):
