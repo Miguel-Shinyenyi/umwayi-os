@@ -32,8 +32,9 @@ One word turns it on: `UMWAYI_SEATS=1` in the environment of the goal loop. The 
 - Fail closed to today: if the routes file cannot be read, no helper is free, no known builder uses the helper, or the data
   rule says the helper may not see a user's text, the builder runs as named, with one fixed line.
 - The data rule is one function, `datarule.reads_user_text`. `deploy/accountwire.reads_user_text` calls it. The text of a
-  builder's task is project text, so it is always asked. On the owner's own routes today this means a free opencode route or a
-  `free_credits` provider (Muse) is never seated for a builder: those swaps are refused, not made.
+  builder's task is project text, so it is always asked. Owner reversal 2026-12-26: the projects are open source, so on a root with
+  `public: true` every known agent may be seated. On a root that is NOT public a free opencode route or a `free_credits` provider
+  (Muse) is never seated for a builder: those swaps are refused, not made.
 - When a builder's run prints a usage limit line (`usagepause.seen`), the first time in a start, `_Run.seat_limited` calls
   `seats.builder_limited`, which marks the helper that holds that platform's seat as used up for the reset window
   (`routeswitch.DEFAULT_RESET_S`, unverified). The paused run starts again as before; the NEXT builder start has a fresh helper.
@@ -105,7 +106,7 @@ writes the notes and the slice is a separate part of the same change (G-0334); u
 
 ## A refused swap
 
-When the data rule says a helper may not be sent a user's text, the seat code does not swap. The builder runs as named and one fixed line is printed. Free and credit routes refuse most swaps for a task that carries a user's text, so this is the line a reader will see most. It was produced by running `seats.builder_choice` with fakes: the builder `u-muse-build` (platform `muse`), seat 2 held by `opencode`, and a data rule that answers no.
+When the data rule says a helper may not be sent a user's text, the seat code does not swap. The builder runs as named and one fixed line is printed. On a non public root, free and credit routes refuse most swaps for a task that carries a user's text, so this is the line a reader will see most there (a public root lifts the rule, owner 2026-12-26). It was produced by running `seats.builder_choice` with fakes: the builder `u-muse-build` (platform `muse`), seat 2 held by `opencode`, and a data rule that answers no.
 
 ```
 Seat 2: helper opencode may not be sent a user's text, so the builder ran as named.

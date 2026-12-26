@@ -97,8 +97,13 @@ class DataRuleFailsClosedTests(unittest.TestCase):
 
     def ask(self, platform, provider=None):
         found = SimpleNamespace(platform=platform, provider=provider)
+        # 2026-12-26: the owner reversed the rule for a public root (the repo's units.yaml is public), so the hard rule is asked of a NON public copy
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        text = (REPO / "units.yaml").read_text(encoding="utf-8").replace("public: true\n", "")
+        (Path(tmp.name) / "units.yaml").write_text(text, encoding="utf-8")
         with mock.patch("umwayi.agents.find", return_value=found), mock.patch("umwayi.agents.load", return_value=[]):
-            return accountwire.reads_user_text(REPO, "any")
+            return accountwire.reads_user_text(Path(tmp.name), "any")
 
     def test_a_platform_absent_from_units_is_out(self):
         self.assertFalse(self.ask("newroute"))

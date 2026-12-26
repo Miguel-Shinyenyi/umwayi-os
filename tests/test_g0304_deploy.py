@@ -60,7 +60,7 @@ class SecretTests(unittest.TestCase):
 
     def test_the_extra_helpers_are_the_confirmed_ones_and_the_doc_names_what_is_left_out(self):
         packages = [p for p, _v in constant("EXTRA_HELPERS")]
-        self.assertEqual(packages, ["@openai/codex", "@github/copilot", "@moonshot-ai/kimi-code", "@sourcegraph/amp", "@xai-official/grok"])  # G-0403: Grok added, owner yes 2026-12-21
+        self.assertEqual(packages, ["@openai/codex", "@github/copilot", "@moonshot-ai/kimi-code", "@sourcegraph/amp", "@xai-official/grok", "@google/gemini-cli"])  # G-0403: Grok added, owner yes 2026-12-21; G-0689d: Gemini CLI added last (e2e34 install check)
         self.assertIn("Muse Code", DOC)
         self.assertIn("Hermes Agent", DOC)
         self.assertIn("checksum", DOC)
