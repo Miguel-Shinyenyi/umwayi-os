@@ -26,6 +26,9 @@ same way.
                                                       the grow runner: a due pass every SECONDS until the stop file
                                                       is set; it runs on its own, apart from the driver's loop
     python3 -m deploy.maingoal stop|go                 set or remove the grow runner's stop file
+    python3 -m deploy.maingoal modules ROOT --guide NAME [--replace]
+                                                      a person at the terminal agrees the modules with the guide, one
+                                                      suggestion at a time (deploy/modulechat.py, G-0689c)
 
 How a main goal is made (the owner, 2026-12-12). It is not written alone: it is a talk between the owner and the panel.
 The owner brings a draft, a file in the shape of `main-goal.md`. Each of the three panel members reads it and says
@@ -2083,11 +2086,15 @@ def main(argv=None, out=print, today=None, **kw) -> int:
              "       python3 -m deploy.maingoal grow --auto [--guides A,B] [--panel A,B,C] [--projects FILE] "
              "[--save-asks DIR]\n"
              "       python3 -m deploy.maingoal keep [--every SECONDS] [--rounds N] [--save-asks DIR]\n"
+             "       python3 -m deploy.maingoal modules ROOT --guide NAME [--replace]\n"
              "       python3 -m deploy.maingoal stop|go")
     if argv[:1] == ["grow"]:
         return _main_grow(argv[1:], out=out, today=today, run=kw.get("run"))
     if argv[:1] == ["keep"]:
         return _main_keep(argv[1:], out=out)
+    if argv[:1] == ["modules"]:  # G-0689c: the module talk of a person at the terminal (deploy/modulechat.py)
+        from deploy import modulechat
+        return modulechat.main(argv[1:], out=out, today=today, **kw)
     if argv[:1] in (["stop"], ["go"]):
         if len(argv) != 1:
             out(usage)
