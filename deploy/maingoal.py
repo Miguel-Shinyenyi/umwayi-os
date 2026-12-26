@@ -26,6 +26,9 @@ same way.
                                                       the grow runner: a due pass every SECONDS until the stop file
                                                       is set; it runs on its own, apart from the driver's loop
     python3 -m deploy.maingoal stop|go                 set or remove the grow runner's stop file
+    python3 -m deploy.maingoal modules ROOT --guide NAME [--replace]
+                                                      a person at the terminal agrees the modules with the guide, one
+                                                      suggestion at a time (deploy/modulechat.py, G-0689c)
 
 How a main goal is made (the owner, 2026-12-12). It is not written alone: it is a talk between the owner and the panel.
 The owner brings a draft, a file in the shape of `main-goal.md`. Each of the three panel members reads it and says
@@ -316,6 +319,7 @@ ADVANCE_LINES = {
     "advanced": "Main goal: module %s is done. The current module is now %s (backup %s).",
     "refused": "Main goal: the current module could not be moved (%s). Nothing was changed.",
 }
+FRESH_UNSAVED_LINE = "Main goal: --fresh is refused: a task worktree holds unsaved changes. Save them first. Nothing was changed."  # Q-1382
 _DEPENDS = re.compile(r"^\s*(?:[-*]\s*)?depends\s+on\s*:\s*(.+?)\s*$", re.I | re.M)
 _TICKED = re.compile(r"`([^`\s]+)`")
 
@@ -428,11 +432,34 @@ def _module_done(root, cur) -> bool:
         return False
 
 
+_BACKUP_NAME = re.compile(r"\d{8}T\d{6}Z-" + re.escape(FILE))
+
+
+def _unsaved_trees(base) -> list:
+    """G-0684c: the task worktrees under the fixed worktree root that hold a change that is not saved (a changed or untracked file
+    that is not the loop's own noise). Empty when the root is no git repository. Raises when git cannot say, so the caller refuses."""
+    from umwayi import goalgit as gg
+    if not gg.is_repo(base):
+        return []
+    return [p for p in gg.worktrees(base) if not gg.clean_status(base, p)]
+
+
+def _prune_module_backups(folder, newest) -> None:
+    """Delete the oldest main goal backups beyond MODULE_BACKUP_KEEP. Only a file named `<stamp>-main-goal.md` (the stamp form of
+    `advance_module`) is counted or deleted, never `newest` (the one just written), never any other file."""
+    names = sorted(p.name for p in folder.iterdir() if p.is_file() and not p.is_symlink() and _BACKUP_NAME.fullmatch(p.name))
+    for name in names[:-MODULE_BACKUP_KEEP]:
+        if name != newest.name:
+            (folder / name).unlink(missing_ok=True)
+
+
 def advance_module(root, when=None, out=print) -> dict:
     """Move `## Current module` of main-goal.md to the next module when the current module is done. Returns {"word", "line"}
-    with word `advanced`, `open` (work is left), `final` (no next module) or `refused`. Prints one fixed line. Before the
-    write the file is copied to `.umwayi/backup/<stamp>-main-goal.md` (the newest MODULE_BACKUP_KEEP stay) and the old
-    tree and grow state are backed up and cleared, so the next pass grows the new module. Never raises."""
+    with word `advanced`, `open` (work is left), `final` (no next module) or `refused`. Prints one fixed line. Order (G-0684c):
+    a task tree with unsaved changes refuses first; then the file is copied to `.umwayi/backup/<stamp>-main-goal.md` and read
+    back, and a copy that cannot be written or differs refuses; then the old tree and grow state are backed up (read back too)
+    and cleared, so the next pass grows the new module; then the file is rewritten; last the oldest backups beyond
+    MODULE_BACKUP_KEEP go. Any refusal leaves main-goal.md as it was. Never raises."""
     import datetime
     base = Path(root)
 
@@ -452,20 +479,28 @@ def advance_module(root, when=None, out=print) -> dict:
     try:
         from umwayi import goaltree, growtools
         from umwayi.fsutil import atomic_write, file_lock
+        if _unsaved_trees(base):
+            return _say("refused", ADVANCE_LINES["refused"] % "a task tree holds unsaved changes")
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         folder = base / ".umwayi" / "backup"
-        folder.mkdir(parents=True, exist_ok=True)
         keep = folder / f"{stamp}-{FILE}"
-        keep.write_bytes((base / FILE).read_bytes())
-        for old in sorted(folder.glob(f"*-{FILE}"))[:-MODULE_BACKUP_KEEP]:
-            old.unlink(missing_ok=True)
+        original = (base / FILE).read_bytes()
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            keep.write_bytes(original)
+            copied = keep.read_bytes()
+        except OSError:
+            return _say("refused", ADVANCE_LINES["refused"] % "the backup could not be written")
+        if copied != original:
+            return _say("refused", ADVANCE_LINES["refused"] % "the backup does not match")
         new = _set_current(text, nxt)
         with file_lock(goaltree.lock_path(base)):
             _where, refusal = growtools.fresh_backup_and_reset(base, when, stamp=stamp)
             if refusal:
-                return _say("refused", ADVANCE_LINES["refused"] % "the tree is busy")
+                return _say("refused", ADVANCE_LINES["refused"] % "the tree is busy or could not be saved")
             goaltree.record_path(base).unlink(missing_ok=True)  # the next pass makes the tree of the new module
             atomic_write(base / FILE, new.encode("utf-8"))
+        _prune_module_backups(folder, keep)
     except Exception as e:  # noqa: BLE001 closed: a move that fails leaves the file as it was
         return _say("refused", ADVANCE_LINES["refused"] % type(e).__name__)
     return _say("advanced", ADVANCE_LINES["advanced"] % (cur, nxt, keep.name))
@@ -668,6 +703,13 @@ def _do_fresh(root, today, out) -> int:
     """The `grow --fresh` step: back the tree and grow state up and reset them.
     Prints where the backup is. 0 done, 2 refused."""
     from umwayi import growtools as _gt
+    try:
+        unsaved = _unsaved_trees(Path(root))  # Q-1382: the same saved or clean check as advance_module; any doubt refuses
+    except Exception:  # noqa: BLE001 closed
+        unsaved = True
+    if unsaved:
+        out(FRESH_UNSAVED_LINE)
+        return 2
     where, error = _gt.fresh_backup_and_reset(root, today)
     if error is not None:
         out(error)
@@ -2052,11 +2094,15 @@ def main(argv=None, out=print, today=None, **kw) -> int:
              "       python3 -m deploy.maingoal grow --auto [--guides A,B] [--panel A,B,C] [--projects FILE] "
              "[--save-asks DIR]\n"
              "       python3 -m deploy.maingoal keep [--every SECONDS] [--rounds N] [--save-asks DIR]\n"
+             "       python3 -m deploy.maingoal modules ROOT --guide NAME [--replace]\n"
              "       python3 -m deploy.maingoal stop|go")
     if argv[:1] == ["grow"]:
         return _main_grow(argv[1:], out=out, today=today, run=kw.get("run"))
     if argv[:1] == ["keep"]:
         return _main_keep(argv[1:], out=out)
+    if argv[:1] == ["modules"]:  # G-0689c: the module talk of a person at the terminal (deploy/modulechat.py)
+        from deploy import modulechat
+        return modulechat.main(argv[1:], out=out, today=today, **kw)
     if argv[:1] in (["stop"], ["go"]):
         if len(argv) != 1:
             out(usage)

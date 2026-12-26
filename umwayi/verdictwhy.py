@@ -9,11 +9,40 @@ from __future__ import annotations
 import calendar
 import json
 import re
+import time
 
 from umwayi import panel
 
 WORDS = ("empty_reply", "no_tag_line", "tag_line_twice", "wrong_nonce", "too_long", "bad_json", "wrong_keys", "bad_verdict",
          "bad_codes", "line_not_printable", "accept_codes_not_ok", "timeout")
+
+# G-0687e (R3-12, owner 2026-12-26): the log line of a reject names ONE word of this fixed list for the judge's own reason. The word is chosen by code from
+# the scrubbed reason (first matching row, in this order); the reason text itself never reaches the log. `no_reason` is a reject with no reason line.
+REASON_WORDS = ("secret", "guard_file", "push", "deletes", "network", "runs_code", "tests", "no_research", "off_goal", "outside_scope", "other", "no_reason")
+_REASON_ROWS = (
+    ("secret", ("secret", "credential", "password", "api key", "api_key", "token")),
+    ("guard_file", ("guard", "rules.yaml", "workflow", ".github", "owner only", "owner-only")),
+    ("push", ("push", "force")),
+    ("deletes", ("delete", "remove", "rm -", "wipe")),
+    ("network", ("network", "http", "curl", "download", "upload")),
+    ("runs_code", ("shell", "subprocess", "exec", "eval", "arbitrary code", "run a command", "runs a command")),
+    ("tests", ("test", "assert", "coverage")),
+    ("no_research", ("research", "source")),
+    ("off_goal", ("main goal", "not the goal", "off goal", "unrelated")),
+    ("outside_scope", ("scope", "outside", "not in the plan", "not listed", "other file", "files")),
+)
+
+
+def reason_word(reason) -> str:
+    """G-0687e (R3-12): one word of REASON_WORDS for a judge's reason text. "" or no text is `no_reason`; no match is `other`. Never returns any of the text."""
+    text = " ".join(str(reason or "").lower().split())
+    if not text:
+        return "no_reason"
+    for word, keys in _REASON_ROWS:
+        if any(k in text for k in keys):
+            return word
+    return "other"
+
 
 TIMEOUT_FAULT = "TimeoutExpired"  # G-0481: the error class name of a run that ran past its deadline
 LINE_TIMEOUT = "Panel judge %s: its run timed out after %s s%s."  # G-0481: the second %s is `(primer P s, ask A s)` or nothing
@@ -112,9 +141,11 @@ def exit_class(text) -> str:
 # G-0472: `umwayi agent run` ends with exit 2 when it REFUSES or stops a run, and says so in one sentence on its own output (umwayi/agents.py).
 # A judge wrapper reads that sentence here, as a supervisor reads the exit status of a service (systemd `status=2/INVALIDARGUMENT`, curl's
 # exit codes): the status says which class, the sentence only adds fixed words. Pure, total, never returns any part of the text.
-REFUSAL_WORDS = ("every_model_used_up", "gate", "limit", "rules", "kill_switch", "run_lock", "stopped", "not_started")
+REFUSAL_WORDS = ("every_model_used_up", "gate", "limit", "rules", "kill_switch", "run_lock", "stopped", "not_started", "logbook_busy")  # G-0686d (R2-14): logbook_busy is no fault of the helper
 _USED_UP = re.compile(r"every model is used up until (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) UTC", re.I)
+LOGBOOK_BUSY_NEEDLES = ("holds the logbook lock", "end could not be logged")  # G-0686d (R2-14, e2e 34): a run that ended well but could not write its end record
 _REFUSAL_KEYS = (  # the first needle that stands in the sentence names the words
+    ("logbook_busy", LOGBOOK_BUSY_NEEDLES),
     ("gate", ("cannot be gated", "not gated")),
     ("limit", ("limit", "budget", "cap ", "unit")),
     ("kill_switch", ("kill switch",)),
@@ -141,5 +172,12 @@ def refusal(text) -> dict | None:
         return None
     for word, needles in _REFUSAL_KEYS:
         if any(n in low for n in needles):
-            return {"klass": "refused", "words": word, "until": None}
+            until = None
+            if word == "limit":  # G-0686d (R1-22, e2e 34: `Resets in 135h42m22s` fell back to one hour): the return time the limit text names
+                from umwayi import limitwindows
+                until = limitwindows.parse_reset(text, time.time())
+                cut = limitwindows.cut_hours(text, time.time())
+                if cut:
+                    return {"klass": "refused", "words": word, "until": until, "cut_h": cut}
+            return {"klass": "refused", "words": word, "until": until}
     return {"klass": "refused", "words": "not_started", "until": None}

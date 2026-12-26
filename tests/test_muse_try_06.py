@@ -2496,7 +2496,14 @@ class Q0554Step3Tests(loop_all.AllCase):
         return goal
 
     def plan_scripts(self, n):
-        return [{"steps": [cs.plan_line(1)], "spend": 5} for _ in range(n)]
+        # G-0689a (R2-23): the idle goal in review holds umwayi/piece1.py; a plan that lists it is asked for twice and uses up a script.
+        # The plans here list a committed folder of their own.
+        if not (self.root / "umwayi" / "zoneP").exists():
+            (self.root / "umwayi" / "zoneP").mkdir(parents=True)
+            (self.root / "umwayi" / "zoneP" / "notes.md").write_text("notes\n", encoding="utf-8")
+            rs.git(self.root, "add", "umwayi/zoneP")
+            rs.git(self.root, "commit", "-q", "-m", "zone P")
+        return [{"steps": [cs.plan_line(1, folder="umwayi/zoneP")], "spend": 5} for _ in range(n)]
 
     def test_plan_lane_starts_three_goals_from_three_rows(self):
         goal = self.idle_goal()
@@ -3081,6 +3088,11 @@ class Q0593Step14OrphanBranchTests(RunCmdCase):
         goal = self.approved(n=1)
         out = self.run_task(goal, self.T1, [{"steps": [{"exit": 0}], "spend": 2}])
         self.assertEqual((out.state, out.reason), ("failed", "outcome"), self.warned)
+        # G-0686a / G-0688a: a fix try that ends exit 0 with no change is NOT counted, up to `goalrun.NO_CHANGE_FREE` per task; only the
+        # tries after those count toward the cap of three. So the cap takes the free tries plus three counted ones.
+        for _n in range(gr.NO_CHANGE_FREE):
+            out = self.fix(goal, [{"steps": [{"exit": 0}], "spend": 1}])
+            self.assertEqual((out.state, out.reason, out.word), ("failed", "outcome", "no_commit"), self.warned)
         for _n in (1, 2):
             out = self.fix(goal, [{"steps": [{"exit": 0}], "spend": 1}])
             self.assertEqual(out.state, "failed", self.warned)
@@ -5901,6 +5913,11 @@ class Q0639RefusedOrphanTests(RunCmdCase):
         goal = self.approved(n=1)
         out = self.run_task(goal, self.T1, [{"steps": [{"exit": 0}], "spend": 2}])
         self.assertEqual((out.state, out.reason), ("failed", "outcome"), self.warned)
+        # G-0686a / G-0688a: a fix try that ends exit 0 with no change is NOT counted, up to `goalrun.NO_CHANGE_FREE` per task; only the
+        # tries after those count toward the cap of three. So the cap takes the free tries plus three counted ones.
+        for _n in range(gr.NO_CHANGE_FREE):
+            out = self.fix(goal, [{"steps": [{"exit": 0}], "spend": 1}])
+            self.assertEqual((out.state, out.reason, out.word), ("failed", "outcome", "no_commit"), self.warned)
         for _n in (1, 2):
             out = self.fix(goal, [{"steps": [{"exit": 0}], "spend": 1}])
             self.assertEqual(out.state, "failed", self.warned)

@@ -34,15 +34,17 @@ def _read(root) -> dict:
         tally = {k: v for k, v in (data.get("tally") or {}).items()
                  if k in TALLY_KEYS and isinstance(v, int) and not isinstance(v, bool) and 0 < v < 10 ** 6}
         said = [k for k in (data.get("said") or []) if isinstance(k, str) and len(k) <= 120][:MAX_SAID]
-        return {"slice": str(data.get("slice") or ""), "count": count, "out": sorted(set(names))[:MAX_NAMES], "tally": tally, "said": said}
+        refused = [n for n in (data.get("refused") or []) if isinstance(n, str) and _NAME.fullmatch(n)]
+        return {"slice": str(data.get("slice") or ""), "count": count, "out": sorted(set(names))[:MAX_NAMES], "tally": tally, "said": said,
+                "refused": sorted(set(refused))[:MAX_NAMES]}
     except (OSError, ValueError, AttributeError, TypeError):
-        return {"slice": "", "count": {}, "out": [], "tally": {}, "said": []}
+        return {"slice": "", "count": {}, "out": [], "tally": {}, "said": [], "refused": []}
 
 
 def _write(root, record: dict) -> bool:
     try:
         path = Path(root) / FILE
-        record = {k: v for k, v in record.items() if not (k in ("tally", "said") and not v)}  # G-0618: the file keeps its old shape until a count or a said key is in it
+        record = {k: v for k, v in record.items() if not (k in ("tally", "said", "refused") and not v)}  # G-0618: the file keeps its old shape until a count or a said key is in it
         path.parent.mkdir(parents=True, exist_ok=True)
         fsutil.atomic_write(path, (json.dumps(record, sort_keys=True) + "\n").encode("utf-8"), 0o600)
         return True
@@ -54,7 +56,7 @@ def begin(root, stamp) -> bool:
     """A new slice: with another stamp than the file holds, the counts and the out names start again. The same stamp changes nothing."""
     if _read(root)["slice"] == str(stamp):
         return False
-    return _write(root, {"slice": str(stamp), "count": {}, "out": [], "tally": {}, "said": []})
+    return _write(root, {"slice": str(stamp), "count": {}, "out": [], "tally": {}, "said": [], "refused": []})
 
 
 def said_once(root, key) -> bool:
@@ -185,6 +187,35 @@ def tally(root, key, n=1) -> int:
     if total:
         record["tally"][key] = total
     return total if _write(root, record) else 0
+
+
+def refuse(root, name) -> bool:
+    """G-0684d (RC-07): the run lock refused the ask of `name`. It is kept in the slice file; `take_refused` hands it back at the next vote of that judge."""
+    if not isinstance(name, str) or not _NAME.fullmatch(name):
+        return False
+    record = _read(root)
+    record["refused"] = sorted(set(record["refused"]) | {name})[:MAX_NAMES]
+    return _write(root, record)
+
+
+def take_refused(root, name) -> bool:
+    """True once when `name` has a refused ask kept in this slice; the mark is then gone (one re-ask, never a loop)."""
+    record = _read(root)
+    if name not in record["refused"]:
+        return False
+    record["refused"] = [n for n in record["refused"] if n != name]
+    _write(root, record)
+    return True
+
+
+def not_reasked(root) -> list:
+    """The names whose refused ask was never re-asked in this slice. They are cleared, so the slice end says it once."""
+    record = _read(root)
+    names = list(record["refused"])
+    if names:
+        record["refused"] = []
+        _write(root, record)
+    return names
 
 
 def tallies(root) -> dict:

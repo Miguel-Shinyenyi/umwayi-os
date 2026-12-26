@@ -157,7 +157,7 @@ class VerdictLines(unittest.TestCase):
         log = judgelog.JudgeLog(lines.append, inner=lambda r, a, p: verdict_line(p, "reject", ("scope",)), clock=lambda: 1.0)
         prompt = "You are a judge. Use no tool. Subject: the plan of goal G-M0114.\nNonce: " + "ab" * 8
         log.run("/r", "u-opencode", prompt)
-        self.assertEqual(lines, ["Panel judge u-opencode: answered with a verdict (reject, scope) on the plan of goal G-M0114."])
+        self.assertEqual(lines, ["Panel judge u-opencode: answered with a verdict (reject, scope) on the plan of goal G-M0114. It gave no reason."])  # G-0686d (R3-12): a reject says whether a reason was given
 
     def test_a_pull_request_judge_names_the_pull_request(self):
         self.assertEqual(judgelog._subject_of("You are a judge of pull request #563 of this repository."), "pull request #563")

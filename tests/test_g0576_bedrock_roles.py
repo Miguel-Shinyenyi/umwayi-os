@@ -103,7 +103,8 @@ class DataRuleTests(Base):
     def test_the_data_rule_of_the_aider_route_is_that_of_the_bedrock_row(self):
         for n in ("u-bedrock-aider-gptoss120b", "u-bedrock-opencode-gptoss120b", "u-bedrock-read-gptoss120b"):
             self.assertTrue(datarule.reads_user_text(self.root, n), n)
-        (self.root / "units.yaml").write_text(UNITS.replace("  bedrock:\n    cost_kind: paid", "  bedrock:\n    cost_kind: free_credits"), encoding="utf-8")
+        # 2026-12-26: a public root sends the text to every agent (owner reversal), so the free_credits pin uses a NON public root
+        (self.root / "units.yaml").write_text(UNITS.replace("public: true\n", "").replace("  bedrock:\n    cost_kind: paid", "  bedrock:\n    cost_kind: free_credits"), encoding="utf-8")
         self.assertFalse(datarule.reads_user_text(self.root, "u-bedrock-aider-gptoss120b"))
 
 

@@ -370,6 +370,16 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0681c_gaps.py` | `umwayi.json` |
 | `tests/test_g0681f_budget.py` | `*`, `autonomy.example.yaml`, `docs`, `umwayi.json` |
 | `tests/test_g0683_guide_asks.py` | `umwayi.json` |
+| `tests/test_g0684b_budget_abstain.py` | `*`, `adapters`, `autonomy.example.yaml`, `docs`, `umwayi.json` |
+| `tests/test_g0684c_saved_before_removed.py` | `*`, `umwayi.json` |
+| `tests/test_g0684d_closing.py` | `umwayi.json` |
+| `tests/test_g0686a_waste.py` | `umwayi.json` |
+| `tests/test_g0686b_gap_waits.py` | `umwayi.json` |
+| `tests/test_g0687d_shadow_wait.py` | `umwayi.json` |
+| `tests/test_g0687i_story_refusal.py` | `umwayi.json` |
+| `tests/test_g0688b_story_fallback.py` | `umwayi.json` |
+| `tests/test_g0689b_partials.py` | `umwayi.json` |
+| `tests/test_g0689e_rates_fresh.py` | `umwayi.json` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |

@@ -58,7 +58,7 @@ _GOAL_ID = re.compile(r"G-[A-Z]?\d{4}")  # G-0497 (guide review G-0368, point 2)
 _TASK_ID = re.compile(r"T-\d{2}")
 PLAN_REASONS = frozenset({"guard file"})  # the fixed reason words a notice may name
 TASK_REASONS = frozenset(gp.REASONS["needs owner"])
-SHADOW_ROUTED = frozenset(("config", "leftover", "unclear", "fix_cap", "ask"))  # G-0677r: in shadow mode these are never a notice to the owner; G-0679a (RC8): `ask` is answered by the panel too
+SHADOW_ROUTED = frozenset(("config", "leftover", "unclear", "fix_cap", "ask", "stale", "busy"))  # G-0677r: in shadow mode these are never a notice to the owner; G-0679a (RC8): `ask` is answered by the panel too; G-0686b (R3-13): `stale` and `busy` are retries the panel and the loop answer (`panel.ANSWER_REASONS`)
 
 
 def goal_ok(goal) -> bool:
@@ -185,7 +185,8 @@ def events(project: str, day: str, old, new, cap_uu: int, open_mode: bool = Fals
     for (goal, task), number in sorted((k, v) for k, v in new.pulls.items()
                                        if isinstance(k, tuple) and len(k) == 2 and pair_ok(*k) and type(v) is int
                                        and v not in owned):
-        out.append(Message(f"pull:{number}", "done", f"{p}: pull request #{number} is open for {goal} {task}."))
+        out.append(Message(f"pull:{number}", "done", f"{p}: pull request #{number} is open for {goal} {task}."
+                           + (" Its checks run and the panel merges it when they pass." if shadow else "")))  # G-0687c (R3-19): in shadow mode the notice names the checks and who merges
     if tasks and all(s == "merged" for s in tasks.values()) and not all(s == "merged" for s in was.values() or ("",)):
         out.append(Message(f"merged:{len(tasks)}:{day}", "done", f"{p}: every task is merged ({len(tasks)})."))
     left = percent_left(new.spent_uu, cap_uu)

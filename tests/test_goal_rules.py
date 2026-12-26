@@ -125,10 +125,6 @@ class ArgumentTests(unittest.TestCase):
         self.assertEqual(gr.main(["--worktrees", TREES]), 64)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class PinnedFromHeadTests(unittest.TestCase):
     """A goal root whose rules.yaml was already changed (skip-worktree) must still give the same built rules."""
 
@@ -154,3 +150,7 @@ class PinnedFromHeadTests(unittest.TestCase):
             d = Path(d)
             (d / "rules.yaml").write_text("rules: []\n", encoding="utf-8")
             self.assertEqual(gr.pinned_rules_text(d), "rules: []\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

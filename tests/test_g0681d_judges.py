@@ -202,6 +202,8 @@ class SaidOnceTests(unittest.TestCase):
             self.assertEqual((len(roleseats.skip_lines(d, ["u-muse"])), len(roleseats.skip_lines(d, ["u-muse"]))), (1, 1))
 
     def test_a_primer_that_did_no_work_says_nothing(self):
+        # G-0684d: the behaviour (no turn, no line for a session primed today) is run in tests/test_g0684d_closing.py test_rb_15_*;
+        # here only the one meaning of the line that is said when a primer did run
         self.assertIn("first vote of the day", judgeprime.LINE_NEW_DAY)
         self.assertNotIn("not primed today", judgeprime.LINE_NEW_DAY)
 
@@ -224,10 +226,6 @@ class GuidePoolTests(unittest.TestCase):
     def test_an_unreadable_agents_file_says_nothing(self):
         with mock.patch("umwayi.agents.load", mock.Mock(side_effect=OSError)):
             self.assertEqual(roleseats.pool_line("/r", "guide"), "")
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class CacheBeforeAskTests(unittest.TestCase):
@@ -263,7 +261,9 @@ class CacheBeforeAskTests(unittest.TestCase):
 
     def test_the_context_line_names_the_research_count(self):
         events = []
-        with tempfile.TemporaryDirectory() as d, mock.patch.dict("os.environ", {"UMWAYI_RESEARCH": "1"}):
+        # G-0686d (R3-11): a vote with no stored research now collects once and refuses a verdict given 0 items; the collection is faked here
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict("os.environ", {"UMWAYI_RESEARCH": "1"}), \
+                mock.patch("deploy.researchstep.ensure", lambda *a, **k: False):
             self.vote(d, events)
         lines = [e[1] for e in events if e[0] == "said" and e[1].startswith("Panel: judge") and "has context" in e[1]]
         self.assertTrue(lines and all(x.endswith(", research 0 item(s).") for x in lines), lines)
@@ -359,3 +359,7 @@ class RowsOfCycleEightTests(unittest.TestCase):
             self.assertEqual(panelstep._aged_first(self.root, "builder", ["u-builder", "u-claude"], helper), "u-claude")
         with mock.patch.object(roleseats, "aged", lambda *a, **k: []):
             self.assertIsNone(panelstep._aged_first(self.root, "builder", ["u-builder"], helper))
+
+
+if __name__ == "__main__":
+    unittest.main()

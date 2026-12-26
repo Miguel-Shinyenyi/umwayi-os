@@ -57,7 +57,7 @@ from pathlib import Path
 
 from umwayi import agents, anyproject, budget, enforce, fsutil, goalbudget, goaldocs, goalgit as gg, goallog
 from umwayi import goalclaim, goalpacket as gp, goalrun as gr, goalstate as gs
-from umwayi import gapfeed, goalfix, goalpropose as gpr, needsyou, queuedecide, roundloop
+from umwayi import gapfeed, goalfix, goalpropose as gpr, needsyou, queuedecide, roundloop, saidmemo
 from umwayi import goalwatch as gw, guidance, kill, logbook, rules, taskqueue, units
 from umwayi import goalwhy, goalworktree, refusalnote, roleseats, routeplatform
 from umwayi import scribe
@@ -241,6 +241,14 @@ def _per_run(ctx):
 # ----------------------------------------------------------------------------------------------- start and show
 
 
+def plan_not_started_line(ctx, goal, word) -> str:
+    """The warning for a planning run that did not start and asks. In shadow mode (G-0681b, N7-B4) there is no user to ask: the queue row stays
+    and the next plan pass starts it again. Outside it the line is the old ask first line."""
+    if _shadow_run(ctx):
+        return f"The planning run of goal {goal} did not start ({word}). Nothing was planned; the queue row stays and the next plan pass tries again."
+    return f"{rules.ASK}: the planning run of goal {goal} did not start ({word}). Nothing was planned."
+
+
 def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
     """`goal start TEXT --guide NAME --plan-budget-uu N`: make the goal and run the guide once (W9.R5.1 to W9.R5.4)."""
     if guide_model and not re.fullmatch(r"[A-Za-z0-9._:/-]{1,64}", guide_model):
@@ -291,10 +299,7 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
     except UmwayiError:
         pass
     if o.exit == ASK:
-        if _shadow_run(ctx):  # G-0681b (N7-B4): no user to ask; the row stays and the next plan pass starts it again
-            ctx.warn(f"The planning run of goal {goal} did not start ({word}). Nothing was planned; the queue row stays and the next plan pass tries again.")
-        else:
-            ctx.warn(f"{rules.ASK}: the planning run of goal {goal} did not start ({word}). Nothing was planned.")
+        ctx.warn(plan_not_started_line(ctx, goal, word))
     else:
         tail = "The goal stays without packets; start a new goal."
         try:
@@ -612,6 +617,7 @@ def _stale_state(ctx, row, goals, total=0):
     nobody planned yet, when goal creation planned any row (`total` goals): a plan lane that works is progress, not a stall."""
     words = _row_words(ctx, goals)
     bits = [] if any(w != "ghost" for w in words) else [f"planned {total}"]
+    own = len(bits)  # G-0686b: the bits after this index are the row's own; "planned N" (plans made for other rows) is not
     for (name, g), w in zip(goals, words):
         if w not in REPLAN_WORDS and not _goal_halted(ctx, name):
             return None
@@ -631,7 +637,7 @@ def _stale_state(ctx, row, goals, total=0):
         bits.append(f"{origin} missing")
     if any(b.endswith(":halted") for b in bits) and word == "gap_no_progress":
         word = "gap_goal_halted"
-    return word, "; ".join(bits)
+    return word, "; ".join(bits), "; ".join(bits[own:])
 
 
 def park_stale_rows(ctx) -> list:
@@ -651,15 +657,16 @@ def park_stale_rows(ctx) -> list:
             if state is None:
                 gapfeed.stale_clear(ctx.root, row.id)  # G-0681c: a row that works has renewed its lease
                 continue
-            rounds = gapfeed.stale_rounds(ctx.root, row.id, state[1], ctx.now)
+            rounds = gapfeed.stale_rounds(ctx.root, row.id, state[1], ctx.now, state[2])  # G-0686b: rounds, or passes of the row's own state
             if rounds < gapfeed.ROUNDS_BEFORE_PARK:
                 continue
+            minutes, passes = gapfeed.stale_age(ctx.root, row.id, ctx.now)  # R1-17: the line says time and passes, not "3 rounds"
             try:
                 taskqueue.close(ctx.root, row.id, ctx.when, reason=state[0])
             except (UmwayiError, OSError):
                 continue
             parked.append(row.id)
-            ctx.say(gapfeed.LINE_PARKED % (row.id, state[0], rounds))
+            ctx.say(gapfeed.LINE_PARKED % (row.id, state[0], minutes, passes))
         gapfeed.stale_forget(ctx.root, {r.id for r in taskqueue.open_tasks(ctx.root)})
     except Exception:  # noqa: BLE001  the sweep is a help
         pass
@@ -1080,6 +1087,10 @@ def _print_show(ctx, goal, proposal=None, builder=None, tester=None):
                     "budget changes.")
     elif g["plan"] is not None and not _shadow_run(ctx):  # G-0668 (B39): in shadow mode no user adds roles, the panel does
         ctx.say(PROPOSAL_HINT)
+    if not g["approved"] and packets:  # G-0687b (R2-23): the plan step names a goal that shares a file with this plan
+        from umwayi import goalfiles  # late: goalfiles reads goalrun, which imports this module through goalci
+        for other, files in goalfiles.plan_overlap(ctx.root, goal)[:3]:
+            ctx.say(goalfiles.plan_share_line(goal, other, files))
 
 
 def show(ctx, goal, builder=None, tester=None, model=None, effort=None, tester_model="", tester_effort=""):
@@ -1473,7 +1484,10 @@ def _run_one(ctx, goal, task=None):
         t = _waiting_task(ctx, goal)
         if t is not None:
             a = t["approval"]
-            ctx.say(*_needs_you_lines(ctx, goal, t, gw.approval_sentence(_approval(goal, t), max(env.now(), a["asked"])) if a else ""))  # G-0635: `ctx.now` is the time the pass began, before the run wrote `asked`
+            lines = _needs_you_lines(ctx, goal, t, gw.approval_sentence(_approval(goal, t), max(env.now(), a["asked"])) if a else "")
+            if _shadow_run(ctx):  # G-0686e (R2-07): the panel's line for one wait, said once for the same cause
+                lines = tuple(x for x in (_said_once(ctx, f"needs:{goal}:{t['id']}:{t['reason']}", line) for line in lines) if x)
+            ctx.say(*lines)  # G-0635: `ctx.now` is the time the pass began, before the run wrote `asked`
     if not (o.word == "waiting" and o.state != "needs owner"):  # G-0635: a run that began nothing has no report to dump
         _print_report(ctx, goal, write=True, short=_shadow_run(ctx))  # G-0655: in shadow mode three lines, the file has the rest
     auto_publish(ctx, goal)
@@ -1523,7 +1537,9 @@ def _next_runnable(ctx, first, skipped, halted=()):
             if goal in order:
                 if (goal, "order") not in skipped:
                     skipped.add((goal, "order"))
-                    ctx.say(goalfiles.order_line(goal, *order[goal]))
+                    said = _said_once(ctx, f"order:{goal}", goalfiles.order_line(goal, *order[goal]))  # G-0686e (R2-22): once for each pair, again only when it changes
+                    if said:
+                        ctx.say(said)
                 continue
         for task in candidates:
             # G-0563: the first queued task that is free (no other run holds its task lock) and may start past the
@@ -1606,12 +1622,15 @@ def auto_publish(ctx, goal, only=None):
     for task in tasks:
         if _published(ctx, goal, task):
             continue
-        ctx.say(f"Auto publish: goal {goal} task {task} is in review; publishing it to {repo}.")
-        try:
-            with goalsync.publishing(ctx.root):  # G-0135: as `publish` holds it for each task
-                words[task] = _publish_checked(ctx, goal, task, repo, False)[1]
-        except UmwayiError as e:
-            ctx.warn(f"Auto publish of goal {goal} task {task} stopped: {str(e).rstrip('.')}. Nothing more was tried.")
+        with goalsync.publish_claim(ctx.root, goal, task) as mine:  # G-0686c (R3-06): one publisher per task; the second stays quiet
+            if not mine or _published(ctx, goal, task):  # held by another loop, or it finished between the first look and the claim
+                continue
+            ctx.say(f"Auto publish: goal {goal} task {task} is in review; publishing it to {repo}.")
+            try:
+                with goalsync.publishing(ctx.root):  # G-0135: as `publish` holds it for each task
+                    words[task] = _publish_checked(ctx, goal, task, repo, False)[1]
+            except UmwayiError as e:
+                ctx.warn(f"Auto publish of goal {goal} task {task} stopped: {str(e).rstrip('.')}. Nothing more was tried.")
     return words
 
 
@@ -1753,6 +1772,55 @@ def _grant_allowance(ctx, goal, task, prev_reason=None):
     return [grant_line]
 
 
+LINE_NO_ROOM = ("Goal %s task %s: nothing is left of the task budget and no allowance was added, so a rerun would stop at once. "
+                "It is not started; it waits for the panel's allowance.")  # G-0687c (R2-10)
+
+
+LINE_NO_ROOM_REFUSED = ("Goal %s task %s: nothing is left of the task budget and this yes can add no allowance (%s), so a rerun would stop at once. "
+                        "The yes is refused and nothing changed.")  # G-0689b (R2-10): read before the answer is written
+
+
+def _room_for_yes(ctx, goal, task):
+    """G-0689b (R2-10, e2e34 lines 445-461: a yes queued a rerun that stopped at once for budget): in open budget mode the task's spent UU
+    are at or over its budget, and `_grant_allowance` would add nothing (the task waited as `pr_closed`, or the owner stopped the goal),
+    so the panel's yes is refused with one line before any state is written. A task whose allowance waits for a start that can happen
+    (`_cannot_start_now`) is left to the grant. Reads only; a read that fails lets the yes through, as before."""
+    try:
+        if not gr.task_budget_spent(ctx.root, goal, task) or _cannot_start_now(ctx, goal, task):
+            return
+        t = gs.read_task(ctx.root, goal, task)
+        if t.get("state") == "needs owner" and t.get("reason") == "pr_closed":
+            why = "its pull request was closed"
+        elif gs.read_goal(ctx.root, goal).get("stopped") == "owner":
+            why = "the owner stopped the goal"
+        else:
+            return
+    except Exception:  # noqa: BLE001
+        return
+    raise Refused(LINE_NO_ROOM_REFUSED % (goal, task, why))
+
+
+def _free_for_yes(ctx, goal, task):
+    """G-0686c (R3-05, e2e34 lines 593, 630, 639, 720, 747): the panel's yes on a task whose start meets the worktree cap restarted nothing:
+    the task ended as `worktree_cap` at once, or the allowance was held back, and the loop said "queued again" for a start that could not
+    happen. Before the yes is written the sweep gives back the worktrees nobody works on (`goalrun.free_worktrees`, as the start does).
+    When the cap is still met, the yes is refused with one line and nothing changes: the panel asks again after the next sweep. Only for the
+    panel's yes; a person's yes keeps its text. G-0689b (R2-10): the same refusal when the task has nothing left of its budget and the yes
+    can add no allowance (`_room_for_yes`), read before any state changes."""
+    _room_for_yes(ctx, goal, task)
+    if _cannot_start_now(ctx, goal, task) != "worktree_cap":
+        return
+    try:
+        freed = gr.free_worktrees(ctx.root)
+    except (UmwayiError, ValueError, OSError):
+        freed = []
+    if freed:
+        ctx.say(gr.WORKTREE_SWEEP_LINE.format(n=len(freed)))
+    if _cannot_start_now(ctx, goal, task) == "worktree_cap":
+        raise Refused(f"Goal {goal} task {task}: eight worktrees exist and none could be given back, so a yes would start nothing. "
+                      "Nothing changed; the answer is asked again once a worktree is free.")
+
+
 def _answer(ctx, goal, task, word):
     """The answer itself; `answer` above only adds the panel refusal entry."""
     _need_goal(goal)
@@ -1761,6 +1829,8 @@ def _answer(ctx, goal, task, word):
         raise UsageError("goal answer: the answer is yes or no")
     _owner(ctx, {"type": "panel_answer", "goal": goal, "task": task, "answer": word})
     _exists(ctx, goal)
+    if word == "yes" and ctx.panel == "panel_answer" and _shadow_run(ctx):
+        _free_for_yes(ctx, goal, task)
     lock = _answer_locked(ctx, ctx.env().sleep)
     try:
         _tamper_check(ctx)
@@ -1785,12 +1855,19 @@ def _answer(ctx, goal, task, word):
         if _shadow_run(ctx):  # G-0681b: no user runs a command; the loop starts the queued task by itself
             queued = f"Goal {goal} task {task} is queued again (shadow mode, no user): the loop starts it by itself."
         t = gs.read_task(ctx.root, goal, task)
+        pending = any("not added yet" in n for n in allowance_note)  # G-0686e (R2-11): the allowance comes at the start, so the rerun lines say neither "added once" nor "stops at once"
+        if _shadow_run(ctx):  # G-0686e (R1-12, R2-11): no person reads the steps; one line for the queue and one for the allowance
+            only = list(allowance_note) or [x for x in (_allowance_line(t),) if x]
+            if word == "yes" and not pending and gr.task_budget_spent(ctx.root, goal, task):  # G-0687c (R2-10): the allowance could not be added, so the pick passes the task over (`_next_runnable`); say it
+                only.append(LINE_NO_ROOM % (goal, task))
+            ctx.say(queued, *only)
+            return OK
         if gr.resume_point(ctx.root, goal, task) is not None:  # G-0091
-            ctx.say(queued, *resume_lines(t), *allowance_note)
+            ctx.say(queued, *resume_lines(t, pending), *allowance_note)
         elif gr.answered_cap_point(ctx.root, goal, task) is not None:  # muse try 5, step 10: yes after the fix
             # tries ran out, with work on its branch: the next start goes on from that branch (no builder runs),
             # so the rerun lines and the leftover warning do not apply
-            ctx.say(queued, *resume_lines(t), *allowance_note)
+            ctx.say(queued, *resume_lines(t, pending), *allowance_note)
         else:
             # muse try 6, step 14: yes after the fix tries ran out, with the branch left and no worktree. A branch
             # with work is made into a worktree again and goes on from its kept commit, so the rerun lines and the
@@ -1800,14 +1877,14 @@ def _answer(ctx, goal, task, word):
             # start, so the rerun lines and the kept-branch line apply but no warning does.
             orphan = gr.answered_orphan_point(ctx.root, goal, task)
             if orphan is not None and orphan[0] == "work":
-                ctx.say(queued, *resume_lines(t), *allowance_note)
+                ctx.say(queued, *resume_lines(t, pending), *allowance_note)
             elif orphan is not None and orphan[0] == "refused":
-                ctx.say(queued, *rerun_lines(t), *allowance_note,
+                ctx.say(queued, *rerun_lines(t, pending), *allowance_note,
                         "The task's branch sits at a base main does not hold, so the next start renames the branch "
                         "aside to a kept name (umwayi/kept/<goal>-<task>-<N>, never deleted) and builds from the "
                         "start on a fresh branch from main.")
             elif orphan is not None:
-                ctx.say(queued, *rerun_lines(t), *allowance_note,
+                ctx.say(queued, *rerun_lines(t, pending), *allowance_note,
                         "The task's branch holds no work, so the next start makes its worktree again from the "
                         "branch and builds from the start in it.")
             else:
@@ -1815,16 +1892,13 @@ def _answer(ctx, goal, task, word):
                     leftover = gg.leftover(ctx.root, goal, task)
                 except (UmwayiError, ValueError, OSError):
                     leftover = None
-                if _shadow_run(ctx):  # G-0681a, G-0681b: shadow mode: the start clears its own leftover (`goalrun.clear_own_leftover`, `park_leftover_branch`); no command for a person
-                    ctx.say(queued, *rerun_lines(t), *allowance_note,
-                            "If the task's worktree or branch is still there, the start clears it by itself first: a clean tree is removed, "
-                            "changes are saved beside the task file, a branch is parked under a kept name. Nothing is deleted.")
-                elif leftover is not None and len(leftover) == 1 and leftover[0][0] == "task-branch":
-                    ctx.say(queued, *rerun_lines(t), *allowance_note,
+                # G-0686e: shadow mode returned above (the start clears its own leftover, `goalrun.clear_own_leftover`; one line, no command for a person)
+                if leftover is not None and len(leftover) == 1 and leftover[0][0] == "task-branch":
+                    ctx.say(queued, *rerun_lines(t, pending), *allowance_note,
                             f"If the branch {leftover[0][1]} is still there, the next start stops as leftover until "
                             f"you remove it with git branch -d {leftover[0][1]}.")
                 else:
-                    ctx.say(queued, *rerun_lines(t), *allowance_note,
+                    ctx.say(queued, *rerun_lines(t, pending), *allowance_note,
                             "If the task's worktree or branch is still there, the next start stops as leftover until you remove it "
                             "with git worktree remove.")
     else:
@@ -1844,29 +1918,31 @@ def _allowance_line(t):
             "(the budget is raised once per task)")
 
 
-def rerun_lines(t):
+def rerun_lines(t, pending=False):
     """B2 of the self-build blockers: what yes means for a task, said before it runs. Yes runs the task again from its packet: the builder
-    starts over, then the tester and the check. The task budget is not reset by a rerun, so the UU left is said here, from the task file."""
-    line = _allowance_line(t)
+    starts over, then the tester and the check. The task budget is not reset by a rerun, so the UU left is said here, from the task file.
+    G-0686e: `pending` is True when the answer said the allowance is not added yet (the task cannot start now); the lines then do not name an
+    earlier allowance or say that the next start stops at once."""
+    line = None if pending else _allowance_line(t)
     return ["Yes means run it again: the builder starts the task over from its packet, then the tester and the guide's check.",
-            *([line] if line is not None else []), *_budget_lines(t)]
+            *([line] if line is not None else []), *_budget_lines(t, pending)]
 
 
-def resume_lines(t):
-    """G-0091: what yes means for a stale task whose commit is kept (`goalrun.resume_point`)."""
-    line = _allowance_line(t)
+def resume_lines(t, pending=False):
+    """G-0091: what yes means for a stale task whose commit is kept (`goalrun.resume_point`). `pending` as in `rerun_lines`."""
+    line = None if pending else _allowance_line(t)
     return ["Yes means go on from the kept commit: umwayi merges main into the task branch, then the tester and the guide's "
-            "check run. No builder runs.", *([line] if line is not None else []), *_budget_lines(t)]
+            "check run. No builder runs.", *([line] if line is not None else []), *_budget_lines(t, pending)]
 
 
-def _budget_lines(t):
+def _budget_lines(t, pending=False):
     budget = t["packet"].get("budget_uu")
     spent = int(t.get("spent_uu") or 0)
     lines = []
     if isinstance(budget, int) and not isinstance(budget, bool):
         left = max(budget - spent, 0)
         lines.append(f"Budget of the rerun: {left} of {budget} UU left ({spent} UU already spent on this task; a rerun does not reset it).")
-        if left == 0:
+        if left == 0 and not pending:
             lines.append("Nothing is left of the task budget, so the next start stops at once for budget.")
     return lines
 
@@ -2349,7 +2425,8 @@ def _task_lines(ctx, goal, g, t, supervisor_alive):
     out.append(f"  Spent: {int(t.get('spent_uu') or 0)} of {budget} UU on this task.")
     out.append(f"  Skipped log lines: {len(skipped)}")
     if t["state"] == "in review":
-        out.append(f"  In review: branch {t['branch']}, tip {t['tip'][:12]}. Merge it yourself; umwayi never merges.")
+        out.append(f"  In review: branch {t['branch']}, tip {t['tip'][:12]}. "
+                   + _who_merges(ctx, "Merge it yourself; umwayi never merges."))  # G-0686c (R3-01)
     return out
 
 
@@ -2653,6 +2730,25 @@ def _needs_you_lines(ctx, goal, t, sentence):
             f"Answer with: umwayi goal answer {goal} {t['id']} yes   (or no)")
 
 
+LINE_CAP_SHADOW = ("%s failed (%s). Fix tries: %d (%d failed). The cap of %d failed tries is reached (cause fix_cap), so this task builds no "
+                   "more by itself. The panel files it as a gap row for goal creation, or starts it again at most twice on a fresh builder "
+                   "(shadow mode, no user). No person is asked.")  # G-0686b (R1-25, R2-03, R2-05)
+
+
+PANEL_MERGES = "The panel merges it after CI and the checks pass."  # G-0686c (R3-01, R3-02): the words of a goal pull request in shadow mode
+
+
+def _who_merges(ctx, owner_text: str) -> str:
+    """G-0686c (R3-01): the closing words of a line about a pull request. In shadow mode nobody reads the log and the panel stands in
+    for the owner under the owner's rule for merges (`--by panel`, `_claim_ok`), so the line says that; with an owner it keeps its text."""
+    return PANEL_MERGES if _shadow_run(ctx) else owner_text
+
+
+def _said_once(ctx, key, text):
+    """G-0686e: `text`, or None when the same words were said under `key` in this slice (`saidmemo.once`); a plain run says it every time."""
+    return saidmemo.once(ctx.root, key, text, getattr(ctx, "now", None))  # a ctx without `now` (a fake, a plain call) says it every time
+
+
 def _shadow_run(ctx) -> bool:
     """G-0655: True when the root's current module is shadow mode (no user reads the log; the panel reads the report file)."""
     try:
@@ -2674,7 +2770,13 @@ def _print_report(ctx, goal, write=True, short=False):
         data = ("\n".join(lines) + "\n").encode("utf-8")
         if len(data) <= REPORT_MAX:
             fsutil.atomic_write(gs.goal_dir(ctx.root, goal) / "report.md", data, 0o600)
-    for line in (short_report(lines, goal) if short else lines):
+    if short:
+        short_lines = short_report(lines, goal)
+        # G-0686e (R2-32, R1-12): a goal that ends a run in 11 s again and again printed the same three lines each time; once for each state
+        if _said_once(ctx, f"report:{goal}", "\n".join(short_lines)) is None:
+            return
+        lines = short_lines
+    for line in lines:
         ctx.say(line)
 
 
@@ -2771,7 +2873,26 @@ def _builder_words(ctx, g):
         return None, None
 
 
-def _fix_blocked_line(head, events, n):
+def _fix_builder_words(ctx, goal, events, n):
+    """R1-04: (builder name, platform) of fix try `n`: the `builder` its `fix_try` event names (a change of helper), else the goal's own builder.
+    (None, None) when neither can be read."""
+    name = None
+    for e in events or ():
+        d = e.get("data") if isinstance(e, dict) and e.get("kind") == goalfix.FIX_TRY_KIND else None
+        if isinstance(d, dict) and d.get("try_n") == n and isinstance(d.get("builder"), str):
+            name = d["builder"]
+    if name is None:
+        try:
+            return _builder_words(ctx, gs.read_goal(ctx.root, goal))
+        except (gs.GoalError, OSError):
+            return None, None
+    try:
+        return name, agents.find(agents.load(ctx.root), name).platform
+    except (UmwayiError, OSError, AttributeError, KeyError, TypeError, ValueError):
+        return name, None
+
+
+def _fix_blocked_line(head, events, n, who=(None, None), shadow=False):
     """G-0542: the line after a fix try that failed with the cause `tool_blocked_by_rule`: WHICH kind of call the rules gate refused and by
     WHICH rule, so the slice log says it (the owner cannot read the Volume). Only the fixed words the block record keeps: the action type,
     for a shell call the command word, the rule id or `none`. Never helper text. A tuple of 0 or 1 line."""
@@ -2780,8 +2901,13 @@ def _fix_blocked_line(head, events, n):
         return ()
     b = last[-1][1]
     what = scribe.scrub_message(b["type"] + (f" ({b['command']})" if "command" in b else f" (tool {b['tool']})" if "tool" in b else ""), 80)
+    name, platform = who if isinstance(who, tuple) and len(who) == 2 else (None, None)
+    by = f" for builder {name} (platform {platform})" if name and platform else f" for builder {name}" if name else ""  # R1-04: whose call it was
     if b["rule"] in ("none", None, ""):  # G-0616: no rule matched; the default of the rules is to ask
-        return (f"{head}: a tool was blocked: {what}: no rule matched, so the default {rules.ASK} applies; the builder was told.",)
+        if shadow:  # R1-04: no rule BLOCKED it; the default ask did, and nobody can answer it in shadow mode
+            return (f"{head}: a tool was blocked: {what}{by}: no rule of that platform matches the call, so the default {rules.ASK} applied "
+                    "and no person is there to answer; the call never ran. The builder is out for the slice and the next try draws another.",)
+        return (f"{head}: a tool was blocked: {what}{by}: no rule matched, so the default {rules.ASK} applies; the builder was told.",)
     return (f"{head}: a tool was blocked: {what} by rule {b['rule']}: the builder was told.",)
 
 
@@ -2821,23 +2947,35 @@ def fix_run(ctx, goal, task):
     head = f"Fix try {len(after)} of task {task} of goal {goal}"
     why = _fix_why(head, o)  # G-0537
     if counted:
-        why = why + _fix_blocked_line(head, _events(ctx, goal, task)[0], len(after))  # G-0542
+        evs = _events(ctx, goal, task)[0]
+        why = why + _fix_blocked_line(head, evs, len(after), _fix_builder_words(ctx, goal, evs, len(after)), _shadow_run(ctx))  # G-0542, R1-04
     if counted and after[-1] == "passed":
         t = gs.read_task(ctx.root, goal, task)
-        ctx.say(f"{head} passed: the task is in review again on branch {t['branch']}, tip {t['tip'][:12]}. Merge it "
-                "yourself; umwayi never merges.",
+        ctx.say(f"{head} passed: the task is in review again on branch {t['branch']}, tip {t['tip'][:12]}. "
+                + _who_merges(ctx, "Merge it yourself; umwayi never merges."),  # G-0686c (R3-01)
                 f"Fix tries: {len(after)} ({failed} failed). The cap is {goalfix.MAX_TRIES} failed tries.")
         return OK
     if counted and o.state == "needs owner" and o.reason == goalfix.CAP_CAUSE:
         own = goalfix.last_cause(_events(ctx, goal, task)[0])  # the try's own cause, not the cap that hides it
+        if _shadow_run(ctx):  # G-0686b (R1-25, R2-03): no person in shadow mode; the task goes back to goal creation as a gap row, bounded
+            ctx.warn(LINE_CAP_SHADOW % (head, own or o.word, len(after), failed, goalfix.MAX_TRIES), *why)
+            return ASK
+        who = "the task needs you (cause fix_cap)"  # G-0686e (R1-11): the shadow case returned above
         ctx.warn(f"{head} failed ({own or o.word}). Fix tries: {len(after)} ({failed} failed). The cap of {goalfix.MAX_TRIES} "
-                 "failed tries is reached, so the task needs you (cause fix_cap) and umwayi tries no more.", *why)
+                 f"failed tries is reached, so {who} and umwayi tries no more.", *why)
         return ASK
     if counted:
+        if _shadow_run(ctx):  # R3-04: no person is there to run a command; the next try starts by itself
+            ctx.say(f"{head} failed ({o.word}). Fix tries: {len(after)} ({failed} failed). The cap is {goalfix.MAX_TRIES} "
+                    "failed tries.", *why,
+                    "The next try starts by itself (shadow mode, no user); its packet is kept for the builder.")  # G-0687: no command for a person
+            return OK
+        nxt = (f"The next fix try starts by itself (shadow mode, no user); the packet is in `umwayi goal fix {goal} {task} --read`."  # G-0686e (R1-12): no command for a person
+               if _shadow_run(ctx) else
+               f"Read it with: umwayi goal fix {goal} {task} --read. Run one more try with: umwayi goal fix {goal} {task} "
+               "--run")
         ctx.say(f"{head} failed ({o.word}). Fix tries: {len(after)} ({failed} failed). The cap is {goalfix.MAX_TRIES} "
-                "failed tries.", *why,
-                f"Read it with: umwayi goal fix {goal} {task} --read. Run one more try with: umwayi goal fix {goal} {task} "
-                "--run")
+                "failed tries.", *why, nxt)
         return OK
     code = o.exit if o.exit in (NO, ASK) else NO
     if o.word == "worktree_cap":  # G-0679c, G-0681a: the try swept before it said this, so nothing could be given back: no promise of a cleanup
@@ -3007,7 +3145,8 @@ def _publish_checked(ctx, goal, task, repo, own_only):
         pr, number = goalpr.open_draft(ctx.root, goal, task, repo, when=ctx.when, verdicts=verdicts,
                                        files=int(files) if files.isdigit() else 0)
         if pr == goalpr.OPENED:
-            ctx.say(f"Opened draft pull request #{number} on {repo}. Nothing was merged or marked ready; only you merge it.")
+            ctx.say(f"Opened draft pull request #{number} on {repo}. Nothing was merged or marked ready yet; "
+                    + _who_merges(ctx, "only you merge it."))  # G-0686c (R3-01)
             num = goalpush.number_pr(ctx.root, goal, task, repo, number, when=ctx.when)  # the number goes into the status part, no hand step
             if num == "numbered":
                 ctx.say(f"Wrote the number {number} into the status part of task {task} and pushed it as a fast-forward of {branch}.")
@@ -3024,11 +3163,12 @@ def _publish_checked(ctx, goal, task, repo, own_only):
             number = found[-1] if found else None
         if number is not None and pr == "failed":
             ctx.say(f"Pull request #{number} is open on {repo} for {branch}, although gh did not report that it opened it. "
-                    "Nothing was merged or marked ready; only you merge it.")
+                    "Nothing was merged or marked ready yet; " + _who_merges(ctx, "only you merge it."))  # G-0686c (R3-01)
             return OK, word
         if number is not None:  # unrecorded
             ctx.warn(f"No: goal {goal} task {task}: pull request #{number} is open on {repo} for {branch}, but the logbook entry "
-                     "of the attempt could not be written (unrecorded). Nothing was merged or marked ready; only you merge it.")
+                     "of the attempt could not be written (unrecorded). Nothing was merged or marked ready yet; "
+                     + _who_merges(ctx, "only you merge it."))  # G-0686c (R3-01)
             return NO, word
         ctx.warn(f"No: goal {goal} task {task}: the branch is pushed, but no draft pull request was opened ({pr}). "
                  "Open it yourself with gh pr create --draft, or fix the cause and run goal publish again.")

@@ -100,6 +100,49 @@ def exchange(root, key, decide, now, run=None):
     return True, old
 
 
+REPEAT_AFTER_S = 1800  # G-0686e: a line that stays the same is said again after this long, with the count of the lines left out
+_LOCAL: dict = {}  # (root, run, key) -> [digest, last time, left out, said at]: the memory of a process when the file cannot be used
+
+
+def gate(root, key, text, now, run=None, again_s=REPEAT_AFTER_S):
+    """G-0686e (e2e34: `Order: goal X waits for goal Y` nine times, the budget line at every start): the line to print for `key`, or None.
+    The first line and a line whose words changed are printed. The same words again are left out and counted; after `again_s` seconds the
+    line is printed again with ` (the same line was left out N times)`. The check and the write happen under one lock (`exchange`), so two
+    loops that meet at the same second do not both print. A root with no memory file keeps the count in this process. Never raises."""
+    d = digest([text])
+    got = {}
+
+    def decide(old):
+        same = isinstance(old, list) and len(old) == 4 and old[0] == d
+        if same and now - old[3] < again_s:
+            got["text"] = None
+            return [d, now, int(old[2]) + 1, old[3]]
+        got["text"] = text + (f" (the same line was left out {int(old[2])} times)" if same and old[2] else "")
+        return [d, now, 0, now]
+
+    try:
+        used, _old = exchange(root, key, decide, now, run)
+    except Exception:  # noqa: BLE001
+        used = False
+    if used:
+        return got.get("text", text)
+    slot = (str(root), run or run_id(), key)
+    got.clear()
+    new = decide(_LOCAL.get(slot))
+    _LOCAL[slot] = new
+    return got.get("text", text)
+
+
+def once(root, key, text, now, environ=None):
+    """G-0686e: `gate` inside a driver slice (`UMWAYI_SLICE_ID` is set), else `text` as it is, so a plain run keeps its bytes. Never raises."""
+    try:
+        if not (environ if environ is not None else os.environ).get(ENV_RUN):
+            return text
+        return gate(root, key, text, now)
+    except Exception:  # noqa: BLE001
+        return text
+
+
 def drop(root, key, now, run=None) -> None:
     """Forget `key` (the block it names is empty now, so the next one is said in full)."""
     if get(root, key, run) is not None:

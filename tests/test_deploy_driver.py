@@ -103,8 +103,8 @@ class GateTests(Case):
         got = self.budget_line("open")
         self.assertEqual(len(got), 1, self.out)
         self.assertEqual(got[0], "Budget mode: open (limits.mode in units.yaml); a task may end over its limit by up to one run, "
-                                 "the per run ceiling is 600 UU; worst case of panel renewals: 3000 UU for one task "
-                                 "(5 renewals of 600 UU), 15000 UU for a slice with 5 open gap rows")  # G-0676v: on purpose
+                                 "the per run ceiling is 600 UU; worst case of panel renewals: 6594 UU for one task of 500 UU "
+                                 "(6 allowances, each ends at most one run of 600 UU over), 32970 UU for a slice with 5 open gap rows")  # G-0676v: on purpose; G-0684b: the old figure, 3000, left the task budget out
         self.out.clear()
         got = self.budget_line("capped")
         self.assertEqual(len(got), 1, self.out)
@@ -1887,7 +1887,7 @@ class TimedOutputTests(Case):
 
     def test_a_driver_line_through_the_default_output_starts_with_the_time(self):
         self.default_driver().run()
-        self.assertEqual(self.lines(), ["2026-12-16T09:05:07Z Ask me first: project toy is not enabled in the projects "
+        self.assertEqual(self.lines(), ["2026-12-16T09:05:07Z [toy] Ask me first: project toy is not enabled in the projects "
                                         "file. Nothing was started. The owner enables the project in deploy/projects.json "
                                         "(one setting) before a slice runs."])
 
@@ -1897,11 +1897,11 @@ class TimedOutputTests(Case):
 
     def test_each_line_of_a_text_with_line_breaks_gets_the_time(self):
         self.default_driver().out("one\ntwo")
-        self.assertEqual(self.lines(), ["2026-12-16T09:05:07Z one", "2026-12-16T09:05:07Z two"])
+        self.assertEqual(self.lines(), ["2026-12-16T09:05:07Z [toy] one", "2026-12-16T09:05:07Z [toy] two"])  # G-0686e: the default printer adds the one tag form
 
     def test_a_line_that_starts_with_a_time_is_unchanged(self):
         self.default_driver().out("2026-12-15T23:59:58Z something happened")
-        self.assertEqual(self.lines(), ["2026-12-15T23:59:58Z something happened"])
+        self.assertEqual(self.lines(), ["2026-12-15T23:59:58Z [toy] something happened"])
 
     def test_a_line_logged_by_notify_send_has_one_time_direct_and_relayed(self):
         logged = []
@@ -1911,7 +1911,7 @@ class TimedOutputTests(Case):
         d = self.default_driver()
         d.out(logged[0])
         d._read(mock.Mock(stdout=[logged[0] + "\n"]), [])
-        self.assertEqual(self.lines(), ["2026-12-15T08:00:01Z notify sent: Done: All good.",
+        self.assertEqual(self.lines(), ["2026-12-15T08:00:01Z [toy] notify sent: Done: All good.",
                                         "2026-12-15T08:00:01Z [toy] notify sent: Done: All good."])
 
     def test_a_relayed_child_line_with_no_time_gets_exactly_one(self):

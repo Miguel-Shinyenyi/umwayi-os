@@ -68,6 +68,16 @@ SENTENCES = {
     "dirty": "the worktree is not clean, or its tip moved: look at it, then answer",
     "config": "the worktree could not be made or checked: check the repo and the worktree root, then answer",
 }
+# G-0687b (e2e34 fixes): the same reasons in shadow mode, where no person reads the line and nobody answers. The panel and the sweep clear
+# each one; the words name no command for a person. `SENTENCES` stays for a run with an owner.
+SHADOW_SENTENCES = {
+    "stale": "main is behind the remote main: the next start brings main up first, nothing is asked of you",
+    "leftover": "a worktree, branch or folder of this task is left over, or the worktree root is full: the sweep and the panel clear it, "
+                "nothing is asked of you",
+    "no_branch": "the task branch does not exist: the panel checks the task, nothing is asked of you",
+    "dirty": "the worktree is not clean, or its tip moved: the panel looks at it, nothing is asked of you",
+    "config": "the worktree could not be made or checked: the panel checks the repo and the worktree root, nothing is asked of you",
+}
 PATH_SENTENCE = ("agent: --workdir takes only a worktree that umwayi made under its worktree root. "
                  "Nothing was started.")
 
@@ -92,6 +102,12 @@ class Refused(UmwayiError):
             super().__init__(SENTENCES[reason])
         self.reason = reason
         self.found = found
+
+    def panel_text(self) -> str:
+        """G-0687b: the words of this refusal for a run with no person (shadow mode). A branch-only leftover keeps its branch name."""
+        if self.reason == "leftover" and len(self.found) == 1 and self.found[0][0] == "task-branch":
+            return f"the branch {self.found[0][1]} of this task is left over: the sweep and the panel clear it, nothing is asked of you"
+        return SHADOW_SENTENCES[self.reason]
 
 
 class PathRefused(UsageError):
@@ -1440,6 +1456,21 @@ def reclaim(root, goal: str, task: str, tip: str) -> Removal:
     return _remove_clean(root, goal, task, tip)
 
 
+def own_head(root, goal: str, task: str, path: str) -> str | None:
+    """G-0684c: the head commit of the tree at `path` when the tree is the task's own, else None. Own means: no other branch is
+    checked out (a detached head is not another branch) and the task branch holds the head, so no commit in the tree can be lost
+    when the tree goes. Raises GitError or Refused when git cannot say. Reads only."""
+    head = run_git("head", root, worktree=path)
+    if not head.ok or not _SHA.fullmatch(head.text()):
+        return None
+    branch = task_branch(goal, task, _prefix(root))
+    if on_other_branch(root, path, branch):
+        return None
+    if not run_git("branch_has_tip", root, BRANCH=branch, TIP=head.text()).ok:
+        return None
+    return head.text()
+
+
 def remove_idle(root, goal: str, task: str) -> Removal:
     """G-0681a: give back the clean worktree of a task nobody works on when its head is already held by the task branch (the tree
     may be behind the tip, which `reclaim` refuses). Nothing the branch lacks can be lost. No force, the branch stays."""
@@ -1447,18 +1478,14 @@ def remove_idle(root, goal: str, task: str) -> Removal:
     path = worktree_path(real_root(root), goal, task)
     try:
         check_path(root, path, must_exist=True)
-        head = run_git("head", root, worktree=path)
-        if not head.ok or not _SHA.fullmatch(head.text()):
-            return Removal(False, "not at base")
-        if on_other_branch(root, path, task_branch(goal, task, _prefix(root))):
-            return Removal(False, "not at base")  # a tree on another branch is not this task's own: it stays
-        if not run_git("branch_has_tip", root, BRANCH=task_branch(goal, task, _prefix(root)), TIP=head.text()).ok:
+        head_sha = own_head(root, goal, task, path)  # a tree on another branch or a head the task branch lacks is not this task's own
+        if head_sha is None:
             return Removal(False, "not at base")
     except PathRefused:
         return Removal(False, "gone" if _lstat(path) is None else "git refused")
     except (GitError, Refused):
         return Removal(False, "git refused")
-    return _remove_clean(root, goal, task, head.text())
+    return _remove_clean(root, goal, task, head_sha)
 
 
 def remove_plan(root, goal: str, base: str | None = None) -> Removal:

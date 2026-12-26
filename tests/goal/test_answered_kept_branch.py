@@ -46,14 +46,16 @@ class KeptBranchTests(cs.CmdCase):
         self.assertEqual(self.tries(goal), ["passed"])
         self.assertTrue(any(SAID in line for line in self.out), self.out)
 
-    def test_without_the_rule_the_same_task_stops_as_leftover(self):
-        # what the loop did until 2026-12-14: the proof that the rule is what carries the task through
+    def test_without_the_rule_the_start_clears_its_own_tree_and_builds_again(self):
+        # until 2026-12-14 the loop stopped this task as leftover; the start now clears its own tree, so the task is built again
         goal = self.answered_goal()
         with mock.patch.object(goalloop, "_holds_branch", lambda ctx, g, t: False):
             self.loop(goal, fixing(1))
         # G-0681a (on purpose): what the loop did until 2026-12-14 is no longer a stop at leftover: the start itself clears its own tree and
         # parks the branch after a yes, so the task is built again (the fix try rule still carries the work on its own branch in the other test)
         self.assertNotEqual(self.task_state(goal), ("needs owner", "leftover"), self.out + self.err)
+        self.assertEqual(self.task_state(goal), ("in review", "checked"), self.out + self.err)  # built again by the start, not parked at leftover
+        self.assertNotIn("stops as leftover", " ".join(self.out + self.err))  # fails if the old stop returns
         self.assertEqual(self.tries(goal), [])
 
     def test_a_task_whose_branch_is_gone_is_built_from_the_start(self):

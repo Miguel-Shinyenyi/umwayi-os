@@ -68,11 +68,17 @@ class TakeCase(loop_tests.LoopCase):
             taken = goalsync.take_main(self.root)
         return taken, calls
 
-    def assert_no_fetch_no_merge(self, calls):
+    def assert_no_fetch_no_merge(self, calls, read_only_fetch=False):
+        # G-0687b (R2-26): the loop may run `goalsync.refresh_origin` while a run holds the lock: ONE fetch of the remote-tracking
+        # ref of main alone (rate limited by REFRESH_MIN_S, G-0688b). Never a merge, never a fetch of anything else.
         for argv, home in calls:
+            if read_only_fetch and "fetch" in argv:
+                self.assertEqual(argv[argv.index("fetch") + 1:][-2:], ["origin", "refs/heads/main:refs/remotes/origin/main"])
+                continue
             self.assertNotIn("fetch", argv)
             self.assertNotIn("merge", argv)
             self.assertFalse(home)
+        self.assertNotIn("merge", [a for argv, _ in calls for a in argv])
 
     def assert_kept(self, taken, why):
         self.assertFalse(taken.moved)
@@ -160,7 +166,7 @@ class HeldBackTests(TakeCase):
         with patch, gr.run_lock(self.root):
             self.loop(self.goal, passes=1)
         self.assertIn("main was not updated: a goal run is going.", self.text())
-        self.assert_no_fetch_no_merge(calls)
+        self.assert_no_fetch_no_merge(calls, read_only_fetch=True)
         self.assertEqual(self.sha(), old)
 
     def test_the_kill_switch_gets_no_fetch_and_no_merge(self):

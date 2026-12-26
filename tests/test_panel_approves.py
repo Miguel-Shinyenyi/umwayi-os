@@ -722,10 +722,6 @@ class PlanVoteShadowRowTests(Case):
         self.assertTrue(all(v["line"] for v in settled["votes"]))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class MergedRecordTests(Case):
     """Q-0238 (the owner, 2026-12-12: "let the loop record a merged pull request"). `goal merged` with no terminal goes
     through only as `panel_merged`, only with the commit named, only with the owner's Yes rule, and never for a commit
@@ -764,3 +760,7 @@ class MergedRecordTests(Case):
         kill.turn_on(self.root, self.when, "test")
         self.assertTrue(kill.stopped(kill.state(self.root)))
         self.assertFalse(panelstep.record_merged(self.root, goal, "T-01", sha, self.out.append))
+
+
+if __name__ == "__main__":
+    unittest.main()

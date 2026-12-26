@@ -2672,6 +2672,102 @@
    "seconds": 6.7,
    "shard": 2
   },
+  "tests/test_g0684a_quality.py": {
+   "seconds": 6.7,
+   "shard": 5
+  },
+  "tests/test_g0684b_budget_abstain.py": {
+   "seconds": 6.7,
+   "shard": 7
+  },
+  "tests/test_g0684c_saved_before_removed.py": {
+   "seconds": 6.7,
+   "shard": 4
+  },
+  "tests/test_g0684d_closing.py": {
+   "seconds": 6.7,
+   "shard": 3
+  },
+  "tests/test_g0686a_waste.py": {
+   "seconds": 6.7,
+   "shard": 1
+  },
+  "tests/test_g0686b_gap_waits.py": {
+   "seconds": 6.7,
+   "shard": 6
+  },
+  "tests/test_g0686c_start_publish.py": {
+   "seconds": 6.7,
+   "shard": 2
+  },
+  "tests/test_g0686d_judges_limits.py": {
+   "seconds": 6.7,
+   "shard": 5
+  },
+  "tests/test_g0686e_logs.py": {
+   "seconds": 6.7,
+   "shard": 7
+  },
+  "tests/test_g0687a_pinning.py": {
+   "seconds": 6.7,
+   "shard": 4
+  },
+  "tests/test_g0687b_finish.py": {
+   "seconds": 6.7,
+   "shard": 3
+  },
+  "tests/test_g0687c_partials.py": {
+   "seconds": 6.7,
+   "shard": 1
+  },
+  "tests/test_g0687d_shadow_wait.py": {
+   "seconds": 6.7,
+   "shard": 6
+  },
+  "tests/test_g0687e_vote_tokens_pins.py": {
+   "seconds": 6.7,
+   "shard": 2
+  },
+  "tests/test_g0687g_merge_order.py": {
+   "seconds": 6.7,
+   "shard": 5
+  },
+  "tests/test_g0687h_auditor.py": {
+   "seconds": 6.7,
+   "shard": 7
+  },
+  "tests/test_g0687i_story_refusal.py": {
+   "seconds": 6.7,
+   "shard": 4
+  },
+  "tests/test_g0688a_leftovers.py": {
+   "seconds": 6.7,
+   "shard": 3
+  },
+  "tests/test_g0688b_story_fallback.py": {
+   "seconds": 6.7,
+   "shard": 6
+  },
+  "tests/test_g0689a_conflict_plan_base.py": {
+   "seconds": 6.7,
+   "shard": 2
+  },
+  "tests/test_g0689b_partials.py": {
+   "seconds": 6.7,
+   "shard": 4
+  },
+  "tests/test_g0689c_modulechat.py": {
+   "seconds": 6.7,
+   "shard": 5
+  },
+  "tests/test_g0689d_open_source_gemini.py": {
+   "seconds": 6.7,
+   "shard": 7
+  },
+  "tests/test_g0689e_rates_fresh.py": {
+   "seconds": 6.7,
+   "shard": 3
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 3

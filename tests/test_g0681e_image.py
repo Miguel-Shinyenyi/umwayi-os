@@ -55,10 +55,47 @@ class CopilotOneResult(unittest.TestCase):
         self.assertEqual(container.copilot_word((None, "", True)), "fail")
         self.assertEqual(container.copilot_word(None), "")
 
+    def run_slice(self, told_lines):
+        """The real run_slice with the sign in report, the probes and the session step stood in; returns what the check, the line and the child saw."""
+        base = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, base, True)
+        home = os.path.join(base, "home")
+        os.makedirs(os.path.join(home, "root", ".umwayi"))
+        proj = SimpleNamespace(id="toy", user="umwayi-toy", home=home, enabled=True, owner=None, kind="x")
+        seen = {"env": {}, "runs": [], "check": []}
+        sentinel = (1, "Failed to initialize session", False)
+
+        def child(argv, **kw):
+            if "deploy.driver" in " ".join(argv):
+                seen["env"] = dict(kw.get("env") or {})
+            return 0
+
+        def marks(project_, states, out, **kw):
+            if told_lines:
+                kw["told"].append(True)
+            return []
+
+        def fake_run(project_, environ, which):
+            seen["runs"].append(1)
+            return sentinel
+
+        with mock.patch.object(container, "signin_report", return_value={"lines": [], "deferred": False, "unchecked": [], "installed": ["claude"], "signed": 3}), \
+                mock.patch.object(container, "as_user", side_effect=lambda p_, a: a), \
+                mock.patch.object(container, "session_probe_step", mock.Mock(return_value={})), \
+                mock.patch.object(container, "copilot_run", side_effect=fake_run), \
+                mock.patch.object(container, "signin_marks", side_effect=marks), \
+                mock.patch.object(container, "copilot_check", side_effect=lambda p_, e, w, m, result=None: seen["check"].append(result) or "check line"):
+            container.run_slice(proj, 600, os.path.join(base, "store"), run=child, exists=lambda u: True, environ={"PATH": "/bin", "UMWAYI_PROBE": "1"},
+                                out=lambda t: None, which=lambda c: None, now=lambda: 1_800_000_000, chown=lambda *a: None,
+                                owner_of=lambda p_: None, logins=home)
+        seen["sentinel"] = sentinel
+        return seen
+
     def test_the_slice_runs_the_check_once_and_both_read_it(self):
-        src = __import__("pathlib").Path(container.__file__).read_text(encoding="utf-8")
-        self.assertEqual(src.count("copilot_run(project, environ, which)"), 1)
-        self.assertIn("result=cop_result", src)
+        seen = self.run_slice(False)
+        self.assertEqual(len(seen["runs"]), 1)  # one run of the check in the slice
+        self.assertEqual(seen["check"], [seen["sentinel"]])  # the line reads that same result, not a second run
+        self.assertEqual(seen["env"].get(container.COPILOT_ENV), "fail")  # and the child's probe reads its verdict
 
 
 class UsageRetry(unittest.TestCase):
@@ -110,13 +147,18 @@ class StartOrder(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             container.signin_marks(project(home), {"claude": True}, out.append, load=load, early=True, told=told)
         self.assertEqual((out, told), ([], []))
-        src = __import__("pathlib").Path(container.__file__).read_text(encoding="utf-8")
-        self.assertIn("early=True, told=early_told", src)
+
+    def test_the_child_is_told_whether_the_early_pass_said_its_lines(self):
+        quiet = CopilotOneResult.run_slice(self, False)
+        self.assertEqual(quiet["env"].get(container.driver.SIGNIN_SAID_ENV), "0")  # nothing said: the driver says all of it
+        spoke = CopilotOneResult.run_slice(self, True)
+        self.assertEqual(spoke["env"].get(container.driver.SIGNIN_SAID_ENV), "1")  # said: the driver repeats nothing
 
     def test_the_bedrock_line_names_no_owner_step(self):
         out = []
         container.signin_lines(SimpleNamespace(id="toy"), {}, {"bedrock-aider": ["u-x"]}, out.append)
         self.assertNotIn("aws configure", out[0])
+        self.assertIn("no sign in is asked of the owner", out[0])  # a NotIn alone passes on an empty line: the new words must be there
 
 
 class OutOfUsage(unittest.TestCase):
@@ -134,7 +176,10 @@ class SummaryWords(unittest.TestCase):
         tab = agentresults.table([], [("a", "x"), ("b", "y")])
         tab["why"] = {"a": "off", "b": "seat drawn as builder, no run record"}
         text = "\n".join(agentresults.render(tab))
-        self.assertIn("Did not run: a (off), b (seat drawn as builder, no run record).", text)
+        # G-0686d (R3-09): the counts per cause first, then each cause once with its names (the old line repeated the cause for every name)
+        self.assertIn("Did not run: 2 agents. By cause: off 1, seat drawn as builder, no run record 1.", text)
+        self.assertIn("Did not run, off: a.", text)
+        self.assertIn("Did not run, seat drawn as builder, no run record: b.", text)
 
     def test_the_driver_words(self):
         from tests import test_deploy_driver as base
@@ -150,9 +195,9 @@ class SummaryWords(unittest.TestCase):
             agents = [SimpleNamespace(name="u-a", platform="opencode", provider=None), SimpleNamespace(name="u-b", platform="droid", provider=None),
                       SimpleNamespace(name="u-c", platform="vibe", provider=None)]
             with mock.patch.object(roleseats, "not_ready", lambda root: {"u-b": "usage_limit"}), \
-                    mock.patch("umwayi.rolerotation.used_today", lambda root, kind: {"opencode": 2} if kind == "builder" else {}):
+                    mock.patch("umwayi.rolerotation.used_agents_today", lambda root, kind: {"u-a": 2} if kind == "builder" else {}):  # G-0686d (R3-09): the seats are counted per agent
                 got = d.idle_whys(["u-a", "u-b", "u-c"], agents)
-            self.assertEqual(got, {"u-a": "seat drawn as builder, no run record", "u-b": "usage_limit", "u-c": "no seat"})
+            self.assertEqual(got, {"u-a": "seat drawn as builder, no run record", "u-b": "usage_limit", "u-c": "not drawn"})
         finally:
             case.tearDown()
 

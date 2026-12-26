@@ -492,10 +492,6 @@ class ProposalsParseTests(unittest.TestCase):
         self.assertEqual(got, want)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SchemaTempRemovedTests(unittest.TestCase):
     def test_the_schema_temp_file_is_removed_when_the_process_ends(self):
         import atexit
@@ -506,3 +502,7 @@ class SchemaTempRemovedTests(unittest.TestCase):
         agentflags._remove_quietly(path)
         self.assertFalse(os.path.exists(path))
         agentflags._remove_quietly(path)  # a second call on a missing file is quiet
+
+
+if __name__ == "__main__":
+    unittest.main()

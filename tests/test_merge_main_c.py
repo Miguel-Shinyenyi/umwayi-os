@@ -339,10 +339,6 @@ class SourceGuardTests(unittest.TestCase):
             self.assertNotIn("\u2014", (REPO / name).read_text(encoding="utf-8"), name)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class RenumberBothOnMainTests(unittest.TestCase):
     """2026-12-09: two parts that landed on main separately (PRs 304 and 320) both carried number 363, and main failed the docs
     build. The merge tool now gives the number up on every such part but the first by name."""
@@ -369,3 +365,7 @@ class RenumberBothOnMainTests(unittest.TestCase):
             self.assertIn("number: 363", (folder / "G-0024-T-01.md").read_text())
             self.assertNotIn("number:", (folder / "G-0027-T-01.md").read_text())
             self.assertIn("number: 364", (folder / "G-0030-T-01.md").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

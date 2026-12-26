@@ -121,6 +121,15 @@ def user_exists(name: str) -> bool:
         return False
 
 
+def tagged_print(tag):
+    """G-0686e: a printer whose every line is `TIME [tag] text` (`umwayi.logline.tagged`), a text of several lines line by line."""
+    from umwayi import logline
+
+    def say(line="") -> None:
+        print("\n".join(logline.tagged(part, tag) for part in str(line).split("\n")), flush=True)
+    return say
+
+
 def say_changed(out, memo, key, text) -> None:
     """G-0660: say `text` unless it is the text last said under `key` in `memo` (a repeat with the same words adds nothing)."""
     if memo.get(key) != text:
@@ -736,7 +745,7 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
         if state is None and name == "opencode" and opencode_ok:
             # G-0354 (Q-0995): OpenCode has no status command. Its login files are on the Volume and its credentials import
             # worked in this slice, so it is signed in for the panel, as the owner put it back in work.
-            lines.append(f"project {project.id}: helper {name}: signed in (login files present, credentials import ok).")
+            lines.append(f"project {project.id}: helper {name}: assumed signed in (login files present, credentials import ok; no status command, so the sign in probe has not proven it yet).")  # G-0686d (R1-09)
             signed += 1
         elif state is None:
             if name in panel_helpers:
@@ -838,7 +847,7 @@ def signin_lines(project, states, by_cli, out, refused=None, absent=(), said=Non
             out(SIGNIN_ABSENT_LINE % (project.id, cli, HERMES_HASH_WORDS if cli == "hermes" and hermes_hash_changed() else ""))
             continue
         if isinstance(states.get(cli), str):  # G-0655: a probe that answered 402: signed in, out of free usage
-            out(f"project {project.id}: Sign-in check: {cli} {states[cli]} (not a sign in problem)")
+            out(f"project {project.id}: Sign-in check: {cli} {states[cli]} (not a sign in problem); its agents are not drawn until the usage comes back")
             continue
         if cli.startswith("bedrock") and cli not in states:  # G-0671 (e2e31 Q-1321): a Bedrock route is never probed, so say why and what to do
             out(f"project {project.id}: Sign-in check: {cli} not known (never probed by the project user: its credentials sit with the Bedrock credential "
@@ -1089,8 +1098,7 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None, prob
             if isinstance(state, str):  # G-0655: out of free usage (a 402): a usage limit mark, never a sign in mark or a notice
                 done = [roleseats.mark_not_ready(root, n, "usage_limit", now=now, cli=cli, home=project.home) for n in by_cli.get(cli, ())]
                 if any(done):
-                    wrote = True
-                    out(f"Sign in check: {cli} is {state}: its agents are not drawn until the usage comes back (no sign in needed)")
+                    wrote = True  # G-0686e (R1-01): the `Sign-in check` line of `signin_lines` says it, with the draw; one line, not two for each helper
             elif state is False and not clienable.is_on(cli, environ):
                 continue  # G-0655: the owner switched this helper off: no mark, so no notice to sign in
             elif state is False:
@@ -1461,6 +1469,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     the token variable). Only the folder of the project's owner is read (`project.owner`, a user id); with no owner, or
     no folder for it, no sign in file is copied and a CLI that needs one is not signed in. There is no fallback. `save_logins(payload)` keeps refreshed sign in files (default: write them into `logins`)."""
     environ = os.environ if environ is None else environ
+    if out is print:  # G-0686e (R1-07, R3-15): the lines of the container carry the time and `[project]` like the driver's lines, in one form
+        out = tagged_print(project.id)
+        os.environ.setdefault("UMWAYI_LOG_TAG", project.id)  # the credential proxy (a child of this process) reads it, so its lines carry the same tag
     capture = _capture if capture is None and run is _run else capture
     try:
         from umwayi import clienable
@@ -1552,8 +1563,10 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             again = signin_report(project, environ, which, run, capture, fallback=fallback,
                                   opencode_ok=imported == 0 and bool(on_volume.get("opencode")), panel_helpers=panel_cmds)
             final_report = again
+            said_lines = set(report["lines"])  # G-0686e (R1-01: six `installed, sign_in_unchecked` lines said twice): a line the first report said is not said again
             for text in again["lines"]:
-                out(text)
+                if text not in said_lines:
+                    out(text)
             if held and again["signed"] < len(panel_cmds):  # the line that was held back, now with real counts
                 out(panel_short_line(project.id, again["signed"], again["unchecked"], panel_cmds, sit_out_words(again, panel_cmds, environ)))
             if sign_in_problem(again) is not None:
@@ -1781,7 +1794,7 @@ def harness_proxy(login_base, environ, out, project_id, starter=None, root=None,
             verdict = lambda: stop_verdict(root, info["usage_file"], base, now)  # noqa: E731
         if verdict is not None and info.get("stop_file"):
             threading.Thread(target=watch_stop, args=(info["stop_file"], verdict, finished, every, out), daemon=True).start()
-        yield info["env"]
+        yield ({**info["env"], proxylaunch.proxyaccess.TOKENS_ENV: info["tokens_file"]} if info.get("tokens_file") else info["env"])  # G-0687e (R1-27): the run can read its own token total
     finally:
         finished.set()
         manager.__exit__(None, None, None)

@@ -77,7 +77,8 @@ def _day(value) -> datetime.date:
 def _source_ok(source: str) -> bool:
     if source.startswith("https://"):
         return bool(re.fullmatch(r"https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(/\S*)?", source))
-    return bool(source) and not source.startswith(("/", "..")) and ".." not in source.split("/") and not re.search(r"[\s:]", source)
+    # G-0687a: a repo path with a line number (`tests/test_x.py:12`) is a source too: the code base is research
+    return bool(source) and not source.startswith(("/", "..")) and ".." not in source.split("/") and not re.search(r"[\s:]", re.sub(r":\d{1,6}$", "", source))
 
 
 def validate(item) -> dict:
@@ -117,6 +118,16 @@ def load(root) -> list:
 
 def get(root, rid: str):
     return next((i for i in load(root) if i["id"] == rid), None)
+
+
+def missing_ids(root, ids) -> list:
+    """G-0689b (Q-1374): the ids of `ids` that are not in the research store, in order. Never raises (an unreadable store reads as empty,
+    so every id is missing)."""
+    try:
+        have = {i["id"] for i in load(root)}
+    except Exception:  # noqa: BLE001
+        have = set()
+    return [r for r in ids if r not in have]
 
 
 def append(root, topic: str, source: str, excerpt: str, who: str, today: str) -> dict:
@@ -164,11 +175,11 @@ def score(item, topic: str) -> int:
     return total
 
 
-def matching(root, topic: str) -> list:
+def matching(root, topic: str, today: str = "") -> list:
     """The items that share a word with the topic, WORST FIT FIRST and best last (ties keep id order, so a store of equal fits reads as
     before). Callers cap with `[-N:]`, which now keeps the best N and not only the newest N. The builder's own `Research:` line
-    is a stored item like any other and ranks the same way."""
-    found = [i for i in load(root) if topic_match(i["topic"], topic)]
+    is a stored item like any other and ranks the same way. G-0687e (R3-11): with `today`, an item older than MAX_AGE_DAYS does not match."""
+    found = [i for i in load(root) if topic_match(i["topic"], topic) and (not today or is_fresh(i, today))]
     return sorted(found, key=lambda i: score(i, topic))  # sorted is stable
 
 
@@ -229,6 +240,25 @@ def keep_builder_line(root, topic: str, text: str, today: str):
         return None
 
 
+PINS_WHO = "pinning tests"
+MAX_PIN_ITEMS = 3  # per task: the block holds six items, so the code base never crowds out the web
+
+
+def keep_pins(root, topic: str, pins, today: str) -> list:
+    """G-0687a: store the first MAX_PIN_ITEMS pinning tests of a task (`umwayi.pinning`) as items whose source is `tests/x.py:LINE`, so a
+    judge can cite the code base like a web page. A source and excerpt already stored are not stored again. Never raises."""
+    out = []
+    try:
+        have = {(i["source"], i["excerpt"]) for i in load(root) if i["who"] == PINS_WHO}
+        for e in list(pins or ())[:MAX_PIN_ITEMS]:
+            src, text = f"{e['test']}:{e['line']}", f"The test {e['test']} pins {e['file']} ({e['kind']}): {e['text']}"
+            if (src, _clean(text, MAX_EXCERPT)) not in have:
+                out.append(append(root, topic, src, text, PINS_WHO, today))
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
 def is_fresh(item, today: str) -> bool:
     try:
         return (_day(today) - _day(item["date"])).days <= MAX_AGE_DAYS
@@ -238,8 +268,46 @@ def is_fresh(item, today: str) -> bool:
 
 def needs_collect(root, topic: str, today: str) -> bool:
     """True when no stored item matches the topic words, or the newest matching one is older than MAX_AGE_DAYS."""
-    found = [i for i in matching(root, topic) if i["who"] != "goal notes"]  # G-0672q: a note of a goal (umwayi/goalnotes.py) is no collection
+    found = [i for i in matching(root, topic) if i["who"] not in ("goal notes", PINS_WHO)]  # G-0687a: a pinning test is no web collection; G-0672q: a note of a goal (umwayi/goalnotes.py) is no collection
     return not found or not is_fresh(max(found, key=lambda i: i["date"]), today)
+
+
+DAY_TOPIC_CAP = 20  # G-0687e (R3-11, owner 2026-12-26): the most NEW topics a vote may start to collect research for in one UTC day
+CAPS = "caps.json"
+LINE_TOPIC_CAP = ("Research: the cap of 20 new topics a day is reached, so a vote on a new topic abstains until the next UTC day "
+                  "(stored research of fresh items is still used).")
+
+
+def _topic_key(topic: str) -> str:
+    return " ".join(sorted(words(topic)))[:MAX_TOPIC]
+
+
+def _caps(root, today: str) -> list:
+    try:
+        d = json.loads((folder(root) / CAPS).read_text(encoding="utf-8"))
+        return list(d["topics"]) if isinstance(d, dict) and d.get("day") == today and isinstance(d.get("topics"), list) else []
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def topic_cap_hit(root, topic: str, today: str) -> bool:
+    """G-0687e (R3-11): True when DAY_TOPIC_CAP other topics already started a collection today (UTC day `today`) and this one is not among them."""
+    got = _caps(root, today)
+    return _topic_key(topic) not in got and len(got) >= DAY_TOPIC_CAP
+
+
+def note_topic(root, topic: str, today: str) -> None:
+    """G-0687e (R3-11): count the topic among today's new topics (once). A write fault is ignored: the cap then counts less, never blocks."""
+    from umwayi.fsutil import atomic_write
+    got = _caps(root, today)
+    key = _topic_key(topic)
+    if key in got:
+        return
+    try:
+        folder(root).mkdir(parents=True, exist_ok=True)
+        atomic_write(folder(root) / CAPS, (json.dumps({"day": today, "topics": got + [key]}, sort_keys=True) + "\n").encode("utf-8"))
+    except OSError:
+        pass
 
 
 def set_state(root, topic: str, possible: bool, reason: str, today: str, now=None) -> None:
@@ -275,7 +343,7 @@ def block(root, topic: str, today: str = "") -> str:
     """The ONE research block that every prompt carries next to the code map: id, source and excerpt of the matching items,
     capped. Fixed words, data and not instructions. Never raises."""
     try:
-        found = matching(root, topic)[-MAX_BLOCK_ITEMS:]
+        found = matching(root, topic, today)[-MAX_BLOCK_ITEMS:]
         why = impossible_reason(root, topic, today)
     except Exception:  # noqa: BLE001
         found, why = [], None

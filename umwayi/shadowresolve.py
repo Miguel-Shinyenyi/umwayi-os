@@ -40,6 +40,14 @@ def ask_ok(blocked) -> bool:
     return isinstance(rule, str) and (rule in _ASK_PLAIN or _ASK_RULE.fullmatch(rule) is not None)
 
 
+def unmatched_ask(blocked) -> bool:
+    """R1-03 (e2e34: sed, unlink, git and python3 calls of builders on platforms with no entry in rules.yaml ended fix tries): True for a block
+    where NO rule matched (`rule` is `none`, never `owner-path` or a rule id: those are named actions or guard files) and the answer was the
+    default Ask me first. The call never ran. A rule can say Yes to it only when the owner writes one; until then, in shadow mode, the try is
+    not counted and the next try draws a builder of a platform that has rules. Fixed words only."""
+    return ask_ok(blocked) and blocked.get("rule") == "none"
+
+
 def unclear_ok(earlier, unanimous) -> bool:
     """An `unclear` wait the tester did not pass is answered once when both judges said accept."""
     return earlier == 0 and unanimous is True

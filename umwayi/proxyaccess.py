@@ -10,6 +10,8 @@ import re
 
 URL_ENV = "UMWAYI_BEDROCK_PROXY_URL"  # http://127.0.0.1:PORT
 TOKEN_ENV = "UMWAYI_BEDROCK_PROXY_TOKEN"
+TOKENS_ENV = "UMWAYI_BEDROCK_TOKENS_FILE"  # G-0687e (R1-27): the path of the file the proxy writes the token total of each run word to (no secret in it)
+MAX_TOKENS_BYTES = 64 * 1024
 NO_PROXY_LINE = "Bedrock harness: no credential proxy, run refused"
 DUMMY = {"AWS_ACCESS_KEY_ID": "proxy-key", "AWS_SECRET_ACCESS_KEY": "proxy-secret"}  # fixed words, not secrets: the proxy drops them and signs with the real key
 _URL = re.compile(r"http://127\.0\.0\.1:([0-9]{2,5})")
@@ -36,6 +38,24 @@ def found(environ, run=None, label=None):
             token = token + "~" + label
         return url, token
     return None
+
+
+def run_tokens(environ, run):
+    """G-0687e (R1-27): `{"input": n, "output": n}` that the proxy counted for the run word `run`, read from the file named by `TOKENS_ENV`, or None (no
+    file, a bad file, no such run, no tokens). Read only; a number that is not a whole count is no reading. Never raises."""
+    try:
+        path = (environ or {}).get(TOKENS_ENV)
+        if not isinstance(path, str) or not path or not isinstance(run, str) or not RUN_WORD.fullmatch(run):
+            return None
+        import json
+        with open(path, "rb") as f:
+            data = json.loads(f.read(MAX_TOKENS_BYTES + 1)[:MAX_TOKENS_BYTES].decode("ascii"))
+        row = data.get(run) if isinstance(data, dict) else None
+        if not (isinstance(row, list) and len(row) == 2 and all(isinstance(n, int) and not isinstance(n, bool) and 0 <= n < 10**10 for n in row)):
+            return None
+        return {"input": row[0], "output": row[1]}
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def endpoint(info) -> str:

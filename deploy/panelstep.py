@@ -718,7 +718,7 @@ def _research_count(root, topic) -> int | None:
     if not topic:
         return None
     try:
-        return len(research.matching(root, topic)[-research.MAX_BLOCK_ITEMS:])
+        return len(research.matching(root, topic, datetime.now(timezone.utc).strftime("%Y-%m-%d"))[-research.MAX_BLOCK_ITEMS:])  # G-0687e (R3-11): an item over 30 days old is no research
     except Exception:  # noqa: BLE001
         return 0
 
@@ -734,10 +734,13 @@ def _judge_data(root, agent, cache, say=None, research_n=None) -> list:
         cache[("said", agent)] = True
         if judgecache.first_said(root, agent, line):  # G-0640 (d): once per slice per judge, not once per vote
             say(line)
+            shadow.say_withheld_why(root, line, say)  # G-0686d (R2-16)
     text = judgeprime.cap_data(text, _platform_of(root, agent)) if text else text  # G-0455: a short prompt for a helper with the prompt in argv
     return [text] if text else []
 
 
+MAX_SAME_INPUT_ASKS = 2  # G-0686d (R3-12): asks of one judge on one plan input in a slice (the first, and one with the other judge's codes)
+LINE_ZERO_RESEARCH ="Panel: judge %s was given 0 research items on %s, so its verdict counts as none (an answer cites stored research)."  # G-0686d (R3-11)
 UNINFORMED_CODES = ("scope", "not_the_goal")  # G-0640 (b): reasons that need the main goal to judge
 LINE_REUSED = ("Panel: judge %s is not asked again on %s: the same input got a verdict earlier in this slice (%s). "
                "It is asked again only when the plan changes.")
@@ -789,7 +792,7 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
         rtopic, rtoday = " ".join(str(data or subject).split())[:300], datetime.now(timezone.utc).strftime("%Y-%m-%d")
         try:
             from deploy import researchstep
-            researchstep.ensure(root, rtopic, rtoday, out=(out or (lambda _l: None)))
+            researchstep.ensure(root, rtopic, rtoday, out=(out or (lambda _l: None)), capped=True)
         except Exception:  # noqa: BLE001  the step never stops a vote
             pass
 
@@ -809,14 +812,50 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
 
     lock = threading.RLock()  # G-0654: the two judges run at the same time; only the helper run itself is outside this lock
 
+    vtopic = rtopic or btopic  # G-0686d (R3-11): the topic of the research this vote's judges are given
+    vtoday = rtoday or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    ensured = []
+
+    def _ensure_research():
+        """G-0686d (R3-11, e2e 34: judges answered with `research 0 item(s)` and the answers were accepted): a vote whose topic has no stored
+        research collects it once through the research step before the first judge is asked (a plan vote did already)."""
+        with lock:
+            if ensured or vtopic is None or rtopic is not None or not research.enabled(os.environ):
+                return
+            ensured.append(True)
+            if _research_count(root, vtopic):
+                return
+            try:
+                from deploy import researchstep
+                researchstep.ensure(root, vtopic, vtoday, out=(out or (lambda _l: None)), capped=True)
+            except Exception:  # noqa: BLE001  the step never stops a vote
+                pass
+
+    def _zero_research(agent, reply):
+        """G-0686d (R3-11): a verdict of a judge that was given 0 research items is refused, so the judge abstains, unless the collection said
+        that no research was possible (then the judge answers `Sources: none possible`, which `research.check_reply` checks)."""
+        try:
+            if vtopic is None or not reply or not research.enabled(os.environ) or _research_count(root, vtopic):
+                return reply
+            if research.impossible_reason(root, vtopic, vtoday) is not None:
+                return reply
+            if out is not None:
+                out(LINE_ZERO_RESEARCH % (agent, subject))
+            getattr(getattr(run, "__self__", None), "counts_none", lambda a: None)(agent)
+            return ""
+        except Exception:  # noqa: BLE001  a vote is judged as before when this cannot be told
+            return reply
+
     def ask(agent, others=None, scope_note=None):
+        _ensure_research()
         with lock:
             hit, n, ck, prompt = _prep(agent, others, scope_note)
         if hit is not None:
             return hit
         reply = run(str(root), agent, prompt)
-        if rtopic is not None:  # G-0657: an accept of a plan needs a `Sources:` line; one re-ask, then the verdict is silent
-            reply = _sourced(agent, reply, n, prompt, rtopic, rtoday)
+        if vtopic is not None:  # G-0657: an accept needs a `Sources:` line; one re-ask, then the verdict is silent (G-0686d: every vote, not only a plan)
+            reply = _sourced(agent, reply, n, prompt, vtopic, vtoday)
+            reply = _zero_research(agent, reply)
         with lock:
             return _finish(agent, reply, n, ck)
 
@@ -854,6 +893,15 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
             if out is not None and judgecache.first_said(root, agent, "reuse " + str(subject)):  # G-0654: one line per judge and subject per slice, not one per ask
                 out(LINE_REUSED % (agent, subject, hit.verdict + (", " + ", ".join(hit.codes) if hit.codes else "")))
             return hit, None, None, None
+        pk = judgecache.plan_key(agent, subject, question, data)
+        prior = judgecache.peek(root, pk)
+        if prior is not None and judgecache.add_runs(root, "ask:" + pk + "|" + str(note or ""), 0) >= MAX_SAME_INPUT_ASKS:
+            # G-0686d (R3-12, e2e 34: u-codex asked again and again on one plan, always `reject unsafe`): a judge that was asked this same input
+            # twice in the slice with the same recheck note (once alone, once with the other judge's codes) is not asked a third time; its last verdict stands.
+            if out is not None and judgecache.first_said(root, agent, "same input " + str(subject)):
+                out(LINE_REUSED % (agent, subject, prior.verdict + (", " + ", ".join(prior.codes) if prior.codes else "")))
+            return prior, None, None, None
+        judgecache.add_runs(root, "ask:" + pk + "|" + str(note or ""), 1)
         n = nonce()
         lines = [f"You are a judge. You only read: change no file, run nothing that writes. Use no tool. Subject: {subject}.",
                  judgeprime.TOP_LINE,  # G-0455: the verdict line instruction at the top too, for a prompt that is cut
@@ -1193,7 +1241,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                         if only_left[role] and held.get(role) is not None and helper_of(who) == held[role]:
                             rolerotation.say_repeat(out, who, role, len(tries) if role == "builder" and builders else (len(turn) if role == "tester" else 1))
                         rolerotation.save(root, role, who, helper_of(who) or "")
-                        roleseats.mark(root, role, helper_of(who) or "")  # G-0447
+                        roleseats.mark(root, role, helper_of(who) or "", who)  # G-0447; G-0686d: the agent name too
                     out(rolerotation.draw_line(goal, builder, len(tries) if builders else 1, tester))  # G-0504
                     out(roleseats.independent_line(builder, tester, helper_of))  # G-0681d (RB-25)
 
@@ -1902,14 +1950,20 @@ def left_line(root, goal, task, reason, why) -> str:
     except Exception:  # noqa: BLE001  closed: the old line
         pass
     return LINE_LEFT % (goal, task, reason, why)
-LINE_HANDED = "Answered by the panel, nothing for you: goal %s task %s cause %s: gap row %s is with goal creation (round %d of %d)"
+LINE_HANDED = "Answered by the panel, nothing for you: goal %s task %s cause %s: gap row %s is with goal creation (round %d of %d); this is a rule answer, not a panel vote"  # G-0686d (R1-24); G-0689b: `_cited` adds the research ids, or the plain words that none is needed
+
+
+def _cited(root, goal, kind="answer") -> str:
+    """G-0689b (R1-24): the words a rule answer line ends with: the stored research ids of the goal's topic, or `Rule: no research needed (rule ID)`."""
+    from deploy import autocount
+    return autocount.cite(root, f"goal {goal}", kind)
 LINE_FULL = "Handled, no action for you: goal %s task %s waits for a free gap row (%d of %d open, held by %s)"
-LINE_BLOCKED = ("Blocked, the panel cannot free it: goal %s task %s waits for a gap row held by %s (%d of %d open, %d passes, no held row has used "
-                "its rounds of goal creation yet)")
+LINE_BLOCKED = ("Blocked, the panel cannot free it: goal %s task %s waits for a gap row held by %s (%d of %d open, %d passes). "
+                "A held row that shows no progress for %d passes is parked and its slot goes to the oldest waiter. Said again only when the holders change.")
 LINE_NEW_TIP = "Handled, no action for you: goal %s task %s waits for a new main tip before the panel retries it (%d of %d rechecks used)"
 LINE_ROW_AGAIN = "Handled, no action for you: goal %s task %s: its gap row was not written, the panel tries again next slice (%d of %d rechecks used)"
-LINE_RETRY = "Answered by the panel, nothing for you: goal %s task %s cause %s: yes as a retry, its gap row was closed (main tip %s)"
-LINE_NO = "Answered by the panel, nothing for you: goal %s task %s cause %s: no, its gap row was closed and %d rechecks are used; the task is stopped and its goal is halted"
+LINE_RETRY = "Answered by the panel, nothing for you: goal %s task %s cause %s: yes as a retry, its gap row was closed (main tip %s); this is a rule answer, not a panel vote"  # G-0686d (R1-24)
+LINE_NO = "Answered by the panel, nothing for you: goal %s task %s cause %s: no, its gap row was closed and %d rechecks are used; the task is stopped and its goal is halted; this is a rule answer, not a panel vote"  # G-0686d (R1-24)
 
 
 def _hand_to_goal_creation(root, goal: str, task: str, reason: str, when, out):
@@ -1919,6 +1973,8 @@ def _hand_to_goal_creation(root, goal: str, task: str, reason: str, when, out):
     (`gap_row_closed`, `gap_rows_full`, `no_gap_row`, `owner_cause`). Never raises."""
     try:
         from umwayi import gapfeed, goal as gl
+        if gapfeed.cap_held(root, goal, task):
+            return "waits"  # G-0687d: a task held by the worktree cap files no gap row; the loop's sweep queues it again
         if needsyou.owner_cause(root, goal, task, reason, shadow=panelbackup.shadow_on(root)) is not None or not gapfeed.feedable(reason):
             return "owner_cause"
         if gl.handled_gap(Path(root), goal, task, reason) is None:
@@ -1929,7 +1985,7 @@ def _hand_to_goal_creation(root, goal: str, task: str, reason: str, when, out):
         got = gl.handled_gap(Path(root), goal, task, reason)
         if got is None:
             return gapfeed.diagnose(Path(root), goal, task, reason) or gapfeed.NO_ROW  # G-0556: one place says why there is no open row
-        out(LINE_HANDED % (goal, task, reason, got[0], got[1], got[2]))
+        out(LINE_HANDED % (goal, task, reason, got[0], got[1], got[2]) + _cited(root, goal))
         try:
             logbook.append(root, logbook.Entry(shadow.log_today(root, when), "umwayi panel", "handed %s %s %s" % (goal, task, reason),
                                                "both judges said the same", "nothing"))
@@ -1971,10 +2027,10 @@ def _gap_answer(root, goal, task, reason, word, when, out, give, environ, judges
     autocount.count_one(root, kind="answer", out=out, ref=f"goal {goal} task {task}")  # G-0459
     if word == "yes":
         _count_recheck(root, goal, task, reason, word, (None, None), out)
-        out(LINE_RETRY % (goal, task, reason, gapfeed.tip_of(Path(root), goal, task, reason)))
+        out(LINE_RETRY % (goal, task, reason, gapfeed.tip_of(Path(root), goal, task, reason)) + _cited(root, goal))
     else:
         gapfeed.drop(Path(root), goal, task, reason)
-        out(LINE_NO % (goal, task, reason, needsyou.MAX_RECHECKS))
+        out(LINE_NO % (goal, task, reason, needsyou.MAX_RECHECKS) + _cited(root, goal))
     try:
         logbook.append(root, logbook.Entry(shadow.log_today(root, when), "umwayi panel", "answered %s %s %s %s" % (goal, task, reason, word),
                                            "gap row closed", "nothing"))
@@ -1989,6 +2045,42 @@ def _ended(root, goal, task, reason, result: str) -> str:
         from umwayi import gapfeed
         gapfeed.drop(root, goal, task, reason)
     return result
+
+
+def serve_waiters(root, when, out) -> int:
+    """G-0686b (e2e34 R3-03: after a park the line still said `4 of 5 open ... when a slot frees`, because the freed slot is kept for the OLDEST waiting
+    task and that task was not the one this call served): right after a row is parked or closed, hand the freed slots to the waiting tasks in the
+    order of their wait, oldest first (the order of `gapfeed.older_waiter`), in this pass. A ticket queue serves the next ticket when a window opens.
+    Returns how many were handed. Bounded by MAX_OPEN. Never raises."""
+    handed = 0
+    try:
+        from umwayi import gapfeed
+        r = Path(root)
+        for _i in range(gapfeed.MAX_OPEN):
+            if gapfeed.is_full(r):
+                break
+            queue = sorted(((got["since"], key) for key, got in gapfeed.waits(r).items()
+                            if got.get("word") == gapfeed.FULL and isinstance(got.get("since"), int)))
+            progressed = False
+            for _since, key in queue:
+                parts = key.split(" ", 2)
+                if len(parts) != 3 or parts[2] not in GAP_REASONS:  # a `failed_` wait is the loop's own record (`gapfeed.failed_wait`), not served here
+                    continue
+                if reason_of(root, parts[0], parts[1]) != parts[2]:
+                    gapfeed.drop(r, *parts)  # the task left this wait: its record goes
+                    continue
+                if gapfeed.older_waiter(r, parts[0], parts[1], parts[2]):
+                    continue
+                if _hand_to_goal_creation(root, parts[0], parts[1], parts[2], when, out) is None:
+                    gapfeed.drop(r, *parts)
+                    handed += 1
+                    progressed = True
+                break
+            if not progressed:
+                break
+    except Exception:  # noqa: BLE001  a help: each wait is still served by its own pass
+        pass
+    return handed
 
 
 def _settle_gap(root, goal: str, task: str, reason: str, when, out, give=_answer_for, environ=None, judges=(), vote_ok=True) -> str:
@@ -2012,6 +2104,7 @@ def _settle_gap(root, goal: str, task: str, reason: str, when, out, give=_answer
         if n is None:
             return left
         gl.free_held_rows(gl.make_ctx(r, out=out))  # G-0641: a row whose plan was made or refused is freed with no plan, then the row is fed
+        serve_waiters(root, when, out)  # G-0686b (R3-03): a slot a park freed goes to the oldest waiter in this same pass
         left = _hand_to_goal_creation(root, goal, task, reason, when, out)
         if left is None:
             gapfeed.drop(r, goal, task, reason)
@@ -2023,7 +2116,8 @@ def _settle_gap(root, goal: str, task: str, reason: str, when, out, give=_answer
                 return "handed"
         if left == gapfeed.FULL:
             if n >= gapfeed.MAX_FULL_PASSES:  # G-0616: the dead letter found no row to close: say plainly who holds the slots
-                out(LINE_BLOCKED % (goal, task, gapfeed.holders(r), gapfeed.open_count(r), gapfeed.MAX_OPEN, n))
+                if gapfeed.said_change(r, f"blocked {goal} {task}", gapfeed.holders(r)):  # G-0686b (R3-14): once per goal and change of the holders, not each pass
+                    out(LINE_BLOCKED % (goal, task, gapfeed.holders(r), gapfeed.open_count(r), gapfeed.MAX_OPEN, n, gapfeed.PASSES_BEFORE_PARK))
                 gapfeed.feed_blocked(r, goal, task, when)  # G-0641: every gap becomes a queue task row
             elif judgeslice.said_once(r, f"full {goal} {task}"):  # G-0667: once per goal in a slice (e2e 31 said it about 70 times)
                 out(LINE_FULL % (goal, task, gapfeed.open_count(r), gapfeed.MAX_OPEN, gapfeed.holders(r)))
@@ -2052,6 +2146,9 @@ def owner_why_of(root, goal: str, task: str) -> str:
     try:
         from umwayi import goalstate as gs
         rec = gs.read_task(Path(root), goal, task)
+        if rec.get("reason") in panel.ANSWER_REASONS:  # G-0686b (R3-13, guard file `panel.py` stays as it is): a retry is the panel's and the loop's
+            return ("the root is behind origin/main: the loop queues it again once the root is current" if rec.get("reason") == "stale"
+                    else "the run lock was busy: the panel retries it")
         return panel.owner_why(rec.get("reason"), rec.get("blocked"), 0, tester_all_passed(root, goal, task))
     except Exception:  # noqa: BLE001  a line about a skip never breaks a slice
         return "the owner decides"
@@ -2225,7 +2322,7 @@ def _count_recheck(root, goal: str, task: str, reason, word: str, step, out) -> 
     if n is not None:
         action = ({needsyou.LEFTOVER: needsyou.ACT_REMOVE}.get(step[0]) or ("tester %s, yes" % step[1] if step[0] == needsyou.TESTER_RETRY else None)
                   or ("builder %s, yes" % step[1] if step[0] else None))
-        out(needsyou.LINE_RECHECK % (n, needsyou.MAX_RECHECKS, goal, task, reason, action or ("answered " + word)))
+        out(needsyou.LINE_RECHECK % (n, needsyou.MAX_RECHECKS, goal, task, reason, action or ("answered " + word)) + _cited(root, goal, "recheck"))  # G-0689b (R1-24)
 
 
 def _give_after(root, goal: str, task: str, word: str, out, give, step, when, judges=()) -> bool:
@@ -2251,7 +2348,7 @@ def _give_after(root, goal: str, task: str, word: str, out, give, step, when, ju
         action = needsyou.ACT_SWAP % (detail, old)
     if not give(root, goal, task, word, out):
         return False
-    out(needsyou.LINE_ANSWERED % (goal, task, cause, action))
+    out(needsyou.LINE_ANSWERED % (goal, task, cause, action) + _cited(root, goal))  # G-0689b (R1-24)
     try:
         named = ("judges %s and %s both said accept" % tuple(judges[:2])) if len(judges) >= 2 else "none"  # G-0463: the entry names the two judges
         logbook.append(root, logbook.Entry(shadow.log_today(root, when), "umwayi panel", "answered %s %s %s" % (goal, task, cause),

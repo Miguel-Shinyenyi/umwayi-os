@@ -31,7 +31,7 @@ class UnansweredTests(GoalCase):
 
     def test_in_shadow_the_ask_goes_to_the_panel_for_24_h_more(self):
         goal = self.waiting()
-        self.clock.advance(24 * H + 5)
+        self.clock.advance(gs.SHADOW_WAIT_HOURS * H + 5)  # G-0687d (on purpose): a shadow ask is due in 2 h, not 24 h; the panel then has PANEL_GRACE_S more
         self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [])
         self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "needs owner")
         self.assertEqual(gs.with_panel(self.root, self.clock()), [(goal, "T-01")])
@@ -44,7 +44,7 @@ class UnansweredTests(GoalCase):
 
     def test_the_panel_answers_late_and_a_person_does_not_get_the_extra_time(self):
         goal = self.waiting()
-        self.clock.advance(30 * H)
+        self.clock.advance(gs.SHADOW_WAIT_HOURS * H + gs.PANEL_GRACE_S // 2)  # G-0687d (on purpose): 2 h deadline in shadow mode, not 24 h  # G-0686b: the panel's extra time is 6 h now (it was 24 h), so the pin names a time inside it
         with self.assertRaises(gs.GoalError):
             gs.answer_approval(self.root, goal, "T-01", "yes", when=self.when, now=self.clock())
         self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "needs owner")  # a refusal denies nothing yet
@@ -56,9 +56,16 @@ class UnansweredTests(GoalCase):
         # G-0681c (on purpose): a wait the panel still works on (its gap row is open) is not denied by the timer (`gapfeed.panel_holds`, bounded by
         # the row's own rounds and lease). The denial of 48 h stands for a wait nobody works on: its gap row is closed here.
         from umwayi import taskqueue
+        from umwayi import gapfeed
+        self.clock.advance(48 * H)
+        # G-0688a: the row is set up here, so the assertion below never depends on what the fixture left open (it was inside an `if`)
+        taskqueue.add_once(self.root, "task", gapfeed.title(goal, "T-01", "ask"), "the panel works on this wait", self.when)
+        self.assertTrue(taskqueue.open_tasks(self.root))
+        # the flipped pin: while a gap row of the wait is open the timer never denies it, at any age
+        self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [])
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "needs owner")
         for r in taskqueue.open_tasks(self.root):
             taskqueue.close(self.root, r.id, self.when, reason="test: the panel no longer works on it")
-        self.clock.advance(48 * H)
         self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [(goal, "T-01")])
         t = gs.read_task(self.root, goal, "T-01")
         self.assertEqual((t["state"], t["reason"]), ("stopped", "unanswered"))

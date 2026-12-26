@@ -210,7 +210,7 @@ class SigninLimitTests(unittest.TestCase):
 class DataRuleTests(unittest.TestCase):
     """HARD RULE: a helper on a train_on_data or free credit route never gets a user's text."""
 
-    def planted_root(self):
+    def planted_root(self, public=False):  # 2026-12-26: the owner reversed the rule for an open source (public: true) root, so the hard rule is pinned on a NON public root
         import tempfile
         tmp = tempfile.TemporaryDirectory(prefix="umwayi-rule-")
         self.addCleanup(tmp.cleanup)
@@ -230,7 +230,7 @@ class DataRuleTests(unittest.TestCase):
             "  - name: u-local\n    platform: opencode\n    command: opencode\n    provider: ollama\n"
             "    model: ollama/some-model\n    workdir: %s\n" % tuple(map(str, folders)), encoding="utf-8")
         (root / "units.yaml").write_text(
-            "version: 1\npublic: true\nproviders:\n  muse:\n    cost_kind: free_credits\n    limit:\n      credits_uu: 10000\n"
+            "version: 1\n" + ("public: true\n" if public else "") + "providers:\n  muse:\n    cost_kind: free_credits\n    limit:\n      credits_uu: 10000\n"
             "    acceptance:\n      accepted_free: true\n      date: 2026-11-24\n      amount_uu: 10000\n      source: owner\n",
             encoding="utf-8")
         return str(root)
@@ -245,11 +245,13 @@ class DataRuleTests(unittest.TestCase):
         self.assertFalse(wire.reads_user_text(root, "u-nobody"))  # unknown: fails closed
         self.assertFalse(wire.reads_user_text(root + "-missing", "u-claude"))  # no file: fails closed
 
-    def test_the_public_mark_does_not_lift_the_rule(self):
+    def test_the_public_mark_lifts_the_rule(self):  # owner reversal 2026-12-26: the projects are open source
         from deploy import accountwire as wire
-        root = self.planted_root()
+        root = self.planted_root(public=True)
         self.assertIn("public: true", Path(root, "units.yaml").read_text())
-        self.assertFalse(wire.reads_user_text(root, "u-muse"))
+        self.assertTrue(wire.reads_user_text(root, "u-muse"))
+        self.assertTrue(wire.reads_user_text(root, "u-free"))
+        self.assertFalse(wire.reads_user_text(root, "u-nobody"))  # unknown stays out
 
     def test_a_muse_first_choice_never_sees_the_text_and_the_next_helper_does(self):
         from deploy import accountwire as wire

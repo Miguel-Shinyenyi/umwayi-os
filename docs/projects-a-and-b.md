@@ -44,8 +44,10 @@ checks. They were never run against an implementation, so a test could contradic
 
 ### The data rule
 
-Muse on free credits and OpenCode on its free models take PUBLIC work only (the owner's acceptance, D-93). Both repositories are private, so as they stand only Claude Code
-may build or test them. The specs and the tests hold no private data (every row is made up), so a public copy would break no rule, but the owner has chosen
+The rule now (owner order 2026-12-26: the projects are open source; `umwayi/datarule.py`). A root marked `public: true` in `units.yaml` sends the user's text to
+every known helper, Muse on free credits and OpenCode on its free models included. A root without the mark keeps the old rule: a free route or free credits
+provider never receives the user's text. An unknown helper or an unreadable file gets no text in any root. Both repositories are private and unmarked, so as they
+stand only Claude Code may build or test them. The specs and the tests hold no private data (every row is made up), so a public copy would break no rule, but the owner has chosen
 private for both. This is the first open question below.
 
 ## Decisions log
@@ -56,7 +58,7 @@ private for both. This is the first open question below.
 
 ## Open questions
 
-- **Q-p1.** May OpenCode and Muse work on A and B? The rule says public work only and both repositories are private. Recommendation: make B public (a link checker
+- **Q-p1.** May OpenCode and Muse work on A and B? The rule gives free routes the text of a public root only, and both repositories are private. Recommendation: make B public (a link checker
   holds no private data and could be shown in a video), keep A private and build A with Claude Code; or, for A, a public copy of the spec and the made-up tests only.
 - **Q-p2.** B's spec is not on its `main` yet (PR 1). Recommendation: the owner merges PR 1 so every harness starts from the same files.
 - **Q-p3.** The guide asked for about ten tests each; there are 17 each, because the exact output, the error cases and the no-network rule are each worth a test.

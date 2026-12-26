@@ -47,10 +47,6 @@ class RealGitTests(unittest.TestCase):
             self.assertNotIn("unable to access", p.stderr)  # no warning a tester could read as a doubt
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class GitReadsTests(unittest.TestCase):
     """confine.git_reads (owner, Q-r4 option A): a task worktree's helper may read the root's .git, never its hooks, never write it."""
 
@@ -99,3 +95,7 @@ class GitReadsTests(unittest.TestCase):
     def test_a_confined_git_status_takes_no_optional_lock(self):
         src = Path(agents.__file__).read_text(encoding="utf-8")
         self.assertIn('env["GIT_OPTIONAL_LOCKS"] = "0"', src)
+
+
+if __name__ == "__main__":
+    unittest.main()

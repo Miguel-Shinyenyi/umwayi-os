@@ -1,5 +1,6 @@
 """G-0633 (owner, 2026-12-25): analogies are back in the story of a PR body. A story needs 100 words and one analogy sentence.
-A story with no analogy is still used; one soft line asks for it. No marker is refused. Fakes only."""
+Owner, 2026-12-26 (G-0687i): reversed in part. A usable story with no analogy is now REFUSED (`story_refusal`, held for a fix try by
+`goalrun`); the soft line is only left for two analogy sentences (`story_advice`). Fakes only."""
 import unittest
 
 from tests.test_goalpr import TextTests
@@ -14,22 +15,28 @@ class StoryAnalogyTests(unittest.TestCase):
         text = STORY.replace("A train halts", "Think of a train that halts", 1)
         self.assertIsNotNone(goalpr.story_of(text))
         self.assertEqual(goalpr.story_marker(text), "think of")
-        self.assertIsNone(goalpr.story_advice(text))
+        self.assertIsNone(goalpr.story_refusal(text))
 
     def test_every_marker_is_accepted(self):
         for marker in goalpr.STORY_MARKERS:
             text = STORY.replace("The riders", f"The riders, {marker} a thing, ", 1)
             self.assertIsNotNone(goalpr.story_of(text), marker)
-            self.assertIsNone(goalpr.story_advice(text), marker)
+            self.assertIsNone(goalpr.story_refusal(text), marker)
 
-    def test_a_story_without_an_analogy_is_used_and_gets_the_soft_line(self):
+    def test_a_story_without_an_analogy_is_refused_with_one_fixed_line(self):
+        # the owner reversed the soft behaviour on 2026-12-26: it was used and got a soft line before
         plain = " ".join(["The change adds a plain reason to every stopped task."] * 12)
         self.assertIsNone(goalpr.story_marker(plain))
         self.assertIsNotNone(goalpr.story_of(plain))
-        self.assertEqual(goalpr.story_advice(plain), goalpr.STORY_ADVICE)
-        self.assertEqual(goalpr.STORY_ADVICE.count("\n"), 0)
+        self.assertEqual(goalpr.story_refusal(plain), goalpr.STORY_REFUSAL)
+        self.assertEqual(goalpr.STORY_REFUSAL.count("\n"), 0)
 
     def test_no_line_when_there_is_no_usable_story(self):
+        # G-0688b (owner, 2026-12-26): no story, a short one or a non-text is refused with the short line; a story over the limits is not
+        # refused here (`story_of` gives the fixed story for it). No advice for any of them.
+        for bad in (None, "", "Too short.", 7):
+            self.assertEqual(goalpr.story_refusal(bad), goalpr.STORY_SHORT_REFUSAL)
+        self.assertIsNone(goalpr.story_refusal("word " * 2000))
         for bad in (None, "", "Too short.", "word " * 2000, 7):
             self.assertIsNone(goalpr.story_advice(bad))
 

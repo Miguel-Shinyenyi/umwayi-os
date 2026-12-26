@@ -26,6 +26,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import os
+import time
 from pathlib import Path
 
 from umwayi import goalgit as gg, goalpush, goalrun as gr, goalstate as gs, kill, runlock
@@ -120,6 +121,49 @@ def helper_run_going(root) -> bool:
         return False
 
 
+FETCH_LINE = "main could not be updated now, so the remote main was fetched alone; the start sees how far main is behind."
+
+
+REFRESH_MIN_S = 300  # G-0688b: one fetch per task and per the remote main head in this many seconds (a slice); a fetch can take 20 s on a busy start pass
+_FETCHED: dict = {}  # (real root, task) -> (the remote main head after the last fetch, monotonic time of that fetch)
+
+
+def _head_of(result) -> str:
+    """The head sha a `has_origin_main` read printed, or '' for any doubt."""
+    out = getattr(result, "out", b"")
+    text = out.decode("ascii", "replace") if isinstance(out, bytes) else ""
+    return text.strip() if getattr(result, "ok", False) else ""
+
+
+def refresh_origin(root, task=None, clock=time.monotonic) -> bool:
+    """G-0687b (R2-26, e2e34): `take_main` does nothing while a goal run holds the lock, so a task could start on an older main than the
+    remote had, and `stale` was judged from an old `the remote main`. This is the read-only part: the one fetch of `take_main`
+    (`the remote main ref` only), with no merge, no change to `main`, the index or any work tree, and no lock (a fetch moves
+    one remote-tracking ref). The kill switch is respected. True when git ran the fetch; False for any doubt. It never raises.
+    G-0688b: with a `task`, the same task is not fetched again while `the remote main` still holds the head of its last fetch and fewer
+    than REFRESH_MIN_S seconds (by `clock`) have passed: the answer is True with no git fetch (the ref is as current as that fetch)."""
+    try:
+        if _switched_off(root):
+            return False
+        have = gg.run_git("has_origin_main", root)
+        if not have.ok:
+            return False
+        directory = gg.real_root(root)
+        key = (directory, task)
+        before = _head_of(have)
+        last = _FETCHED.get(key) if task else None
+        if last and before and last[0] == before and 0 <= clock() - last[1] < REFRESH_MIN_S:
+            return True
+        helper = goalpush.credential_args(goalpush._gh_path())
+        done = _git([_PREFIX[0], *helper, *_PREFIX[1:], directory, *_FETCH], home=True)[0] == 0
+        if done and task:
+            after = gg.run_git("has_origin_main", root)
+            _FETCHED[key] = (_head_of(after), clock())
+        return done
+    except (UmwayiError, OSError, gg.GitError, ValueError):
+        return False
+
+
 def take_main(root) -> Taken:
     """Fast-forward the root's clean `main` to a freshly fetched `origin/main`, or change nothing. It raises for no git
     or lock problem: the answer says why."""
@@ -170,6 +214,36 @@ def publishing(root):
         except (UmwayiError, OSError):
             pass
         yield
+
+
+@contextlib.contextmanager
+def publish_claim(root, goal, task):
+    """G-0686c (R3-06, e2e34 lines 642-648): one claim per task for publishing. Two loops of a slice both saw the task in review and
+    both pushed and opened a pull request. The claim is an exclusive flock of `.umwayi/goal.publish.<goal>.<task>.lock`, taken without
+    waiting (as the lock file of a daemon: the second starter finds it held and goes). Yields True when this caller holds it, False
+    when another publish of the same task is going. A claim that cannot be made yields True: it never stops a publish."""
+    if fcntl is None:
+        yield True
+        return
+    fd = None
+    try:
+        gs._real_dir(Path(root) / ".umwayi", True)
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        fd = os.open(Path(root) / ".umwayi" / f"goal.publish.{goal}.{task}.lock", flags, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        yield False
+        return
+    except (UmwayiError, OSError):
+        if fd is not None:
+            os.close(fd)
+        yield True
+        return
+    try:
+        yield True
+    finally:
+        os.close(fd)  # closing releases the claim
 
 
 def take_main_idle(root):

@@ -59,10 +59,6 @@ class SupervisorCommitTests(StartCase):
             self.ends({"steps": steps, "spend": 5}, "failed", "scope", 2)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class WhoCommitsTests(unittest.TestCase):
     def decide(self, confine, enforced, found=True, platform="claude-code", writes=False):
         run = gr._Run.__new__(gr._Run)
@@ -165,3 +161,7 @@ class FastNoCommitLastLineTests(StartCase):
         line = self.line_for(" ".join(["word"] * 100))
         said = line.split("last line: ", 1)[1]
         self.assertLessEqual(len(said), 201)
+
+
+if __name__ == "__main__":
+    unittest.main()

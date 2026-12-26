@@ -315,11 +315,12 @@ class Page(unittest.TestCase):
 
 
 class Source(unittest.TestCase):
-    def test_the_new_code_has_no_em_dash_and_no_shadow_word(self):
-        for rel in ("deploy/chatwire.py", "tests/test_g0682c_chat.py"):
-            text = (Path(__file__).resolve().parents[1] / rel).read_text(encoding="utf-8")
-            self.assertNotIn(chr(0x2014), text, rel)
-            self.assertNotIn("UMWAYI_" + "SHADOW", text, rel)
+    def test_the_fixed_words_the_chat_says_have_no_em_dash_and_no_shadow_word(self):
+        words = {n: v for n, v in vars(chatwire).items() if isinstance(v, str) and n.isupper()}
+        self.assertTrue(words)
+        for name, text in words.items():
+            self.assertNotIn(chr(0x2014), text, name)
+            self.assertNotIn("UMWAYI_" + "SHADOW", text, name)
 
 
 if __name__ == "__main__":

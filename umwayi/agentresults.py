@@ -128,7 +128,14 @@ def render(tab) -> list:
         lines.append("| none ran | | | 0 | 0 | none | none |")
     if tab["idle"]:
         why = tab.get("why") or {}  # G-0681e (e2e33 C11): one cause word per agent that did not run (set by the driver), so a silent list says why
-        lines.append("Did not run: " + ", ".join(f"{n} ({why[n]})" if why.get(n) else n for n in tab["idle"]) + ".")
+        if not any(why.get(n) for n in tab["idle"]):
+            lines.append("Did not run: " + ", ".join(tab["idle"]) + ".")
+        else:  # G-0686d (R3-09, e2e 34: one 3 KB line): the counts per cause first, then the names of each cause once
+            groups = {}
+            for n in tab["idle"]:
+                groups.setdefault(why.get(n) or "no cause known", []).append(n)
+            lines.append(f"Did not run: {len(tab['idle'])} agents. By cause: " + ", ".join(f"{c} {len(v)}" for c, v in groups.items()) + ".")
+            lines += [f"Did not run, {c}: " + ", ".join(v) + "." for c, v in groups.items()]
     lines.append(f"{len(tab['clean'])} agents ran without a fault, {len(tab['faulty'])} with faults, {len(tab['idle'])} did not run."
                  + (f" Without a fault: {', '.join(tab['clean'])}." if tab["clean"] else "")
                  + (f" With faults: {', '.join(tab['faulty'])}." if tab["faulty"] else ""))

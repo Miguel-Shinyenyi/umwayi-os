@@ -111,6 +111,9 @@ LOOP_MIN_SHARE = 0.5
 # processor back after an interrupt handler: when the panel step is done, time is left and the project has work, the loop starts again.
 MIN_LOOP_RESTART_S = 120  # less loop time than this left in the slice: no restart
 MAX_LOOP_RESTARTS = 3  # restarts of the loop in one slice, so a loop that exits at once cannot spin
+CI_POLL_S = 30  # G-0686c (R3-07): the wait between two looks at the checks of a pull request the panel waits for
+CI_WAIT_MAX_S = 600  # G-0686c: the longest the panel waits for the checks of one pull request in one look
+CI_WAIT_MARGIN_S = 60  # G-0686c: the panel stops waiting for checks this long before the slice ends, so the merge step still has time
 BUILD_MIN_S = 900  # G-0615: the loop's MIN_BUILD_START_S (umwayi/goalloop.py): fewer seconds left and no build starts
 LEFT_ENV = "UMWAYI_LOOP_LEFT_S"  # G-0501: umwayi/goalloop.py reads it: the seconds left before the loop's deadline when the loop starts
 LINE_LOOP_NO_AGAIN = "Loop: not started again, the day's budget is spent (open mode is off)"  # G-0499
@@ -246,6 +249,16 @@ def _print(line="") -> None:
     print("\n".join(_stamped(part) for part in str(line).split("\n")), flush=True)
 
 
+def _tagged_print(tag):
+    """G-0686e (R1-07, R3-15): the default output of a Driver: each line with its time (`_stamped`) and one project tag form, `[tag]`
+    (`umwayi.logline.tagged`): `project self:` and `Project self:` become `[self]`, a line with no tag gets it."""
+    from umwayi import logline
+
+    def say(line="") -> None:
+        print("\n".join(logline.tagged(_stamped(part), tag) for part in str(line).split("\n")), flush=True)
+    return say
+
+
 SEED_GOAL_IDLE = {"none": "nothing to seed (no seeded main goal waits)", "same": "nothing to push (this main goal was pushed before)"}
 SEED_QUEUE_IDLE = {"none": "nothing to start (no seeded queue waits)", "stopped": "not started (a stop flag or the kill flag is set)"}
 
@@ -262,7 +275,7 @@ class Driver:
         self.cap_why, self.cap_said, self._open_seen = "spend over cap", set(), None  # G-0593: see over_cap
         self.p, self.home = project, Path(home or project.home)
         self.root = self.home / "root"
-        self.slice_s, self.out = slice_s, out
+        self.slice_s, self.out = slice_s, (_tagged_print(project.id) if out is _print else out)  # G-0686e: the default printer adds the one tag form
         self.spawn, self.clone, self.mono, self.sleep, self.today = spawn, clone, mono, sleep, today
         self.environ = dict(os.environ if environ is None else environ)
         self.environ.setdefault(notify.STATE_ENV, str(self.home / STATE_FILE))  # G-0619: the panel step and `tell` share one sent store
@@ -963,6 +976,29 @@ class Driver:
         except Exception:  # noqa: BLE001
             pass
 
+    @staticmethod
+    def _flow_names(tasks, reasons) -> str:
+        """G-0687c (R3-19, e2e34 line 809: `6 done, 27 waiting, 2 failed` named nothing): the waiting and the failed tasks by step, and a
+        step that has reason words by those words, as counts: ` Waiting: queued 3, needs owner 24 (ask 2, fix_cap 5). Failed: failed 2 (tests 2).`
+        Fixed state words and reason words only. Empty when nothing waits or failed."""
+        def part(states):
+            found = {}
+            for key, state in tasks.items():
+                if state in states:
+                    found.setdefault(state, {})
+                    word = reasons.get(key) if isinstance(reasons, dict) else None
+                    if isinstance(word, str) and word:
+                        found[state][word] = found[state].get(word, 0) + 1
+                    found[state][None] = found[state].get(None, 0) + 1
+            out = []
+            for state in sorted(found):
+                by = {k: v for k, v in found[state].items() if k is not None}
+                out.append(f"{state} {found[state][None]}" + (" (" + ", ".join(f"{k} {v}" for k, v in sorted(by.items(), key=lambda kv: (-kv[1], kv[0]))[:6]) + ")" if by else ""))
+            return ", ".join(out)
+        waiting = part({v for v in tasks.values() if v not in ("merged", "failed", "stopped")})
+        failed = part({"failed", "stopped"})
+        return (f" Waiting: {waiting}." if waiting else "") + (f" Failed: {failed}." if failed else "")
+
     def flow_counts(self) -> str:
         """G-0681e (ledger RB-23): one line per slice, the steps of the owner flow as task counts: done (merged), waiting (queued, running, in review,
         needs owner), failed (failed or stopped), and the plans that wait for approval. Numbers only. Returns the line; never raises."""
@@ -972,8 +1008,19 @@ class Driver:
             done = sum(1 for v in tasks.values() if v == "merged")
             failed = sum(1 for v in tasks.values() if v in ("failed", "stopped"))
             waiting = len(tasks) - done - failed
+            from umwayi import gapfeed, goalfix
+            used = ready = 0
+            for key, v in tasks.items():  # G-0684d (RB-23): of the failed tasks, how many have a fix try ready and how many used all of them
+                if v in ("failed", "stopped"):
+                    n = gapfeed.failed_tries(self.root, key[0], key[1])
+                    if n is None or n < goalfix.MAX_TRIES:
+                        ready += 1
+                    else:
+                        used += 1
             line = (f"Project {self.p.id}: Owner flow steps: {done} done, {waiting} waiting, {failed} failed; "
-                    f"{len(state.plans or ())} plan(s) wait for approval.")
+                    f"{len(state.plans or ())} plan(s) wait for approval. "
+                    f"Failed goals: {ready} with a fix try ready, {used} with all {goalfix.MAX_TRIES} fix tries used."
+                    + self._flow_names(tasks, getattr(state, "task_reasons", None) or {}))  # G-0687c (R3-19): the steps and the causes by name
             self.out(line)
             return line
         except Exception:  # noqa: BLE001
@@ -1028,7 +1075,7 @@ class Driver:
         from umwayi import clienable, rolerotation, roleseats
         by_name = {a.name: a for a in loaded}
         marks = roleseats.not_ready(self.root)
-        drawn = {kind: rolerotation.used_today(self.root, kind) for kind in ("builder", "tester", "guide")}
+        drawn = {kind: rolerotation.used_agents_today(self.root, kind) for kind in ("builder", "tester", "guide")}  # G-0686d (R3-09): per agent, not per helper
         found = {}
         for name in idle:
             agent = by_name.get(name)
@@ -1038,8 +1085,8 @@ class Driver:
             elif cli and not clienable.is_on(cli, self.environ):
                 found[name] = "off"
             else:
-                roles = [k for k, seats in drawn.items() if agent is not None and (seats.get(agent.platform) or seats.get(cli))]
-                found[name] = f"seat drawn as {'/'.join(roles)}, no run record" if roles else "no seat"
+                roles = [k for k, seats in drawn.items() if seats.get(name)]
+                found[name] = f"seat drawn as {'/'.join(roles)}, no run record" if roles else "not drawn"
         return found
 
     def agent_results(self) -> None:
@@ -1228,6 +1275,8 @@ class Driver:
         self.vote_waiting(phase="first")  # G-0476: then the plans and the queue decisions (G-0485: it times both itself)
         self._timed("late", lambda: self.vote_waiting(phase="late"))  # the rechecks last
         self.out(f"Slice: loop {loop_s} s, panel {int(self.mono() - panel_from)} s, loop restarts {restarts}")  # G-0483, G-0499
+        for line in judgelog.unasked_lines(self.root):
+            self.out(line)  # G-0684d (RC-07): a refused ask that no later vote re-asked
         self.out(judgelog.counts_line(self.root))  # G-0618: the slice file, not this program only; G-0499: judge runs of the slice so far, with the slow_start and timeout lines
         self.out(self.phases_line())  # G-0485
         self.out(rolerotation.use_line(self.root))  # G-0504: who held a builder, tester or guide seat today
@@ -1453,18 +1502,36 @@ class Driver:
         except Exception:  # noqa: BLE001
             pass
 
+    @staticmethod
+    def worst_case_line(limits, open_mode) -> str:
+        """G-0684b (guide G-0395 ask 4): one fixed line per slice with the worst case of the size class budgets (`taskuu.SIZE_FALLBACK_UU`):
+        one 9+ file task and one plan of `goalpacket.MAX_TASKS` such tasks, without and with `goalfix.MAX_TRIES` fix tries, from the real
+        limits and `budget.task_worst_case_uu`."""
+        from umwayi import goalfix, goalpacket, needsyou, taskuu
+        run, day, n, r, k = limits["per_run"], limits["per_day"], goalpacket.MAX_TASKS, needsyou.MAX_RECHECKS, goalfix.MAX_TRIES
+        big = min(taskuu.SIZE_FALLBACK_UU["9+"], taskuu.CEILING_UU)
+        sizes = ", ".join(f"{c} files {v} UU" for c, v in taskuu.SIZE_FALLBACK_UU.items())
+        return (f"Budget worst case ({'open' if open_mode else 'capped'} mode; task budgets with no history: {sizes}): a task of 9+ files "
+                f"{budget.task_worst_case_uu(big, run, r, open_mode, day)} UU, {budget.task_worst_case_uu(big, run, r, open_mode, day, k)} UU with {k} fix tries; "
+                f"a plan of {n} such tasks {budget.slice_worst_case_uu(big, run, r, open_mode, n, day)} UU, "
+                f"{budget.slice_worst_case_uu(big, run, r, open_mode, n, day, k)} UU with fix tries (per run {run} UU, per day {day} UU, {r} renewals)")
+
     def print_budget_mode(self) -> None:
         """G-0510 (guide G-0371 point 1): one fixed line per slice that says the budget mode, so an open mode is not forgotten. The
         per run ceiling is the owner's `limits.per_run`. A report line never stops the slice."""
         try:
             from umwayi import gapfeed, needsyou, units
             ceiling = units.load(self.root, self.today()).limits["per_run"]
+            self.out(self.worst_case_line(units.load(self.root, self.today()).limits, budget.open_mode(self.root, self.today())))  # G-0684b
             if budget.open_mode(self.root, self.today()):
                 # G-0676v (guide G-0393 ask 1, on purpose): the worst case of the panel's renewals, computed from the real constants
-                task_worst = budget.renewal_worst_case_uu(ceiling, needsyou.MAX_RECHECKS)
+                # G-0684b: the figure counts the task budget too (the old one, renewals times the per run ceiling, left it out)
+                from umwayi import taskuu
+                big = min(taskuu.SIZE_FALLBACK_UU["9+"], taskuu.CEILING_UU)
+                task_worst = budget.task_worst_case_uu(big, ceiling, needsyou.MAX_RECHECKS, True)
                 self.out(f"Budget mode: open (limits.mode in units.yaml); a task may end over its limit by up to one run, "
-                         f"the per run ceiling is {ceiling} UU; worst case of panel renewals: {task_worst} UU for one task "
-                         f"({needsyou.MAX_RECHECKS} renewals of {ceiling} UU), {task_worst * gapfeed.MAX_OPEN} UU for a slice "
+                         f"the per run ceiling is {ceiling} UU; worst case of panel renewals: {task_worst} UU for one task of {big} UU "
+                         f"({needsyou.MAX_RECHECKS + 1} allowances, each ends at most one run of {ceiling} UU over), {task_worst * gapfeed.MAX_OPEN} UU for a slice "
                          f"with {gapfeed.MAX_OPEN} open gap rows")
             else:
                 self.out(f"Budget mode: capped (limits.mode in units.yaml); every counted limit stops a run, "
@@ -2270,6 +2337,8 @@ class Driver:
             for kind, goal, task, who in later:  # G-0453: the rechecks last; they stop when the vote time is used up and go on next slice
                 if not self.vote_time_ok():
                     break
+                if kind == "answer" and self.skip_full_wait(goal, task):  # G-0686d (R2-17): a recheck of a wait whose gap slots are all held changes nothing either
+                    continue
                 done += 1
                 if kind == "plan":
                     vote_plan(goal, who[0], self.vote_time_ok, who[1])
@@ -2316,6 +2385,21 @@ class Driver:
         if not (isinstance(builder, str) and builder):
             return False
         return self.seated(builder) or shadow.platforms_of(self.root, [builder])[0] is not None
+
+    def skip_full_wait(self, goal, task) -> bool:
+        """G-0686d (R2-17, e2e 34: G-M0116 was voted twice by two judges, then `waits for a free gap row`): the recheck loop took votes the first
+        pass already refuses (`gapfeed.cannot_move`). True (with the one fixed line, once per wait) when every gap slot is held. Never raises."""
+        try:
+            from umwayi import gapfeed
+            if gapfeed.cannot_move(str(self.root), goal, task) is None:
+                return False
+            self._answer_skips.append(f"{goal} {task} {gapfeed.WORD_CANNOT_MOVE}")
+            if (goal, task) not in self.__dict__.setdefault("_cannot_move_said", set()):
+                self._cannot_move_said.add((goal, task))
+                self.out(gapfeed.LINE_CANNOT_MOVE % (goal, task, gapfeed.open_count(self.root), gapfeed.MAX_OPEN, gapfeed.holders(self.root)))
+            return True
+        except Exception:  # noqa: BLE001  a help: with a fault the vote is taken as before
+            return False
 
     def silent_retry_due(self, file, goal, task) -> bool:
         """G-0536: True when the newest vote row of this answer is unsettled and silent (a judge gave no verdict: out at its limit, or no
@@ -2723,6 +2807,28 @@ class Driver:
         self.out(LINE_QUEUE_LATER.format(n=skips, m=QUEUE_AGE_SLICES))
         return False
 
+    def wait_for_checks(self, number, running=None) -> bool:
+        """G-0686c (R3-07, e2e34 lines 672-790): a pull request whose checks still run ended the slice open, and its merge waited a whole
+        slice, with 589 s left. While the slice has time left (its deadline is known and more than CI_WAIT_MARGIN_S remain) the panel
+        polls the checks every CI_POLL_S, as a merge queue waits for its required checks, and the caller goes on to the merge step when
+        they end. One line says what is waited for and one line says how long it took. True when the checks still run at the end (or
+        no deadline is known), so the caller passes the pull request over as before."""
+        stop = min((t for t in (getattr(self, "_slice_deadline", None), getattr(self, "_step_until", None)) if t is not None), default=None)
+        if stop is None or self.mono() >= stop - CI_WAIT_MARGIN_S:
+            return True
+        begun = self.mono()
+        stop = min(stop, begun + CI_WAIT_MAX_S + CI_WAIT_MARGIN_S)  # one pull request never takes the whole slice
+        self.out(f"Project {self.p.id}: waiting for the checks of pull request #{number} (pending); the panel merges it when they pass, "
+                 f"{int(stop - begun)} s of the slice are left.")
+        check = running or shadow.ci_running
+        while self.mono() < stop - CI_WAIT_MARGIN_S:
+            self.sleep(CI_POLL_S)
+            if check(str(self.root), number) is not True:
+                self.out(f"Project {self.p.id}: the checks of pull request #{number} ended after {int(self.mono() - begun)} s.")
+                return False
+        self.out(f"Project {self.p.id}: the checks of pull request #{number} still run after {int(self.mono() - begun)} s.")
+        return True
+
     def checks_still_run(self, number, running=None) -> bool:
         """The owner, 2026-12-12: CI takes long, and it is watched in the background while other tasks are built. True
         while a check of the pull request still runs: the caller then passes the pull request over, spends no helper
@@ -2730,9 +2836,10 @@ class Driver:
         `keep` every few minutes with nothing else to do. A pull request GitHub cannot be asked about is not held back
         here: the step after it reads it again and says what is wrong."""
         try:
-            if (running or shadow.ci_running)(str(self.root), number) is True:
+            if (running or shadow.ci_running)(str(self.root), number) is True and self.wait_for_checks(number, running):
                 self.out(f"Project {self.p.id}: the checks of pull request #{number} still run. It is passed over for now "
-                         "and looked at again after the next slice; other work goes on.")
+                         "and looked at again after the next slice; other work goes on."
+                         + (" The panel merges it when the checks pass." if __import__("umwayi.panelbackup", fromlist=["x"]).shadow_on(self.root) else ""))  # G-0687c (R3-19)
                 try:  # G-0501: the loop is not interrupted again for this head in this slice
                     from deploy import panelstep
                     self.__dict__.setdefault("_passed_over", {})[number] = panelstep._gh_head(str(self.root), number)
@@ -3298,12 +3405,28 @@ class Driver:
         except Exception:  # noqa: BLE001  housekeeping never changes a slice
             pass
 
+    def _backup_is_old(self, bid) -> bool:
+        """G-0686e: True when the id `YYYYMMDD-HHMMSS-...` of a panel backup names a time before this slice began (the id is the local time of the
+        backup, as `panelbackup` writes it). An id or a slice start that cannot be read is not old."""
+        try:
+            made = datetime.datetime.strptime(str(bid)[:15], "%Y%m%d-%H%M%S").timestamp()
+            began = getattr(self, "_slice_from", None)
+            return began is not None and made < began
+        except (ValueError, OSError, OverflowError):
+            return False
+
     def purge_panel_backups(self) -> None:
         """G-0631: once per slice, delete the panel's backups older than 30 days, inside `.umwayi/panel-backups` only. It never stops a slice."""
         try:
             from umwayi import panelbackup
+            older = 0
             for bid in panelbackup.seal_changed(self.root):  # G-0646: the state after the change, recorded at the pull
+                if self._backup_is_old(bid):  # G-0686e (R1-10): a backup of an earlier slice is counted, not named
+                    older += 1
+                    continue
                 self.out(f"Project {self.p.id}: panel backup {bid} was sealed (the change is in the files now).")
+            if older:
+                self.out(f"Project {self.p.id}: {older} panel backup(s) made in earlier slices were sealed (the change is in the files now).")
             gone = panelbackup.purge(self.root, datetime.datetime.now())
             if gone:
                 self.out(f"Project {self.p.id}: {gone} panel backup(s) older than {panelbackup.KEEP_DAYS} days were deleted.")

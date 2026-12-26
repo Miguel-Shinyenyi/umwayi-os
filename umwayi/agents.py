@@ -2824,6 +2824,20 @@ class _Run:
             return str(e).rstrip(". ")
         return None
 
+    END_LOG_TRIES, END_LOG_WAIT_S = 3, (1.0, 2.0)  # G-0686d (R2-14)
+
+    def log_end(self, added: str, checked: str, not_done: str) -> str | None:
+        """G-0686d (R2-14, e2e 34: a judge that exited 0 was lost because another command held the logbook lock): the end record of a run is
+        written again after a short wait while the logbook lock is busy (as a client retries a busy lock with a growing wait). Any other
+        reason is returned at once, as `log` does."""
+        why = self.log(added, checked, not_done)
+        for wait in self.END_LOG_WAIT_S[:self.END_LOG_TRIES - 1]:
+            if why is None or "holds the logbook lock" not in why:
+                break
+            time.sleep(wait)
+            why = self.log(added, checked, not_done)
+        return why
+
     @staticmethod
     def result(code: int, lines: list, why: str | None = None) -> Result:
         if why is not None:
@@ -3104,7 +3118,7 @@ class _Run:
     def _bedrock_report(self):
         """G-0548: the usage report of a finished Bedrock run, in the shape `units.reading` takes (token counts by model and type), or None
         when the reply gave none. Token counts only: never a word of the reply."""
-        usage = getattr(self, "route_usage", None)
+        usage = getattr(self, "route_usage", None) or proxyaccess.run_tokens(os.environ, (getattr(self, "budget", None) or {}).get("run"))  # G-0687e (R1-27): a run that printed no count is read from the proxy's own total
         model = self.agent.model
         if isinstance(model, str) and model.startswith(BEDROCK_OPENCODE + "/"):
             model = model.split("/", 1)[1]  # G-0557: the rate rows are keyed by the bare id
@@ -3314,6 +3328,10 @@ class _Run:
         if late is not None:  # another run reserved the room between the check above and this write
             if receiver is not None:
                 receiver.stop()
+            if isinstance(late, str):  # G-0684b: the Bedrock stop line, the same refusal as the check above
+                why = self.log(f"Refused agent {a.name}: {late}", "the limits fitted, then the 5 percent stop was checked again under the ledger lock", "Nothing was started.")
+                code = 3 if late == bedrockgate.NO_READING else 2
+                return self.result(code, [f"agent: {late}. {not_started} (exit {code})"], why)
             trouble.report(root, "budget_race", self.clock())
             text = budget.refused_text(a.name, late)
             why = self.log(text, "the limits fitted, then another run reserved the room before this one was written",
@@ -3352,6 +3370,9 @@ class _Run:
                 f = budget.fit(led, u, a.name, ledger_platform(a), day, cap_uu)
                 if not f.ok:
                     return None, f, given
+                stop = self._bedrock_stop(led) if is_bedrock_route(a) else None  # G-0684b: the 5 percent stop again under the ledger lock, so two starts side by side cannot both pass before either reserves
+                if stop is not None:
+                    return None, stop, given
                 taken = given is not None and given in led.reserves
                 run = given if given is not None and not taken else secrets.token_hex(8)
                 why = self._budget_log(
@@ -3364,6 +3385,13 @@ class _Run:
             return why, None, run
         except UmwayiError as e:
             return str(e).rstrip(". "), None, given
+
+    def _bedrock_stop(self, led) -> str | None:
+        try:
+            readings = credits.read(self.root)
+        except ConfigError:
+            readings = None
+        return bedrockgate.check(readings, led, self.clock(), budget.harness_names(self.root))
 
     def _ask_budget(self, need_uu: int) -> str:
         title = f"Spend up to {need_uu} UU on agent {self.agent.name}?"
@@ -4416,8 +4444,8 @@ class _Run:
                 return self.result(2, [f"Agent {a.name} exited {_exit_text(code)}, but the end could not be logged "
                                        "(exit 2).", line], why)
             return Result(2, [f"Agent {a.name} exited {_exit_text(code)} (exit 2).", line])
-        why = self.log(f"Agent {a.name} exited {_exit_text(code)} after {seconds} s",
-                       "the agent ran with every tool call checked by the layer 9 hook", NOT_LOGGED)
+        why = self.log_end(f"Agent {a.name} exited {_exit_text(code)} after {seconds} s",
+                           "the agent ran with every tool call checked by the layer 9 hook", NOT_LOGGED)
         if why is not None:
             return self.result(2, [f"Agent {a.name} exited {_exit_text(code)}, but the end could not be logged "
                                    "(exit 2)."], why)

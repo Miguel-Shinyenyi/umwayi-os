@@ -64,6 +64,22 @@ def goal_halted(view) -> bool:
     return any(tv.state in HALT_STATES for tv in view.tasks.values())
 
 
+def goal_stuck(root, goal, view) -> bool:
+    """G-0686c (R1-19, e2e34 lines 211-264: G-M0081, G-M0085 and G-M0087 waited on G-M0077, G-M0094 on G-M0091, though neither blocker could
+    start): a goal that is halted (`goal_halted`) or whose next queued task would stop at once for a spent task budget, with no task
+    running or in review, is not working. It holds no file for another goal, as a lock held by a process that cannot run is released
+    (a Kubernetes Lease is taken over once it is not renewed). Reads only; a fault says False, so a goal keeps its files."""
+    if goal_halted(view):
+        return True
+    try:
+        if any(tv.state in BUSY_STATES for tv in view.tasks.values()):
+            return False
+        queued = sorted(t for t, tv in view.tasks.items() if tv.state == "queued")
+        return bool(queued) and gr.task_budget_spent(root, goal, queued[0])
+    except (UmwayiError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 def busy_files(root, goal):
     """[(path, other goal, task)] over the plan files of every running task and every task in review (not merged) of the
     goals other than `goal`. A goal that is stopped is left out. A plan that cannot be read adds nothing. Raises
@@ -109,8 +125,8 @@ def earlier_files(root, goal, views=None):
     for other in sorted(views):
         if other >= goal or views[other].stopped or not views[other].approved or other in held:
             continue
-        if goal_halted(views[other]):
-            continue  # a goal with a failed, stopped or waiting task is halted: its queued tasks do not start, so no one waits for them
+        if goal_stuck(root, other, views[other]):
+            continue  # a goal with a failed, stopped or waiting task is halted (G-0686c: or its next task has no budget left): its queued tasks do not start, so no one waits for them
         for task, tv in sorted(views[other].tasks.items()):
             if tv.state not in WAITING_STATES:
                 continue
@@ -175,6 +191,47 @@ def parallel_line(goal, number, other) -> str:
             "and neither waits for the other")
 
 
+def plan_overlap(root, goal, views=None) -> list:
+    """G-0687b (R2-23, e2e34 lines 343, 344, 441, 468, 491: one change split into four goals that all list umwayi/gapfeed.py): [(other goal,
+    [files up to MAX_NAMED])] for each other goal that is not stopped and still has a queued, running or in review task whose plan files
+    overlap the plan files of `goal`, in goal order. The order rule is the one that already holds at the start (`earlier_conflict`: the lower
+    goal id builds first); this is its plan time view, so the planner and the panel see at once that the two goals are one change. Reads
+    only; never raises, and a plan that cannot be read adds nothing."""
+    try:
+        views = gs.view(root) if views is None else views
+        mine = set()
+        for task in gs.list_tasks(root, goal):
+            mine |= set(held_files(root, goal, task))
+        return plan_overlap_of(root, goal, mine, views)
+    except (UmwayiError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
+def plan_overlap_of(root, goal, mine, views) -> list:
+    """G-0689a (R2-23): `plan_overlap` for a plan that is not recorded yet: `mine` is the set of files (not shared by right, see `counted`) that
+    the plan lists. The same rule as `plan_overlap`; never raises."""
+    try:
+        found = []
+        for other in sorted(views):
+            if other == goal or views[other].stopped:
+                continue
+            theirs = set()
+            for task, tv in views[other].tasks.items():
+                if tv.state in WAITING_STATES:
+                    theirs |= set(held_files(root, other, task))
+            hit = overlap(sorted(mine), theirs) or overlap(sorted(theirs), mine)
+            if hit:
+                found.append((other, hit[:MAX_NAMED]))
+        return found
+    except (UmwayiError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
+def plan_share_line(goal, other, files) -> str:
+    return (f"Plan: goal {goal} and goal {other} change the same file ({', '.join(files)}). They build one after the other, the lower goal id "
+            "first. When they are one change, merge them into one goal.")
+
+
 def skip_line(goal, task, other, otask, files) -> str:
     # Q-1325: the rule is part of the line, so near duplicate goals that share files are seen as ordered, not lost
     return (f"Loop: goal {goal} task {task} waits: its files overlap goal {other} task {otask} "
@@ -190,17 +247,70 @@ HALT_STATES = ("failed", "stopped", "needs owner")  # Q-1325: a goal with such a
 _IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([A-Za-z_][\w.]*)[ \t]+import[ \t]+([^\n#]+)|import[ \t]+([A-Za-z_][\w., \t]*))", re.M)
 
 
+_JS_EXT = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")
+_OTHER_EXT = _JS_EXT + (".go", ".rs")
+# Q-1372: plain text scans, no parser and no tool run (as `go list` or cargo would, but read only). JS and TS: a relative specifier of
+# `import ... from 'x'`, `import 'x'`, `export ... from 'x'` and `require('x')`. Go: the quoted paths of `import`, below the `module` of go.mod.
+# Rust: `mod name;` (a file beside it) and `use crate::a::b` (src/a/b.rs, src/a/b/mod.rs, src/a.rs).
+_JS_SPEC = re.compile(r"""(?:\bfrom|\bimport|\brequire\s*\()\s*['"](\.{1,2}/[^'"\n]*|\.{1,2})['"]""")
+_GO_IMPORT = re.compile(r"^[ \t]*import[ \t]*(?:\(([^)]*)\)|(?:[\w.]+[ \t]+)?\"([^\"\n]+)\")", re.M)
+_GO_QUOTED = re.compile(r"\"([^\"\n]+)\"")
+_RS_MOD = re.compile(r"^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?mod[ \t]+([A-Za-z_]\w*)[ \t]*;", re.M)
+_RS_USE = re.compile(r"^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?use[ \t]+(?:crate|self|super)((?:::[A-Za-z_]\w*)+)", re.M)
+
+
+def _other_imports(root, f, body) -> set:
+    """The repo paths a JS, TS, Go or Rust file imports (Q-1372). Paths that do not exist are named too, as for Python: the caller only
+    compares them with the files another goal writes. A Go package is the folder (an entry that ends with `/`)."""
+    out, here = set(), os.path.dirname(f)
+    if f.endswith(_JS_EXT):
+        for spec in _JS_SPEC.findall(body):
+            base = os.path.normpath(os.path.join(here, spec)).replace("\\", "/")
+            if base.startswith("..") or base == ".":
+                continue
+            if base.endswith(_JS_EXT):
+                out.add(base)
+            else:
+                out |= {base + e for e in _JS_EXT} | {f"{base}/index{e}" for e in _JS_EXT}
+    elif f.endswith(".go"):
+        mod = ""
+        try:
+            with open(os.path.join(str(root), "go.mod"), encoding="utf-8") as fh:
+                m = re.search(r"^module[ \t]+(\S+)", fh.read(20_000), re.M)
+                mod = m.group(1) if m else ""
+        except (OSError, UnicodeDecodeError, ValueError):
+            pass
+        for m in _GO_IMPORT.finditer(body):
+            for path in (_GO_QUOTED.findall(m.group(1)) if m.group(1) is not None else [m.group(2)]):
+                if mod and path.startswith(mod + "/"):
+                    out.add(path[len(mod) + 1:] + "/")
+    else:
+        for name in _RS_MOD.findall(body):
+            stem = here if os.path.basename(f) in ("mod.rs", "lib.rs", "main.rs") else os.path.splitext(f)[0]
+            out |= {os.path.join(stem, name + ".rs"), os.path.join(stem, name, "mod.rs")}
+        src = f.split("/src/")[0] + "/src" if "/src/" in f else ("src" if f.startswith("src/") else "")
+        for path in _RS_USE.findall(body):
+            parts = [p for p in path.split("::") if p]
+            for i in range(1, len(parts) + 1):
+                p = "/".join(parts[:i])
+                out |= {f"{src}/{p}.rs".lstrip("/"), f"{src}/{p}/mod.rs".lstrip("/")}
+    return {p.replace("//", "/") for p in out}
+
+
 def _imports(root, files) -> set:
     """The repo paths the existing Python files of `files` import: `from umwayi import a, b` gives umwayi/a.py and umwayi/b.py; `import
     umwayi.x` gives umwayi/x.py; `from umwayi.x import y` gives umwayi/x.py. Reads only; a file that cannot be read gives nothing."""
     out = set()
     for f in files:
-        if not (isinstance(f, str) and f.endswith(".py")):
+        if not (isinstance(f, str) and f.endswith((".py",) + _OTHER_EXT)):
             continue
         try:
             with open(os.path.join(str(root), f), encoding="utf-8") as fh:
                 body = fh.read(400_000)
         except (OSError, UnicodeDecodeError, ValueError):
+            continue
+        if not f.endswith(".py"):
+            out |= _other_imports(root, f, body)  # Q-1372: JS and TS, Go, Rust
             continue
         for m in _IMPORT.finditer(body):
             if m.group(1):
@@ -241,7 +351,7 @@ def order_map(root, views=None) -> dict:
     try:
         views = gs.view(root) if views is None else views
         rw = {g: _reads_and_writes(root, g, v) for g, v in views.items() if v.approved and not v.stopped}
-        halted = {g for g, v in views.items() if goal_halted(v)}  # RB-11: a halted goal, parked or ended with no PR, holds no file: nobody waits for it
+        halted = {g for g, v in views.items() if goal_stuck(root, g, v)}  # G-0686c (R1-19: was goal_halted) RB-11: a halted goal, parked or ended with no PR, holds no file: nobody waits for it
         edges = {}
         for g, (reads, _w) in rw.items():
             for o, (_r, o_writes) in rw.items():
@@ -273,3 +383,38 @@ def order_map(root, views=None) -> dict:
 def order_line(goal, other, files) -> str:
     return (f"Order: goal {goal} waits for goal {other}: it reads {', '.join(files)}, which goal {other} changes; "
             "modules are built from the core up, a goal after the goals it depends on")
+
+
+def merge_order(root, goals, views=None) -> list:
+    """Q-1373 (owner flow step 4): [(goal, why)] over `goals` (goal ids whose pull request is open), in the order the pull requests merge: a goal
+    after the goal it depends on (`order_map`: it reads files that goal changes, so the core merges first), otherwise by goal id. As a merge
+    queue lands its entries in order and a build graph builds a target after its prerequisites. `why` is a fixed sentence for the log line.
+    A cycle or an unreadable logbook adds no dependency, so the order is by goal id alone. Never raises."""
+    ids = sorted({g for g in goals if isinstance(g, str)})
+    held = order_map(root, views)  # {} on a fault
+    out, done = [], set()
+    while len(out) < len(ids):
+        for g in ids:
+            if g in done:
+                continue
+            need = held.get(g, (None, []))[0]
+            if need in ids and need not in done:
+                continue  # its prerequisite merges first (order_map has no cycle, so one goal is always free)
+            why = (f"it reads {', '.join(held[g][1])}, which goal {need} changes" if need in ids
+                   else "no open goal changes a file it reads, so the goal id decides")
+            out.append((g, why))
+            done.add(g)
+            break
+        else:
+            out.extend((g, "no order could be found, so the goal id decides") for g in ids if g not in done)
+            break
+    return out
+
+
+def merge_line(goal, number, first, why) -> str:
+    """Q-1373: the one fixed line of a merge decision. `first` is the goal that merges before this one (None when this goal goes first)."""
+    if first is None:
+        return (f"Merge order: pull request #{number} of goal {goal} merges first among the open goal pull requests: {why}; "
+                "modules are merged from the core up")
+    return (f"Merge order: pull request #{number} of goal {goal} waits for goal {first}: {why}; "
+            "modules are merged from the core up, a goal after the goals it depends on")

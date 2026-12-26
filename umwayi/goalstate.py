@@ -17,7 +17,8 @@ import hashlib
 import json
 import os
 import re
-from contextlib import contextmanager
+import time
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -155,6 +156,7 @@ REFUSED_LAST_KEY = "refused_last"
 LAST_LINE_MAX = 120
 _LAST_URL = re.compile(r"https?://\S+")
 _LAST_BAD = re.compile(r"[^A-Za-z0-9 _.:=,-]+")
+_LAST_BAD_SLASH = re.compile(r"[^A-Za-z0-9 _.:=,/-]+")  # G-0686e (R1-28): the log line keeps a slash, so `umwayi/codemap.py` is not `umwayi codemap.py`; the stored refusal word (`_LAST_OK`) does not
 _LAST_OK = re.compile(r"[A-Za-z0-9 _.:=,-]{1,120}")
 # Muse try 6, step 18 (Q-0604): how the goal is published. "task" is one pull request per task, as before; "goal" is
 # one pull request for the whole goal. Optional: a goal approved before this key keeps going as "task".
@@ -192,7 +194,7 @@ def _check_refused_requests(v):
     return v
 
 
-def last_line_words(lines, limit=LAST_LINE_MAX):
+def last_line_words(lines, limit=LAST_LINE_MAX, slash=False):
     """G-0543: the last non empty line of the printed lines as plain words: secrets, emails and home paths redacted, links and every
     character outside letters, digits, space and `_.:=,-` dropped, words of 31 or more characters dropped, at most LAST_LINE_MAX
     characters (`limit`, G-0586: 200 for the no commit line). None when nothing is left. Never raises."""
@@ -200,8 +202,9 @@ def last_line_words(lines, limit=LAST_LINE_MAX):
         from umwayi import feedback
         text = next((str(x) for x in reversed(list(lines or [])) if str(x).strip()), "")
         text = _LAST_URL.sub(" ", feedback.redact(text)[0])
-        words = [w for w in _LAST_BAD.sub(" ", text).split() if len(w) <= 30]
-        out = " ".join(words)[:limit].strip()
+        words = [w for w in (_LAST_BAD_SLASH if slash else _LAST_BAD).sub(" ", text).split() if len(w) <= 30]
+        from umwayi import logline
+        out = logline.cut_words(" ".join(words).strip(), limit)  # G-0686e (R1-28): cut at a word, with `...`
         return out or None
     except Exception:  # noqa: BLE001  a log line never fails for this
         return None
@@ -270,8 +273,9 @@ def refused_protected_words(c):
 
 
 def _check_refused_shape(c):
-    if not (isinstance(c, dict) and set(c) == {"task", "rule"} and c["rule"] in gp.SHAPE_RULES
-            and isinstance(c["task"], int) and not isinstance(c["task"], bool) and 1 <= c["task"] <= 999):
+    if not (isinstance(c, dict) and set(c) in ({"task", "rule"}, {"task", "rule", "key"}) and c["rule"] in gp.SHAPE_RULES
+            and isinstance(c["task"], int) and not isinstance(c["task"], bool) and 1 <= c["task"] <= 999
+            and ("key" not in c or (isinstance(c["key"], str) and gp.bad_key_name(c["key"]) == c["key"]))):  # R2-20: the wrong key of a `field` refusal
         raise GoalError("the goal file has the wrong shape")
     return c
 
@@ -279,7 +283,8 @@ def _check_refused_shape(c):
 def refused_shape_words(c):
     """`task 2, rule checks (1 to 8 checks, each one sentence of 10 to 200 characters)`: the task and the shape rule that
     refused it, never the plan's text."""
-    return f"task {c['task']}, rule {c['rule']} ({gp.SHAPE_RULES[c['rule']]})"
+    key = f", wrong or missing key: {c['key']}" if c.get("key") else ""  # R2-20: the name of the key, so the plan can be mended
+    return f"task {c['task']}, rule {c['rule']} ({gp.SHAPE_RULES[c['rule']]}){key}"
 
 
 def refused_context_words(c):
@@ -741,8 +746,57 @@ def task_lock_rel(goal, task) -> str:
     return f".umwayi/task-{goal}-{task}.lock"
 
 
+STALE_TASK_LOCK_S = 21600  # G-0686c (R1-21): a task lock taken longer ago than this (six hours, as `goalclaim.STALE_CLAIM_S`) is not a live run's
+STALE_RELEASES: list = []  # G-0686c: the fixed lines of the locks released as stale; the goal loop says each once (`take_stale_releases`)
+
+
+def take_stale_releases() -> list:
+    """G-0686c: the lines of the stale task locks released since the last call, oldest first. The caller says them."""
+    out = list(STALE_RELEASES)
+    del STALE_RELEASES[:]
+    return out
+
+
+def _stale_task_lock(root, goal, task, pid, alive) -> bool:
+    """G-0686c (R1-21, e2e34 lines 110-117, 165-166: "another umwayi goal run (process 1333)" for a task nobody ran, 25 hours after the
+    claim). True when the lock file names a process that is gone, or when it was taken more than STALE_TASK_LOCK_S ago. A lock that
+    this process holds in its own call stack is never stale (its own pid and a recent time). As a lease that expires (a Kubernetes
+    Lease is taken over when its renew time is old), a lock nobody renewed is let go: the file is unlinked, and the next open makes a
+    new one. A live run holds the old file's flock until it ends and never meets the new one, so only a holder that cannot run is cut loose."""
+    try:
+        age = time.time() - os.stat(Path(root) / task_lock_rel(goal, task)).st_mtime
+    except OSError:
+        return False
+    if pid is not None and not alive:
+        why = f"process {pid} is gone"
+    elif age > STALE_TASK_LOCK_S:
+        why = f"it was taken {int(age // 3600)} h ago, longer than a slice"
+    else:
+        return False
+    try:
+        os.unlink(Path(root) / task_lock_rel(goal, task))
+    except OSError:
+        return False
+    STALE_RELEASES.append(f"Lock: the task lock of goal {goal} task {task} was held by nobody who runs ({why}), so it was released and the task goes on.")
+    return True
+
+
 @contextmanager
 def task_lock(root, goal, task):
+    """G-0686c: `_task_lock_once`, and when it finds the lock busy with a stale holder, the lock is released and taken once more."""
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(_task_lock_once(root, goal, task))
+        except GoalLockBusy:
+            pid, alive = task_holder(root, goal, task)
+            if not _stale_task_lock(root, goal, task, pid, alive):
+                raise
+            stack.enter_context(_task_lock_once(root, goal, task))
+        yield
+
+
+@contextmanager
+def _task_lock_once(root, goal, task):
     """G-0256 (L-03): the one supervisor of one task. A flock on `.umwayi/task-GOAL-TASK.lock`, held by `supervise` for as long
     as it runs that task. Two task runs on one root each hold their own, so a task with a free lock and the state `running` has no
     supervisor, whatever else runs. Never waited for: held means `GoalLockBusy`. The kernel frees it when its holder dies."""
@@ -797,6 +851,32 @@ def task_holder(root, goal, task):
     except OSError:
         return pid, True  # not ours to signal, but it exists
     return pid, True
+
+
+def _parent_of(pid):
+    """G-0689b: the parent process id of `pid` from `/proc/PID/stat` (Linux, so also Modal), or None when it cannot be read. Reads only."""
+    try:
+        with open(f"/proc/{int(pid)}/stat", "rb") as f:
+            return int(f.read(512).rsplit(b")", 1)[1].split()[1])  # fields after the command name: state, ppid
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def holder_is_own_lane(root, goal, task, me=None, parent_of=None) -> bool:
+    """G-0689b (R1-21, e2e34 lines 110-117: "Fix try 1 of 3 starts by itself" then "waits ... another umwayi goal run (process 1333)" for a task
+    that the loop's own build lane was running): True when the process that holds the task lock is this process, or a LANE of this loop, that
+    is a process with the same parent (the driver starts every lane as its own child, `deploy/driver.py` with `lanes`; flock is per open
+    file, so a second open by the same process or a sibling lane meets the lock too). Such a holder is ours: the caller waits for the lane
+    and says so, it is no foreign run. `me` is `(pid, parent pid)` and `parent_of(pid)` the parent lookup (tests). A holder that is gone is
+    not a lane. Reads only."""
+    pid, alive = task_holder(root, goal, task)
+    if pid is None or not alive:
+        return False
+    mine = me if me is not None else (os.getpid(), os.getppid())
+    if pid == mine[0]:
+        return True
+    parent = (parent_of or _parent_of)(pid)
+    return parent is not None and parent == mine[1]
 
 
 def budget_lock_rel(goal) -> str:
@@ -1875,7 +1955,7 @@ def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=N
     approval = None
     queue = None
     if new == "needs owner":
-        deadline = int(now) + g["wait_hours"] * 3600
+        deadline = int(now) + wait_hours_for(root, g) * 3600  # G-0687d: 2 h in shadow mode
         approval = {"kind": "needs-owner", "asked": int(now), "deadline": deadline, "row": None}
         entries.append(approval_requested_entry(when, goal, task, reason, _dt(deadline)))
         queue = (_row_title(goal, task, reason), recommendation or _row_recommendation(task))
@@ -1916,7 +1996,22 @@ def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=N
     return obj
 
 
-PANEL_GRACE_S = 24 * 3600  # G-0646: in shadow mode an ask nobody answered in 24 h goes to the panel for 24 h more before it is denied
+PANEL_GRACE_S = 6 * 3600  # G-0646: in shadow mode an ask nobody answered in 24 h goes to the panel for more time before it is denied; G-0686b (R2-06): 6 h (about 9 slices of ~40 min), not 24 h, so a wait that never clears ends
+
+
+SHADOW_WAIT_HOURS = 2  # G-0687d (owner, chat 2026-12-26): in shadow mode no person answers, so an ask is due in 2 h, not the goal's 24 h (`--wait-hours` default)
+
+
+def wait_hours_for(root, g) -> int:
+    """G-0687d: the hours an ask of this goal may wait: the goal's `wait_hours`, but at most SHADOW_WAIT_HOURS in shadow mode. Never raises."""
+    hours = g["wait_hours"]
+    try:
+        from umwayi import panelbackup
+        if panelbackup.shadow_on(root):
+            return min(hours, SHADOW_WAIT_HOURS)
+    except Exception:  # noqa: BLE001  closed: the goal's own hours
+        pass
+    return hours
 
 
 def grace_s(root) -> int:
@@ -2117,7 +2212,7 @@ def repair(root, *, when, now):
                     dl = _dt_epoch(tv.deadline)
                     title = _row_title(goal, task, tv.reason)
                     row = taskqueue.find_open(root, "decision", title)
-                    fixed["approval"] = {"kind": "needs-owner", "asked": dl - g["wait_hours"] * 3600, "deadline": dl,
+                    fixed["approval"] = {"kind": "needs-owner", "asked": dl - wait_hours_for(root, g) * 3600, "deadline": dl,
                                          "row": row.id if row else None}
                 _run_step("file", _write_file, goal_dir(root, goal) / f"{task}.json", _dump(fixed, MAX_TASK_FILE))
                 done.append(f"{goal} {task} file")

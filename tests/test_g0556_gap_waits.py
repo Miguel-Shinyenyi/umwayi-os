@@ -153,7 +153,8 @@ class ClosedRow(Waits):
         goal = self.closed_gap_goal()
         self.assertTrue(self.hand(goal))
         self.assertEqual(self.given, ["yes"])
-        self.assertEqual(self.out[-1], panelstep.LINE_RETRY % (goal, "T-01", "fix_cap", "aaaaaaaaaaaa"))
+        # R1-24 (G-0689b): the answer line ends with the research cite " Rule: no research needed (rule panel_answer)."
+        self.assertTrue(self.out[-1].startswith(panelstep.LINE_RETRY % (goal, "T-01", "fix_cap", "aaaaaaaaaaaa")), self.out[-1])
         self.assertEqual(needsyou.recheck_count(self.root, goal, "T-01", "fix_cap"), 1)
         self.assertTrue(self.hand(goal))  # the same tip: the panel waits and asks nobody
         self.assertEqual(self.given, ["yes"])
@@ -174,7 +175,7 @@ class ClosedRow(Waits):
         self.assertTrue(self.hand(goal))
         self.assertEqual(self.given[-1], "no")
         self.assertEqual(len(self.given), needsyou.MAX_RECHECKS + 1)
-        self.assertEqual(self.out[-1], panelstep.LINE_NO % (goal, "T-01", "fix_cap", needsyou.MAX_RECHECKS))
+        self.assertTrue(self.out[-1].startswith(panelstep.LINE_NO % (goal, "T-01", "fix_cap", needsyou.MAX_RECHECKS)), self.out[-1])  # R1-24: plus the research cite
         self.assertFalse(any("is left to the owner" in o for o in self.out))
 
     def test_the_vote_path_ends_in_no_with_no_new_vote_once_the_retries_are_used(self):

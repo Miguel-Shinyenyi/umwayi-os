@@ -176,6 +176,20 @@ ALWAYS_VERDICT = "Always end with one verdict line, even when unsure."  # G-0441
 
 
 LINE_CONTEXT = "Panel: judge {agent} has context {c}, code map {m}, main goal {g}."
+LINE_WITHHELD_WHY = ("Panel: the main goal is withheld from a judge whose helper may use what it is sent (a free route or free credits): the data rule "
+                     "(umwayi/datarule.py reads_user_text), kept by the owner's decision. That judge still gets the context, the code map and the research.")  # G-0686d (R2-16): the reason, once per slice
+
+
+def say_withheld_why(root, line, say) -> None:
+    """G-0686d (R2-16, e2e 34: `main goal withheld` for some judges and `yes` for others, with no reason): when `line` says the main goal was
+    withheld, the reason is said once per slice. Never raises."""
+    try:
+        if " main goal withheld" in line:
+            from deploy import judgecache
+            if judgecache.first_said(root, "data-rule", LINE_WITHHELD_WHY):
+                say(LINE_WITHHELD_WHY)
+    except Exception:  # noqa: BLE001  a line never breaks a vote
+        pass
 MAIN_GOAL_WITHHELD = "main goal withheld by the data rule"
 
 
@@ -209,6 +223,7 @@ def context_block(root, agent, cache, say=None) -> str:
         from deploy import judgecache
         if judgecache.first_said(root, agent, line):  # G-0640 (d): once per slice per judge
             say(line)
+            say_withheld_why(root, line, say)  # G-0686d (R2-16)
     try:  # G-0472: the same short block as the queue and plan votes (G-0455) for a helper that takes its prompt as one argv word
         text = judgeprime.cap_data(text, platforms_of(root, [agent])[0]) if text else text
     except Exception:  # noqa: BLE001  a platform that cannot be read leaves the block whole, as before
@@ -312,8 +327,9 @@ def _tail_lines(text) -> list:
     """G-0672 (Q-1353): the last printable lines of a run's output, each through the existing redaction (`scribe.scrub_message`)
     and cut. A line that says nothing after redaction is dropped. Never raises."""
     try:
-        from umwayi import scribe
-        got = [ln for ln in (scribe.scrub_message(x, TAIL_CHARS) for x in str(text or "").splitlines() if x.strip()) if ln.strip()]
+        from umwayi import logline, scribe
+        got = [ln for ln in (logline.cut_words(scribe.scrub_message(x, 10 * TAIL_CHARS), TAIL_CHARS)  # G-0686e (R1-28): cut at a word
+                             for x in str(text or "").splitlines() if x.strip()) if ln.strip()]
         return got[-TAIL_LINES:]
     except Exception:  # noqa: BLE001
         return []
@@ -332,6 +348,8 @@ def _note(why: str, code=None, limit: bool = False, klass=None, refusal=None, sp
         _LAST["klass"] = klass
     if refusal:  # G-0472: what `agent run` itself said when it refused or stopped: fixed words and a return time, never its sentence
         _LAST["words"], _LAST["until"] = refusal.get("words"), refusal.get("until")
+        if refusal.get("cut_h"):
+            _LAST["cut_h"] = refusal["cut_h"]  # G-0686d (R1-22): hours a limit text named beyond the cap, for one fixed line
     if split:  # G-0472: where the seconds went: the primer turn and the ask itself
         _LAST["split"] = dict(split)
 
@@ -1115,6 +1133,8 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
             if name:
                 rolerotation.save(root, seat, name, plat.get(name, ""))
         rolerotation.mark_used(root, "judge", [plat.get(n, "") for n in (*roles.judges, roles.reserve) if n])
+        if roles.reserve:  # G-0686d (R3-17, e2e 34: the reserve column of the seat table was 0 for every helper although a reserve sat in): the reserve seat is counted as its own kind too
+            rolerotation.mark_used(root, "reserve", [plat.get(roles.reserve, "")], [roles.reserve])
     return roles
 
 

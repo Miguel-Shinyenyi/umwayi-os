@@ -31,11 +31,11 @@ class SlowNoCommitTests(unittest.TestCase):
             p = goalwhy.path(root, "G-0001", "T-01")
             return (p.read_text() if p.exists() else ""), out.called
 
-    def test_a_slow_exit_zero_with_no_commit_keeps_the_helper_lines_and_is_not_marked_out(self):
+    def test_a_slow_exit_zero_with_no_commit_keeps_the_helper_lines_and_is_marked_out(self):
         text, marked = self.run_note(900, 0, [f"l{i}" for i in range(50)])
         self.assertIn("ended after 900 s with exit code 0 and no commit", text)
         self.assertIn("helper output: l49", text)
-        self.assertFalse(marked)
+        self.assertTrue(marked)  # G-0686a (R1-06, R3-10): an exit 0 with no change is out after the first such run, whatever its length
 
     def test_a_slow_bad_exit_stays_silent(self):
         text, _ = self.run_note(900, 1, ["boom"])

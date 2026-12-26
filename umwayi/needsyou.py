@@ -71,7 +71,7 @@ TABLE = {
     "worktree_not_clean": (OWNER, "none", "uncommitted work may exist only there"),
     # G-0681b (e2e33: `leftover` and `worktree_cap` waits sat on the owner list in shadow mode): the loop gives back clean worktrees of idle tasks
     # itself (`goalrun` reclaim, its line says so); what it cannot give back goes to a gap row. No person chooses.
-    "worktree_cap": (PANEL, "a gap row for goal creation (`gapfeed.SHADOW_CAUSES` files it under `leftover`); the loop reclaims clean worktrees itself",
+    "worktree_cap": (PANEL, "no gap row (G-0687d): the loop reclaims idle worktrees and queues the task again (`goalloop._requeue_capped`)",
                      "the loop reclaims clean worktrees of idle tasks; a tree that holds work needs a plan, not a person to choose"),
     "broker_lost": (OWNER, "none", "a security control ended"),
     "provenance_not_recorded": (OWNER, "none", "the owner's own setting"),
@@ -162,10 +162,27 @@ def recheck_count(root, goal, task, cause):
         return None
 
 
+SHADOW_FIX_CAP_RETRIES = 2  # G-0686b (e2e34 R1-25, R2-03: `yes as a retry` for a fix_cap task up to 5 times, each retry 3 fix tries of up to 600 UU)
+
+
+def recheck_limit(root, cause) -> int:
+    """G-0686b: how many automatic answers a cause gets. MAX_RECHECKS, except `fix_cap` in shadow mode: each yes starts 3 more fix tries (up to
+    600 UU each) on a task that already failed 3, so the retries are bounded across passes at SHADOW_FIX_CAP_RETRIES; the task then goes back to
+    goal creation as a row (`gapfeed`) or ends as a visible no, never to a person. Never raises."""
+    if cause == "fix_cap":
+        try:
+            from umwayi import panelbackup
+            if panelbackup.shadow_on(root):
+                return SHADOW_FIX_CAP_RETRIES
+        except Exception:  # noqa: BLE001
+            pass
+    return MAX_RECHECKS
+
+
 def recheck_left(root, goal, task, cause) -> bool:
-    """True while fewer than MAX_RECHECKS automatic answers were given for this task and cause. Unreadable: False (the owner)."""
+    """True while fewer than the limit of automatic answers (`recheck_limit`) were given for this task and cause. Unreadable: False (the owner)."""
     n = recheck_count(root, goal, task, cause)
-    return n is not None and n < MAX_RECHECKS
+    return n is not None and n < recheck_limit(root, cause)
 
 
 def done_before(root, goal, task, cause) -> bool:
@@ -398,7 +415,7 @@ def swap_builder(root, goal, task, name) -> bool:
         new["builder"] = name
         gs.write_task(root, goal, task, dict(t, **{gs.ROLES_KEY: new}))
         rolerotation.save(root, "builder", name, _platforms(root).get(name, ""))
-        roleseats.mark(root, "builder", _platforms(root).get(name, ""))  # G-0447
+        roleseats.mark(root, "builder", _platforms(root).get(name, ""), name)  # G-0447; G-0686d: the agent name too
         return True
     except (UmwayiError, OSError, KeyError, TypeError, ValueError):
         return False

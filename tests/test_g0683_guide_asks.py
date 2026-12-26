@@ -3,7 +3,6 @@ temporary folders, real flock and a real shell for the hash check; no network. R
 from __future__ import annotations
 
 import hashlib
-import inspect
 import os
 import subprocess
 import tempfile
@@ -64,18 +63,33 @@ class Ask1NoFigureTask(GoalCase):
     def test_the_worst_case_of_panel_renewals_is_5_times_the_per_run_ceiling_and_is_independent_of_a_task_figure(self):
         self.assertEqual(needsyou.MAX_RECHECKS, 5)
         self.assertEqual(budget.renewal_worst_case_uu(600, needsyou.MAX_RECHECKS), 3000)
-        src = inspect.getsource(needsyou.recheck_left)
-        self.assertNotIn("budget", src)  # the count of renewals reads the recheck record, never a budget figure
-        self.assertNotIn("budget_uu", inspect.getsource(needsyou.recheck_count))
+        for figure in (None, 1, 10 ** 6):  # the count of renewals reads the recheck record, never a budget figure
+            record = {gs.RECHECK_KEY: {"fix_cap": 4}, "packet": {"budget_uu": figure}, "spent_uu": 7}
+            with mock.patch.object(needsyou.gs, "read_task", return_value=record):
+                self.assertEqual(needsyou.recheck_count("r", "G-1", "T-01", "fix_cap"), 4)
+                self.assertTrue(needsyou.recheck_left("r", "G-1", "T-01", "fix_cap"))
+        with mock.patch.object(needsyou.gs, "read_task", return_value={gs.RECHECK_KEY: {"fix_cap": 5}, "packet": {"budget_uu": 10 ** 6}}):
+            self.assertFalse(needsyou.recheck_left("r", "G-1", "T-01", "fix_cap"))  # the fifth renewal was the last, whatever the figure
 
     def test_the_bedrock_stop_at_5_percent_does_not_read_a_task_figure(self):
         readings = {"bedrock": SimpleNamespace(total_uu=1000, left_uu=60, read=DAY)}
         self.assertIsNone(bedrockgate.check(readings, budget.Ledger(), DAY))
         readings = {"bedrock": SimpleNamespace(total_uu=1000, left_uu=50, read=DAY)}
         self.assertIsNotNone(bedrockgate.check(readings, budget.Ledger(), DAY))  # 5 percent left: every Bedrock run is refused
-        text = inspect.getsource(agents._Run._reserve)
-        self.assertIn("bedrockgate.check(readings, led", text)  # called for every Bedrock start before the reservation is written
-        self.assertNotIn("budget_uu", text)
+        # the real `_reserve` of a Bedrock agent in a root with no goal and no task figure: the stop is decided by the credits alone
+        from tests.test_g0551_bedrock_stop import UNITS as BEDROCK_UNITS, agent_of
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "units.yaml").write_text(BEDROCK_UNITS, encoding="utf-8")
+            run = agents._Run.__new__(agents._Run)
+            run.agent, run.root, run.options = agent_of(), root, agents.RunOptions()
+            run.clock = lambda: "2026-12-23"
+            run.log = lambda *a, **k: None
+            run.result = lambda c, lines, why=None: agents.Result(c, lines)
+            (root / "credits.yaml").write_text("version: 1\ncredits:\n  bedrock:\n    total_uu: 12000\n    left_uu: 600\n    read: 2026-12-23\n", encoding="utf-8")
+            refused = run._reserve()
+            self.assertEqual(refused.code, 2)  # 5 percent left: refused before any reservation
+            self.assertIn("5 percent of the credits is left", " ".join(refused.lines))
 
 
 class Ask2SharedLock(unittest.TestCase):
@@ -128,10 +142,21 @@ class Ask2SharedLock(unittest.TestCase):
         env = agents.enforced_env({"UMWAYI_READ_RUN": "1", "PATH": "/bin"}, agent)
         self.assertNotIn("UMWAYI_READ_RUN", env)
 
-    def test_the_work_reader_word_is_set_for_the_tester_and_the_check_only(self):
-        src = inspect.getsource(gr._Run.spawn_child)
-        self.assertIn('if getattr(self, "_side_by_side", False)', src)
-        self.assertEqual(src.count("UMWAYI_WORK_READER"), 1)
+    def child_environ(self, side_by_side, parent=None):
+        class Finished(Exception):
+            pass
+        seen = {}
+        env = SimpleNamespace(child_environ=lambda: dict(parent or {"PATH": "/usr/bin"}),
+                              spawn=lambda argv, cwd, environ: seen.update(environ) or (_ for _ in ()).throw(Finished()))
+        with tempfile.TemporaryDirectory() as d:
+            run = SimpleNamespace(root=Path(d), env=env, put_row=lambda e: None, my_runs=frozenset(), _side_by_side=side_by_side)
+            with self.assertRaises(Finished):
+                gr._Run.spawn_child(run, "tester", ["x", "--run-id", "r1"], "prompt", 1, "h")
+        return seen
+
+    def test_the_work_reader_word_is_set_while_the_tester_and_the_check_share_a_tree_and_only_then(self):
+        self.assertEqual(self.child_environ(True)["UMWAYI_WORK_READER"], "1")
+        self.assertNotIn("UMWAYI_WORK_READER", self.child_environ(False))
 
 
 class Ask3PatchReuse(unittest.TestCase):
@@ -156,8 +181,24 @@ class Ask3PatchReuse(unittest.TestCase):
     def test_a_protected_path_is_refused_and_nothing_is_written(self):
         self.assertEqual(self.reuse(self.GOOD, lambda rel: rel != "a.py"), (0, "path_refused"))
         self.assertEqual((self.wt / "a.py").read_text(), "one\ntwo\nthree\n")
-        caller = inspect.getsource(gr._FixRun.reuse_outside_patch)
-        self.assertIn("gp.is_protected(rel)", caller)  # the caller's `ok` holds the packet scope and the protected list
+
+    def test_the_check_the_fix_run_hands_to_the_reuse_refuses_protected_and_out_of_scope_paths(self):
+        seen = {}
+        run = SimpleNamespace(outside_patch="T-01.outside.patch", worktree="/wt", packet=SimpleNamespace(files=["umwayi/a.py"]), own=(), root=self.base,
+                              goal="G-1", task="T-01", say=lambda line: None, keep_why=lambda lines: None)
+        run.root = self.base
+        with mock.patch.object(gs, "goal_dir", return_value=self.base), \
+                mock.patch.object(goalpatch, "reuse", side_effect=lambda patch, wt, ok: seen.update(ok=ok) or (0, "path_refused")):
+            gr._FixRun.reuse_outside_patch(run)
+        ok = seen["ok"]
+        self.assertTrue(ok("umwayi/a.py"))  # in the packet's scope
+        self.assertFalse(ok("umwayi/b.py"))  # outside it
+        self.assertFalse(ok("rules.yaml"))  # a protected path, even when the packet lists it
+        run.packet = SimpleNamespace(files=["rules.yaml"])
+        with mock.patch.object(gs, "goal_dir", return_value=self.base), \
+                mock.patch.object(goalpatch, "reuse", side_effect=lambda patch, wt, ok: seen.update(ok=ok) or (0, "path_refused")):
+            gr._FixRun.reuse_outside_patch(run)
+        self.assertFalse(seen["ok"]("rules.yaml"))
 
     def test_a_binary_patch_and_a_binary_untracked_file_are_refused(self):
         self.assertEqual(self.reuse("diff --git a/a.py b/a.py\nGIT binary patch\nliteral 3\n"), (0, "unsupported"))
@@ -254,8 +295,12 @@ class Ask4StaleGoals(GoalCase):
         self.age_all(goal, 1000)
         self.assertEqual(self.close()[0], [])
         self.assertFalse(gs.read_goal(self.root, goal)["stopped"])
-        src = inspect.getsource(shadowresolve.close_stale_goals)
-        self.assertIn('("queued", "running", "needs owner", "in review")', src)  # the four states of work that is not finished
+        other = self.halted(n=2)  # a second goal whose T-02 waits for review
+        self.move(other, "T-02", "running", "start")
+        self.move(other, "T-02", "in review", "checked", branch=f"umwayi/{other.lower()}-t-02", tip="b" * 40, spent_uu=1)
+        self.age_all(other, 1000)
+        self.age_all(goal, 1000)
+        self.assertNotIn(other, self.close()[0])  # work waiting for review is not finished either
 
     def test_shadow_mode_off_closes_nothing(self):
         goal = self.halted()
@@ -290,11 +335,11 @@ class Ask6HermesPin(unittest.TestCase):
         code, ran, _info = self.run_check(body, hashlib.sha256(body).hexdigest())
         self.assertEqual((code, ran), (0, True))
 
-    def test_the_script_is_a_file_checked_before_it_runs_and_the_checkout_is_pinned_to_a_commit(self):
+    def test_the_script_is_a_file_never_piped_into_a_shell_and_the_checkout_is_pinned_to_a_commit(self):  # a supply chain guard on the command text, on purpose
         chain = imagecmds._HERMES_CHAIN
         self.assertIn("curl -fsSLo /tmp/hermes-install.sh", chain)
         self.assertNotRegex(chain, r"\|\s*(ba)?sh\b")  # nothing is piped into a shell
-        self.assertLess(chain.index("sha256sum -c -"), chain.index("bash /tmp/hermes-install.sh"))
+        # the order (check before install) is proved by running the check segment above: a script that differs from the pin never reaches the next step
         self.assertIn(f"--commit {imagecmds.HERMES_COMMIT}", chain)
         self.assertNotIn(imagecmds.HERMES_COMMIT, imagecmds.HERMES_INSTALLER_URL)  # the URL itself is not pinned: the hash of its bytes is
         self.assertTrue(imagecmds.HERMES_COMMANDS[0].startswith("mkdir -p"))

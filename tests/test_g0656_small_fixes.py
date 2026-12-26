@@ -79,7 +79,8 @@ class ParallelLineTests(unittest.TestCase):
                 mock.patch.object(goalloop.gs, "view", return_value=views), \
                 mock.patch.object(goalloop, "_running_count", return_value=0):
             self.assertEqual(goalloop._guarded_pick(ctx, st, None, ()), ("G-0001", "T-01"))
-        return said
+        # G-0686c (R2-25): the pick keeps the line in the state; the loop says it after the start began (see tests/test_g0686c_start_publish.py)
+        return [*said, *st.parallel.values()]
 
     def view(self, state, stopped=False):
         return SimpleNamespace(stopped=stopped, tasks={"T-02": SimpleNamespace(state=state)})

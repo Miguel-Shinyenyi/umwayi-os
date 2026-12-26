@@ -57,13 +57,16 @@ def running(login_dir, profile=None, max_calls=bedrockproxy.SLICE_CALLS, run_cal
     folder = workdir or tempfile.mkdtemp(prefix="umwayi-proxy-")
     os.chmod(folder, 0o700)
     usage, stop = os.path.join(folder, "usage.jsonl"), os.path.join(folder, "stop.txt")
+    pub = tempfile.mkdtemp(prefix="umwayi-tokens-")  # G-0687e (R1-27): the one folder the project user may read: the token total of each run word, nothing else
+    os.chmod(pub, 0o755)
+    tokens = os.path.join(pub, "tokens.json")
     if stop_line:
         fd = os.open(stop, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(str(stop_line)[:300])
     token = make_token()
     argv = [sys.executable, "-B", "-m", "deploy.bedrockproxy", "--credentials-dir", os.fspath(login_dir), "--usage-file", usage,
-            "--stop-file", stop, "--max-calls", str(int(max_calls)), "--run-calls", str(int(run_calls))] + (["--profile", profile] if profile else [])
+            "--stop-file", stop, "--tokens-file", tokens, "--max-calls", str(int(max_calls)), "--run-calls", str(int(run_calls))] + (["--profile", profile] if profile else [])
     proc = None
     try:
         try:
@@ -77,8 +80,13 @@ def running(login_dir, profile=None, max_calls=bedrockproxy.SLICE_CALLS, run_cal
         if not m:
             raise ProxyUnavailable(PROBLEM)
         yield {"env": {proxyaccess.URL_ENV: f"http://127.0.0.1:{int(m.group(1))}", proxyaccess.TOKEN_ENV: token}, "usage_file": usage,
-               "stop_file": stop, "slice_cap": int(max_calls), "run_cap": int(run_calls), "token": token}
+               "stop_file": stop, "tokens_file": tokens, "slice_cap": int(max_calls), "run_cap": int(run_calls), "token": token}
     finally:
+        for name in (tokens, tokens + ".tmp"):
+            with contextlib.suppress(OSError):
+                os.remove(name)
+        with contextlib.suppress(OSError):
+            os.rmdir(pub)
         if proc is not None:
             try:
                 proc.terminate()

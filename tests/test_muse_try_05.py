@@ -262,6 +262,7 @@ class Step10ResumeTests(RunCmdCase):
         # the tree is removed and the task starts again; it no longer stops as leftover for an owner step.
         self.start(goal, [])
         self.assertNotEqual(self.task_state(goal), ("needs owner", "leftover"), self.warned)
+        self.assertNotIn("stops as leftover", " ".join(self.warned))  # fails if the old stop returns; the saved patch below is the proof nothing was lost
         from umwayi import goalstate as gs2
         folder = gs2.goal_dir(self.root, goal)
         saved = next(folder.glob("T-01.outside*"))
@@ -288,6 +289,7 @@ class Step10ResumeTests(RunCmdCase):
         # that holds work under a kept name (nothing deleted), so the rerun is no longer stopped as leftover.
         self.start(goal, [])
         self.assertNotEqual(self.task_state(goal), ("needs owner", "leftover"), self.warned)
+        self.assertNotIn("stops as leftover", " ".join(self.warned))
         self.assertTrue([b for b in rs.git(self.root, "branch", "--list").splitlines() if "kept" in b])
 
     def test_answer_yes_after_the_cap_says_go_on_not_rerun(self):
@@ -2181,7 +2183,7 @@ class Step12RepairOpenCodeBuilderTests(Step12Base):
 
 NEW_VIDEO_TEST = ("import unittest\n\n\nclass VideoVp(unittest.TestCase):\n"
                   "    def test_video_flag(self):\n        self.assertTrue(True)\n")
-STATUS_AFTER_CUTOFF = "date: 2026-12-15\npr: none\nwhat: Did the piece.\ntests: none\n"
+STATUS_AFTER_CUTOFF = "date: 2026-12-15\npr: none\nwhat: Did the piece.\ntests: none\n\n" + rs.STORY + "\n"  # G-0688b: a story is required
 
 
 class Step13TestsMissingBlockTests(RunCmdCase):

@@ -56,6 +56,16 @@ MAX_CALLS = SLICE_CALLS  # the old name
 NO_RUN = "-"  # G-0570: the run word of a call with none ("-" is also a legal word; it then shares the one bucket)
 MAX_RUNS = 256  # distinct run words one proxy counts; a harness that rotates words meets the slice cap and then this one
 RUN_SEP = "~"  # the path word is `TOKEN` or `TOKEN~RUN`
+TAIL_BYTES = 4096  # G-0687e (R1-27): the last bytes of an answer that are searched for its token counts (the usage sits at the end)
+_IN_TOK = re.compile(rb'"inputTokens"\s*:\s*([0-9]{1,9})')
+_OUT_TOK = re.compile(rb'"outputTokens"\s*:\s*([0-9]{1,9})')
+
+
+def tokens_of(tail: bytes):
+    """G-0687e (R1-27): `(input, output)` token counts named in the end of a Bedrock answer (a Converse body, or the metadata event of a stream), or
+    None when it names none. Digits only: no other byte of the answer is kept."""
+    a, b = _IN_TOK.findall(tail or b""), _OUT_TOK.findall(tail or b"")
+    return (int(a[-1]), int(b[-1])) if a and b else None
 _RUN = re.compile(r"[A-Za-z0-9_-]{1,40}")
 MAX_BODY = 4 * 1024 * 1024  # the outer limit of any body; the per model cap `body_cap` is lower or equal
 BODY_CAP_MAX = 1024 * 1024  # G-0582: the most one call body may be, whatever the window
@@ -90,6 +100,16 @@ _KEY_ID = re.compile(r"\b(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|ABIA|ACCA)[A-Z0-9
 _SECRET = re.compile(r"(?<![A-Za-z0-9/+=])[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])")
 _AUTH = re.compile(r"(?i)(authorization|x-amz-security-token|x-amz-signature|signature=)\S*[: =]+[^\r\n]*")
 _PASS = ("content-type", "accept", "x-amzn-bedrock-accept")  # the client headers that go on; everything else is dropped
+
+
+def _stderr_line(text) -> None:
+    """G-0686e: one line of the proxy to the run log as `TIME [tag] Bedrock proxy: ...` (`umwayi.logline.tagged`; the tag is `UMWAYI_LOG_TAG`, set by the container). A fault in the form never loses the line."""
+    try:
+        from umwayi import logline
+        text = logline.tagged(text, os.environ.get("UMWAYI_LOG_TAG") or "")
+    except Exception:  # noqa: BLE001
+        pass
+    sys.stderr.write(str(text) + "\n")
 
 
 class ProxyError(Exception):
@@ -281,7 +301,7 @@ class Proxy:
     """The state and the rules. `upstream` is `(host, port, use_tls)`; the default is the real Bedrock host. The tests pass a local server."""
 
     def __init__(self, access, secret, local_token, usage_file=None, stop_file=None, max_calls=SLICE_CALLS, models=None, upstream=None,
-                 session_token=None, clock=time.time, log=None, run_calls=RUN_CALLS, fold_s=None):
+                 session_token=None, clock=time.time, log=None, run_calls=RUN_CALLS, fold_s=None, tokens_file=None):
         self.access, self.secret, self.session_token = access, secret, session_token
         self.local_token = local_token
         self.usage_file, self.stop_file = usage_file, stop_file
@@ -295,8 +315,10 @@ class Proxy:
         self.lock = threading.Lock()
         self.upstream = upstream or (HOST, 443, True)
         self.clock = clock
-        self._log = log or (lambda text: sys.stderr.write(text + "\n"))
+        self._log = log or _stderr_line  # G-0686e (R1-07, R2-30, R3-15): a line to the run log has the time first and the project tag, as every other line of the slice
         self.models = tuple(models) if models is not None else _models()
+        self.tokens_file = tokens_file  # G-0687e (R1-27): the token total of each run word, in a folder the project user can read (the usage file is root only)
+        self.tokens = {}
         self.fd = None
         if usage_file:
             self.fd = os.open(os.fspath(usage_file), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -382,8 +404,29 @@ class Proxy:
             return "Bedrock proxy: the stop file cannot be read, so the proxy stops"
         return text or "Bedrock proxy: stop"
 
-    def record(self, model, op, status, n_in, n_out, run=None):
+    def write_tokens(self, run, counts):
+        """G-0687e (R1-27): add one answer's `(input, output)` tokens to the total of its run word and write the whole table (`{"RUN": [in, out]}`: run
+        words and counts only, no key, no token, no path) with a rename, mode 0644. A fault is ignored: the run is then settled at the unknown worst case, as before."""
+        if not self.tokens_file or not counts or not isinstance(run, str) or run == NO_RUN or not _RUN.fullmatch(run):
+            return
+        if run not in self.tokens and len(self.tokens) >= MAX_RUNS:
+            return
+        old = self.tokens.get(run, [0, 0])
+        self.tokens[run] = [old[0] + counts[0], old[1] + counts[1]]
+        tmp = os.fspath(self.tokens_file) + ".tmp"
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+            with os.fdopen(fd, "w", encoding="ascii") as f:
+                f.write(json.dumps(self.tokens, sort_keys=True))
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, os.fspath(self.tokens_file))
+        except OSError:
+            pass
+
+    def record(self, model, op, status, n_in, n_out, run=None, counts=None):
         with self.lock:
+            if status < 400:
+                self.write_tokens(run, counts)
             self.bytes_in += n_in
             self.bytes_out += n_out
             if self.fd is not None:
@@ -512,7 +555,7 @@ def make_handler(proxy: Proxy):
             tag = proxy.late_label(getattr(proxy.local, "number", proxy.calls), run, proxy.label_of(self.path))  # G-0681f: the time is read when a line is written, not when the call began
             wire = "/" + self.path[len(PREFIX):].partition("/")[2]
             sent = {k.lower(): v for k, v in self.headers.items()}
-            status, n_out, err = 502, 0, b""
+            status, n_out, err, tail = 502, 0, b"", b""
             written = False  # G-0609: the usage line goes down BEFORE the reply is complete, so a crash after the reply never loses a count
             try:
                 host, port, tls = proxy.upstream
@@ -532,11 +575,12 @@ def make_handler(proxy: Proxy):
                     if not chunk:
                         break
                     n_out += len(chunk)
+                    tail = (tail + chunk)[-TAIL_BYTES:]
                     if status >= 400 and len(err) < ERR_READ:
                         err += chunk[:ERR_READ - len(err)]
                     self.wfile.write(b"%x\r\n" % len(chunk) + chunk + b"\r\n")
                     self.wfile.flush()
-                proxy.record(model, op, status, len(body), n_out, run)
+                proxy.record(model, op, status, len(body), n_out, run, tokens_of(tail))
                 written = True
                 self.wfile.write(b"0\r\n\r\n")
                 conn.close()
@@ -574,6 +618,7 @@ def main(argv=None, stdin=None, stdout=None) -> int:
     ap.add_argument("--profile", default="default")
     ap.add_argument("--usage-file", required=True)
     ap.add_argument("--stop-file", default=None)
+    ap.add_argument("--tokens-file", default=None)  # G-0687e (R1-27)
     ap.add_argument("--max-calls", type=int, default=SLICE_CALLS)
     ap.add_argument("--run-calls", type=int, default=RUN_CALLS)
     args = ap.parse_args(argv)
@@ -588,7 +633,7 @@ def main(argv=None, stdin=None, stdout=None) -> int:
         sys.stderr.write(str(e) + "\n")
         return 2
     proxy = Proxy(access, secret, local_token, usage_file=args.usage_file, stop_file=args.stop_file, max_calls=max(1, args.max_calls), run_calls=max(1, args.run_calls),
-                  session_token=session)
+                  session_token=session, tokens_file=args.tokens_file)
     server = serve(proxy, 0, ready=lambda port: (stdout.write(LISTEN_LINE % port + "\n"), stdout.flush()))
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown, daemon=True).start())
     try:

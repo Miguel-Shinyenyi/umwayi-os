@@ -80,7 +80,8 @@ class OffCliTests(unittest.TestCase):
         env = {clienable.env_name("muse"): "0"}
         with mock.patch("umwayi.agents.load", return_value=rows):
             lines = roleseats.skip_lines("/x", ["u-muse-build", "u-codex-build"], now=1, environ=env)
-        self.assertEqual(lines, ["Draw: u-muse-build skipped: the CLI is switched off"])
+        # G-0686d (R1-08): the line says who switched the CLI off
+        self.assertEqual(lines, ["Draw: u-muse-build skipped: the CLI is switched off (by the owner's switch UMWAYI_CLI_MUSE=0)"])
 
     def pick(self, off, goal_builder="a-build"):
         mk = lambda n, p: SimpleNamespace(name=n, platform=p, writes=True)  # noqa: E731
@@ -98,7 +99,7 @@ class OffCliTests(unittest.TestCase):
     def test_the_fix_try_rotation_skips_a_switched_off_cli(self):
         got, said = self.pick({"b-build"})
         self.assertEqual(got, "c-build")  # b-build (muse) is next in file order but its CLI is off
-        self.assertEqual(said, ["Draw: b-build skipped: the CLI is switched off"])
+        self.assertEqual(said, ["Draw: b-build skipped: the CLI is switched off (by the owner's switch)"])  # G-0686d (R1-08)
 
     def test_without_the_switch_the_next_builder_is_taken(self):
         self.assertEqual(self.pick(set())[0], "b-build")

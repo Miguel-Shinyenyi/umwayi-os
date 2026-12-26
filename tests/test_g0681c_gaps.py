@@ -6,6 +6,7 @@ no attempt), and a lease with a timeout (a holder that does not renew loses its 
 from unittest import mock
 
 from tests.test_g0641_gap_deadlock import Deadlock
+from tests.test_g0536_answer_seat import Wired
 from tests.test_g0556_gap_waits import fill
 from umwayi import gapfeed, goal as gl, goalloop, goalstate as gs, roundloop, taskqueue
 
@@ -142,11 +143,46 @@ class RefillBudgetHold(Base):
     def test_the_hold_is_the_spent_task_rule_not_the_budget_block(self):
         """B9: `Refill: ... would pass its task budget` for G-M0094 comes from `task_budget_spent` (G-0666a): in open mode a task with nothing
         left stops at once (`task_cap_crossed`), so it waits for the panel's allowance. `budget_block` itself is silent in open mode."""
-        from umwayi import goalrun
-        import inspect
-        src = inspect.getsource(goalrun.budget_block)
-        self.assertIn("if budget.open_mode(root):\n        return None", src)
-        self.assertIn("spent >= total", inspect.getsource(goalrun.task_budget_spent))
+        from umwayi import budget, goalrun
+        goal = self.new_wait()
+        with mock.patch.object(budget, "open_mode", return_value=True):
+            self.assertIsNone(goalrun.budget_block(self.root, goal, "T-01"))  # budget_block itself is silent in open mode
+            t = gs.read_task(self.root, goal, "T-01")
+            total = t["packet"].get("budget_uu")
+            self.assertIsInstance(total, int)
+            with mock.patch.object(gs, "read_task", return_value=dict(t, spent_uu=total)):
+                self.assertTrue(goalrun.task_budget_spent(self.root, goal, "T-01"))  # nothing left: the hold
+            with mock.patch.object(gs, "read_task", return_value=dict(t, spent_uu=total - 1)):
+                self.assertFalse(goalrun.task_budget_spent(self.root, goal, "T-01"))  # one UU left: no hold
+        with mock.patch.object(budget, "open_mode", return_value=False):
+            self.assertFalse(goalrun.task_budget_spent(self.root, goal, "T-01"))  # outside open mode this hold is not used
+
+
+class DriverBeforeVote(Wired):
+    """RC-15: the driver asks `gapfeed.cannot_move` before it takes a vote: a full wait is skipped with one line and no judge is run."""
+
+    def run_with(self, full):
+        with mock.patch.object(gapfeed, "cannot_move", return_value=full):
+            self.d.vote_waiting(answer=self.answer, phase="answers")
+        return getattr(self.d, "_answer_skips", [])
+
+    def skip_lines(self):
+        return [l for l in self.out if l.startswith("Vote skipped: goal G-0007 task T-01")]
+
+    def test_a_wait_with_every_slot_held_is_skipped_and_never_voted(self):
+        self.assertEqual(self.run_with("gap_slots_full"), ["G-0007 T-01 gap_slots_full"])
+        self.assertEqual(self.asked, [])  # no vote was asked
+        self.assertEqual(len(self.skip_lines()), 1)
+
+    def test_the_skip_line_is_said_once_for_a_wait(self):
+        self.run_with("gap_slots_full")
+        self.run_with("gap_slots_full")
+        self.assertEqual(len(self.skip_lines()), 1)
+
+    def test_a_wait_that_can_move_is_voted(self):
+        self.assertEqual(self.run_with(None), [])
+        self.assertEqual(self.asked, [("G-0007", "T-01")])
+        self.assertEqual(self.skip_lines(), [])
 
 
 class Rows(Base):
@@ -166,12 +202,6 @@ class Rows(Base):
     def test_rc15_with_a_free_slot_the_vote_is_taken(self):
         goal, task = self.wait()
         self.assertIsNone(gapfeed.cannot_move(self.root, goal, task))
-
-    def test_rc15_the_driver_checks_before_the_vote(self):
-        from pathlib import Path
-        from deploy import driver
-        src = Path(driver.__file__).read_text(encoding="utf-8")
-        self.assertLess(src.index("gapfeed.cannot_move("), src.index("if vote_answer(goal, task, builder, hold)"))
 
     def test_rb26_the_oldest_waiting_task_gets_the_freed_slot(self):
         fill(self.root, self.when)

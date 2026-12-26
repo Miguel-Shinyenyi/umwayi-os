@@ -150,16 +150,20 @@ class StatusTests(StatusCase):
 class GoldenTests(StatusCase):
     def five_goals(self):
         # 1 a plan that waits, 2 a task that needs the owner, 3 a running task, 4 in review, 5 stopped
-        g1 = self.g_start()
-        g2 = self.g_approved()
+        g1 = self.g_zone()  # G-0689a: each goal has plan files of its own, so no plan is asked for twice
+        g2 = self.g_zone()
+        self.assertEqual(self.g_approve(g2), 0, self.err)
         gs.change_state(self.root, g2, "T-01", "needs owner", "busy", when=self.when, now=self.clock())
-        g4 = self.g_approved()
+        g4 = self.g_zone()
+        self.assertEqual(self.g_approve(g4), 0, self.err)
         gs.change_state(self.root, g4, "T-01", "running", "start", when=self.when, now=self.clock())
         gs.change_state(self.root, g4, "T-01", "in review", "checked", when=self.when, now=self.clock(),
                         branch=f"umwayi/{g4.lower()}-t-01", tip="b" * 40, spent_uu=17)
-        g5 = self.g_approved()
+        g5 = self.g_zone()
+        self.assertEqual(self.g_approve(g5), 0, self.err)
         gs.stop_goal(self.root, g5, "owner", when=self.when, now=self.clock(), queued_too=True)
-        g3 = self.g_approved()
+        g3 = self.g_zone()
+        self.assertEqual(self.g_approve(g3), 0, self.err)
         gs.change_state(self.root, g3, "T-01", "running", "start", when=self.when, now=self.clock(), role="builder",
                         agent="claude-build", cap_uu=30, base="a" * 40)
         w = goallog.Writer(gs.events_path(self.root, g3, "T-01"), self.clock).open()

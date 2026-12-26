@@ -2,6 +2,7 @@
 into the guide's planning prompt and the panel's vote prompts. Never a reply, an account or a path. Fakes only."""
 import json
 import os
+import shutil
 import tempfile
 import types
 import unittest
@@ -153,7 +154,7 @@ class PromptTests(unittest.TestCase):
 
     def test_a_root_with_no_record_changes_neither_prompt(self):
         empty = Path(tempfile.mkdtemp(prefix="umwayi-fc04-"))
-        self.addCleanup(lambda: os.rmdir(empty))
+        self.addCleanup(shutil.rmtree, empty, True)  # the judge cache (G-0640) now writes .umwayi/judge-cache.json in the root, so rmdir failed
         seen = []
         panelstep._vote_text(empty, "the plan of goal G-1", "Accept only when small.", panel.Roles("a", ("b", "c")),
                              lambda root, agent, prompt, *a, **kw: seen.append(prompt) or "", data="plan")

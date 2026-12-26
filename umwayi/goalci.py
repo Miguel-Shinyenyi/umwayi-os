@@ -43,6 +43,7 @@ import dataclasses
 import json
 import re
 import shutil
+import time
 
 from umwayi import fsutil, ghwhy, goal as gl, goalfix, goalgit as gg, goallog, goalpacket as gp, goalpr, goalpublish, goalpush
 from umwayi import goalrun as gr, goalstate as gs, kill, logbook
@@ -260,6 +261,14 @@ def test_names(log):
 
 
 # ----------------------------------------------------------------------------------------------- the records
+
+
+def _cap_who(ctx) -> str:
+    """G-0687b: the end of the cap line. With an owner the task needs the owner. In shadow mode nobody reads it: the task goes back to
+    goal creation as a gap row (as `goal fix` does there, `LINE_CAP_SHADOW`) and the panel handles it."""
+    if gl._shadow_run(ctx):
+        return "this task builds no more by itself: the panel handles it as a gap row (cause fix_cap), nothing is asked of you."
+    return "the task needs you (cause fix_cap)."
 
 
 def _published(ctx):
@@ -512,7 +521,34 @@ def one_of(root, kind, mine):
         return mine
     key = (str(root), kind)
     _TURNS[key] = n = _TURNS.get(key, -1) + 1
-    return [sorted(mine, key=lambda m: m[2])[n % len(mine)]]
+    return [by_merge_order(root, mine)[n % len(mine)]]
+
+
+def by_merge_order(root, mine):
+    """Q-1373: the entries of `_published` in merge order (module order core up, then goal id, then number): `goalfiles.merge_order`. Before
+    this the order was the pull request number alone, which is the order the pull requests were opened, not the order of the modules."""
+    from umwayi import goalfiles  # late: goalfiles imports goalrun, and goalrun imports this module
+
+    rank = {g: i for i, (g, _why) in enumerate(goalfiles.merge_order(root, {m[0] for m in mine}))}
+    return sorted(mine, key=lambda m: (rank.get(m[0], len(rank)), m[2]))
+
+
+def merge_notes(root, mine, why):
+    """Q-1373: one fixed line per merge decision, said once per goal, pull request and place in the order, when pull requests of more than one
+    goal are open. `why(cause, line)` says it. Reads only; never raises."""
+    try:
+        from umwayi import goalfiles  # late, as in by_merge_order
+
+        order = goalfiles.merge_order(root, {m[0] for m in mine})
+        if len(order) < 2:
+            return
+        number = {m[0]: m[2] for m in sorted(mine, key=lambda m: m[2])}
+        first = None
+        for goal, reason in order:
+            why(f"merge_order_{goal}_{number[goal]}_{first}", goalfiles.merge_line(goal, number[goal], first, reason))
+            first = first or goal
+    except Exception:  # noqa: BLE001  a notice never stops the CI step
+        return
 
 
 class GateUnreadable(UmwayiError):
@@ -578,6 +614,10 @@ def _killed(ctx):
     return kill.stopped(kill.state(ctx.root))
 
 
+_CI_FIRST: dict = {}  # G-0686c (R3-07): (pull request, head) -> the monotonic time of the first look at its unfinished CI
+CI_SAY_EVERY_S = 300  # G-0686c: the unfinished CI of one pull request is said again only after this many seconds
+
+
 def once(say, said, cause, number, head, line):
     """Says `line` unless `said` already has this cause for this pull request and head."""
     key = (cause, number, head)
@@ -635,6 +675,7 @@ def _step(ctx, say, held, repair_s, said, at):
              f"CI waits: pull request {numbers(published)} of a task in review is not open on {repo}, so no CI is read.")
         return False
     mine = _collapse_goal_pulls(ctx, mine)
+    merge_notes(ctx.root, mine, lambda cause, line: once(say, said, cause, numbers(mine), None, line))  # Q-1373
     mine = one_of(ctx.root, "ci", mine)
     if len(mine) != 1:
         once(say, said, "ci_two", numbers(mine), None,
@@ -715,7 +756,14 @@ def _step(ctx, say, held, repair_s, said, at):
         why("ci_no_run", f"CI waits: pull request #{number} has no CI run for its head, apart from skipped ones.")
         return False
     if any(r["status"] != "completed" for r in runs):
-        why("ci_going", f"CI waits: a CI run of pull request #{number} is not finished.")
+        # G-0686c (R3-07, e2e34 lines 672-675): the line came three times in 14 s with no check and no time. It names the runs
+        # that are pending and the time since the first look, and is said again only each CI_SAY_EVERY_S, not at every pass.
+        pending = sorted({str(r.get("workflowName") or "a workflow") for r in runs if r["status"] != "completed"})
+        first = _CI_FIRST.setdefault((number, head), time.monotonic())
+        gone = int(time.monotonic() - first)
+        once(say, said, "ci_going", number, f"{head}:{gone // CI_SAY_EVERY_S}",
+             f"CI waits: a CI run of pull request #{number} is not finished (pending: {', '.join(pending)}; first looked at "
+             f"{gone} s ago). The panel merges it when the checks pass.")
         return False
     again = None  # the run of the rerun, once GitHub shows its new attempt
     if rerun is not None and not refused:
@@ -954,7 +1002,7 @@ def _second_goal_failure(ctx, say, held, said, gh, repo, goal, task, number, bra
         return True
     if word == "cap":
         say(f"CI: the fix try of goal {goal} task {task} failed. The cap of {goalfix.MAX_TRIES} failed tries is "
-            "reached, so the task needs you (cause fix_cap).")
+            "reached, so " + _cap_who(ctx))
         return True
     say(f"CI: the fix try of goal {goal} task {task} ended as {word or 'unknown'}.")
     return True
@@ -1035,7 +1083,7 @@ def _second_failure(ctx, say, held, said, gh, repo, goal, task, number, branch, 
         own = goalfix.last_cause(gl._events(ctx, goal, task)[0])  # the try's own cause, not the cap that hides it
         if own:
             say(f"CI: the fix try of goal {goal} task {task} failed ({own}). The cap of {goalfix.MAX_TRIES} failed "
-                "tries is reached, so the task needs you (cause fix_cap).")
+                "tries is reached, so " + _cap_who(ctx))
             return True
     say(f"CI: the fix try of goal {goal} task {task} ended as {o.state or 'unknown'} ({o.word or 'unknown'}).")
     return True

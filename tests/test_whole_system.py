@@ -665,10 +665,6 @@ class SupportTests(unittest.TestCase):
             w.wait_for(lambda c: c.get("event") == "tool", "a new tool call", timeout=0.5, since=time.time())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 # ---------------------------------------------------------------------------------------------------- W9.10: umwayi goal
 
 from tests.goal import wholesupport as gw  # noqa: E402
@@ -1135,3 +1131,7 @@ class GoalWholeSystemTests(unittest.TestCase):
 
 
 from pathlib import Path  # noqa: E402
+
+
+if __name__ == "__main__":
+    unittest.main()

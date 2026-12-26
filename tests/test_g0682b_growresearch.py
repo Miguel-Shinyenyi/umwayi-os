@@ -185,7 +185,7 @@ class Orient(unittest.TestCase):
         with mock.patch.dict(os.environ, ON):
             text = orient._research(self.root)
         self.assertIn(basket["id"], text)
-        self.assertLess(text.index(basket["id"]) if basket["id"] in text else 0, 10 ** 6)
+        self.assertGreater(text.index(basket["id"]), text.index(till["id"]))  # the module's item comes last: the best fit is read nearest the task
         self.assertEqual(research.matching(self.root, research.current_topic(GOAL))[-1]["id"], basket["id"])
         self.assertNotEqual(till["id"], basket["id"])
 

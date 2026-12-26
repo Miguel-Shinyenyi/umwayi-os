@@ -94,7 +94,7 @@ The slice summary has one more line since G-0484: `Goal PR cost: G-M0011 T-01 62
 
 Guide review G-0371 point 1, built in G-0510.
 
-Every slice prints `Budget mode: open ...` or `Budget mode: capped ...` as a fixed line. The open line also states the worst case of the panel's renewals (`needsyou.MAX_RECHECKS` times `limits.per_run` for one task, times `gapfeed.MAX_OPEN` for a slice with that many open gap rows; 3000 and 15000 UU at 600 UU).
+Every slice prints `Budget mode: open ...` or `Budget mode: capped ...` as a fixed line. The open line also states the worst case of the panel's renewals (G-0684b: `budget.task_worst_case_uu` for a 9+ file task of 500 UU, `needsyou.MAX_RECHECKS` + 1 allowances that each end at most one `limits.per_run` run over, times `gapfeed.MAX_OPEN` for a slice with that many open gap rows; 6594 and 32970 UU at 600 UU. The first figure of G-0676v, renewals times `limits.per_run` = 3000, left the task budget out). A second fixed line, `Budget worst case ...`, says the figures by size class for a plan of 8 tasks, without and with 3 fix tries, in both modes.
 
 The day cap judges `budget.metered`: measured spend, plus unknown runs (a run with no reading is charged at its declared price, `limits.unknown_worst_case`), plus work in flight. Declared estimates are printed apart and do not count. An unmetered helper therefore reaches the cap after a bounded number of runs. With `limits.mode: open` in the owner's `units.yaml`:
 
