@@ -2987,6 +2987,16 @@
    "seconds": 6.1,
    "shard": 5
   },
+  "tests/test_g0705j_dirty_stage.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 7
+  },
+  "tests/test_g0705j_logbook_hold.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 6
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 3
@@ -3026,6 +3036,11 @@
   "tests/test_goalconflict_wording.py": {
    "seconds": 0.0,
    "shard": 3
+  },
+  "tests/test_goaldocs_archive_lossless.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 8
   },
   "tests/test_goalloop_conflict_try.py": {
    "seconds": 14.2,

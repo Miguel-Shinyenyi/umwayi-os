@@ -146,8 +146,28 @@ class OwnerCauseTests(Case):
         self.assertIn("stale 1 (the loop queues the task again when the root is current)", got[0])
 
     def test_every_reason_word_has_a_reader(self):
+        """Q-1457: drive each `needs owner` reason word through the flow count and read the line the owner would see (not a mapping check)."""
         from umwayi import goalpacket
-        self.assertEqual(set(goalpacket.REASONS["needs owner"]) - set(driver.Driver.OWNER_WHO), set())
+        kept = {"ask", "config"}  # a named action (money, keys, publish, push to main) or a sign in stays with the user: the line says so
+        for word in goalpacket.REASONS["needs owner"]:
+            with self.subTest(word=word):
+                self.out.clear()
+                d = self.make()
+                state = rootstate.RootState(False, 0, (), {("G", "T-0"): "needs owner"}, (), task_reasons={("G", "T-0"): word})
+                with mock.patch.object(rootstate, "read", lambda r, day: state), mock.patch.object(gapfeed, "failed_tries", lambda r, g, t: 0):
+                    d.flow_counts()
+                got = [line for line in self.out if "Needs owner by cause, 1 task(s)" in line]
+                self.assertEqual(len(got), 1, self.out)
+                self.assertNotIn("no reader names this cause", got[0])
+                self.assertIn(f"{word} 1 ({driver.Driver.OWNER_WHO[word]})", got[0])
+                self.assertEqual("stays with the user" in driver.Driver.OWNER_WHO[word] or "a named action" in driver.Driver.OWNER_WHO[word],
+                                 word in kept, driver.Driver.OWNER_WHO[word])
+        self.out.clear()
+        d = self.make()
+        state = rootstate.RootState(False, 0, (), {("G", "T-0"): "needs owner"}, (), task_reasons={("G", "T-0"): "made_up_word"})
+        with mock.patch.object(rootstate, "read", lambda r, day: state), mock.patch.object(gapfeed, "failed_tries", lambda r, g, t: 0):
+            d.flow_counts()
+        self.assertTrue([line for line in self.out if "made_up_word 1 (no reader names this cause; it is a gap)" in line], self.out)
 
 
 if __name__ == "__main__":

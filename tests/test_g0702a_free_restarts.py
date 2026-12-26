@@ -60,18 +60,19 @@ class FreeRestarts(FixCase):
                 gr.run_fix_try(self.env, goal, T1)
         self.assertEqual(waits, [gr.FREE_WAIT_S * 2 ** i for i in range(gr.FREE_RESTARTS)])
 
+    def test_a_usage_limit_end_is_never_turned_into_a_counted_failed_try(self):
+        """Q-1457 (was a membership check of FREE_NOT_RESTARTS): drive run_fix_try past the free count. A usage limit end makes no free restart
+        and no failed try (owner: swaps only on usage limits). The control, a non limit cause that does count, is the first test of this class."""
+        goal = self.failed_task()
+        for _ in range(gr.FREE_RESTARTS + 2):
+            self.assertEqual(self.one(goal, "usage_limit").word, "usage_limit")
+        self.assertEqual(self.kinds(goal), [])
+        self.assertEqual(gf.failed_tries(self.log(goal)), 0)
+
     def test_a_kill_or_a_passed_try_is_no_restart(self):
         goal = self.failed_task()
         self.one(goal, "kill_switch")
         self.assertEqual(self.kinds(goal), [])
-
-
-class UsageLimitIsNotAFreeRestart(unittest.TestCase):
-    """A usage limit swap is not a restart that the free count may carry to the fix cap (owner: swaps only on usage limits)."""
-
-    def test_usage_limit_is_in_the_list_of_ends_the_free_count_skips(self):
-        from umwayi import goalrun
-        self.assertIn("usage_limit", goalrun.FREE_NOT_RESTARTS)
 
 
 if __name__ == "__main__":

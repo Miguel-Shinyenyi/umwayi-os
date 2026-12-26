@@ -7126,10 +7126,28 @@ class _FixRun(_Run):
                         "same name) beside the task file, and the tree is made again from the task branch.")
                 self.say(said)
                 self.keep_why([said])
+                self.stage_note(name)
                 self.scope_note(dirty, name)
                 return
         self.bound_not_clean()
         self.finish("worktree_not_clean")
+
+    BUILDER_STAGE_REASONS = ("builder", "outcome", "scope", "timeout", "stalled", "looping", "empty", "budget", "readonly")  # a try that ended in or after the builder step
+
+    def stage_note(self, name):
+        """G-0705j (E36-10, e2e36: `not clean ... (kind: modified)` then `outside-2` and `outside-3`): name the stage that left the tree dirty. A
+        fake builder run on a real worktree leaves its files uncommitted when it ends before `git commit` (reason `builder`); a tester run that
+        fails leaves the tree clean. So the writer is the builder step of the earlier failed try, not a stage between the tries. One fixed
+        line, a word and a patch name, never a path or a content. Never raises."""
+        try:
+            reason = self.fix.get("reason")
+            stage = "builder step" if reason in self.BUILDER_STAGE_REASONS else "step"
+            said = (f"Goal {self.goal} task {self.task}: the changes in {name} were left by the {stage} of the earlier failed try "
+                    f"(reason {reason}).")
+            self.say(said)
+            self.keep_why([said])
+        except Exception:  # noqa: BLE001  a note never changes a run
+            return
 
     def scope_note(self, dirty, name):
         """G-0702a (E36-10): a dirty file outside the task's files (or a protected one) is a scope fault of whoever wrote it, not work to carry.

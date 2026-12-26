@@ -411,6 +411,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0703d_gate_gap.py` | `umwayi.json` |
 | `tests/test_g0703d_idle_release.py` | `tools`, `umwayi.json` |
 | `tests/test_g0703d_stale_stuck.py` | `umwayi.json` |
+| `tests/test_g0705j_dirty_stage.py` | `umwayi.json` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |
@@ -418,6 +419,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_goal_report_files.py` | `umwayi.json` |
 | `tests/test_goal_rules.py` | `rules.yaml` |
 | `tests/test_goal_sync.py` | `umwayi.json` |
+| `tests/test_goaldocs_archive_lossless.py` | `docs`, `docs-parts` |
 | `tests/test_goalloop_conflict_try.py` | `umwayi.json` |
 | `tests/test_goalpublish_after_number.py` | `umwayi.json` |
 | `tests/test_goalpublish_tests.py` | `umwayi.json` |

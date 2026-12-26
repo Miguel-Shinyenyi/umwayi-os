@@ -807,7 +807,9 @@ class CodeGuardTests(unittest.TestCase):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "atomic_write":
                 arg = node.args[0]
                 targets.append(arg.func.id if isinstance(arg, ast.Call) and isinstance(arg.func, ast.Name) else None)
-        self.assertEqual(sorted(targets), ["pending_path", "record_path"])  # the intent (L5.2) and the record
+        # the intent (L5.2), the record, and (E36-34) the note of the part a write already checked: it only lets the next write skip a re-parse of
+        # that part, never replaces the record, and any doubt (size, hash, date, chain) falls back to the full check
+        self.assertEqual(sorted(targets), ["pending_path", "record_path", "verified_path"])
         for word in ("write_text", "write_bytes", "os.replace", "rename", "shutil"):
             self.assertNotIn(word, src)
 

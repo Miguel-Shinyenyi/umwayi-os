@@ -134,6 +134,14 @@ class CommittedFilesTests(unittest.TestCase):
         self.assertNotIn("progressShown", code)
 
 
+def offending_changes(before: dict, after: dict) -> set:
+    """Q-1451: the changed files that a status row build may not touch. Allowed: the status log, the archive page, the one part the test adds and
+    the status parts the build deleted (moved into the archive). Any other file, also one inside docs-parts/status-log/, is offending."""
+    changed = {n for n in set(before) | set(after) if before.get(n) != after.get(n)}
+    moved = {n for n in before if n.startswith("docs-parts/status-log/") and n not in after}
+    return changed - {"docs/status-log.md", goaldocs.ARCHIVE_FILE, "docs-parts/status-log/W22-sample.md"} - moved
+
+
 class StatusRowDoesNotFailCiTests(unittest.TestCase):
     """The reason for W22: a pull request that adds a status row must not make a committed file stale."""
 
@@ -152,8 +160,11 @@ class StatusRowDoesNotFailCiTests(unittest.TestCase):
             changed = sorted(n for n in set(before) | set(after) if before.get(n) != after.get(n))
             # G-0701: near ARCHIVE_AT the build moves the oldest parts into the archive page; that is by design, so the archive may change
             # with the parts it takes. Nothing else may change, and the new row must show in the log.
-            allowed = lambda n: n in ("docs/status-log.md", goaldocs.ARCHIVE_FILE) or n.startswith("docs-parts/status-log/")
-            self.assertEqual([n for n in changed if not allowed(n)], [])
+            # Q-1451 (guide G-0400 ask 2): the exact files, not a folder prefix. The parts the build moved are the ones it deleted, and each of
+            # them is only allowed when the archive changed with it.
+            moved = {n for n in before if n.startswith("docs-parts/status-log/") and n not in after}
+            self.assertEqual(sorted(offending_changes(before, after)), [])
+            self.assertEqual(bool(moved), goaldocs.ARCHIVE_FILE in changed, (sorted(moved), changed))
             self.assertIn("docs-parts/status-log/W22-sample.md", changed)
             self.assertIn("docs/status-log.md", changed)
             self.assertIn("A sample task that adds one row.", (root / "docs" / "status-log.md").read_text(encoding="utf-8"))
@@ -163,6 +174,27 @@ class StatusRowDoesNotFailCiTests(unittest.TestCase):
                                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
             self.assertEqual(r.returncode, 0, r.stderr[-2000:])
             self.assertEqual(goaldocs.check(root).code, 0)
+
+
+class AllowlistIsExactTests(unittest.TestCase):
+    """Q-1451: an unrelated changed file still fails the allowlist of the status row test."""
+    BEFORE = {"docs/status-log.md": "a", "docs-parts/status-log/P1.md": "p", "docs/other.md": "o", goaldocs.ARCHIVE_FILE: "z"}
+
+    def test_the_expected_changes_pass(self):
+        after = {"docs/status-log.md": "b", "docs-parts/status-log/W22-sample.md": "n", "docs/other.md": "o", goaldocs.ARCHIVE_FILE: "y"}
+        self.assertEqual(offending_changes(self.BEFORE, after), set())  # P1.md was deleted: moved into the archive
+
+    def test_an_unrelated_file_fails(self):
+        after = dict(self.BEFORE, **{"docs/status-log.md": "b", "docs/other.md": "changed"})
+        self.assertEqual(offending_changes(self.BEFORE, after), {"docs/other.md"})
+
+    def test_a_new_unrelated_file_fails_also_inside_the_status_part_folder(self):
+        after = dict(self.BEFORE, **{"docs-parts/status-log/not-a-part.md": "x", "docs/new.md": "x"})
+        self.assertEqual(offending_changes(self.BEFORE, after), {"docs-parts/status-log/not-a-part.md", "docs/new.md"})
+
+    def test_a_changed_old_part_fails_it_is_moved_or_untouched(self):
+        after = dict(self.BEFORE, **{"docs-parts/status-log/P1.md": "edited"})
+        self.assertEqual(offending_changes(self.BEFORE, after), {"docs-parts/status-log/P1.md"})
 
 
 class ReaderTests(unittest.TestCase):

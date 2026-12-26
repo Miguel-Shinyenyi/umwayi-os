@@ -184,8 +184,11 @@ class LogbookTests(KiroCase):
         text = self.log.read_text()
         self.assertNotIn(SECRET, text)
         # G-0702b: the owner's matched word of a No rule may show (here the rule's own word is `rm -rf`), but never the call's text
+        # Q-1457: exactly one logbook line holds `rm -rf`, it is the rule entry of the rm call, and it carries the matched word and no part of the call text
+        hits = [line for line in text.splitlines() if "rm -rf" in line]
+        self.assertEqual(len(hits), 1, hits)
+        self.assertRegex(hits[0], r"^- Added: Rule \S+ gave No; action type: \w+; command word: rm; matched word: rm -rf$")
         self.assertNotIn("rm -rf /p", text)
-        self.assertEqual(text.count("rm -rf"), text.count("matched word: rm -rf"))
 
 
 if __name__ == "__main__":
