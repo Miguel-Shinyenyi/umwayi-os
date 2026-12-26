@@ -2913,10 +2913,13 @@ def proxy_body_line(reader):
     try:
         lines = [str(x).strip() for x in (list(getattr(reader, "out", None) or []) + list(getattr(reader, "tail", None) or [])
                                           + list(getattr(reader, "err_tail", None) or []))]
-        for text in reversed(lines):
-            refusal = PROXY_BODY_START in text or PROXY_BODY_HAS in text
-            if refusal or "bedrock proxy:" in text.lower():
-                return (gs.last_line_words([text], 200) or text[:200]) if refusal else None
+        for i in range(len(lines) - 1, -1, -1):
+            # G-0704b (E36-35, reproduced with real Aider 0.86.2): a terminal of 80 columns wraps Aider's error line in two, `... "Bedrock proxy: the` and
+            # `body is over the outer limit ...`, so the line and the one before it are read together as well.
+            for text in ((lines[i], lines[i - 1] + " " + lines[i]) if i else (lines[i],)):
+                refusal = PROXY_BODY_START in text or PROXY_BODY_HAS in text
+                if refusal or "bedrock proxy:" in text.lower():
+                    return (gs.last_line_words([text], 200) or text[:200]) if refusal else None
         return None
     except Exception:  # noqa: BLE001
         return None
