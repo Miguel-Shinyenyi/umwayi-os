@@ -1571,7 +1571,7 @@ def seat_or_defer(root, ref, builder, names, seed, key, out):
         if not _no_user(root):
             raise
         try:
-            roles = shadow.judges_fallback(root, builder, names, key)
+            roles = shadow.judges_fallback(root, builder, names, key, out)
         except panel.PanelError as e:
             if shadow.defer_vote(root, ref, "no_seat"):
                 out(LINE_VOTE_DEFERRED % (key, _CAUSE_TEXT["no_seat"]))
@@ -2660,6 +2660,8 @@ def _tiebreak(roles, first, second, rid, ask_one, out):
     this is a majority of three, as a quorum does, and not a recheck. With no reserve (or a silent one) nothing changes.
     Returns (roles, first, second) where the pair is the two judges that agree."""
     reserve = getattr(roles, "reserve", None)
+    if getattr(roles, "same_platform", False):  # G-0709p2 (G-0402 ask 4): two judges of one platform need both yes; no third voice turns a split into a yes
+        return roles, first, second
     if not reserve or reserve in roles.judges or not isinstance(first, panel.Verdict) or not isinstance(second, panel.Verdict) \
             or first.verdict == second.verdict:
         return roles, first, second
@@ -2850,7 +2852,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
             except panel.PanelError:
                 if panelbackup.shadow_on(root) is not True:
                     raise
-                roles = shadow.judges_fallback(root, builder, names, f"queue {row.id}")  # G-0705k (E37-15): two seats of the same roster; PanelError again when fewer than two are free
+                roles = shadow.judges_fallback(root, builder, names, f"queue {row.id}", out)  # G-0705k (E37-15): two seats of the same roster; PanelError again when fewer than two are free
             text = f"Queue decision {row.id}: {row.title}\nRecommendation of the guide: {row.recommendation}"
 
             only = queuedecide.kept_word(row, panelbackup.shadow_on(root)) is not None  # G-0468, G-0646: a row that only gets a recommendation costs one judge ask

@@ -1812,6 +1812,8 @@ def harness_proxy(login_base, environ, out, project_id, starter=None, root=None,
     try:
         out(f"project {project_id}: Bedrock credential proxy running (separated from the project user: {proxylaunch.separated()}; "
             + (f"call caps {info.get('slice_cap')} a slice, {info.get('run_cap')} a run)." if info.get('slice_cap') or info.get('run_cap') else "no call cap of its own: only the 5 percent stop and the upstream limit it)."))  # G-0706a (E37-17)
+        if root is not None:
+            out(f"project {project_id}: " + credit_start_line(root, now))  # G-0709p2 (G-0402 ask 3)
         if verdict is None and root is not None:
             base = ledger_spend(root, now)
             verdict = lambda: stop_verdict(root, info["usage_file"], base, now)  # noqa: E731
@@ -1859,6 +1861,17 @@ def ledger_spend(root, now=time.time) -> int:
         return bedrockgate.spent_uu_since(budget.read_ledger(root), got.read, budget.harness_names(root)) if got is not None else 0
     except Exception:  # noqa: BLE001
         return 0
+
+
+def credit_start_line(root, now=time.time) -> str:
+    """G-0709p2 (G-0402 ask 3): the Bedrock credits left in UU at slice start and the stop level in UU, read from credits.yaml and the ledger by the
+    same `bedrockgate.status` the stop uses. Never raises: a root that cannot be read gives the no reading line."""
+    from umwayi import bedrockgate, budget, credits
+    try:
+        got = bedrockgate.status(credits.read(root), budget.read_ledger(root), _day(now), budget.harness_names(root))
+    except Exception:  # noqa: BLE001
+        got = None
+    return bedrockgate.start_line(got)
 
 
 def stop_verdict(root, usage_file, baseline_uu, now=time.time):
