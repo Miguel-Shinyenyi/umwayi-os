@@ -88,6 +88,7 @@ MAX_PLAN_TRIES = 3  # how often one driver tries again to approve a plan both ju
 END_LINES_BEFORE_S = 300  # G-0711a (E38-42): the slice end lines are said before the late panel steps when the slice deadline is this near
 MAX_IDLE_VOTE_PASSES = 8  # G-0711a (E38-41): review passes of one slice, the one at the end ask included
 AMEND_EARLY_KEY = "amend_lane_early"  # G-0711d: the slice file key of the review lane's one run of the amendment lane
+LANE_PLAN_ROUNDS = 2  # E39-37: how many rounds a plan whose vote did not finish goes before the queue rows, then the queue is voted as before
 MAX_REVIEW_ROUNDS = 4  # G-0711a (E38-46): rounds of the review lane's steps in one pass, so new pull requests are read between queue rows
 REVIEW_GRACE_S = 120  # G-0711a: the review lane may run this long past the slice deadline to end its last vote
 REVIEW_WAIT_S = 3600  # the longest the steps after a slice wait for the review lane of that slice
@@ -1303,9 +1304,18 @@ class Driver:
             named = sum(int(s.get(name, 0)) for name in names) + sum(sec for _n, sec in extra)
             text += f", other {max(0, int(wall) - named)} s (of {int(wall)} s)"
         lane = self.review_phases()  # G-0711a (E38-47): the review lane ran in a program of its own, its phases are inside `review wait`
-        if lane:
-            text += "; review lane (inside review wait): " + ", ".join(f"{name} {sec} s" for name, sec in lane)
+        if lane:  # E39-41: the lane runs beside the loops, so its phases are the whole lane, not the part inside `review wait`
+            wall = self.review_wall()
+            text += "; review lane (whole lane" + (f", {wall} s" if wall else "") + "): " + ", ".join(f"{name} {sec} s" for name, sec in lane)
         return text
+
+    def review_wall(self) -> int:
+        """E39-41: seconds the review lane ran in this slice (from `REVIEW_PHASES_FILE`), 0 when it is not known."""
+        try:
+            data = json.loads((self.home / REVIEW_PHASES_FILE).read_text(encoding="utf-8"))
+            return int(data.get("wall") or 0) if str(data.get("slice")) == str(self.environ.get("UMWAYI_SLICE_ID")) else 0
+        except (OSError, ValueError, AttributeError, TypeError):
+            return 0
 
     def review_phases(self) -> list:
         """G-0711a (E38-47): (name, seconds) of the review lane in this slice, from `REVIEW_PHASES_FILE`; empty without it or for another slice."""
@@ -1322,6 +1332,7 @@ class Driver:
         """G-0711a (E38-47): the review lane adds its phase seconds to `REVIEW_PHASES_FILE` (one file per slice id). Never raises."""
         try:
             ph = getattr(self, "_phase_s", None) or {}
+            wall_now, self._lane_wall_s = int(getattr(self, "_lane_wall_s", 0) or 0), 0
             if not ph:
                 return
             path, slice_id = self.home / REVIEW_PHASES_FILE, str(self.environ.get("UMWAYI_SLICE_ID"))
@@ -1333,7 +1344,7 @@ class Driver:
             for name in PHASE_NAMES:
                 if ph.get(name):
                     total[name] = int(total.get(name, 0)) + int(ph[name])
-            fsutil.atomic_write(path, (json.dumps({"slice": slice_id, "phases": total}, sort_keys=True) + "\n").encode("utf-8"), 0o600)
+            fsutil.atomic_write(path, (json.dumps({"slice": slice_id, "phases": total, "wall": (int(old.get("wall") or 0) if str(old.get("slice")) == slice_id else 0) + wall_now}, sort_keys=True) + "\n").encode("utf-8"), 0o600)
         except Exception:  # noqa: BLE001  a figure for the log never stops the lane
             pass
 
@@ -1761,8 +1772,13 @@ class Driver:
         """What the panel does, in the order of the steps after a slice. An error changes nothing: it is said."""
         try:
             self.__dict__.setdefault("_phase_s", {})
+            lane_from = self.mono()  # E39-41: the wall time of this lane pass
+            self._lane_attempted = set()
+            self._lane_plan_rounds = {}
             for _round in range(MAX_REVIEW_ROUNDS):  # G-0711a (E38-46): a pull request opened while the queue is voted is read before the next queue row
                 self._lane_pulls = self.open_pull_numbers()
+                for waiting in self._lane_attempted & self._lane_pulls:  # E39-37: a plan voted in the last round that still has no row
+                    self._lane_plan_rounds[waiting] = self._lane_plan_rounds.get(waiting, 0) + 1
                 self._in_review_lane = True
                 self.vote_early()
                 self._timed("pull requests", lambda: (self.judge_new(), self.merge_judged()))  # G-0711a (E38-47): timed for the `Panel phases` line
@@ -1774,6 +1790,7 @@ class Driver:
         except Exception:  # noqa: BLE001  the review lane never ends a slice
             self.out(f"Project {self.p.id}: the review lane met an error. Nothing more was done in it.")
         finally:
+            self._lane_wall_s = int(self.mono() - lane_from) if "lane_from" in locals() else 0
             self.save_review_phases()
 
     def open_pull_numbers(self) -> set:
@@ -1794,7 +1811,13 @@ class Driver:
         first (pull requests, then plans, then the queue). False outside the lane."""
         if not getattr(self, "_in_review_lane", False):
             return False
-        return bool(self.open_pull_numbers() - getattr(self, "_lane_pulls", set()))
+        now = self.open_pull_numbers()
+        if now - getattr(self, "_lane_pulls", set()):
+            return True
+        # E39-37 (e2e39: two plans whose vote lost a judge to the logbook lock waited 15 to 17 minutes while 13 queue rows voted first): a plan
+        # voted in this round that still has no vote row goes before the next queue row, in the next round, at most LANE_PLAN_ROUNDS times
+        rounds = getattr(self, "_lane_plan_rounds", {})
+        return any(p.startswith("plan:") and rounds.get(p, 0) < LANE_PLAN_ROUNDS for p in now & getattr(self, "_lane_attempted", set()))
 
     def review_beside(self, env=None) -> bool:
         """Start the panel's steps in a process of their own, so the loops go on. False when one is still going or
@@ -2795,6 +2818,7 @@ class Driver:
                 for e in vfaults:
                     self.out(LINE_VOTE_FAULT % ("plan", type(e).__name__))
                 for (g, gd, a), what in zip(plan_batch, ran):
+                    self.__dict__.setdefault("_lane_attempted", set()).add(f"plan:{g}")  # E39-37
                     if what is votepool.FAULT:
                         continue
                     if what is votepool.SKIPPED:
