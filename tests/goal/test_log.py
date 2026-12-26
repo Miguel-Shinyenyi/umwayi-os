@@ -134,6 +134,7 @@ class ShapeTests(unittest.TestCase):
             "fingerprint": {"changed": True, "files": 3},
             "approval_requested": {"kind": "needs-owner"},
             "approval_answered": {"kind": "needs-owner", "answer": "no"},
+            "approval_renewed": {"kind": "needs-owner"},
             "check_result": {"n": 1, "verdict": "pass"},
             "skipped": {"line": 4, "offset": 120, "length": 7, "reason": "json", "sha256": "a" * 64},
             "stopped": {"reason": "kill"},

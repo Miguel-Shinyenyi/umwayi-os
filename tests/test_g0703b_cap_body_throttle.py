@@ -88,7 +88,9 @@ class ProxyBodyTests(rs.RunCase):
 class RoutePauseTests(PauseCase):
     def setUp(self):
         super().setUp()
-        for p in (mock.patch.dict(gr._ROUTE_PAUSE, {"until": 0}), mock.patch.object(roleseats, "bedrock_names", return_value=frozenset({"claude-build"}))):
+        # both module globals are reset: the shared route deadline, and the repair time limit that `route_pause` reads through `_time_up()`
+        # (a limit left set by another test of the same process would end the wait early with `repair_time`)
+        for p in (mock.patch.dict(gr._ROUTE_PAUSE, {"until": 0}), mock.patch.object(gr, "_LIMIT_END", None), mock.patch.object(roleseats, "bedrock_names", return_value=frozenset({"claude-build"}))):
             p.start()
             self.addCleanup(p.stop)
         (self.root / "main-goal.md").write_text(SHADOW, encoding="utf-8")
@@ -110,7 +112,7 @@ class RoutePauseTests(PauseCase):
 
     def test_a_second_throttle_inside_the_pause_waits_without_a_second_line(self):
         goal = self.approved(1)
-        gr._ROUTE_PAUSE["until"] = int(self.clock()) + 5  # another task already paused the route
+        gr._ROUTE_PAUSE["until"] = int(self.clock()) + 600  # another task already paused the route (a wide margin: the clock runs on in a slow CI)
         out = self.run_task(goal, "T-01", [self.limited()] + self.good_scripts())
         self.assertEqual(out.exit, 0, self.out)
         self.assertEqual(self.pauses(), [])

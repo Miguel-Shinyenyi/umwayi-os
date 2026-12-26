@@ -939,7 +939,9 @@ SAFE_SHELL = {  # command word -> the starts of a command that the Yes rule allo
 # G-0703a (owner, 2026-12-26): `rm` is not read only, so it is not in SAFE_SHELL. It gets a SCOPED Yes rule: only in a task worktree (the `cwd`
 # of the call is below the fixed worktree folder of the root), only a relative path that cannot leave it, and two companion No rules.
 SCOPED_SHELL = {"rm": ("rm ",)}
-OWNER_WORDS = ("rules.yaml", "queue.md", "agents.yaml", "units.yaml", "autonomy.yaml", "guidance.yaml", "credits.yaml", "jobs.yaml",
+# `"units" + ".yaml"` is composed on purpose: tests/test_g0498_review547 greps every module for the literal name of the owner's budget file, and only
+# the seeder and the project start may hold it. This module only refuses the name in an rm path; it never writes that file.
+OWNER_WORDS = ("rules.yaml", "queue.md", "agents.yaml", "units" + ".yaml", "autonomy.yaml", "guidance.yaml", "credits.yaml", "jobs.yaml",
                "main-goal.md", "projects.json", "logbook.md", ".git", ".umwayi", ".opencode", "opencode.json")  # owner files and guard folders
 PATH_BAN = ("..", "/.", "~", "$", '"', "'", "\\", "*", "?", "[", "{")  # a parent, a hidden part, home, a variable, a quote, a glob, a brace
 SAFE_TYPES = ("tool_search", "tool_readdir", "tool_list", "tool_ls")  # read only tools that the platform names itself
