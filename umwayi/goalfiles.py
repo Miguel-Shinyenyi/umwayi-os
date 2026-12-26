@@ -202,6 +202,15 @@ def plan_overlap(root, goal, views=None) -> list:
         mine = set()
         for task in gs.list_tasks(root, goal):
             mine |= set(held_files(root, goal, task))
+        return plan_overlap_of(root, goal, mine, views)
+    except (UmwayiError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
+def plan_overlap_of(root, goal, mine, views) -> list:
+    """G-0689a (R2-23): `plan_overlap` for a plan that is not recorded yet: `mine` is the set of files (not shared by right, see `counted`) that
+    the plan lists. The same rule as `plan_overlap`; never raises."""
+    try:
         found = []
         for other in sorted(views):
             if other == goal or views[other].stopped:

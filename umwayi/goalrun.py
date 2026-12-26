@@ -1305,6 +1305,20 @@ REPLAN_HEAD = ("The plan names a file that is not in the tree or does not list t
                "every other task as it is.")
 
 
+def plan_share_lines(root, goal, packets) -> list:
+    """G-0689a (R2-23): the data block that sends a plan back once when a file it lists is held by another open goal: one fixed line for each
+    such goal (up to three), or [] when none is, when the views cannot be read or the plan lists no file. Never raises."""
+    try:
+        from umwayi import goalfiles  # late: goalfiles imports this module
+        mine = goalfiles.counted({f for p in packets or () for f in p.files}) or set()
+        found = goalfiles.plan_overlap_of(root, goal, mine, gs.view(root)) if mine else []
+    except Exception:  # noqa: BLE001  a plan the others cannot be read against stands as the guide made it
+        return []
+    return [f"Goal {other} is open and still changes {', '.join(files)}, which this plan also lists. One change is one goal: when this plan is part "
+            "of the same change, do not list those files here, and plan only the part that needs none of them. Otherwise keep them and the two "
+            "goals build one after the other." for other, files in found[:3] if all(isinstance(f, str) and f.isprintable() for f in files)]
+
+
 def plan_fault_lines(worktree, packets, goal_text=""):
     """The data block that sends a plan back to the planner once: the fixed fault lines (`planfiles.faults`) of its
     tasks, or [] when the plan has no hard fault. Only a listed file that is not in the tree and that the task does
@@ -5180,16 +5194,87 @@ class _Run:
             except (gg.GitError, UmwayiError, ValueError, OSError):
                 pass
 
-    def conflict_goes_on(self, code) -> bool:
-        """G-0687b (R2-28, e2e34): in shadow mode a conflict of main with the task branch (exit 3, cause `merge_conflict`, the tool aborted the
-        merge, so the tree is as the builder left it) no longer parks the task as `stale` for a person who is not there. The task goes on to the
-        tester on its own tip and into review; `goal publish` then finds the branch behind main, and its merge conflict goes to the one fix try
-        of `run_merge_try`: a fresh builder resolves the conflicted files in the task worktree, the supervisor commits and the checks run, bounded
-        by the fix cap (docs/research-g0687b.md). True when the task goes on. Never raises; False for any doubt, and then the old park applies."""
+    def conflict_case(self, code) -> bool:
+        """G-0689a: True for the one case of R2-28: exit 3, cause `merge_conflict`, a clean tree, a root that is not behind origin, a shadow
+        root and a plain task run (the tool aborted the merge, so the tree is as the builder left it). Never raises; False for any doubt."""
         try:
             if code != 3 or type(self) is not _Run or not _shadow_root(self.root) or gg.stale(self.root):
                 return False
-            if merge_cause(last_tool_output())[0] != "merge_conflict" or GIT.status(self.root, self.worktree):
+            return merge_cause(last_tool_output())[0] == "merge_conflict" and not GIT.status(self.root, self.worktree)
+        except (UmwayiError, gg.GitError, gg.Refused, ValueError, OSError):
+            return False
+
+    def resolve_conflict_here(self, code) -> bool:
+        """G-0689a (R2-28, owner order 2026-12-26): in shadow mode a conflict of main is resolved BEFORE the tester, on the task's own branch. The
+        merge the tool aborted is made again in the task worktree (`goalcommit.start_merge`), the code resolves generated files, a fresh
+        builder gets the conflicted files, the supervisor commits (`finish_merge`) and `self.tip` becomes the merge commit, so the tester runs on
+        the MERGED tip. True when it did. False (nothing changed, the merge undone) when the merge cannot be made again, a file is closed to a
+        builder, or the result is not a clean merge: `conflict_goes_on` then applies. A builder that fails ends the task as any builder does."""
+        if not self.conflict_case(code):
+            return False
+        from umwayi import goalcommit, goalconflict  # late: as `_MergeRun` does
+        merge = None
+        try:
+            merge = goalcommit.start_merge(self.root, self.worktree, GIT.head(self.root, self.worktree))
+            if merge is None:
+                return False
+            resolved, remaining = goalcommit.auto_resolve_merge(self.root, self.worktree, merge)
+            if not all(p.isprintable() for p in merge.conflicted) or any(fix_scope_word(p, tuple(self.own or ()), tuple(self.packet.files)) for p in remaining):
+                return False
+            self.say(f"Goal {self.goal} task {self.task}: tools.merge_main found a conflict with main in {len(merge.conflicted)} file(s). A fresh "
+                     "builder resolves it on the task's branch before the tester starts.")
+            if remaining:
+                self.conflict_builder(remaining, goalconflict.task_checks(self.root, self.goal, self.task))
+            if resolved:
+                self.tree, self.merge_resolved = self.worktree, resolved  # the fields `_MergeRun.regenerate_merge` reads
+                _MergeRun.regenerate_merge(self)
+            new, cause = goalcommit.finish_merge(self.root, self.worktree, merge)
+            if new is None:
+                self.say(f"Goal {self.goal} task {self.task}: the conflict was not resolved ({cause}). The merge is undone.")
+                return False
+            self.tip = new
+        finally:
+            goalcommit.abort_merge(self.root, self.worktree)  # does nothing once the merge is committed or none is in progress
+        self.say(f"Goal {self.goal} task {self.task}: the conflict with main is resolved and committed on the task's branch; the tester sees {self.tip[:12]}.")
+        return True
+
+    def conflict_builder(self, remaining, checks):
+        """The builder helper of `resolve_conflict_here`: the start steps of a role (no state move, no new worktree), one run that may edit only
+        `remaining`, the stop and exit steps. Ends the task as a builder run does when the helper stops or fails."""
+        e, agent = self.env, self.agent_of("builder")
+        self._role_now = "builder"
+        nonce = e.nonce()
+        self.step_kill()
+        platform = self.platform_of(agent)
+        self.step_rules("builder", agent, platform)
+        self.step_gate(agent)
+        self.step_roles()
+        self.step_lock()
+        try:
+            cap, before = self.step_budget("builder", agent, platform)
+            make = lambda: merge_builder_prompt(self.packet, remaining, checks, self.goal, self.task, self.branch, nonce,
+                                                mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()), rules=self.card_rules("builder"), own=self.own)
+            redo = self.__dict__.setdefault("_redo_prompt", {})
+            kept = redo.get("builder")
+            redo["builder"] = make
+            argv = child_argv(agent, cap, self.worktree, options_for(platform, None, None), self.write_scope("builder", platform, remaining, ()),
+                              run_id=secrets.token_hex(8))
+            res = self.run_child("builder", argv, self.with_handover("builder", agent, make()), self.fp_all(self.own), cap, before, agent, TAGS.get("builder"))
+            if kept is not None:
+                redo["builder"] = kept
+            self.after_stop("builder", res)
+            self.after_exit(res)
+            self.step_kill()
+        finally:
+            self.release_run_lock("builder")
+
+    def conflict_goes_on(self, code) -> bool:
+        """G-0687b (R2-28, e2e34): the fallback when `resolve_conflict_here` could not resolve the conflict: in shadow mode the task no longer
+        parks as `stale` for a person who is not there. It goes on to the tester on its own tip and into review; `goal publish` then finds the
+        branch behind main, and its merge conflict goes to the one fix try of `run_merge_try`, bounded by the fix cap (docs/research-g0687b.md).
+        True when the task goes on. Never raises; False for any doubt, and then the old park applies."""
+        try:
+            if not self.conflict_case(code):
                 return False
             self.tip = GIT.head(self.root, self.worktree)
         except (UmwayiError, gg.GitError, gg.Refused, ValueError, OSError):
@@ -5218,7 +5303,7 @@ class _Run:
                      f"{code if isinstance(code, int) else 'none'} while the root holds the remote main. It runs once more.")
             clear_tool_output()
             code = self.env.merge_main(str(self.worktree), tool_environ(self.env.child_environ()))
-        if code != 0 and self.conflict_goes_on(code):
+        if code != 0 and (self.resolve_conflict_here(code) or self.conflict_goes_on(code)):
             return
         if code != 0:
             self.note_merge_failed(code)
@@ -7357,6 +7442,8 @@ class _PlanRun(_Run):
         if word is None:
             res, word = self.replan_for_faults(res, nonce, argv, agent, platform, repo, feedback, sizes, places)
         if word is None:
+            res, word = self.replan_for_overlap(res, nonce, argv, agent, platform, repo, feedback, sizes, places)  # G-0689a (R2-23)
+        if word is None:
             self.note_run_ok("guide")  # G-0575: a plan that parsed ends the readiness mark of its guide
         if word is not None:
             self.note_refusal(res, agent, platform, word)  # Q-1256, Q-1257
@@ -7543,6 +7630,43 @@ class _PlanRun(_Run):
             self.say("The guide's second answer was not usable, so the first valid plan stands.")
             return dataclasses.replace(first_res, spent_uu=int(first_res.spent_uu or 0) + int(res.spent_uu or 0)), None
         return dataclasses.replace(res, spent_uu=int(first_res.spent_uu or 0) + int(res.spent_uu or 0)), None
+
+    def replan_for_overlap(self, res, nonce, argv, agent, platform, repo, feedback, sizes, places):
+        """G-0689a (R2-23, e2e34: one change split into four goals that share umwayi/gapfeed.py): a valid plan that lists a file another
+        open goal still has queued, running or in review goes back to the planner ONCE, with the goal, the shared files and the ask to make
+        the change one goal (`goalfiles.plan_overlap_of`). Like `replan_for_faults`, the first valid plan stands when the second answer is not
+        usable or the budget does not cover it; a plan that still shares a file stands too (it is legal: the goals build in order). Reads only."""
+        first, first_res = getattr(self, "packets", None), res
+        if not first:
+            return res, None
+        lines = plan_share_lines(self.root, self.goal, first)
+        if not lines:
+            return res, None
+        agent, platform, argv = self.current_guide(agent, platform, argv)  # G-0532
+        cap, before = self.replan_cap(agent, platform, res.spent_uu)
+        if cap is None:
+            return first_res, None
+        self.say("The plan changes a file that another open goal changes. Asking the guide once more to make it one goal.")
+        argv = list(argv)
+        argv[argv.index("--cap-uu") + 1] = str(cap)
+        argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
+        prompt = planning_prompt(self.g["text"], nonce, repo, list(feedback) + lines, sizes, places,
+                                 own=_planning_own_display(self.root), test_command=_project_command(self.root))
+        res = self.run_child("guide", argv, prompt, None, cap, before, agent, None)
+        kept = {name: getattr(self, name, None) for name in
+                ("refused_context", "refused_protected", "refused_ruled", "refused_shape", "refused_ask", "refused_size", "refused_exit",
+                 "refused_requests", "refused_max_turns", "refused_last")}
+        spent = int(first_res.spent_uu or 0) + int(res.spent_uu or 0)
+        if self.plan_word(res, nonce) is not None:
+            self.packets = first
+            for name, value in kept.items():
+                if value is None:
+                    self.__dict__.pop(name, None)
+                else:
+                    setattr(self, name, value)
+            self.say("The guide's second answer was not usable, so the first valid plan stands.")
+            return dataclasses.replace(first_res, spent_uu=spent), None
+        return dataclasses.replace(res, spent_uu=spent), None
 
     def replan_cap(self, agent, platform, spent_uu, stands="the first valid plan stands"):
         """(cap, before) for the one replan run, or (None, None) when the plan budget left does not cover it. The cap
