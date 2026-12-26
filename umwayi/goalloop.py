@@ -1976,8 +1976,8 @@ def _hand_to_panel(ctx, st):
         for goal, task in gs.with_panel(ctx.root, ctx.now):
             st.note_once(ctx, ("to_panel", goal, task),
                          f"Loop: goal {goal} task {task} waited {gs.SHADOW_WAIT_HOURS} h for an answer (shadow mode, no user). It is not stopped: it goes to the panel "
-                         f"for {gs.PANEL_GRACE_S // 3600} h more (about {gs.PANEL_GRACE_S // 2400} slices), then it is renewed, never denied by the timer (the panel decides). "
-                         "Only a wait that is the owner's alone (money, a key, a guard file) is denied as before.")  # G-0706b (NEW-A-08)
+                         f"for {gs.PANEL_GRACE_S // 3600} h more (about {gs.PANEL_GRACE_S // 2400} slices), then it is denied as before. "
+                         "While its gap row is open or the panel works on it, it is not denied.")
     except Exception:  # noqa: BLE001
         pass
 

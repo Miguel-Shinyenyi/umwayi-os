@@ -6,7 +6,7 @@ Q-1488  plans and answers that the panel kept (`shadow.deferred`) are asked firs
         oldest row first, so it could not fail).
 E37-23  a fix cap chain that has ended gets its `Chain end` answer although every gap slot is held.
 NEW-A-06  an amendment vote uses the same roster fallback and keeps a vote that no seat could finish; the failure line carries the full cause.
-NEW-A-08  in shadow mode the ask timer renews the ask and never denies one that the panel may decide.
+NEW-A-08  not built: waits for the owner.
 E37-22  the plan count cap does not skip a plan in shadow mode."""
 import dataclasses
 import json
@@ -17,7 +17,6 @@ from unittest import mock
 
 from deploy import amendlane, amendvote, driver, judgelimit, judgelog, judgeslice, panelstep, rootstate, shadow
 from tests import test_deploy_driver as base
-from tests.goal.goalsupport import GoalCase
 from umwayi import amend, gapfeed, goalstate as gs, needsyou, panel, queuedecide, taskqueue
 
 SHADOW_GOAL = "# Main goal\n\n## Current module\n\nShadow mode\n"
@@ -313,47 +312,6 @@ class AmendLaneLine(AmendFixtures):
                 mock.patch.object(amendvote, "start_vote", side_effect=amend.AmendError(long_cause)):
             amendlane.run(self.root, [GUIDE, VIBE, CODEX], today=WHEN, out=said.append)
         self.assertIn(amendlane.LINE_FAILED.format(aid="A-0003", rule="auto-yes-x", step="the vote", why=long_cause), said)
-
-
-class AskTimer(GoalCase):
-    H = 3600
-
-    def parked(self, reason="ask"):
-        (self.root / "main-goal.md").write_text(SHADOW_GOAL, encoding="utf-8")
-        goal = self.approved()
-        self.move(goal, "T-01", "needs owner", reason)
-        return goal
-
-    def sweep(self):
-        for r in taskqueue.open_tasks(self.root):
-            taskqueue.close(self.root, r.id, self.when, reason="test: no panel work")
-        return gs.deny_expired(self.root, when=self.when, now=self.clock())
-
-    def test_a_renewed_ask_that_the_panel_may_decide_is_never_denied_by_the_timer(self):
-        goal = self.parked()
-        self.clock.advance(2 * self.H + gs.PANEL_GRACE_S + 5)
-        self.assertEqual(self.sweep(), [])  # the first expiry renews
-        for _ in range(3):  # the second and later expiries used to deny
-            self.clock.advance(2 * self.H + gs.PANEL_GRACE_S + 5)
-            self.assertEqual(self.sweep(), [])
-        self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "needs owner")
-
-    def test_the_panels_late_answer_is_taken_after_the_second_expiry(self):
-        goal = self.parked()
-        self.clock.advance(2 * self.H + gs.PANEL_GRACE_S + 5)
-        self.sweep()
-        self.clock.advance(2 * self.H + gs.PANEL_GRACE_S + 5)
-        self.sweep()
-        gs.answer_approval(self.root, goal, "T-01", "yes", when=self.when, now=self.clock(), panel=True)
-        self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "queued")
-
-    def test_a_wait_that_is_the_owners_alone_is_still_denied_after_its_renewal(self):
-        goal = self.parked()
-        self.clock.advance(2 * self.H + gs.PANEL_GRACE_S + 5)
-        self.sweep()
-        self.clock.advance(2 * self.H + gs.PANEL_GRACE_S + 5)
-        with mock.patch.object(needsyou, "owner_cause", lambda root, goal, task, reason, shadow=False: "money"):
-            self.assertEqual(self.sweep(), [(goal, "T-01")])
 
 
 class PlanCap(unittest.TestCase):

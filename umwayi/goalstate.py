@@ -2170,15 +2170,8 @@ def _panel_holds(root, goal, task, t) -> bool:
     the 24 h timer: a denial would end work that only waits for a slot. Bounded by the rows' own rounds and passes (`gapfeed.panel_holds`).
     Never raises."""
     try:
-        from umwayi import gapfeed, needsyou
-        if not grace_s(root):
-            return False
-        if gapfeed.panel_holds(root, goal, task, t.get("reason")):
-            return True
-        # G-0706b (NEW-A-08, e2e37 192 to 195: `waited 2 h, 6 h more, then it is denied` in shadow mode, where no person can answer): a renewed ask that
-        # the panel may decide is not denied by the timer, whatever the number of renewals; the panel's own chain end answers it. A cause that is the
-        # owner's alone (money, a key, a guard file, a closed pull request) still ends in the old denial.
-        return bool((t.get("approval") or {}).get("renewed")) and needsyou.owner_cause(root, goal, task, t.get("reason"), shadow=True) is None
+        from umwayi import gapfeed
+        return bool(grace_s(root)) and gapfeed.panel_holds(root, goal, task, t.get("reason"))
     except Exception:  # noqa: BLE001  closed: the old denial
         return False
 
