@@ -1253,6 +1253,8 @@ def _behind_and_stuck(ctx, goal, task, number, branch, head, repo) -> bool:
             runs = None
         if runs is not None and any(r.get("conclusion") == "failure" for r in runs):
             return True
+        if runs and any(r.get("status") != "completed" for r in runs):
+            return True  # Q-1373: its base moved and its CI is still running: main is merged in first, so that CI is not awaited for an old base
     if not events:
         return False  # the reject check below needs the log; red alone already answered above
     pending = None
