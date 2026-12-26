@@ -110,6 +110,9 @@ class Decision:
     # G-0621: True when the action names a path the owner alone decides (`panel.never_delegated`). Only the fact goes in the entry
     # (the words `owner path`), never the path, so the panel never answers a block of such a write.
     owner_path: bool = False
+    # G-0702b (E36-01): the owner's own word of the deciding rule that the call matched (`rules.yaml` for oc-no-guard-shell), so a
+    # blocked line names WHY a plain `git` call was refused. It is a value the OWNER wrote in rules.yaml, never a word of the call.
+    hit: str | None = None
 
     @property
     def exit_code(self) -> int:
@@ -541,6 +544,31 @@ _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 MAX_ASSIGNMENTS = 8
 
 
+_HIT_WORD = re.compile(r"[a-z0-9.][a-z0-9_. /+-]{0,38}[a-z0-9_/]")
+
+
+def rule_hit(rule_list, rule_id: str | None, action: dict) -> str | None:
+    """G-0702b (E36-01): the first value of a `__contains` or `__startswith` matcher of the deciding rule that the action's text holds, or None.
+    The value is the owner's word from rules.yaml (checked as a short plain word), never a piece of the action."""
+    if not rule_id:
+        return None
+    rule = next((r for r in rule_list if r.id == rule_id), None)
+    if rule is None:
+        return None
+    for m in rule.matchers:
+        if m.op not in ("contains", "startswith") or m.field not in action:
+            continue
+        value = action[m.field]
+        for c in (value if isinstance(value, list) else [value]):
+            n = _norm(c)
+            if n is None:
+                continue
+            for v in m.values:
+                if isinstance(v, str) and ((m.op == "contains" and v in n) or (m.op == "startswith" and n.startswith(v.strip().casefold()))):
+                    return v if _HIT_WORD.fullmatch(v) else None
+    return None
+
+
 def command_word(action: dict) -> str | None:
     """The first word of the command of a shell tool call, for example `git` or `curl`, or None for any other action.
 
@@ -688,6 +716,8 @@ def _check(action_text: str | None, rules_path: Path, today: str | Callable[[], 
     decision.action_type = action_type
     decision.rules_sha256 = getattr(rules, "sha256", None)
     decision.command_word = command_word(action)
+    if decision.answer == NO and decision.rule_id and decision.command_word:
+        decision.hit = rule_hit(rules, decision.rule_id, action)  # G-0702b: only a shell call that a No rule refused (the entry of an Ask me first keeps its bytes, tests/autonomy/test_off.py)
     decision.platform = platform
     decision.folders = folders
     decision.owner_path = owner_path
@@ -755,6 +785,8 @@ def log_entry(decision: Decision, when: str, run: str | None = None) -> logbook.
     if (decision.command_word and decision.action_type and not decision.stopped_by and decision.answer in (NO, ASK)
             and not (decision.autonomy and decision.autonomy.get("moved"))):
         what += f"; command word: {decision.command_word}"  # W55b: a blocked shell call names its first word only
+        if decision.hit and decision.rule_id:
+            what += f"; matched word: {decision.hit}"  # G-0702b: the owner's word of the rule that the call held
     added = f"{who}; {what}"
     if decision.rule_id is None and decision.stopped_by is None and not (
             decision.autonomy and decision.autonomy.get("moved")):

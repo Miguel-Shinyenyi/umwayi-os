@@ -769,6 +769,17 @@ def apply(root, aid: str, by: str, today: str | None = None, now: float | None =
                  f"The pull request that carries it names {guard_body_line(aid)} in its body.",
                  "No code was changed by this entry.", today)
         return record
+    if record["target_kind"] == NEW_RULE:  # G-0702b: the owner's own apply of a new Yes rule, backup first
+        backup = backup_rules(root, aid)
+        before = (root / "rules.yaml").read_bytes()
+        _append_blocks(root, record)
+        record.update({"rules_before_sha256": logbook.sha256_hex(before), "backup": backup, "applied_at": today,
+                       "applied_shadow": False, "status": APPLIED})
+        _save(root, record)
+        _log_event(root, aid, "applied", None)
+        _logbook(root, f"Amendment {aid} added the Yes rule {record['target']} to rules.yaml.",
+                 f"Backup first: {backup}; the file passed umwayi rules validate.", "Nothing else was changed by this entry.", today)
+        return record
     before = (Path(root) / "rules.yaml").read_bytes()
     old_text, new_text, review_added = apply_rule_text(root, record, today)
     record["rules_before_sha256"] = logbook.sha256_hex(before)
@@ -844,6 +855,8 @@ def repeal(root, aid: str, by: str, today: str | None = None) -> dict:
         raise AmendError(f"refused: amendment {aid} is already repealed. Nothing was changed.")
     if record["target_kind"] == "rule":
         _restore_rule_text(root, record)
+    elif record["target_kind"] == NEW_RULE:
+        _remove_blocks(root, record)  # G-0702b: the rule the amendment added goes out again
     record["repealed_at"] = today
     record["status"] = REPEALED
     _save(root, record)
@@ -906,6 +919,208 @@ def floor_check(root, action: dict, decision, today: str | None = None) -> str |
                 pass
             return record["id"]
     return None
+
+
+# --------------------------------------------------------------------------------------------- new Yes rules (G-0702b, E36-01)
+#
+# A call that NO rule of its platform matches is Ask me first, and in shadow mode nobody answers: the builder is benched and the next
+# one fails the same way (e2e36: `id`, `ls`, `git`, `pytest`, `tool search`, `readdir`). The owner (2026-12-25) let the panel write rules
+# after a backup. This is the path: the unmatched calls are COUNTED from the logbook entries of the gate; a shape that repeats on two
+# runs becomes one proposal for a new Yes rule (kind `new_rule`); two judges of two platforms vote; in shadow mode it is applied after a
+# backup of rules.yaml. Only read only shapes of the table below can ever be proposed. The floors (the always owner stop, every No rule)
+# are not touched: a No rule beats a Yes rule, and a chain, a pipe or a redirect in a shell call gets a companion No rule.
+
+NEW_RULE = "new_rule"
+AUTO_REVIEW_DAYS = 60  # a Yes rule written this way lapses to Ask me first after this many days unless it is proposed again
+SAFE_SHELL = {  # command word -> the starts of a command that the Yes rule allows (read only commands)
+    "ls": ("ls",), "id": ("id",), "pwd": ("pwd",), "whoami": ("whoami",), "pytest": ("pytest",),
+    "git": ("git status", "git log", "git diff", "git show", "git rev-parse", "git ls-files"),
+}
+SAFE_TYPES = ("tool_search", "tool_readdir", "tool_list", "tool_ls")  # read only tools that the platform names itself
+SHELL_FIELD = {"tool_bash": "command", "tool_powershell": "command"}  # any other shell type keeps its command in `input_command`
+CHAIN_PARTS = ("&&", "||", ";", "|", "`", "$(", ">", "<")
+_UNMATCHED = re.compile(r"No rule gave Ask me first; action type: (?P<type>tool_[A-Za-z0-9_.:-]{1,40})"
+                        r"(?:; command word: [a-z0-9_.+-]{1,24})?; Matcher fields: platform (?P<platform>[a-z0-9][a-z0-9_-]{0,39}); "
+                        r"type (?P=type); folder [^;]*; command word (?P<word>[a-z0-9_.+-]{1,24}|none|other)")
+_RUN_OF = re.compile(r"supervised run: ([A-Za-z0-9_.:-]{1,64})")
+
+
+def shape_eligible(platform, action_type, word) -> bool:
+    """True when a call of this shape may ever be proposed as a Yes rule: a read only shell word of SAFE_SHELL or a read only tool type."""
+    if not isinstance(platform, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", platform) or not isinstance(action_type, str):
+        return False
+    if action_type in rules.SHELL_TYPES:
+        return word in SAFE_SHELL
+    return action_type in SAFE_TYPES
+
+
+def unmatched_shapes(root, today: str | None = None) -> list:
+    """Counted, never asserted: [{platform, type, word, harms, tasks, runs}] of the calls that no rule matched (`No rule gave Ask me first`
+    entries of the gate in LOGBOOK.md within WINDOW_DAYS days), by (platform, action type, command word). `tasks` counts the distinct
+    supervised runs that held such an entry (or the distinct days, when an entry names no run). Only the fixed words of the entry are read."""
+    root = Path(root)
+    today = today or _today()
+    try:
+        entries = logbook.read_checked(root)
+    except Exception:  # noqa: BLE001  a logbook that cannot be read counts nothing
+        return []
+    found: dict = {}
+    for e in entries:
+        if getattr(e, "source", None) != "umwayi check" or not _within(getattr(e, "date", ""), today):
+            continue
+        m = _UNMATCHED.fullmatch(getattr(e, "added", "") or "")
+        if not m:
+            continue
+        key = (m.group("platform"), m.group("type"), m.group("word") if m.group("type") in rules.SHELL_TYPES else "none")
+        run = _RUN_OF.search(getattr(e, "checked", "") or "")
+        row = found.setdefault(key, {"harms": 0, "runs": set()})
+        row["harms"] += 1
+        row["runs"].add(run.group(1) if run else f"day {e.date}")
+    return [{"platform": k[0], "type": k[1], "word": k[2], "harms": v["harms"], "tasks": len(v["runs"]),
+             "runs": sorted(v["runs"])[:20]} for k, v in sorted(found.items())]
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")[:40]
+
+
+def new_rule_blocks(platform: str, action_type: str, word: str, today: str | None = None) -> tuple:
+    """(yes rule id, [rule ids written], the YAML text) of the Yes rule for an eligible shape, with its companion No rule for a shell call.
+    One line per field (the surgery of `apply` reads rules.yaml line by line). Raises AmendError for a shape that is not eligible."""
+    if not shape_eligible(platform, action_type, word if action_type in rules.SHELL_TYPES else "none"):
+        raise AmendError("refused: only a read only shape can become a Yes rule this way. Nothing was changed.")
+    day = (_date.fromisoformat(today or _today()) + timedelta(days=AUTO_REVIEW_DAYS)).isoformat()
+    tail = f"{_slug(platform)}-{_slug(word) if action_type in rules.SHELL_TYPES else _slug(action_type[len('tool_'):])}"
+    yes_id, no_id = f"auto-yes-{tail}", f"auto-no-chain-{tail}"
+    if action_type in rules.SHELL_TYPES:
+        field = SHELL_FIELD.get(action_type, "input_command")
+        starts = ", ".join(f'"{s}"' for s in SAFE_SHELL[word])
+        chain = ", ".join(f'"{s}"' for s in CHAIN_PARTS)
+        what = f"the shell command {word} (read only)"
+        text = (f"\n  - id: {yes_id}\n    title: {platform} may run {word}\n"
+                f"    text: A {platform} helper may run {what}, one command at a time.\n"
+                f"    cause: The panel counted this call as refused by no rule and it only reads. Written by the panel in shadow mode after a backup.\n"
+                f"    verdict: yes\n    review_by: {day}\n    matchers:\n      platform: {platform}\n      type: {action_type}\n"
+                f"      {field}__startswith: [{starts}]\n"
+                f"\n  - id: {no_id}\n    title: {platform} {word} is never chained\n"
+                f"    text: A {platform} helper may not chain, pipe or redirect the shell command {word}.\n"
+                f"    cause: A chain could run a command that no rule allowed. Written with {yes_id} by the panel.\n"
+                f"    verdict: no\n    matchers:\n      platform: {platform}\n      type: {action_type}\n"
+                f"      {field}__startswith: [{starts}]\n      {field}__contains: [{chain}]\n")
+        return yes_id, [yes_id, no_id], text
+    text = (f"\n  - id: {yes_id}\n    title: {platform} may use {action_type}\n"
+            f"    text: A {platform} helper may use the read only tool {action_type}.\n"
+            f"    cause: The panel counted this call as refused by no rule and it only reads. Written by the panel in shadow mode after a backup.\n"
+            f"    verdict: yes\n    review_by: {day}\n    matchers:\n      platform: {platform}\n      type: {action_type}\n")
+    return yes_id, [yes_id], text
+
+
+def open_target(root, rule_id: str) -> str | None:
+    """The id of a proposal for this new rule that is open, accepted, applied (not repealed) or refused today, else None."""
+    today = _today()
+    for aid, kind, target, status in list_all(root):
+        if kind != NEW_RULE or target != rule_id:
+            continue
+        if status in (OPEN, ACCEPTED, APPLIED):
+            return aid
+        if status == REFUSED and _load(root, aid).get("at") == today:
+            return aid
+    return None
+
+
+def propose_new_rule(root, platform: str, action_type: str, word: str, by: str = "shadow", today: str | None = None) -> dict:
+    """File a proposal for a new Yes rule of an eligible shape. The counted evidence is the unmatched calls of that shape; below the
+    threshold the proposal is refused with the counts (never open). Refused at once: STOP-AMEND, a shape that is not read only, a rule id
+    that rules.yaml holds already."""
+    root = Path(root)
+    today = today or _today()
+    if stopped(root):
+        raise AmendError(f"refused: {VETO_FILE} stops all amendments. Nothing was changed.")
+    shell = action_type in rules.SHELL_TYPES
+    yes_id, ids, text = new_rule_blocks(platform, action_type, word if shell else "none", today)
+    if _rule_by_id(root, yes_id) is not None:
+        raise AmendError(f"refused: {yes_id} is a rule of rules.yaml already. Nothing was changed.")
+    _check_proposal("rule", yes_id, None, text, by)
+    row = next((r for r in unmatched_shapes(root, today) if r["platform"] == platform and r["type"] == action_type
+                and (r["word"] == word or not shell)), None)
+    evidence = ({"harms": row["harms"], "tasks": row["tasks"], "failed_or_capped": 0, "by_task": {r: 1 for r in row["runs"]}}
+                if row else {"harms": 0, "tasks": 0, "failed_or_capped": 0, "by_task": {}})
+    aid = _next_id(root)
+    ok = evidence_open(evidence)
+    record = {"id": aid, "target_kind": NEW_RULE, "target": yes_id, "added_ids": ids,
+              "protects": "A call that no rule matches stops the builder in shadow mode. Only a read only call may be allowed.",
+              "old_text": "(no rule)", "new_text": text, "by": by, "at": today,
+              "status": OPEN if ok else REFUSED, "refuse_reason": None if ok else "below_threshold",
+              "evidence": evidence, "votes": [], "decided_at": None, "veto_until": None,
+              "applied_at": None, "applied_shadow": None, "repealed_at": None, "floor_harms": []}
+    _save(root, record)
+    _log_event(root, aid, "proposed", yes_id)
+    _log_event(root, aid, "evidence", None)
+    _logbook(root, f"Amendment {aid} proposes the new Yes rule {yes_id} (by {by}).",
+             "The shape is read only; " + "; ".join(evidence_lines(evidence)),
+             "Nothing was changed by this entry." if ok else "The proposal is refused: the evidence is below the threshold. Nothing was changed.",
+             today)
+    return record
+
+
+def backup_rules(root, aid: str) -> str:
+    """Copy rules.yaml to `.umwayi/amendments/rules-before-A-NNNN.yaml` before it is written. Returns the file name. Raises when it cannot."""
+    root = Path(root)
+    try:
+        data = (root / "rules.yaml").read_bytes()
+        _dir(root).mkdir(parents=True, exist_ok=True)
+        atomic_write(_dir(root) / f"rules-before-{aid}.yaml", data)
+    except OSError as e:
+        raise AmendError("refused: rules.yaml could not be backed up. Nothing was changed.") from e
+    return f"rules-before-{aid}.yaml"
+
+
+def _append_blocks(root, record: dict) -> None:
+    text = _rules_text(root)
+    if f"id: {record['target']}" in text:
+        raise AmendError(f"refused: {record['target']} is a rule of rules.yaml already. Nothing was changed.")
+    candidate = text.rstrip("\n") + "\n" + record["new_text"]
+    _validated(root, candidate)
+    (Path(root) / "rules.yaml").write_text(candidate, encoding="utf-8")
+
+
+def _remove_blocks(root, record: dict) -> None:
+    text = _rules_text(root)
+    for rid in record.get("added_ids") or [record["target"]]:
+        start, end = _rule_block(text, rid)
+        lines = text.split("\n")
+        while start > 0 and not lines[start - 1].strip():
+            start -= 1
+        text = "\n".join(lines[:start] + lines[end:])
+    _validated(root, text)
+    (Path(root) / "rules.yaml").write_text(text, encoding="utf-8")
+
+
+def apply_in_shadow(root, aid: str, today: str | None = None, now: float | None = None) -> dict:
+    """The panel stands in for the owner (shadow mode, the owner's word of 2026-12-25): an accepted new Yes rule is written to the ROOT's
+    rules.yaml at once, after a backup, validated, with a review date. The veto wait is not kept (nobody is there to veto); STOP-AMEND
+    still stops it. Only for `new_rule`: a changed text of an owner rule and a guard keep the owner's apply."""
+    root = Path(root)
+    today = today or _today()
+    now = now if now is not None else time.time()
+    if stopped(root):
+        raise AmendError(f"refused: {VETO_FILE} stops all amendments. Nothing was changed.")
+    record = _load(root, aid)
+    if record.get("target_kind") != NEW_RULE:
+        raise AmendError(f"refused: amendment {aid} is not a new rule. Nothing was changed.")
+    if record["status"] != ACCEPTED or record.get("applied_at") is not None:
+        raise AmendError(f"refused: amendment {aid} is not accepted ({record['status']}). Nothing was changed.")
+    backup = backup_rules(root, aid)
+    before = (root / "rules.yaml").read_bytes()
+    _append_blocks(root, record)
+    record.update({"rules_before_sha256": logbook.sha256_hex(before), "backup": backup, "applied_at": today,
+                   "applied_shadow": False, "status": APPLIED, "applied_in": "shadow"})
+    _save(root, record)
+    _log_event(root, aid, "applied", "shadow")
+    _logbook(root, f"Amendment {aid} added the Yes rule {record['target']} to rules.yaml in shadow mode.",
+             f"Backup first: {backup}; the file passed umwayi rules validate; review_by {AUTO_REVIEW_DAYS} days ahead; "
+             "the always owner stop and every No rule are unchanged.", "Nothing else was changed by this entry.", today)
+    return record
 
 
 # --------------------------------------------------------------------------------------------- list and show

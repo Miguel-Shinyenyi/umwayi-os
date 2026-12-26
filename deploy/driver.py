@@ -1277,6 +1277,7 @@ class Driver:
     def _panel_steps(self, loop_s, panel_from, restarts=0) -> None:
         self.out("Panel steps: after the loop" if not restarts else f"Panel steps: after loop restart {restarts}")  # G-0671m (B40): each pass has a header, the last ones had none
         self.vote_waiting(phase="answers")  # G-0476: the needs you answers first: a builder waits on each
+        self.amend_lane()  # G-0702b (E36-01): a call that no rule matches, counted, becomes a vote on a new Yes rule
         self._timed("pull requests", lambda: (self.judge_new(), self.merge_judged()))
         self.vote_waiting(phase="first")  # G-0476: then the plans and the queue decisions (G-0485: it times both itself)
         self._timed("late", lambda: self.vote_waiting(phase="late"))  # the rechecks last
@@ -1312,6 +1313,16 @@ class Driver:
         self.flow_counts()  # G-0681e (RB-23)
         self.helper_gaps()  # G-0681e (RA-4, RA-13)
         self.agent_results()  # G-0659: after the slice summary, the table of each agent's runs
+
+    def amend_lane(self) -> None:
+        """G-0702b (E36-01, e2e36): the amendment lane of the panel (`deploy/amendlane.py`): count the calls that no rule matched, file a
+        proposal for a new read only Yes rule, vote it with two judges of two platforms, and write it to the root's rules.yaml in shadow mode
+        after a backup. One fixed line per step. A fault never stops the panel steps."""
+        try:
+            from deploy import amendlane
+            amendlane.run(self.root, list(self.p.panel), today=self.today(), out=self.out)
+        except Exception:  # noqa: BLE001
+            pass
 
     def loop_has_work(self) -> bool:
         """G-0496: True when a goal task is queued or an open task row waits in the queue, what `goal next` would take. Read only."""

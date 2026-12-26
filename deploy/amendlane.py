@@ -1,0 +1,119 @@
+"""G-0702b (E36-01): the panel's amendment lane. A call that no rule matches does not bench builders for good: it becomes a vote.
+
+Flow position: goals build tasks in parallel (the builder step). In shadow mode nobody answers an Ask me first, so a builder that makes a
+plain read only call (`ls`, `id`, `git status`, `pytest`, `tool search`, `readdir`) that no rule of its platform matches is out for hours and
+the next builder fails the same way. This lane, at the panel steps after the loop:
+
+1. counts the unmatched calls from the logbook (`umwayi.amend.unmatched_shapes`), and files one proposal for a new Yes rule for each read only
+   shape that repeats on at least two runs (`amend.propose_new_rule`);
+2. asks two judges of two platforms (`deploy.amendvote.start_vote`, the vote of every amendment);
+3. after an accept, writes the rule to the ROOT's rules.yaml in shadow mode, after a backup (`amend.apply_in_shadow`). The owner's own
+   rules.yaml of the umwayi-os repository is never read or written here: only the file of the root the loop runs in.
+
+Only in shadow mode (the panel stands in for the owner, 2026-12-25), and never while STOP-AMEND is in the root. The floors stay: a No rule beats
+a Yes rule, the always owner stop lowers a Yes, and a shape that is not read only is never proposed. Fixed lines only, one per step.
+
+    python3 -m deploy.amendlane ROOT --panel A B C [--date YYYY-MM-DD]
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from deploy import amendvote
+from umwayi import amend
+from umwayi.errors import UmwayiError
+
+LINE_PROPOSED = "Amendment {aid} proposed for rule {rule} ({harms} unmatched calls on {runs} runs of {platform} {call})."
+LINE_VOTED = "Amendment {aid} for rule {rule}: the panel voted, result {status}."
+LINE_APPLIED = "Amendment {aid} applied in shadow mode: rule {rule} is in rules.yaml now (backup {backup} first)."
+LINE_FAILED = "Amendment {aid} for rule {rule}: {step} did not finish ({why}). Nothing was changed."
+
+
+def _call(row) -> str:
+    return row["type"] + (f" ({row['word']})" if row["type"] in amend.rules.SHELL_TYPES else "")
+
+
+def _rule_id(row) -> str:
+    return amend.new_rule_blocks(row["platform"], row["type"], row["word"])[0]
+
+
+def propose_new(root, today, out) -> list:
+    """Step 1: one proposal for each read only shape at the threshold that has no proposal and no rule yet. The ids filed."""
+    filed = []
+    for row in amend.unmatched_shapes(root, today):
+        if not amend.shape_eligible(row["platform"], row["type"], row["word"]):
+            continue
+        if not amend.evidence_open({"harms": row["harms"], "tasks": row["tasks"]}):
+            continue
+        rid = _rule_id(row)
+        if amend._rule_by_id(root, rid) is not None or amend.open_target(root, rid) is not None:
+            continue
+        try:
+            record = amend.propose_new_rule(root, row["platform"], row["type"], row["word"], "shadow", today)
+        except amend.AmendError as e:
+            out(LINE_FAILED.format(aid="A-????", rule=rid, step="the proposal", why=str(e)[:80]))
+            continue
+        filed.append(record["id"])
+        out(LINE_PROPOSED.format(aid=record["id"], rule=rid, harms=row["harms"], runs=row["tasks"], platform=row["platform"], call=_call(row)))
+    return filed
+
+
+def run(root, names, today=None, now=None, out=print, ask=None, seed=None) -> list:
+    """The three steps. `ask(root, name, prompt)` asks one judge (tests pass a fake). Returns the ids that moved. Never raises."""
+    root = Path(root)
+    moved: list = []
+    try:
+        from umwayi import gapfeed
+        if amend.stopped(root) or not gapfeed.shadow_on_root(root) or len(list(names)) < 2:
+            return moved
+        moved += propose_new(root, today, out)
+        for aid, kind, target, status in amend.list_all(root):
+            if kind != amend.NEW_RULE:
+                continue
+            if status == amend.OPEN:
+                try:
+                    record = amendvote.start_vote(root, aid, list(names)[0], list(names), run=ask, seed=seed, today=today, now=now)
+                except (amend.AmendError, UmwayiError, OSError) as e:
+                    out(LINE_FAILED.format(aid=aid, rule=target, step="the vote", why=str(e)[:80]))
+                    continue
+                out(LINE_VOTED.format(aid=aid, rule=target, status=record["status"]))
+                status = record["status"]
+                moved.append(aid)
+            if status == amend.ACCEPTED:
+                try:
+                    record = amend.apply_in_shadow(root, aid, today=today, now=now)
+                except (amend.AmendError, UmwayiError, OSError) as e:
+                    out(LINE_FAILED.format(aid=aid, rule=target, step="the apply", why=str(e)[:80]))
+                    continue
+                out(LINE_APPLIED.format(aid=aid, rule=target, backup=record.get("backup")))
+                moved.append(aid)
+    except Exception:  # noqa: BLE001  a fault here never stops the panel steps
+        try:
+            out("Amendment lane: stopped by an unexpected error. Nothing more was done in it.")
+        except Exception:  # noqa: BLE001
+            pass
+    return moved
+
+
+def main(argv=None, out=print) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    try:
+        root = argv[0]
+        names = []
+        for tok in argv[argv.index("--panel") + 1:]:
+            if tok.startswith("--"):
+                break
+            names.append(tok)
+        today = argv[argv.index("--date") + 1] if "--date" in argv else None
+        if not Path(root).is_dir() or not names:
+            raise ValueError
+    except (ValueError, IndexError):
+        out("usage: python3 -m deploy.amendlane ROOT --panel A B C [--date YYYY-MM-DD]")
+        return 64
+    run(root, names, today=today, out=out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
