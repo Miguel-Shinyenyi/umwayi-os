@@ -22,6 +22,8 @@ from umwayi import goalstate
 from umwayi import goaltree
 from umwayi import taskqueue
 
+HALT_COUNT = 2  # G-0702c (E36-03): the refusal count that sends a leaf back (`goalback.apply_event`); a halted goal needs no second try
+
 ROW_OF = re.compile(r"Plan the queue task (Q-[A-Z]?\d{4,}):")
 
 
@@ -86,6 +88,12 @@ def _all_merged(base, goal_id, tasks) -> bool:
     return True
 
 
+def one_word(value) -> str:
+    """G-0702c: a goal stop reason as one word (the tree reason is one word), or "stopped"."""
+    words = str(value).split() if isinstance(value, str) else []
+    return words[0] if words else "stopped"
+
+
 def collect(root):
     """The mapped events and the unmapped goals.
 
@@ -126,6 +134,11 @@ def collect(root):
             tasks = goalstate.list_tasks(base, goal_id)
         except Exception:
             continue
+        if isinstance(goal, dict) and goal.get("stopped") and not (row is not None and row.status == "closed") \
+                and not _all_merged(base, goal_id, tasks):  # G-0702c (E36-03): a stopped goal (budget, owner, panel close) never finishes: its leaf goes back
+            events.append({"node": node_id, "text": text, "kind": "refused", "count": HALT_COUNT,
+                           "reason": one_word(goal.get("stopped"))})
+            continue
         for task_id in sorted(tasks):
             try:
                 task = goalstate.read_task(base, goal_id, task_id)
@@ -154,6 +167,10 @@ def collect(root):
                 events.append({"node": node_id, "text": text,
                                "kind": "refused", "count": count,
                                "reason": reason or "failed"})
+            elif state == "stopped":  # G-0702c (E36-03): a stopped task halts its goal for good (e2e36: 6 goals `stopped (unanswered)`); its leaf must not stay open
+                events.append({"node": node_id, "text": text,
+                               "kind": "refused", "count": HALT_COUNT,
+                               "reason": reason or "stopped"})
             else:
                 continue
     return events, unmapped
@@ -186,8 +203,11 @@ def run(root, dry_run=False) -> dict:
             applied = []
             for event in events:
                 try:
+                    before = made
                     made, result = goalback.apply_event(made, event)
                 except Exception:
+                    continue
+                if made == before:  # G-0702c (E36-14): a leaf already sent back is no new change (the line said "1 sent back" each pass)
                     continue
                 applied.append({"node": event["node"],
                                 "kind": event["kind"],

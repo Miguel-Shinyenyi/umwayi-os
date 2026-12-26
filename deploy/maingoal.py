@@ -1095,6 +1095,27 @@ def _back_gate(base, tree, open_leaves, today, out):
         return open_leaves, []
 
 
+def _vetted_again_lines(base, ids, out) -> None:
+    """G-0702c (E36-14): one fixed line for each sent back leaf after the grow pass, so the log shows what the pass did with it: it
+    left `back` (vetted again, with its count) or it is still back (a later pass tries again). Never raises."""
+    if not ids:
+        return
+    try:
+        from umwayi import goaltree
+        counts = _back_counts(base)
+        states = {n["id"]: n.get("state") for n in goaltree.read(base)["nodes"]}
+        for leaf_id in ids:
+            n = counts.get(leaf_id, 0)
+            if leaf_id not in states:
+                out(f"Main goal: leaf {leaf_id} was split or dropped by the pass (vet count {n} of {BACK_REVETS}).")
+            elif states[leaf_id] == "back":
+                out(f"Main goal: leaf {leaf_id} is still back after the pass (vet count {n} of {BACK_REVETS}); the next pass vets it again.")
+            else:
+                out(f"Main goal: leaf {leaf_id} vetted again (count {n} of {BACK_REVETS}), now {states[leaf_id]}.")
+    except Exception:  # noqa: BLE001 closed: a line that cannot be made costs only the line
+        pass
+
+
 def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, projects=None, make_tree=False) -> dict:
     """Auto-6, step C: decide whether a grow pass runs now, and run it. Prints exactly one line.
 
@@ -1209,6 +1230,7 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, proj
         return {"ran": True, "word": stopped, "line": _fsutil.LOCK_BUSY_TEXT, "found": found, "source": source}
     if stopped in ("", "same"):
         _back_bump(base, back_ids)
+        _vetted_again_lines(base, back_ids, out)
         line = (f"Main goal: a grow pass ran (guide {guide}, judges {judges[0]},{judges[1]}) from {source}: "
                 f"{summary or 'the tree grew.'}")
         out(line)

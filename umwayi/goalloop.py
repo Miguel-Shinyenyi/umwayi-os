@@ -442,7 +442,7 @@ def _start_block(ctx, st, goal, task, busy):
     if busy:
         hit = goalfiles.conflict(ctx.root, goal, task, busy)
         if hit:
-            st.note(ctx, goalfiles.skip_line(goal, task, *hit))
+            st.note_once(ctx, ("files-busy", goal, task, hit[0], hit[1]), goalfiles.skip_line(goal, task, *hit))  # G-0702c (E36-39): once for each blocker, not each pass (e2e36: the same four lines for 11 minutes)
             return "files"
     try:  # Q-1325: a goal also waits for an EARLIER goal (lower id) that still has queued tasks on the same files; said once per run
         hit = goalfiles.earlier_conflict(ctx.root, goal, task)
@@ -511,9 +511,27 @@ def _note_parallel(ctx, st, goal, task):
                 return
 
 
+def _note_released(ctx, st):
+    """G-0702c (E36-50): one line, once for each task and count, for a task that failed `goalfiles.FAIL_RELEASE` times in a row and so no
+    longer holds the overlap line (`goalfiles.lets_go`). Reads only; never raises."""
+    try:
+        for goal, view in sorted(gs.view(ctx.root).items()):
+            if view.stopped:
+                continue
+            for task, tv in sorted(view.tasks.items()):
+                if goalfiles.lets_go(ctx.root, goal, task, tv.state):
+                    n = goalfiles.failed_streak(ctx.root, goal, task)
+                    st.note_once(ctx, ("released", goal, task, n),
+                                 f"Loop: goal {goal} task {task} no longer holds the file line ({n} failed tries in a row): goals that share its files go ahead, "
+                                 "and it is merged behind them." + _loop_name())
+    except Exception:  # noqa: BLE001  a help: a fault says nothing
+        pass
+
+
 def _guarded_pick(ctx, st, first, avoid):
     """The pick of `gl._next_runnable`, with a goal whose next task may not start now passed over (G-0564): the goal waits
     and the next goal is tried. Reads only."""
+    _note_released(ctx, st)
     try:
         busy = goalfiles.busy_files(ctx.root, None)
     except UmwayiError:
@@ -1650,21 +1668,21 @@ def _retry_failed(ctx, goal, st):
                 st.nostart.discard((g, t["id"]))
                 if holder:
                     ctx.say(f"Loop: goal {g} task {t['id']} was answered and its pull request is open. Fix try {failed + 1} of "
-                            f"{goalfix.MAX_TRIES} starts by itself, on the task's own branch, before anything that waits for it.")
+                            f"{goalfix.MAX_TRIES} starts by itself, on the task's own branch, before anything that waits for it." + _loop_name())
                 elif kept:
                     ctx.say(f"Loop: goal {g} task {t['id']} was answered and its work is on its branch, with no pull request "
                             f"yet. Fix try {failed + 1} of {goalfix.MAX_TRIES} starts by itself, on the task's own branch, and "
-                            "not a build from the start.")
+                            "not a build from the start." + _loop_name())
                 else:
                     ctx.say(f"Loop: goal {g} task {t['id']} failed. Fix try {failed + 1} of {goalfix.MAX_TRIES} starts by itself, "
-                            "on the task's own branch.")
+                            "on the task's own branch." + _loop_name())  # G-0702c (E36-54): a fix try names its lane as a build does
                 _flush()  # G-0616: the start line leaves before the try writes (a try 3 verdict showed above its own start line)
                 fix_mark = loopspend.mark()  # G-0698b (Q-1408)
+                fix_began = _mono()  # G-0702c (E36-17, E36-54): the end line says how long the lane was busy
                 try:
                     gl.fix_run(ctx, g, t["id"])
                     spent = loopspend.runs_text(loopspend.runs_since(fix_mark))
-                    if spent:
-                        ctx.say(f"Loop: fix try {failed + 1} of goal {g} task {t['id']} ended.{spent}")
+                    ctx.say(f"Loop: fix try {failed + 1} of goal {g} task {t['id']} ended after {int(max(0, _mono() - fix_began))} s.{spent}" + _loop_name())
                 except gl.AskFirst as e:
                     # Scan 7 (Q-0373): a busy lock clears by itself (another loop's build ends). It was final for the
                     # whole loop run, and the next pass ended the loop on the failed task. Now the try is asked for
@@ -2899,9 +2917,24 @@ def _audit(ctx, st):
         from umwayi import auditor
         n = _runnable_goal_count(ctx)
         def say_once(text, *more):  # G-0692a (e2e35: two lanes at the same second printed the same Audit line): said once per run
-            shown = saidmemo.once(ctx.root, "audit", text, getattr(ctx, "now", None))
+            # G-0702c (E36-06, e2e36 lines 1095-1098: the Audit line three times in 3 seconds, only its `Gaps queued` tail changed): the head
+            # (done, partial, idle, blocked) is gated on its own words; the tail is a line of its own, said only when gap ids are new
+            head, sep, tail = text.partition(" Gaps queued: ")
+            if not sep:
+                shown = saidmemo.once(ctx.root, "audit", text, getattr(ctx, "now", None))
+                if shown is not None:
+                    ctx.say(shown, *more)
+                return
+            shown = saidmemo.once(ctx.root, "audit", head, getattr(ctx, "now", None))
             if shown is not None:
-                ctx.say(shown, *more)
+                ctx.say(f"{shown} Gaps queued: {tail}", *more)
+                saidmemo.once(ctx.root, "audit_gaps", re.sub(r"\s*\(\d+ held back by the cap\)", "", tail), getattr(ctx, "now", None))  # the tail is now known
+                return
+            ids = re.sub(r"\s*\(\d+ held back by the cap\)", "", tail)
+            if "Q-" in ids:  # a changed head is said whole above; here the head stood, so only new gap ids are news
+                again = saidmemo.once(ctx.root, "audit_gaps", ids, getattr(ctx, "now", None))
+                if again is not None:
+                    ctx.say(f"Audit: gaps queued: {tail}", *more)
         auditor.audit(ctx.root, ctx.when, say=say_once, runnable=n, plan_free=n < _max_ready_plans())
     except Exception:  # noqa: BLE001  an audit never fails the loop
         return
@@ -2995,12 +3028,9 @@ def _fill_ready(ctx, goal, st, prior):
     if lane() == BUILD_LANE:  # a build lane never plans: the plan lane of its project does
         return
     module = gl._main_module(ctx.root)
-    skip = _row_batch(ctx, st, module)  # G-0678: rows that share a file with a row taken wait for a later pass. G-0681c: the pass runs and says its line whenever rows are open, also when no plan was made (e2e33: no line in a whole slice)
-    if prior != "made":
-        return
-    if st.plan_misses > 0:
-        return
-    if _pr_open(ctx):
+    hold = _fill_hold(ctx, goal, st, prior)  # G-0702c (E36-15): the reason no goal is planned in this pass, or None; the pass line says "took" only when a plan can follow
+    skip = _row_batch(ctx, st, module, hold)  # G-0678: rows that share a file with a row taken wait for a later pass. G-0681c: the pass runs and says its line whenever rows are open, also when no plan was made (e2e33: no line in a whole slice)
+    if hold is not None:
         return
     gl._BATCH_SKIP[str(ctx.root)] = skip
     try:
@@ -3020,6 +3050,32 @@ def _fill_ready(ctx, goal, st, prior):
             return
     finally:
         gl._BATCH_SKIP.pop(str(ctx.root), None)
+
+
+def _fill_hold(ctx, goal, st, prior):
+    """G-0702c (E36-15, e2e36: "Goal creation pass: took 5 row(s), 20 waiting" three times, 15 rows taken, no goal made, the backlog grew to 22):
+    why `_fill_ready` plans nothing in this pass, as one fixed phrase, or None when it will plan. The same gates the fill used to check
+    after it had said "took": no fresh plan (`prior`), a failed plan lately, an open pull request, goals already runnable at the cap, and
+    no goal that can be planned (a halt, an owner gate, a run lock). Never raises: a fault is no hold."""
+    try:
+        if prior != "made":
+            return f"the plan lane made no new plan in this pass ({prior})"
+        if st.plan_misses > 0:
+            return "a plan failed lately, so the guide is not asked again at once"
+        opened = _pr_open(ctx)
+        if opened:
+            return "a pull request is open"
+        if opened is None:
+            return "the pull requests could not be read"
+        cap = _fill_cap(ctx)
+        ready = _ready_total(ctx)
+        if ready >= cap:
+            return f"{ready} goal(s) are already runnable or waiting for the panel, at the cap of {cap}"
+        if _wants_extra_plan(ctx, goal) is None:
+            return "no goal can be planned now (a halt, an owner gate or a run lock)"
+    except Exception:  # noqa: BLE001  a help: with a fault the fill goes on as before
+        return None
+    return None
 
 
 def _row_files(ctx, row):
@@ -3046,7 +3102,7 @@ def _fill_cap(ctx) -> int:
         return base
 
 
-def _row_batch(ctx, st, module):
+def _row_batch(ctx, st, module, hold=None):
     """G-0678 (G-0677s `rowpass`, e2e 32 RB5: 2 goals in 9 minutes while 12 gap rows waited): the row ids this fill leaves for a later
     pass. The waiting rows are taken in the order of `goal._next_row`, then `rowpass.batch` keeps those that share no file with a row
     taken before them, nor with a task of another goal that is running or in review (the busy files `_file_stuck` reads). The cap is
@@ -3070,7 +3126,9 @@ def _row_batch(ctx, st, module):
             ids.append(r.id)
         busy = {f for f, _o, _t in goalfiles.busy_files(ctx.root, None)}
         taken, waiting = rowpass.batch(ids, lambda i: _row_files(ctx, by_id[i]), _fill_cap(ctx), busy=busy)
-        if ids:
+        if ids and hold is not None:  # G-0702c (E36-15): no plan follows, so no row was "taken": one line with the reason, once for each reason
+            st.note_once(ctx, ("rowpass_held", hold), rowpass.held_line(taken, waiting, hold))
+        elif ids:
             st.note_once(ctx, ("rowpass", tuple(taken), tuple(waiting)), rowpass.pass_line(taken, waiting))
         return set(waiting) if taken else set()
     except Exception:  # noqa: BLE001  a help: with a fault the rows are planned as before
@@ -3121,6 +3179,10 @@ def _tree_sync(ctx, st):
     st.note(ctx, f"Loop: tree sync: {done} leaf(s) done, {back} sent back for vetting.")
     if not (done or back):
         return
+    for a in applied:
+        if a.get("word") == "back":  # G-0702c (E36-14): the next line of a sent back leaf; the grow pass prints "vetted again" when it ran
+            st.note(ctx, f"Loop: leaf {a.get('node')} is back: its goal is halted. The grow pass vets it again, "
+                         "then it is planned as a new goal or split into tasks.")
     try:
         logbook.append(ctx.root, logbook.Entry(ctx.when, "umwayi goal loop",
                                                f"Tree sync: {done} leaf(s) done, {back} sent back for vetting.",
@@ -3779,7 +3841,8 @@ def _pass_steps(ctx, goal, st):
     taken = goalsync.take_main(ctx.root)
     if taken.busy and not taken.moved:
         if goalsync.refresh_origin(ctx.root, task=f"{picked_goal}-{task}"):  # G-0688b: once per task and head in a slice; G-0687b (R2-26): a run holds the lock, so main stays; the remote main is current
-            st.note_once(ctx, ("fetch_origin", picked_goal, task), f"Loop: before goal {picked_goal} task {task}, {goalsync.FETCH_LINE}")
+            st.note_once(ctx, ("fetch_origin", picked_goal, task), f"Loop: before goal {picked_goal} task {task}, {goalsync.FETCH_LINE}"
+                          + (f" Cause: {taken.line.partition(': ')[2].rstrip('.')}." if ": " in taken.line else ""))  # G-0702c (E36-38): the line named no cause
         else:  # G-0694e (S1-12): a failed fetch is said; the start then judges main by the last fetch, and the line must not hide that
             st.note_once(ctx, ("fetch_failed", picked_goal, task), f"Loop: before goal {picked_goal} task {task}, the remote main could not be fetched, "
                                                                   "so the start judges how far main is behind by the last fetch.")

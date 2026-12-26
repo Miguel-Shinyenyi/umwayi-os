@@ -13,6 +13,7 @@ Read only. Standard library only."""
 import os
 import re
 
+from umwayi import goallog
 from umwayi import goalpacket as gp
 from umwayi import goalrun as gr
 from umwayi import goalstate as gs
@@ -49,6 +50,40 @@ _covers = gr._covers  # Q-1319: ONE rule for "this entry names that path", besid
 def overlap(mine, theirs):
     """The sorted paths of `mine` that the set `theirs` also covers (a folder entry covers what is under it)."""
     return sorted(m for m in (mine or ()) if any(_covers(m, t) for t in (theirs or ())))
+
+
+FAIL_RELEASE = 2  # G-0702c (E36-50): a task whose last runs ended `failed` this many times in a row holds no file line for another goal
+LEAVES = ("failed", "in review", "merged", "stopped", "needs owner")  # the states a run of a task ends in
+
+
+def failed_streak(root, goal, task) -> int:
+    """G-0702c (E36-50, e2e36 lines 1450-1650: G-M0128 failed again and again (tool block, tester usage_limit, builder usage_limit) for 11 minutes
+    and held `umwayi/gapfeed.py`, so G-M0067, G-M0121, G-M0127 and G-M0109 waited): how many of the last runs of the task ended `failed`
+    in a row, read from its event log (the `state` events). A run that ended in review, merged, stopped or needs owner ends the streak.
+    0 when the log cannot be read. Never raises."""
+    try:
+        path = gs.events_path(root, goal, task)
+        events, _skipped = goallog.read(path.read_bytes() if path.exists() else b"")
+    except Exception:  # noqa: BLE001  closed: an unreadable log releases nothing
+        return 0
+    streak = 0
+    for e in reversed(events):
+        if not isinstance(e, dict) or e.get("kind") != "state" or not isinstance(e.get("data"), dict):
+            continue
+        to = e["data"].get("to")
+        if to == "failed":
+            streak += 1
+        elif to in LEAVES:
+            break
+    return streak
+
+
+def lets_go(root, goal, task, state) -> bool:
+    """G-0702c (E36-50): True when the task is being built or queued again after it failed `FAIL_RELEASE` times in a row. It cannot finish
+    by itself, so it does not hold the overlap line: the next goal in id order goes, and the failed one is merged on main behind it
+    (a Zuul gate re-tests the changes behind a failed change without it; a lock whose holder makes no progress is taken over, as a
+    Kubernetes Lease is). A task in review holds its files as before: its work is done and waits for a merge."""
+    return state in ("running", "queued") and failed_streak(root, goal, task) >= FAIL_RELEASE
 
 
 def held_files(root, goal, task):
@@ -92,6 +127,8 @@ def busy_files(root, goal):
         for task, tv in sorted(views[other].tasks.items()):
             if tv.state not in BUSY_STATES:
                 continue
+            if lets_go(root, other, task, tv.state):  # G-0702c (E36-50): a task that failed twice in a row holds no line
+                continue
             for f in held_files(root, other, task):
                 found.append((f, other, task))
     return found
@@ -129,6 +166,8 @@ def earlier_files(root, goal, views=None):
             continue  # a goal with a failed, stopped or waiting task is halted (G-0686c: or its next task has no budget left): its queued tasks do not start, so no one waits for them
         for task, tv in sorted(views[other].tasks.items()):
             if tv.state not in WAITING_STATES:
+                continue
+            if lets_go(root, other, task, tv.state):  # G-0702c (E36-50): the earlier goal that fails again and again does not hold the later ones
                 continue
             for f in held_files(root, other, task):
                 found.append((f, other, task))
