@@ -79,6 +79,9 @@ INVOKE_OUT_FIELD = {"openai": "max_completion_tokens", "qwen": "max_tokens", "mi
 OPENAI_MIN_OUT = 16  # G-0591: Converse refuses `maxTokens` under 16 for OpenAI models (LiteLLM PR 41870 and 59520), so a smaller value is raised to 16
 ERR_MAX = 200  # G-0586: characters of a Bedrock error type and message kept in the log line of a call that failed (status 400 and up)
 ERR_READ = 8192  # G-0586: the most bytes of an error answer that are read for that line (the rest still goes on to the client)
+THROTTLE_BASE_S = 10  # G-0702e (E36-40): the first shared wait after Bedrock answers 429 (Kubernetes Job back-off: 10 s, 20 s, 40 s, capped)
+THROTTLE_MAX_S = 600  # the cap of one shared wait (Kubernetes caps it at ten minutes)
+THROTTLE_RETRIES = 3  # a throttled call is sent again this many times after the shared wait before the 429 goes to the harness
 PREFIX = "/p/"
 LINES = {
     "method": "Bedrock proxy: only POST is accepted",
@@ -86,7 +89,8 @@ LINES = {
     "token": "Bedrock proxy: refused",
     "query": "Bedrock proxy: a query string is not accepted",
     "type": "Bedrock proxy: the body must be application/json",
-    "body": "Bedrock proxy: the body is missing or too big",
+    "body": "Bedrock proxy: the body is missing or too big",  # kept word for word: the length is absent or bad, or a chunked body is cut off
+    "over_max": "Bedrock proxy: the body is over the outer limit of 4 MiB",  # G-0702e (E36-35): the size is added by `sized`
     "too_big": "Bedrock proxy: the body is over the size cap of this model",
     "json": "Bedrock proxy: the body must be one JSON object",
     "model": "Bedrock proxy: model ID is not one of the eight of the harness route",
@@ -151,6 +155,11 @@ def error_line(status, body: bytes, header_type=None) -> str:
 
 
 # ---- the money bound of one call (G-0582) -------------------------------------------------------------------------------------------------------
+
+def sized(line, got, cap) -> str:
+    """G-0702e (E36-35): the fixed line of a body refusal with the two sizes in bytes (numbers only), so the log names which limit was met and by how much."""
+    return f"{line} ({got} bytes, limit {cap})"
+
 
 def body_cap(model) -> int:
     """The most bytes of one request body for `model`: its context tokens times 4, never above 1 MiB (`aiderbedrock.limits`)."""
@@ -301,14 +310,14 @@ class Proxy:
     """The state and the rules. `upstream` is `(host, port, use_tls)`; the default is the real Bedrock host. The tests pass a local server."""
 
     def __init__(self, access, secret, local_token, usage_file=None, stop_file=None, max_calls=SLICE_CALLS, models=None, upstream=None,
-                 session_token=None, clock=time.time, log=None, run_calls=RUN_CALLS, fold_s=None, tokens_file=None):
+                 session_token=None, clock=time.time, log=None, run_calls=RUN_CALLS, fold_s=None, tokens_file=None, sleep=time.sleep, throttle_retries=None):
         self.access, self.secret, self.session_token = access, secret, session_token
         self.local_token = local_token
         self.usage_file, self.stop_file = usage_file, stop_file
         self.max_calls, self.run_calls = max_calls, run_calls
         self.calls = 0
         self.fold_s = FOLD_S if fold_s is None else fold_s  # G-0681f: seconds one summary line covers; 0 prints one line for each call, as before
-        self._fold = {"since": None, "calls": {}}
+        self._fold = {"since": None, "calls": {}, "other": {}}
         self.local = threading.local()  # G-0613: the call number this request thread was given, read again when its line is logged
         self.runs = {}
         self.bytes_in = self.bytes_out = 0
@@ -317,6 +326,9 @@ class Proxy:
         self.clock = clock
         self._log = log or _stderr_line  # G-0686e (R1-07, R2-30, R3-15): a line to the run log has the time first and the project tag, as every other line of the slice
         self.models = tuple(models) if models is not None else _models()
+        self.sleep = sleep
+        self.throttle_until, self.throttle_level = 0.0, 0  # G-0702e (E36-40): ONE state for the whole Bedrock route
+        self.throttle_retries = THROTTLE_RETRIES if throttle_retries is None else throttle_retries
         self.tokens_file = tokens_file  # G-0687e (R1-27): the token total of each run word, in a folder the project user can read (the usage file is root only)
         self.tokens = {}
         self.fd = None
@@ -360,6 +372,8 @@ class Proxy:
         fold: the repeats become one line with a count). The usage file still holds every call."""
         if status != 200 or self.fold_s <= 0:
             self.log(f"{tag} {model} {op} {status}")
+            if status != 200:
+                self.count_other(status, "upstream")  # G-0702e (E36-40): a non-200 answer is counted by status and source in the summary line
             return
         with self.lock:
             now = self.clock()
@@ -370,19 +384,63 @@ class Proxy:
         if due:
             self.flush_summary()
 
+    def count_other(self, status, source):
+        """G-0702e (E36-40, e2e36: 429 answers were invisible, the line counted 200 only): count one answer that is not 200 under its status and its source
+        (`upstream` is Bedrock itself, `own cap` is a cap of this proxy). It is printed in the next summary line."""
+        with self.lock:
+            now = self.clock()
+            if self._fold["since"] is None:
+                self._fold["since"] = now
+            key = (int(status), source)
+            self._fold["other"][key] = self._fold["other"].get(key, 0) + 1
+            due = self.fold_s > 0 and now - self._fold["since"] >= self.fold_s
+        if due:
+            self.flush_summary()
+
+    def throttle_wait(self):
+        """G-0702e (E36-40): wait until the shared throttle ends (one deadline for every model and every run: Resilience4j keeps one breaker for one shared
+        dependency). Returns the seconds waited."""
+        with self.lock:
+            wait = max(0.0, self.throttle_until - self.clock())
+        if wait > 0:
+            self.sleep(wait)
+        return wait
+
+    def throttled(self, model):
+        """G-0702e (E36-40): Bedrock answered 429. Raise the shared level and set the deadline (10 s, 20 s, 40 s, ... capped at ten minutes); print ONE pause
+        line. A 429 that arrives while the pause already runs adds nothing. Returns the wait."""
+        with self.lock:
+            now = self.clock()
+            if now < self.throttle_until:
+                return self.throttle_until - now
+            wait = min(THROTTLE_MAX_S, THROTTLE_BASE_S * (2 ** self.throttle_level))
+            self.throttle_level += 1
+            self.throttle_until = now + wait
+        self.log(f"{LOG_TAG}Bedrock route paused {int(wait)} s (the account throttle answered 429 to {model}; every model waits, none is benched)")
+        return wait
+
+    def throttle_ok(self):
+        """An answer below 400 ends the throttle level."""
+        with self.lock:
+            self.throttle_level = 0
+
     def flush_summary(self):
         """Print the counted 200 calls as one line and start a new count. Nothing counted: nothing printed."""
         with self.lock:
-            calls, since = self._fold["calls"], self._fold["since"]
-            self._fold = {"since": None, "calls": {}}
+            calls, since, other = self._fold["calls"], self._fold["since"], self._fold["other"]
+            self._fold = {"since": None, "calls": {}, "other": {}}
+        extra = "".join(f"; {n} answered {st} ({src})" for (st, src), n in sorted(other.items()))
         if not calls:
+            if other:
+                now = self.clock()
+                self.log(f"{LOG_TAG}{time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(now))} 0 call(s) answered 200 in the last {int(max(0, now - (since or now)))} s{extra}")
             return
         now = self.clock()
         stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now))
         words = ", ".join(f"{m} {n}" for m, n in sorted(calls.items())[:5])
         if len(calls) > 5:  # G-0697b (Q-1407): a sixth model is named by its count, never dropped without a word
             words += f", and {len(calls) - 5} more model(s) with {sum(n for _, n in sorted(calls.items())[5:])} call(s)"
-        self.log(f"{LOG_TAG}{stamp} {sum(calls.values())} call(s) answered 200 in the last {int(max(0, now - (since or now)))} s: {words}")
+        self.log(f"{LOG_TAG}{stamp} {sum(calls.values())} call(s) answered 200 in the last {int(max(0, now - (since or now)))} s: {words}{extra}")
 
     def late_label(self, number, run=None, label=None):
         """G-0681f (e2e33: `call 27 (19:45:54)` printed after a 19:46:20 line): the label of a call whose time is the time it is formatted, so a line
@@ -530,6 +588,29 @@ def make_handler(proxy: Proxy):
 
         do_GET = do_PUT = do_DELETE = do_HEAD = do_PATCH = do_OPTIONS = _other
 
+        def _read_chunked(self, cap):
+            """G-0702e (E36-35): the body of a chunked request, read chunk by chunk and never past `cap` bytes. Returns `(body, None)` or `(None, (status, line))`."""
+            out, total = [], 0
+            while True:
+                try:
+                    size = int(self.rfile.readline(70).split(b";", 1)[0].strip() or b"x", 16)
+                except ValueError:
+                    return None, (400, LINES["body"])
+                if size < 0:
+                    return None, (400, LINES["body"])
+                if size == 0:
+                    while self.rfile.readline(65537).strip():  # the trailer lines, until the empty one
+                        pass
+                    return b"".join(out), None
+                total += size
+                if total > cap:
+                    return None, (413, sized(LINES["too_big"] if cap < MAX_BODY else LINES["over_max"], total, cap) + " (chunked)")
+                data = self.rfile.read(size)
+                if len(data) != size:
+                    return None, (400, LINES["body"])
+                out.append(data)
+                self.rfile.readline(3)  # the CRLF after the chunk
+
         def do_POST(self):
             routed = proxy.route("POST", self.path)
             if isinstance(routed[0], int):
@@ -537,15 +618,23 @@ def make_handler(proxy: Proxy):
             model, op = routed
             if not self.headers.get("Content-Type", "").lower().startswith("application/json"):
                 return self._fail(415, LINES["type"])
-            try:
-                length = int(self.headers.get("Content-Length", ""))
-            except ValueError:
-                length = -1
-            if length < 0 or length > MAX_BODY:
-                return self._fail(413, LINES["body"])
-            if length > body_cap(model):  # G-0582: refused before it is read, so it is never held, forwarded or logged
-                return self._fail(413, LINES["too_big"])
-            body = self.rfile.read(length)
+            cap = body_cap(model)
+            if "chunked" in self.headers.get("Transfer-Encoding", "").lower():  # G-0702e (E36-35): a client that streams its body has no Content-Length
+                body, refused = self._read_chunked(cap)
+                if refused:
+                    return self._fail(*refused)
+            else:
+                try:
+                    length = int(self.headers.get("Content-Length", ""))
+                except ValueError:
+                    length = -1
+                if length < 0:
+                    return self._fail(411, LINES["body"])
+                if length > MAX_BODY:
+                    return self._fail(413, sized(LINES["over_max"], length, MAX_BODY))
+                if length > cap:  # G-0582: refused before it is read, so it is never held, forwarded or logged
+                    return self._fail(413, sized(LINES["too_big"], length, cap))
+                body = self.rfile.read(length)
             try:
                 body = shape_body(model, op, body)  # G-0582: the signature below is computed on this final body
             except ProxyError as e:
@@ -553,6 +642,8 @@ def make_handler(proxy: Proxy):
             run = proxy.run_of(self.path)
             refused = proxy.reserve_call(run)
             if refused:
+                if refused[0] == 429:
+                    proxy.count_other(429, "own cap")  # G-0702e (E36-40): a cap of this proxy is counted apart from the Bedrock throttle
                 return self._fail(*refused)
             tag = proxy.late_label(getattr(proxy.local, "number", proxy.calls), run, proxy.label_of(self.path))  # G-0681f: the time is read when a line is written, not when the call began
             wire = "/" + self.path[len(PREFIX):].partition("/")[2]
@@ -561,10 +652,20 @@ def make_handler(proxy: Proxy):
             written = False  # G-0609: the usage line goes down BEFORE the reply is complete, so a crash after the reply never loses a count
             try:
                 host, port, tls = proxy.upstream
-                conn = (http.client.HTTPSConnection if tls else http.client.HTTPConnection)(host, port, timeout=300)
-                conn.request("POST", wire, body=body, headers=proxy.upstream_headers(wire, body, sent))
-                resp = conn.getresponse()
-                status = resp.status
+                for attempt in range(proxy.throttle_retries + 1):
+                    proxy.throttle_wait()  # G-0702e (E36-40): one shared wait for the whole route, so one throttle does not bench four models
+                    conn = (http.client.HTTPSConnection if tls else http.client.HTTPConnection)(host, port, timeout=300)
+                    conn.request("POST", wire, body=body, headers=proxy.upstream_headers(wire, body, sent))  # signed again with the new time
+                    resp = conn.getresponse()
+                    status = resp.status
+                    if status != 429 or attempt >= proxy.throttle_retries:
+                        break
+                    resp.read(ERR_READ)
+                    conn.close()
+                    proxy.count_other(429, "upstream")
+                    proxy.throttled(model)
+                if status < 400:
+                    proxy.throttle_ok()
                 self.send_response(status)
                 for name in ("Content-Type", "x-amzn-RequestId", "x-amzn-ErrorType"):
                     if resp.getheader(name):
