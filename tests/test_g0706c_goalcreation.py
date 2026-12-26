@@ -163,9 +163,9 @@ class SecondAnswer(Deadlock):
     def test_e37_19_the_line_names_the_refusal_word_of_the_second_answer(self):
         run = self.run_plan()
         run.refused_exit, run.refused_last = 1, "session already in use"
-        self.assertEqual(run.second_answer_line("no_research", "the first valid plan stands"),
+        self.assertEqual(run.second_reply_line("no_research", "the first valid plan stands"),
                          "The guide's second answer was not usable (no_research), so the first valid plan stands.")
-        self.assertEqual(run.second_answer_line("builder", "the first valid plan stands"),
+        self.assertEqual(run.second_reply_line("builder", "the first valid plan stands"),
                          "The guide's second answer was not usable (builder, exit 1, last line: session already in use), so the first valid plan stands.")
 
     def test_e37_19_an_unusable_second_answer_prints_its_word(self):

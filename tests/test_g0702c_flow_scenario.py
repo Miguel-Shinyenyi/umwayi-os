@@ -41,7 +41,8 @@ class Scenario(flow.FlowCase):
 
     def sync_lines(self):
         said = []
-        goalloop._tree_sync(SimpleNamespace(root=self.root, when=flow.WHEN), SimpleNamespace(note=lambda ctx, line: said.append(line)))
+        goalloop._tree_sync(SimpleNamespace(root=self.root, when=flow.WHEN), SimpleNamespace(note=lambda ctx, line: said.append(line),
+                                                                        note_once=lambda ctx, key, line: said.append(line)))  # G-0708: _tree_sync says the leaf send back once (G-0705f)
         return said
 
     def test_1_two_unrelated_goals_build_at_once_beside_a_goal_of_three_tasks(self):
