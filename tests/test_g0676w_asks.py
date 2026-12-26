@@ -106,7 +106,7 @@ class FakeGit:
 def make_run(platform, writes=True, confine=False):
     run = SimpleNamespace(goal="G-0001", task="T-01", worktree="/w", root="/r", base="b" * 40, resume_tip=None, branch="umwayi/g-0001-t-01",
                           packet=SimpleNamespace(files=("src/a.py",)), own=(), parallel=False, said=[], why=[], finished=[],
-                          env=SimpleNamespace(when=lambda: "2026-12-25T00:00:00Z"))
+                          env=SimpleNamespace(when=lambda: "2026-12-25T00:00:00Z"), end_on_proxy_body=lambda *a, **k: None)  # G-0703b: no proxy body line here
     agent = SimpleNamespace(name="h", platform=platform, writes=writes, confine=confine)
     run.say = run.said.append
     run.keep_why = run.why.extend
