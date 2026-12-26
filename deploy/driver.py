@@ -43,7 +43,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from deploy import judgelog, notify, projects as pj, rootstate, safety, seed, shadow, testmode
+from deploy import judgelog, notify, projects as pj, rootstate, safety, seed, shadow, testmode, votepool
 from umwayi import budget, fsutil, headroom, logbook, rolerotation, trouble
 from umwayi.errors import UmwayiError
 
@@ -1294,6 +1294,11 @@ class Driver:
         if skips:  # G-0525: e2e 16 said `answers 0 of 2` and not why
             self.out("Panel answers not taken: " + ", ".join(skips[:8]) + (f", and {len(skips) - 8} more" if len(skips) > 8 else "") + ".")  # G-0653: none is dropped
             whys = [w for w in getattr(self, "_answer_whys", []) if self.said_once("why:" + w)]  # G-0666b: each reason once per slice, not again in every pass
+            from deploy import panelstep as _ps
+            again, whys = _ps.split_whys(whys)  # G-0696b (S3-14, e2e35 line 1667): the earlier line filed such a task under "handled by the panel"
+            if again:
+                self.out("Panel answers that need nobody, the loop or the panel starts them again by itself: " + "; ".join(again[:8])
+                         + (f"; and {len(again) - 8} more" if len(again) > 8 else "") + ".")
             if whys:  # G-0610: why a voted wait stays with the owner, one fixed phrase per task
                 self.out("Panel answers left to the owner, why: " + "; ".join(whys[:8]) + (f"; and {len(whys) - 8} more" if len(whys) > 8 else "") + ".")
             self._answer_whys = []
@@ -2195,11 +2200,12 @@ class Driver:
                     more["also"] = tuple(also)  # G-0538: the guide of the goal record sat out of the plan too
                 return more
 
-            def vote_plan(goal, guide, rc, also=()):
-                jl = judgelog.JudgeLog(self.out)  # G-0385 (Q-1129): what each judge did is said, for the default judge run only
-                what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw, **more_of(guide, also),
+            def vote_plan(goal, guide, rc, also=(), out=None):
+                out = out or self.out  # G-0696b (S3-19): a vote that runs beside another keeps its lines in its own `out` (deploy/votepool.py)
+                jl = judgelog.JudgeLog(out)  # G-0385 (Q-1129): what each judge did is said, for the default judge run only
+                what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **dict(kw, out=out), **more_of(guide, also),
                                                 **({"run": jl.run, "recheck_ok": rc} if plan is None else {}))
-                self.out(panelstep.plan_verdict_line(str(self.root), goal, what))  # G-0538, G-0653: one line, the verdict and where the plan went
+                out(panelstep.plan_verdict_line(str(self.root), goal, what))  # G-0538, G-0653: one line, the verdict and where the plan went
                 jl.summary(f"goal {goal}")
                 if auto and what == "replan":
                     self.stop_refused_plan(goal, why="its plan was refused and is made again from its row")  # G-0437
@@ -2207,10 +2213,11 @@ class Driver:
                     self.stop_refused_plan(goal)
                 return what
 
-            def vote_answer(goal, task, builder, rc):
-                jl = judgelog.JudgeLog(self.out)
+            def vote_answer(goal, task, builder, rc, out=None):
+                out = out or self.out  # G-0696b (S3-19)
+                jl = judgelog.JudgeLog(out)
                 more = {"builders": tuple(self.p.builders)} if getattr(self.p, "builders", ()) and answer is None else {}  # G-0437
-                what = (answer or panelstep.answer)(str(self.root), goal, task, builder, list(self.p.panel), **kw, **more,
+                what = (answer or panelstep.answer)(str(self.root), goal, task, builder, list(self.p.panel), **dict(kw, out=out), **more,
                                                     **({"run": jl.run, "recheck_ok": rc} if answer is None else {}))
                 jl.summary(f"goal {goal} task {task}")
                 if auto and what == "answered_yes":
@@ -2222,6 +2229,7 @@ class Driver:
             hold.later = True  # G-0618: `panelstep` says `the rechecks of this slice` for this gate, not `the slice time is used up`
 
             asked_n = 0
+            answer_batch, plan_batch = [], []
             answers_from = self.mono()  # G-0485
             if do_answers:
                 self._answer_turns = (0, sum(1 for st in (state.tasks or {}).values() if st == "needs owner"))  # G-0485
@@ -2271,11 +2279,19 @@ class Driver:
                     continue
                 if not self.vote_time_ok():
                     break
-                done += 1
-                asked_n += 1
+                asked_n += 1  # G-0696b (S3-19): the asks are collected here and voted side by side after the loop (deploy/votepool.py)
+                answer_batch.append((goal, task, builder))
+            if answer_batch:
+                ran = votepool.run([(lambda o, g=g, t=t, b=b: vote_answer(g, t, b, hold, o)) for g, t, b in answer_batch],
+                                   votepool.workers(self.environ), self.out, ok=self.vote_time_ok)
+                for (g, t, b), what in zip(answer_batch, ran):
+                    if what is votepool.SKIPPED:
+                        asked_n -= 1
+                        continue
+                    done += 1
+                    if what == panelstep.DEFERRED:
+                        later.append(("answer", g, t, b))
                 self._answer_turns = (asked_n, self._answer_turns[1])
-                if vote_answer(goal, task, builder, hold) == panelstep.DEFERRED:
-                    later.append(("answer", goal, task, builder))
             if do_answers:
                 ph = self.__dict__.setdefault("_phase_s", {})
                 ph["answers"] = ph.get("answers", 0) + (self.mono() - answers_from)
@@ -2321,10 +2337,18 @@ class Driver:
                         if f"plan:{rest}" not in voted:
                             self.skip_say("plan", rest, "no_build_time")
                     break
-                done += 1
                 plans_n += 1
-                if vote_plan(goal, guide, hold, also) == panelstep.DEFERRED:
-                    later.append(("plan", goal, None, (guide, also)))
+                plan_batch.append((goal, guide, also))  # G-0696b (S3-19): voted side by side after the loop
+            if plan_batch:
+                ran = votepool.run([(lambda o, g=g, gd=gd, a=a: vote_plan(g, gd, hold, a, o)) for g, gd, a in plan_batch],
+                                   votepool.workers(self.environ), self.out, ok=self.vote_time_ok)
+                for (g, gd, a), what in zip(plan_batch, ran):
+                    if what is votepool.SKIPPED:
+                        plans_n -= 1
+                        continue
+                    done += 1
+                    if what == panelstep.DEFERRED:
+                        later.append(("plan", g, None, (gd, a)))
             if do_rest:
                 ph = self.__dict__.setdefault("_phase_s", {})
                 ph["plans"] = ph.get("plans", 0) + (self.mono() - plans_from)

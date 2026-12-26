@@ -84,7 +84,7 @@ def draw_rows(root, limit=MAX_DEFAULT):
         size = 0
     rows, held = goaldraw.draw(tree, module, order,
                                queued_ids=queued_nodes(root),
-                               limit=size)
+                               limit=size, hold_shared=True)  # G-0696b (S1-02): leaves that name one file are drawn one after the other
     return rows, held, module
 
 

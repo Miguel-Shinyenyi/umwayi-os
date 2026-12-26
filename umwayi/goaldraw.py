@@ -21,6 +21,7 @@ from umwayi import goaltree
 MAX_TEXT = 200
 DEFAULT_LIMIT = 5
 HELD_DEPENDS = "depends"
+HELD_SHARED = "same_files"  # G-0696b (S1-02): a leaf waits for open work that names the same file
 DROPPED_LINE = "refused: the plan drops a check of the node."
 OUTSIDE_PREFIX = "refused: the plan names a file outside the area of the node: "
 
@@ -95,7 +96,19 @@ def _one_line(value, fallback):
     return text[:MAX_TEXT]
 
 
-def draw(tree, module, order, queued_ids=(), limit=DEFAULT_LIMIT):
+def shares_files(area_a, area_b) -> bool:
+    """G-0696b (e2e35 S1-02: five goals changed one source file, four changed one doc): True when two leaf areas name the same file. The
+    areas are what a leaf may change, so a shared file claim is a file that two goals would change. A file claim of one that sits inside a
+    folder claim of the other counts too. Two folder claims never count (a module's own folder is shared by design; the files are what
+    collide, as the plan files are for `goalfiles.plan_overlap`)."""
+    a = [c for c in (area_a or ()) if isinstance(c, str) and c and not c.endswith("/")]
+    b = [c for c in (area_b or ()) if isinstance(c, str) and c and not c.endswith("/")]
+    if set(a) & set(b):
+        return True
+    return any(goaltree.inside(c, area_b or ()) for c in a) or any(goaltree.inside(c, area_a or ()) for c in b)
+
+
+def draw(tree, module, order, queued_ids=(), limit=DEFAULT_LIMIT, hold_shared=False):
     """The next queue rows of the current module.
 
     Returns (rows, held). Rows holds at most `limit` dicts
@@ -130,6 +143,14 @@ def draw(tree, module, order, queued_ids=(), limit=DEFAULT_LIMIT):
         size = 0
     queued = _queued_set(queued_ids)
     rows, held = [], {}
+    # G-0696b (S1-02): with `hold_shared`, a leaf whose area names a file that open work (a leaf queued or building, or a row drawn in this
+    # pass) also names is held. It is drawn when that work is done, as a build system builds a target after the one that writes the same
+    # file. The loop did this wait at the start of each goal; now no goal is made to wait for a whole slice. Grouping the two leaves into
+    # one goal of two tasks needs a row that carries two nodes, which the plan lane and `treesync` do not read (docs/research-g0696b.md).
+    busy = []
+    if hold_shared:
+        busy = [leaf.get("area") for leaf in by_id.values() if leaf.get("state") in ("queued", "building")]
+        busy += [leaf.get("area") for lid, leaf in by_id.items() if lid in queued and leaf.get("state") == "vetted"]
     for lid in _flat_ids(order):
         node = by_id.get(lid)
         if node is None or node.get("state") != "vetted" or lid in queued:
@@ -140,7 +161,12 @@ def draw(tree, module, order, queued_ids=(), limit=DEFAULT_LIMIT):
         if any(states.get(dep) != "done" for dep in depends):
             held[lid] = HELD_DEPENDS
             continue
+        if hold_shared and any(shares_files(node.get("area"), other) for other in busy):
+            held[lid] = HELD_SHARED
+            continue
         if len(rows) < size:
+            if hold_shared:
+                busy.append(node.get("area"))
             title = _one_line(node.get("title"), lid)
             if not title.lower().startswith(mark.lower()):
                 title = _one_line("%s %s" % (mark, title), mark)
