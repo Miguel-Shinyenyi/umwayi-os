@@ -61,10 +61,15 @@ class ProxyBodyTests(rs.RunCase):
             res = self.run_task(goal, "T-01", [{"steps": steps, "spend": spend}])
         return goal, res, out, ready
 
+    def only_the_short_swap(self, out):
+        """G-0713c (E39-25): the agent is not benched for hours (no 4 h mark); the one mark is the short swap of `goalrun.PROXY_SWAP_S`."""
+        for call in out.call_args_list:
+            self.assertEqual(call.kwargs["until"] - call.kwargs["now"], gr.PROXY_SWAP_S, call)
+
     def test_an_exit_zero_with_the_over_limit_line_ends_proxy_body_and_is_not_benched(self):
         goal, res, out, _ = self.run_builder([{"print": "working"}, {"print": OVER}, {"exit": 0}])
         self.assertEqual(res.word, "proxy_body", res)
-        out.assert_not_called()
+        self.only_the_short_swap(out)
         said = "\n".join(self.out)
         self.assertIn("5202302 bytes", said)  # the line stays in the cause text
         self.assertNotIn("made no change at all", said)
@@ -73,7 +78,7 @@ class ProxyBodyTests(rs.RunCase):
     def test_the_old_one_line_text_is_the_same_cause_even_with_exit_two(self):
         goal, res, out, ready = self.run_builder([{"print": OLD}, {"exit": 2}])
         self.assertEqual(res.word, "proxy_body", res)
-        out.assert_not_called()
+        self.only_the_short_swap(out)
         ready.assert_not_called()  # no readiness mark, so not a network or other class bench
 
     def test_a_later_proxy_line_that_is_no_refusal_is_not_the_cause(self):
