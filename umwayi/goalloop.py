@@ -2656,6 +2656,7 @@ def _guide_turn(ctx, g, environ=None):
                 theirs = listed.get(d.get("guide"))
                 if theirs is not None and theirs.platform == mine.platform:  # also with no model word: the helper's default
                     return name, d.get("guide_model") or "", d.get("guide_effort") or ""
+            return name, "", ""  # G-0713a (E39-15): no past goal names this helper: it plans with its default model, it is not skipped (e2e39: u-guide planned 3 of 3 goals)
         return (last,) + last_words
     except (UmwayiError, OSError, KeyError, TypeError, ValueError):
         return same
@@ -2669,7 +2670,7 @@ def _note_guide(ctx, guide) -> None:
         plat = {a.name: a.platform for a in agents.load(ctx.root)}.get(guide)
         if plat is None:
             return
-        if rolerotation.last_helpers(ctx.root).get("guide") == plat:  # `_guide_turn` skips that helper, so it is the one left
+        if rolerotation.last_helpers(ctx.root).get("guide") == plat and rolerotation.last_agents(ctx.root).get("guide") in (None, guide):  # `_guide_turn` skips that helper, so it is the one left; G-0713a (E39-15): in the short case the line is for the SAME agent twice, not for a sibling agent
             rolerotation.say_repeat(ctx.say, guide, "guide")  # G-0630 (R15): once per slice, "one candidate" when the pool is one
             if rolerotation.once(("pool", "guide")):  # G-0686d (R2-15): the same moment says why the pool is small, by counted reason (the G-0524 rule stays: an unproven platform takes one seat a day)
                 counts_line = roleseats.pool_line(ctx.root, "guide")

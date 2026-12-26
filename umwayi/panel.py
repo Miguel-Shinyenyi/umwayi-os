@@ -216,13 +216,14 @@ def draw(seed: str, names, key: str = "") -> Roles:
 MAX_PANEL = 10  # G-0672n (owner, 2026-12-25): ten, the nine readers of project self (Claude Code, OpenCode, Copilot, Droid, Codex, Vibe, Antigravity, Cursor, Grok) and one spare; was six
 
 
-def platforms_problem(platforms) -> str | None:
+def platforms_problem(platforms, cap=MAX_PANEL) -> str | None:
     """`not_three_platforms` (the word is kept from when a panel was three helpers) unless the agents (MIN_PANEL to
     MAX_PANEL) are of the helpers of PANEL_PLATFORMS only, and of at least two of them. Agents of one helper share that
-    helper's blind spots, so a panel of one helper is no panel. A helper may have more than one agent on the panel."""
+    helper's blind spots, so a panel of one helper is no panel. A helper may have more than one agent on the panel.
+    G-0713a: `cap=None` lifts the ten name cap for a judge roster built from agents.yaml (`shadow.judge_roster`)."""
     try:
         got = list(platforms)
-        ok = MIN_PANEL <= len(got) <= MAX_PANEL and set(got) <= set(PANEL_PLATFORMS) and len(set(got)) >= 2
+        ok = MIN_PANEL <= len(got) and (cap is None or len(got) <= cap) and set(got) <= set(PANEL_PLATFORMS) and len(set(got)) >= 2
     except TypeError:
         return "not_three_platforms"
     return None if ok else "not_three_platforms"

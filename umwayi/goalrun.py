@@ -3092,6 +3092,11 @@ class _Run:
                 held -= {self.canon(self.g.get("builder"))}
             fit = [n for n in roleseats.eligible(self.root, role, now=now)
                    if n != name and n not in held and not (role == "tester" and n == self.agent_of("builder")) and datarule.reads_user_text(self.root, n)]
+            size = getattr(getattr(self, "packet", None), "size", None)
+            if role == "builder" and isinstance(size, int):  # G-0713a (E39-13): the redraw respects the timeout the first draw used (`panelstep._fit_timeout`): 1.5 times the task size
+                need = -(-size * 3 // 2)
+                by = {a.name: a for a in agents.load(self.root)}
+                fit = [n for n in fit if not isinstance(getattr(by.get(n), "timeout_minutes", None), int) or by[n].timeout_minutes >= need]
             fit = roleseats.lru(self.root, role, fit, plat.get)
             if not fit:
                 self.say(f"Draw: the {role} {name} of goal {self.goal} task {self.task} is not drawn ({word}) and no other agent is ready for the {role} role, so it runs.")

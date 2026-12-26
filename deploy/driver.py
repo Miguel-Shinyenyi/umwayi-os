@@ -1668,6 +1668,10 @@ class Driver:
         self.helper_gaps()  # G-0681e (RA-4, RA-13)
         self.agent_results()  # G-0659: after the slice summary, the table of each agent's runs
 
+    def judge_names(self) -> list:
+        """G-0713a (E39-09): the roster of every judge draw, the project's panel first, then the other eligible judge agents of agents.yaml (`shadow.judge_roster`)."""
+        return shadow.judge_roster(self.root, self.p.panel)
+
     def amend_done_early(self) -> bool:
         """G-0711d (E38-44): True when the review lane already ran the amendment lane in this slice (the lane is a program of its own, so the mark
         is in the slice file `judgeslice` keeps). Read only."""
@@ -1683,13 +1687,13 @@ class Driver:
         after a backup. One fixed line per step. A fault never stops the panel steps."""
         try:
             from deploy import amendlane
-            amendlane.run(self.root, list(self.p.panel), today=self.today(), out=self.out)
+            amendlane.run(self.root, self.judge_names(), today=self.today(), out=self.out)
         except Exception:  # noqa: BLE001
             pass
         try:  # G-0712c: the trigger of the open questions for the owner files; at most 2 new ones in a slice, nothing waits
             from deploy import openqlane
             before = getattr(self, "_openq_filed", 0)
-            self._openq_filed = before + len(openqlane.run(self.root, list(self.p.panel), self.today(), out=self.out,
+            self._openq_filed = before + len(openqlane.run(self.root, self.judge_names(), self.today(), out=self.out,
                                                            cap=openqlane.MAX_PER_SLICE - before))
         except Exception:  # noqa: BLE001
             pass
@@ -2433,7 +2437,7 @@ class Driver:
                 if also:
                     more["also"] = also  # G-0538: the guide of the goal record sits out as well
                 jl = judgelog.JudgeLog(self.out)
-                what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw, **more,
+                what = (plan or panelstep.plan)(str(self.root), goal, guide, self.judge_names(), **kw, **more,
                                                 **({"run": jl.run, "recheck_ok": self.vote_time_ok} if plan is None else {}))
                 jl.summary(f"goal {goal}")
                 asked = jl.asks if plan is None else None
@@ -2635,7 +2639,7 @@ class Driver:
             def vote_plan(goal, guide, rc, also=(), out=None):
                 out = out or self.out  # G-0696b (S3-19): a vote that runs beside another keeps its lines in its own `out` (deploy/votepool.py)
                 jl = judgelog.JudgeLog(out)  # G-0385 (Q-1129): what each judge did is said, for the default judge run only
-                what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **dict(kw, out=out), **more_of(guide, also),
+                what = (plan or panelstep.plan)(str(self.root), goal, guide, self.judge_names(), **dict(kw, out=out), **more_of(guide, also),
                                                 **({"run": jl.run, "recheck_ok": rc} if plan is None else {}))
                 out(panelstep.plan_verdict_line(str(self.root), goal, what))  # G-0538, G-0653: one line, the verdict and where the plan went
                 jl.summary(f"goal {goal}")
@@ -2649,7 +2653,7 @@ class Driver:
                 out = out or self.out  # G-0696b (S3-19)
                 jl = judgelog.JudgeLog(out)
                 more = {"builders": tuple(self.p.builders)} if getattr(self.p, "builders", ()) and answer is None else {}  # G-0437
-                what = (answer or panelstep.answer)(str(self.root), goal, task, builder, list(self.p.panel), **dict(kw, out=out), **more,
+                what = (answer or panelstep.answer)(str(self.root), goal, task, builder, self.judge_names(), **dict(kw, out=out), **more,
                                                     **({"run": jl.run, "recheck_ok": rc} if answer is None else {}))
                 jl.summary(f"goal {goal} task {task}")
                 if auto and what == "answered_yes":
@@ -2813,7 +2817,7 @@ class Driver:
                 jl = judgelog.JudgeLog(self.out)
                 kwq = {"time_ok": lambda: self.vote_time_ok() and not self.pull_waits_in_lane(), "hard_ok": self.vote_before_deadline,
                        "skipped": lambda row_id, word: self.skip_say("queue", row_id, word)}
-                panelstep.queue_decisions(str(self.root), author, list(self.p.panel), when=None, out=self.out, environ=self.environ,
+                panelstep.queue_decisions(str(self.root), author, self.judge_names(), when=None, out=self.out, environ=self.environ,
                                           auto=auto, run=jl.run, **kwq)
                 jl.summary("the queue decisions")
             elif do_rest and queue_why != "not_auto":  # G-0538: a decision row that waits says why the panel did not take it
@@ -3047,7 +3051,7 @@ class Driver:
     def seated(self, author) -> bool:
         """True when the author is one of the panel, or of the same helper as one of the panel (the guide and the builder
         share the Claude Code seat). The member of that helper sits out and the two others judge."""
-        return shadow.seat_of(self.root, author, list(self.p.panel)) is not None
+        return shadow.seat_of(self.root, author, self.judge_names()) is not None
 
     def panel_ok(self) -> bool:
         """True when the project's panel is one agent each of Claude Code, Muse Code and OpenCode in the root's agents.yaml.
@@ -3470,7 +3474,7 @@ class Driver:
                                                              environ=self.environ, **kw)
                     else:  # no window open at this head (an older window is dropped: the change is judged again)
                         jl = judgelog.JudgeLog(step_out, inner=shadow._code_run)  # G-0385: the merge step's judges are said too
-                        result = (merge or panelstep.merge)(str(self.root), number, builder, list(self.p.panel),
+                        result = (merge or panelstep.merge)(str(self.root), number, builder, self.judge_names(),
                                                             goal, task, shadow_file=file, out=step_out,
                                                             environ=self.environ, start_fix=True,
                                                             needed=self.p.panel_after, defer=True, fix_waits=True,
@@ -3570,7 +3574,7 @@ class Driver:
                     else:  # no window open at this head (an older window is dropped: the change is judged again)
                         result = (merge or panelstep.merge)(str(self.root), number,
                                                            latest[number].get("builder") or shadow.OUTSIDE_BUILDER,
-                                                           list(self.p.panel), "outside", f"pr-{number}",
+                                                           self.judge_names(), "outside", f"pr-{number}",
                                                            shadow_file=file, out=self.out, environ=self.environ,
                                                            start_fix=False, needed=self.p.panel_after, defer=True,
                                                            votes_file=self.home / shadow.VOTES, day_left=day_left,
@@ -3733,11 +3737,11 @@ class Driver:
                 if (running or shadow.ci_running)(str(self.root), number) is not True:
                     continue  # the checks have ended (or cannot be read): the usual steps take it
                 if early is None:
-                    read = shadow.judge_early(str(self.root), number, builder, list(self.p.panel),
+                    read = shadow.judge_early(str(self.root), number, builder, self.judge_names(),
                                               self.home / shadow.VOTES, out=self.out, day_left=day_left,
                                               plan_files=scope)
                 else:
-                    read = early(str(self.root), number, builder, list(self.p.panel),
+                    read = early(str(self.root), number, builder, self.judge_names(),
                                  self.home / shadow.VOTES, out=self.out)
                 if read is not None:
                     done += 1
@@ -3790,11 +3794,11 @@ class Driver:
                     self._write_json(OUTSIDE_ASKED, told)
                     return 1
                 if judge is None:
-                    row = shadow.judge_outside(str(self.root), number, list(self.p.panel), file, out=self.out,
+                    row = shadow.judge_outside(str(self.root), number, self.judge_names(), file, out=self.out,
                                                environ=self.environ, votes_file=self.home / shadow.VOTES,
                                                day_left=day_left, **kw)
                 else:
-                    row = judge(str(self.root), number, list(self.p.panel), file, out=self.out,
+                    row = judge(str(self.root), number, self.judge_names(), file, out=self.out,
                                 environ=self.environ, votes_file=self.home / shadow.VOTES, **kw)
                 if row is None:
                     continue  # unreadable: no judge ran, the next outside pull request is looked at
@@ -3833,10 +3837,10 @@ class Driver:
                     continue
                 kw = {} if self.post is None else {"post": self.post}
                 if judge is None:
-                    shadow.judge(str(self.root), number, builder, list(self.p.panel), file, out=self.out,
+                    shadow.judge(str(self.root), number, builder, self.judge_names(), file, out=self.out,
                                  environ=self.environ, votes_file=self.home / shadow.VOTES, day_left=day_left, **kw)
                 else:
-                    judge(str(self.root), number, builder, list(self.p.panel), file, out=self.out,
+                    judge(str(self.root), number, builder, self.judge_names(), file, out=self.out,
                           environ=self.environ, votes_file=self.home / shadow.VOTES, **kw)
                 done += 1
             if done < MAX_JUDGED:  # Q-0463: the loop's own first, then at most one outside pull request per pass

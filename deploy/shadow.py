@@ -914,12 +914,38 @@ def platforms_of(root, names) -> list:
 
 
 def panel_problem(root, names) -> str | None:
-    """The fixed word of why these names are no panel, or None: two to ten different agents of the root's agents.yaml,
-    of the helpers that may sit on a panel (`panel.PANEL_PLATFORMS`), and of at least two of them."""
+    """The fixed word of why these names are no panel, or None: two to ten different agents of the root's agents.yaml
+    (more only for a judge roster of known agents, `judge_roster`), of the helpers that may sit on a panel (`panel.PANEL_PLATFORMS`), and of at
+    least two of them."""
     names = list(names or ())
-    if not panel.MIN_PANEL <= len(names) <= panel.MAX_PANEL or len(set(names)) != len(names):
+    if len(names) < panel.MIN_PANEL or len(set(names)) != len(names):
         return "not_three_agents"
-    return panel.platforms_problem(platforms_of(root, names))
+    if len(names) > panel.MAX_PANEL and not any(set(names) <= r for r in _ROSTERS):  # G-0713a: more than ten names pass only as (a part of) a roster that `judge_roster` built; typed names stay at ten
+        return "not_three_agents"
+    return panel.platforms_problem(platforms_of(root, names), cap=None)
+
+
+_ROSTERS = []  # G-0713a: the name sets `judge_roster` returned (the last few); a hand typed list never sits in it, so its cap of ten holds
+
+
+def judge_roster(root, names) -> list:
+    """G-0713a (E39-09, owner 2026-12-26: at the agent level when helpers run short): the names every judge draw (plan votes, queue votes, pull
+    request votes, answers, amendments, reserve, reseat) is given. The names of the project's panel (deploy/projects.json, the owner's explicit
+    panel) come first, then every other agent of agents.yaml that holds the judge role, is signed in and is not benched (`roleseats.eligible`) and
+    whose helper may sit as a judge (`judge_pool`). Without a readable agents file the panel names stay as they are. The ten name cap is for
+    typed rosters (`names_after`, projects.json); this list is not capped. The projects file is never written. One function, one place."""
+    names = list(names or ())
+    try:
+        from umwayi import roleseats
+        pool = set(judge_pool())
+        extra = [n for n in roleseats.eligible(root, "judge") if n not in names]
+        plats = platforms_of(root, extra)
+        got = names + [n for n, p in zip(extra, plats) if p in pool]
+        if len(got) > panel.MAX_PANEL:
+            _ROSTERS[:] = (_ROSTERS + [frozenset(got)])[-8:]
+        return got
+    except Exception:  # noqa: BLE001  a fault in the agents file leaves the panel as the owner wrote it
+        return names
 
 
 PANEL_TEXT = ("The panel is two to ten agents of agents.yaml, of at least two of the helpers Claude Code, Muse Code and "
@@ -1149,7 +1175,7 @@ def _raise_if_no_panel(root, names):
         return
     names = list(names or ())
     known = platforms_of(root, names)
-    if len(set(names)) == len(names) and len(names) <= panel.MAX_PANEL and all(p in panel.PANEL_PLATFORMS for p in known):
+    if len(set(names)) == len(names) and (len(names) <= panel.MAX_PANEL or any(set(names) <= r for r in _ROSTERS)) and all(p in panel.PANEL_PLATFORMS for p in known):
         raise panel.PanelWait(PANEL_TEXT, names)
     raise panel.PanelError(PANEL_TEXT)
 

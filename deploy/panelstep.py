@@ -701,6 +701,7 @@ def _task_plan_files(root, goal: str, task: str) -> list | None:
     return [f for f in files if isinstance(f, str) and f]
 
 
+LINE_REASK_SOURCES = "Panel: judge %s is asked once more: its accept named no usable research (%s). This is the one re-ask for the Sources line."  # G-0713a (E39-17)
 LINE_UNCLEAR = "Panel: judge {agent} gave no verdict line, counted as an abstention (unclear), another helper is asked in its place."  # G-0681d (RC-09): never a reject
 LINE_READ = "Panel: judge {agent} gave no verdict line, read as {verdict} from its words."
 ALWAYS_VERDICT = "Always end with one verdict line, even when unsure."
@@ -866,6 +867,8 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
         ok, line = research.check_reply(root, reply, topic, today, os.environ)
         if ok:
             return reply
+        if out is not None:  # G-0713a (E39-17: u-codex asked twice on 3 of 4 plans, no line said why): a judge with a verdict is asked again only with this line
+            out(LINE_REASK_SOURCES % (agent, line.split(". ")[0].rstrip(".")))
         again = run(str(root), agent, research.put_in(prompt, "Your last answer was refused: " + line))
         got = panel.parse_verdict(again, n)
         if got is None or got.verdict != panel.ACCEPT or research.check_reply(root, again, topic, today, os.environ)[0]:
@@ -1235,6 +1238,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
             turn = [(t, w) for t, w in turn if w is not None]
             _say_short(root, "tester", [t for t, _w in turn], helper_of, out)  # G-0710c
             t_order, tester_repeat = rolerotation.order([t for t, _w in turn], held.get("tester"), helper_of)  # G-0439: the repeat line only when no other candidate was left
+            t_order = builder_helper_last(t_order, builder, helper_of)  # G-0713a (E39-14)
             turn = [next(t for t in turn if t[0] == n) for n in t_order][:TESTER_TRIES]  # G-0504: the next testers in the draw's order (a refused one passes to the next), then the last one as the fall back
             why = ""
             bad_testers = set()  # G-0677p: a tester whose agent check did not pass is not tried again for this builder
@@ -1317,6 +1321,14 @@ def roles_words(builders, testers) -> str:
     return _ROLES_WORDS if (builders or testers) else "the roles"
 
 _FIT_SAID = set()  # G-0614: one skip line per slice for an identical result
+
+
+def builder_helper_last(order, builder, helper_of) -> list:
+    """G-0713a (E39-14, e2e39: builder and tester both OpenCode while 22 agents were free): the testers of the builder's own helper go to the end of
+    the draw order, the others keep theirs. In the short case (only that helper is left) the order is as it was. Pure."""
+    order = list(order)
+    mine = helper_of(builder)
+    return [n for n in order if helper_of(n) != mine] + [n for n in order if helper_of(n) == mine]
 
 
 def _fit_timeout(root, names, need, out):

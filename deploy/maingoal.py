@@ -835,7 +835,7 @@ def _grow_due_recorded(base, when=None, run=None, out=print, guides=None, panel=
         from deploy import shadow
         seed = hashlib.sha256(f"{today}|grow".encode("utf-8")).hexdigest()[:32]
         try:
-            judges = list(shadow.judges_for(guide, panel_names, seed, "grow", root=str(root)).judges)
+            judges = list(shadow.judges_for(guide, shadow.judge_roster(root, panel_names), seed, "grow", root=str(root)).judges)  # G-0713a
         except Exception:  # noqa: BLE001 closed: no seatable pair means no triple
             judges = None
     if guide is None or not judges or not treegrow.distinct(guide, judges):
@@ -1214,7 +1214,7 @@ def grow_due(root, when=None, run=None, out=print, guides=None, panel=None, proj
         from deploy import shadow
         seed = hashlib.sha256(f"{today}|grow".encode("utf-8")).hexdigest()[:32]
         try:
-            judges = list(shadow.judges_for(guide, panel_names, seed, "grow", root=str(base)).judges)
+            judges = list(shadow.judges_for(guide, shadow.judge_roster(base, panel_names), seed, "grow", root=str(base)).judges)  # G-0713a
         except Exception:  # noqa: BLE001 closed: no seatable pair means no triple
             judges = None
     if guide is None or not judges or not treegrow.distinct(guide, judges):
