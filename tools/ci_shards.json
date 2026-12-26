@@ -2712,6 +2712,18 @@
    "seconds": 6.7,
    "shard": 4
   },
+  "tests/test_g0687b_finish.py": {
+   "seconds": 6.7,
+   "shard": 3
+  },
+  "tests/test_g0687c_partials.py": {
+   "seconds": 6.7,
+   "shard": 1
+  },
+  "tests/test_g0687d_shadow_wait.py": {
+   "seconds": 6.7,
+   "shard": 6
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 3
