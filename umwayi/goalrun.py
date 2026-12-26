@@ -4402,14 +4402,17 @@ class _Run:
         except (UmwayiError, OSError, AttributeError, KeyError, TypeError, ValueError):
             return [], None
 
-    def with_research(self, prompt):
+    def with_research(self, prompt, last=False):
         """G-0657: the prompt with the one research block before its `Nonce:` line. Unchanged with UMWAYI_RESEARCH=0 and
-        when the goal text is not readable."""
+        when the goal text is not readable. G-0694c (e2e35 S1-04): with `last` (the builder) the block says where the `Sources:` line goes:
+        umwayi reads only the last TAIL_KEPT lines of the report, and a line printed earlier (before the story) did not count."""
         from umwayi import research
         try:
             if not research.enabled(os.environ):
                 return prompt
             block = research.block(self.root, self.research_topic(), self.env.when()[:10])
+            if last and "Sources:" in block:
+                block = block.rstrip("\n") + "\n" + SOURCES_LAST_NOTE + "\n"
         except Exception:  # noqa: BLE001
             return prompt
         return research.put_in(prompt, block)
@@ -4594,7 +4597,7 @@ class _Run:
                                 mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
                                 rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(),
                                 own=self.own, test_command=_project_command(self.root), pins=self.task_pins())
-        prompt = self.with_research(prompt)  # G-0657: the stored research next to the brief; a builder is not refused for sources
+        prompt = self.with_research(prompt, last=True)  # G-0657: the stored research next to the brief; a builder is not refused for sources
         self.__dict__.setdefault("_redo_prompt", {})["builder"] = lambda: self.with_research(builder_prompt(  # G-0531: the same brief for a helper that takes over
             self.packet, self.goal, self.task, self.branch, e.when(), nonce, mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
             rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(), own=self.own, test_command=_project_command(self.root),
@@ -5741,6 +5744,8 @@ def run_task(env, goal, task):
 
 NOT_CLEAN_FREE = 3  # G-0692a: at most this many fix tries in a row end at `worktree_not_clean` and are not counted; the next one counts as failed
 NO_CHANGE_FREE = 3  # G-0688a: a task has at most this many fix tries that end with no change and are not counted (the builder is benched each time); the next one counts as any other
+SOURCES_LAST_NOTE = (f"Print the `Sources:` line (and `Pins read:`) as the very last lines of your report, after everything else: "
+                     f"umwayi reads only the last {TAIL_KEPT} lines, and a try whose last lines name no research id above fails.")  # G-0694c
 SOURCE_REFUSALS_MAX = 2  # G-0689b (Q-1374): a task has at most this many tries refused for a builder report with no research id; the next one is a note
 STORY_REFUSALS_MAX = 2  # G-0688b: the builder's story of a task is refused this many times; the next bad story is replaced by umwayi's fixed one
 SATISFIED_FREE = 2  # G-0687c: a task found satisfied is a free (not counted) fix try while its log holds fewer than this many `failed (empty)` moves
