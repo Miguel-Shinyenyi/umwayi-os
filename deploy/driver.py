@@ -85,6 +85,10 @@ WARM_ENV = "UMWAYI_WARM_OPENCODE"  # G-0468: "1" from the container: warm each O
 LOOP_ENV = "UMWAYI_LOOP"  # G-0564: the name of one loop of a project (build-1, plan-1); umwayi/goalloop.py names it in its task start line
 LANE_ENV = "UMWAYI_LANE"  # umwayi/goalloop.py: "plan" or "build"; the driver of a project with `lanes` names it
 MAX_PLAN_TRIES = 3  # how often one driver tries again to approve a plan both judges accepted and that still waits
+END_LINES_BEFORE_S = 300  # G-0711a (E38-42): the slice end lines are said before the late panel steps when the slice deadline is this near
+MAX_IDLE_VOTE_PASSES = 8  # G-0711a (E38-41): review passes of one slice, the one at the end ask included
+MAX_REVIEW_ROUNDS = 4  # G-0711a (E38-46): rounds of the review lane's steps in one pass, so new pull requests are read between queue rows
+REVIEW_GRACE_S = 120  # G-0711a: the review lane may run this long past the slice deadline to end its last vote
 REVIEW_WAIT_S = 3600  # the longest the steps after a slice wait for the review lane of that slice
 PLAN_END_AFTER_S = 30  # the plan lane is not asked to end in its first seconds: it must have started up to be asked
 PANEL_FIRST_LOOK_S = 1  # G-0672p (Q-1326, e2e28: the review lane began 5 minutes after the build loops, which idled): with lanes, the panel is looked at in the first second too
@@ -175,6 +179,8 @@ SEAT_SHOWN = 5
 STALE_DAYS = 14  # a goal with a stopped or failed task and no logbook event for this long is stale
 MAX_STOPS = 20  # goals stopped in one slice
 READING_FILE = "credits.yaml"  # the one tracked file the owner changes in the root between slices
+REVIEW_PHASES_FILE = "review-phases.json"  # G-0711a (E38-47): the review lane's phase seconds for the main driver's `Panel phases` line
+PHASE_NAMES = ("answers", "pull requests", "plans", "queue", "late", "amendments")
 EXTRA_PHASES = ("seats", "review wait", "clip", "amendments")  # Q-1441 (E36-51): timed parts of the panel window, printed in `Panel phases` when above 0 s
 MAX_SLICES = 24  # `run --slices N`: slices one after another in one call
 KEEP_PAUSE_S, MIN_KEEP_PAUSE_S, MAX_KEEP_PAUSE_S = 600, 60, 3600  # `keep`: the wait between two rounds of slices
@@ -313,6 +319,7 @@ class Driver:
     def __init__(self, project, home=None, slice_s=SLICE_S, out=_print, spawn=_spawn, clone=_clone, mono=time.monotonic,
                  sleep=time.sleep, today=_today, environ=None, post=None, fetch=None, git=_git, goal_stop=_goal_stop):
         self.git, self.goal_stop = git, goal_stop
+        self._born = mono()  # G-0711a (E38-42): the container's kill clock starts with this process, so the slice deadline is counted from here
         self.cap_why, self.cap_said, self._open_seen = "spend over cap", set(), None  # G-0593: see over_cap
         self.p, self.home = project, Path(home or project.home)
         self.root = self.home / "root"
@@ -985,6 +992,11 @@ class Driver:
                                 proc.send_signal(signal.SIGUSR1)  # to the loop only: its children go to their own end
                             except (ProcessLookupError, PermissionError):
                                 pass
+                if (why == "slice_end" and lanes and tick % PANEL_LOOK_S == 0 and not self.review_going() and self.idle_vote_due(deadline)
+                        and self.review_beside(env)):  # G-0711a (E38-41): after the end ask no build fits, the idle lanes' time goes to a plan or queue vote
+                    self._review_starts = getattr(self, "_review_starts", 0) + 1
+                    self.out(f"Project {self.p.id}: the end was asked and no build fits. The review lane votes the waiting plans and rows now "
+                             f"(review pass {self._review_starts} of this slice).")
                 if self.mono() >= deadline:
                     why = "cut"
                     for proc, _tail, _reader in kids:
@@ -1272,7 +1284,40 @@ class Driver:
         if wall is not None:
             named = sum(int(s.get(name, 0)) for name in names) + sum(sec for _n, sec in extra)
             text += f", other {max(0, int(wall) - named)} s (of {int(wall)} s)"
+        lane = self.review_phases()  # G-0711a (E38-47): the review lane ran in a program of its own, its phases are inside `review wait`
+        if lane:
+            text += "; review lane (inside review wait): " + ", ".join(f"{name} {sec} s" for name, sec in lane)
         return text
+
+    def review_phases(self) -> list:
+        """G-0711a (E38-47): (name, seconds) of the review lane in this slice, from `REVIEW_PHASES_FILE`; empty without it or for another slice."""
+        try:
+            data = json.loads((self.home / REVIEW_PHASES_FILE).read_text(encoding="utf-8"))
+            if str(data.get("slice")) != str(self.environ.get("UMWAYI_SLICE_ID")):
+                return []
+            ph = data.get("phases") or {}
+            return [(name, int(ph[name])) for name in PHASE_NAMES if isinstance(ph.get(name), (int, float)) and int(ph[name]) > 0]
+        except (OSError, ValueError, AttributeError, TypeError):
+            return []
+
+    def save_review_phases(self) -> None:
+        """G-0711a (E38-47): the review lane adds its phase seconds to `REVIEW_PHASES_FILE` (one file per slice id). Never raises."""
+        try:
+            ph = getattr(self, "_phase_s", None) or {}
+            if not ph:
+                return
+            path, slice_id = self.home / REVIEW_PHASES_FILE, str(self.environ.get("UMWAYI_SLICE_ID"))
+            try:
+                old = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                old = {}
+            total = dict(old.get("phases") or {}) if str(old.get("slice")) == slice_id else {}
+            for name in PHASE_NAMES:
+                if ph.get(name):
+                    total[name] = int(total.get(name, 0)) + int(ph[name])
+            fsutil.atomic_write(path, (json.dumps({"slice": slice_id, "phases": total}, sort_keys=True) + "\n").encode("utf-8"), 0o600)
+        except Exception:  # noqa: BLE001  a figure for the log never stops the lane
+            pass
 
     def ledger_ids(self) -> frozenset:
         """G-0702f: the run ids in the ledger now, for the end of slice spend line. Empty when it cannot be read."""
@@ -1437,6 +1482,7 @@ class Driver:
         # followed. As a work queue wakes a worker for a job added after it went idle, a task queued from now on is new work for a restart.
         self._queued_before = self.queued_tasks()
         loop_from = slice_from = self.mono()
+        self._slice_from_mono, self._end_said = slice_from, False
         result = self.slice()
         loop_s = int(self.mono() - loop_from)
         self._loop_total += loop_s  # G-0705e: the loop time the lane lines are counted against
@@ -1464,14 +1510,27 @@ class Driver:
             self.panel_steps(loop_s, panel_from, again)
             self.tell(before)  # G-0618: the same order after a restart; a message already sent is not sent again (its key is kept)
         self.slice_early_line(result)
-        line = self.spent_line(self.mono() - slice_from)  # G-0702f (E36-52): one spend line at the end of the slice
+        self.say_end_lines()  # G-0702f, G-0705e: once; G-0711a (E38-42) it may have been said earlier, before the late panel steps
+        self.maybe_scan()  # muse try 6, step 15: at most one scan a day, in an idle pass only, code only
+        self.maybe_scan_dead()  # G-0505: the daily dead code scan feeds queue rows to goal creation
+        return result
+
+    def say_end_lines(self) -> None:
+        """G-0711a (E38-42, e2e38: the kill came before the end lines): `Slice spent`, `Top 3 cost`, `Votes`, the lanes and the amendments applied, said
+        once per slice. Called before the late panel steps when the slice end is near, at the end of the slice, and by the SIGTERM handler."""
+        if getattr(self, "_end_said", False):
+            return
+        self._end_said = True
+        line = self.spent_line(self.mono() - getattr(self, "_slice_from_mono", self.mono()))  # G-0702f (E36-52): one spend line at the end of the slice
         if line:
             self.out(f"Project {self.p.id}: {line}")
         for extra in self.slice_end_lines():  # G-0705e: the votes, the lanes, the amendments applied
             self.out(f"Project {self.p.id}: {extra}")
-        self.maybe_scan()  # muse try 6, step 15: at most one scan a day, in an idle pass only, code only
-        self.maybe_scan_dead()  # G-0505: the daily dead code scan feeds queue rows to goal creation
-        return result
+
+    def end_lines_due(self) -> bool:
+        """G-0711a: True when the slice end is within END_LINES_BEFORE_S (or past): the late steps must not be the reason the lines are lost."""
+        stop = getattr(self, "_slice_deadline", None)
+        return stop is not None and self.mono() >= stop - END_LINES_BEFORE_S
 
     def shadow_fix_wait(self, goal, task, voted, file) -> bool:
         """G-0653: in shadow mode a wait that the panel cannot answer by a vote goes to the fix path (`panelstep.shadow_fix`). True when the
@@ -1532,6 +1591,8 @@ class Driver:
         self._timed("amendments", self.amend_lane)  # G-0702b (E36-01): a call that no rule matches, counted, becomes a vote on a new Yes rule; Q-1441: timed
         self._timed("pull requests", lambda: (self.judge_new(), self.merge_judged()))
         self.vote_waiting(phase="first")  # G-0476: then the plans and the queue decisions (G-0485: it times both itself)
+        if self.end_lines_due():  # G-0711a (E38-42): the proof lines come before the last steps, a kill can no longer take them
+            self.say_end_lines()
         self._timed("late", lambda: self.vote_waiting(phase="late"))  # the rechecks last
         self.out(f"Slice: loop {loop_s} s, panel {int(self.mono() - panel_from)} s, loop restarts {restarts}")  # G-0483, G-0499
         for line in judgelog.unasked_lines(self.root):
@@ -1614,8 +1675,22 @@ class Driver:
         None when the driver was not started from a projects file (a test, a caller of its own)."""
         if not getattr(self, "projects_file", None):
             return None
-        return [sys.executable, "-m", "deploy.driver", "review", self.p.id, "--home", str(self.home),
-                "--projects", str(self.projects_file)]
+        argv = [sys.executable, "-m", "deploy.driver", "review", self.p.id, "--home", str(self.home),
+                "--projects", str(self.projects_file), "--slice-seconds", str(int(self.slice_s))]
+        left = self.deadline_left()
+        if left is not None:  # G-0711a (E38-43, e2e38: the lane voted 1563 s past the slice end): it gets the slice end as a wall clock epoch
+            argv += ["--deadline", f"{time.time() + left:.1f}"]
+        return argv
+
+    def deadline_left(self):
+        """G-0711a: seconds to the slice deadline on this driver's clock, or None when no slice runs."""
+        stop = getattr(self, "_slice_deadline", None)
+        return None if stop is None else stop - self.mono()
+
+    def set_deadline_epoch(self, epoch) -> None:
+        """G-0711a (E38-43): the review lane's slice end from the epoch the main driver gave: `vote_time_ok` and the check waits stop by it."""
+        self._slice_deadline = self.mono() + (float(epoch) - time.time())
+        shadow.DEADLINE = self._slice_deadline if self.mono is time.monotonic else None
 
     def review_going(self) -> bool:
         lane = getattr(self, "_review", None)
@@ -1624,12 +1699,39 @@ class Driver:
     def review_steps(self) -> None:
         """What the panel does, in the order of the steps after a slice. An error changes nothing: it is said."""
         try:
-            self.vote_early()
-            self.judge_new()
-            self.merge_judged()
-            self.vote_waiting()
+            self.__dict__.setdefault("_phase_s", {})
+            for _round in range(MAX_REVIEW_ROUNDS):  # G-0711a (E38-46): a pull request opened while the queue is voted is read before the next queue row
+                self._lane_pulls = self.open_pull_numbers()
+                self._in_review_lane = True
+                self.vote_early()
+                self._timed("pull requests", lambda: (self.judge_new(), self.merge_judged()))  # G-0711a (E38-47): timed for the `Panel phases` line
+                self.vote_waiting()
+                if not self.pull_waits_in_lane() or not self.vote_before_deadline():
+                    break
         except Exception:  # noqa: BLE001  the review lane never ends a slice
             self.out(f"Project {self.p.id}: the review lane met an error. Nothing more was done in it.")
+        finally:
+            self.save_review_phases()
+
+    def open_pull_numbers(self) -> set:
+        """G-0711a (E38-46, E38-33): what waits for a judge and has no vote row: `pr:N` for each pull request of the loop and `plan:G` for each
+        plan that waits for the panel. Empty on any fault."""
+        try:
+            rows = {r.get("pr") for r in shadow.read_rows(self.home / SHADOW_FILE)}
+            ids = {r.get("id") for r in shadow.read_rows(self.home / SHADOW_FILE)}
+            state = rootstate.read(self.root, self.today())
+            found = {f"pr:{n}" for n in self.merge_pulls(state).values() if n not in rows}
+            return found | {f"plan:{g}" for g in (state.plans or ()) if f"plan:{g}" not in ids}
+        except Exception:  # noqa: BLE001
+            return set()
+
+    def pull_waits_in_lane(self) -> bool:
+        """G-0711a (E38-46, e2e38: PR 576 waited 27 minutes behind 35 queue votes; E38-33: plans waited behind queue rows): True in the review lane
+        when a pull request or a plan appeared after this round began and has no vote row. The queue step ends then, and the next round reads it
+        first (pull requests, then plans, then the queue). False outside the lane."""
+        if not getattr(self, "_in_review_lane", False):
+            return False
+        return bool(self.open_pull_numbers() - getattr(self, "_lane_pulls", set()))
 
     def review_beside(self, env=None) -> bool:
         """Start the panel's steps in a process of their own, so the loops go on. False when one is still going or
@@ -1650,7 +1752,8 @@ class Driver:
         if lane is not None:
             proc, _tail, reader = lane
             try:
-                proc.wait(timeout=REVIEW_WAIT_S)  # each judge has its own timeout, so this ends
+                left = self.deadline_left()  # G-0711a (E38-43): the lane stops by the slice deadline; a little time lets it write its last vote
+                proc.wait(timeout=REVIEW_WAIT_S if left is None else max(REVIEW_GRACE_S, min(REVIEW_WAIT_S, left + REVIEW_GRACE_S)))
             except subprocess.TimeoutExpired:
                 self._end(proc)
             reader.join(5)
@@ -2592,6 +2695,9 @@ class Driver:
                 tried = self._plan_tries = getattr(self, "_plan_tries", {})
                 if (auto and row.get("panel") == shadow.panel.MERGE and row.get("match") is None
                         and tried.get(goal, 0) < MAX_PLAN_TRIES and self.author_ok(guide)):
+                    if not self.build_time_ok():  # G-0711a (E38-38): the retry of an approval also needs BUILD_MIN_S of the slice, as a new vote does (G-0615)
+                        self.skip_say("plan", goal, "no_build_time")
+                        continue
                     tried[goal] = tried.get(goal, 0) + 1
                     panelstep.approve_voted(str(self.root), goal, shadow_file=file, out=self.out, needed=self.p.panel_after,
                                               environ=self.environ,
@@ -2646,7 +2752,7 @@ class Driver:
                 queue_why = "queue_later"
             if do_rest and queue_why is None:  # G-0441: the open decision rows of the queue, at most 3 per tick
                 jl = judgelog.JudgeLog(self.out)
-                kwq = {"time_ok": self.vote_time_ok, "hard_ok": self.vote_before_deadline,
+                kwq = {"time_ok": lambda: self.vote_time_ok() and not self.pull_waits_in_lane(), "hard_ok": self.vote_before_deadline,
                        "skipped": lambda row_id, word: self.skip_say("queue", row_id, word)}
                 panelstep.queue_decisions(str(self.root), author, list(self.p.panel), when=None, out=self.out, environ=self.environ,
                                           auto=auto, run=jl.run, **kwq)
@@ -2767,6 +2873,15 @@ class Driver:
         if self.over_cap():
             return "daily cap reached"
         return "" if not self.panel_ok() else None
+
+    def idle_vote_due(self, deadline) -> bool:
+        """G-0711a (E38-41, e2e38: after the end ask six fix tries waited and three build lanes idled for 202 s): True when the end was asked, fewer than
+        `BUILD_MIN_S` are left before the loop deadline (no build starts), at least `MIN_LOOP_RESTART_S` of the slice remain for a vote, a plan or an
+        answer waits, and fewer than MAX_IDLE_VOTE_PASSES passes ran. A vote needs no worktree, so it is the cheap use of the idle lanes."""
+        if int(deadline - self.mono()) > BUILD_MIN_S or getattr(self, "_review_starts", 0) >= MAX_IDLE_VOTE_PASSES:
+            return False
+        stop = getattr(self, "_slice_deadline", None)
+        return (stop is None or stop - self.mono() >= MIN_LOOP_RESTART_S) and self._something_waits()
 
     def _something_waits(self) -> bool:
         """True when a plan waits for approval or a task needs an answer. A root that cannot be read says False: quiet."""
@@ -3674,13 +3789,17 @@ class Driver:
     def slice(self, until=None) -> Result:
         """`until` (G-0496): the loop's deadline of a loop started again in the same slice; the slice's own end and reserve stay."""
         start = self.mono()
-        loop_s = self.slice_s if self.slice_s < RESERVE_MIN_SLICE_S else int(self.slice_s * (1 - VOTE_RESERVE))  # G-0453c
+        total_s = self.slice_s
+        if until is None:  # G-0711a (E38-42, e2e38: boot took 360 s, the kill came 231 s into the panel): the slice is what is left of slice_s after the boot
+            total_s = effective_slice_s(self.slice_s, getattr(self, "_born", None), start)
+            self._born = None  # only the first slice of this process counts the boot
+        loop_s = total_s if total_s < RESERVE_MIN_SLICE_S else int(total_s * (1 - VOTE_RESERVE))  # G-0453c
         deadline = start + loop_s if until is None else until
         if until is not None:
             loop_s = int(until - start)
         drain_at = deadline - drain_window(loop_s)
         if until is None:
-            self._reserve_start, self._reserve_s = deadline, self.slice_s - loop_s
+            self._reserve_start, self._reserve_s = deadline, total_s - loop_s
         spent = rootstate.spent_today_uu(self.root, self.today())
         if (spent is not None and spent >= self.p.daily_cap_uu
                 and (budget.open_mode(self.root, self.today()) or testmode.on(self.environ))):  # step 19: the cap is lifted, said once per slice
@@ -3715,7 +3834,7 @@ class Driver:
             return Result(3, "daily_cap", None, 0)
         self.tail.clear()
         if until is None:
-            self._slice_deadline = start + self.slice_s  # G-0453b: the vote steps after the loops stop at the end of the slice
+            self._slice_deadline = start + total_s  # G-0453b: the vote steps after the loops stop at the end of the slice
         shadow.DEADLINE = self._slice_deadline if self.mono is time.monotonic else None  # a judge turn in flight is capped by it
         self.reset_vote_clock()  # G-0453: the vote time of the steps after this slice starts when they start
         self.purge_panel_backups()
@@ -3811,6 +3930,26 @@ def _fault_words(e) -> str:
     return f"fault {type(e).__name__}"
 
 
+def _end_lines_on_sigterm(driver) -> None:
+    """G-0711a (E38-42): a TERM signal says the slice end lines once, then ends the program with exit 2. Not set where signals cannot be set."""
+    def handler(_signum, _frame):
+        try:
+            driver.say_end_lines()
+        finally:
+            os._exit(2)
+    try:
+        signal.signal(signal.SIGTERM, handler)
+    except (ValueError, OSError):
+        pass
+
+
+def effective_slice_s(slice_s, born, start) -> int:
+    """G-0711a (E38-42): the container kills the driver `slice_s` + MARGIN_S after the process began, not after the slice began. The boot
+    (sign in, seed, warm up) is subtracted, so the slice end comes before the kill. Never below the smallest slice."""
+    boot = max(0, int(start - born)) if born is not None else 0
+    return max(MIN_SLICE_S, int(slice_s) - boot) if slice_s >= MIN_SLICE_S else int(slice_s)
+
+
 class _Args(argparse.ArgumentParser):
     def error(self, message):  # one usage line by `main`, not argparse's own text
         raise SystemExit(64)
@@ -3825,6 +3964,7 @@ def main(argv=None, out=_print, **kw) -> int:
     ap.add_argument("--projects", default=str(pj.FILE))
     ap.add_argument("--slices", type=int, default=1)
     ap.add_argument("--pause-seconds", type=int, default=KEEP_PAUSE_S)
+    ap.add_argument("--deadline", type=float, default=None)  # G-0711a (E38-43): the wall clock epoch of the slice end, given to the review lane
     try:
         a = ap.parse_args(sys.argv[1:] if argv is None else list(argv))
     except SystemExit:
@@ -3864,10 +4004,14 @@ def main(argv=None, out=_print, **kw) -> int:
     driver.projects_file = a.projects
     if a.command == "review":  # the review lane: the panel's steps once, in a program of their own (see `review_argv`)
         shadow.BESIDE = getattr(project, "lanes", False) is True
+        if a.deadline is not None:  # G-0711a (E38-43): the lane stops by the slice end of the loop that started it
+            driver.set_deadline_epoch(a.deadline)
         driver.review_steps()
         return 0
     if a.command == "keep":
         return driver.keep(a.pause_seconds).exit
+    if a.command == "run":
+        _end_lines_on_sigterm(driver)
     return (driver.run() if a.slices == 1 else driver.run_many(a.slices)).exit
 
 

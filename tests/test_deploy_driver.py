@@ -422,8 +422,10 @@ class LaneTests(Case):
             reviews = [argv for argv, _env in self.spawned if "review" in argv]
             self.assertEqual(len(reviews), 1 if lanes else 0)
             if lanes:
-                self.assertEqual(reviews[0][1:], ["-m", "deploy.driver", "review", "toy", "--home", str(self.home),
-                                                  "--projects", "/the/projects.json"])
+                self.assertEqual(reviews[0][1:9], ["-m", "deploy.driver", "review", "toy", "--home", str(self.home),
+                                                   "--projects", "/the/projects.json"])
+                self.assertEqual(reviews[0][9:11], ["--slice-seconds", "400"])  # G-0711a (E38-43): the lane is told the slice and its end
+                self.assertEqual(reviews[0][11], "--deadline")
         # in this program the steps run only after a slice: during it they are the review program's, never a thread's
         self.assertEqual(steps, ["vote", "judge", "merge", "vote", "vote"] * 2)  # G-0476: the answers, the pull requests, the plans and queue, the rechecks
         self.assertEqual(len([line for line in self.out if "in the review lane, while the loops go on" in line]), 1)
