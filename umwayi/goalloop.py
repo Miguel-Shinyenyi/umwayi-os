@@ -2827,6 +2827,19 @@ def _slice_summary(ctx, st):
         return
 
 
+def _audit(ctx, st):
+    """G-0687h (Q-1378): `auditor.audit` once per loop run: grades the open work, queues one gap row per partial or idle item, says one line. Never raises."""
+    if ("audit",) in st.said:
+        return
+    st.said.add(("audit",))
+    try:
+        from umwayi import auditor
+        n = _runnable_goal_count(ctx)
+        auditor.audit(ctx.root, ctx.when, say=ctx.say, runnable=n, plan_free=n < _max_ready_plans())
+    except Exception:  # noqa: BLE001  an audit never fails the loop
+        return
+
+
 def _plan_holder_text(ctx) -> str:
     """G-0674b (e2e31 F12): `, held by process N for S s` (`, held by this process` when it is the loop's own), or nothing when the holder wrote
     no record. Numbers only, as a Kubernetes Lease shows its holderIdentity and renewTime. Never raises."""
@@ -3591,6 +3604,7 @@ def _pass_steps(ctx, goal, st):
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
         return None
     _slice_summary(ctx, st)  # G-0674b (F13): the modules flow in one line, once per loop run
+    _audit(ctx, st)  # G-0687h: the standing audit of the open work, once per loop run
     _window_events(ctx, st)  # G-0564: failures and merges move the window of a goal
     _requeue_stale(ctx, st)  # Auto-7: a stale wait whose root is current goes back to queued
     _clear_leftover(ctx, st)  # G-0518: a leftover that holds no work is cleared by the loop itself

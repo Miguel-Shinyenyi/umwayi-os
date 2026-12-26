@@ -217,6 +217,7 @@ A rule in `rules.yaml` or a named guard of the code (`umwayi/amend.py`, registry
 - 2026-12-25 (G-0677q): the research behind the no commit line, fix rotation after no_commit, goal lock wait, leftover branch parking, agy run cap and patch reuse is in [research-g0677q.md](research-g0677q.md).
 - 2026-12-26 (G-0686b): the research behind parking gap rows by passes, the once per change lines, the shadow fix cap bound and the 6 h panel grace is in [research-g0686b.md](research-g0686b.md).
 - 2026-12-25 (G-0682d): the research behind the one pull request per goal default and the red main watch is in [research-g0682d.md](research-g0682d.md).
+- 2026-12-26 (G-0687h, Q-1378): the standing auditor (`umwayi/auditor.py`, once per loop run) grades open work done, partial, idle or blocked with cause and queues one `Shadow: audit:` gap row per partial or idle item; research in [research-g0687h.md](research-g0687h.md).
 - 2026-12-25 (G-0679a): the research behind the draw skip of a failed or missing agent, the silent queue vote and the shadow mode notices is in [research-g0679a.md](research-g0679a.md).
 - 2026-12-25 (G-0674b): the research behind the last log text fixes (plan lock holder, gap wait once, slice summary, sign in and switch lines) is in [research-g0674b.md](research-g0674b.md).
 - 2026-12-25 (G-0682b): the research behind research in the module to goal stage (collect, Sources check, ranked matches) is in [research-g0682b.md](research-g0682b.md).
