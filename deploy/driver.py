@@ -48,6 +48,16 @@ from deploy import judgelog, notify, projects as pj, rootstate, safety, seed, sh
 from umwayi import amend, budget, fsutil, headroom, logbook, rolerotation, trouble
 from umwayi.errors import UmwayiError
 
+
+def _shadow_on(root) -> bool:
+    """G-0713e: True when the root's current module is Shadow mode (no owner to wait for). Closed: unreadable is False."""
+    try:
+        from umwayi import panelbackup
+        return panelbackup.shadow_on(root) is True
+    except Exception:  # noqa: BLE001
+        return False
+
+
 TOOL = str(Path(__file__).resolve().parent.parent)
 STOP_FLAG = "STOP"
 STATE_FILE = "driver-state.json"
@@ -3714,7 +3724,8 @@ class Driver:
                     done += 1
                 else:
                     self.out(f"Project {self.p.id}: pull request #{number} is merged on GitHub, but goal {goal} task {task} could not be "
-                             "recorded as merged (no Yes rule for panel_merged, or the commit is not on the local main). It waits for the owner.")
+                             "recorded as merged (no Yes rule for panel_merged, or the commit is not on the local main). "
+                             + (panelstep.WAIT_SHADOW if _shadow_on(self.root) else panelstep.WAIT_OWNER))  # G-0713e (E39-43)
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: merged pull requests could not be looked for.")
         return done

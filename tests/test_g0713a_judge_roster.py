@@ -134,9 +134,9 @@ class RedrawTests(unittest.TestCase):
     def test_the_builder_redraw_skips_an_agent_whose_timeout_is_under_the_task_need(self):
         from umwayi import goalrun as gr
         root = Path(tempfile.mkdtemp())
-        rows = [NS(name="u-out", platform="opencode", writes=True, timeout_minutes=120),
-                NS(name="u-short", platform="codex", writes=True, timeout_minutes=60),
-                NS(name="u-long", platform="vibe", writes=True, timeout_minutes=120)]
+        rows = [NS(name="u-out", platform="opencode", writes=True, timeout_minutes=120, aliases=()),
+                NS(name="u-short", platform="codex", writes=True, timeout_minutes=60, aliases=()),
+                NS(name="u-long", platform="vibe", writes=True, timeout_minutes=120, aliases=())]
         said = []
         stub = NS(root=root, goal="G-M0143", task="T-01", say=said.append, env=NS(now=lambda: 1000), canon=lambda n: n,
                   g={"builder": "u-out", "tester": "u-t", "guide": "u-g"}, agent_of=lambda r: "u-out", packet=NS(size=60))  # 60 min needs 90

@@ -1926,14 +1926,25 @@ class RunMark(int):
     """A logbook mark that also says which run ids are the supervisor's own. The *_since readers then leave out the entries
     of another run (`own_entries`)."""
 
-    def __new__(cls, mark, mine):
+    def __new__(cls, mark, mine, platform=None):
         self = super().__new__(cls, mark)
         self.mine = frozenset(mine)
+        self.platform = platform if isinstance(platform, str) and platform else None  # G-0713e: the platform of this run's agent
         return self
 
 
-def run_mark(mark, mine):
-    return None if mark is None else RunMark(mark, mine)
+def run_mark(mark, mine, platform=None):
+    return None if mark is None else RunMark(mark, mine, platform)
+
+
+_MATCHER_PLATFORM = re.compile(r"Matcher fields: platform ([^;]{1,60});")
+
+
+def _names_other_platform(entry, platform) -> bool:
+    """G-0713e (audit P2): True when the entry's `Matcher fields: platform X` names a platform that is not `platform`. An entry that names none (a rule
+    entry), or names this run's platform, is not another run's: it stays."""
+    m = _MATCHER_PLATFORM.search(getattr(entry, "added", "") or "")
+    return bool(m and platform and m.group(1).strip() != platform)
 
 
 def own_entries(entries, mark):
@@ -1941,7 +1952,8 @@ def own_entries(entries, mark):
     that is not one of `mark.mine` and was not settled before `mark`. Fail closed: an entry with no id, an id with no
     reservation, the id of a run that had ended, a plain int mark or a ledger that cannot be read leaves the entry in.
     G-0713c (E39-24, e2e39: a rule block of an OpenCode run was blamed on a Codex builder): a `umwayi check` entry that names NO run is left out when more
-    than one run is active (reserved and not settled before `mark`, own runs included): it cannot be shown to be this run's. A single run keeps it."""
+    than one run is active (reserved and not settled before `mark`, own runs included): it cannot be shown to be this run's. A single run keeps it.
+    G-0713e: only when its Matcher fields name ANOTHER platform than the run's own (`RunMark.platform`); an entry that names this platform, or none, stays."""
     tail, mine = entries[mark:], getattr(mark, "mine", None)
     if mine is None:
         return tail
@@ -1952,7 +1964,8 @@ def own_entries(entries, mark):
         return tail
     several = len(live | set(mine)) > 1  # G-0713c (E39-24): more than one run is active
     return [e for e in tail if logbook.supervised_run_of(getattr(e, "checked", "")) not in others
-            and not (several and getattr(e, "source", None) == BLOCK_SOURCE and logbook.supervised_run_of(getattr(e, "checked", "")) is None)]
+            and not (several and getattr(e, "source", None) == BLOCK_SOURCE and logbook.supervised_run_of(getattr(e, "checked", "")) is None
+                     and _names_other_platform(e, getattr(mark, "platform", None)))]
 
 
 def count_since(root, mark):
@@ -3132,10 +3145,11 @@ class _Run:
                    if n != name and n not in held and not (role == "tester" and n == self.agent_of("builder")) and datarule.reads_user_text(self.root, n)]
             size = getattr(getattr(self, "packet", None), "size", None)
             if role == "builder" and isinstance(size, int):  # G-0713a (E39-13): the redraw respects the timeout the first draw used (`panelstep._fit_timeout`): 1.5 times the task size
-                need = -(-size * 3 // 2)
-                by = {a.name: a for a in agents.load(self.root)}
-                fit = [n for n in fit if not isinstance(getattr(by.get(n), "timeout_minutes", None), int) or by[n].timeout_minutes >= need]
+                low = set(roleseats.timeout_low(self.root, fit, roleseats.timeout_need(size)))  # G-0713e: the one function of the fit, aliases and `fits` as the panel draw
+                fit = [n for n in fit if n not in low]
             fit = roleseats.lru(self.root, role, fit, plat.get)
+            if role == "tester":  # G-0713e (audit P4): the helper level decider of the panel draw: the builder's helper goes last, so a sibling is drawn only when no other helper is free
+                fit = roleseats.builder_helper_last(fit, self.agent_of("builder"), plat.get)
             if not fit:
                 self.say(f"Draw: the {role} {name} of goal {self.goal} task {self.task} is not drawn ({word}) and no other agent is ready for the {role} role, so it runs.")
                 return name
@@ -3165,7 +3179,7 @@ class _Run:
             return prompt
         try:
             text = handover.compose(self.root, scribe.handover_id(self.goal, self.task), came_from, agent, str(getattr(self.packet, "goal", "") or ""),
-                                    self._handover_diff())
+                                    self._handover_diff(), cause=self.__dict__.get("_swap_cause", {}).get("builder"))  # G-0713e: the real cause
             if not text:
                 return prompt
         except Exception:  # a fault in the hand over never stops a builder
@@ -3191,7 +3205,8 @@ class _Run:
             task_id = scribe.handover_id(self.goal, "plan" if role == "guide" else self.task)
             task_text = str(self.g.get("text") if role == "guide" else getattr(self.packet, "goal", "")) or ""
             text = handover.compose(self.root, task_id, came_from, agent, task_text, None,
-                                    printed=self.__dict__.get("_limit_printed", {}).get(role), subject="%s of goal %s" % (subject, self.goal))
+                                    printed=self.__dict__.get("_limit_printed", {}).get(role), subject="%s of goal %s" % (subject, self.goal),
+                                    cause=self.__dict__.get("_swap_cause", {}).get(role))  # G-0713e: the real cause
             if not text:
                 return prompt
         except Exception:  # noqa: BLE001  a fault in the hand over never stops a guide
@@ -4533,7 +4548,11 @@ class _Run:
         if getattr(self, "_final_look", False):
             environ["UMWAYI_FINAL_LOOK"] = "1"  # read by nothing in umwayi: a mark for a log and for a test double
         self.my_runs = getattr(self, "my_runs", frozenset()) | {run}
-        mark = run_mark(logbook_mark(self.root), {run}) if role == "builder" else None  # W56: the entries before the builder
+        try:
+            own_platform = agents.find(agents.load(self.root), agent).platform  # G-0713e: the entries of this run's platform are never dropped as another run's
+        except Exception:  # noqa: BLE001
+            own_platform = None
+        mark = run_mark(logbook_mark(self.root), {run}, own_platform) if role == "builder" else None  # W56: the entries before the builder
         c2_mark = run_mark(logbook_mark(self.root), {run})  # W41 C2: the entries of this run start here
         guard_before = watched.snapshot(self.root)  # W78 step 3 (W41 C1): read again after the run
         lost_mark = run_mark(logbook_mark(self.root), {run})  # W78 step 5: the entries of this run start here
@@ -5033,12 +5052,19 @@ class _Run:
 
     def swap_proxy_body_agent(self, agent):
         """G-0713c (E39-25, e2e39: u-bedrock-aider-gptoss20b was drawn for all three tries of G-M0142): the agent and every agent of its platform are marked
-        out for PROXY_SWAP_S (`roleseats.mark_out`), so the next draw takes another route or helper. True when at least one mark was written. Never raises."""
+        out of the BUILDER draw for PROXY_SWAP_S (`roleseats.mark_body_refused`: no usage limit, judges, guides and testers never read it), so the next
+        draw takes another route or helper. G-0713e: at least one builder stays drawable; the names are cut back to the agent alone, then to none.
+        True when at least one mark was written. Never raises."""
         try:
             from umwayi import roleseats
             now = int(self.env.now())
             names = {agent} | set(roleseats.bedrock_names(self.root))  # the body limit is the route's: the other Bedrock agents meet it too
-            return any([roleseats.mark_out(self.root, n, until=now + PROXY_SWAP_S, now=now) for n in sorted(names)])
+            free = set(roleseats.eligible(self.root, "builder", now=now))
+            if not (free - names):
+                names = {agent}
+                if not (free - names):
+                    return False
+            return any([roleseats.mark_body_refused(self.root, n, until=now + PROXY_SWAP_S, now=now) for n in sorted(names)])
         except Exception:  # noqa: BLE001  a swap is a help
             return False
 

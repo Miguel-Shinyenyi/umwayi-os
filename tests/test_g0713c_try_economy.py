@@ -27,7 +27,7 @@ class ProxyBody(Idle):
 
     def test_the_first_refusal_is_a_free_restart_with_the_real_sizes_and_a_swap(self):
         goal = self.builder_failed_task()
-        with mock.patch("umwayi.roleseats.mark_out", return_value=True) as marked:
+        with mock.patch("umwayi.roleseats.mark_body_refused", return_value=True) as marked:
             o = self.try_once(goal)
         self.assertEqual(o.word, "proxy_body", o)
         events = self.events(goal)
@@ -45,14 +45,14 @@ class ProxyBody(Idle):
 
     def test_a_second_refusal_with_another_builder_counts(self):
         goal = self.builder_failed_task()
-        with mock.patch.object(gr._Run, "proxy_body_agents", return_value=["u-another-agent"]), mock.patch("umwayi.roleseats.mark_out", return_value=True):
+        with mock.patch.object(gr._Run, "proxy_body_agents", return_value=["u-another-agent"]), mock.patch("umwayi.roleseats.mark_body_refused", return_value=True):
             self.try_once(goal)
         self.assertEqual(gf.failed_tries(self.events(goal)), 1, "a second refusal by another builder is a failed try")
         self.assertIn("this try is counted", "\n".join(self.out))
 
     def test_the_next_prompt_names_the_size_and_the_limit_in_bytes(self):
         goal = self.builder_failed_task()
-        with mock.patch("umwayi.roleseats.mark_out", return_value=True):
+        with mock.patch("umwayi.roleseats.mark_body_refused", return_value=True):
             self.try_once(goal)
         lines = gr._FixRun(self.env, goal, T1).fix_blocks()
         text = "\n".join(lines)
@@ -176,29 +176,36 @@ class RecordRetry(Stuck):
 
 
 class OwnEntries(Stuck):
-    """E39-24: a rule block that names no run is not blamed on a builder when more than one run is active."""
+    """E39-24, G-0713e: a rule block that names no run is dropped (more than one run active) only when its Matcher fields name ANOTHER platform."""
 
     def entries(self):
-        return [NS(source=gr.BLOCK_SOURCE, checked=f"rules matched: x; supervised run: {RUN_A}"),
-                NS(source=gr.BLOCK_SOURCE, checked="rules matched: oc-build-no-chain"),
-                NS(source=gr.BLOCK_SOURCE, checked=f"rules matched: y; supervised run: {RUN_B}")]
+        return [NS(source=gr.BLOCK_SOURCE, added="Rule r gave No", checked=f"rules matched: x; supervised run: {RUN_A}"),
+                NS(source=gr.BLOCK_SOURCE, added="No rule gave No; Matcher fields: platform codex; type tool_Bash", checked="rules matched: none"),
+                NS(source=gr.BLOCK_SOURCE, added="No rule gave No; Matcher fields: platform opencode; type tool_Bash", checked="rules matched: none"),
+                NS(source=gr.BLOCK_SOURCE, added="Rule oc-build-no-chain gave No", checked="rules matched: oc-build-no-chain"),
+                NS(source=gr.BLOCK_SOURCE, added="Rule r gave No", checked=f"rules matched: y; supervised run: {RUN_B}")]
 
-    def own(self, reserves):
-        mark = gr.run_mark(0, {RUN_A})
+    def own(self, reserves, platform="opencode"):
+        mark = gr.run_mark(0, {RUN_A}, platform)
         with mock.patch.object(budget, "parse_ledger", return_value=NS(reserves=reserves, settles={})):
-            return gr.own_entries(self.entries(), mark)
+            return [e.checked + "|" + e.added for e in gr.own_entries(self.entries(), mark)]
 
-    def test_two_active_runs_drop_the_entry_with_no_run_and_the_other_run(self):
+    def test_two_runs_keep_the_own_platform_and_the_unnamed_entry_and_drop_the_other_platform_and_the_other_run(self):
         got = self.own({RUN_A: 1, RUN_B: 1})
-        self.assertEqual([e.checked for e in got], [f"rules matched: x; supervised run: {RUN_A}"])
+        self.assertEqual(len(got), 3, got)
+        self.assertFalse(any("platform codex" in g or RUN_B in g for g in got), got)
+        self.assertTrue(any("platform opencode" in g for g in got), "a real block of this run's platform stays")
+        self.assertTrue(any("oc-build-no-chain" in g for g in got), "an entry that names no platform stays (fail closed)")
 
-    def test_one_active_run_keeps_the_entry_with_no_run(self):
-        got = self.own({RUN_A: 1})
-        self.assertEqual(len(got), 3, "fail closed with one run: an entry with no id stays")
+    def test_two_runs_without_a_known_platform_drop_only_the_other_run(self):
+        self.assertEqual(len(self.own({RUN_A: 1, RUN_B: 1}, platform=None)), 4)
+
+    def test_one_active_run_keeps_every_entry_of_its_own(self):
+        self.assertEqual(len(self.own({RUN_A: 1})), 5)
 
     def test_a_check_entry_of_another_source_with_no_run_stays(self):
-        mark = gr.run_mark(0, {RUN_A})
-        entries = [NS(source="umwayi agent run", checked="no run named")]
+        mark = gr.run_mark(0, {RUN_A}, "opencode")
+        entries = [NS(source="umwayi agent run", added="Matcher fields: platform codex;", checked="no run named")]
         with mock.patch.object(budget, "parse_ledger", return_value=NS(reserves={RUN_A: 1, RUN_B: 1}, settles={})):
             self.assertEqual(len(gr.own_entries(entries, mark)), 1)
 

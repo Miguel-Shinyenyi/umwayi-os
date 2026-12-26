@@ -24,3 +24,4 @@ Run e2e39 spent units on tries that said nothing about the work: a refused reque
 
 - The Sources check (E36-36) stays as it is, owner decision pending. Only its line now names the builder and the refusal number.
 - After a check log_fault the free restart starts the whole try again; the check is not run alone at once.
+- E39-33 stays open: the overlap check holds four goals for two different reasons under one hold, and no lane names or splits the two reasons.

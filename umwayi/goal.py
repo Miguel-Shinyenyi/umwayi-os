@@ -1565,7 +1565,7 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
             raise Refused("--keep must name tasks of the plan. Nothing changed.")
         if not kept:
             raise Refused("No task would be kept. Nothing changed.")
-        need = -(-max(p.size for p in kept) * 3 // 2)
+        need = roleseats.timeout_need(max(p.size for p in kept))
         if b.timeout_minutes < need:
             raise Refused(f"The builder's timeout_minutes in agents.yaml is {b.timeout_minutes}; the largest task "
                           f"needs at least {need} (1.5 times its size). Nothing changed.")
@@ -1574,9 +1574,9 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
             pair = pairs[i % len(pairs)]
             if pair is pairs[0]:
                 continue
-            if pair["agent"].timeout_minutes < -(-p.size * 3 // 2):
+            if pair["agent"].timeout_minutes < roleseats.timeout_need(p.size):
                 raise Refused(f"The builder {pair['builder']} has a timeout_minutes in agents.yaml of "
-                              f"{pair['agent'].timeout_minutes}; task {p.id} needs at least {-(-p.size * 3 // 2)} "
+                              f"{pair['agent'].timeout_minutes}; task {p.id} needs at least {roleseats.timeout_need(p.size)} "
                               "(1.5 times its size). Nothing changed.")
             task_turns[p.id] = {k: v for k, v in pair.items() if k != "agent"}
         if any(k not in [p.id for p in kept] for k in per_task_override):

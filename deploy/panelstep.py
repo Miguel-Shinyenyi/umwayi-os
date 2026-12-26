@@ -1204,7 +1204,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                 out(none)
         builders = roleseats.pool(root, "builder", builders)  # G-0447: every helper that is on and can write takes part
         testers = roleseats.pool(root, "tester", testers)  # G-0447: every helper that is on and can read takes part
-        need = -(-max(p.size for p in packets_now) * 3 // 2) if packets_now else 0  # the same figure `goal approve` checks (umwayi/goal.py)
+        need = roleseats.timeout_need(max(p.size for p in packets_now)) if packets_now else 0  # the same figure `goal approve` checks (umwayi/goal.py)
         builders = _fit_timeout(root, builders, need, out)  # G-0599: skipped before approval is asked, never when all would be
         # G-0606: only the BUILDER's timeout is checked by `goal approve` (umwayi/goal.py), so testers are never skipped on it: e2e28 skipped
         # every tester and guide whose timeout is 10 minutes and the draw saw a handful of names.
@@ -1327,12 +1327,7 @@ def roles_words(builders, testers) -> str:
 _FIT_SAID = set()  # G-0614: one skip line per slice for an identical result
 
 
-def builder_helper_last(order, builder, helper_of) -> list:
-    """G-0713a (E39-14, e2e39: builder and tester both OpenCode while 22 agents were free): the testers of the builder's own helper go to the end of
-    the draw order, the others keep theirs. In the short case (only that helper is left) the order is as it was. Pure."""
-    order = list(order)
-    mine = helper_of(builder)
-    return [n for n in order if helper_of(n) != mine] + [n for n in order if helper_of(n) == mine]
+builder_helper_last = roleseats.builder_helper_last  # G-0713e: one decider, in umwayi/roleseats.py
 
 
 def _fit_timeout(root, names, need, out):
@@ -1340,12 +1335,9 @@ def _fit_timeout(root, names, need, out):
     `Draw: NAME skipped: ...` line for each other one. When every name would go, or nothing can be read, the list is
     returned as it is: the approval refuses as before. Never raises."""
     try:
-        from umwayi import agents
         names = tuple(dict.fromkeys(names or ()))  # G-0614: a name listed twice counts once
-        by = {a.name: a for a in agents.load(root)}
-        by.update({old: a for a in by.copy().values() for old in a.aliases if old not in by})
         # G-0614: only a builder candidate is named (a reader or a guide row is no builder, so it is no skip)
-        low = [n for n in names if n in by and by[n].timeout_minutes < need and roleseats.fits(by[n], "builder")]
+        low = roleseats.timeout_low(root, names, need)  # G-0713e: the one function of the fit
         if not low or len(low) == len(names):
             return names
         key = (tuple(low), need)
@@ -1445,7 +1437,8 @@ class _Args:
 
 REVOTE_LINE = "Panel revote: judge {silent} was silent; {seat} sits in for it (round 2 of the {what} vote)."
 REVOTE_NONE = "Panel revote: no judge of another platform can sit in; the owner decides."
-REVOTE_NONE_SHADOW = "Panel revote: no judge of another platform can sit in; the vote waits for the next slice and the panel keeps trying (shadow mode, no user)."  # G-0666b
+REVOTE_NONE_SHADOW = "Panel revote: no judge of another helper can sit in; the vote waits for the next slice and the panel keeps trying (shadow mode, no user)."  # G-0666b, G-0713e: helper level
+REVOTE_NONE_SHADOW_AGENT = "Panel revote: no judge of another agent can sit in (helpers are short, the seat is drawn by agent); the vote waits for the next slice and the panel keeps trying (shadow mode, no user)."  # G-0713e (E39-07)
 
 
 def _no_user(root) -> bool:
@@ -1515,7 +1508,15 @@ def _say_no_seat(root, out) -> None:
             return
     except Exception:  # noqa: BLE001
         pass
-    out(REVOTE_NONE_SHADOW)
+    out(REVOTE_NONE_SHADOW_AGENT if _helpers_short(root) else REVOTE_NONE_SHADOW)
+
+
+def _helpers_short(root) -> bool:
+    """G-0713e (E39-07): True when the judge seat is drawn by agent (`roleseats.short_line`: the free agents are all of one helper). Closed: unreadable is False."""
+    try:
+        return roleseats.short_line(root, "judge", roleseats.eligible(root, "judge"), needsyou._platforms(root).get) is not None
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _defer_cause(root, roles) -> str:

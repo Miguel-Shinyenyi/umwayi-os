@@ -57,13 +57,17 @@ class ProxyBodyTests(rs.RunCase):
     def run_builder(self, steps, spend=1):
         (self.root / "main-goal.md").write_text(SHADOW, encoding="utf-8")
         goal = self.approved(1)
-        with mock.patch.object(roleseats, "mark_out") as out, mock.patch.object(roleseats, "mark_not_ready") as ready:
+        with mock.patch.object(roleseats, "mark_out") as out, mock.patch.object(roleseats, "mark_not_ready") as ready, \
+                mock.patch.object(roleseats, "mark_body_refused", return_value=True) as body:
             res = self.run_task(goal, "T-01", [{"steps": steps, "spend": spend}])
-        return goal, res, out, ready
+        self.limit_marks = out
+        return goal, res, body, ready
 
-    def only_the_short_swap(self, out):
-        """G-0713c (E39-25): the agent is not benched for hours (no 4 h mark); the one mark is the short swap of `goalrun.PROXY_SWAP_S`."""
-        for call in out.call_args_list:
+    def only_the_short_swap(self, body):
+        """G-0713e (E39-25): the swap happened (the builder mark is written for at least one agent) and it is the short one of `goalrun.PROXY_SWAP_S`, no 4 h bench."""
+        self.assertTrue(body.call_args_list, "the agent is put out of the builder draw")
+        self.assertEqual(self.limit_marks.call_args_list, [], "G-0713e: a refused body is no usage limit, so the limit mark is never written")
+        for call in body.call_args_list:
             self.assertEqual(call.kwargs["until"] - call.kwargs["now"], gr.PROXY_SWAP_S, call)
 
     def test_an_exit_zero_with_the_over_limit_line_ends_proxy_body_and_is_not_benched(self):
