@@ -166,8 +166,8 @@ SHADOW_FIX_CAP_RETRIES = 2  # G-0686b (e2e34 R1-25, R2-03: `yes as a retry` for 
 
 
 def recheck_limit(root, cause) -> int:
-    """G-0686b: how many automatic answers a cause gets. MAX_RECHECKS, except `fix_cap` in shadow mode: each yes starts 3 more fix tries (up to
-    600 UU each) on a task that already failed 3, so the retries are bounded across passes at SHADOW_FIX_CAP_RETRIES; the task then goes back to
+    """G-0686b: how many automatic answers a cause gets. MAX_RECHECKS, except `fix_cap` in shadow mode: each yes rebuilds the task (up to 600 UU a run); the counted fix tries are NOT
+    reset (`goalfix.failed_tries` counts every failed try, test G-0698c), so the retries are bounded across passes at SHADOW_FIX_CAP_RETRIES; the task then goes back to
     goal creation as a row (`gapfeed`) or ends as a visible no, never to a person. Never raises."""
     if cause == "fix_cap":
         try:
