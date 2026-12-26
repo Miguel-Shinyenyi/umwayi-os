@@ -22,9 +22,9 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-26 | 573 | fast-failure share now also cuts an unknown reading when a run fails in under 5 seconds with no request | python3 -m unittest tests.budget.test_g0589_fast_failure |
 | 2026-12-26 | 572 | G-0690i (guide row G-0396 asks 2 and 3). A tester answer with no `checks` key, or an empty list, is the named failed try `tester_no_checks` (failed, tester; counted, bounded by the fix cap) and no longer waits as `result_unparsed`. The scenario helper names the tester step for it. A test loads the real rules engine on the planted rules and the layouts the helper pattern misses are listed in KNOWN-LIMITS. Code: owner stop. | `tests/test_g0690i_tester_rules_engine.py`. |
 | 2026-12-26 | 571 | Mark tools/merge_ready.py in the enforce audit note as a planned tool that is still needed | |
-| 2026-12-26 | see the pull request | fast-failure share now also cuts an unknown reading when a run fails in under 5 seconds with no request | python3 -m unittest tests.budget.test_g0589_fast_failure |
 | 2026-12-25 | 569 | A scenario helper names the step at which a goal day needed a person, with four planted faults. | python3 -m unittest tests.test_shadow_person_scenario |
 | 2026-12-25 | 563 | A build that changed no file of its task, with every listed file already there, now ends as already_done before the tester | python3 -m unittest tests.goal.test_already_done tests.goal.test_nothing_built tests.goal.test_packet |
 | 2026-12-24 | 558 | Updated the enforce audit design note to drop tools/pr_body.py and give its part to the W63 merge-ready rule 6 check | no new test (docs only); CI of the pull request passed on Python 3.10 and 3.13, all 12 shard jobs and the result job, merged as d7009bd4 |
