@@ -806,6 +806,7 @@
   "tests/test_g0707b_drain_fix_wait.py": ["umwayi.json"],
   "tests/test_g0707b_execute_advice.py": ["adapters", "umwayi.json"],
   "tests/test_g0707c_failcause_readers.py": [],
+  "tests/test_g0710b_panel_approve_refusal.py": ["umwayi.json"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
