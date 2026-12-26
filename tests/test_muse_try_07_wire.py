@@ -594,7 +594,8 @@ class PlantedWireTests(unittest.TestCase):
             goalloop._plan_pass(ctx, goal, goalloop._State())
         text = "\n".join(out)
         self.assertEqual(observed, [goal])
-        self.assertIn("Loop: tree sync: 1 leaf(s) done, 0 sent back for vetting.", text)
+        # G-0694f: T-01 of this two task goal is merged and T-02 is not, so the leaf is not done yet (it was done at the first merged task)
+        self.assertIn("Loop: tree sync: 0 leaf(s) done, 0 sent back for vetting.", text)
         self.assertIn("Loop: tree draw: 2 row(s) queued.", text)
         self.assertIn(f"Loop: goal {goal} task T-02 waited for the owner (stale), but the root is current "
                       "now. It is queued again.", text)
