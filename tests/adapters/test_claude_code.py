@@ -299,7 +299,9 @@ class LogbookTests(AdapterBase):
         self.assertIn(f"ok: {len(payloads) + 1} entries", v.stdout)
         text = self.log.read_text(encoding="utf-8")
         self.assertNotIn(SECRET, text)
-        self.assertNotIn("rm -rf", text)  # only the action type is logged, never the command
+        # G-0702b: the owner's matched word of a No rule may show (here the rule's own word is `rm -rf`), but never the call's text
+        self.assertNotIn("rm -rf /home/me/project", text)
+        self.assertEqual(text.count("rm -rf"), text.count("matched word: rm -rf"))
         self.assertIn("action type: tool_bash", text)
 
     def test_a_broken_logbook_denies(self):

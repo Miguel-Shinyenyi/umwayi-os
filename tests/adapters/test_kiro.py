@@ -183,7 +183,9 @@ class LogbookTests(KiroCase):
         self.assertEqual(v.returncode, 0, v.stdout)
         text = self.log.read_text()
         self.assertNotIn(SECRET, text)
-        self.assertNotIn("rm -rf", text)
+        # G-0702b: the owner's matched word of a No rule may show (here the rule's own word is `rm -rf`), but never the call's text
+        self.assertNotIn("rm -rf /p", text)
+        self.assertEqual(text.count("rm -rf"), text.count("matched word: rm -rf"))
 
 
 if __name__ == "__main__":
