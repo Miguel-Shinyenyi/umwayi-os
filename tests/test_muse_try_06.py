@@ -3081,6 +3081,11 @@ class Q0593Step14OrphanBranchTests(RunCmdCase):
         goal = self.approved(n=1)
         out = self.run_task(goal, self.T1, [{"steps": [{"exit": 0}], "spend": 2}])
         self.assertEqual((out.state, out.reason), ("failed", "outcome"), self.warned)
+        # G-0686a / G-0688a: a fix try that ends exit 0 with no change is NOT counted, up to `goalrun.NO_CHANGE_FREE` per task; only the
+        # tries after those count toward the cap of three. So the cap takes the free tries plus three counted ones.
+        for _n in range(gr.NO_CHANGE_FREE):
+            out = self.fix(goal, [{"steps": [{"exit": 0}], "spend": 1}])
+            self.assertEqual((out.state, out.reason, out.word), ("failed", "outcome", "no_commit"), self.warned)
         for _n in (1, 2):
             out = self.fix(goal, [{"steps": [{"exit": 0}], "spend": 1}])
             self.assertEqual(out.state, "failed", self.warned)
@@ -5901,6 +5906,11 @@ class Q0639RefusedOrphanTests(RunCmdCase):
         goal = self.approved(n=1)
         out = self.run_task(goal, self.T1, [{"steps": [{"exit": 0}], "spend": 2}])
         self.assertEqual((out.state, out.reason), ("failed", "outcome"), self.warned)
+        # G-0686a / G-0688a: a fix try that ends exit 0 with no change is NOT counted, up to `goalrun.NO_CHANGE_FREE` per task; only the
+        # tries after those count toward the cap of three. So the cap takes the free tries plus three counted ones.
+        for _n in range(gr.NO_CHANGE_FREE):
+            out = self.fix(goal, [{"steps": [{"exit": 0}], "spend": 1}])
+            self.assertEqual((out.state, out.reason, out.word), ("failed", "outcome", "no_commit"), self.warned)
         for _n in (1, 2):
             out = self.fix(goal, [{"steps": [{"exit": 0}], "spend": 1}])
             self.assertEqual(out.state, "failed", self.warned)

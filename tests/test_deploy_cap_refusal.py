@@ -69,14 +69,14 @@ class OverCapTests(Case):
 
     def test_over_cap_names_projects_file_and_key(self):
         self.run_over_cap()
-        lines = [line for line in self.out if "50 UU" in line]
+        lines = [line for line in self.out if "50 UU" in line and "Budget worst case" not in line]  # G-0684b: the worst case line (500 UU, 150 UU) also holds "50 UU"
         self.assertTrue(lines)
         self.assertIn(PROJECTS_FILE, lines[0])
         self.assertIn("daily_cap_uu", lines[0])
 
     def test_over_cap_says_every_run_in_root_counts(self):
         self.run_over_cap()
-        lines = [line for line in self.out if "50 UU" in line]
+        lines = [line for line in self.out if "50 UU" in line and "Budget worst case" not in line]  # G-0684b: the worst case line (500 UU, 150 UU) also holds "50 UU"
         self.assertTrue(lines)
         low = lines[0].lower()
         self.assertIn("every run", low)

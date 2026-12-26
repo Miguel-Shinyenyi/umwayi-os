@@ -32,8 +32,12 @@ class StoryAnalogyTests(unittest.TestCase):
         self.assertEqual(goalpr.STORY_REFUSAL.count("\n"), 0)
 
     def test_no_line_when_there_is_no_usable_story(self):
+        # G-0688b (owner, 2026-12-26): no story, a short one or a non-text is refused with the short line; a story over the limits is not
+        # refused here (`story_of` gives the fixed story for it). No advice for any of them.
+        for bad in (None, "", "Too short.", 7):
+            self.assertEqual(goalpr.story_refusal(bad), goalpr.STORY_SHORT_REFUSAL)
+        self.assertIsNone(goalpr.story_refusal("word " * 2000))
         for bad in (None, "", "Too short.", "word " * 2000, 7):
-            self.assertIsNone(goalpr.story_refusal(bad))
             self.assertIsNone(goalpr.story_advice(bad))
 
     def test_the_story_prompt_asks_for_one_analogy(self):

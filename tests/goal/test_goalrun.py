@@ -685,6 +685,13 @@ class WorktreePreconditionTests(StartCase):
         self.assertEqual(self.repo_state(), before, "a refused start changed the repo or the worktree root")
         self.assertEqual(len(self.rows()), 1)
 
+    def cleared(self, goal):
+        """G-0681a / G-0686c (R2-07): the task's OWN leftover (its folder, or a registration of its folder that is gone) is cleared by the
+        start, which holds the task lock; the run then goes on. A stranger folder, a leftover branch with work and the cap still stop."""
+        out = self.run_task(goal, "T-01", self.good_scripts())
+        self.assertEqual((out.exit, out.state, out.reason), (0, "in review", "checked"), out)
+        self.assertTrue(any("its own worktree left over from an earlier run was" in x or "were given back" in x for x in self.out), self.out)  # one fixed line: own clear or the sweep
+
     def test_main_behind_origin_main_is_stale_and_creates_nothing(self):
         goal = self.approved(1)
         self.make_origin_ahead()
@@ -695,7 +702,7 @@ class WorktreePreconditionTests(StartCase):
         goal = self.approved(1)
         (self.worktree_root()).mkdir(mode=0o700)
         (self.worktree_root() / "g-0001-t-01").mkdir()
-        self.refused(goal, "leftover")
+        self.cleared(goal)  # was: refused "leftover"; the start clears its own task's empty folder (`clear_own_leftover`)
 
     def test_a_leftover_branch_only(self):
         goal = self.approved(1)
@@ -711,7 +718,7 @@ class WorktreePreconditionTests(StartCase):
         self.port.worktree_add(self.root, "umwayi/other", path, rs.git(self.root, "rev-parse", "HEAD"))
         import shutil
         shutil.rmtree(path)
-        self.refused(goal, "leftover")
+        self.cleared(goal)  # was: refused "leftover"; the start prunes the registration of its own gone folder (`prune_once`)
 
     def test_an_unregistered_folder_in_the_worktree_root(self):
         goal = self.approved(1)

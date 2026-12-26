@@ -22,8 +22,11 @@ class GuideRepeatOnce(unittest.TestCase):
                 mock.patch.object(rolerotation, "save"), mock.patch("umwayi.roleseats.mark"), \
                 mock.patch("umwayi.roleseats.mark_guide_tried"):
             goalloop._note_guide(ctx, "u-guide")
+            first = list(said)
             goalloop._note_guide(ctx, "u-guide")
-        self.assertEqual(said, [rolerotation.LINE_REPEAT % ("u-guide", "guide")])
+        # G-0686d (R2-15): the first pass may add the one pool line (why the pool is small); the second pass says nothing at all
+        self.assertEqual(first[0], rolerotation.LINE_REPEAT % ("u-guide", "guide"))
+        self.assertEqual(said, first)
 
 
 if __name__ == "__main__":
