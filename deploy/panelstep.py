@@ -965,10 +965,26 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
     if panel.decide(first, second, 1)[0] != panel.AGAIN:
         first, second = shadow.rescope((first, second), roles.judges, changed, planned, ask_again)[:2]
         return first, second, 1
-    third, fourth = both(roles.judges[0], roles.judges[1], second.codes, first.codes)  # G-0654: at the same time
+    # E38-24 (e2e38: u-opencode answered Q-0993 four times, accept, reject, accept, accept, and plan G-M0138 reject then accept): a judge keeps its
+    # first valid verdict inside one vote. The second round asks only a judge that has none (unclear, a scope reject that names no file, silence);
+    # a split of two valid verdicts goes to the tie break (`decide` at round 2), as a quorum is not asked to vote twice.
+    need_first, need_second = not _valid_verdict(first), not _valid_verdict(second)
+    if need_first and need_second:
+        third, fourth = both(roles.judges[0], roles.judges[1], second.codes if second else (), first.codes if first else ())  # G-0654: at the same time
+    elif need_first:
+        third, fourth = ask(roles.judges[0], second.codes), second
+    elif need_second:
+        third, fourth = first, ask(roles.judges[1], first.codes)
+    else:
+        third, fourth = first, second
     third, fourth = _discount_uninformed(third, fourth, roles.judges, withheld, subject, out)
     third, fourth = shadow.rescope((third, fourth), roles.judges, changed, planned, ask_again)[:2]
     return third, fourth, 2
+
+
+def _valid_verdict(v) -> bool:
+    """E38-24: an accept or a reject in the strict shape that is neither `unclear` nor a `scope` reject (which `shadow.rescope` may ask again)."""
+    return isinstance(v, panel.Verdict) and v.verdict in (panel.ACCEPT, panel.REJECT) and not ({"unclear", "scope"} & set(v.codes or ()))
 
 
 def _panel_ctx(root, out, action):

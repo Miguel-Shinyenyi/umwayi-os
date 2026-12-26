@@ -152,7 +152,7 @@ class SlowHoldIsNamed(Case):
             logbook.append(self.root, entry(1))
         lines = [l for l in err.getvalue().splitlines() if l.startswith("logbook: the lock was held")]
         self.assertEqual(len(lines), 1, err.getvalue())
-        self.assertRegex(lines[0], r"^logbook: the lock was held \d+\.\d s by append$")
+        self.assertRegex(lines[0], r"^logbook: the lock was held \d+\.\d s by append \(PID \d+(, command [A-Za-z0-9_. -]+)?\)$")  # E38-36: PID and command added
 
     def test_a_quick_hold_prints_nothing(self):
         err = io.StringIO()

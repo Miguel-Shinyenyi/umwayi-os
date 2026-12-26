@@ -2755,6 +2755,27 @@ def _open_plan_line(used_uu: int, budget_uu, refused, refused_words: str) -> str
     return base + (f", the plan was refused ({refused_words})" if refused else "")
 
 
+def _ran_word(drawn, ran) -> str:
+    """E38-21: the drawn agent of a role, and the agent that ran last when a swap or a redraw changed it: `u-hermes-build (ran: u-vibe-build)`."""
+    word = drawn or "(none)"
+    return word + (f" (ran: {ran})" if ran and ran != drawn else "")
+
+
+def _last_ran(ctx, goal) -> dict:
+    """E38-21 (e2e38: `State: failed. Guide u-guide, builder u-hermes-build, tester u-vibe` for a goal whose builder was swapped to u-vibe-build and
+    whose tester was redrawn to u-codex): the agent of the newest started run of each role over the tasks of the goal, from the run log. {} on any doubt."""
+    last = {}
+    try:
+        for task in gs.list_tasks(ctx.root, goal):
+            for e in _events(ctx, goal, task)[0]:
+                d = e.get("data") if e.get("kind") == "started" else None
+                if isinstance(d, dict) and d.get("role") in ("builder", "tester") and isinstance(d.get("agent"), str):
+                    last[d["role"]] = d["agent"]
+    except (OSError, KeyError, TypeError, ValueError):
+        return {}
+    return last
+
+
 def report_lines(ctx, goal):
     """The report of W9.R20.1: per task the state and reason, the runs (role and agent), the minutes, the UU, the files
     changed, the branch and tip, the tester's verdict words, the guide's word, the skipped lines; for the goal the
@@ -2762,8 +2783,8 @@ def report_lines(ctx, goal):
     g = gs.read_goal(ctx.root, goal)
     lines = [f"# Report of goal {goal}", "",
              f"Goal ({g['length']} characters, the owner's text): {g['text']}", "",
-             f"State: {_goal_word(ctx, goal)}. Guide {g['guide']}, builder {g['builder'] or '(none)'}, "
-             f"tester {g['tester'] or '(none)'}.", ""]
+             f"State: {_goal_word(ctx, goal)}. Guide {g['guide']}, builder {_ran_word(g['builder'], (_last_ran(ctx, goal) or {}).get('builder'))}, "
+             f"tester {_ran_word(g['tester'], (_last_ran(ctx, goal) or {}).get('tester'))}.", ""]
     needs, review, causes = [], [], _causes(ctx)
     bases = _start_bases(ctx, goal)
     is_open = _open_mode(ctx)  # G-0484: read once; the overrun line below is for open mode only

@@ -779,16 +779,40 @@ def _unchanged(root: Path, data: bytes | None) -> bool:
 # -------------------------------------------------------------------- lock
 
 
+def _command_word() -> str:
+    """E38-36: the name of this process's command for the lock file and the hold line: the program and its first word (`umwayi goal`), letters,
+    digits and `_.-` only, at most 23 characters. A path or an argument value never goes in."""
+    try:
+        argv = [os.path.basename(str(a)) for a in sys.argv[:2]]
+    except (TypeError, ValueError):
+        return ""
+    word = " ".join(a for a in argv if re.fullmatch(r"[A-Za-z0-9_.-]{1,16}", a))
+    return word[:23]
+
+
 def _holder(fd: int) -> str:
     try:
-        raw = os.pread(fd, 64, 0).decode("ascii", "replace")
+        raw = os.pread(fd, 80, 0).decode("ascii", "replace")
     except OSError:
         return "PID unknown"
     words = raw.split()
     step = raw[32:52].strip() if raw[31:32] == " " else ""  # a line that ends at column 31 (a writer without a step) leaves old text behind it; E37-11: the step the holder named in its fixed width line (`_lock` writes it); an older line has none
+    command = raw[53:76].strip() if raw[52:53] == " " else ""  # E38-36: the command of the holder, after its step; an older line has none
     if words and words[0].isdigit():
-        return f"PID {words[0]}, step {step}" if re.fullmatch(r"[a-z_]{1,20}", step) else f"PID {words[0]}"
+        out = f"PID {words[0]}, step {step}" if re.fullmatch(r"[a-z_]{1,20}", step) else f"PID {words[0]}"
+        return out + (f", command {command}" if re.fullmatch(r"[A-Za-z0-9_. -]{1,23}", command) else "")
     return "PID unknown"
+
+
+HOLD_LINES: list = []  # E38-36: the hold lines of this process, oldest first; the goal loop says each once into the run log (`take_hold_lines`)
+
+
+def take_hold_lines() -> list:
+    """E38-36 (e2e38: "PID 15152, step check_writable" and no way to tell which command it was or how long it held): the fixed lines of the
+    slow holds of THIS process since the last call. Standard error is not in the run log, so the loop says these."""
+    out = list(HOLD_LINES)
+    del HOLD_LINES[:]
+    return out
 
 
 @contextmanager
@@ -851,7 +875,7 @@ def _lock(root: Path, step: str = "write"):
     try:
         pid, start = _writer()
         try:
-            os.pwrite(fd, f"{pid:>10} {start:>20} {step[:20]:<20}\n".encode("ascii", "replace"), 0)  # fixed width: names the holder and its step in messages
+            os.pwrite(fd, f"{pid:>10} {start:>20} {step[:20]:<20} {_command_word():<23}\n".encode("ascii", "replace"), 0)  # fixed width: names the holder, its step and its command in messages
         except OSError:
             pass
         held_from = time.monotonic()
@@ -860,8 +884,12 @@ def _lock(root: Path, step: str = "write"):
         finally:
             held = time.monotonic() - held_from
             if held > LOCK_HOLD_NOTE_SECONDS:
+                command = _command_word()
+                line = f"the lock was held {held:.1f} s by {step} (PID {os.getpid()}" + (f", command {command}" if command else "") + ")"
+                if len(HOLD_LINES) < 20:
+                    HOLD_LINES.append(f"Logbook: {line}.")
                 try:
-                    sys.stderr.write(f"logbook: the lock was held {held:.1f} s by {step}\n")
+                    sys.stderr.write(f"logbook: {line}\n")
                 except (OSError, ValueError):
                     pass
     finally:
@@ -1049,6 +1077,8 @@ def _check_before_write(root: Path, when: str) -> tuple:
             )
         _check_not_backwards(entries, when)
         prev = _newest(chain_state(text, entries))
+        if prev is not None and entries and state == "ok":  # E38-36: what the full check just proved is remembered, so a stale note costs one full check, not one per writer
+            _write_verified(root, len(data), hashlib.sha256(data).hexdigest(), entries[-1].entry.date, prev)
     return data, prev
 
 
@@ -1128,9 +1158,47 @@ def check_writable(root: Path, when: str) -> None:
     running agent is not stopped by something the next write would finish anyway.
     Used by `umwayi agent run` to stop an agent once the logbook can no longer record its checks.
     """
+    if _shared_check(root, when):
+        return
     with _lock(root, "check_writable"):
         _recover(root, when)
         _check_before_write(root, when)
+
+
+def _shared_check(root: Path, when: str) -> bool:
+    """E38-36 (e2e38: every lane's check queued behind a full parse under the exclusive lock): a read under a SHARED lock first, as a reader of a
+    database takes a shared lock while a writer takes an exclusive one. Under it nothing writes, so the hash record, the intent file and the
+    verified record are one picture. True only when that picture is quiet (no interrupted write), the record matches and the verified record
+    covers the logbook (`_verified_tail`). Any doubt, a busy lock or an error gives False and the exclusive path runs and words the refusal."""
+    if fcntl is None:
+        return False
+    path = Path(root) / STATE_DIR / LOCK_NAME
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+    except OSError:
+        return False
+    try:
+        deadline = time.monotonic() + LOCK_WAIT_SECONDS
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(_LOCK_POLL_SECONDS)
+        try:
+            present, _intent = _read_intent(root)
+            if present:
+                return False
+            data = _read_logbook(root)
+            if not data or _record_state(root, data) != "ok":
+                return False
+            return _verified_tail(root, data, when) is not None
+        except (UmwayiError, OSError, ValueError):
+            return False
+    finally:
+        os.close(fd)
 
 
 def append(root: Path, entry: Entry) -> None:

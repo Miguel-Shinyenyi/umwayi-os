@@ -3975,6 +3975,8 @@ def _pass_steps(ctx, goal, st):
     st.begin()
     for line in gs.take_stale_releases():  # G-0686c (R1-21): a task lock of a holder that is gone is released, with one line each
         st.note(ctx, line)
+    for line in logbook.take_hold_lines():  # E38-36: a logbook lock held over 5 s by this process: PID, command, step and seconds in the run log
+        st.note(ctx, line)
     halt = _halt(ctx, goal)
     if halt == (OK, DRAIN_LINE) and _drain_hold(ctx, goal, st):  # Q-1442 (G-0705f): a ready fix try starts after the signal while time is left
         return None
