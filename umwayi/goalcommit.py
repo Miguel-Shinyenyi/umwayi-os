@@ -81,14 +81,16 @@ def _head(directory: str) -> str:
     return sha
 
 
-def tidy_noise(root, directory: str, generated: bool = False) -> bool:
+def tidy_noise(root, directory: str, generated: bool = False, own=()) -> bool:
     """Delete untracked files of the loop's own and restore tracked ones (changed in the work tree only) from HEAD. With `generated`, a
-    changed tracked file the worktree's generated list names is restored too (the docs build writes it again). True when something was
-    done. Never raises: any doubt does nothing."""
+    changed tracked file the worktree's generated list names is restored too (the docs build writes it again). R2-08: `own` are the task's
+    own status and limits parts (`docs-parts/status-log/G-T.md`); a tracked one that was only changed goes back to HEAD, and umwayi writes
+    it again (`write_status_part`). True when something was done. Never raises: any doubt does nothing."""
     try:
         entries = _status(root, directory)
         untracked = [p for c, p in entries if c == "??" and gg.is_noise(p)]
         regen = set(generated_regen(directory) or {}) if generated else set()
+        regen |= {p for p in own if isinstance(p, str)} if generated else set()
         changed = [p for c, p in entries if c == " M" and safe_relative(p) and (gg.is_noise(p) or p in regen)]
         done = False
         if changed:

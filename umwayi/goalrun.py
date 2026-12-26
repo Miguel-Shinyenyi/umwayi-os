@@ -1417,6 +1417,11 @@ def _test_paragraphs(test_command):
 # every guide is told the rule instead.
 PLAN_JSON_RULE = ("The JSON on the UMWAYI-PLAN line must be one line with balanced braces and brackets; check that it parses "
                   "before you answer.\n")
+# R2-20 (e2e34: a plan was refused as `field` and the guide was not shown a whole task): one example task. Each task has exactly these five
+# keys; no other key (no `rule`, no `name`, no `id`) and none missing. The example is data, not a task to copy.
+PLAN_EXAMPLE_LINE = ('Example of one task, with exactly its five keys and no other key: {"goal": "The lookup returns the stored row for a '
+                     'known id.", "context": ["umwayi/store.py"], "checks": ["python3 -m unittest tests.test_store passes."], '
+                     '"size": 45, "files": ["umwayi/store.py", "tests/test_store.py"]}\n')
 FILES_NOT_CONTEXT_LINE = ("A file that the change edits, or that defines a name the change edits, belongs in Files, not in Context.\n")  # Q-1234
 
 
@@ -1453,6 +1458,7 @@ def _planning_text(goal_text, nonce, more="", own=None, test_command=None):
         '{"covered": true} and nothing else. Do this only after you have read the code or the test that shows it, never on a guess.\n'
         "Print exactly one last line: UMWAYI-PLAN <nonce> <json>, where <json> is one object "
         '{"tasks": [{"goal": ..., "context": [...], "checks": [...], "size": N, "files": [...]}]} on that one line.\n'
+        + PLAN_EXAMPLE_LINE  # R2-20
         + PLAN_JSON_RULE
         + more +
         "The goal is the owner's text, between the marks:\n"
@@ -4379,6 +4385,29 @@ class _Run:
         except (UmwayiError, OSError, AttributeError, KeyError, TypeError, ValueError):
             return None, None
 
+    def unmatched_in_shadow(self, b):
+        """R1-03: True in shadow mode for the fixed words `b` of a block where no rule matched (`shadowresolve.unmatched_ask`). Never raises."""
+        try:
+            from umwayi import gapfeed, shadowresolve
+            return shadowresolve.unmatched_ask(b) and gapfeed.shadow_on_root(self.root)
+        except Exception:  # noqa: BLE001  a doubt keeps the old, counted path
+            return False
+
+    def bench_unmatched_builder(self, b, counted=False):
+        """R1-03: one fixed line that names the builder, its platform and the call, and the builder out for HARD_FAULT_S (the readiness mark of
+        `bench_denied_builder`), so the next draw takes another one. Never raises."""
+        try:
+            from umwayi import roleseats
+            name, platform = self.builder_words()
+            call = b["type"] + (f" ({b['command']})" if "command" in b else f" (tool {b['tool']})" if "tool" in b else "")
+            roleseats.mark_out(self.root, name, until=int(self.env.now()) + HARD_FAULT_S, now=int(self.env.now()))
+            self.say(f"Goal {self.goal} task {self.task}: builder {name} (platform {platform}) was refused the call {call}: no rule of that "
+                     f"platform matches it, so the default {rules.ASK} applied and nobody answers in shadow mode; the call never ran. "
+                     f"The builder is out for the next {HARD_FAULT_S // 3600} hours and the next draw takes another builder"
+                     + ("; the panel's answer then starts the task again with another builder." if counted else "; a fix try is not counted for this."))
+        except Exception:  # noqa: BLE001  a note never changes a run
+            pass
+
     def blocked_and_missing(self):
         """Q-0400: the builder was refused a write and a file of the task that it had to make is not there. It made
         other commits, so the old rule let the task go on to a tester that could only fail it."""
@@ -4404,6 +4433,8 @@ class _Run:
         elif cause_of_exit(res.code, res.reader.saw_timeout, res.reader.saw_budget) not in (
                 "agent_exit_2", "agent_exit_3", "agent_exit_nonzero"):
             return
+        if self.unmatched_in_shadow(b) and not self.__dict__.get("blocked_failed") and type(self) is _Run:
+            self.bench_unmatched_builder(b, counted=True)  # R1-03: the panel's restart then draws a builder of a platform that has rules
         self.finish("tool_blocked_by_rule", facts=[gs.blocked_fact(b)], blocked=b,
                     recommendation=block_recommendation(self.goal, self.task, b, *self.builder_words()))
 
@@ -4683,6 +4714,22 @@ class _Run:
                 return False
         return git.commit_for_builder(root, path, self.branch)
 
+    def satisfied_without_change(self, git, path, root):
+        """R1-05 (e2e34: three builders said nothing was left to change and were benched for 4 h and a try was counted): True when the
+        builder exited 0 and left the tree clean, every plain file the task lists is already there, and every check umwayi can run itself
+        (`recorded_checks`) passes on the tree as it is, and at least one ran. Then the task is already satisfied and no builder is at
+        fault. Anything unreadable is False, so the old path runs."""
+        try:
+            began = self.__dict__.get("_last_run", {}).get("builder")
+            if began is None or began[1].code != 0 or git.status(root, path):
+                return False
+            if not already_done([], self.packet.files, self.own, path):
+                return False
+            got = self.recorded_checks()
+            return bool(got) and all(word == "pass" for _n, _c, word in got)
+        except Exception:  # noqa: BLE001  a doubt keeps the old path
+            return False
+
     def note_fast_no_commit(self, git, path, root):
         """G-0517: a builder that ended in under FAST_S seconds with no commit gets one fixed line (name, seconds, exit code, exit class,
         usage limit words; never the model's text) in the log and the owner's why file. When it also left no change at all, the helper
@@ -4723,9 +4770,10 @@ class _Run:
                 seen = (list(getattr(res.reader, "out", None) or []) + list(getattr(res.reader, "err_tail", None) or []))[-HELPER_TAIL_KEPT:]
                 extra = [f"helper output: {x}" for x in seen if str(x).strip()]
             self.keep_why([line] + extra)
-            if not limit and seconds < FAST_S and not git.status(root, path):
+            if not limit and (seconds < FAST_S or code == 0) and not git.status(root, path):  # R1-06, R3-10: an exit 0 with no change is out after the FIRST such run, whatever its length
                 from umwayi import roleseats
                 roleseats.mark_out(root, name, until=int(time.time()) + HARD_FAULT_S)
+                self.no_change_swap = True  # R2-02: a fix try that ends this way is not counted; the next one draws another builder
                 self.say(f"Goal {self.goal} task {self.task}: builder {name} made no change at all, so it is out as a builder for the "
                          f"next {HARD_FAULT_S // 3600} hours.")
         except Exception:  # noqa: BLE001  a note never changes a run
@@ -4819,6 +4867,12 @@ class _Run:
         if self.commit_now(git, path, root):  # Q-r4: a confined builder cannot commit; the supervisor does
             self.say(f"Goal {self.goal} task {self.task}: the builder could not commit itself, so umwayi committed its work.")
         if git.count_ahead(root, path, self.base) < 1:
+            if _Run.satisfied_without_change(self, git, path, root):  # R1-05: the task is already satisfied: the builder is not blamed or benched
+                self.keep_why([f"outcome: {gp.ALREADY_DONE_SENTENCE}", "the checks of the task pass on the tree as it is"])
+                self.say(f"Goal {self.goal} task {self.task}: builder {self.builder_now()} changed nothing because every file the task lists is "
+                         "there and every check of the task that umwayi can run passes, so the task is already satisfied. The builder stays in the draw.")
+                _note_result(self, "builder", agentresults.OK, amend=True)
+                self.finish("already_done")
             self.note_fast_no_commit(git, path, root)
             self.note_helper_denied()  # G-0659: a denial records itself and ends the task
             _note_result(self, "builder", "no_commit", amend=True)  # G-0659: exit 0 and no commit is a failed builder run
@@ -6077,8 +6131,25 @@ class _FixRun(_Run):
         out-of-scope path, for a block the fixed words of the block; a try stopped by a rule keeps the same `Blocked:`
         line and fact as a first build."""
         cap = False
+        if (self.fix_started and new == "failed" and not self.try_done and getattr(self, "no_change_swap", False)
+                and self.origin[0] == "failed" and self.origin[1] in gp.REASONS["failed"]
+                and next((d.get("word") for name, d in kw.get("facts") or () if name == "cause"), None) == "no_commit"):
+            # R2-02, R3-10 (e2e34: three builders in a row ended exit 0 with no change, and each used a fix try): the builder was marked out
+            # (`note_fast_no_commit`), so the next try draws another one. This try is not counted: no `fix_try` event, the task keeps the
+            # state and reason it had. Each such run marks one builder out, so the number of these tries is bounded by the builders.
+            self.try_done = True
+            return super().move("failed", self.origin[1], facts=[("cause", {"word": "no_commit"})])
         b = kw.get("blocked") if isinstance(kw.get("blocked"), dict) else None  # the live block of this try, if any
         said = next((d.get("word") for name, d in kw.get("facts") or () if name == "cause"), None)
+        if (self.fix_started and new == "needs owner" and said == BLOCKED_CAUSE and b is not None and not self.try_done
+                and self.origin[0] == "failed" and self.origin[1] in gp.REASONS["failed"] and self.unmatched_in_shadow(b)):
+            # R1-03, R2-01, R3-04 (e2e34: `sed`, `unlink`, `git` of builders on platforms with no rules ended fix tries 1 to 3): no rule blocked
+            # the call, the DEFAULT ask did, and no person is there to answer it. Nothing ran. The builder is out for the slice (as one that was
+            # denied), this try is not counted, and the next one draws a builder of a platform that has rules. Bounded: one builder per try.
+            self.try_done = True
+            self.blocked_failed = True  # the run ends as a failed task, not as an ask
+            self.bench_unmatched_builder(b)
+            return super().move("failed", self.origin[1], facts=[gs.blocked_fact(b), ("cause", {"word": BLOCKED_CAUSE})])
         if (self.fix_started and new == "needs owner" and said == BLOCKED_CAUSE and self.origin[0] in ("failed", "queued")
                 and not self.try_done):
             # Q-0366 (G-0179 T-02, 2026-12-13): the task was `failed`, and a rule said No to a command of this try's
@@ -6196,8 +6267,9 @@ class _FixRun(_Run):
                         # G-0535 (e2e 17): a tracked file of the loop's own (`root/.umwayi/...` that an old branch holds) or a generated
                         # file (`docs/status-log.md`) that was only changed goes back to HEAD; the docs build writes the latter again.
                         from umwayi import goalcommit  # late
-                        if goalcommit.tidy_noise(self.root, path, generated=True):
+                        if goalcommit.tidy_noise(self.root, path, generated=True, own=tuple(self.own or ())):  # R2-08: the task's own status part too
                             dirty = GIT.status(self.root, path)
+                            self.say(f"Goal {self.goal} task {self.task}: a changed status part of this task was put back to the branch state before the try; umwayi writes it again.")
                 head = GIT.head(self.root, path)
             except (gg.Refused, UmwayiError, ValueError, OSError):
                 self.finish("worktree_not_clean")
@@ -7073,6 +7145,8 @@ class _PlanRun(_Run):
             self.cool_builder(res, _exit_class_of(res), "guide")  # G-0575: the guide run ended with an exit code: no role draw takes it at once
         if word == "context" and getattr(self, "refused_size", None) is not None:
             res, word = self.replan_for_size(res, nonce, argv, agent, platform, repo, feedback, sizes, places)
+        if word == "field" and (getattr(self, "refused_shape", None) or {}).get("key"):
+            res, word = self.replan_for_field(res, nonce, argv, agent, platform, repo, feedback, sizes, places)  # R2-20
         if word is None:
             res, word = self.replan_for_faults(res, nonce, argv, agent, platform, repo, feedback, sizes, places)
         if word is None:
@@ -7162,6 +7236,41 @@ class _PlanRun(_Run):
         self.packets = None
         self.say("The guide's second answer was not usable, so the refusal stands.")
         return dataclasses.replace(first_res, spent_uu=spent), "context"
+
+    def replan_for_field(self, res, nonce, argv, agent, platform, repo, feedback, sizes, places):
+        """R2-20 (e2e34: Q-M0136 was refused as `field` and nothing told the guide which key): a plan refused because a task has a wrong or
+        a missing key goes back to the guide ONCE, with the task number and the key name as one fixed line (and the example task, which the
+        prompt already holds). Like a retry with the error text in a job queue. A second plan that is refused keeps the FIRST refusal's
+        words; a plan budget that does not cover a second run leaves the refusal as it was. The key name is a plain word (`gp.bad_key_name`)."""
+        agent, platform, argv = self.current_guide(agent, platform, argv)  # G-0532
+        shape = dict(getattr(self, "refused_shape", None) or {})
+        key, task = shape.get("key"), shape.get("task")
+        if not key or not isinstance(task, int):
+            return res, "field"
+        cap, before = self.replan_cap(agent, platform, res.spent_uu, stands="the refusal stands")
+        if cap is None:
+            return res, "field"
+        line = (f"The last plan was refused: task {task} has the wrong or a missing key `{key}`. Each task has exactly the keys goal, "
+                "context, checks, size and files, and no other key. Make the plan again with exactly those keys in every task.")
+        self.say(f"Plan refused: task {task} has the wrong or a missing key {key}. Asking the guide once more with that error.")
+        argv = list(argv)
+        argv[argv.index("--cap-uu") + 1] = str(cap)
+        argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
+        for name in ("refused_shape",):
+            try:
+                delattr(self, name)
+            except AttributeError:
+                pass
+        prompt = planning_prompt(self.g["text"], nonce, repo, list(feedback) + [line], sizes, places,
+                                 own=_planning_own_display(self.root), test_command=_project_command(self.root))
+        second = self.run_child("guide", argv, prompt, None, cap, before, agent, None)
+        spent = int(res.spent_uu or 0) + int(second.spent_uu or 0)
+        word = self.plan_word(second, nonce)
+        if word is None:
+            return dataclasses.replace(second, spent_uu=spent), None
+        self.refused_shape = shape  # the first refusal stands, with its key
+        self.say("The guide's second answer was not usable, so the refusal stands.")
+        return dataclasses.replace(res, spent_uu=spent), "field"
 
     def plan_size_lines_for(self, size, res, nonce):
         """The size replan block for the refused first answer, or [] when it cannot be read."""
@@ -7358,6 +7467,8 @@ class _PlanRun(_Run):
                     self.say(f"plan refused: task {err.index} has a check that runs {err.module}, which does not exist and is not in its files")
                 if err.index and err.word in gp.SHAPE_RULES:  # G-M0004 T-01: the task and the shape rule, never the plan text
                     self.refused_shape = {"task": err.index, "rule": err.word}
+                    if err.word == "field" and getattr(err, "key", None):  # R2-20: and the name of the wrong key
+                        self.refused_shape["key"] = err.key
                 return err.word
         word = self.prior_art_word(parsed.raw)
         if word:

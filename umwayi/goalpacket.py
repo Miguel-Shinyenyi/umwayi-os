@@ -398,13 +398,22 @@ SHAPE_RULES = {
 }
 
 
+_KEY_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,23}")
+
+
+def bad_key_name(name):
+    """R2-20: the name of a wrong key of a plan task, only when it is a short plain word; else `other`. Never a path or a sentence of the plan."""
+    return name if isinstance(name, str) and _KEY_NAME.fullmatch(name) else "other"
+
+
 class PlanError(ValueError):
     """A plan or packet that is refused. `word` is a fixed word, `index` the packet number (1 based) or 0. For a
     context entry that was refused (W55b), `entry` is its place in the packet's context list (1 based) and `why` one
     of CONTEXT_WHYS; otherwise 0 and None. For a context over MAX_CONTEXT_BYTES, `total` is its size in bytes;
-    otherwise 0. Never the path text."""
+    otherwise 0. Never the path text. `key` (R2-20): for `field` of one task, the first wrong key name (a plain word) or None."""
 
-    def __init__(self, word, index=0, entry=0, why=None, protected=None, total=0, module=None):
+    def __init__(self, word, index=0, entry=0, why=None, protected=None, total=0, module=None, key=None):
+        self.key = key
         super().__init__(f"plan refused: {word}" + (f" (packet {index})" if index else "")
                          + (f": a check of task {index} runs {module}, which does not exist and is not in the files of the task"
                             if module else ""))
@@ -714,10 +723,12 @@ def _trim_context(t, i, context, sizes, total, trimmed):
 def _guide_task(t, i, file_size, is_private, allow=(), trimmed=None):
     if not isinstance(t, dict):
         raise PlanError("type", i)
-    if set(t) - set(GUIDE_KEYS) - {PRIOR_ART_KEY}:  # G-0395: prior_art is checked after the shape, by prior_art_problem
-        raise PlanError("field", i)
-    if set(GUIDE_KEYS) - set(t):
-        raise PlanError("field", i)
+    extra = sorted(str(k) for k in set(t) - set(GUIDE_KEYS) - {PRIOR_ART_KEY})  # G-0395: prior_art is checked after the shape, by prior_art_problem
+    if extra:
+        raise PlanError("field", i, key=bad_key_name(extra[0]))  # R2-20: name the key that is not allowed
+    missing = [k for k in GUIDE_KEYS if k not in t]
+    if missing:
+        raise PlanError("field", i, key=missing[0])  # R2-20: name the key that is missing
     goal = t["goal"]
     if not _text_ok(goal):
         raise PlanError("goal", i)
