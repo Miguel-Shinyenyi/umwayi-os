@@ -1728,6 +1728,29 @@ def _cannot_start_now(ctx, goal, task):
     return None
 
 
+def _pending_path(ctx, goal, task):
+    return gs.goal_dir(ctx.root, goal) / f"{gs._task_id(task)}.allowance-pending.json"
+
+
+def _pending_note(ctx, goal, task, on) -> bool:
+    """Q-1446 (e2e36: `not added yet` was said and the later grant said nothing about it): a small file beside the task file marks the
+    `not added yet` line of this goal and task. `on` True writes it, False removes it and returns whether it was there. Never raises."""
+    try:
+        path = _pending_path(ctx, goal, task)
+        if on:
+            fsutil.atomic_write(path, b'{"pending": true}\n', 0o600)
+            return True
+        found = path.exists()
+        if found:
+            path.unlink()
+        return found
+    except Exception:  # noqa: BLE001  a note about a note never stops an answer
+        return False
+
+
+LINE_ADDED_AFTER = "Allowance: goal %s task %s: the allowance that was not added yet is added now, because the task can start."
+
+
 def _grant_allowance(ctx, goal, task, prev_reason=None):
     """Muse try 7, budget: the one allowance of a task answered yes with its budget spent.
 
@@ -1756,6 +1779,7 @@ def _grant_allowance(ctx, goal, task, prev_reason=None):
         return []
     why = _cannot_start_now(ctx, goal, task)
     if why:  # G-0681f (e2e33 C3: 120 UU added to tasks that then died at once as leftover): the allowance is one per task, so it waits for a start that can happen
+        _pending_note(ctx, goal, task, True)  # Q-1446: the grant that follows says so once
         return [f"Allowance: goal {goal} task {task}: not added yet, the task cannot start now ({why}). It is added by the next yes, once the task can start."]
     goal_budget = g.get("goal_budget_uu")
     left = (goal_budget - _spent(ctx, goal)) if (isinstance(goal_budget, int) and not isinstance(goal_budget, bool)) else 0
@@ -1779,6 +1803,8 @@ def _grant_allowance(ctx, goal, task, prev_reason=None):
     except Exception:  # noqa: BLE001 the task grant stands; a goal record that cannot be written does not undo it
         write_failed = True
     grant_line = f"Allowance: goal {goal} task {task}: {added} UU added, goal budget left {left} UU."
+    if _pending_note(ctx, goal, task, False):  # Q-1446: said once, for the same goal and task
+        grant_line = LINE_ADDED_AFTER % (goal, task) + " " + grant_line[len("Allowance: "):]
     if write_failed:
         return [grant_line, "Allowance: the goal record could not be written, so the grant is not recorded there."]
     if added < budget:
