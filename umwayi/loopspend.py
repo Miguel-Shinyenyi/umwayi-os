@@ -17,6 +17,7 @@ from umwayi import bedrockgate, budget, credits, saidmemo, units
 PROXY_ENV = "UMWAYI_PROXY_CAPS"  # the driver sets it from deploy/bedrockproxy.py (umwayi/ never imports deploy)
 _RUNS = []  # (role, run id, UU) of each model run that ended in this process, oldest first
 _SECONDS = {}  # G-0715i (E41-35): run id -> the seconds that run took itself (spawn to end), so a line never gives a run the seconds of the whole task
+_TAGS = {}  # G-0716p (E42-38): run id -> the settle tag of the ledger (measured, declared, unknown), so the loop line says what kind of figure a UU is
 _DRAWN = {}  # G-0715i: run id -> the agent goalrun started it with (the ledger reserve names its own agent; a difference is said)
 _CACHE = {}  # root -> (logbook size, mtime) -> ledger, so a line does not parse the whole logbook each time
 
@@ -25,7 +26,7 @@ def in_slice(environ=None) -> bool:
     return bool((os.environ if environ is None else environ).get(saidmemo.ENV_RUN))
 
 
-def note_run(role, run, uu, seconds=None, agent=None) -> None:
+def note_run(role, run, uu, seconds=None, agent=None, tag=None) -> None:
     """goalrun calls this when a child's spend is counted (the one place every role and every fix try passes). G-0715i: `seconds` is the run's own
     time and `agent` the agent goalrun drew for it."""
     _RUNS.append((str(role), str(run), int(uu)))
@@ -33,6 +34,8 @@ def note_run(role, run, uu, seconds=None, agent=None) -> None:
         _SECONDS[str(run)] = max(0, int(seconds))
     if isinstance(agent, str) and agent:
         _DRAWN[str(run)] = agent
+    if isinstance(tag, str) and tag:
+        _TAGS[str(run)] = tag
 
 
 def mark() -> int:
@@ -49,7 +52,7 @@ def runs_text(items) -> str:
     if not items:
         return ""
     total = sum(uu for _r, _i, uu in items)
-    return f" Spent {total} UU: " + ", ".join(f"{role} {run} {uu} UU" + (f" in {_SECONDS[run]} s" if run in _SECONDS else "")
+    return f" Spent {total} UU: " + ", ".join(f"{role} {run} {uu} UU" + (f" ({_TAGS[run]})" if _TAGS.get(run) in ("declared", "unknown") else "") + (f" in {_SECONDS[run]} s" if run in _SECONDS else "")
                                               for role, run, uu in items) + "."  # G-0715i (E41-35): the run's own seconds, when known
 
 

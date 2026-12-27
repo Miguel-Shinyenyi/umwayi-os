@@ -52,7 +52,8 @@ class Case(unittest.TestCase):
     def run_over_cap(self):
         self.spend(60)
         (self.home / "root" / ".git").mkdir(parents=True, exist_ok=True)
-        return self.driver().run()
+        with mock.patch.object(budget, "release_dead_reserves", return_value=None):  # G-0716p (E42-19): a boot settles the open reserve of a dead run; this test is about the cap line of a reserve that still counts
+            return self.driver().run()
 
     def run_unreadable(self):
         (self.home / "root" / ".git").mkdir(parents=True, exist_ok=True)

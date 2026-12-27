@@ -215,6 +215,28 @@ def fix_floor():
     return min(start_floor(), MIN_BUILD_START_S)
 
 
+def upper_run_s():
+    """G-0716p (E42-10, Q-1703, e2e42: build-3 began G-M0142 with about 570 s left and ran 599 s, 190 s past the end ask): the
+    upper quartile of the seconds of the runs that ended in this slice, or None when fewer than ADAPT_MIN_RUNS ended. A build needs the time that
+    a long run of this slice took, not the middle one; Slurm backfill starts a job only when its time limit fits the gap, not its average. Pure read."""
+    runs = sorted(_RUNS)
+    if len(runs) < ADAPT_MIN_RUNS:
+        return None
+    return runs[min(len(runs) - 1, (len(runs) * 3) // 4)]
+
+
+def build_start_floor(files):
+    """G-0716p (E42-10): `build_floor` of the task, raised to the time of a long run of this slice (`upper_run_s`) for a task that is not a short docs
+    or tests task. The first loop of a slice, with no run ended, keeps the flat floor. Pure."""
+    floor = build_floor(files)
+    long_run = upper_run_s()
+    names = [f for f in (files or ()) if isinstance(f, str)]
+    short = bool(names) and all(f.startswith(SHORT_PREFIXES) or f.endswith(".md") for f in names)
+    if long_run is not None and not short:
+        return max(floor, long_run)
+    return floor
+
+
 def build_floor(files):
     """Q-1324: the start floor of a task. A task that lists files and every one is a docs or tests file fits SHORT_BUILD_START_S (or the
     measured floor when that is lower); any other task needs `start_floor()`. Pure."""
@@ -528,6 +550,11 @@ def _note_parallel(ctx, st, goal, task):
                 return
 
 
+def goalfix_max() -> int:
+    from umwayi import goalfix
+    return goalfix.MAX_TRIES
+
+
 def _note_released(ctx, st):
     """G-0702c (E36-50): one line, once for each task and count, for a task that failed `goalfiles.FAIL_RELEASE` times in a row and so no
     longer holds the overlap line (`goalfiles.lets_go`). Reads only; never raises."""
@@ -537,9 +564,13 @@ def _note_released(ctx, st):
                 continue
             for task, tv in sorted(view.tasks.items()):
                 if goalfiles.lets_go(ctx.root, goal, task, tv.state):
-                    n = goalfiles.failed_streak(ctx.root, goal, task)
+                    n, tries = goalfiles.failed_counts(ctx.root, goal, task)
                     if n >= goalfiles.FAIL_RELEASE:  # the failed streak released it (`lets_go` reads it first)
-                        why, key = f"{n} failed tries in a row", ("released", goal, task, n)
+                        # G-0716p (E42-18, e2e42 lines 291 and 349 said 3 and 5 failed tries beside "Fix tries: 2 (2 failed)"): the streak counts failed RUNS
+                        # (a free restart ends a run too); the fix cap counts failed TRIES. Both come from this task's log and the line names each.
+                        why, key = f"{n} failed runs in a row, {tries} of them counted fix tries", ("released", goal, task, n)
+                    elif tries >= goalfix_max():  # G-0716p (E42-17): a queued task at the fix cap
+                        why, key = f"its {tries} fix tries are used and it starts no fix try", ("released", goal, task, "tries")
                     else:  # Q-1447 (e2e36): the idle rule released it and no failed try was counted: say the true trigger, as a Kubernetes event names its cause
                         idle = goalfiles.idle_s(ctx.root, goal, task)
                         minutes = max(1, int((idle if idle is not None else goalfiles.IDLE_RELEASE_S) // 60))
@@ -1649,6 +1680,10 @@ def _fix_running_now(root, goal, task) -> bool:
 LINE_SLICE_END_HELD = "Loop: slice end held: {n} fix try(s) ready, {left} s left; they start before the loop ends, no new build starts."  # Q-1442 (G-0705f)
 
 
+_FREE_SEEN = {}  # G-0716p (E42-37): (root, goal, task) -> the free restart count of the last start line
+_RECORD_RESTARTS = {}  # G-0716p: (root, goal, task) -> restarts after a record fault since the last free restart
+
+
 def _free_note(ctx, goal, task) -> str:
     """G-0711b (E38-40, e2e38: `Fix tries: 0 (0 failed)` after free restarts, so the cap of 3 never showed for G-M0137): the start line of a fix try says
     ` (free restart N of 3, not counted)` when the task's log holds N `free_restart` events since its last counted `fix_try`. N is the free
@@ -1661,6 +1696,15 @@ def _free_note(ctx, goal, task) -> str:
                 n = 0
             elif isinstance(e, dict) and e.get("kind") == goallog.FREE_RESTART_KIND:
                 n += 1
+        key = (str(getattr(ctx, "root", "")), goal, task)
+        seen = _FREE_SEEN.get(key)
+        _FREE_SEEN[key] = n
+        if n and seen == n:
+            # G-0716p (E42-37, e2e42 lines 540 and 579 printed `free restart 3 of 3` again after the record fault restarts, and a 4th block was counted): no
+            # `free_restart` event was written since the last start line, so this restart is not a free restart of the block count. Own counter, own label.
+            r = _RECORD_RESTARTS[key] = _RECORD_RESTARTS.get(key, 0) + 1
+            return f" (restart {r} after a record fault or an uncounted end, not counted; it is not one of the {gr.FREE_RESTARTS} free restarts)"
+        _RECORD_RESTARTS.pop(key, None)
         return f" (free restart {min(n, gr.FREE_RESTARTS)} of {gr.FREE_RESTARTS}, not counted)" if n else ""
     except Exception:  # noqa: BLE001  a line never stops the loop
         return ""
@@ -1757,6 +1801,9 @@ def _retry_failed_claimed(ctx, goal, st, claims):
                     continue
                 if failed >= goalfix.MAX_TRIES or key in st.held:
                     why = "the fix tries are used" if failed >= goalfix.MAX_TRIES else "the try for this count was already asked"
+                    if failed >= goalfix.MAX_TRIES and t["state"] != "failed":  # G-0716p (E42-17): a queued task goes on from its kept work, not by a fix try; its file line is released
+                        why += (f"; the task is {t['state']}, so it goes on from its kept work when its files are free "
+                                "and the goals behind it do not wait for it")
                     st.note_once(ctx, ("retry_skip", g, t["id"], why), LINE_RETRY_SKIP.format(g=g, t=t["id"], why=why))  # G-0697b (Q-1403)
                     continue
                 busy = st.busy.get(key)
@@ -4257,7 +4304,7 @@ def _pass_steps(ctx, goal, st):
     if _DRAIN.is_set():  # G-0491: the drain came during this pass (publish, repair): a task that never builds is not prepared
         ctx.say(NO_NEW_LINE)
         return OK
-    floor = build_floor(gr.plan_files(ctx.root, pick[0], pick[1]))  # Q-1324: a docs or tests task fits a shorter floor
+    floor = build_start_floor(gr.plan_files(ctx.root, pick[0], pick[1]))  # Q-1324: a docs or tests task fits a shorter floor
     if not build_may_start(lambda line: st.note_once(ctx, ("no_build", "build"), line), floor=floor):  # G-0501: the cheap steps above ran; a build would only be cut
         st.idle = True
         _keep_ready(ctx, goal, st)
@@ -4866,10 +4913,27 @@ def _lane_busy_line(ctx, st):
         pass
 
 
+def _other_lane_running(ctx) -> bool:
+    """G-0716p (E42-58): True when a task of an approved goal is `running` in the records, so a lane of this slice still builds and the line
+    `Slice end: no PR because` would be false. This lane began no task, so a running task is another lane's. A fault says False (the line is said). Reads only."""
+    try:
+        for goal, view in gs.view(ctx.root).items():
+            if view.stopped:
+                continue
+            for task, tv in view.tasks.items():
+                if tv.state == "running" and not ((goalfiles.idle_s(ctx.root, goal, task) or 0) >= goalfiles.IDLE_RELEASE_S):  # a quiet task with no helper (a dead run) is no lane
+                    return True
+        return False
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _slice_end(ctx, st):
     """G-0615: say `slice_end_text` once, when the loop ends and no task run began in it. Reads only."""
     _lane_busy_line(ctx, st)
     if st.started:
+        return
+    if _other_lane_running(ctx):  # G-0716p (E42-58, e2e42 line 785: `Slice end: no PR because` while build-1 and build-2 still ran): the lane that ends last says it
         return
     try:
         every = waiting_for_owner(ctx)
