@@ -94,6 +94,27 @@ class Proxy(Idle):
         self.refused(LOGGED)
 
 
+class OnMain(Idle):
+    """G-0716r (E42-04, e2e42 G-M0139 T-01: every file listed was on main and every check passed, yet the task ended fix_cap on already_done)."""
+
+    def test_e42_04_a_satisfied_task_whose_files_are_on_main_never_reaches_fix_cap(self):
+        goal = self.builder_failed_task()
+        with satisfied(), mock.patch.object(gr.gg, "file_in_commit", return_value=True):
+            for _ in range(8):
+                self.idle_try(goal)
+        self.assertEqual(self.task_state(goal)[0], "failed", self.kinds(goal))
+        self.assertNotIn((gf.FIX_TRY_KIND, "already_done"), self.kinds(goal))
+
+    def test_e42_04_files_not_on_main_still_count_toward_the_cap(self):
+        goal = self.builder_failed_task()
+        with satisfied(), mock.patch.object(gr.gg, "file_in_commit", return_value=False):
+            for _ in range(12):
+                self.idle_try(goal)
+                if self.task_state(goal)[0] == "needs owner":
+                    break
+        self.assertEqual(self.task_state(goal), ("needs owner", "fix_cap"))
+
+
 class Closing(Deadlock):
     """close_satisfied: a task whose last cause is already_done closes with no builder run unless a check failure is recorded."""
 

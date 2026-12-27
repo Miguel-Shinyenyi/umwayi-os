@@ -450,6 +450,7 @@ class Outcome:
         return self.exit == 0
 
 
+UNLOGGED_NOTE_MAX = 240  # G-0716r (E42-09): characters of the logbook failure kept with a plan start that could not be logged
 NOTE_MAX = 120  # G-0537: characters of the check text and of the last output line in the fix try log line
 
 
@@ -5019,6 +5020,7 @@ class _Run:
     def after_stop(self, role, res):
         """A run that the supervisor stopped, or that went over its cap: the task's end. Returns normally if the run
         ended by itself and under its cap."""
+        _Run.learn_413(self, getattr(res, "reader", None))  # G-0716r (Q-1641): a 413 in the run's own lines teaches the cap whatever ended the run
         if res.why == "kill":
             self.stop_running("kill_switch")
         if res.why == "signal":
@@ -5325,11 +5327,8 @@ class _Run:
         cap_before = aiderbedrock.cap_of(self.root, model) if model else 0
         if got400 and got400[0] == PROXY_400_TOO_LONG and model and aiderbedrock.learn_cap_400(self.root, model):  # G-0715k: a fitted prompt: the cap goes down by a quarter
             self.say(f"Goal {self.goal} task {self.task}: the body cap of {model} is now {aiderbedrock.cap_of(self.root, model)} bytes (was {cap_before}) in the table of the Aider route; the next prompt is fitted to it.")
-        if sizes and model and aiderbedrock.learn_cap(self.root, model, sizes[1], sizes[0]):  # G-0714c: the next prompt of this route is fitted to the limit that the refusal named
-            self.say(f"Goal {self.goal} task {self.task}: the body cap of {model} is now {aiderbedrock.cap_of(self.root, model)} bytes in the table of the Aider route; the next prompt is fitted to it.")
-        if sizes:  # G-0715k (E41-52): the fit line stands whenever a 413 ends a try, with the sizes, not only when a file was left out
-            self.say(f"Goal {self.goal} task {self.task}: Aider fit after the 413: body {sizes[0]} bytes, limit {sizes[1]} bytes, over by {max(sizes[0] - sizes[1], 0)} bytes; "
-                     f"body cap of {model or 'the model'} {cap_before} bytes before, {aiderbedrock.cap_of(self.root, model) if model else 0} bytes now.")
+        if sizes:
+            _Run.learn_413(self, getattr(res, "reader", None), sizes, model)  # G-0716r (Q-1641): the same learning and line, also for a run that ended on another cause
         earlier = self.proxy_body_agents()
         free = not earlier or all(a == agent for a in earlier)  # G-0713c (E39-26): the first refusal is the route's limit, not the builder's failure; a second counts only with another builder
         self.__dict__["_proxy_free"] = free
@@ -5344,6 +5343,28 @@ class _Run:
                     "and is told the size and the limit." if swapped else "No other agent could be put out of the draw, so the next try is told the size and the limit."))
         self.keep_why([f"{role} run cause {PROXY_BODY_CAUSE}: {line}"])
         self.finish(PROXY_BODY_CAUSE)
+
+    def learn_413(self, reader, sizes=None, model=None):
+        """G-0716r (Q-1641, e2e42: the proxy refused bodies of 788084 bytes (limit 784000) and 1054297 (limit 1048576), the builder went on and ended on a refused
+        shell call, so `end_on_proxy_body` never ran: no cap was learned and the `Aider fit after the 413` line of G-0715k never printed). Every run that printed a 413
+        line teaches the cap of its model and says the fit line, whatever its end cause: it is called from `after_stop`, before any other end. Once per body size and
+        model in a run. Never raises."""
+        try:
+            sizes = sizes or proxy_body_sizes(reader)
+            model = model or proxy_body_model(reader)
+            if not sizes:
+                return
+            seen = self.__dict__.setdefault("_fit_said", set())
+            if (sizes, model) in seen:
+                return
+            seen.add((sizes, model))
+            cap_before = aiderbedrock.cap_of(self.root, model) if model else 0
+            if model and aiderbedrock.learn_cap(self.root, model, sizes[1], sizes[0]):  # G-0714c: the next prompt of this route is fitted to the limit that the refusal named
+                self.say(f"Goal {self.goal} task {self.task}: the body cap of {model} is now {aiderbedrock.cap_of(self.root, model)} bytes in the table of the Aider route; the next prompt is fitted to it.")
+            self.say(f"Goal {self.goal} task {self.task}: Aider fit after the 413: body {sizes[0]} bytes, limit {sizes[1]} bytes, over by {max(sizes[0] - sizes[1], 0)} bytes; "
+                     f"body cap of {model or 'the model'} {cap_before} bytes before, {aiderbedrock.cap_of(self.root, model) if model else 0} bytes now.")  # G-0715k (E41-52): whenever a 413 ends or crosses a try
+        except Exception:  # noqa: BLE001  a note never changes a run
+            return
 
     def proxy_body_agents(self):
         """G-0713c: the agents of the `proxy_body` events of the task's own log (the ones before this run). Empty for a run with no readable log."""
@@ -7489,6 +7510,25 @@ class _FixRun(_Run):
         return sum(1 for e in self.read_fix_events() if isinstance(e, dict) and e.get("kind") == goallog.FREE_RESTART_KIND
                    and isinstance(e.get("data"), dict) and e["data"].get("cause") == "already_done")
 
+    def satisfied_on_main(self):
+        """G-0716r (E42-04, e2e42 G-M0139 T-01: the third already_done try counted and the task ended fix_cap, though every file was in main and every
+        check passed): True when the claim of a satisfied task is proven for a close: every plain file the task lists is in the tip of main, no folder
+        entry, no failed check recorded, and the last failure was no tester or check one. Then no bound applies: the loop's `close_satisfied` closes
+        the task as merged (observed) at its next pass. Never raises."""
+        try:
+            if self.claim_untrusted():
+                return False
+            own = tuple(self.own or ())
+            files = [f for f in self.packet.files if isinstance(f, str) and f and f not in own]
+            if not files or any(f.endswith("/") for f in files):
+                return False
+            if gf.bad_checks(self.read_fix_events(), len(self.packet.checks)):
+                return False
+            sha = gg.read_base(self.root)
+            return all(gg.file_in_commit(self.root, sha, f) for f in files)
+        except Exception:  # noqa: BLE001  a doubt keeps the bound
+            return False
+
     def claim_untrusted(self):
         """G-0710a (E38-03): True when the builder's "already satisfied" is not to be believed: this is a fix try and the last failure of the task was
         a tester or check failure (`UNTRUSTED_REASONS`). Its checks failed on the tree the builder left as it was, so a claim that nothing is left
@@ -7675,7 +7715,8 @@ class _FixRun(_Run):
         if (self.fix_started and new == "failed" and not self.try_done and getattr(self, "satisfied_swap", False)
                 and self.origin[0] == "failed" and self.origin[1] in gp.REASONS["failed"]
                 and next((d.get("word") for name, d in kw.get("facts") or () if name == "cause"), None) == "already_done"
-                and self.satisfied_runs() < SATISFIED_FREE and self.already_done_free_runs() < ALREADY_DONE_FREE):  # G-0710a: also bounded over the whole life
+                and ((self.satisfied_runs() < SATISFIED_FREE and self.already_done_free_runs() < ALREADY_DONE_FREE)  # G-0710a: also bounded over the whole life
+                     or self.satisfied_on_main())):  # G-0716r (E42-04): files on main and checks passed: no bound, the loop closes it (`goal.close_satisfied`)
             # G-0687c (R1-05): the builder found the task satisfied (its files are there and every check that umwayi can run passes). No
             # builder is at fault, so this try is not counted and the task keeps its state. Bounded: the failed outcomes of the task that
             # ended `empty` so far (the build and the free tries) are counted, and from SATISFIED_FREE on a try counts as any other.
@@ -8010,6 +8051,9 @@ class _FixRun(_Run):
         event and one fixed line each, then a doubling wait by the caller). The next one is a failed try with the same cause word, so the
         cap of fix tries ends the loop. Returns the Outcome to give back."""
         n, word = self.free_restart_streak(), o.word
+        if word == "already_done" and n >= FREE_RESTARTS and self.satisfied_on_main():  # G-0716r (E42-04): the loop closes it; no counted try
+            self.say(f"Goal {self.goal} task {self.task}: the task is already satisfied on main and its checks pass, so it is closed, not counted (already_done).")
+            return o
         if n < FREE_RESTARTS:
             self.record_event(goallog.FREE_RESTART_KIND, {"n": n + 1, "cause": word[:60]})
             self.say(f"Goal {self.goal} task {self.task}: free restarts {n + 1} of {FREE_RESTARTS} ({word}), this try is not counted.")
@@ -8783,7 +8827,8 @@ class _PlanRun(_Run):
             decision, logged = rules.check_and_log(json.dumps(action), self.root / "rules.yaml", self.root, self.env.when(),
                                                    kill_state=kill.state(self.root))
         if not logged:
-            raise _Done(Outcome(2, "plan", "", "unlogged"))
+            cause = " ".join(str(getattr(decision, "reason", "") or "").split())[:UNLOGGED_NOTE_MAX]  # G-0716r (E42-09): the real cause of the refusal, not only the word
+            raise _Done(Outcome(2, "plan", "", "unlogged", note=cause))
         if decision.answer == rules.NO:
             with self.locked():
                 gs.stop_goal(self.root, self.goal, "owner", when=self.env.when(), now=self.env.now())
