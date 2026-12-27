@@ -142,7 +142,7 @@ def groups(root, clis, route_of, signed, now=None) -> tuple:
     return tuple(working), tuple(unprobed), tuple(out_)
 
 
-def line(project_id, working, unprobed, not_signed, off=(), missing=(), pending=False) -> str:
+def line(project_id, working, unprobed, not_signed, off=(), missing=(), pending=False, unlisted=()) -> str:
     def part(names):
         return "(" + (", ".join(names) if names else "none") + ")"
     extra = ""
@@ -150,6 +150,8 @@ def line(project_id, working, unprobed, not_signed, off=(), missing=(), pending=
         extra += f", {len(off)} switched off {part(off)}"
     if missing:
         extra += f", {len(missing)} not installed {part(missing)}"
+    if unlisted:  # G-0714e (Q-1612, e2e39: gemini was counted not signed in with no login line and no version line): a program with no login row is named, not counted
+        extra += f", {len(unlisted)} with no login line, not counted {part(unlisted)}"
     # G-0655: before the seed step the agents file cannot be read, so no sign in mark exists yet: "0 not signed in" would count nothing
     signed_out = ("not signed in: not checked yet, the sign in probes run after the seed step" if pending and not not_signed
                   else f"{len(not_signed)} not signed in {part(not_signed)}")

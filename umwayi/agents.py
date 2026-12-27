@@ -3128,7 +3128,10 @@ class _Run:
     def _bedrock_report(self):
         """G-0548: the usage report of a finished Bedrock run, in the shape `units.reading` takes (token counts by model and type), or None
         when the reply gave none. Token counts only: never a word of the reply."""
-        usage = getattr(self, "route_usage", None) or proxyaccess.run_tokens(os.environ, (getattr(self, "budget", None) or {}).get("run"))  # G-0687e (R1-27): a run that printed no count is read from the proxy's own total
+        # G-0687e (R1-27): a run that printed no count is read from the proxy's own total. G-0714e (E39-35): the proxy's count is exact and Aider's is the
+        # upper end of a rounded display, so for the Aider route the proxy's total comes first
+        own, proxied = getattr(self, "route_usage", None), proxyaccess.run_tokens(os.environ, (getattr(self, "budget", None) or {}).get("run"))
+        usage = (proxied or own) if self.agent.platform == "bedrock-aider" else (own or proxied)
         model = self.agent.model
         if isinstance(model, str) and model.startswith(BEDROCK_OPENCODE + "/"):
             model = model.split("/", 1)[1]  # G-0557: the rate rows are keyed by the bare id

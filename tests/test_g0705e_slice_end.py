@@ -128,11 +128,11 @@ class SliceEndTests(Case):
             lines = d.slice_end_lines()
         self.assertIn(real, lines)
         with mock.patch.object(amend, "applied_lines", lambda root: [], create=True):
-            self.assertIn(driver.LINE_APPLIED_NONE, d.slice_end_lines())
-        self.assertIn(driver.LINE_APPLIED_NONE, d.slice_end_lines())  # the real function on a root with no amendments
+            self.assertTrue(any(x.startswith(driver.LINE_APPLIED_NONE + " (voted 0") for x in d.slice_end_lines()))  # G-0714e: the line says why
+        self.assertTrue(any(x.startswith(driver.LINE_APPLIED_NONE + " (voted 0") for x in d.slice_end_lines()))  # G-0714e: the line says why  # the real function on a root with no amendments
         with mock.patch.object(amend, "applied_lines", side_effect=RuntimeError("boom")):  # a failing function prints nothing and never raises
             lines = d.slice_end_lines()
-        self.assertNotIn(driver.LINE_APPLIED_NONE, lines)
+        self.assertFalse(any(x.startswith(driver.LINE_APPLIED_NONE) for x in lines))
         self.assertTrue(all(not line.startswith("Amendment ") for line in lines))
 
 

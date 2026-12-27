@@ -363,6 +363,7 @@ class Proxy:
         self._log(scrub(text, (self.local_token, self.access, self.secret, self.session_token or "")))
 
     def refused_body(self, status, got, cap, model, run=None):
+<<<<<<< HEAD
         """Q-1449 (E36-35): ONE line per refused request body, so the Modal log shows the cause without Aider's own output: `Bedrock proxy refused body: status 413, N bytes, limit M bytes, model X`. Numbers and the model id only: no body text and no key.
         G-0714c (E40-02, E40-08: one run sent the same 7931254 byte body 11 times in 90 s): a body of the same size, model and run that was refused before gets no second line (the 413 is still answered and counted) and
         the run's refusal count goes up in the tokens file (`write_refused`), so the run's watcher ends the call as `proxy_body`. Returns how many times this body was refused, this one included."""
@@ -374,11 +375,17 @@ class Proxy:
         if times == 1:
             size = f"{got} bytes" if isinstance(got, int) and got >= 0 else "size unknown"
             self.log(f"Bedrock proxy refused body: status {status}, {size}, limit {cap} bytes, model {model}")
+=======
+        """Q-1449 (E36-35): ONE line per refused request body, so the Modal log shows the cause without Aider's own output: `Bedrock proxy refused body: status 413, N bytes, limit M bytes, model X`. Numbers and the model id only: no body text and no key."""
+        size = f"{got} bytes" if isinstance(got, int) and got >= 0 else "size unknown"
+        self.log(f"Bedrock proxy refused body: status {status}, {size}, limit {cap} bytes, model {model}")
+>>>>>>> hub/g0714e
         if status == 413:  # G-0713d (E39-45): the summary line counts the refusals too, with the largest body
             with self.lock:
                 self._largest_413 = max(getattr(self, "_largest_413", 0), got if isinstance(got, int) and got > 0 else 0)
                 self.write_refused(run, got, cap, times)
             self.count_other(413, "body over cap")
+<<<<<<< HEAD
         return times
 
     def write_refused(self, run, got, cap, times):
@@ -399,6 +406,10 @@ class Proxy:
             os.replace(tmp, os.fspath(self.tokens_file))
         except OSError:
             pass
+=======
+        with self.lock:  # G-0714e (E39-35): the run word gets a row of 0 tokens, so a run whose every call was refused is measured at 0 and not settled `unknown 100 UU`
+            self.write_tokens(run, (0, 0))
+>>>>>>> hub/g0714e
 
     def call_label(self, number, run=None, label=None):
         """G-0613: `Bedrock proxy: YYYY-MM-DD HH:MM:SS call N` (G-0680e: the tag of the other lines and the date; N unique in this process, taken when the call was reserved) and the run word when the caller sent one."""
@@ -529,8 +540,9 @@ class Proxy:
 
     def record(self, model, op, status, n_in, n_out, run=None, counts=None):
         with self.lock:
-            if status < 400:
-                self.write_tokens(run, counts)
+            # G-0714e (E39-35): an answer that was refused (413, 4xx, 5xx) counted no token: the run word still gets its row, so a run whose every call was
+            # refused reads `0 in, 0 out` (measured, no cost) and not `unknown 100 UU`
+            self.write_tokens(run, counts if status < 400 else (0, 0))
             self.bytes_in += n_in
             self.bytes_out += n_out
             if self.fd is not None:
@@ -640,10 +652,10 @@ def make_handler(proxy: Proxy):
                 try:
                     size = int(self.rfile.readline(70).split(b";", 1)[0].strip() or b"x", 16)
                 except ValueError:
-                    proxy.refused_body(400, -1, cap, model)
+                    proxy.refused_body(400, -1, cap, model, run=self._run0)
                     return None, (400, LINES["body"])
                 if size < 0:
-                    proxy.refused_body(400, -1, cap, model)
+                    proxy.refused_body(400, -1, cap, model, run=self._run0)
                     return None, (400, LINES["body"])
                 if size == 0:
                     while self.rfile.readline(65537).strip():  # the trailer lines, until the empty one
@@ -651,17 +663,22 @@ def make_handler(proxy: Proxy):
                     return b"".join(out), None
                 total += size
                 if total > cap:
+<<<<<<< HEAD
                     proxy.refused_body(413, total, cap, model, run)
+=======
+                    proxy.refused_body(413, total, cap, model, run=self._run0)
+>>>>>>> hub/g0714e
                     return None, (413, sized(LINES["too_big"] if cap < MAX_BODY else LINES["over_max"], total, cap) + " (chunked)")
                 data = self.rfile.read(size)
                 if len(data) != size:
-                    proxy.refused_body(400, -1, cap, model)
+                    proxy.refused_body(400, -1, cap, model, run=self._run0)
                     return None, (400, LINES["body"])
                 out.append(data)
                 self.rfile.readline(3)  # the CRLF after the chunk
 
         def do_POST(self):
             routed = proxy.route("POST", self.path)
+            self._run0 = proxy.run_of(self.path)  # G-0714e: for the refusals before the body is read
             if isinstance(routed[0], int):
                 return self._fail(*routed)
             model, op = routed
@@ -678,13 +695,20 @@ def make_handler(proxy: Proxy):
                 except ValueError:
                     length = -1
                 if length < 0:
-                    proxy.refused_body(411, -1, cap, model)
+                    proxy.refused_body(411, -1, cap, model, run=self._run0)
                     return self._fail(411, LINES["body"])
                 if length > MAX_BODY:
+<<<<<<< HEAD
                     proxy.refused_body(413, length, MAX_BODY, model, proxy.run_of(self.path))
                     return self._fail(413, sized(LINES["over_max"], length, MAX_BODY))
                 if length > cap:  # G-0582: refused before it is read, so it is never held, forwarded or logged
                     proxy.refused_body(413, length, cap, model, proxy.run_of(self.path))
+=======
+                    proxy.refused_body(413, length, MAX_BODY, model, run=self._run0)
+                    return self._fail(413, sized(LINES["over_max"], length, MAX_BODY))
+                if length > cap:  # G-0582: refused before it is read, so it is never held, forwarded or logged
+                    proxy.refused_body(413, length, cap, model, run=self._run0)
+>>>>>>> hub/g0714e
                     return self._fail(413, sized(LINES["too_big"], length, cap))
                 body = self.rfile.read(length)
             try:

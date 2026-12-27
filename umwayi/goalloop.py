@@ -1636,6 +1636,14 @@ def _fix_claim(root, goal, task):
         os.close(fd)  # closing the descriptor drops the flock
 
 
+def _fix_running_now(root, goal, task) -> bool:
+    """G-0714e (E39-20): True only while some lane holds the fix claim of this task right now. `st.running_fix` remembers a claim that was held in an
+    EARLIER pass; the try may have ended since, and then the halt line must not say `after the running fix try`. Asks the same flock `_fix_claim` takes
+    (and gives it back at once). A claim that cannot be made reads as not running, as `_fix_claim` yields True then."""
+    with _fix_claim(root, goal, task) as got:
+        return not got
+
+
 LINE_SLICE_END_HELD = "Loop: slice end held: {n} fix try(s) ready, {left} s left; they start before the loop ends, no new build starts."  # Q-1442 (G-0705f)
 
 
@@ -2115,7 +2123,7 @@ def _end_all(ctx, st):
         if tried is not False and tried < goalfix.MAX_TRIES and (goal, t["id"]) not in (lambda n: n if isinstance(n, (set, frozenset)) else ())(getattr(st, "nostart", None)):  # a refused or waiting try does not "start by itself"
             tail = (f"Its fix try {tried + 1} of {goalfix.MAX_TRIES} starts by itself; no later task of goal {goal} starts before it "
                     "ends, and the other goals go on. ")
-        elif (goal, t["id"]) in getattr(st, "running_fix", ()):  # G-0713d (E39-20): a fix try of this task runs on another lane, so the goal is not stopped for good
+        elif (goal, t["id"]) in getattr(st, "running_fix", ()) and _fix_running_now(ctx.root, goal, t["id"]):  # G-0713d (E39-20): a fix try of this task runs on another lane, so the goal is not stopped for good
             tail = f"Goal {goal} is halted after the running fix try; no later task of it starts before that try ends, and the other goals go on. "
         else:
             tail = f"Nothing more of goal {goal} starts; the other goals go on. "  # G-0658: it said the same twice and read as a stop of every goal

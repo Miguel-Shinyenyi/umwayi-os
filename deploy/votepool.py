@@ -12,12 +12,15 @@ Standard library only. Starts no program itself."""
 from __future__ import annotations
 
 import concurrent.futures
+import os
 import queue
 import threading
 
 ENV = "UMWAYI_VOTE_PARALLEL"
 DEFAULT = 2  # asks voted at the same time (each ask already runs two judges at the same time)
 MAX_WORKERS = 4  # four asks are eight helper runs at once: the cap keeps a usage limit from being hit by speed alone
+HOP_ENV = "UMWAYI_HOP_TIMEOUT_S"  # G-0714e (Q-1615): seconds a worker waits for the main thread to take its logbook write
+HOP_DEFAULT_S = 60
 SKIPPED = object()
 FAULT = object()  # G-0697b: a job that raised
 
@@ -31,13 +34,34 @@ def workers(environ=None) -> int:
         return DEFAULT
 
 
+class HopTimeout(RuntimeError):
+    """G-0714e (Q-1615): the main thread did not take a logbook write of a worker in time. `log_fault` marks it for the driver: the vote is not counted and
+    starts again in the next pass, as a fix try that met a log fault restarts free."""
+    log_fault = True
+
+
+def hop_timeout_s(environ=None) -> float:
+    """`UMWAYI_HOP_TIMEOUT_S` (1 to 3600 seconds), else HOP_DEFAULT_S. A word that is no number is the default."""
+    word = str((os.environ if environ is None else environ).get(HOP_ENV, "")).strip()
+    try:
+        return float(max(1, min(3600, int(word)))) if word else float(HOP_DEFAULT_S)
+    except ValueError:
+        return float(HOP_DEFAULT_S)
+
+
 class _Hop:
     """E39-36: one call a worker thread asks the main thread to make, and the answer."""
 
     def __init__(self, fn):
         self.fn, self.done, self.value, self.error = fn, threading.Event(), None, None
+        self.gate, self.started, self.cancelled = threading.Lock(), False, False
 
     def run(self):
+        with self.gate:
+            if self.cancelled:  # the worker gave up: the write is not made late
+                self.done.set()
+                return
+            self.started = True
         try:
             self.value = self.fn()
         except BaseException as e:  # noqa: BLE001  given back to the worker that asked
@@ -45,11 +69,19 @@ class _Hop:
         self.done.set()
 
 
-def _hop(hops, fn):
-    """Called in a worker: the main thread runs `fn` (it waits for the workers in `run`) and its value or error comes back here."""
+def _hop(hops, fn, timeout=None):
+    """Called in a worker: the main thread runs `fn` (it waits for the workers in `run`) and its value or error comes back here.
+    G-0714e (Q-1615): when the main thread has not taken the call within `timeout` seconds (default `hop_timeout_s()`), the worker gets a HopTimeout
+    with a named line and the call is cancelled. A call the main thread already started is waited for: it is not stalled, it is working."""
+    limit = hop_timeout_s() if timeout is None else timeout
     item = _Hop(fn)
     hops.put(item)
-    item.done.wait()
+    if not item.done.wait(limit):
+        with item.gate:
+            if not item.started:
+                item.cancelled = True
+                raise HopTimeout(f"logbook hop timed out after {int(limit)} s (the main thread was busy)")
+        item.done.wait()
     if item.error is not None:
         raise item.error
     return item.value
