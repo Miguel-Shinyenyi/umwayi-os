@@ -96,6 +96,24 @@ def read(root, slice_stamp=None) -> list:
     return runs
 
 
+def slow_starts(root) -> dict:
+    """G-0716r (E42-01): agent name -> how many judge runs of it ended as `slow_start`, over every slice the file still holds (the tail of at
+    most MAX_READ bytes). An amend line is no run. Unreadable lines are skipped; an unreadable file reads as none. Never raises."""
+    found = {}
+    try:
+        raw = (Path(root) / FILE).read_bytes()[-MAX_READ:]
+        for text in raw.decode("utf-8", "replace").splitlines():
+            try:
+                d = json.loads(text)
+            except ValueError:
+                continue
+            if isinstance(d, dict) and d.get("o") == "slow_start" and d.get("r") == "judge" and d.get("m") != 1 and isinstance(d.get("a"), str):
+                found[d["a"]] = found.get(d["a"], 0) + 1
+    except Exception:  # noqa: BLE001
+        return {}
+    return found
+
+
 def table(runs, roster) -> dict:
     """`roster` is a list of (name, platform). Returns rows (agents that ran, in roster order, then names outside the roster),
     `idle` (roster names that did not run), `clean` and `faulty` (names). An agent is without a fault when it ran and no run failed."""

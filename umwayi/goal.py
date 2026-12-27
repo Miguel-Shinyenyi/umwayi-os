@@ -339,6 +339,9 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
             turns = ""
         ctx.warn(f"No: the plan of goal {goal} was refused ({word}).{turns} {tail}")
         why = refusalnote.cause_of(ctx.root, goal)  # Q-1256, Q-1257: the agent, the platform and the cause, in one fixed form
+        if not why and o.word == "unlogged" and getattr(o, "note", ""):  # G-0716r (E42-09, e2e42 G-M0163): the word alone hid a logbook failure
+            from umwayi import scribe
+            why = f"the rules check of the plan start could not be logged: {scribe.scrub_message(o.note)}"
         if why:
             ctx.warn(f"Refused plan of goal {goal}: {why}")
         try:  # G-0524: an unproven guide whose plan was refused is out as a guide for 4 hours; its round is not used up
