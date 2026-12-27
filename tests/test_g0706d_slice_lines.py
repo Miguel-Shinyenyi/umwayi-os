@@ -219,7 +219,10 @@ class LogbookHolderStep(unittest.TestCase):
         prompt = f"You are a judge. Subject: the plan of goal G-M0001.\nEnd with: UMWAYI-VERDICT {nonce} {{...}}\nNonce: {nonce}"
         with tempfile.TemporaryDirectory() as d, mock.patch.object(shadow, "last_outcome", lambda: outcome):
             jl.run(d, "u-opencode", prompt)
-        line = [x for x in said if "logbook_busy" in x]
+        # G-0716s (E42-61): a busy end record is asked once more, so the fixed outcome meets the lock twice: ONE retry line (`asked once more`, no holder) and
+        # ONE holder line (the second end). The old assertion counted every `logbook_busy` line (it was 1 before the retry existed).
+        self.assertEqual(len([x for x in said if "logbook_busy" in x and "asked once more" in x]), 1, said)
+        line = [x for x in said if "logbook_busy" in x and "asked once more" not in x]
         self.assertEqual(len(line), 1, said)
         self.assertIn("held by PID 1329, step append_with (no fault of the judge", line[0])
 
