@@ -656,3 +656,36 @@ def _events_of(root, goal, task):
     except (OSError, ValueError):
         return []
     return goallog.read(data)[0]
+
+
+FREE_BLOCKS_TOP = 5
+LINE_FREE_BLOCKS = "Free blocks (Ask me first or No rule blocks that were no failed try, per task, most first): %s."  # G-0716u (G-0410 note 4)
+
+
+def free_block_counts(root) -> dict:
+    """G-0716u (guide G-0410 note 4): `{"G-M0154 T-02": n}` for each task whose own log holds `block_free` events (a try that ended on a rule block with no
+    check run is no failed try, so the fix cap never shows a task that loops on one block). Reads the logs only. Never raises."""
+    found = {}
+    try:
+        for goal in gs.list_goals(root):
+            for task in gs.list_tasks(root, goal):
+                try:
+                    data = fsutil.read_regular(gs.events_path(root, goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1)
+                    events = goallog.read(data)[0]
+                except (OSError, ValueError):
+                    continue
+                n = sum(1 for e in events if isinstance(e, dict) and e.get("kind") == goallog.BLOCK_FREE_KIND)
+                if n:
+                    found[f"{goal} {task}"] = n
+    except Exception:  # noqa: BLE001  a count never stops a slice
+        return found
+    return found
+
+
+def free_blocks_line(root) -> str:
+    """The one slice end line of `free_block_counts` (the first FREE_BLOCKS_TOP tasks, most first), or "" when no task has one. Never raises."""
+    got = free_block_counts(root)
+    if not got:
+        return ""
+    top = sorted(got.items(), key=lambda kv: (-kv[1], kv[0]))[:FREE_BLOCKS_TOP]
+    return LINE_FREE_BLOCKS % ", ".join(f"{k} {n}" for k, n in top)

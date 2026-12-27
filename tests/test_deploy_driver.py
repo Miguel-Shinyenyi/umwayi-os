@@ -170,7 +170,7 @@ class GateTests(Case):
         r = self.driver().run()
         self.assertEqual((r.exit, r.reason, self.spawned), (3, "daily_cap", []))
         with mock.patch.object(rootstate, "spent_today_uu", return_value=None):
-            self.assertEqual(self.driver().run().reason, "daily_cap")
+            self.assertEqual(self.driver().run().reason, "ledger_unreadable")  # G-0716w (E43-04)
 
 
 class HelperLogTests(Case):

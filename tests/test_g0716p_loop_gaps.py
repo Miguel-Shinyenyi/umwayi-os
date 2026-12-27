@@ -1,6 +1,8 @@
 """G-0716p: loop, goal and builder gaps of e2e42 (E42-10, 14 to 20, 33, 35 to 38, 55, 58).
 
 Each test fails on the base commit a0d0a4fd and passes here. Fakes only: no helper, no network."""
+import os
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -10,6 +12,20 @@ from deploy import judgelog, shadow
 from tests.test_g0564_cross_goal import GoalLoopCase
 from umwayi import budget, goalfiles, goalfix, goalloop, goallog, goalrun as gr
 from umwayi import goalstate as gs
+
+
+_HERE = {}
+
+
+def setUpModule():
+    # Tests here use the relative root "r"; run them in a temp directory so no `r/.umwayi` file lands in the tree.
+    _HERE["cwd"], _HERE["tmp"] = os.getcwd(), tempfile.TemporaryDirectory()
+    os.chdir(_HERE["tmp"].name)
+
+
+def tearDownModule():
+    os.chdir(_HERE["cwd"])
+    _HERE["tmp"].cleanup()
 
 
 class E4217QueuedAtTheFixCap(GoalLoopCase):
@@ -216,24 +232,26 @@ class E4255CommitExit0Work(unittest.TestCase):
         s = NS()
         s.__dict__["_last_run"] = {"builder": (171, NS(code=code, reader=NS(tail=[], err_tail=[], usage=None)))}
         s.branch = "b"
+        s.packet = NS(files=("a", "b"))
+        s.own = ()
         return s
 
     def test_exit0_with_changes_and_no_commit_is_committed_not_failed(self):
-        git = NS(status=lambda root, path: ["a", "b"], commit_for_builder=mock.Mock(return_value=True))
+        git = NS(status=lambda root, path: [("??", "a"), (" M", "b")], commit_paths=mock.Mock(return_value=True))
         with mock.patch.object(gr, "_exit_class_of", return_value="other"):
             self.assertTrue(gr._Run.commit_exit0_work(self.stub(0), git, "w", "r"))
-        git.commit_for_builder.assert_called_once()
+        git.commit_paths.assert_called_once_with("r", "w", "b", ["a", "b"])  # G-0716u: the named in scope paths, not the tree
 
     def test_a_non_zero_exit_a_usage_limit_or_a_clean_tree_commits_nothing(self):
-        git = NS(status=lambda root, path: ["a"], commit_for_builder=mock.Mock(return_value=True))
+        git = NS(status=lambda root, path: [("??", "a")], commit_paths=mock.Mock(return_value=True))
         with mock.patch.object(gr, "_exit_class_of", return_value="other"):
             self.assertFalse(gr._Run.commit_exit0_work(self.stub(2), git, "w", "r"))
         with mock.patch.object(gr, "_exit_class_of", return_value="usage_limit"):
             self.assertFalse(gr._Run.commit_exit0_work(self.stub(0), git, "w", "r"))
-        clean = NS(status=lambda root, path: [], commit_for_builder=mock.Mock())
+        clean = NS(status=lambda root, path: [], commit_paths=mock.Mock())
         with mock.patch.object(gr, "_exit_class_of", return_value="other"):
             self.assertFalse(gr._Run.commit_exit0_work(self.stub(0), clean, "w", "r"))
-        clean.commit_for_builder.assert_not_called()
+        clean.commit_paths.assert_not_called()
 
 
 class E4258SliceEnd(GoalLoopCase):

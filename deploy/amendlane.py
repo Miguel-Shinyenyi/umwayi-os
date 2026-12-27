@@ -31,6 +31,7 @@ LINE_VOTED_ACCEPTED = "Amendment {aid} for rule {rule}: the panel voted, result 
 LINE_APPLIED = "Amendment {aid} applied in shadow mode: rule {rule} is in rules.yaml now (backup {backup} first)."
 LINE_ASKED = "Amendment {aid} for rule {rule}: accepted by the panel; rules.yaml is an owner file, so open question {qid} waits for the owner's Yes. The rule is NOT written."  # G-0714b (Q-1626)
 LINE_NEVER = "Amendment {aid} for rule {rule}: refused by the hard list, no vote and no apply ({why})."
+LINE_BREAKER_OPEN = "Amendment lane: stopped for this slice, no judge gave a verdict in 2 rounds earlier."  # G-0716w
 LINE_FAILED ="Amendment {aid} for rule {rule}: {step} did not finish ({why}). Nothing was changed."
 
 
@@ -76,6 +77,9 @@ def run(root, names, today=None, now=None, out=print, ask=None, seed=None, ensur
         from umwayi import gapfeed
         if amend.stopped(root) or not gapfeed.shadow_on_root(root) or len(list(names)) < 2:
             return moved
+        if amendvote.breaker_open(root):  # G-0716w (E43-29): the circuit breaker stopped the lane earlier in this slice
+            out(LINE_BREAKER_OPEN)
+            return moved
         moved += propose_new(root, today, out)
         listed = list(amend.list_all(root))
         for pos, (aid, kind, target, status) in enumerate(listed):
@@ -94,6 +98,8 @@ def run(root, names, today=None, now=None, out=print, ask=None, seed=None, ensur
                     record = amendvote.start_vote(root, aid, list(names)[0], list(names), run=ask, seed=seed, today=today, now=now, out=out)
                 except (amend.AmendError, UmwayiError, OSError) as e:
                     out(LINE_FAILED.format(aid=aid, rule=target, step="the vote", why=str(e)))  # G-0706b (NEW-A-06): the full cause, not a cut text
+                    if isinstance(e, amendvote.LaneStop):
+                        break  # G-0716w (E43-29, Q-1738): the breaker stops the whole lane, not only this vote
                     continue
                 out((LINE_VOTED_ACCEPTED if record["status"] == amend.ACCEPTED else LINE_VOTED).format(aid=aid, rule=target, status=record["status"]))
                 status = record["status"]
