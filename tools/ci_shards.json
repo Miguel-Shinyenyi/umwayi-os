@@ -3431,6 +3431,11 @@
    "seconds": 0.0,
    "shard": 3
   },
+  "tests/test_gm0260_blocked_free.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 4
+  },
   "tests/test_goal_auto_publish.py": {
    "seconds": 1.0,
    "shard": 6

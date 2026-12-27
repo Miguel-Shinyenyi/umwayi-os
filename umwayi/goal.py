@@ -778,6 +778,36 @@ def expire_gap_row(root, when, say=None):
     return None
 
 
+STALLED_WORD = "gap_goals_stopped"
+LINE_STALLED = "Gap row %s closed by the panel (%s): no goal of it still works on it. A waiting task may take its place."
+
+
+def free_stalled_row(root, when, say=None):
+    """G-M0138: close the OLDEST open gap row that has at least one goal planned from it and whose goals are all refused,
+    stopped, parked, ghost or halted (no goal of it still works on it), with the fixed word `gap_goals_stopped`, so a full
+    cap cannot hold the waiting tasks for ever. A row whose goal still plans, runs or has merged is never closed. A row with
+    no goal at all is left alone. Returns the row id, or None. Never raises."""
+    try:
+        ctx = types.SimpleNamespace(root=root)
+        planned = _row_goals(ctx)
+        for row in taskqueue.open_tasks(root):
+            if gapfeed.MARK not in row.title:
+                continue
+            goals = planned.get(row.id, [])
+            if not goals:
+                continue  # a row with no goal at all is left alone
+            words = _row_words(ctx, goals)
+            if any(w not in REPLAN_WORDS and not _goal_halted(ctx, name) for (name, g), w in zip(goals, words)):
+                continue
+            taskqueue.close(root, row.id, when, reason=STALLED_WORD)
+            if say is not None:
+                say(LINE_STALLED % (row.id, STALLED_WORD))
+            return row.id
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
 def _goal_halted(ctx, name) -> bool:
     """G-0666d: True for an approved goal that is not stopped whose kept tasks all wait on a person or ended badly (failed, stopped, needs
     owner): nothing of it can start. An unreadable record is False."""
