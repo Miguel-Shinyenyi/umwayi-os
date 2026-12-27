@@ -206,6 +206,15 @@ class EndLines(unittest.TestCase):
             driver._end_lines_on_sigterm(self.fake([]))
         self.assertEqual(set(seen), {signal.SIGTERM, signal.SIGINT})
 
+    def test_the_handlers_that_stood_before_are_put_back(self):
+        before = {signal.SIGINT: signal.getsignal(signal.SIGINT), signal.SIGTERM: signal.getsignal(signal.SIGTERM)}
+        self.addCleanup(lambda: [signal.signal(k, v) for k, v in before.items()])
+        got = driver._end_lines_on_sigterm(self.fake([]))
+        self.assertNotEqual(signal.getsignal(signal.SIGINT), before[signal.SIGINT])
+        driver._restore_signals(got)
+        self.assertEqual(signal.getsignal(signal.SIGINT), before[signal.SIGINT])
+        self.assertEqual(signal.getsignal(signal.SIGTERM), before[signal.SIGTERM])
+
 
 class SessionStore(unittest.TestCase):
     def setUp(self):

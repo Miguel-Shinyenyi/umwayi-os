@@ -4384,13 +4384,24 @@ def _end_lines_handler(driver, exit_fn=os._exit):
     return handler
 
 
-def _end_lines_on_sigterm(driver) -> None:
+def _end_lines_on_sigterm(driver) -> dict:
     """G-0711a (E38-42, e2e38: the kill came before the end lines) and G-0716q (E42-51, e2e 42: a stop from the Modal CLI is an interrupt, and all end
     lines were lost): a TERM or an INT signal says the end lines once, then ends the program. Not set where signals cannot be set."""
     handler = _end_lines_handler(driver)
+    before = {}
     for sig in (signal.SIGTERM, signal.SIGINT):
         try:
-            signal.signal(sig, handler)
+            before[sig] = signal.signal(sig, handler)
+        except (ValueError, OSError):
+            pass
+    return before
+
+
+def _restore_signals(before) -> None:
+    """The handlers that stood before `_end_lines_on_sigterm`: put back when the run returns, so a program that calls `main` in its own process (a test) keeps its own interrupt."""
+    for sig, old in (before or {}).items():
+        try:
+            signal.signal(sig, old if old is not None else signal.SIG_DFL)
         except (ValueError, OSError):
             pass
 
@@ -4466,9 +4477,11 @@ def main(argv=None, out=_print, **kw) -> int:
         return 0
     if a.command == "keep":
         return driver.keep(a.pause_seconds).exit
-    if a.command == "run":
-        _end_lines_on_sigterm(driver)
-    return (driver.run() if a.slices == 1 else driver.run_many(a.slices)).exit
+    before = _end_lines_on_sigterm(driver) if a.command == "run" else {}
+    try:
+        return (driver.run() if a.slices == 1 else driver.run_many(a.slices)).exit
+    finally:
+        _restore_signals(before)
 
 
 if __name__ == "__main__":
