@@ -50,9 +50,13 @@ class RunRowsTests(unittest.TestCase):
         rows = [r for line in (END_A, END_B, END_C) for r in budget.run_rows(line)]
         top = budget.top_costs(rows, 3)
         self.assertEqual([r["uu"] for r in top], [600, 100, 100])
-        line = budget.top_line(rows, ledger())
-        self.assertTrue(line.startswith("Top 3 cost: G-M0118 T-01 run aaaaaaaaaaaaaaaa builder u-opencode-build 600 UU in 486 s (failed (builder)); "), line)
-        self.assertIn("G-M0083 T-01 run eeeeeeeeeeeeeeee builder u-codex-build 100 UU in 168 s (fix try 2)", line)
+        led = ledger()  # G-0713d (E39-40): only a settled run is ranked, by its settled UU; the rest is a reserve row apart
+        for run, agent, uu in (("a" * 16, "u-opencode-build", 580), ("e" * 16, "u-codex-build", 90)):
+            led.settles[run] = budget.Settle(run, agent, "opencode", "measured", uu * units.MICROS_PER_UU, (), (0, 0, 0, 0), 1, 0)
+        line = budget.top_line(rows, led)
+        self.assertEqual(line, "Top 2 cost (settled): G-M0118 T-01 run aaaaaaaaaaaaaaaa builder u-opencode-build 580 UU settled in 486 s (failed (builder)); "
+                               "G-M0083 T-01 run eeeeeeeeeeeeeeee builder u-codex-build 90 UU settled in 168 s (fix try 2). "
+                               "Reserve rows apart (not settled, a held reserve and not a cost): 3 run(s), 122 UU reserved.")
         self.assertEqual(budget.top_line([], ledger()), "")
 
 
@@ -69,9 +73,8 @@ class SliceEndTests(Case):
         with mock.patch.object(budget, "read_ledger", lambda root: ledger()), mock.patch.object(rootstate, "read", lambda r, day: state):
             line = d.spent_line(600)
         self.assertIn("Slice spent: 4 runs", line)
-        tail = line[line.index("Top 3 cost:"):]
-        self.assertTrue(tail.startswith("Top 3 cost: G-M0118 T-01 run aaaaaaaaaaaaaaaa builder u-opencode-build 600 UU in 486 s (failed (builder)); "), tail)
-        self.assertEqual(tail.count(" UU in "), 3)
+        tail = line[line.index("Top cost:"):]  # G-0713d (E39-40): no run is settled in this ledger, so the reserve rows stand apart
+        self.assertEqual(tail, "Top cost: no run of this slice is settled yet. Reserve rows apart (not settled, a held reserve and not a cost): 5 run(s), 822 UU reserved.")
 
     def test_votes_are_counted_from_the_lines_the_driver_prints_and_the_judge_runs_from_the_slice(self):  # Q-1459
         d = self.make()

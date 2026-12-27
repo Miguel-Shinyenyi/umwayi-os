@@ -142,6 +142,19 @@ def mark_out(root, name, day=None, until=None, now=None, window=None) -> bool:
     return isinstance(name, str) and _NAME.fullmatch(name) is not None and set_mark(root, LIMIT_FILE, "names", name, until, day, now, window)
 
 
+BODY_FILE = ".umwayi/builders-body-refused.json"  # G-0713e: {name: return epoch}; a builder the Bedrock proxy refused for the SIZE of its request (no usage limit)
+
+
+def mark_body_refused(root, name, until=None, now=None) -> bool:
+    """G-0713e (audit P1): the agent `name` is left out of the BUILDER draw until `until`. It is no usage limit: judges, guides and testers never read it."""
+    return isinstance(name, str) and _NAME.fullmatch(name) is not None and set_mark(root, BODY_FILE, "names", name, until, None, now, None)
+
+
+def body_refused(root, now=None) -> set:
+    """The agents left out of the builder draw by a body refusal that has not ended. Reads only."""
+    return live(read_until(root, BODY_FILE, "names"), _clock(None, now))
+
+
 PLATFORM_LIMIT_FILE = ".umwayi/platforms-at-limit.json"  # G-0705k (E37-13): a usage limit of one login is held by the platform and provider, whatever the model
 
 
@@ -295,6 +308,7 @@ def draw_gone(root, kind, now=None, loaded=None) -> set:
     try:
         gone = set(out_today(root, now=now))
         gone |= guides_blocked(root) if kind == "guide" else set()  # G-0524
+        gone |= body_refused(root, now) if kind == "builder" else set()  # G-0713e: a refused request body leaves the BUILDER draw only
         gone |= cooling(root, now)  # G-0575: every role
         gone |= platform_limited(root, loaded, now)  # G-0705k (E37-13)
         gone |= route_paused_names(root, now)  # G-0706a (NEW-A-01)
@@ -726,6 +740,33 @@ def eligible(root, kind, environ=None, now=None) -> list:
             continue
         out.append(a.name)
     return out
+
+
+def timeout_need(size) -> int:
+    """G-0713e (audit P5): the ONE figure of the timeout fit: 1.5 times the task size in minutes, rounded up. `goal approve` (umwayi/goal.py), the panel's
+    draw (`deploy/panelstep._fit_timeout`) and the redraw of a builder (`goalrun`) all read it."""
+    return -(-int(size) * 3 // 2)
+
+
+def timeout_low(root, names, need) -> list:
+    """G-0713e: the names of `names` that are builder candidates (`fits`) and whose timeout_minutes in agents.yaml is under `need`. Aliases of an agent
+    count as that agent. A name that is unknown, or no builder, is never low. Never raises."""
+    try:
+        from umwayi import agents
+        by = {a.name: a for a in agents.load(Path(root))}
+        by.update({old: a for a in by.copy().values() for old in a.aliases if old not in by})
+        return [n for n in names if n in by and by[n].timeout_minutes < need and fits(by[n], "builder")]
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError, ImportError):
+        return []
+
+
+def builder_helper_last(order, builder, helper_of) -> list:
+    """G-0713a (E39-14, e2e39: builder and tester both OpenCode while 22 agents were free): the testers of the builder's own helper go to the end of
+    the draw order, the others keep theirs. In the short case (only that helper is left) the order is as it was. G-0713e: the ONE decider; the panel's
+    draw and the redraw of a tester (`goalrun`) both call it. Pure."""
+    order = list(order)
+    mine = helper_of(builder)
+    return [n for n in order if helper_of(n) != mine] + [n for n in order if helper_of(n) == mine]
 
 
 LINE_INDEPENDENT = "Draw: tester independent: %s (builder helper %s, tester helper %s)."  # G-0681d (RB-25)

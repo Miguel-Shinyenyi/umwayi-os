@@ -48,6 +48,16 @@ from deploy import judgelog, notify, projects as pj, rootstate, safety, seed, sh
 from umwayi import amend, budget, fsutil, headroom, logbook, rolerotation, trouble
 from umwayi.errors import UmwayiError
 
+
+def _shadow_on(root) -> bool:
+    """G-0713e: True when the root's current module is Shadow mode (no owner to wait for). Closed: unreadable is False."""
+    try:
+        from umwayi import panelbackup
+        return panelbackup.shadow_on(root) is True
+    except Exception:  # noqa: BLE001
+        return False
+
+
 TOOL = str(Path(__file__).resolve().parent.parent)
 STOP_FLAG = "STOP"
 STATE_FILE = "driver-state.json"
@@ -88,6 +98,7 @@ MAX_PLAN_TRIES = 3  # how often one driver tries again to approve a plan both ju
 END_LINES_BEFORE_S = 300  # G-0711a (E38-42): the slice end lines are said before the late panel steps when the slice deadline is this near
 MAX_IDLE_VOTE_PASSES = 8  # G-0711a (E38-41): review passes of one slice, the one at the end ask included
 AMEND_EARLY_KEY = "amend_lane_early"  # G-0711d: the slice file key of the review lane's one run of the amendment lane
+LANE_PLAN_ROUNDS = 2  # E39-37: how many rounds a plan whose vote did not finish goes before the queue rows, then the queue is voted as before
 MAX_REVIEW_ROUNDS = 4  # G-0711a (E38-46): rounds of the review lane's steps in one pass, so new pull requests are read between queue rows
 REVIEW_GRACE_S = 120  # G-0711a: the review lane may run this long past the slice deadline to end its last vote
 REVIEW_WAIT_S = 3600  # the longest the steps after a slice wait for the review lane of that slice
@@ -177,6 +188,7 @@ VOTE_LINE = re.compile(r"Panel vote of .{1,200}?; ([0-9]{1,3}) asks?")
 MAX_RUN_ROWS = 5000
 SAME_PLATFORM_LINE = shadow.SAME_PLATFORM_START  # G-0709p2 (G-0402 ask 4), G-0711d: the one constant of deploy/shadow.py, so the counter and the line cannot drift
 LINE_APPLIED_NONE = "Amendments applied: none."
+LINE_ZERO = "Proof lines not printed this slice: %s. Checked and zero."  # G-0713d: `Amendments applied` is not named: its own line says `none`
 SEAT_SHOWN = 5
 STALE_DAYS = 14  # a goal with a stopped or failed task and no logbook event for this long is stale
 MAX_STOPS = 20  # goals stopped in one slice
@@ -336,6 +348,7 @@ class Driver:
         self.run_log, self.lane_busy, self.vote_asks, self.vote_count, self._loop_total = [], collections.Counter(), 0, 0, 0  # G-0705e: the slice end lines
         self.same_platform_votes = 0  # G-0709p2
         self._repairs_before = 0  # G-0711e: the repair lines the logbook held at the start of the slice
+        self._openq_filed = 0  # G-0712c: new open questions filed in this slice (the cap of 2)
         self.now = time.time  # the wall clock of a veto window; it is kept in a file, so it outlives a restart
         self.code_root = Path(__file__).resolve().parent.parent  # where this driver's own code was loaded from
         self.restart, self.started_head = _restart, None
@@ -1158,9 +1171,19 @@ class Driver:
             more = self.owner_causes_line(tasks, getattr(state, "task_reasons", None) or {})  # G-0702f (E36-19)
             if more:
                 self.out(f"Project {self.p.id}: {more}")
+            for text in self.open_question_lines():  # G-0712b: the open questions about the owner files, counted and listed
+                self.out(f"Project {self.p.id}: {text}")
             return line
         except Exception:  # noqa: BLE001
             return ""
+
+    def open_question_lines(self) -> list:
+        """G-0712b: the lines of `openq.lines` (heading `Open questions for you (owner files)` with the count, one line each). Never raises."""
+        try:
+            from umwayi import openq
+            return openq.lines(self.root)
+        except Exception:  # noqa: BLE001
+            return []
 
     OWNER_WHO = {  # G-0702f (E36-19): each `needs owner` reason word and who answers it in shadow mode (from the code named in docs/panel.md)
         "ask": "the panel votes; a named action (money, keys, publish, push to main) stays with the user",
@@ -1292,9 +1315,18 @@ class Driver:
             named = sum(int(s.get(name, 0)) for name in names) + sum(sec for _n, sec in extra)
             text += f", other {max(0, int(wall) - named)} s (of {int(wall)} s)"
         lane = self.review_phases()  # G-0711a (E38-47): the review lane ran in a program of its own, its phases are inside `review wait`
-        if lane:
-            text += "; review lane (inside review wait): " + ", ".join(f"{name} {sec} s" for name, sec in lane)
+        if lane:  # E39-41: the lane runs beside the loops, so its phases are the whole lane, not the part inside `review wait`
+            wall = self.review_wall()
+            text += "; review lane (whole lane" + (f", {wall} s" if wall else "") + "): " + ", ".join(f"{name} {sec} s" for name, sec in lane)
         return text
+
+    def review_wall(self) -> int:
+        """E39-41: seconds the review lane ran in this slice (from `REVIEW_PHASES_FILE`), 0 when it is not known."""
+        try:
+            data = json.loads((self.home / REVIEW_PHASES_FILE).read_text(encoding="utf-8"))
+            return int(data.get("wall") or 0) if str(data.get("slice")) == str(self.environ.get("UMWAYI_SLICE_ID")) else 0
+        except (OSError, ValueError, AttributeError, TypeError):
+            return 0
 
     def review_phases(self) -> list:
         """G-0711a (E38-47): (name, seconds) of the review lane in this slice, from `REVIEW_PHASES_FILE`; empty without it or for another slice."""
@@ -1311,6 +1343,7 @@ class Driver:
         """G-0711a (E38-47): the review lane adds its phase seconds to `REVIEW_PHASES_FILE` (one file per slice id). Never raises."""
         try:
             ph = getattr(self, "_phase_s", None) or {}
+            wall_now, self._lane_wall_s = int(getattr(self, "_lane_wall_s", 0) or 0), 0
             if not ph:
                 return
             path, slice_id = self.home / REVIEW_PHASES_FILE, str(self.environ.get("UMWAYI_SLICE_ID"))
@@ -1322,7 +1355,7 @@ class Driver:
             for name in PHASE_NAMES:
                 if ph.get(name):
                     total[name] = int(total.get(name, 0)) + int(ph[name])
-            fsutil.atomic_write(path, (json.dumps({"slice": slice_id, "phases": total}, sort_keys=True) + "\n").encode("utf-8"), 0o600)
+            fsutil.atomic_write(path, (json.dumps({"slice": slice_id, "phases": total, "wall": (int(old.get("wall") or 0) if str(old.get("slice")) == slice_id else 0) + wall_now}, sort_keys=True) + "\n").encode("utf-8"), 0o600)
         except Exception:  # noqa: BLE001  a figure for the log never stops the lane
             pass
 
@@ -1415,11 +1448,27 @@ class Driver:
             lines.append(f"Votes: {runs} judge runs for {self.vote_asks} asks in {self.vote_count} votes.")
         except Exception:  # noqa: BLE001
             pass
+        zero = []  # G-0713d (E39 reader C): the counters that were checked and are 0, said in one line so a reader sees they were not forgotten
         if getattr(self, "same_platform_votes", 0) > 0:  # G-0709p2 (G-0402 ask 4): votes where two judges of one platform sat
             lines.append(f"Same platform votes: {self.same_platform_votes} (both judges had to say yes).")
+        else:
+            zero.append("Same platform votes")
         repairs = self._repairs_now() - getattr(self, "_repairs_before", 0)  # G-0711e (guide G-0403 ask 1): repair lines of this slice, read from the logbook
         if repairs > 0:
             lines.append(f"Repairs: {repairs} (a task file ahead of the logbook; the logbook won).")
+        else:
+            zero.append("Repairs")
+        try:  # G-0712b: `Open questions: N` only when N is above 0
+            from umwayi import openq
+            said = openq.end_line(self.root)
+            if said:
+                lines.append(said)
+            else:
+                zero.append("Open questions")
+        except Exception:  # noqa: BLE001
+            pass
+        if zero:
+            lines.append(LINE_ZERO % ", ".join(zero))
         total = int(self._loop_total)
         if total > 0:
             for name in self.lane_names():
@@ -1459,6 +1508,7 @@ class Driver:
         self._phase_s, self._answer_turns = {}, (0, 0)  # G-0485: the seconds of each panel phase and the answers that got a turn
         self.run_log, self.lane_busy, self.vote_asks, self.vote_count, self._loop_total = [], collections.Counter(), 0, 0, 0  # G-0705e: counted again for each slice
         self._repairs_before = self._repairs_now()  # G-0711e
+        self._openq_filed = 0  # G-0712c
         if not getattr(self, "_out_noted", False):  # G-0705e (Q-1459): every line the driver prints is read once for the vote asks; the loops' lines are read in `_read`
             self._out_noted, plain = True, self.out
             self.out = lambda line="": (self.note_vote(line), plain(line))[1]
@@ -1649,6 +1699,10 @@ class Driver:
         self.helper_gaps()  # G-0681e (RA-4, RA-13)
         self.agent_results()  # G-0659: after the slice summary, the table of each agent's runs
 
+    def judge_names(self) -> list:
+        """G-0713a (E39-09): the roster of every judge draw, the project's panel first, then the other eligible judge agents of agents.yaml (`shadow.judge_roster`)."""
+        return shadow.judge_roster(self.root, self.p.panel)
+
     def amend_done_early(self) -> bool:
         """G-0711d (E38-44): True when the review lane already ran the amendment lane in this slice (the lane is a program of its own, so the mark
         is in the slice file `judgeslice` keeps). Read only."""
@@ -1664,7 +1718,14 @@ class Driver:
         after a backup. One fixed line per step. A fault never stops the panel steps."""
         try:
             from deploy import amendlane
-            amendlane.run(self.root, list(self.p.panel), today=self.today(), out=self.out)
+            amendlane.run(self.root, self.judge_names(), today=self.today(), out=self.out)
+        except Exception:  # noqa: BLE001
+            pass
+        try:  # G-0712c: the trigger of the open questions for the owner files; at most 2 new ones in a slice, nothing waits
+            from deploy import openqlane
+            before = getattr(self, "_openq_filed", 0)
+            self._openq_filed = before + len(openqlane.run(self.root, self.judge_names(), self.today(), out=self.out,
+                                                           cap=openqlane.MAX_PER_SLICE - before))
         except Exception:  # noqa: BLE001
             pass
 
@@ -1731,8 +1792,13 @@ class Driver:
         """What the panel does, in the order of the steps after a slice. An error changes nothing: it is said."""
         try:
             self.__dict__.setdefault("_phase_s", {})
+            lane_from = self.mono()  # E39-41: the wall time of this lane pass
+            self._lane_attempted = set()
+            self._lane_plan_rounds = {}
             for _round in range(MAX_REVIEW_ROUNDS):  # G-0711a (E38-46): a pull request opened while the queue is voted is read before the next queue row
                 self._lane_pulls = self.open_pull_numbers()
+                for waiting in self._lane_attempted & self._lane_pulls:  # E39-37: a plan voted in the last round that still has no row
+                    self._lane_plan_rounds[waiting] = self._lane_plan_rounds.get(waiting, 0) + 1
                 self._in_review_lane = True
                 self.vote_early()
                 self._timed("pull requests", lambda: (self.judge_new(), self.merge_judged()))  # G-0711a (E38-47): timed for the `Panel phases` line
@@ -1744,6 +1810,7 @@ class Driver:
         except Exception:  # noqa: BLE001  the review lane never ends a slice
             self.out(f"Project {self.p.id}: the review lane met an error. Nothing more was done in it.")
         finally:
+            self._lane_wall_s = int(self.mono() - lane_from) if "lane_from" in locals() else 0
             self.save_review_phases()
 
     def open_pull_numbers(self) -> set:
@@ -1764,7 +1831,13 @@ class Driver:
         first (pull requests, then plans, then the queue). False outside the lane."""
         if not getattr(self, "_in_review_lane", False):
             return False
-        return bool(self.open_pull_numbers() - getattr(self, "_lane_pulls", set()))
+        now = self.open_pull_numbers()
+        if now - getattr(self, "_lane_pulls", set()):
+            return True
+        # E39-37 (e2e39: two plans whose vote lost a judge to the logbook lock waited 15 to 17 minutes while 13 queue rows voted first): a plan
+        # voted in this round that still has no vote row goes before the next queue row, in the next round, at most LANE_PLAN_ROUNDS times
+        rounds = getattr(self, "_lane_plan_rounds", {})
+        return any(p.startswith("plan:") and rounds.get(p, 0) < LANE_PLAN_ROUNDS for p in now & getattr(self, "_lane_attempted", set()))
 
     def review_beside(self, env=None) -> bool:
         """Start the panel's steps in a process of their own, so the loops go on. False when one is still going or
@@ -2407,7 +2480,7 @@ class Driver:
                 if also:
                     more["also"] = also  # G-0538: the guide of the goal record sits out as well
                 jl = judgelog.JudgeLog(self.out)
-                what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **kw, **more,
+                what = (plan or panelstep.plan)(str(self.root), goal, guide, self.judge_names(), **kw, **more,
                                                 **({"run": jl.run, "recheck_ok": self.vote_time_ok} if plan is None else {}))
                 jl.summary(f"goal {goal}")
                 asked = jl.asks if plan is None else None
@@ -2609,7 +2682,7 @@ class Driver:
             def vote_plan(goal, guide, rc, also=(), out=None):
                 out = out or self.out  # G-0696b (S3-19): a vote that runs beside another keeps its lines in its own `out` (deploy/votepool.py)
                 jl = judgelog.JudgeLog(out)  # G-0385 (Q-1129): what each judge did is said, for the default judge run only
-                what = (plan or panelstep.plan)(str(self.root), goal, guide, list(self.p.panel), **dict(kw, out=out), **more_of(guide, also),
+                what = (plan or panelstep.plan)(str(self.root), goal, guide, self.judge_names(), **dict(kw, out=out), **more_of(guide, also),
                                                 **({"run": jl.run, "recheck_ok": rc} if plan is None else {}))
                 out(panelstep.plan_verdict_line(str(self.root), goal, what))  # G-0538, G-0653: one line, the verdict and where the plan went
                 jl.summary(f"goal {goal}")
@@ -2623,7 +2696,7 @@ class Driver:
                 out = out or self.out  # G-0696b (S3-19)
                 jl = judgelog.JudgeLog(out)
                 more = {"builders": tuple(self.p.builders)} if getattr(self.p, "builders", ()) and answer is None else {}  # G-0437
-                what = (answer or panelstep.answer)(str(self.root), goal, task, builder, list(self.p.panel), **dict(kw, out=out), **more,
+                what = (answer or panelstep.answer)(str(self.root), goal, task, builder, self.judge_names(), **dict(kw, out=out), **more,
                                                     **({"run": jl.run, "recheck_ok": rc} if answer is None else {}))
                 jl.summary(f"goal {goal} task {task}")
                 if auto and what == "answered_yes":
@@ -2765,6 +2838,7 @@ class Driver:
                 for e in vfaults:
                     self.out(LINE_VOTE_FAULT % ("plan", type(e).__name__))
                 for (g, gd, a), what in zip(plan_batch, ran):
+                    self.__dict__.setdefault("_lane_attempted", set()).add(f"plan:{g}")  # E39-37
                     if what is votepool.FAULT:
                         continue
                     if what is votepool.SKIPPED:
@@ -2787,7 +2861,7 @@ class Driver:
                 jl = judgelog.JudgeLog(self.out)
                 kwq = {"time_ok": lambda: self.vote_time_ok() and not self.pull_waits_in_lane(), "hard_ok": self.vote_before_deadline,
                        "skipped": lambda row_id, word: self.skip_say("queue", row_id, word)}
-                panelstep.queue_decisions(str(self.root), author, list(self.p.panel), when=None, out=self.out, environ=self.environ,
+                panelstep.queue_decisions(str(self.root), author, self.judge_names(), when=None, out=self.out, environ=self.environ,
                                           auto=auto, run=jl.run, **kwq)
                 jl.summary("the queue decisions")
             elif do_rest and queue_why != "not_auto":  # G-0538: a decision row that waits says why the panel did not take it
@@ -3021,7 +3095,7 @@ class Driver:
     def seated(self, author) -> bool:
         """True when the author is one of the panel, or of the same helper as one of the panel (the guide and the builder
         share the Claude Code seat). The member of that helper sits out and the two others judge."""
-        return shadow.seat_of(self.root, author, list(self.p.panel)) is not None
+        return shadow.seat_of(self.root, author, self.judge_names()) is not None
 
     def panel_ok(self) -> bool:
         """True when the project's panel is one agent each of Claude Code, Muse Code and OpenCode in the root's agents.yaml.
@@ -3444,7 +3518,7 @@ class Driver:
                                                              environ=self.environ, **kw)
                     else:  # no window open at this head (an older window is dropped: the change is judged again)
                         jl = judgelog.JudgeLog(step_out, inner=shadow._code_run)  # G-0385: the merge step's judges are said too
-                        result = (merge or panelstep.merge)(str(self.root), number, builder, list(self.p.panel),
+                        result = (merge or panelstep.merge)(str(self.root), number, builder, self.judge_names(),
                                                             goal, task, shadow_file=file, out=step_out,
                                                             environ=self.environ, start_fix=True,
                                                             needed=self.p.panel_after, defer=True, fix_waits=True,
@@ -3544,7 +3618,7 @@ class Driver:
                     else:  # no window open at this head (an older window is dropped: the change is judged again)
                         result = (merge or panelstep.merge)(str(self.root), number,
                                                            latest[number].get("builder") or shadow.OUTSIDE_BUILDER,
-                                                           list(self.p.panel), "outside", f"pr-{number}",
+                                                           self.judge_names(), "outside", f"pr-{number}",
                                                            shadow_file=file, out=self.out, environ=self.environ,
                                                            start_fix=False, needed=self.p.panel_after, defer=True,
                                                            votes_file=self.home / shadow.VOTES, day_left=day_left,
@@ -3650,7 +3724,8 @@ class Driver:
                     done += 1
                 else:
                     self.out(f"Project {self.p.id}: pull request #{number} is merged on GitHub, but goal {goal} task {task} could not be "
-                             "recorded as merged (no Yes rule for panel_merged, or the commit is not on the local main). It waits for the owner.")
+                             "recorded as merged (no Yes rule for panel_merged, or the commit is not on the local main). "
+                             + (panelstep.WAIT_SHADOW if _shadow_on(self.root) else panelstep.WAIT_OWNER))  # G-0713e (E39-43)
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: merged pull requests could not be looked for.")
         return done
@@ -3707,11 +3782,11 @@ class Driver:
                 if (running or shadow.ci_running)(str(self.root), number) is not True:
                     continue  # the checks have ended (or cannot be read): the usual steps take it
                 if early is None:
-                    read = shadow.judge_early(str(self.root), number, builder, list(self.p.panel),
+                    read = shadow.judge_early(str(self.root), number, builder, self.judge_names(),
                                               self.home / shadow.VOTES, out=self.out, day_left=day_left,
                                               plan_files=scope)
                 else:
-                    read = early(str(self.root), number, builder, list(self.p.panel),
+                    read = early(str(self.root), number, builder, self.judge_names(),
                                  self.home / shadow.VOTES, out=self.out)
                 if read is not None:
                     done += 1
@@ -3764,11 +3839,11 @@ class Driver:
                     self._write_json(OUTSIDE_ASKED, told)
                     return 1
                 if judge is None:
-                    row = shadow.judge_outside(str(self.root), number, list(self.p.panel), file, out=self.out,
+                    row = shadow.judge_outside(str(self.root), number, self.judge_names(), file, out=self.out,
                                                environ=self.environ, votes_file=self.home / shadow.VOTES,
                                                day_left=day_left, **kw)
                 else:
-                    row = judge(str(self.root), number, list(self.p.panel), file, out=self.out,
+                    row = judge(str(self.root), number, self.judge_names(), file, out=self.out,
                                 environ=self.environ, votes_file=self.home / shadow.VOTES, **kw)
                 if row is None:
                     continue  # unreadable: no judge ran, the next outside pull request is looked at
@@ -3807,10 +3882,10 @@ class Driver:
                     continue
                 kw = {} if self.post is None else {"post": self.post}
                 if judge is None:
-                    shadow.judge(str(self.root), number, builder, list(self.p.panel), file, out=self.out,
+                    shadow.judge(str(self.root), number, builder, self.judge_names(), file, out=self.out,
                                  environ=self.environ, votes_file=self.home / shadow.VOTES, day_left=day_left, **kw)
                 else:
-                    judge(str(self.root), number, builder, list(self.p.panel), file, out=self.out,
+                    judge(str(self.root), number, builder, self.judge_names(), file, out=self.out,
                           environ=self.environ, votes_file=self.home / shadow.VOTES, **kw)
                 done += 1
             if done < MAX_JUDGED:  # Q-0463: the loop's own first, then at most one outside pull request per pass

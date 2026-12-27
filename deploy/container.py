@@ -778,6 +778,8 @@ def signin_report(project, environ, which=None, run=_run, capture=None, fallback
             # worked in this slice, so it is signed in for the panel, as the owner put it back in work.
             lines.append(f"project {project.id}: helper {name}: assumed signed in (login files present, credentials import ok; no status command, so the sign in probe has not proven it yet).")  # G-0686d (R1-09)
             signed += 1
+        elif state is None and not clienable.state(name, environ)[0]:  # G-0713d (E39-18): kimi and amp are off by default: they are never probed, so the line must not promise a probe
+            lines.append(f"project {project.id if project is not None else ''}: helper {name}: installed, off by default ({UNCHECKED}: no status command, and it is not probed), so it sits out.")
         elif state is None:
             if name in panel_helpers:
                 unchecked += 1
@@ -828,6 +830,7 @@ SIGNIN_UNREAD_LINE = "project %s: Sign-in check: the agents file could not be re
 SIGNIN_NOT_PLACED_LINE = "project %s: Sign-in check: the agents file is not placed yet (the seed step places it), the probes run after the seed step"  # G-0666c (e2e31 F2): the early check before the seed is not a fault
 REFUSED_ENV = "UMWAYI_LOGIN_REFUSED"  # G-0666c: the container tells the driver which CLIs had their login files refused at the copy: `agy=symlink,grok=too_many` or `-`
 SIGNIN_REFUSED_LINE = "project %s: Sign-in check: %s login files refused: %s (a copy fault, not a sign in problem; no sign in is asked of the owner for it)"
+SIGNIN_OFF_LINE = "project %s: Sign-in check: %s switched off (not probed, not counted, no sign in is asked)"  # G-0713d (E39-18)
 SIGNIN_ABSENT_LINE = "project %s: Sign-in check: %s not installed%s (not probed)"
 HERMES_HASH_WORDS = " (installer hash changed)"  # G-0666c (e2e31 F7)
 
@@ -880,6 +883,13 @@ def signin_lines(project, states, by_cli, out, refused=None, absent=(), said=Non
         if cli in refused:  # G-0666c (e2e31 F1): the copy was refused, so no probe can say anything about a sign in
             out(SIGNIN_REFUSED_LINE % (project.id, cli, refused[cli]))
             continue
+        try:  # G-0713d (E39-18): a helper the owner switched off was said to sit out at the start; it is not probed, so the check says so once and not `not known`
+            from umwayi import clienable
+            if cli in clienable.CLIS and not clienable.is_on(cli) and cli not in states:
+                out(SIGNIN_OFF_LINE % (project.id, cli))
+                continue
+        except Exception:  # noqa: BLE001
+            pass
         if cli in absent:  # G-0666c (e2e31 B2): one word for a helper whose program is not in the image
             out(SIGNIN_ABSENT_LINE % (project.id, cli, HERMES_HASH_WORDS if cli == "hermes" and hermes_hash_changed() else ""))
             continue
@@ -1254,6 +1264,10 @@ def panel_short_line(project_id, signed: int, unchecked: int = 0, platforms=None
     the old three when None). A panel helper with no status command (OpenCode) is named as not checked: it is neither counted as
     signed in nor said to be out."""
     platforms = tuple(platforms) if platforms else PANEL_HELPERS
+    off = sorted(n for n, w in (sits_out or {}).items() if w == "off")  # G-0713d (E39-18): a platform the owner switched off is not part of the sentence that asks for a helper of it
+    if off:
+        platforms = tuple(p for p in platforms if p not in off)
+        sits_out = {n: w for n, w in sits_out.items() if w != "off"}
     need = f"the panel needs one helper each of {_and(platforms)}"
     if sits_out:  # G-0674a: the same words in every line that names a helper that does not sit (a log said usage check failed, not known and switched off for one helper)
         need += "; sitting out: " + ", ".join(f"{n} ({w})" for n, w in sorted(sits_out.items()))

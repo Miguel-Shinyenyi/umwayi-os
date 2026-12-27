@@ -364,6 +364,10 @@ class Proxy:
         """Q-1449 (E36-35): ONE line per refused request body, so the Modal log shows the cause without Aider's own output: `Bedrock proxy refused body: status 413, N bytes, limit M bytes, model X`. Numbers and the model id only: no body text and no key."""
         size = f"{got} bytes" if isinstance(got, int) and got >= 0 else "size unknown"
         self.log(f"Bedrock proxy refused body: status {status}, {size}, limit {cap} bytes, model {model}")
+        if status == 413:  # G-0713d (E39-45): the summary line counts the refusals too, with the largest body
+            with self.lock:
+                self._largest_413 = max(getattr(self, "_largest_413", 0), got if isinstance(got, int) and got > 0 else 0)
+            self.count_other(413, "body over cap")
 
     def call_label(self, number, run=None, label=None):
         """G-0613: `Bedrock proxy: YYYY-MM-DD HH:MM:SS call N` (G-0680e: the tag of the other lines and the date; N unique in this process, taken when the call was reserved) and the run word when the caller sent one."""
@@ -436,7 +440,9 @@ class Proxy:
         with self.lock:
             calls, since, other = self._fold["calls"], self._fold["since"], self._fold["other"]
             self._fold = {"since": None, "calls": {}, "other": {}}
-        extra = "".join(f"; {n} answered {st} ({src})" for (st, src), n in sorted(other.items()))
+        with self.lock:
+            largest, self._largest_413 = getattr(self, "_largest_413", 0), 0
+        extra = "".join(f"; {n} answered {st} ({src}{f', largest body {largest} bytes' if st == 413 and largest else ''})" for (st, src), n in sorted(other.items()))
         if not calls:
             if other:
                 now = self.clock()

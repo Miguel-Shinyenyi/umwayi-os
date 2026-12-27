@@ -97,6 +97,8 @@ PLAN_OWNER_REASONS = ("shadow_not_enough", "approve_refused", "needs_person", "g
 
 LINE_PLAN_PANEL = "Panel: the plan of goal %s waits for the next panel vote (%s), no user in shadow mode. %s"  # G-0679a
 LINE_ANSWER_PANEL = "Panel: goal %s task %s waits for the next panel vote, no user in shadow mode."  # G-0679a
+WAIT_OWNER = "It waits for the owner."
+WAIT_SHADOW = "The panel decides next."  # G-0713d (E39-43): shadow mode has no owner to wait for
 SHADOW_NO_NOTICE = ("shadow_not_enough", "judge_silent", "judges_split")  # G-0666b: reasons the panel itself settles later; no message in shadow mode
 
 
@@ -701,6 +703,7 @@ def _task_plan_files(root, goal: str, task: str) -> list | None:
     return [f for f in files if isinstance(f, str) and f]
 
 
+LINE_REASK_SOURCES = "Panel: judge %s is asked once more: its accept named no usable research (%s). This is the one re-ask for the Sources line."  # G-0713a (E39-17)
 LINE_UNCLEAR = "Panel: judge {agent} gave no verdict line, counted as an abstention (unclear), another helper is asked in its place."  # G-0681d (RC-09): never a reject
 LINE_READ = "Panel: judge {agent} gave no verdict line, read as {verdict} from its words."
 ALWAYS_VERDICT = "Always end with one verdict line, even when unsure."
@@ -866,6 +869,8 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
         ok, line = research.check_reply(root, reply, topic, today, os.environ)
         if ok:
             return reply
+        if out is not None:  # G-0713a (E39-17: u-codex asked twice on 3 of 4 plans, no line said why): a judge with a verdict is asked again only with this line
+            out(LINE_REASK_SOURCES % (agent, line.split(". ")[0].rstrip(".")))
         again = run(str(root), agent, research.put_in(prompt, "Your last answer was refused: " + line))
         got = panel.parse_verdict(again, n)
         if got is None or got.verdict != panel.ACCEPT or research.check_reply(root, again, topic, today, os.environ)[0]:
@@ -1179,7 +1184,9 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
         sets = [(p.id, _task_budget(root, p, task_uu)) for p in packets_now]
         per_task = tuple(f"{i}={uu}" for i, (uu, _n, _c, _v) in sets)
         goal_uu = sum(uu for _i, (uu, _n, _c, _v) in sets)
-        budget_lines = [taskuu.log_line(goal, i, uu, n, c, task_uu, v) for i, (uu, n, c, v) in sets]
+        from umwayi import budget as _budget
+        open_now = _budget.open_mode(Path(root))  # G-0713d (E39-21): in open mode the line says the figure is no limit
+        budget_lines = [taskuu.log_line(goal, i, uu, n, c, task_uu, v, open_now) for i, (uu, n, c, v) in sets]
         mine = gs.read_goal(Path(root), goal)
         # the turn goes on from the helpers of the last task of the newest goal (its own, when its tasks took turns)
         if template is None:
@@ -1197,7 +1204,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
                 out(none)
         builders = roleseats.pool(root, "builder", builders)  # G-0447: every helper that is on and can write takes part
         testers = roleseats.pool(root, "tester", testers)  # G-0447: every helper that is on and can read takes part
-        need = -(-max(p.size for p in packets_now) * 3 // 2) if packets_now else 0  # the same figure `goal approve` checks (umwayi/goal.py)
+        need = roleseats.timeout_need(max(p.size for p in packets_now)) if packets_now else 0  # the same figure `goal approve` checks (umwayi/goal.py)
         builders = _fit_timeout(root, builders, need, out)  # G-0599: skipped before approval is asked, never when all would be
         # G-0606: only the BUILDER's timeout is checked by `goal approve` (umwayi/goal.py), so testers are never skipped on it: e2e28 skipped
         # every tester and guide whose timeout is 10 minutes and the draw saw a handful of names.
@@ -1235,6 +1242,7 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
             turn = [(t, w) for t, w in turn if w is not None]
             _say_short(root, "tester", [t for t, _w in turn], helper_of, out)  # G-0710c
             t_order, tester_repeat = rolerotation.order([t for t, _w in turn], held.get("tester"), helper_of)  # G-0439: the repeat line only when no other candidate was left
+            t_order = builder_helper_last(t_order, builder, helper_of)  # G-0713a (E39-14)
             turn = [next(t for t in turn if t[0] == n) for n in t_order][:TESTER_TRIES]  # G-0504: the next testers in the draw's order (a refused one passes to the next), then the last one as the fall back
             why = ""
             bad_testers = set()  # G-0677p: a tester whose agent check did not pass is not tried again for this builder
@@ -1319,17 +1327,17 @@ def roles_words(builders, testers) -> str:
 _FIT_SAID = set()  # G-0614: one skip line per slice for an identical result
 
 
+builder_helper_last = roleseats.builder_helper_last  # G-0713e: one decider, in umwayi/roleseats.py
+
+
 def _fit_timeout(root, names, need, out):
     """G-0599: the names whose timeout_minutes in agents.yaml is at least `need` (1.5 times the largest task), one
     `Draw: NAME skipped: ...` line for each other one. When every name would go, or nothing can be read, the list is
     returned as it is: the approval refuses as before. Never raises."""
     try:
-        from umwayi import agents
         names = tuple(dict.fromkeys(names or ()))  # G-0614: a name listed twice counts once
-        by = {a.name: a for a in agents.load(root)}
-        by.update({old: a for a in by.copy().values() for old in a.aliases if old not in by})
         # G-0614: only a builder candidate is named (a reader or a guide row is no builder, so it is no skip)
-        low = [n for n in names if n in by and by[n].timeout_minutes < need and roleseats.fits(by[n], "builder")]
+        low = roleseats.timeout_low(root, names, need)  # G-0713e: the one function of the fit
         if not low or len(low) == len(names):
             return names
         key = (tuple(low), need)
@@ -1429,7 +1437,8 @@ class _Args:
 
 REVOTE_LINE = "Panel revote: judge {silent} was silent; {seat} sits in for it (round 2 of the {what} vote)."
 REVOTE_NONE = "Panel revote: no judge of another platform can sit in; the owner decides."
-REVOTE_NONE_SHADOW = "Panel revote: no judge of another platform can sit in; the vote waits for the next slice and the panel keeps trying (shadow mode, no user)."  # G-0666b
+REVOTE_NONE_SHADOW = "Panel revote: no judge of another helper can sit in; the vote waits for the next slice and the panel keeps trying (shadow mode, no user)."  # G-0666b, G-0713e: helper level
+REVOTE_NONE_SHADOW_AGENT = "Panel revote: no judge of another agent can sit in (helpers are short, the seat is drawn by agent); the vote waits for the next slice and the panel keeps trying (shadow mode, no user)."  # G-0713e (E39-07)
 
 
 def _no_user(root) -> bool:
@@ -1499,7 +1508,15 @@ def _say_no_seat(root, out) -> None:
             return
     except Exception:  # noqa: BLE001
         pass
-    out(REVOTE_NONE_SHADOW)
+    out(REVOTE_NONE_SHADOW_AGENT if _helpers_short(root) else REVOTE_NONE_SHADOW)
+
+
+def _helpers_short(root) -> bool:
+    """G-0713e (E39-07): True when the judge seat is drawn by agent (`roleseats.short_line`: the free agents are all of one helper). Closed: unreadable is False."""
+    try:
+        return roleseats.short_line(root, "judge", roleseats.eligible(root, "judge"), needsyou._platforms(root).get) is not None
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _defer_cause(root, roles) -> str:
@@ -1868,7 +1885,8 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
         keep("approve_refused")
         return _plan_owner(root, goal, roles, first, second, round_n, "approve_refused",
                            "Both judges accept, but it was not approved (the lines above say why: no Yes rule for "
-                           "panel_approve, no_template, or the approval was refused). It waits for the owner.", when, out, environ, post, "approve")
+                           "panel_approve, no_template, or the approval was refused). "
+                           + (WAIT_SHADOW if panelbackup.shadow_on(root) else WAIT_OWNER), when, out, environ, post, "approve")
     if what == "approve" and _ask(root, "panel_approve", goal, None, when):
         keep("needs_person")
         return _plan_owner(root, goal, roles, first, second, round_n, "needs_person",

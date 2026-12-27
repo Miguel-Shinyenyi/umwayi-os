@@ -583,7 +583,10 @@ class EveryCliTests(Base):
                     fake_program(self.bin, name, code)
                     text = "\n".join(self.report({"CLAUDE_CODE_OAUTH_TOKEN": "tok"})["lines"])
                     if status is None:
-                        self.assertIn(f"helper {name}: installed, sign_in_unchecked", text)
+                        if name in ("kimi", "amp"):  # G-0713d: off by default, so the line says so; it is still installed and sign_in_unchecked
+                            self.assertIn(f"helper {name}: installed, off by default (sign_in_unchecked: no status command, and it is not probed), so it sits out.", text)
+                        else:
+                            self.assertIn(f"helper {name}: installed, sign_in_unchecked", text)
                         self.assertFalse((self.bin / "calls.txt").exists(), "nothing runs for a CLI with no status command")
                     elif code == 0:
                         self.assertIn(f"helper {name}: signed in.", text)

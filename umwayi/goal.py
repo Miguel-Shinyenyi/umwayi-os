@@ -64,6 +64,7 @@ from umwayi import scribe
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 OK, NO, ASK, USAGE = 0, 2, 3, 64
+RECORD_RETRY_S = 3  # G-0713c (E39-32): the wait before a plan that ended on `record` (the logbook lock) is run once more on the same goal
 NOT_A_TERMINAL = ("This is an owner command: it needs a terminal on standard input and output, so it was refused "
                   "and nothing changed (exit 2).")
 NOT_LOGGED = ("The panel's Yes to this action was not given: it could not be logged ({why}), so the rules answer "
@@ -292,6 +293,16 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
                 raise Refused(f"{str(e).rstrip('.')}. Nothing was made.") from None
         ctx.say(f"Goal {goal} made. The guide {guide} plans it now.")
         o = gr.run_plan(env, goal)
+        if o.exit != OK and o.word == "record":
+            # G-0713c (E39-32, e2e39 G-M0148: "planned" in 1 s, then `refused (record)`, the guide never asked, the goal id used): the logbook lock ended the plan
+            # before it began. Once more, on the same goal, after a short wait; no new goal id is made for the same row.
+            ctx.say(f"Goal {goal}: the plan could not write its record (logbook lock). It is tried once more on this goal, in this pass; no new goal is made.")
+            try:
+                gr.remove_plan_worktree(env, goal)
+            except Exception:  # noqa: BLE001  a leftover worktree is a note, the retry goes on
+                pass
+            env.sleep(RECORD_RETRY_S)
+            o = gr.run_plan(env, goal)
     if o.exit == OK and _panel_decides_plan(ctx, goal):  # G-0635: the wording follows the panel's state
         ctx.say(f"Goal {goal} has a plan that waits for the panel, which decides first. Read it with: umwayi goal show {goal}")
         _print_show(ctx, goal)
@@ -886,6 +897,41 @@ def _twin_in_work(ctx, row, planned, others):
     return None
 
 
+def _file_holder(ctx, row, planned, opened):
+    """G-0713c (E39-31, e2e39: the third ask made G-M0149 and G-M0150 as NEW goals on `umwayi/gapfeed.py`, a file that four open goals held; no plan can add a
+    task to an open goal, so the new goal only waited behind them): for a gap row, `(goal, files)` of the first OPEN goal (a task queued, running or in
+    review, or a plan made in this pass for another gap row and not refused) that changes a file the stuck task of the row changes, the goal of the
+    stuck task itself left out, else None. The row is held until that goal merges or parks (the loop's overlap rule orders goals by file, so a second goal
+    on the same file would only wait). Reads only; a row or a task that cannot be read has no holder."""
+    try:
+        named = _row_task(row)
+        if named is None:
+            return None
+        from umwayi import goalfiles
+        mine = goalfiles.counted(set(gp.packet_from_dict(gs.read_task(ctx.root, *named)["packet"]).files))
+        if not mine:
+            return None
+        found = goalfiles.plan_overlap_of(ctx.root, named[0], mine, gs.view(ctx.root))
+        if found:
+            return found[0]
+        for other in opened:  # a goal planned in this pass from another gap row: its plan is not approved yet, so it has no task and the view does not see it
+            if other.id == row.id or gapfeed.MARK not in other.title:
+                continue
+            for name, g in planned.get(other.id, []):
+                if name == named[0] or g.get("refused") or g.get("stopped") or _goal_word(ctx, name) in ("merged", "stopped"):
+                    continue
+                theirs = goalfiles.counted({f for p, _t in _packets(ctx, name) for f in p.files}) or set()
+                hit = goalfiles.overlap(sorted(mine), theirs) or goalfiles.overlap(sorted(theirs), mine)
+                if hit:
+                    return name, hit[:3]
+        return None
+    except Exception:  # noqa: BLE001  a holder that cannot be read holds nothing
+        return None
+
+
+_HOLD_SAID: dict = {}  # (root, row, goal) -> said: one line per row and holder
+
+
 ROW_ORDER_LINE = "Goal creation: row pick order: %s. Rule: gap rows first, the row that holds most tasks first, then the oldest."
 _ROW_ORDER_SAID: set = set()  # (root, ids) said in this process: a changed order is said again, the same one once
 MAX_ROW_ORDER = 8
@@ -999,6 +1045,14 @@ def _next_row(ctx, sweep=False):
             if key not in _TWIN_SAID:
                 _TWIN_SAID[key] = True
                 ctx.say(f"Goal creation: row {row.id} waits: row {twin} has the same cause and the same files, and a goal of it is in work.")
+            continue
+        holder = _file_holder(ctx, row, planned, opened) if gapfeed.MARK in row.title else None  # G-0713c (E39-31)
+        if holder is not None:
+            key = (str(ctx.root), row.id, holder[0])
+            if key not in _HOLD_SAID:
+                _HOLD_SAID[key] = True
+                ctx.say(f"Goal creation: row {row.id} waits: goal {holder[0]} still changes {', '.join(holder[1])}, which the stuck task of this row changes. "
+                        "No second goal is made on that file; the row is planned when that goal merges or parks.")
             continue
         if counted and _round_waits(ctx, row, counted, cap):  # G-0652: no round 2 seconds after a refusal with nothing changed
             continue
@@ -1511,7 +1565,7 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
             raise Refused("--keep must name tasks of the plan. Nothing changed.")
         if not kept:
             raise Refused("No task would be kept. Nothing changed.")
-        need = -(-max(p.size for p in kept) * 3 // 2)
+        need = roleseats.timeout_need(max(p.size for p in kept))
         if b.timeout_minutes < need:
             raise Refused(f"The builder's timeout_minutes in agents.yaml is {b.timeout_minutes}; the largest task "
                           f"needs at least {need} (1.5 times its size). Nothing changed.")
@@ -1520,9 +1574,9 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
             pair = pairs[i % len(pairs)]
             if pair is pairs[0]:
                 continue
-            if pair["agent"].timeout_minutes < -(-p.size * 3 // 2):
+            if pair["agent"].timeout_minutes < roleseats.timeout_need(p.size):
                 raise Refused(f"The builder {pair['builder']} has a timeout_minutes in agents.yaml of "
-                              f"{pair['agent'].timeout_minutes}; task {p.id} needs at least {-(-p.size * 3 // 2)} "
+                              f"{pair['agent'].timeout_minutes}; task {p.id} needs at least {roleseats.timeout_need(p.size)} "
                               "(1.5 times its size). Nothing changed.")
             task_turns[p.id] = {k: v for k, v in pair.items() if k != "agent"}
         if any(k not in [p.id for p in kept] for k in per_task_override):
@@ -2376,6 +2430,13 @@ def _goal_word(ctx, goal):
         return "unknown"
 
 
+def _state_word(ctx, goal):
+    """G-0713d (E39-34): the goal state of the report header. In shadow mode a `waiting` goal waits for a task that the panel answers, so the word says
+    it is answered by the panel and that nothing is asked of the user (the line of `_needs_you_lines` says the same). Elsewhere the plain word."""
+    word = _goal_word(ctx, goal)
+    return word + " (answered by the panel, nothing is asked of you)" if word == "waiting" and _shadow_run(ctx) else word
+
+
 CONFIG_UNREADABLE_NOTE = "umwayi.json cannot be read, so every path counts as private"
 
 
@@ -2783,7 +2844,7 @@ def report_lines(ctx, goal):
     g = gs.read_goal(ctx.root, goal)
     lines = [f"# Report of goal {goal}", "",
              f"Goal ({g['length']} characters, the owner's text): {g['text']}", "",
-             f"State: {_goal_word(ctx, goal)}. Guide {g['guide']}, builder {_ran_word(g['builder'], (_last_ran(ctx, goal) or {}).get('builder'))}, "
+             f"State: {_state_word(ctx, goal)}. Guide {g['guide']}, builder {_ran_word(g['builder'], (_last_ran(ctx, goal) or {}).get('builder'))}, "
              f"tester {_ran_word(g['tester'], (_last_ran(ctx, goal) or {}).get('tester'))}.", ""]
     needs, review, causes = [], [], _causes(ctx)
     bases = _start_bases(ctx, goal)

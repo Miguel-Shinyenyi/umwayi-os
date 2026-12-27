@@ -413,7 +413,16 @@ LINE_LOCK_RETRY = "Panel judge %s: the run lock was busy, so it is started once 
 LINE_LOCK_HOLDER = "Panel judge %s: the run lock is held by %s."  # G-0681d: said once per ask that is refused, with the note the holder left
 LOCK_WORDS = "holds the run lock"  # the words of umwayi/runlock.py BUSY_REASON, in the refusal of `agent run`
 _HOLDER = re.compile(r"Held by: ([^\n]{1,120}?)\.(?:\n|$)")
-LOGBOOK_HOLDER = re.compile(r"\((PID [0-9]{1,10}(?:, step [a-z_]{1,20})?)\) holds the logbook lock")  # E37-11: the holder of a busy logbook lock, from the refusal text
+LOGBOOK_HOLDER = re.compile(r"\((PID [0-9]{1,10}(?:, step [a-z_]{1,20})?(?:, command [a-z][a-z0-9_-]{0,15})?)\) holds the logbook lock")  # E39-38: T3 added ", command WORD" to the holder text
+HOLD_NOTE = re.compile(r"logbook: the lock was held ([0-9]{1,5}\.[0-9]) s by ([a-z_]{1,20}) \((PID [0-9]{1,10}(?:, command [a-z][a-z0-9_-]{0,15})?)\)")  # E39-38: the hold line of a child command, on its error stream  # E37-11: the holder of a busy logbook lock, from the refusal text
+
+
+def _say_hold(seconds, step, who) -> None:
+    """E39-38: one fixed line in the run log for a logbook lock a child command held over the note limit: seconds, step, PID and command."""
+    try:
+        SAY(f"Logbook: the lock was held {seconds} s by {step} ({who}).")
+    except Exception:  # noqa: BLE001  a note never changes a run
+        pass
 
 
 def lock_busy(p) -> bool:
@@ -590,6 +599,8 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
     except Exception:  # noqa: BLE001  a note never changes a run
         pass
     _note("ran", p.returncode, any(w in both.lower() for w in LIMIT_WORDS), klass=klass, refusal=refusal, split=split, ready=ready)
+    for held_s, held_step, held_who in HOLD_NOTE.findall(p.stderr or "")[:3]:  # E39-38: a child's hold line reaches the run log (its stderr is not in it)
+        _say_hold(held_s, held_step, held_who)
     if (refusal or {}).get("words") == "logbook_busy":  # E37-11 (E36-34): the judge line names who held the logbook lock, from the refusal's own words
         held = LOGBOOK_HOLDER.search(both)
         if held:
@@ -914,12 +925,38 @@ def platforms_of(root, names) -> list:
 
 
 def panel_problem(root, names) -> str | None:
-    """The fixed word of why these names are no panel, or None: two to ten different agents of the root's agents.yaml,
-    of the helpers that may sit on a panel (`panel.PANEL_PLATFORMS`), and of at least two of them."""
+    """The fixed word of why these names are no panel, or None: two to ten different agents of the root's agents.yaml
+    (more only for a judge roster of known agents, `judge_roster`), of the helpers that may sit on a panel (`panel.PANEL_PLATFORMS`), and of at
+    least two of them."""
     names = list(names or ())
-    if not panel.MIN_PANEL <= len(names) <= panel.MAX_PANEL or len(set(names)) != len(names):
+    if len(names) < panel.MIN_PANEL or len(set(names)) != len(names):
         return "not_three_agents"
-    return panel.platforms_problem(platforms_of(root, names))
+    if len(names) > panel.MAX_PANEL and not any(set(names) <= r for r in _ROSTERS):  # G-0713a: more than ten names pass only as (a part of) a roster that `judge_roster` built; typed names stay at ten
+        return "not_three_agents"
+    return panel.platforms_problem(platforms_of(root, names), cap=None)
+
+
+_ROSTERS = []  # G-0713a: the name sets `judge_roster` returned (the last few); a hand typed list never sits in it, so its cap of ten holds
+
+
+def judge_roster(root, names) -> list:
+    """G-0713a (E39-09, owner 2026-12-26: at the agent level when helpers run short): the names every judge draw (plan votes, queue votes, pull
+    request votes, answers, amendments, reserve, reseat) is given. The names of the project's panel (deploy/projects.json, the owner's explicit
+    panel) come first, then every other agent of agents.yaml that holds the judge role, is signed in and is not benched (`roleseats.eligible`) and
+    whose helper may sit as a judge (`judge_pool`). Without a readable agents file the panel names stay as they are. The ten name cap is for
+    typed rosters (`names_after`, projects.json); this list is not capped. The projects file is never written. One function, one place."""
+    names = list(names or ())
+    try:
+        from umwayi import roleseats
+        pool = set(judge_pool())
+        extra = [n for n in roleseats.eligible(root, "judge") if n not in names]
+        plats = platforms_of(root, extra)
+        got = names + [n for n, p in zip(extra, plats) if p in pool]
+        if len(got) > panel.MAX_PANEL:
+            _ROSTERS[:] = (_ROSTERS + [frozenset(got)])[-8:]
+        return got
+    except Exception:  # noqa: BLE001  a fault in the agents file leaves the panel as the owner wrote it
+        return names
 
 
 PANEL_TEXT = ("The panel is two to ten agents of agents.yaml, of at least two of the helpers Claude Code, Muse Code and "
@@ -1128,7 +1165,7 @@ def prefer_informed(roles, members, author_platform, informed) -> panel.Roles:
             other = judges[1 - pos]
             pool = ([reserve] if reserve else []) + [n for n, p in members if n not in judges and n != reserve]
             for cand in pool:
-                if informed(cand) and (getattr(roles, "by_agent", False) or plat.get(cand) not in (author_platform, plat.get(other))):  # G-0710c: in the short case a helper may sit twice
+                if informed(cand) and (plat.get(cand) not in (author_platform, plat.get(other)) or (getattr(roles, "by_agent", False) and (plat.get(cand) != plat.get(other) or plat.get(judges[pos]) == plat.get(other)))):  # G-0710c: in the short case a helper may sit twice; G-0712a: but a swap never turns a pair of two helpers into one helper
                     if cand == reserve:  # the reserve moves up, the judge that gave up its seat waits in reserve
                         reserve = judges[pos]
                     judges[pos] = cand
@@ -1149,7 +1186,7 @@ def _raise_if_no_panel(root, names):
         return
     names = list(names or ())
     known = platforms_of(root, names)
-    if len(set(names)) == len(names) and len(names) <= panel.MAX_PANEL and all(p in panel.PANEL_PLATFORMS for p in known):
+    if len(set(names)) == len(names) and (len(names) <= panel.MAX_PANEL or any(set(names) <= r for r in _ROSTERS)) and all(p in panel.PANEL_PLATFORMS for p in known):
         raise panel.PanelWait(PANEL_TEXT, names)
     raise panel.PanelError(PANEL_TEXT)
 
@@ -1564,7 +1601,7 @@ def _reseated(root, builder, names, roles: panel.Roles, silent: list):
 def reseat_fallback(root, builder, names, roles: panel.Roles, silent: str):
     """G-0705k (E37-10, E37-08; quorum degradation as a scheduler does it: fewer seats, the same rule, then wait). Used after `reseat_next` found
     no judge of another helper. G-0710c: the SHORT case: the next seat of the SAME roster that is free is any other agent, of a helper that is
-    drawn already or not (the author's helper too), a helper of `judge_pool()`: the agent that held a judge seat longest ago first. Closed as
+    drawn already or not (the author's helper too), a helper of `judge_pool()`: an agent of a helper not seated in the vote first (G-0712a), then the agent that held a judge seat longest ago. Closed as
     `reseat_next`: not the author, not a seated judge, not the silent judge, not a writer, not out of usage (the limit marks that a judge's
     own `usage limit` answer set, E37-08), not a row with its switch off. None when no seat is free."""
     try:
@@ -1578,7 +1615,8 @@ def reseat_fallback(root, builder, names, roles: panel.Roles, silent: str):
         start = order.index(silent) + 1 if silent in order else 0
         rest = [order[(start + pos) % len(order)] for pos in range(len(order))]
         rest = [n for n in rest if n not in (silent, builder, *seated) and n not in closed and plats[order.index(n)] in pool]
-        rest.sort(key=lambda n: ticks.get(n, -1))
+        have = {plats[order.index(j)] for j in seated if j in order}  # G-0712a: an agent of a helper not yet seated first, then the agent seated longest ago
+        rest.sort(key=lambda n: (plats[order.index(n)] in have, ticks.get(n, -1)))
         return rest[0] if rest else None
     except Exception:  # noqa: BLE001  closed: with no seat the vote is as it was
         return None

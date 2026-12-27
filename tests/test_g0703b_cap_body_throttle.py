@@ -57,14 +57,23 @@ class ProxyBodyTests(rs.RunCase):
     def run_builder(self, steps, spend=1):
         (self.root / "main-goal.md").write_text(SHADOW, encoding="utf-8")
         goal = self.approved(1)
-        with mock.patch.object(roleseats, "mark_out") as out, mock.patch.object(roleseats, "mark_not_ready") as ready:
+        with mock.patch.object(roleseats, "mark_out") as out, mock.patch.object(roleseats, "mark_not_ready") as ready, \
+                mock.patch.object(roleseats, "mark_body_refused", return_value=True) as body:
             res = self.run_task(goal, "T-01", [{"steps": steps, "spend": spend}])
-        return goal, res, out, ready
+        self.limit_marks = out
+        return goal, res, body, ready
+
+    def only_the_short_swap(self, body):
+        """G-0713e (E39-25): the swap happened (the builder mark is written for at least one agent) and it is the short one of `goalrun.PROXY_SWAP_S`, no 4 h bench."""
+        self.assertTrue(body.call_args_list, "the agent is put out of the builder draw")
+        self.assertEqual(self.limit_marks.call_args_list, [], "G-0713e: a refused body is no usage limit, so the limit mark is never written")
+        for call in body.call_args_list:
+            self.assertEqual(call.kwargs["until"] - call.kwargs["now"], gr.PROXY_SWAP_S, call)
 
     def test_an_exit_zero_with_the_over_limit_line_ends_proxy_body_and_is_not_benched(self):
         goal, res, out, _ = self.run_builder([{"print": "working"}, {"print": OVER}, {"exit": 0}])
         self.assertEqual(res.word, "proxy_body", res)
-        out.assert_not_called()
+        self.only_the_short_swap(out)
         said = "\n".join(self.out)
         self.assertIn("5202302 bytes", said)  # the line stays in the cause text
         self.assertNotIn("made no change at all", said)
@@ -73,7 +82,7 @@ class ProxyBodyTests(rs.RunCase):
     def test_the_old_one_line_text_is_the_same_cause_even_with_exit_two(self):
         goal, res, out, ready = self.run_builder([{"print": OLD}, {"exit": 2}])
         self.assertEqual(res.word, "proxy_body", res)
-        out.assert_not_called()
+        self.only_the_short_swap(out)
         ready.assert_not_called()  # no readiness mark, so not a network or other class bench
 
     def test_a_later_proxy_line_that_is_no_refusal_is_not_the_cause(self):

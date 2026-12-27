@@ -188,6 +188,7 @@ class JudgeLog:
         self.subject = ""  # G-0681d (N7-C6): what the vote is on, from the first fixed lines of the prompt, said at the end of the lines that name no verdict
         self.silent = set()  # G-0681d: judges that gave no usable answer in this vote: an abstention, re-asked on another helper
         self.slow = set()  # G-0681d: judges whose run ended with the exit class slow_start (the results table says so, never usage_limit)
+        self.busy = set()  # E39-44: judges whose run ended well but met the logbook lock (the results table says `busy`, not `unclear`)
         self.noted = set()  # G-0449: one failure row per silent judge and vote, whatever the number of asks
         self.limited = set()  # E38-48: judges whose last refused run named usage limit words (the silent ask line says usage_limit, not sign_in)
         self.hard = set()  # G-0471: judges whose last bad run was a sign in or plan fault (exit class no_login): out for the slice after one run
@@ -265,6 +266,8 @@ class JudgeLog:
             from umwayi import agentresults
             if self.last.get(agent) is not None and self.bad.get(agent) is not True:
                 word = agentresults.OK
+            elif agent in self.busy:
+                word = "busy"  # E39-44: the run ended well, its end record met the logbook lock: no fault of the judge
             elif agent in self.slow:
                 word = "slow_start"  # G-0681d (e2e33 said usage_limit for a slow start): the run's own exit class, before the mark file is read
             elif agent in self.silent:
@@ -520,6 +523,7 @@ class JudgeLog:
                 # mark, no hard stop; it sits out this vote only, like a busy run lock, and the next vote asks it again.
                 self.bad.pop(agent, None)
                 self.unavailable.add(agent)
+                self.busy.add(agent)  # E39-44
                 self._again = None
                 holder = (shadow.last_outcome() or {}).get("holder")
                 self.out((LINE_LOGBOOK_HOLDER % (agent, took, holder) if holder else LINE_LOGBOOK_BUSY % (agent, took)) + self._on())
