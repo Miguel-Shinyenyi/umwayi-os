@@ -751,6 +751,24 @@ def _row_words(ctx, goals):
 
 
 REPLAN_WORDS = ("refused", "stopped", "parked", "ghost")
+CYCLE_WORD = "gap_wait_cycle"
+LINE_CYCLE = "Gap row %s closed by the panel (%s): every task of its own goal waits for a free gap row, so it could never free one."
+
+
+def _wait_cycle(root, row) -> bool:
+    """G-M0137 (wait-for cycle, as a database deadlock detector finds one): True when the row holds a slot of a full gap cap and every kept task
+    of the goal the row names is recorded as waiting for a free gap row (`gapfeed.FULL`) and is not running. There must be at least one kept
+    task. Anything unreadable is False. Never raises."""
+    try:
+        if not gapfeed.is_full(root) or row.id not in [r.id for r in gapfeed.held_rows(root)]:
+            return False
+        origin = row.title.partition(" ")[0]
+        waiting = {tuple(k.split(" ", 2)[:2]) for k, v in gapfeed.waits(root).items() if v.get("word") == gapfeed.FULL}
+        kept = [(t, gs.read_task(root, origin, t)) for t in gs.list_tasks(root, origin)]
+        kept = [(t, rec) for t, rec in kept if not rec["dropped"]]
+        return bool(kept) and all((origin, t) in waiting and rec["state"] in ("needs owner", "failed") for t, rec in kept)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def expire_gap_row(root, when, say=None):
@@ -764,6 +782,11 @@ def expire_gap_row(root, when, say=None):
             if gapfeed.MARK not in row.title:
                 continue
             goals = planned.get(row.id, [])
+            if _wait_cycle(root, row):  # G-M0137: its own goal waits for a free row, which only this row could free
+                taskqueue.close(root, row.id, when, reason=CYCLE_WORD)
+                if say is not None:
+                    say(LINE_CYCLE % (row.id, CYCLE_WORD))
+                return row.id
             if any(w not in REPLAN_WORDS for w in _row_words(ctx, goals)):
                 continue
             counted = len(_counted_goals(ctx, goals))
