@@ -848,6 +848,7 @@
   "tests/test_g0716m_options.py": ["umwayi.json"],
   "tests/test_g0716n_review_notes.py": ["rules.yaml", "umwayi.json"],
   "tests/test_g0716o_e42.py": [],
+  "tests/test_g0716q_judge_gaps.py": ["adapters", "rules.yaml"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

@@ -4369,17 +4369,27 @@ def _fault_words(e) -> str:
     return f"fault {type(e).__name__}"
 
 
-def _end_lines_on_sigterm(driver) -> None:
-    """G-0711a (E38-42): a TERM signal says the slice end lines once, then ends the program with exit 2. Not set where signals cannot be set."""
-    def handler(_signum, _frame):
+def _end_lines_handler(driver, exit_fn=os._exit):
+    """G-0711a (E38-42), G-0716q (E42-51): the handler of a stop signal. It says the slice end lines once (`Slice spent`, the run table, `Top 3 cost`, `Own
+    PR`, the `Pool:` line) and then ends the program: exit 2 for a TERM signal as before, 128 plus the signal for an interrupt (130 for SIGINT, the shell
+    convention). A second signal says nothing twice (`say_end_lines` is once). `exit_fn` is a parameter so a test can send the signal to the function."""
+    def handler(signum, _frame):
         try:
             driver.say_end_lines()
         finally:
-            os._exit(2)
-    try:
-        signal.signal(signal.SIGTERM, handler)
-    except (ValueError, OSError):
-        pass
+            exit_fn(2 if signum == signal.SIGTERM else 128 + int(signum))
+    return handler
+
+
+def _end_lines_on_sigterm(driver) -> None:
+    """G-0711a (E38-42, e2e38: the kill came before the end lines) and G-0716q (E42-51, e2e 42: a stop from the Modal CLI is an interrupt, and all end
+    lines were lost): a TERM or an INT signal says the end lines once, then ends the program. Not set where signals cannot be set."""
+    handler = _end_lines_handler(driver)
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(sig, handler)
+        except (ValueError, OSError):
+            pass
 
 
 BOOT_NOISE_S = 30  # G-0711d: a boot shorter than this is not taken off the slice (the container margin is 600 s)

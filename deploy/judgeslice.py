@@ -16,6 +16,7 @@ from umwayi.errors import UmwayiError
 
 FILE = ".umwayi/judges-out-slice.json"
 LINE = "Panel: judge %s gave no answer twice in a row, it is out for this slice."
+LINE_NOW = "Panel: judge %s is out for this slice after one run (cause %s)."  # G-0716q (E42-12): a run that asking again cannot mend is not `twice in a row`
 LIMIT = 2  # bad runs in a row that put a judge out for the slice
 MAX_NAMES = 32
 # G-0618 (e2e 28: `Judge runs: 5` after ten answered votes, `4 votes` and `2 votes` for one slice): the review lane is a program of its own, so a
@@ -134,7 +135,7 @@ def silent_on(root, subject) -> set:
 
 
 CAUSE = "cause|"
-CAUSE_WORDS = ("usage_limit", "exit_2")
+CAUSE_WORDS = ("usage_limit", "rule_refused", "session_corrupt", "interrupted", "exit_2")  # G-0716q: the real cause words of a refused run
 
 
 def note_cause(root, name, word) -> bool:

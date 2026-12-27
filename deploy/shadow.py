@@ -583,7 +583,7 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
         seatwire.finish(root, seat, p.returncode, (p.stdout or "") + "\n" + (p.stderr or ""), user_text=user_text)
     both = (p.stdout or "") + "\n" + (p.stderr or "")
     from umwayi import verdictwhy
-    refusal = verdictwhy.refusal(both) if p.returncode == 2 else None  # G-0472: `agent run` refused or stopped the run (exit 2): read its sentence
+    refusal = verdictwhy.refusal(both) if p.returncode == 2 else (verdictwhy.rule_refusal(both) if p.returncode == 3 else None)  # G-0716q (E42-11): exit 3 with no matching rule is a rule gap, named so; G-0472: `agent run` refused or stopped the run (exit 2): read its sentence
     klass = refusal["klass"] if refusal else (verdictwhy.run_class(both) if p.returncode not in (0, None) else None)
     if isinstance(prompt, judgeprime.Out) and primer.get("klass") == "usage_limit":  # G-0507: a primer that ended in a used up pool is a usage limit, with its own return time
         klass = "usage_limit"

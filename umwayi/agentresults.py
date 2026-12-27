@@ -17,7 +17,7 @@ FILE = ".umwayi/agent-results.jsonl"
 DIR = ".umwayi/agent-results"
 SLICE_FILE = ".umwayi/judges-out-slice.json"  # the slice stamp is kept by deploy/judgeslice.py; read here as data
 OK = "ok"
-CAUSES = ("no_commit", "exit_nonzero", "usage_limit", "timeout", "refused", "unclear", "helper_denied", "sign_in", "slow_start", "busy")  # E39-44: busy = the run ended well, its end record met the logbook lock
+CAUSES = ("no_commit", "exit_nonzero", "usage_limit", "timeout", "refused", "unclear", "helper_denied", "sign_in", "slow_start", "busy", "rule_refused", "session_corrupt", "interrupted")  # E39-44: busy = the run ended well, its end record met the logbook lock
 ROLES = ("builder", "tester", "guide", "judge", "reader")
 MAX_LINE = 400
 MAX_READ = 4 * 1024 * 1024  # a file past this is read from its tail only

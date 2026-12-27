@@ -27,6 +27,7 @@ from umwayi.errors import UmwayiError
 
 LINE_PROPOSED = "Amendment {aid} proposed for rule {rule} ({harms} unmatched calls on {runs} runs of {platform} {call})."
 LINE_VOTED = "Amendment {aid} for rule {rule}: the panel voted, result {status}."
+LINE_VOTED_ACCEPTED = "Amendment {aid} for rule {rule}: the panel voted, result accepted. No veto notice goes out: rules.yaml is an owner file and the rule is written only after the owner's Yes."  # G-0716q (E42-32)
 LINE_APPLIED = "Amendment {aid} applied in shadow mode: rule {rule} is in rules.yaml now (backup {backup} first)."
 LINE_ASKED = "Amendment {aid} for rule {rule}: accepted by the panel; rules.yaml is an owner file, so open question {qid} waits for the owner's Yes. The rule is NOT written."  # G-0714b (Q-1626)
 LINE_NEVER = "Amendment {aid} for rule {rule}: refused by the hard list, no vote and no apply ({why})."
@@ -94,7 +95,7 @@ def run(root, names, today=None, now=None, out=print, ask=None, seed=None, ensur
                 except (amend.AmendError, UmwayiError, OSError) as e:
                     out(LINE_FAILED.format(aid=aid, rule=target, step="the vote", why=str(e)))  # G-0706b (NEW-A-06): the full cause, not a cut text
                     continue
-                out(LINE_VOTED.format(aid=aid, rule=target, status=record["status"]))
+                out((LINE_VOTED_ACCEPTED if record["status"] == amend.ACCEPTED else LINE_VOTED).format(aid=aid, rule=target, status=record["status"]))
                 status = record["status"]
                 moved.append(aid)
             if status == amend.ACCEPTED:
