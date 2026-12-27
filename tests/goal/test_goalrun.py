@@ -2018,7 +2018,7 @@ class SuperviseTests(StartCase):
         out = gr.supervise(self.env, goal)
         self.assertEqual(self.task_state(goal), ("stopped", "unanswered"))
         self.assertEqual((out.exit, out.state), (2, "stopped"))
-        self.assertEqual(self.rows(), [])  # the row was closed with the answer No: timed out
+        self.assertEqual([r.title.split(" (")[0] for r in self.rows()], ["Change rules.yaml"])  # the row was closed with the answer No: timed out; G-0714b: the ended ask files one open question for the owner (Keep the denial)
         self.assert_no_child()
 
     def test_an_approval_that_passed_its_deadline_while_nothing_ran_is_denied_by_the_next_command(self):
