@@ -128,6 +128,8 @@ LOOP_MIN_SHARE = 0.5
 # processor back after an interrupt handler: when the panel step is done, time is left and the project has work, the loop starts again.
 MIN_LOOP_RESTART_S = 120  # less loop time than this left in the slice: no restart
 MAX_LOOP_RESTARTS = 3  # restarts of the loop in one slice, so a loop that exits at once cannot spin
+AMEND_LANE_MAX_S = 300  # G-0714d (E40-10): the longest the amendment votes hold one review pass while a plan or an ask waits
+OWN_PR_WAIT_S = 600  # G-0714d (E40-13): the longest the one `pull requests` pass after the loop deadline re-polls the checks of the loop's own pull requests
 CI_POLL_S = 30  # G-0686c (R3-07): the wait between two looks at the checks of a pull request the panel waits for
 CI_WAIT_MAX_S = 600  # G-0686c: the longest the panel waits for the checks of one pull request in one look
 CI_WAIT_MARGIN_S = 60  # G-0686c: the panel stops waiting for checks this long before the slice ends, so the merge step still has time
@@ -1666,6 +1668,7 @@ class Driver:
         if self.end_lines_due():  # G-0711a (E38-42): the proof lines come before the last steps, a kill can no longer take them
             self.say_end_lines()
         self._timed("late", lambda: self.vote_waiting(phase="late"))  # the rechecks last
+        self._timed("pull requests", lambda: self.own_pr_pass())  # G-0714d (E40-13): the last pass: a green own pull request is voted and merged, a pending one is re-polled for OWN_PR_WAIT_S
         self.out(f"Slice: loop {loop_s} s, panel {int(self.mono() - panel_from)} s, loop restarts {restarts}")  # G-0483, G-0499
         for line in judgelog.unasked_lines(self.root):
             self.out(line)  # G-0684d (RC-07): a refused ask that no later vote re-asked
@@ -1718,7 +1721,11 @@ class Driver:
         after a backup. One fixed line per step. A fault never stops the panel steps."""
         try:
             from deploy import amendlane
-            amendlane.run(self.root, self.judge_names(), today=self.today(), out=self.out)
+            # G-0714d (E40-10): while a plan or an ask waits, the amendment votes take at most AMEND_LANE_MAX_S of one pass; the plans and the answers go next
+            began = self.mono()
+            limited = self._something_waits()
+            amendlane.run(self.root, self.judge_names(), today=self.today(), out=self.out,
+                          time_ok=(lambda: self.mono() - began < AMEND_LANE_MAX_S) if limited else None)
         except Exception:  # noqa: BLE001
             pass
         try:  # G-0712c: the trigger of the open questions for the owner files; at most 2 new ones in a slice, nothing waits
@@ -1807,6 +1814,7 @@ class Driver:
                 self.vote_waiting()
                 if not self.pull_waits_in_lane() or not self.vote_before_deadline():
                     break
+            self._timed("pull requests", lambda: self.own_pr_pass())  # G-0714d (E40-13): the loop's own pull requests merge in the lane, not only at the slice end
         except Exception:  # noqa: BLE001  the review lane never ends a slice
             self.out(f"Project {self.p.id}: the review lane met an error. Nothing more was done in it.")
         finally:
@@ -1833,6 +1841,8 @@ class Driver:
             return False
         now = self.open_pull_numbers()
         if now - getattr(self, "_lane_pulls", set()):
+            return True
+        if self.own_ci_done():  # G-0714d (E40-13): a pull request passed over for its running checks is read as soon as they end
             return True
         # E39-37 (e2e39: two plans whose vote lost a judge to the logbook lock waited 15 to 17 minutes while 13 queue rows voted first): a plan
         # voted in this round that still has no vote row goes before the next queue row, in the next round, at most LANE_PLAN_ROUNDS times
@@ -2554,6 +2564,22 @@ class Driver:
         except Exception:  # noqa: BLE001
             return len(ANSWER_ORDER)
 
+    def answer_order(self, goal, task) -> tuple:
+        """G-0714d (E40-01, e2e40: four asks sat past their deadline, were renewed unanswered, and the first vote came 50 minutes into the next run
+        behind a cap of MAX_ANSWERS and the reason order): an ask whose deadline has passed, or that was renewed once, goes before every other, the
+        oldest deadline first (an earliest-deadline-first queue, as a scheduler serves what is overdue); the rest keep `answer_rank`. A key
+        `(0 or 1, deadline, rank)`; an unreadable ask is not overdue."""
+        rank = self.answer_rank(goal, task)
+        try:
+            from umwayi import goalstate as gs
+            a = gs.read_task(self.root, goal, task).get("approval") or {}
+            deadline = a.get("deadline")
+            if isinstance(deadline, int) and not isinstance(deadline, bool) and (a.get("renewed") is True or self.now() >= deadline):
+                return (0, deadline, rank)
+        except Exception:  # noqa: BLE001
+            pass
+        return (1, 0, rank)
+
     def reset_vote_clock(self) -> None:
         """G-0453: a new slice starts the vote time again; it is counted from the first vote step that asks for it."""
         self._vote_t0, self._vote_said = None, False
@@ -2714,7 +2740,7 @@ class Driver:
                 self._answer_turns = (0, sum(1 for st in (state.tasks or {}).values() if st == "needs owner"))  # G-0485
                 self._answer_skips = []  # G-0525
                 self._answer_whys = []
-            for (goal, task), st in (shadow.deferred_first(self.root, sorted((state.tasks or {}).items(), key=lambda kv: (self.answer_rank(*kv[0]), kv[0])), lambda kv: f"answer-{kv[0][0]}-{kv[0][1]}") if do_answers else ()):  # G-0706b (Q-1488)
+            for (goal, task), st in (shadow.deferred_first(self.root, sorted((state.tasks or {}).items(), key=lambda kv: (self.answer_order(*kv[0]), kv[0])), lambda kv: f"answer-{kv[0][0]}-{kv[0][1]}") if do_answers else ()):  # G-0706b (Q-1488)
                 builder = gs.builder_of(self.root, goal, task) if st == "needs owner" else None
                 if st != "needs owner":
                     continue
@@ -3572,6 +3598,101 @@ class Driver:
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel's merge step could not be asked.")
         return 0
+
+    # ---- G-0714d (E40-13): umwayi merges its own pull request
+
+    def own_numbers(self) -> list:
+        """The open pull requests of the loop's own tasks and goals, oldest first. Read only; empty on any fault."""
+        try:
+            return sorted(set(self.loop_pulls(rootstate.read(self.root, self.today())).values()))
+        except Exception:  # noqa: BLE001
+            return []
+
+    def own_ci_done(self) -> bool:
+        """G-0714d (E40-13, e2e40: pull request 579 was passed over while its checks ran, the review lane never looked at it again, and the guide
+        merged it 8 minutes after it turned green): True when a pull request that this pass passed over for its running checks has no running
+        check now and no vote row. The review lane then ends its queue step and reads it first in the next round (`pull_waits_in_lane`). It looks
+        at most every CI_POLL_S, and a number is reported once."""
+        passed = getattr(self, "_passed_over", None) or {}
+        if not passed:
+            return False
+        now = self.mono()
+        if now - getattr(self, "_own_ci_look", -CI_POLL_S) < CI_POLL_S:
+            return False
+        self._own_ci_look = now
+        try:
+            seen = {r.get("pr") for r in shadow.read_rows(self.home / SHADOW_FILE)}
+            for number in sorted(passed):
+                if number in seen:
+                    passed.pop(number, None)
+                    continue
+                if shadow.ci_running(str(self.root), number) is False:
+                    passed.pop(number, None)
+                    self.out(f"Project {self.p.id}: the checks of pull request #{number} ended. The panel reads it now, before the next queue row.")
+                    return True
+        except Exception:  # noqa: BLE001
+            return False
+        return False
+
+    def own_pr_say(self, number, why) -> None:
+        """One line why a pull request of the loop is not merged yet, said once for each reason."""
+        said = self.__dict__.setdefault("_own_said", {})
+        if said.get(number) != why:
+            said[number] = why
+            self.out(f"Project {self.p.id}: Own PR #{number} waits: {why}.")
+
+    def own_pr_pass(self, wait_s=None, facts_of=None) -> int:
+        """G-0714d (E40-13, the owner's order: umwayi merges its OWN pull request): the one `pull requests` pass at the end of the review lane and of
+        the panel steps. For each pull request of the loop that is ready (open, not a draft, every check passed, merge state clean) the panel's
+        judging and merge step run at once (`judge_new`, `merge_judged`). A pull request whose checks still run is waited for, a merge queue's
+        way (GitHub merge queue, Zuul gate, Bors: the change merges when the required checks pass), polled every CI_POLL_S for at most `wait_s`
+        (default OWN_PR_WAIT_S) and never past the slice deadline less CI_WAIT_MARGIN_S; what is still pending then is said and the next slice
+        takes it. One line says why a pull request cannot merge now (`Own PR #N waits: CI pending N check(s)`, `...: the merge step said
+        <word>`, `...: Owner stop: yes`). Returns how many pull requests were asked about. Never raises."""
+        if not getattr(self.p, "panel_merges", False) or self.stop_asked():
+            return 0
+        try:
+            read = facts_of or shadow.own_pr_facts
+            begun = self.mono()
+            stop = begun + (OWN_PR_WAIT_S if wait_s is None else wait_s)
+            left = self.deadline_left()
+            if left is not None:
+                stop = min(stop, self.mono() + left - CI_WAIT_MARGIN_S)
+            asked = 0
+            for _round in range(MAX_REVIEW_ROUNDS):
+                ready, waiting = [], {}
+                for number in self.own_numbers():
+                    word, why = shadow.own_pr_word(read(str(self.root), number))
+                    if word == "ready":
+                        ready.append(number)
+                    elif word == "stay":
+                        self.own_pr_say(number, why)
+                    elif word == "wait":
+                        waiting[number] = why
+                if ready:
+                    self._passed_over = {}  # the checks ended: the panel reads each pull request again, not passes it over
+                    judged = self.judge_new()
+                    merged = self.merge_judged()
+                    asked += judged + merged
+                    still = [n for n in ready if shadow.own_pr_word(read(str(self.root), n))[0] == "ready"]
+                    if still and (judged or merged) and self.vote_before_deadline():
+                        continue  # another pull request, or the next step of this one (a veto window, a vote), in the same pass
+                    for number in still:
+                        word = self._merge_asked().get(f"{number}:why") or ""
+                        self.own_pr_say(number, f"the merge step said {word}" if word else "the vote is asked or waits for the veto window; the next pass finishes it")
+                    break
+                pending = {n: w for n, w in waiting.items() if w.startswith("CI pending") or w.startswith("it is still a draft")}
+                if not pending or self.mono() + CI_POLL_S > stop or not self.vote_before_deadline():
+                    for number, why in waiting.items():
+                        self.own_pr_say(number, why)
+                    break
+                for number, why in pending.items():
+                    self.own_pr_say(number, why)
+                self.sleep(CI_POLL_S)
+            return asked
+        except Exception:  # noqa: BLE001  the last pass of a slice never ends it badly
+            self.out(f"Project {self.p.id}: the panel's pass over its own pull requests could not finish.")
+            return 0
 
     def merge_outside(self, merge=None, finish=None, green=None, running=None, head_of=None) -> int:
         """Q-0463: with the owner's `merge_outside_prs` switch, one accepted outside pull request per pass through the

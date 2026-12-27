@@ -2171,6 +2171,10 @@ def _gate_all(ctx, own_goal_only=False):
                         continue
                     what = (f"Nothing more of goal {goal} starts until you answer; the other goals go on."
                             if own_goal_only else "Nothing more starts until you answer.")
+                    if shadow_quiet:  # G-0714d (E40-07): no user in shadow mode; the panel decides this wait next, so nothing tells anyone to answer
+                        lines.append(f"The panel decides next: goal {goal} task {task} needs an answer ({t['reason']}) and no user answers in shadow mode. "
+                                     f"Nothing more of goal {goal} starts until the panel has decided; no action for you.")
+                        continue
                     lines.append(f"Waiting for you: goal {goal} task {task} needs you ({t['reason']}). {what} "
                                  f"Answer with: umwayi goal answer {goal} {task} yes   (or no)")
         except UmwayiError:
@@ -3280,11 +3284,25 @@ def _fill_hold(ctx, goal, st, prior):
     return None
 
 
+_NAMED_PATH = re.compile(r"(?<![\w./-])((?:[A-Za-z0-9_-]+/)+[A-Za-z0-9_.-]+\.(?:md|py|yaml|yml|json|txt|html|js|ts|sh))(?![\w/-])")
+
+
+def _named_paths(row) -> tuple:
+    """G-0714d (E40-09, e2e40: two scan rows on docs/enforce-audit-design.md became goals G-M0154 and G-M0155 in 2 minutes): the repo paths a row
+    names in its title and text, at most 6, in the order they appear. A path of the plain form `folder/name.ext` only; no file is read."""
+    found = []
+    for text in (getattr(row, "title", ""), getattr(row, "text", ""), getattr(row, "body", "")):
+        for m in _NAMED_PATH.finditer(text if isinstance(text, str) else ""):
+            if m.group(1) not in found:
+                found.append(m.group(1))
+    return tuple(found[:6])
+
+
 def _row_files(ctx, row):
     """G-0678: the files of a queue row, in the notion of `goalfiles` (`counted`: files that tasks write by right do not count). A gap row
     (`G-NNNN T-NN` before the mark) names the task whose packet holds them; any other row has no plan yet and so shares nothing."""
     if gl.gapfeed.MARK not in row.title:
-        return ()
+        return _named_paths(row)  # G-0714d (E40-09): a scan row names its file in its words; two rows on one file are one piece of work
     parts = row.title.partition(gl.gapfeed.MARK)[0].split()
     if len(parts) != 2:
         return ()
@@ -3316,17 +3334,18 @@ def _row_batch(ctx, st, module, hold=None):
         opened = taskqueue.open_tasks(ctx.root)
         blocking = {r.id: gl.gapfeed.blocked_by(ctx.root, r.title) for r in opened if gl._gap_first(r)}
         rows = sorted(opened, key=lambda r: (not gl._gap_first(r), -blocking.get(r.id, 0)))
-        by_id, ids = {}, []
+        by_id, ids, in_work = {}, [], set()
         for r in rows:
             if module is not None and not gl._row_of_module(r, module):
                 continue
             if taskqueue.asks_the_owner(r.title):
                 continue
             if any(w not in gl.REPLAN_WORDS for w in gl._row_words(ctx, planned.get(r.id, []))):
+                in_work |= set(_row_files(ctx, r))  # G-0714d (E40-09): the files of a row with a goal in work are held for the other rows
                 continue  # a goal of it waits, is approved or runs: the row is in work
             by_id[r.id] = r
             ids.append(r.id)
-        busy = {f for f, _o, _t in goalfiles.busy_files(ctx.root, None)}
+        busy = {f for f, _o, _t in goalfiles.busy_files(ctx.root, None)} | in_work
         taken, waiting = rowpass.batch(ids, lambda i: _row_files(ctx, by_id[i]), _fill_cap(ctx), busy=busy)
         if ids and hold is not None:  # G-0702c (E36-15): no plan follows, so no row was "taken": one line with the reason, once for each reason
             st.note_once(ctx, ("rowpass_held", hold), rowpass.held_line(taken, waiting, hold))
@@ -4429,7 +4448,8 @@ def _say_block(ctx, st, key, head, items, extra=(), short=False):
     if not used:
         decide(None)
     if got["what"] == "full" and short:  # G-0681b: shadow mode prints one short line, not the list of 7, 9 or 15 items again
-        ctx.say(f"{head} ({len(items)}): " + (_grouped_items(items) if key == "handled" else _short_items(items)) + ".", *extra)  # G-0686b: the handled block names each cause
+        ctx.say(f"{head} ({len(items)}): " + (_grouped_items(items) if key == "handled" else _short_items(items)) + "."
+                + (" The panel decides these next; no user answers in shadow mode." if key == "owner" else ""), *extra)  # G-0686b: the handled block names each cause; G-0714d (E40-07): and who decides the owner list
     elif got["what"] == "full":
         ctx.say(f"{head} ({len(items)}):", *[f"  {n}. {line}" for n, line in enumerate(items, 1)], *extra)
     elif got["what"] == "unchanged":

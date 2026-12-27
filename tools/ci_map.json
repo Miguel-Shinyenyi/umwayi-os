@@ -832,6 +832,7 @@
   "tests/test_g0713d_lines.py": ["*", "autonomy.example.yaml", "docs", "umwayi.json"],
   "tests/test_g0713e_audit.py": [],
   "tests/test_g0714a_nearby_tests.py": [],
+  "tests/test_g0714d_own_pr_merge.py": ["umwayi.json"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
