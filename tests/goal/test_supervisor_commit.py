@@ -49,9 +49,15 @@ class SupervisorCommitTests(StartCase):
                              capture_output=True, text=True).stdout.strip()
         self.assertTrue(log.startswith("umwayi-os supervisor|umwayi-os supervisor: the builder's work on"), log)
 
-    def test_a_builder_that_is_not_confined_still_fails_with_no_commit(self):
+    def test_a_builder_that_is_not_confined_and_leaves_changes_is_committed_for_after_an_exit_0(self):
+        # G-0716p (E42-55): the old test said such a builder fails with no_commit. Now the changes of an exit 0 are committed by umwayi and judged by the
+        # scope check, the checks and the tester (nothing is passed unchecked).
         with mock.patch.object(gr._Run, "supervisor_commits", lambda self: False):
-            self.ends(self.uncommitted(), "failed", "outcome", 2)
+            self.ends(self.uncommitted(), "in review", "checked", 0)
+
+    def test_a_builder_that_is_not_confined_and_leaves_nothing_still_fails_with_no_commit(self):
+        with mock.patch.object(gr._Run, "supervisor_commits", lambda self: False):
+            self.ends({"steps": [{"exit": 0}], "spend": 5}, "failed", "outcome", 2)
 
     def test_a_file_outside_the_packet_is_still_refused_after_the_supervisor_commit(self):
         steps = [s for s in rs.builder_steps(files={"umwayi/piece1.py": "x\n", "umwayi/other.py": "y\n"}) if "git" not in s]
@@ -106,8 +112,9 @@ class FastNoCommitTests(StartCase):
         goal = self.approved(1)
         steps = [s for s in rs.builder_steps() if "git" not in s]
         with mock.patch.object(gr._Run, "supervisor_commits", lambda self: False):
-            out = self.run_task(goal, "T-01", [{"steps": steps, "spend": 5}])
-        self.assertEqual((out.exit, out.state), (2, "failed"), out)
+            # G-0716p (E42-55): the changes are committed for by umwayi and go on to the tester and the check (the old run ended failed, no commit)
+            out = self.run_task(goal, "T-01", [{"steps": steps, "spend": 5}, {"steps": rs.tester_steps()}, {"steps": rs.check_steps()}])
+        self.assertEqual((out.exit, out.state), (0, "in review"), out)
         from umwayi import roleseats
         self.assertFalse(roleseats.out_today_names(self.root))
 
@@ -149,8 +156,10 @@ class FastNoCommitLastLineTests(StartCase):
         return lines[0]
 
     def test_the_last_line_is_added(self):
-        line = self.line_for("I could not find the file named in the task")
-        self.assertIn("; last line: I could not find the file named in the task.", line)
+        # G-0716m: the old text said `I could not find ...`; a report that says cannot with no Tried and Need lines gets ONE more prompt, and its answer
+        # became the last line. The text now has no cannot word, so this proves the last line of the one run.
+        line = self.line_for("I looked for the file named in the task")
+        self.assertIn("; last line: I looked for the file named in the task.", line)
 
     def test_a_secret_and_an_email_are_redacted(self):
         line = self.line_for("sk-" + "a1b2c3d4e5f6g7h8i9j0k1l2m3n4 mail me at someone@example.com")

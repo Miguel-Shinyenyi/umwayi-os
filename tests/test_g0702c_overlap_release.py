@@ -32,7 +32,7 @@ class FileLine(ReleaseCase):
         self.assertEqual([b for b in goalfiles.busy_files(self.root, None) if b[1] == first], [])  # old code: the files of `first` are busy
         picked, st = self.pick()
         self.assertEqual(picked, (second, "T-01"))  # old code: None, every later goal waits on the failing goal
-        self.assertTrue(any(f"goal {first} task T-01 no longer holds the file line (2 failed tries in a row)" in o for o in self.out), self.out)
+        self.assertTrue(any(f"goal {first} task T-01 no longer holds the file line (2 failed runs in a row, 0 of them counted fix tries)" in o for o in self.out), self.out)
         self.assertEqual(self.lines("waits: its files overlap"), [])
 
     def test_a_task_that_failed_once_still_holds_its_line(self):

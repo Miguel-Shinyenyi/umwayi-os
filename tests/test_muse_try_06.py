@@ -2590,8 +2590,8 @@ class Q0554Step3Tests(loop_all.AllCase):
         for i in range(3):
             self.add_row(f"Small piece of work number {i}", "in deploy/driver.py")
         scripts = [self.plan_scripts(1)[0], {"steps": [], "spend": 1, "exit": 2}]
-        # G-0715h: no waiting plan shares a file with the rows, so a later round asks the guide again; one round pins the fill of one pass
-        self.assertEqual(self.run_plans(goalloop.ALL, 1, scripts, lane="plan"), 0, self.err)
+        # G-0716n (Q-1687): three rounds again. No waiting plan shares a file with the rows, but a refused plan backs the lane off (plan_misses), so the guide is not asked in rounds 2 and 3
+        self.assertEqual(self.run_plans(goalloop.ALL, 3, scripts, lane="plan"), 0, self.err)
         new = [g for g in gs.list_goals(self.root) if g != goal]
         self.assertEqual(len(new), 2)
         said = [line for line in self.out + self.err if line.startswith("Loop: no plan was made.")]

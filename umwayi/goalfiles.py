@@ -79,6 +79,30 @@ def failed_streak(root, goal, task) -> int:
     return streak
 
 
+def tries_used(root, goal, task) -> bool:
+    """G-0716p (E42-17): True when the task has used its fix tries (`goalfix.MAX_TRIES` failed `fix_try` events). Same event log as
+    `failed_streak`. False when the log cannot be read, so a guess releases nothing."""
+    try:
+        from umwayi import goalfix
+        path = gs.events_path(root, goal, task)
+        events, _skipped = goallog.read(path.read_bytes() if path.exists() else b"")
+        return goalfix.failed_tries(events) >= goalfix.MAX_TRIES
+    except Exception:  # noqa: BLE001  closed
+        return False
+
+
+def failed_counts(root, goal, task):
+    """G-0716p (E42-18): (failed runs in a row, counted failed fix tries) both read from the event log of the task, so the release line can name
+    both and never print one as the other. (0, 0) when it cannot be read."""
+    try:
+        from umwayi import goalfix
+        path = gs.events_path(root, goal, task)
+        events, _skipped = goallog.read(path.read_bytes() if path.exists() else b"")
+        return failed_streak(root, goal, task), goalfix.failed_tries(events)
+    except Exception:  # noqa: BLE001
+        return 0, 0
+
+
 IDLE_RELEASE_S = 600  # Q-1445: a `running` task whose events are 10 minutes old and whose helper is gone holds no file line
 _clock = time.time
 
@@ -120,6 +144,8 @@ def lets_go(root, goal, task, state, now=None) -> bool:
     (a Zuul gate re-tests the changes behind a failed change without it; a lock whose holder makes no progress is taken over, as a
     Kubernetes Lease is). A task in review holds its files as before: its work is done and waits for a merge."""
     if state in ("running", "queued") and failed_streak(root, goal, task) >= FAIL_RELEASE:
+        return True
+    if state == "queued" and tries_used(root, goal, task):  # G-0716p (E42-17): a queued task at the fix cap starts no fix try, only a plain start from its kept work; it must not hold the goals behind it
         return True
     if state == "running":  # Q-1445: no builder runs and nothing happened for 10 minutes, so the task holds no line
         idle = idle_s(root, goal, task, now)

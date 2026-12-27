@@ -52,7 +52,8 @@ class Case(unittest.TestCase):
     def run_over_cap(self):
         self.spend(60)
         (self.home / "root" / ".git").mkdir(parents=True, exist_ok=True)
-        return self.driver().run()
+        with mock.patch.object(budget, "release_dead_reserves", return_value=None):  # G-0716p (E42-19): a boot settles the open reserve of a dead run; this test is about the cap line of a reserve that still counts
+            return self.driver().run()
 
     def run_unreadable(self):
         (self.home / "root" / ".git").mkdir(parents=True, exist_ok=True)
@@ -87,8 +88,8 @@ class OverCapTests(Case):
 class UnreadableLedgerTests(Case):
     def test_unreadable_ledger_says_so_and_not_cap_reached(self):
         r = self.run_unreadable()
-        self.assertEqual((r.exit, r.reason), (3, "daily_cap"))
-        lines = [line for line in self.out if "ledger cannot be read" in line.lower()]
+        self.assertEqual((r.exit, r.reason), (3, "ledger_unreadable"))  # G-0716w (E43-04): its own end word
+        lines = [line for line in self.out if "ledger cannot be read" in line.lower() and line.startswith("Ask me first")]
         self.assertEqual(len(lines), 1)
         for line in self.out:
             self.assertNotIn("cap is reached", line.lower())
@@ -102,7 +103,7 @@ class BothCasesTests(Case):
         self.out.clear()
         self.spawned.clear()
         r = self.run_unreadable()
-        self.assertEqual((r.exit, r.reason, self.spawned), (3, "daily_cap", []))
+        self.assertEqual((r.exit, r.reason, self.spawned), (3, "ledger_unreadable", []))  # G-0716w (E43-04)
 
 
 if __name__ == "__main__":

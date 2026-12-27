@@ -16,11 +16,12 @@ from umwayi.errors import UmwayiError
 
 FILE = ".umwayi/judges-out-slice.json"
 LINE = "Panel: judge %s gave no answer twice in a row, it is out for this slice."
+LINE_NOW = "Panel: judge %s is out for this slice after one run (cause %s)."  # G-0716q (E42-12): a run that asking again cannot mend is not `twice in a row`
 LIMIT = 2  # bad runs in a row that put a judge out for the slice
 MAX_NAMES = 32
 # G-0618 (e2e 28: `Judge runs: 5` after ten answered votes, `4 votes` and `2 votes` for one slice): the review lane is a program of its own, so a
 # counter in memory counts one program. These counts live in the slice file, the one place every program of the slice reads and writes.
-TALLY_KEYS = ("runs", "slow_start", "timeout", "votes", "turns", "lock_retry", "seated", "twice", "helper_pair", "helper_yes")  # G-0714e: seated, the votes whose seats were drawn; twice, those that seated one agent in two seats. G-0715g: helper_pair, the votes whose two judges were agents of one helper; helper_yes, those that ended with both yes. G-0681d: lock_retry, asks lost to the run lock and queued for the next vote
+TALLY_KEYS = ("runs", "slow_start", "timeout", "votes", "turns", "lock_retry", "seated", "twice", "helper_pair", "helper_yes", "rule_refused")  # G-0714e: seated, the votes whose seats were drawn; twice, those that seated one agent in two seats. G-0715g: helper_pair, the votes whose two judges were agents of one helper; helper_yes, those that ended with both yes. G-0681d: lock_retry, asks lost to the run lock and queued for the next vote
 MAX_SAID = 400  # G-0666b: keys of lines said once in the slice
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
@@ -134,7 +135,7 @@ def silent_on(root, subject) -> set:
 
 
 CAUSE = "cause|"
-CAUSE_WORDS = ("usage_limit", "exit_2")
+CAUSE_WORDS = ("usage_limit", "rule_refused", "session_corrupt", "interrupted", "exit_2", "refused")  # G-0716s: a refusal of agent run that is no rule; G-0716q: the real cause words of a refused run
 
 
 def note_cause(root, name, word) -> bool:

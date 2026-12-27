@@ -10,6 +10,7 @@ from tests.goal import runsupport as rs
 from umwayi import panel, rules, watched
 
 NAMES = ["claude-code", "muse-code", "opencode"]
+SEED_SITS = {"ab" * 16: "claude-guide", "cd" * 16: "claude-build", "ef" * 16: "claude-guide"}  # G-0716u: the Claude agent the seed seats on an empty rotation file (panel of claude-guide, claude-build, muse-a)
 REAL_PLATFORMS = shadow.platforms_of
 SEED = "ab" * 16
 N1, N2 = "1" * 16, "2" * 16
@@ -406,11 +407,20 @@ class ShadowTests(unittest.TestCase):
                 self.assertFalse(roles.same_platform, roles)  # G-0712a: helper diversity wins, so never two agents of one helper while another helper has a free agent
                 self.assertTrue(roles.same_helper)
                 self.assertEqual(sorted(fake_platforms(None, roles.judges)), ["claude-code", "muse"])
-                # G-0715g: one exact set for each author (no author skips it): the only Muse agent sits, and one Claude agent that is not the author
-                self.assertIn("muse-a", roles.judges)
-                claude = [j for j in roles.judges if j != "muse-a"]
-                self.assertEqual(len(claude), 1, roles)
-                self.assertIn(claude[0], {"claude-guide", "claude-build"} - {author})
+                # G-0716u (guide G-0410 note 1): no either or set. The only Muse agent always sits. The author claude-build leaves one Claude agent
+                # (claude-guide), so its set is exact. The authors claude-other and muse-b are not on the panel, so BOTH Claude agents are free
+                # and the roster cannot say which sits: on an empty rotation file the seed decides (pinned below for these three seeds), and
+                # the next draw on the same root seats the OTHER one (the agent seated longest ago sits next, G-0710c). Each is asserted exactly.
+                if author == "claude-build":
+                    self.assertEqual(set(roles.judges), {"claude-guide", "muse-a"})
+                else:
+                    with tempfile.TemporaryDirectory() as fresh:
+                        first = shadow.judges_for(author, names, seed, "pr 7", root=fresh)
+                        again = shadow.judges_for(author, names, seed, "pr 7", root=fresh)
+                    sits = SEED_SITS[seed]
+                    self.assertEqual(set(first.judges), {sits, "muse-a"}, (author, seed))
+                    self.assertEqual(set(again.judges), {({"claude-guide", "claude-build"} - {sits}).pop(), "muse-a"}, (author, seed))
+                self.assertEqual(len(roles.judges), 2, roles)
         # G-0710c (S1: the work goes on at the agent level): the author is the one Muse agent, so the two Claude agents judge; they are of one
         # helper, so the roles say `same_platform` (only two yes decide) and no judge is of the author's helper
         only = shadow.judges_for("muse-a", names, SEED, "pr 7", root=self.tmp.name)

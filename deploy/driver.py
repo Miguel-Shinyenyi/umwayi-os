@@ -62,6 +62,7 @@ TOOL = str(Path(__file__).resolve().parent.parent)
 STOP_FLAG = "STOP"
 STATE_FILE = "driver-state.json"
 SHADOW_FILE = "panel-shadow.jsonl"
+LINE_LANE_LEDGER = "Project %s: %s does not run this slice: the ledger cannot be read (%s), and every judge run needs a reservation in it."  # G-0716w (E43-05)
 LINE_NO_VOTE = "Project {project}: no panel vote this slice ({why})."
 LINE_ROWS = "Panel: the panel may approve alone after {n} more agreeing shadow rows ({cls})."
 
@@ -211,6 +212,7 @@ MAX_SLICES = 24  # `run --slices N`: slices one after another in one call
 KEEP_PAUSE_S, MIN_KEEP_PAUSE_S, MAX_KEEP_PAUSE_S = 600, 60, 3600  # `keep`: the wait between two rounds of slices
 KEEP_STEP_S = 15       # how often the stop flag is looked at during that wait
 MAX_KEEP_FAILS = 6     # rounds in a row that ended on a failed loop before `keep` gives up and says so
+LEDGER_UNREADABLE = "ledger_unreadable"  # G-0716w (E43-04): how a slice ends when the project root's ledger cannot be read (exit 3, nothing starts); like daily_cap it is not in ENDED
 GIVES_UP = ("not_enabled", "deadline_passed")  # only a person changes these: `keep` ends
 ENDED = ("loop_ended", "loop_asked", "loop_failed", "cut", "panel_work", "watchdog")  # how a slice ends when a further one may follow
 MAX_OLD_PLANS = 40  # old plans that were never approved, stopped in one slice
@@ -218,6 +220,10 @@ OLD_PLAN_GRACE_DAYS = 1  # G-0681e (e2e33 A8): an old plan younger than this man
 NO_PLAN_DAYS = 1  # G-0525: a goal that has had no plan for this many days is stopped by the panel (a planning run that was cut leaves one)
 ROOT_BEHIND_FILE = "root-behind.json"  # how many slices in a row the root care step left the root behind
 _GOAL_ID = re.compile(r"(?<![\w-])(G-[A-Z]?\d{4,})(?!\d)")
+
+
+class _LaneSkipped(Exception):
+    """G-0716w: the amendment lane was left out because the ledger cannot be read (said once)."""
 
 
 @dataclass(frozen=True)
@@ -395,6 +401,19 @@ class Driver:
         except (UmwayiError, OSError, AttributeError, ValueError):
             return None
 
+    def ledger_words(self) -> str:
+        """G-0716w (E43-01, E43-04, Q-1732): ` (cause: TYPE: text; logbook verify: its first problem)` for a ledger that cannot be read, or ` (a second
+        read worked, so the cause was brief)` when it reads now. The type and the first 120 characters of a UmwayiError (no entry is ever quoted),
+        and the first line of the read only `logbook.verify`. Reads only: it never recovers and never seals (owner commands). Never raises."""
+        try:
+            cause = budget.ledger_cause(self.root)
+            if not cause:
+                return " (a second read worked, so the cause was brief)"
+            problem = budget.ledger_problem(self.root)
+            return f" (cause: {cause}" + (f"; logbook verify: {problem}" if problem else "") + ")"
+        except Exception:  # noqa: BLE001
+            return ""
+
     def over_cap(self) -> bool:
         """True when the day's loops and votes must stop. G-0593: open mode (`limits.mode` in units.yaml) and test mode lift the day CAP: a spend
         over it ends nothing. A spend that cannot be read is another fault (no run can be reserved): it is read twice, `CAP_WAIT_S` apart, and then
@@ -452,9 +471,22 @@ class Driver:
         except OSError:
             self.out(f"project {self.p.id}: the seed could not be placed. The slice goes on.")
         self.recheck_amendments()
+        self.rules_line()
         if not safety.install_hook(self.root, self.p.kind, TOOL, repo=self.p.repo):
             return "hook_not_installed"
         return None
+
+    def rules_line(self) -> None:
+        """G-0716n (guide G-0409 note 4): the boot line `Rules: N rules, K only in the owner copy`, said after the seed. N and K come from the
+        rules.yaml on the root and the tracked template of the repo (`git show HEAD:rules.yaml`); no rule text is ever printed. A fault here never
+        stops the slice."""
+        try:
+            from umwayi import rulesdiff
+            shown = self.git(str(self.root), "show", "HEAD:rules.yaml")
+            template = shown.stdout if shown.returncode == 0 else None
+            self.out(f"Project {self.p.id}: " + rulesdiff.boot_line(rulesdiff.read_text(self.root / "rules.yaml"), template))
+        except Exception:  # noqa: BLE001
+            pass
 
     def recheck_amendments(self) -> None:
         """G-0715k (E41-45, Q-1668): after the seed, each amendment marked applied is checked against rules.yaml (`amend.recheck_applied`).
@@ -869,9 +901,9 @@ class Driver:
         stopped, removed = [], 0
         try:
             stopped = self.stop_stale()
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
             self._trouble("stale_stop_failed")
-            self.out(f"Project {self.p.id}: stale goals could not be stopped.")
+            self.out(f"Project {self.p.id}: stale goals could not be stopped ({budget.cause_of(e)}).")  # G-0716w (E43-03, Q-1732): the type and the first 120 characters of a UmwayiError, never an entry
         try:
             removed = self.clear_worktrees(stopped)[0] if stopped else 0
         except Exception:  # noqa: BLE001
@@ -1606,6 +1638,20 @@ class Driver:
                 zero.append("Open questions")
         except Exception:  # noqa: BLE001
             pass
+        try:  # G-0716u (guide G-0410 note 4): the tasks that ended tries on a free rule block, so a loop on one block shows (nothing is printed for 0)
+            from umwayi import goalfix
+            said = goalfix.free_blocks_line(self.root)
+            if said:
+                lines.append(said)
+        except Exception:  # noqa: BLE001
+            pass
+        try:  # G-0716u (guide G-0410 note 7): a judge start that agent run refused by a rule (no owner row is filed for it), counted in the slice file
+            from deploy import judgeslice
+            refused = judgeslice.tallies(self.root).get("rule_refused", 0)
+            if refused > 0:
+                lines.append(f"Refused judge starts: {refused} (a rule refused the start of a judge run; no owner row is filed).")
+        except Exception:  # noqa: BLE001
+            pass
         if zero:
             lines.append(LINE_ZERO % ", ".join(zero))
         total = int(self._loop_total)
@@ -1627,7 +1673,9 @@ class Driver:
             return
         try:
             from umwayi import pool
-            pool.slice_pass(self.root, self.queued_tasks(), self.unplanned_goals(), out=self.out, environ=self.environ)
+            done = pool.slice_pass(self.root, self.queued_tasks(), self.unplanned_goals(), out=self.out, environ=self.environ)
+            self._pool_ups = getattr(self, "_pool_ups", 0) + len(done.get("up") or ())  # G-0716n: counted for the slice end line
+            self._pool_downs = getattr(self, "_pool_downs", 0) + len(done.get("down") or ())
         except Exception:  # noqa: BLE001
             pass
 
@@ -1654,6 +1702,7 @@ class Driver:
         self._passed_over = {}  # G-0501: pull request number -> head the panel passed over this slice while its checks ran
         self._answer_skips = []
         self._hold_said, self._hold_read, self._ids_before = False, None, self.ledger_ids()  # G-0702f: the drain hold line once a slice; the runs before the slice
+        self._pool_ups, self._pool_downs = 0, 0  # G-0716n: the pool pass of this slice counts again
         self._merged_before = self.merged_keys()  # G-0706d (NEW-A-04): the tasks merged before this slice, so the slice end line counts only the new ones
         self._phase_s, self._answer_turns = {}, (0, 0)  # G-0485: the seconds of each panel phase and the answers that got a turn
         self.run_log, self.lane_busy, self.vote_asks, self.vote_count, self._loop_total = [], collections.Counter(), 0, 0, 0  # G-0705e: counted again for each slice
@@ -1746,15 +1795,43 @@ class Driver:
             return
         self._end_said = True
         line = self.spent_line(self.mono() - getattr(self, "_slice_from_mono", self.mono()))  # G-0702f (E36-52): one spend line at the end of the slice
+        down = "" if line else self.ledger_down_words()  # G-0716w (E43-20, Q-1734): an unreadable ledger is said, never an empty place
         if line:
             self.out(f"Project {self.p.id}: {line}")
+        elif down:
+            self.out(f"Project {self.p.id}: Slice spent: not known ({down}).")
         top = self.top_cost_line()
         if top:
             self.out(f"Project {self.p.id}: {top}")
-        for row in self.run_table_lines():  # G-0714e (Q-1613): the UU of each run, task, role, agent and seconds
+        elif down:
+            self.out(f"Project {self.p.id}: Top 3 cost: not known ({down}).")
+        rows = self.run_table_lines()
+        for row in rows:  # G-0714e (Q-1613): the UU of each run, task, role, agent and seconds
             self.out(f"Project {self.p.id}: {row}")
+        if not rows and down:
+            self.out(f"Project {self.p.id}: Run table: not shown ({down}).")
+        self.out(f"Project {self.p.id}: {self.pool_end_line()}")  # G-0716n (guide G-0409 note 3): every slice, 0 when the pool did nothing
         for extra in self.slice_end_lines():  # G-0705e: the votes, the lanes, the amendments applied
             self.out(f"Project {self.p.id}: {extra}")
+
+    def ledger_down_words(self) -> str:
+        """G-0716w: `the ledger cannot be read: CAUSE` when `budget.read_ledger` fails now, else '' (the spend line is empty for another reason). Never raises."""
+        try:
+            cause = budget.ledger_cause(self.root)
+            return f"the ledger cannot be read: {cause}" if cause else ""
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def pool_end_line(self) -> str:
+        """G-0716n (guide G-0409 note 3): `Pool: spun up N, discarded M, UU spent U` for this slice. The counts are those of this slice's pool pass
+        (0 when the pool is off); the UU is measured from the ledger rows of pool agents that began in this slice. Never raises."""
+        try:
+            from umwayi import pool
+            spent = pool.spent_uu(self.root, budget.read_ledger(self.root), getattr(self, "_ids_before", frozenset()))
+            return pool.LINE_END % (getattr(self, "_pool_ups", 0), getattr(self, "_pool_downs", 0), spent)
+        except Exception:  # noqa: BLE001
+            ups, downs = getattr(self, "_pool_ups", 0), getattr(self, "_pool_downs", 0)  # G-0716w (E43-20, Q-1734): the counts are real, the spend is not known: never a made up zero
+            return f"Pool: spun up {ups}, discarded {downs}, UU spent not known (the ledger cannot be read)"
 
     def end_lines_due(self) -> bool:
         """G-0711a: True when the slice end is within END_LINES_BEFORE_S (or past): the late steps must not be the reason the lines are lost."""
@@ -1896,17 +1973,40 @@ class Driver:
         except Exception:  # noqa: BLE001
             return False
 
+    def ledger_lane_blocked(self, lane: str) -> bool:
+        """G-0716w (E43-05, E43-23, Q-1740, Q-1736; e2e43: the amendment lane ran 447 s and every judge was silent, because each judge run reserves through the
+        ledger and the ledger could not be read): True when `budget.read_ledger` fails now. The lane that needs a reservation is skipped, with ONE line
+        per slice that names the cause. A ledger that reads is a plain False. Never raises."""
+        try:
+            cause = budget.ledger_cause(self.root)
+            if not cause:
+                return False
+            try:
+                from deploy import judgeslice
+                first = judgeslice.said_once(self.root, "ledger_lane_skip")
+            except Exception:  # noqa: BLE001
+                first = True
+            if first:
+                self.out(LINE_LANE_LEDGER % (self.p.id, lane, cause))
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
     def amend_lane(self) -> None:
         """G-0702b (E36-01, e2e36): the amendment lane of the panel (`deploy/amendlane.py`): count the calls that no rule matched, file a
         proposal for a new read only Yes rule, vote it with two judges of two platforms, and write it to the root's rules.yaml in shadow mode
         after a backup. One fixed line per step. A fault never stops the panel steps."""
         try:
+            if self.ledger_lane_blocked("the amendment lane"):  # G-0716w (E43-05, Q-1740): its votes reserve through the ledger, so each would be refused
+                raise _LaneSkipped
             from deploy import amendlane
             # G-0714d (E40-10): while a plan or an ask waits, the amendment votes take at most AMEND_LANE_MAX_S of one pass; the plans and the answers go next
             began = self.mono()
             limited = self._something_waits()
             amendlane.run(self.root, self.judge_names(), today=self.today(), out=self.out,
                           time_ok=(lambda: self.mono() - began < AMEND_LANE_MAX_S) if limited else None)
+        except _LaneSkipped:
+            pass
         except Exception:  # noqa: BLE001
             pass
         try:  # G-0712c: the trigger of the open questions for the owner files; at most 2 new ones in a slice, nothing waits
@@ -3187,6 +3287,8 @@ class Driver:
         if self.stop_asked():
             return "stop asked"
         if self.over_cap():
+            if getattr(self, "cap_why", None) == self.CAP_WHY["spend"]:
+                return "ledger cannot be read" + self.ledger_words()  # G-0716w (E43-04): the cap is not reached, the spend is unknown
             return "daily cap reached"
         return "" if not self.panel_ok() else None
 
@@ -4212,6 +4314,9 @@ class Driver:
         drain_at = deadline - drain_window(loop_s)
         if until is None:
             self._reserve_start, self._reserve_s = deadline, total_s - loop_s
+        released = budget.release_dead_reserves(self.root, self.today())  # G-0716p (E42-19): open reservations of a dead run are not part of the day
+        if released:
+            self.out(released)
         spent = rootstate.spent_today_uu(self.root, self.today())
         if (spent is not None and spent >= self.p.daily_cap_uu
                 and (budget.open_mode(self.root, self.today()) or testmode.on(self.environ))):  # step 19: the cap is lifted, said once per slice
@@ -4236,9 +4341,9 @@ class Driver:
         if spent is None or (spent >= self.p.daily_cap_uu and not (budget.open_mode(self.root, self.today()) or testmode.on(self.environ))):
             projects_file = str(getattr(self, "projects_file", None) or pj.FILE)
             if spent is None:
-                self.out(f"Ask me first: project {self.p.id}: the ledger cannot be read, so nothing more starts. "
+                self.out(f"Ask me first: project {self.p.id}: the ledger cannot be read{self.ledger_words()}, so nothing more starts. "
                          f"The cap is {self.p.daily_cap_uu} UU (daily_cap_uu in {projects_file}).")
-                return Result(3, "daily_cap", None, 0)
+                return Result(3, LEDGER_UNREADABLE, None, 0)  # G-0716w (E43-04): its own end word, so the panel line and the log do not say the cap was reached
             self.out(f"Ask me first: project {self.p.id} spent {spent} UU, at or over its cap of "
                      f"{self.p.daily_cap_uu} UU for today (daily_cap_uu in {projects_file}). "
                      "Every run recorded in the ledger of the project root counts toward the spent figure. "
@@ -4342,17 +4447,38 @@ def _fault_words(e) -> str:
     return f"fault {type(e).__name__}"
 
 
-def _end_lines_on_sigterm(driver) -> None:
-    """G-0711a (E38-42): a TERM signal says the slice end lines once, then ends the program with exit 2. Not set where signals cannot be set."""
-    def handler(_signum, _frame):
+def _end_lines_handler(driver, exit_fn=os._exit):
+    """G-0711a (E38-42), G-0716q (E42-51): the handler of a stop signal. It says the slice end lines once (`Slice spent`, the run table, `Top 3 cost`, `Own
+    PR`, the `Pool:` line) and then ends the program: exit 2 for a TERM signal as before, 128 plus the signal for an interrupt (130 for SIGINT, the shell
+    convention). A second signal says nothing twice (`say_end_lines` is once). `exit_fn` is a parameter so a test can send the signal to the function."""
+    def handler(signum, _frame):
         try:
             driver.say_end_lines()
         finally:
-            os._exit(2)
-    try:
-        signal.signal(signal.SIGTERM, handler)
-    except (ValueError, OSError):
-        pass
+            exit_fn(2 if signum == signal.SIGTERM else 128 + int(signum))
+    return handler
+
+
+def _end_lines_on_sigterm(driver) -> dict:
+    """G-0711a (E38-42, e2e38: the kill came before the end lines) and G-0716q (E42-51, e2e 42: a stop from the Modal CLI is an interrupt, and all end
+    lines were lost): a TERM or an INT signal says the end lines once, then ends the program. Not set where signals cannot be set."""
+    handler = _end_lines_handler(driver)
+    before = {}
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            before[sig] = signal.signal(sig, handler)
+        except (ValueError, OSError):
+            pass
+    return before
+
+
+def _restore_signals(before) -> None:
+    """The handlers that stood before `_end_lines_on_sigterm`: put back when the run returns, so a program that calls `main` in its own process (a test) keeps its own interrupt."""
+    for sig, old in (before or {}).items():
+        try:
+            signal.signal(sig, old if old is not None else signal.SIG_DFL)
+        except (ValueError, OSError):
+            pass
 
 
 BOOT_NOISE_S = 30  # G-0711d: a boot shorter than this is not taken off the slice (the container margin is 600 s)
@@ -4426,9 +4552,11 @@ def main(argv=None, out=_print, **kw) -> int:
         return 0
     if a.command == "keep":
         return driver.keep(a.pause_seconds).exit
-    if a.command == "run":
-        _end_lines_on_sigterm(driver)
-    return (driver.run() if a.slices == 1 else driver.run_many(a.slices)).exit
+    before = _end_lines_on_sigterm(driver) if a.command == "run" else {}
+    try:
+        return (driver.run() if a.slices == 1 else driver.run_many(a.slices)).exit
+    finally:
+        _restore_signals(before)
 
 
 if __name__ == "__main__":

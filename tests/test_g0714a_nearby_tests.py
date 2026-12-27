@@ -66,6 +66,11 @@ class FakeGit:
 class Stub:
     nearby_tests = goalrun._Run.nearby_tests
     nearby_base = goalrun._Run.nearby_base
+    ranked_nearby = goalrun._Run.ranked_nearby  # G-0716v
+    nearby_sibling_groups = goalrun._Run.nearby_sibling_groups
+    known_base_failures = goalrun._Run.known_base_failures
+    all_test_modules = staticmethod(goalrun._Run.all_test_modules)
+    read_module = staticmethod(goalrun._Run.read_module)
 
     def __init__(self, root, base, changed):
         self.root, self.worktree, self.base, self.goal, self.task = str(root), str(root), base, GOAL, TASK
@@ -142,9 +147,9 @@ class Selection(unittest.TestCase):
 
     def test_cap_of_twelve_and_text_first(self):
         plan = {"full": False, "python": {"run": True, "files": self.mods(30)}}
-        got, full = nearby.select(plan, text_tests=["tests/test_text.py"], pin_tests=["tests/test_pin.py"])
+        got, full = nearby.select(plan, text_tests=["tests/test_text.py"], pin_tests=["tests/test_pin.py"], cap=12)
         self.assertFalse(full)
-        self.assertEqual(len(got), nearby.CAP)
+        self.assertEqual(len(got), 12)
         self.assertEqual(got[:2], ["tests.test_text", "tests.test_pin"])
 
     def test_full_suite_plan_falls_back_to_pin_tests_only(self):

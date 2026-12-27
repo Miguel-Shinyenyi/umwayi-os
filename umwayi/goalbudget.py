@@ -26,7 +26,10 @@ def _window(before, ledger, agent, run):
     run that names it as its parent (a run its helper started, or a run that was given the same id after it was taken;
     any agent). When the ledger does not hold it, or no id is given, every run of `agent` that appeared in the window.
     Both over-count, and nothing is lost."""
-    new = [i for i, r in ledger.reserves.items() if i not in before and r.agent == agent]
+    # G-0716o (E42-05, Q-1698, e2e42: goalrun drew u-builder, the busy helper redirect started u-guide2, so the reserve of the child's own run names
+    # u-guide2; the filter by agent left the window empty, the run showed `Spent 0 UU` while the ledger held its 100 UU): the child's own id is in
+    # the window whatever agent the ledger names for it.
+    new = [i for i, r in ledger.reserves.items() if i not in before and (r.agent == agent or i == run)]
     if run not in new:
         return new
     return [run] + [i for i, r in ledger.reserves.items() if i not in before and i != run and getattr(r, "parent", None) == run]

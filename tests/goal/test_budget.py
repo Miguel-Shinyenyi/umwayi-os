@@ -61,7 +61,8 @@ class WindowTests(unittest.TestCase):
         after = ledger([reserve(1), reserve(3)], [settle(1, 5), settle(3, 7)])
         self.assertEqual(gb.spent_uu(frozenset(), after, "claude-build", run_id(9)), 12)
         self.assertEqual(gb.spent_uu(frozenset({run_id(1)}), after, "claude-build", run_id(1)), 7)  # an old id is not own
-        self.assertEqual(gb.spent_uu(frozenset(), after, "nobody", run_id(1)), 0)
+        self.assertEqual(gb.spent_uu(frozenset(), after, "nobody", run_id(1)), 5)  # G-0716o (E42-05): the own id counts whatever agent the ledger names (a helper redirect)
+        self.assertEqual(gb.spent_uu(frozenset(), after, "nobody"), 0)
 
     def test_the_narrowed_window_holds_only_the_own_run(self):
         after = ledger([reserve(1), reserve(3)], [settle(1, 5), settle(3, 7)])

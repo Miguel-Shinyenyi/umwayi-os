@@ -130,6 +130,7 @@ RULE_OF = {"answer": "panel_answer", "recheck": "panel_recheck", "replan": "pane
 CITE_MAX = 3
 LINE_CITE = " Research: {ids}."
 LINE_NO_NEED = " Rule: no research needed (rule {rule})."
+LINE_NO_FIT = " Research: no stored research fits this row, so this count is not research backed (rule {rule})."  # G-0716q (E42-53): a queue count says so when no stored id fits the row
 
 
 def cite(root, ref, kind, day=None) -> str:
@@ -139,6 +140,14 @@ def cite(root, ref, kind, day=None) -> str:
     rule = RULE_OF.get(kind, RULE_OF["other"])
     try:
         import re
+        row = re.search(r"\brow (Q-[A-Za-z0-9]+)", ref or "") if kind == "queue" else None
+        if row:  # G-0716q (E42-53, e2e 42: `Rule: no research needed (rule panel_queue)` after judges re-asked for Sources): cite only a stored id that fits the row's own text
+            from umwayi import research, taskqueue
+            found = [r for r in taskqueue.list_rows(Path(root)) if r.id == row.group(1)]
+            if found:
+                text = " ".join(f"{found[0].title} {found[0].recommendation}".split())[:300]
+                ids = [i["id"] for i in research.matching(root, text, day or today())[-CITE_MAX:]][::-1]
+                return LINE_CITE.format(ids=", ".join(ids)) if ids else LINE_NO_FIT.format(rule=rule)
         m = re.search(r"\bG-M?\d+\b", ref or "")
         if m:
             from umwayi import goalstate as gs, research

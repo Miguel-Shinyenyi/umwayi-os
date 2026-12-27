@@ -61,7 +61,7 @@ class RecordedTipTests(FailedReportCase):
         self.assertNotIn("(none)", text.split("- Branch:")[1].split("\n")[0])
 
     def test_a_builder_that_made_no_commit_says_so(self):
-        goal, code = self.run_goal([{"steps": [{"write": "docs/outside-scope.md", "text": "x\n"}, {"exit": 0}], "spend": 1}])  # G-0708: a file outside the scope is never put in the WIP commit (G-0706e), so no commit is recorded
+        goal, code = self.run_goal([{"steps": [{"exit": 0}], "spend": 1}])  # G-0716p (E42-55): a builder that exits 0 and leaves files is committed for by umwayi and judged by the scope check, so this builder leaves nothing; it made no commit and no change
         self.assertEqual(code, 2, self.err)
         t = gs.read_task(self.root, goal, "T-01")
         self.assertEqual((t["state"], t["reason"], t["branch"], t["tip"]), ("failed", "outcome", "", ""))

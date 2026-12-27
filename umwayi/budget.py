@@ -159,6 +159,41 @@ def read_ledger(root: Path) -> Ledger:
     return parse_ledger(logbook.read_checked(root))
 
 
+CAUSE_CHARS = 120  # G-0716w (Q-1732): the longest cause text a line carries
+
+
+def cause_of(exc) -> str:
+    """G-0716w (E43-01, E43-03, Q-1732; e2e43: `the ledger cannot be read` stood for eleven causes and the text was dropped in three places): the words
+    that name a failure. The exception TYPE always, and for a UmwayiError its text up to CAUSE_CHARS characters (a logbook or ledger error never quotes
+    an entry: it names a state, an entry NUMBER or a command). An OSError adds the operating system's reason. Any other class says its type only. Pure."""
+    kind = type(exc).__name__
+    if isinstance(exc, UmwayiError):
+        return f"{kind}: {str(exc)[:CAUSE_CHARS]}"
+    if isinstance(exc, OSError) and exc.strerror:
+        return f"{kind}: {str(exc.strerror)[:CAUSE_CHARS]}"
+    return kind
+
+
+def ledger_cause(root) -> str:
+    """G-0716w: '' when `read_ledger` works on a root now, else `cause_of` the error. Reads only, never raises, changes no signature that
+    `read_ledger` callers rely on (`release_dead_reserves` and `rootstate.spent_today_uu` still answer None; the driver asks here for the words)."""
+    try:
+        read_ledger(Path(root))
+    except Exception as e:  # noqa: BLE001
+        return cause_of(e)
+    return ""
+
+
+def ledger_problem(root) -> str:
+    """G-0716w (E43-04): the first problem line of the read only `logbook.verify` (the function behind `umwayi logbook verify`), at most CAUSE_CHARS
+    characters. '' when it finds none or cannot run. This only reads: it never recovers and never seals (both are owner commands)."""
+    try:
+        found = logbook.verify(Path(root)).problems
+        return found[0].render()[:CAUSE_CHARS] if found else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 ONE_STEP_WAIT_SECONDS = 15.0
 
 
@@ -509,7 +544,7 @@ def fast_failure_cuts(entries, before=frozenset()) -> list:
 # Q-1450 (G-0400 ask 1): the runs of a slice with their task, from the loop's own end lines, and the top of them by UU.
 _ATTEMPT = re.compile(r"Loop: goal (G-[A-Za-z0-9]{3,12}) task (T-[0-9]{1,3}) run ended after ([0-9]{1,6}) s: (.{1,80}?)\.(?: Spent [0-9]{1,7} UU: (.*))?$")
 _FIX_TRY = re.compile(r"Loop: fix try ([0-9]) of goal (G-[A-Za-z0-9]{3,12}) task (T-[0-9]{1,3}) ended after ([0-9]{1,6}) s\.(?: Spent [0-9]{1,7} UU: (.*))?$")
-_RUN_UU = re.compile(r"([a-z]{3,12}) ([0-9a-f]{16}) ([0-9]{1,7}) UU(?: in ([0-9]{1,6}) s)?")  # G-0715i: the run's own seconds, when the line has them
+_RUN_UU = re.compile(r"([a-z]{3,12}) ([0-9a-f]{16}) ([0-9]{1,7}) UU(?: \((?:declared|unknown)\))?(?: in ([0-9]{1,6}) s)?")  # G-0715i: the run's own seconds, when the line has them
 _TAIL = re.compile(r"\s*\(loop [a-z]{2,8}-[0-9]{1,2}\)(?: \[UU slice .*)?$|\s*\[UU slice .*$")
 
 
@@ -803,3 +838,31 @@ def settle_lost(root: Path, when: str, by: str) -> tuple:
                    "still be in use. Nothing was written."]
     except runlock.RunLockUnavailable as e:
         return 2, [f"The run lock could not be taken ({runlock.unavailable_reason(e)}). Nothing was written."]
+
+
+LINE_BOOT_RELEASED = ("Boot: {n} open reservation(s) of a run that is dead ({uu} UU held at the per run cap) were settled as unknown at "
+                      "the worst case ({after} UU), so the day starts at what those runs can have cost, not at what they held. Proof: no run holds the run lock.")
+LINE_BOOT_KEPT = "Boot: {n} open reservation(s) ({uu} UU) stay: a run holds the run lock, so they may still be in use."
+
+
+def release_dead_reserves(root: Path, when: str, by: str = "boot") -> str | None:
+    """G-0716p (E42-19, e2e42 lines 229-230: the day started at 21085 UU, of which 6000 UU were ten open reservations of the run that was
+    stopped, and ended over its day line). The proof that the run is dead is the one `settle_lost` already takes: the EXCLUSIVE run lock is
+    free (every helper and job holds it while it runs, and the operating system frees it when its process dies). Each open reservation is then
+    settled as unknown at `limits.unknown_worst_case`, never zero. One line, or None when nothing was open or the ledger cannot be read.
+    A busy lock keeps the reservations and says so."""
+    try:
+        led = read_ledger(root)
+        lost = led.open_runs()
+        if not lost:
+            return None
+        held = sum(r.micros for r in lost)
+        code, lines = settle_lost(root, when, by)
+    except (UmwayiError, OSError, ValueError):
+        return None
+    if code == 3:
+        return LINE_BOOT_KEPT.format(n=len(lost), uu=units.uu(held))
+    if code != 0:
+        return None
+    worst = units.limit_micros(units.load(root, when).limits["unknown_worst_case"])
+    return LINE_BOOT_RELEASED.format(n=len(lost), uu=units.uu(held), after=units.uu(worst * len(lost)))

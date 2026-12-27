@@ -209,6 +209,11 @@ ONE_COMMAND_FORM = ("Run one command per call: no `&&`, no `;`, no `|`, no redir
 EXECUTE_FORM = ("If the call was the `execute` tool (Code Mode): it is the execute tool that is refused here, not your idea. Do not use `execute`; "
                 "use the read and search tools, or one shell command per call.")
 CHAIN_RULE_WORD = "no-chain"
+# G-0716o (E42-02, E42-08): a call that asks (a rule says Ask me first, or no rule matches and the default asks) gets no answer while the run goes on,
+# so the call never ran. The builder is told what it may use instead; it is not told to ask again.
+ASK_FORM = ("That call would have to wait for an answer that nobody gives while you work, so it did not run. Do not ask a question and do not start "
+            "a sub agent or the `run` tool: decide from the task text and the files, use the read, search and edit tools, and run one plain shell "
+            "command per call.")
 
 
 def is_chain_block(b):
@@ -217,7 +222,10 @@ def is_chain_block(b):
 
 
 def block_form(b):
-    """The allowed form that follows a block, a fixed sentence, or "" when the block is not a chain block."""
+    """The allowed form that follows a block, a fixed sentence, or "" when the block is not a chain block.
+    G-0716o (E42-02, E42-08): an `Ask me first` block (a rule that asks, or no rule at all) nobody can answer in shadow mode gets ASK_FORM, the allowed alternative."""
+    if isinstance(b, dict) and b.get("answer") == "Ask me first":
+        return ASK_FORM
     if not is_chain_block(b):
         return ""
     cmd = b.get("command")
@@ -648,3 +656,36 @@ def _events_of(root, goal, task):
     except (OSError, ValueError):
         return []
     return goallog.read(data)[0]
+
+
+FREE_BLOCKS_TOP = 5
+LINE_FREE_BLOCKS = "Free blocks (Ask me first or No rule blocks that were no failed try, per task, most first): %s."  # G-0716u (G-0410 note 4)
+
+
+def free_block_counts(root) -> dict:
+    """G-0716u (guide G-0410 note 4): `{"G-M0154 T-02": n}` for each task whose own log holds `block_free` events (a try that ended on a rule block with no
+    check run is no failed try, so the fix cap never shows a task that loops on one block). Reads the logs only. Never raises."""
+    found = {}
+    try:
+        for goal in gs.list_goals(root):
+            for task in gs.list_tasks(root, goal):
+                try:
+                    data = fsutil.read_regular(gs.events_path(root, goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1)
+                    events = goallog.read(data)[0]
+                except (OSError, ValueError):
+                    continue
+                n = sum(1 for e in events if isinstance(e, dict) and e.get("kind") == goallog.BLOCK_FREE_KIND)
+                if n:
+                    found[f"{goal} {task}"] = n
+    except Exception:  # noqa: BLE001  a count never stops a slice
+        return found
+    return found
+
+
+def free_blocks_line(root) -> str:
+    """The one slice end line of `free_block_counts` (the first FREE_BLOCKS_TOP tasks, most first), or "" when no task has one. Never raises."""
+    got = free_block_counts(root)
+    if not got:
+        return ""
+    top = sorted(got.items(), key=lambda kv: (-kv[1], kv[0]))[:FREE_BLOCKS_TOP]
+    return LINE_FREE_BLOCKS % ", ".join(f"{k} {n}" for k, n in top)
