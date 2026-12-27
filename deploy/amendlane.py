@@ -62,18 +62,13 @@ def propose_new(root, today, out) -> list:
     return filed
 
 
-<<<<<<< HEAD
-def run(root, names, today=None, now=None, out=print, ask=None, seed=None, ensure=None) -> list:
-    """The three steps. `ask(root, name, prompt)` asks one judge (tests pass a fake). Returns the ids that moved. Never raises."""
-=======
 LINE_TIME = "Amendment lane: its time share is used up with {n} proposal(s) left; the next pass takes them. Plans and answers vote first."  # G-0714d (E40-10)
 
 
-def run(root, names, today=None, now=None, out=print, ask=None, seed=None, time_ok=None) -> list:
+def run(root, names, today=None, now=None, out=print, ask=None, seed=None, ensure=None, time_ok=None) -> list:
     """The three steps. `ask(root, name, prompt)` asks one judge (tests pass a fake). Returns the ids that moved. Never raises.
     `time_ok()` (G-0714d, E40-10: the lane took 1693 s of a 3520 s review lane while 3 plans and 18 asks waited) is asked before each vote; False
     ends the pass at once with one line, and the proposals left stay open for the next pass."""
->>>>>>> hub/g0714d
     root = Path(root)
     moved: list = []
     try:
