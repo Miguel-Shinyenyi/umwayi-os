@@ -19,14 +19,17 @@ class RanWord(unittest.TestCase):
         self.assertEqual(goal._ran_word("", None), "(none)")
 
 
-class Header(tb.BlockedBuilderTests):
-    for _n in [n for n in dir(tb.BlockedBuilderTests) if n.startswith("test_")]:
-        locals()[_n] = None  # only this class's own tests run, not the parent's
+class Header(unittest.TestCase):
+    def setUp(self):
+        # The fixture of the blocked builder tests is used, its own tests are not inherited: its setUp is called by hand, so its cleanups run here.
+        self.fx = tb.BlockedBuilderTests("run_builder")
+        self.fx.setUp()
+        self.addCleanup(self.fx.doCleanups)
 
     def header(self, events):
-        goal_id = self.approved(1)
+        goal_id = self.fx.approved(1)
         with mock.patch.object(goal, "_events", lambda ctx, g, t: (events, [])):
-            return next(l for l in goal.report_lines(self.ctx(), goal_id) if l.startswith("State: "))
+            return next(l for l in goal.report_lines(self.fx.ctx(), goal_id) if l.startswith("State: "))
 
     def test_a_swapped_builder_and_a_redrawn_tester_are_named(self):
         text = self.header([started("builder", "u-vibe-build"), started("tester", "u-codex")])
