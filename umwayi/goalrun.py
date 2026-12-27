@@ -5585,9 +5585,12 @@ class _Run:
                 fix = getattr(self, "fix", None) or {}
                 if fix.get("publish"):  # the failing tests of a nearby (or publish) run: the packet names their ids
                     out += [e["test"] for e in pinning.failed_entries(path, fix.get("names")) if e["test"] not in out]
-                    from umwayi import siblings
-                    out += [m.replace(".", "/") + ".py" for m in siblings.sibling_modules(self.nearby_sibling_groups(path))
-                            if m.replace(".", "/") + ".py" not in out]  # G-0716v: the sibling tests of a CI failure may be fixed in the same push
+                    try:  # G-0716v: the sibling tests of a CI failure may be fixed in the same push; a failure here keeps the pins above
+                        from umwayi import siblings
+                        out += [m.replace(".", "/") + ".py" for m in siblings.sibling_modules(self.nearby_sibling_groups(path))
+                                if m.replace(".", "/") + ".py" not in out]
+                    except Exception:  # noqa: BLE001
+                        pass
         except Exception:  # noqa: BLE001
             out = []
         self.__dict__["_allowed_tests"] = pinning.confine_tests(out)  # G-0715f: only tests/**/*.py, never a guard file or an owner path
