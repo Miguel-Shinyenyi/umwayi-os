@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from umwayi import fsutil, goalbudget, goallog, goalpacket as gp, logbook, taskqueue, watched
+from umwayi import askclock, fsutil, goalbudget, goallog, goalpacket as gp, logbook, taskqueue, watched
 from umwayi.errors import UmwayiError
 
 try:
@@ -2086,6 +2086,18 @@ def grace_s(root) -> int:
         return 0
 
 
+def ask_now(root, goal, a, now):
+    """G-0718c (E44-16): the clock an ask is judged by. In shadow mode, `now` less the time no slice ran since the ask began (`askclock`), so the
+    wait and the panel's window are counted over the slices that ran. Outside shadow mode, and with no clock file, it is `now`. Never raises."""
+    try:
+        if not grace_s(root):
+            return now
+        start = a["deadline"] - wait_hours_for(root, read_goal(root, goal)) * 3600
+        return askclock.ran_now(root, start, now)
+    except Exception:  # noqa: BLE001  closed: the wall clock
+        return now
+
+
 def with_panel(root, now):
     """G-0646: [(goal, task)] of the tasks that need an answer, are past their 24 h and are in the panel's day. Reads only."""
     out = []
@@ -2095,7 +2107,7 @@ def with_panel(root, now):
         for task in list_tasks(root, goal):
             t = read_task(root, goal, task)
             a = t["approval"]
-            if t["state"] == "needs owner" and a and a["deadline"] <= now < a["deadline"] + PANEL_GRACE_S:
+            if t["state"] == "needs owner" and a and a["deadline"] <= ask_now(root, goal, a, now) < a["deadline"] + PANEL_GRACE_S:  # G-0718c
                 out.append((goal, task))
     return out
 
@@ -2126,9 +2138,10 @@ def answer_approval(root, goal, task, answer, *, when, now, panel=False):
         raise _timed_out()  # already denied and logged once
     if t["state"] != "needs owner" or not a:
         raise GoalError("nothing waits for the owner here")
-    held = now >= a["deadline"] and _panel_holds(root, goal, task, t)  # G-0681c (RB-06): a wait the panel works on is not timed out
-    if now >= a["deadline"] + (grace_s(root) if panel else 0) and not (held and panel):
-        if now >= a["deadline"] + grace_s(root) and not held:  # G-0646: a person's late answer in the panel's day denies nothing
+    an = ask_now(root, goal, a, now)  # G-0718c (E44-16): the wait is counted over the slices that ran
+    held = an >= a["deadline"] and _panel_holds(root, goal, task, t)  # G-0681c (RB-06): a wait the panel works on is not timed out
+    if an >= a["deadline"] + (grace_s(root) if panel else 0) and not (held and panel):
+        if an >= a["deadline"] + grace_s(root) and not held:  # G-0646: a person's late answer in the panel's day denies nothing
             if _expire_task(root, goal, task, a, when, now) == "denied":
                 raise _timed_out()
             a = read_task(root, goal, task)["approval"]  # Q-1437: renewed once, so this answer goes to the renewed ask
@@ -2220,7 +2233,7 @@ def deny_expired(root, *, when, now, notes=None):
         for task in list_tasks(root, goal):
             t = read_task(root, goal, task)
             a = t["approval"]
-            if t["state"] == "needs owner" and a and now >= a["deadline"] + grace_s(root) and not _panel_holds(root, goal, task, t):  # G-0646, G-0681c
+            if t["state"] == "needs owner" and a and ask_now(root, goal, a, now) >= a["deadline"] + grace_s(root) and not _panel_holds(root, goal, task, t):  # G-0646, G-0681c, G-0718c
                 if _expire_task(root, goal, task, a, when, now, notes) == "denied":
                     done.append((goal, task))
     return done
