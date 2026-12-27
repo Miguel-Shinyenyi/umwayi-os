@@ -18,10 +18,10 @@ What was built: `panelstep.rows_waived` (the count is waived on two accepts, gre
 
 - 2026-12-27: the count of rows is waived for a merge only. Plans and answers keep `panel_after`, as the owner order names the merge.
 - The never list, the checks, the owner's Yes rule `goal_merge`, the veto window, the backup and the kill switch are unchanged. `umwayi/panel.py` needed no change.
-- `deploy/projects.json` is an owner file: `panel_merges` is not set by this change. The watcher prints a line instead.
+- `deploy/projects.json` is an owner file. The owner ordered `"panel_merges": true` for `self` on 2026-12-27, so this pull request sets it. For a project without the key the watcher prints a line instead.
 - The watcher reads GitHub only through the driver's helpers; `umwayi/mergewatch.py` has no network and no process.
 
 ## Open questions
 
-- Should the owner set `"panel_merges": true` for `self`? Recommendation: yes. Without it nothing merges, and the watcher only says so.
+- Decided by the owner on 2026-12-27: `"panel_merges": true` is set for `self`. The owner's `goal_merge` Yes rule (`owner-lets-panel-merge`, docs, tests and code) is in the owner copy of `rules.yaml`; the Modal copy needs a new seed.
 - Should the owner's Yes rule for `goal_merge` stay a per class rule? Recommendation: keep it. It is the one human gate left, and it costs one entry in `rules.yaml`.
