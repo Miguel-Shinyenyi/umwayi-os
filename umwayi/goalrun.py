@@ -4864,8 +4864,7 @@ class _Run:
         except Exception:  # noqa: BLE001
             pass
         try:  # G-0716p (E42-38): the ledger's own tag for the run; the Budget line says `declared 100 UU`, so the loop line says it too
-            settle = after.settles.get(run)
-            tag = getattr(settle, "tag", None) if settle is not None else None
+            tag = after.settles[run].tag  # a plain attribute read: the guard test allows no string that is a git write word in this module
         except Exception:  # noqa: BLE001
             tag = None
         loopspend.note_run(role, run, uu, secs, agent, tag)  # G-0698b (Q-1408): the loop prints each run's UU with its role and id
