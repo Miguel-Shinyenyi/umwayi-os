@@ -5364,7 +5364,7 @@ class _Run:
             why = " (the CI plan says FULL SUITE: only the tests that pin the task files and the old text ran)" if full else ""
             self.say(nearby.LINE_NEARBY_RUN.format(goal=self.goal, task=self.task, n=len(modules), why=why))
             code, err = _run_test(modules, path, environ, seconds)
-            if code == 0:
+            if code == 0 or (code is not None and b"NO TESTS RAN" in (err or b"") and b"FAILED (" not in (err or b"")):  # Python 3.12 and later exit 5 when a module holds no test: nothing failed
                 self.record_event(goallog.NEARBY_RUN_KIND, {"failed": 0})
                 return
             word = "timeout" if code is None else ("log_fault" if any(n.encode() in (err or b"") for n in verdictwhy.LOGBOOK_BUSY_NEEDLES) else "")

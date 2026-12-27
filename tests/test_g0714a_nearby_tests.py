@@ -209,6 +209,18 @@ class TheStep(unittest.TestCase):
         self.assertEqual(stub.ended, goalpacket.CAUSE_NEARBY if hasattr(goalpacket, "CAUSE_NEARBY") else stub.ended)
         self.assertIsNotNone(stub.ended)
 
+    def test_a_module_with_no_test_in_it_fails_nothing(self):
+        """Python 3.12 and later exit 5 and print NO TESTS RAN for a module that holds no test; a builder's helper file under tests/ is not a failure."""
+        tmp, root, base = scratch()
+        self.addCleanup(tmp.cleanup)
+        (root / "tests" / "test_helper_only.py").write_text("y = 2\n", encoding="utf-8")
+        (root / "lib" / "widget.py").write_text(f'def line():\n    return "{OLD}"\n\n\ndef more():\n    return 1\n', encoding="utf-8")
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "a helper file")
+        stub = run_step(root, base, FULL)
+        self.assertIsNone(stub.ended)
+        self.assertEqual(stub.events, [(goallog.NEARBY_RUN_KIND, {"failed": 0})])
+
     def test_the_base_is_run_once_per_task(self):
         broken = "import unittest\nfrom lib import widget\n\n\nclass B(unittest.TestCase):\n    def test_broken(self):\n        self.assertEqual(1, 2)\n"
         tmp, root, base = scratch({"test_broken_on_main.py": broken})

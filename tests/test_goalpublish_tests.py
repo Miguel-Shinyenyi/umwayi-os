@@ -6,6 +6,7 @@ local bare repo, the merge tool is a double that merges origin/main, and the tes
 run in the task's worktree. Nothing here uses the network."""
 
 import json
+import os
 import unittest
 from unittest import mock
 
@@ -69,6 +70,9 @@ class Publish(FixCase):
 
     def setUp(self):
         super().setUp()
+        env = mock.patch.dict(os.environ, {"UMWAYI_NEARBY_TESTS": "0"})  # G-0714a: this file pins the tests run at publish; the nearby run of the build would end the try first
+        env.start()
+        self.addCleanup(env.stop)
         with open(self.root / "rules.yaml", "a", encoding="utf-8") as f:
             f.write(PUBLISH_RULE)
         (self.root / "tools").mkdir()
