@@ -1622,6 +1622,10 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         out(f"Ask me first: project {project.id} is not enabled in the projects file. Nothing was started. "
             "The owner enables the project in deploy/projects.json (one setting) before a slice runs.")
         return dict(result, exit=3, why="not_enabled")
+    held_until = snapshot.lease_end(store)  # G-0715k (E41-18): a second container says the lease first and prints no boot block (it only reads here; `take_lease` below still takes it)
+    if held_until is not None and held_until > int(now()):
+        out(f"project {project.id}: another container holds the lease{lease_words(store, now())}. Nothing was done.")
+        return dict(result, exit=0, why="lease_held")
     from umwayi import switches
     try:
         lim = limits_status(store, environ, persist=True)  # G-0399: the first slice that sees the pause keeps its day; the one where the days ran out keeps `off`

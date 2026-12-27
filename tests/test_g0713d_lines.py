@@ -62,7 +62,7 @@ class TopCost(unittest.TestCase):
     def test_reserve_rows_are_not_ranked_and_a_settled_run_is_ranked_by_its_settled_uu(self):  # E39-40
         rows = [_row("G-M0137 T-01", "a" * 16, 174, 600), _row("G-M0142 T-01", "b" * 16, 130, 600), _row("G-M0143 T-01", "c" * 16, 503, 600, "failed (builder)")]
         line = budget.top_line(rows, _led({"c" * 16: 11}, ["a" * 16, "b" * 16]))
-        self.assertEqual(line, "Top 1 cost (settled): G-M0143 T-01 run cccccccccccccccc builder u-ccc 11 UU settled in 503 s (failed (builder)). "
+        self.assertEqual(line, "Top 1 cost (settled, measured first, then declared): G-M0143 T-01 run cccccccccccccccc builder u-ccc 11 UU measured, settled in 503 s (failed (builder)). "
                                "Reserve rows apart (not settled, a held reserve and not a cost): 2 run(s), 1200 UU reserved.")
 
     def test_one_try_with_two_run_ids_is_one_row(self):  # E39-40

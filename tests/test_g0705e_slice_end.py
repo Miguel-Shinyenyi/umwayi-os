@@ -54,8 +54,8 @@ class RunRowsTests(unittest.TestCase):
         for run, agent, uu in (("a" * 16, "u-opencode-build", 580), ("e" * 16, "u-codex-build", 90)):
             led.settles[run] = budget.Settle(run, agent, "opencode", "measured", uu * units.MICROS_PER_UU, (), (0, 0, 0, 0), 1, 0)
         line = budget.top_line(rows, led)
-        self.assertEqual(line, "Top 2 cost (settled): G-M0118 T-01 run aaaaaaaaaaaaaaaa builder u-opencode-build 580 UU settled in 486 s (failed (builder)); "
-                               "G-M0083 T-01 run eeeeeeeeeeeeeeee builder u-codex-build 90 UU settled in 168 s (fix try 2). "
+        self.assertEqual(line, "Top 2 cost (settled, measured first, then declared): G-M0118 T-01 run aaaaaaaaaaaaaaaa builder u-opencode-build 580 UU measured, settled in 486 s (failed (builder)); "
+                               "G-M0083 T-01 run eeeeeeeeeeeeeeee builder u-codex-build 90 UU measured, settled in 168 s (fix try 2). "
                                "Reserve rows apart (not settled, a held reserve and not a cost): 3 run(s), 122 UU reserved.")
         self.assertEqual(budget.top_line([], ledger()), "")
 
@@ -65,16 +65,17 @@ class SliceEndTests(Case):
         for line in lines:
             d.note_line(line)
 
-    def test_the_spend_line_ends_with_the_top_three_cost_list(self):  # Q-1450
+    def test_the_top_three_cost_is_a_line_of_its_own_after_the_spend_line(self):  # Q-1450; G-0715k (E41-48): no longer the tail of `Slice spent`
         d = self.make()
         d._ids_before = frozenset()
         self.feed(d, END_A, END_B, END_C, END_D)
         state = rootstate.RootState(False, 0, (), {}, (), {})
         with mock.patch.object(budget, "read_ledger", lambda root: ledger()), mock.patch.object(rootstate, "read", lambda r, day: state):
             line = d.spent_line(600)
+            top = d.top_cost_line()
         self.assertIn("Slice spent: 4 runs", line)
-        tail = line[line.index("Top cost:"):]  # G-0713d (E39-40): no run is settled in this ledger, so the reserve rows stand apart
-        self.assertEqual(tail, "Top cost: no run of this slice is settled yet. Reserve rows apart (not settled, a held reserve and not a cost): 5 run(s), 822 UU reserved.")
+        self.assertNotIn("Top cost", line)
+        self.assertEqual(top, "Top cost: no run of this slice is settled yet. Reserve rows apart (not settled, a held reserve and not a cost): 4 run(s), 2400 UU reserved.")
 
     def test_votes_are_counted_from_the_lines_the_driver_prints_and_the_judge_runs_from_the_slice(self):  # Q-1459
         d = self.make()

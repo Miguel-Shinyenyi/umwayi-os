@@ -843,6 +843,7 @@
   "tests/test_g0715h_flow_items.py": ["umwayi.json"],
   "tests/test_g0715i_loop_robustness.py": ["umwayi.json"],
   "tests/test_g0715j_panel_judges.py": ["umwayi.json"],
+  "tests/test_g0715k_seed_cost.py": ["adapters", "rules.yaml"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

@@ -3178,6 +3178,28 @@ def proxy_body_sizes(reader):
         return None
 
 
+_PROXY_400 = re.compile(r"upstream (?:error|status) 400")  # G-0715k (E41-33): the proxy's two log lines for an upstream 400 (`deploy/bedrockproxy.py` `error_line`, `NOT_RETRIED_400`)
+_PROXY_400_SIZE = re.compile(r"too long|too large|too many tokens|exceed|context (?:length|window)|input (?:is|length)|max(?:imum)? (?:input|context|token)", re.I)
+PROXY_400_TOO_LONG, PROXY_400_OTHER = "input_too_long", "rejected"  # the cause words printed for an upstream 400
+
+
+def proxy_400(reader):
+    """G-0715k (E41-33, e2e41: Bedrock answered 400 for gpt-oss-20b on call 51, the builder exited 0 with no change and the goal halted as `made no change at all`):
+    `(cause word, the proxy's own line, 300 characters)` for the LAST upstream 400 line that the helper's output holds, else None. `input_too_long` when the message
+    names a size or length limit, else `rejected`. The 413 line of `proxy_body_line` is read first by the caller. Never raises."""
+    try:
+        lines = [str(x).strip() for x in (list(getattr(reader, "out", None) or []) + list(getattr(reader, "tail", None) or [])
+                                          + list(getattr(reader, "err_tail", None) or []))]
+        hits = [t for t in lines[-20:] if _PROXY_400.search(t)]  # the last lines only: an older 400 that the helper got past is not the cause of the end
+        if not hits:
+            return None
+        text = next((t for t in reversed(hits) if "upstream error 400" in t), hits[-1])
+        cause = PROXY_400_TOO_LONG if any(_PROXY_400_SIZE.search(t) for t in hits) else PROXY_400_OTHER
+        return cause, (gs.last_line_words([text], 300) or text[:300])
+    except Exception:  # noqa: BLE001
+        return None
+
+
 _PROXY_MODEL = re.compile(r"limit [0-9]{1,10} bytes, model ([A-Za-z0-9._:-]{1,80})")
 
 
@@ -5230,21 +5252,37 @@ class _Run:
             began = self.__dict__.get("_last_run", {}).get(role)
             res = began[1] if began else None
         line = proxy_body_line(getattr(res, "reader", None)) if res is not None else None
+        got400 = None
+        if not line and res is not None:
+            got400 = proxy_400(getattr(res, "reader", None))  # G-0715k (E41-33): an upstream 400 is read like the proxy's 413: the route's limit, not the builder's failure
+            line = got400[1] if got400 else None
         if not line:
             return
         agent = self.agent_of(role)
         _note_result(self, role, "exit_nonzero" if getattr(res, "code", 0) not in (0, None) else "unclear")
-        sizes = proxy_body_sizes(getattr(res, "reader", None))
+        sizes = None if got400 else proxy_body_sizes(getattr(res, "reader", None))
         model = proxy_body_model(getattr(res, "reader", None))
-        if sizes and model and aiderbedrock.learn_cap(self.root, model, sizes[1]):  # G-0714c: the next prompt of this route is fitted to the limit that the refusal named
-            self.say(f"Goal {self.goal} task {self.task}: the body cap of {model} is now {sizes[1]} bytes in the table of the Aider route; the next prompt is fitted to it.")
+        if got400 and not model:
+            try:
+                model = agents.find(agents.load(self.root), agent).model
+            except Exception:  # noqa: BLE001
+                model = None
+        cap_before = aiderbedrock.cap_of(self.root, model) if model else 0
+        if got400 and got400[0] == PROXY_400_TOO_LONG and model and aiderbedrock.learn_cap_400(self.root, model):  # G-0715k: a fitted prompt: the cap goes down by a quarter
+            self.say(f"Goal {self.goal} task {self.task}: the body cap of {model} is now {aiderbedrock.cap_of(self.root, model)} bytes (was {cap_before}) in the table of the Aider route; the next prompt is fitted to it.")
+        if sizes and model and aiderbedrock.learn_cap(self.root, model, sizes[1], sizes[0]):  # G-0714c: the next prompt of this route is fitted to the limit that the refusal named
+            self.say(f"Goal {self.goal} task {self.task}: the body cap of {model} is now {aiderbedrock.cap_of(self.root, model)} bytes in the table of the Aider route; the next prompt is fitted to it.")
+        if sizes:  # G-0715k (E41-52): the fit line stands whenever a 413 ends a try, with the sizes, not only when a file was left out
+            self.say(f"Goal {self.goal} task {self.task}: Aider fit after the 413: body {sizes[0]} bytes, limit {sizes[1]} bytes, over by {max(sizes[0] - sizes[1], 0)} bytes; "
+                     f"body cap of {model or 'the model'} {cap_before} bytes before, {aiderbedrock.cap_of(self.root, model) if model else 0} bytes now.")
         earlier = self.proxy_body_agents()
         free = not earlier or all(a == agent for a in earlier)  # G-0713c (E39-26): the first refusal is the route's limit, not the builder's failure; a second counts only with another builder
         self.__dict__["_proxy_free"] = free
         size_words = f" The request was {sizes[0]} bytes and the limit is {sizes[1]} bytes." if sizes else ""
         swapped = self.swap_proxy_body_agent(agent)
         self.record_event(goallog.PROXY_BODY_KIND, {"agent": str(agent), "bytes": sizes[0] if sizes else 0, "limit": sizes[1] if sizes else 0})
-        self.say(f"Goal {self.goal} task {self.task}: the {role} run of {agent} ended on the Bedrock proxy's refusal of its request ({PROXY_BODY_CAUSE}): "
+        what = f"upstream 400, cause {got400[0]}" if got400 else PROXY_BODY_CAUSE
+        self.say(f"Goal {self.goal} task {self.task}: the {role} run of {agent} ended on the Bedrock proxy's refusal of its request ({what}): "
                  f"{line}.{size_words} " + ("It is the limit of the route and not a failure of the builder, so this try is NOT counted. " if free else
                                             "A second refusal with another builder: this try is counted. ")
                  + (f"{agent} and the agents of its platform are out for {PROXY_SWAP_S // 60} minutes, so the next try draws another route or helper "

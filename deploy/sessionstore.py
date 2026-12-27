@@ -50,6 +50,7 @@ LINE_LARGEST = "Session store: largest saved: %s."  # G-0666c: folder or agent n
 LINE_SKIPPED = "Session store: %d file(s) over the %d MB file cap were not saved, in %s: %s."  # G-0666c: the unit, then each file name and its size in KB
 LINE_WHERE = "Session store: kept at %s, %d KB in %d files."  # G-0674c (Q-1342): the real folder and what a root read counts there
 LINE_REFUSED = "Session store: %s not saved (it holds a sign in table with rows)."
+LINE_TOTALS = "Session store: %d pass(es), %d unit(s) saved, %d skipped (unchanged by size, time or content hash, or held back), %d s."  # G-0715k (E41-51, Q-1673): one line for the slice
 VOLATILE_FILES = (".log", ".lock", ".tmp", ".pid")  # G-0642: a file the CLI rewrites on every run; it never makes a unit "changed" by itself
 VOLATILE_DIRS = ("logs", "log", "cache", "caches", "tmp", "debug")
 _CRED_TABLES = ("credential", "account", "control_account")
@@ -474,6 +475,17 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
                 say(LINE_TRIMMED % (len(files), FILE_CAP >> 20, TAIL_BYTES >> 20, name, ", ".join(f"{n} {size // 1024} KB" for n, size in files[:5])))
         _trim(store)
     except Exception:  # noqa: BLE001  a copy that cannot be made never stops a slice
+        pass
+    try:  # G-0715k (E41-51: 59 passes took 76 s and nothing said so): the counts of the slice, said once at the slice end (`force`)
+        tot = seen.setdefault("q:tot", [0, 0, 0, 0.0])
+        tot[0] += 1
+        tot[1] += saved
+        tot[2] += unchanged
+        tot[3] += max(0.0, now() - stamp)
+        if force:
+            say(LINE_TOTALS % (tot[0], tot[1], tot[2], int(round(tot[3]))))
+            seen["q:tot"] = [0, 0, 0, 0.0]
+    except Exception:  # noqa: BLE001
         pass
     return saved
 
