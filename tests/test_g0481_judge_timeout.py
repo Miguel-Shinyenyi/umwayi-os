@@ -114,6 +114,17 @@ class SliceTests(TimeoutTests):
         self.assertEqual(judgeslice.out_slice(self.root), set())
         self.assertNotIn("timed out", "\n".join(self.out))
 
+    def test_an_ask_cut_by_the_deadline_is_named_slice_over_and_is_no_silent_ask(self):  # G-0717y (E44-12: told as `silent ask, cause unclear`)
+        shadow.DEADLINE = self.clock.t + 5
+        judgeslice.begin(self.root, "s1")
+        log = self.log()
+        log.run(self.root, "u-opencode", PROMPT, user_text=False)
+        text = "\n".join(self.out)
+        self.assertNotIn("silent ask", text)
+        self.assertNotIn("cause unclear", text)
+        self.assertNotIn("u-opencode", log.silent)
+        self.assertEqual(log.why_word.get("u-opencode"), "slice_over")
+
     def test_a_timeout_with_the_full_time_still_counts(self):
         shadow.DEADLINE = self.clock.t + 10_000  # plenty left: the ask had its full allowed time
         judgeslice.begin(self.root, "s1")

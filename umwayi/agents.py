@@ -4770,6 +4770,8 @@ def run_agent(root, name: str, prompt: str, clock, given: str | None = None, cap
                 names = []
             for name in names:
                 other = with_workdir(root, find(load(root, given), name), workdir)
+                if not clienable.agent_is_on(other.platform, None, other.provider):
+                    continue  # G-0717y (E44-05, e2e44: a redirect started u-muse-build while the Muse CLI was switched off, and the ledger named it): a switched off CLI is never a redirect target
                 # the model and effort of the packet belong to the first helper: the other one runs with its own
                 got = start(other, text, 0, RunOptions(cap_uu=options.cap_uu))
                 if got is not None:

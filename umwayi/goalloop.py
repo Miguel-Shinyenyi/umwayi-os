@@ -1705,7 +1705,9 @@ def _free_note(ctx, goal, task) -> str:
             r = _RECORD_RESTARTS[key] = _RECORD_RESTARTS.get(key, 0) + 1
             return f" (restart {r} after a record fault or an uncounted end, not counted; it is not one of the {gr.FREE_RESTARTS} free restarts)"
         _RECORD_RESTARTS.pop(key, None)
-        return f" (free restart {min(n, gr.FREE_RESTARTS)} of {gr.FREE_RESTARTS}, not counted)" if n else ""
+        if n >= gr.FREE_RESTARTS:  # G-0717y (E44-14): the free restarts are all used, so the same uncounted end of this try counts (`bound_free_restart`): one rule, one count
+            return f" (the {gr.FREE_RESTARTS} free restarts are used, so this try is counted if it ends the same way)"
+        return f" (free restart {n} of {gr.FREE_RESTARTS}, not counted)" if n else ""
     except Exception:  # noqa: BLE001  a line never stops the loop
         return ""
 
@@ -2101,7 +2103,7 @@ def _hand_to_panel(ctx, st):
         for goal, task in gs.with_panel(ctx.root, ctx.now):
             st.note_once(ctx, ("to_panel", goal, task),
                          f"Loop: goal {goal} task {task} waited {gs.SHADOW_WAIT_HOURS} h for an answer (shadow mode, no user). It is not stopped: it goes to the panel "
-                         f"for {gs.PANEL_GRACE_S // 3600} h more (about {gs.PANEL_GRACE_S // 2400} slices), then it is denied as before. "
+                         f"for {gs.PANEL_GRACE_S // 3600} h more (about {gs.PANEL_GRACE_S // 2400} slices). {gs.ASK_RULE_WORDS} "
                          "While its gap row is open or the panel works on it, it is not denied.")
     except Exception:  # noqa: BLE001
         pass
