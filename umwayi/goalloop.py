@@ -2265,9 +2265,13 @@ def task_fault(ctx, st, o, picked):
     goal, task = picked
     cause = o.word if re.fullmatch(r"[a-z0-9_]{1,40}", o.word or "") else "unknown"
     moved = "its state was left as it is"
+    before, was_fix = gs.resumes_of(ctx.root, goal, task)
     try:
         if gs.mark_lost_one(ctx.root, goal, task, when=ctx.when, now=ctx.now):
-            moved = f"the task is now {gs.read_task(ctx.root, goal, task)['state']}"
+            now_state = gs.read_task(ctx.root, goal, task)["state"]
+            moved = f"the task is now {now_state}"
+            if now_state == "queued" and not was_fix:  # G-0716n (guide note 6): each resume says its cause word, before the gap row
+                ctx.say(LINE_RESUMED.format(goal=goal, task=task, cause=cause, n=before + 1, max=gs.MAX_RESUMES) + _loop_name())
     except (UmwayiError, OSError) as e:
         moved = f"the task could not be moved ({type(e).__name__})"
     row = "a gap row names the cause"
@@ -2287,6 +2291,7 @@ def task_fault(ctx, st, o, picked):
 
 
 TASK_FAULT_WAIT_S = 1.0
+LINE_RESUMED = "Loop: goal {goal} task {task} was resumed (odd exit, cause {cause}), resume {n} of {max}."  # G-0716n (guide note 6)
 
 
 def _after(ctx, o, every_goal=None, picked=None):
@@ -4114,7 +4119,11 @@ def _plan_pass(ctx, goal, st):
     queue is low and no plan waits for the panel (`_wants_plan`, also while a task is being built), then waits. A
     plan that waits for the owner neither counts nor stops the planning."""
     st.note(ctx, "Loop: this is the plan lane. It keeps a plan ready and builds nothing.")
-    st.planned = False  # each pass may plan: `_wants_plan` says no while a plan waits or enough tasks are queued
+    # each pass may plan: `_wants_plan` says no while a plan waits or enough tasks are queued. G-0716n (Q-1687): once the guide refused a plan
+    # (`plan_fail_hist` is not empty; a pass with no row is no refusal) AND a plan already waits (the lane has what it keeps ready), the next
+    # passes back off as `_keep_ready` does for a loop run (10 passes, doubling, at most PLAN_AGAIN_MAX), so a guide that refuses is not asked in
+    # every round. With no plan waiting the lane asks every pass: the give up of Q-0656 (3 equal failures) ends that.
+    st.planned = bool(st.plan_fail_hist) and bool(_waiting_plan_goals(ctx))
     try:
         _tree_steps(ctx, st)  # Auto-6: after merges, sync the tree once and draw the missing rows
         _requeue_stale(ctx, st)  # Auto-7: a stale wait whose root is current goes back to queued

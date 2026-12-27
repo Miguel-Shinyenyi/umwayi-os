@@ -2389,6 +2389,16 @@ def mark_lost(root, *, when, now, holding=False):
     return lost
 
 
+def resumes_of(root, goal, task):
+    """G-0716n (guide note 6): (how often the task was resumed so far, whether its last start was a fix try), read from the logbook. A history
+    that cannot be read answers (MAX_RESUMES, True): no further resume. Never raises."""
+    try:
+        fix, resumes, _origin = _last_start(root, goal, task)
+        return resumes, fix
+    except Exception:  # noqa: BLE001
+        return MAX_RESUMES, True
+
+
 def mark_lost_one(root, goal, task, *, when, now):
     """G-0715i (E41-30): the same end as `mark_lost`, for ONE task whose run just ended in a way nobody logged (still `running`, its own
     task lock free). True when the task was moved. Other lanes' running tasks are not looked at, and the goal lock need not be free."""

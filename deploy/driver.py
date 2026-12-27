@@ -452,9 +452,22 @@ class Driver:
         except OSError:
             self.out(f"project {self.p.id}: the seed could not be placed. The slice goes on.")
         self.recheck_amendments()
+        self.rules_line()
         if not safety.install_hook(self.root, self.p.kind, TOOL, repo=self.p.repo):
             return "hook_not_installed"
         return None
+
+    def rules_line(self) -> None:
+        """G-0716n (guide G-0409 note 4): the boot line `Rules: N rules, K only in the owner copy`, said after the seed. N and K come from the
+        rules.yaml on the root and the tracked template of the repo (`git show HEAD:rules.yaml`); no rule text is ever printed. A fault here never
+        stops the slice."""
+        try:
+            from umwayi import rulesdiff
+            shown = self.git(str(self.root), "show", "HEAD:rules.yaml")
+            template = shown.stdout if shown.returncode == 0 else None
+            self.out(f"Project {self.p.id}: " + rulesdiff.boot_line(rulesdiff.read_text(self.root / "rules.yaml"), template))
+        except Exception:  # noqa: BLE001
+            pass
 
     def recheck_amendments(self) -> None:
         """G-0715k (E41-45, Q-1668): after the seed, each amendment marked applied is checked against rules.yaml (`amend.recheck_applied`).
@@ -1627,7 +1640,9 @@ class Driver:
             return
         try:
             from umwayi import pool
-            pool.slice_pass(self.root, self.queued_tasks(), self.unplanned_goals(), out=self.out, environ=self.environ)
+            done = pool.slice_pass(self.root, self.queued_tasks(), self.unplanned_goals(), out=self.out, environ=self.environ)
+            self._pool_ups = getattr(self, "_pool_ups", 0) + len(done.get("up") or ())  # G-0716n: counted for the slice end line
+            self._pool_downs = getattr(self, "_pool_downs", 0) + len(done.get("down") or ())
         except Exception:  # noqa: BLE001
             pass
 
@@ -1654,6 +1669,7 @@ class Driver:
         self._passed_over = {}  # G-0501: pull request number -> head the panel passed over this slice while its checks ran
         self._answer_skips = []
         self._hold_said, self._hold_read, self._ids_before = False, None, self.ledger_ids()  # G-0702f: the drain hold line once a slice; the runs before the slice
+        self._pool_ups, self._pool_downs = 0, 0  # G-0716n: the pool pass of this slice counts again
         self._merged_before = self.merged_keys()  # G-0706d (NEW-A-04): the tasks merged before this slice, so the slice end line counts only the new ones
         self._phase_s, self._answer_turns = {}, (0, 0)  # G-0485: the seconds of each panel phase and the answers that got a turn
         self.run_log, self.lane_busy, self.vote_asks, self.vote_count, self._loop_total = [], collections.Counter(), 0, 0, 0  # G-0705e: counted again for each slice
@@ -1753,8 +1769,19 @@ class Driver:
             self.out(f"Project {self.p.id}: {top}")
         for row in self.run_table_lines():  # G-0714e (Q-1613): the UU of each run, task, role, agent and seconds
             self.out(f"Project {self.p.id}: {row}")
+        self.out(f"Project {self.p.id}: {self.pool_end_line()}")  # G-0716n (guide G-0409 note 3): every slice, 0 when the pool did nothing
         for extra in self.slice_end_lines():  # G-0705e: the votes, the lanes, the amendments applied
             self.out(f"Project {self.p.id}: {extra}")
+
+    def pool_end_line(self) -> str:
+        """G-0716n (guide G-0409 note 3): `Pool: spun up N, discarded M, UU spent U` for this slice. The counts are those of this slice's pool pass
+        (0 when the pool is off); the UU is measured from the ledger rows of pool agents that began in this slice. Never raises."""
+        try:
+            from umwayi import pool
+            spent = pool.spent_uu(self.root, budget.read_ledger(self.root), getattr(self, "_ids_before", frozenset()))
+            return pool.LINE_END % (getattr(self, "_pool_ups", 0), getattr(self, "_pool_downs", 0), spent)
+        except Exception:  # noqa: BLE001
+            return "Pool: spun up 0, discarded 0, UU spent 0"
 
     def end_lines_due(self) -> bool:
         """G-0711a: True when the slice end is within END_LINES_BEFORE_S (or past): the late steps must not be the reason the lines are lost."""

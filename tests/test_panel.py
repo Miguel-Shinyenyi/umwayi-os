@@ -406,11 +406,14 @@ class ShadowTests(unittest.TestCase):
                 self.assertFalse(roles.same_platform, roles)  # G-0712a: helper diversity wins, so never two agents of one helper while another helper has a free agent
                 self.assertTrue(roles.same_helper)
                 self.assertEqual(sorted(fake_platforms(None, roles.judges)), ["claude-code", "muse"])
-                # G-0715g: one exact set for each author (no author skips it): the only Muse agent sits, and one Claude agent that is not the author
-                self.assertIn("muse-a", roles.judges)
-                claude = [j for j in roles.judges if j != "muse-a"]
-                self.assertEqual(len(claude), 1, roles)
-                self.assertIn(claude[0], {"claude-guide", "claude-build"} - {author})
+                # G-0716n: exact sets again. Worked out from the roster, not from the code: the only Muse agent always sits.
+                # The author claude-build leaves one Claude agent (claude-guide), so the set is exact. The authors that are
+                # not on the panel leave two Claude agents, so the seed picks one of exactly two sets.
+                if author == "claude-build":
+                    self.assertEqual(set(roles.judges), {"claude-guide", "muse-a"})
+                else:
+                    self.assertIn(set(roles.judges), [{"claude-guide", "muse-a"}, {"claude-build", "muse-a"}])
+                self.assertEqual(len(roles.judges), 2, roles)
         # G-0710c (S1: the work goes on at the agent level): the author is the one Muse agent, so the two Claude agents judge; they are of one
         # helper, so the roles say `same_platform` (only two yes decide) and no judge is of the author's helper
         only = shadow.judges_for("muse-a", names, SEED, "pr 7", root=self.tmp.name)
