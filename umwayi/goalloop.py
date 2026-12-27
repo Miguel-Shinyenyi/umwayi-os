@@ -270,6 +270,8 @@ class _State:
         self.skipped = set()
         self.started = 0  # G-0615: task runs that really began in this loop (the slice end line)
         self.began = time.time()  # G-0691b: the wall clock the loop began at; the slice end line counts fallback events at or after it
+        self.released = {}  # G-0715i (E41-31): retry key -> how often it was given back after a try that was not counted
+        self.faults = {}  # G-0715i: (goal, task) -> how often a run of it ended with an odd exit (`task_fault`) in this loop run
         self.stops = []  # G-0666a: (goal, task) of runs that stopped on their own task budget, for the slice end line
         self.parallel = {}  # G-0686c (R2-25): (goal, task) -> the "builds beside" line, said once the start began
         self.opened = []  # G-0686c (R3-02): (goal, task) whose pull request this loop opened, so the slice end line does not say "no PR"
@@ -1700,6 +1702,27 @@ def _drain_hold(ctx, goal, st):
         return bool(_retry_failed(ctx, goal, st))
 
 
+RELEASE_MAX = 3  # G-0715i: how often one retry key is given back in a loop run (a try that keeps ending uncounted must not spin)
+
+
+def _release_uncounted(ctx, st, key, g, t, before):
+    """G-0715i (E41-31, Q-1674): a fix try that ended and was NOT counted (a `proxy_body` free restart, a `record` failure) leaves the count of
+    failed tries as it was, so its key `("retry", g, t, failed)` would stay held for this whole loop run and the try never started again
+    (e2e41: 2 tries ready, 2 lanes idle for 8 minutes). The key is given back, at most RELEASE_MAX times. A counted try keeps its key."""
+    try:
+        if len(gl._fix_results(ctx, g, t)) != before:
+            return
+    except Exception:  # noqa: BLE001  a count that cannot be read keeps the key held, as before
+        return
+    n = st.released.get(key, 0)
+    if n >= RELEASE_MAX:
+        return
+    st.released[key] = n + 1
+    st.held.discard(key)
+    st.note(ctx, f"Loop: the fix try of goal {g} task {t} was not counted (a free restart or a record that was not written), so its key is released "
+                 f"and the try is asked for again ({n + 1} of {RELEASE_MAX})." + _loop_name())
+
+
 def _retry_failed(ctx, goal, st):
     with contextlib.ExitStack() as claims:
         return _retry_failed_claimed(ctx, goal, st, claims)
@@ -1818,7 +1841,9 @@ def _retry_failed_claimed(ctx, goal, st, claims):
                 fix_mark = loopspend.mark()  # G-0698b (Q-1408)
                 fix_began = _mono()  # G-0702c (E36-17, E36-54): the end line says how long the lane was busy
                 try:
+                    tries_before = len(gl._fix_results(ctx, g, t["id"]))
                     gl.fix_run(ctx, g, t["id"])
+                    _release_uncounted(ctx, st, key, g, t["id"], tries_before)
                     _BUSY[0] += int(max(0, _mono() - fix_began))
                     spent = loopspend.runs_text(loopspend.runs_since(fix_mark))
                     ctx.say(f"Loop: fix try {failed + 1} of goal {g} task {t['id']} ended after {int(max(0, _mono() - fix_began))} s.{spent}" + _loop_name())
@@ -2219,6 +2244,48 @@ def budget_stop(ctx, o, picked=None) -> bool:
     return o.word == "state" and picked is not None and gr.task_budget_spent(ctx.root, picked[0], picked[1])
 
 
+ODD_WORDS = ("unlogged", "record")  # G-0715i: fixed words of a run that could not write its record
+
+
+def odd_exit(o, picked=None) -> bool:
+    """G-0715i (E41-30, E41-46, E41-47; Q-1669, Q-1670): True when a task run ended with exit 2 and no end state: it is still `running`, or a record
+    write failed (`unlogged`, `record`). It is a fault of that one task. As a Kubernetes Job or a Nomad task restarts the failed task and not the
+    worker, the loop marks the task (`task_fault`) and goes on, so its lane stays alive and the slice exit code stays 0. Needs the picked task."""
+    if o.exit != NO or picked is None or o.word == "waiting":
+        return False
+    return o.state == "running" or o.word in ODD_WORDS
+
+
+def task_fault(ctx, st, o, picked):
+    """G-0715i (E41-30): the task of an odd exit goes back to the queue (`gs.mark_lost_one`: queued `resumed`, at most three times, then
+    stopped), a gap row names the cause (once more after a short wait when the logbook was busy), and one line says what was done. Never raises."""
+    goal, task = picked
+    cause = o.word if re.fullmatch(r"[a-z0-9_]{1,40}", o.word or "") else "unknown"
+    moved = "its state was left as it is"
+    try:
+        if gs.mark_lost_one(ctx.root, goal, task, when=ctx.when, now=ctx.now):
+            moved = f"the task is now {gs.read_task(ctx.root, goal, task)['state']}"
+    except (UmwayiError, OSError) as e:
+        moved = f"the task could not be moved ({type(e).__name__})"
+    row = "a gap row names the cause"
+    for attempt in range(2):
+        try:
+            taskqueue.add_gap(ctx.root, goal, task, "task_fault", ctx.when, cause)
+            break
+        except (UmwayiError, OSError) as e:
+            if attempt == 0:
+                time.sleep(TASK_FAULT_WAIT_S)
+                continue
+            row = f"the gap row could not be written ({type(e).__name__})"
+    st.faults[(goal, task)] = st.faults.get((goal, task), 0) + 1
+    ctx.say(f"Loop: goal {goal} task {task} ended in a way the loop did not expect (exit {o.exit}, state {o.state or 'none'}, cause {cause}). "
+            f"It is a fault of that task, not of the loop: {moved}; {row}; this lane goes on with the next task (fault {st.faults[(goal, task)]} "
+            "of this task in this loop run)." + _loop_name())
+
+
+TASK_FAULT_WAIT_S = 1.0
+
+
 def _after(ctx, o, every_goal=None, picked=None):
     """What a run that started means for the loop: None to go on, or (exit code, line) to end. `every_goal` is the goal that
     ran under `loop all`: a task that failed there halts that goal only. An error that left no such record still ends the loop.
@@ -2227,6 +2294,8 @@ def _after(ctx, o, every_goal=None, picked=None):
         return None
     if budget_stop(ctx, o, picked):
         return None
+    if odd_exit(o, picked):
+        return None  # G-0715i (E41-30): the caller marks the task (`task_fault`); the loop goes on
     if o.exit == NO and every_goal and _only_this_goal_halted(ctx, every_goal):
         return None
     if o.exit == ASK:
@@ -3895,8 +3964,32 @@ def _queued_waits(ctx, held, halted, full):
             elif not gs.task_free(ctx.root, goal, tid):
                 lines.append(f"{where}: another run holds it; the next pass tries again.")
             else:
-                lines.append(f"{where} for its turn.")
+                lines.append(f"{where}: {wait_reason(ctx, goal, tid)}.")  # G-0715i (E41-36): a reason word, never "for its turn" alone
     return lines
+
+
+def wait_reason(ctx, goal, task) -> str:
+    """G-0715i (E41-36, Q-1679: "2 approved tasks are queued and wait for their turn" with no reason while a lane was free): one reason word and
+    its detail for a queued task that no pass started, in the order the pick checks them (`_start_block`, `gl._next_runnable`, `gr.start_past`).
+    `window`, `order`, `earlier_task`, `files`, `no_blocker` (nothing holds it: the next pass of a free lane starts it). Reads only; never raises."""
+    try:
+        if _running_count(ctx, goal) >= goalwindow.limit(ctx.root, goal):
+            return f"reason window: the goal already runs {goalwindow.limit(ctx.root, goal)} task(s), the most its window allows"
+        held = goalfiles.order_map(ctx.root).get(goal)
+        if held:
+            return f"reason order: it waits for goal {held[0]}, which changes {', '.join(held[1][:3])}"
+        ok, past = gr.start_past(ctx.root, goal, task)
+        if not ok:
+            word, other, state, _why = past
+            return f"reason earlier_task: task {other} of the goal ({state or word}) must end first ({word})"
+        hit = goalfiles.conflict(ctx.root, goal, task, [b for b in (goalfiles.busy_files(ctx.root, None) or ()) if b[1] != goal] or None)
+        if not hit:
+            hit = goalfiles.earlier_conflict(ctx.root, goal, task)
+        if hit:
+            return f"reason files: its files ({', '.join(hit[2][:3])}) overlap goal {hit[0]} task {hit[1]}"
+    except Exception:  # noqa: BLE001  a line never stops the loop
+        return "reason unreadable: the records could not be read for this line"
+    return "reason no_blocker: no goal, file, window or budget holds it, so a free lane starts it in the next pass"
 
 
 def _note_past(ctx, st, goal, task):
@@ -4230,6 +4323,8 @@ def _pass_steps(ctx, goal, st):
     if st.fail_open:
         trouble.report(ctx.root, "repair_first_fail_open", ctx.when, queue=False)
     end = _after(ctx, o, picked_goal if every else None, (picked_goal, task))
+    if odd_exit(o, (picked_goal, task)):  # G-0715i (E41-30): mark the task, queue its gap row, keep the lane alive
+        task_fault(ctx, st, o, (picked_goal, task))
     if budget_stop(ctx, o, (picked_goal, task)):  # G-0666a: the pick passes this task over from now on; the loop goes to the next one
         st.started -= 1 if o.word != "waiting" else 0  # it began no work: the slice end line must not read as a slice that built something
         st.stops.append((picked_goal, task))

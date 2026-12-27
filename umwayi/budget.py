@@ -509,13 +509,13 @@ def fast_failure_cuts(entries, before=frozenset()) -> list:
 # Q-1450 (G-0400 ask 1): the runs of a slice with their task, from the loop's own end lines, and the top of them by UU.
 _ATTEMPT = re.compile(r"Loop: goal (G-[A-Za-z0-9]{3,12}) task (T-[0-9]{1,3}) run ended after ([0-9]{1,6}) s: (.{1,80}?)\.(?: Spent [0-9]{1,7} UU: (.*))?$")
 _FIX_TRY = re.compile(r"Loop: fix try ([0-9]) of goal (G-[A-Za-z0-9]{3,12}) task (T-[0-9]{1,3}) ended after ([0-9]{1,6}) s\.(?: Spent [0-9]{1,7} UU: (.*))?$")
-_RUN_UU = re.compile(r"([a-z]{3,12}) ([0-9a-f]{16}) ([0-9]{1,7}) UU")
+_RUN_UU = re.compile(r"([a-z]{3,12}) ([0-9a-f]{16}) ([0-9]{1,7}) UU(?: in ([0-9]{1,6}) s)?")  # G-0715i: the run's own seconds, when the line has them
 _TAIL = re.compile(r"\s*\(loop [a-z]{2,8}-[0-9]{1,2}\)(?: \[UU slice .*)?$|\s*\[UU slice .*$")
 
 
 def run_rows(line) -> list:
     """The runs of one loop end line (`Loop: goal G task T run ended after S s: STATE. Spent N UU: builder RUN 5 UU, ...` or the fix try line):
-    dicts with task, run, role, seconds (of the whole attempt), uu and cause. A line of another shape gives none. Pure."""
+    dicts with task, run, role, seconds (the run's own when the line has them, else those of the whole attempt), uu and cause. A line of another shape gives none. Pure."""
     text = _TAIL.sub("", str(line)).strip()
     i = text.find("Loop: ")
     if i < 0:
@@ -529,8 +529,8 @@ def run_rows(line) -> list:
         if not m:
             return []
         goal, task, secs, spent, cause = m.group(2), m.group(3), int(m.group(4)), m.group(5), f"fix try {m.group(1)}"
-    return [{"task": f"{goal} {task}", "run": run, "role": role, "seconds": secs, "uu": int(uu), "cause": cause}
-            for role, run, uu in _RUN_UU.findall(spent or "")]
+    return [{"task": f"{goal} {task}", "run": run, "role": role, "seconds": int(own) if own else secs, "uu": int(uu), "cause": cause}
+            for role, run, uu, own in _RUN_UU.findall(spent or "")]  # G-0715i (E41-35): a run with its own seconds keeps them, not the whole attempt's
 
 
 def top_costs(rows, n: int = 3) -> list:

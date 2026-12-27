@@ -673,6 +673,7 @@ GAP_PHRASES = {
     "failed": "failed and waits for another try",
     "lost": "was lost when its supervisor ended and waits to be planned again",
     "helper_failed": "had a helper CLI fail, so the seat was shuffled and the task waits for another try",  # G-0391 (Q-1144)
+    "task_fault": "ended in a way the loop did not expect, so the loop went on without it",  # G-0715i (E41-30)
 }
 _GAP_GOAL = re.compile(r"^G-[A-Z]?\d{4,}$")
 _GAP_TASK = re.compile(r"^T-\d{2}$")
@@ -717,6 +718,11 @@ def gap_recommendation(goal: str, task: str, gap: str, cause: str = "") -> str:
         return (f"The helper CLI {word} ended a builder run with an error and no limit message. Its seat was shuffled to another "
                 f"helper. Read the run log of goal {goal} task {task}, solve the fault, then run agent check on its agent row so it "
                 "is tried again. Answering this queue item starts nothing.")
+    if gap == "task_fault":  # G-0715i (E41-30): a run ended with no state change (for example a record that was not written); the word is fixed
+        word = cause if re.fullmatch(r"[a-z0-9_]{1,40}", cause or "") else "unknown"
+        return (f"A run of goal {goal} task {task} ended with the cause {word} and left no end state. The task went back to the queue (or "
+                "stopped, after three resumes) and the lane went on. Read the run log of the slice, solve the cause, then decide whether to "
+                "plan a task for it. Answering this queue item starts nothing.")
     if gap == "lost":  # G-0256: a killed supervisor (a container that ended, a machine that slept) loses no work silently
         return (f"The supervisor of goal {goal} task {task} ended while the task ran, so the task is stopped. Its branch and "
                 "worktree are kept. Plan the same work again as a new goal. Answering this queue item starts nothing.")

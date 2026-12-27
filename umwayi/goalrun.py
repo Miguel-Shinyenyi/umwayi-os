@@ -90,6 +90,7 @@ MAX_PART_FILE = 64 * 1024  # a status or limits part is read up to this size
 CHILD_PREFIX = [sys.executable, "-m", "umwayi", "agent", "run"]
 SEATS_ENV = "UMWAYI_SEATS"  # G-0332: "1" seats the builders (`umwayi/seats.py`); unset, a builder starts as it always did
 RECORD_FAILED = gs.RECORD_FAILED
+GAP_RETRY_WAIT_S = 3  # G-0715i (E41-09): the wait before the one more try of a gap row that met a busy logbook (the lock wait is 3 s, logbook.LOCK_WAIT_SECONDS)
 GAP_NOT_QUEUED = "umwayi could not add the queue row that names the gap of this task. Nothing else changed."
 STALE_NOT_CLOSED = "umwayi could not close the stale rows in the queue. The planning run goes on."
 STARTED_REASON = "the guide of goal {goal} started, so its could not start row no longer holds"  # G-0130
@@ -418,6 +419,21 @@ def _in_tree(tree, name):
     """G-0714a: True when some dotted prefix of the test id is a module file of the tree (the base archive)."""
     parts = name.split(".")
     return any(os.path.isfile(os.path.join(tree, *parts[:n]) + ".py") for n in range(1, len(parts) + 1))
+
+
+def say_record_cause(out, step, err=None):
+    """G-0715i (E41-32, Q-1675: "umwayi could not write its record" with no cause line at ten sites): the fixed line, then one line with the
+    failed write (`step`, a fixed word) and the error: its own cause word when it has one (`RecordFailed.cause`), else its class and its
+    first words on one line, 160 characters at most (the shape of `gapfeed.why_failed`). Never raises."""
+    out(RECORD_FAILED)
+    try:
+        text = str(getattr(err, "cause", "") or "").strip()
+        if not text and err is not None:
+            text = " ".join(str(err).split())[:160].rstrip(".")
+        name = type(err).__name__ if err is not None else "unknown"
+        out(f"Cause of the record failure: the write of {step} failed ({name}{': ' + text if text else ''}).")
+    except Exception:  # noqa: BLE001  a cause line never changes the outcome
+        pass
 
 
 @dataclass(frozen=True)
@@ -2039,7 +2055,19 @@ def own_entries(entries, mark, root=None):
         tail = [e for e in tail if not _rule_is_other_platform(e, root, plat, mine)]
     return [e for e in tail if logbook.supervised_run_of(getattr(e, "checked", "")) not in others
             and not (several and getattr(e, "source", None) == BLOCK_SOURCE and logbook.supervised_run_of(getattr(e, "checked", "")) is None
-                     and _names_other_platform(e, getattr(mark, "platform", None)))]
+                     and _names_other_platform(e, getattr(mark, "platform", None)))
+            and not _stamped_for_another_run(e, mine, plat)]
+
+
+def _stamped_for_another_run(entry, mine, platform) -> bool:
+    """G-0715i (E41-34, Q-1677: a block of an OpenCode run, with that run's own id and `Matcher fields: platform opencode`, was blamed on the codex
+    builder): True when a block entry names a run id that is not one of `mine` AND its Matcher fields name another platform than this run's. Two
+    facts the entry itself carries show it is another run's, so it is dropped even when that run holds no reservation in the ledger (a judge or a
+    guide run reserves none: `several` was false and the older filters kept the entry)."""
+    if getattr(entry, "source", None) != BLOCK_SOURCE or not platform:
+        return False
+    rid = logbook.supervised_run_of(getattr(entry, "checked", ""))
+    return rid is not None and rid not in (mine or ()) and _names_other_platform(entry, platform)
 
 
 def count_since(root, mark):
@@ -2152,6 +2180,45 @@ def block_since(root, mark, only=None):
     if found.string.endswith("; owner path"):  # G-0621: no rule matched, but the write names a path the owner decides
         return gs.block_words("owner-path", found.group("answer"), found.group("type"), ids | {"owner-path"}, found.group("word"))
     return gs.block_words(found.group("rule"), found.group("answer"), found.group("type"), ids, found.group("word"))
+
+
+def blame_trace(root, mark):
+    """G-0715i (E41-34, Q-1677: `oc-build-no-chain`, a rule of platform opencode, was blamed on the codex builder and the log could not say which of
+    the five conditions of `_rule_is_other_platform` failed): ONE line for the blamed block entry (the last one `block_since` reads): its rule, the
+    run id its Checked line names and its platform, this run's ids and platform, and the five conditions with `yes`, `no` or `unknown`. A condition
+    that is `no` is why the entry was not dropped. None when nothing is blamed. Ids, platform words and rule ids only. Never raises."""
+    if mark is None:
+        return None
+    try:
+        entries = logbook.read_checked(root)
+        blamed = None
+        for e in own_entries(entries, mark, root):
+            if getattr(e, "source", None) == BLOCK_SOURCE and _BLOCK_ADDED.fullmatch(getattr(e, "added", "") or ""):
+                blamed = e
+        if blamed is None:
+            return None
+        m = _BLOCK_ADDED.fullmatch(blamed.added)
+        rule = m.group("rule") or "none"
+        rid = logbook.supervised_run_of(getattr(blamed, "checked", ""))
+        pm = _MATCHER_PLATFORM.search(blamed.added or "")
+        entry_plat = pm.group(1).strip() if pm else "unstamped"
+        plat, mine = getattr(mark, "platform", None), getattr(mark, "mine", None)
+        try:
+            live = set(budget.parse_ledger(entries).reserves) - set(budget.parse_ledger(entries[:mark]).settles)
+            several = "yes" if len(live | set(mine or ())) > 1 else "no"
+        except (UmwayiError, TypeError):
+            several = "unknown"
+        words = _rule_platform_words(root, rule) if rule != "none" else frozenset()
+        conds = {"a_several_runs": several,
+                 "b_platform_writes_no_run_id": "yes" if plat in NO_RUN_ID_PLATFORMS else "no",
+                 "c_entry_is_check_source": "yes",
+                 "d_entry_names_none_of_mine": "unknown" if mine is None else ("yes" if rid not in mine else "no"),
+                 "e_rule_platform_excludes_run": "unknown" if not words or not plat else ("yes" if plat not in words else "no")}
+        return (f"Blame trace: rule {rule} entry run {rid or 'none'} entry platform {entry_plat}; this run {','.join(sorted(mine or ())) or 'unknown'} "
+                f"platform {plat or 'unknown'}; rule platforms {','.join(sorted(words)) or 'none'}; "
+                + ", ".join(f"{k} {v}" for k, v in conds.items()) + "; the entry was kept, so at least one of b to e is no or unknown.")
+    except Exception:  # noqa: BLE001  a trace line never changes a run
+        return None
 
 
 def block_hit_since(root, mark):
@@ -3519,12 +3586,17 @@ class _Run:
     def queue_gap(self, gap, cause=""):
         """G-0053: one open task row that names the gap (the goal id, the task id and a fixed phrase), once per gap while it is
         open. The task has already ended, so a row that cannot be written is said in one line and changes no outcome."""
-        with self.locked():
-            try:
-                taskqueue.add_gap(self.root, self.goal, self.task, gap, self.env.when(), cause)
-            except UmwayiError as e:  # G-0714c (E40-03): one line, the gap named, the real error named
-                from umwayi import gapfeed  # late
-                self.say(f"{GAP_NOT_QUEUED} Goal {self.goal} task {self.task}, gap {gap}. {gapfeed.why_failed(e)}")
+        for attempt in range(2):  # G-0715i (E41-09, Q-1654): a busy logbook lock clears in moments (another goal command of the slice); one more try after a short wait, made outside the goal lock
+            with self.locked():
+                try:
+                    taskqueue.add_gap(self.root, self.goal, self.task, gap, self.env.when(), cause)
+                    return
+                except UmwayiError as e:  # G-0714c (E40-03): one line, the gap named, the real error named
+                    failure = e
+            if attempt == 0:
+                self.env.sleep(GAP_RETRY_WAIT_S)
+        from umwayi import gapfeed  # late
+        self.say(f"{GAP_NOT_QUEUED} Goal {self.goal} task {self.task}, gap {gap}. {gapfeed.why_failed(failure)} (tried twice, {GAP_RETRY_WAIT_S} s apart)")
 
     def work_found(self):
         """R1 of F1: (branch, tip) of the builder's work when the task ends, else None. The branch is computed from the ids
@@ -4515,8 +4587,8 @@ class _Run:
         with self.locked():
             try:
                 logbook.append(self.root, usagepause.entry(e.when(), now, self.goal, self.task_or_none(), ROUTE_PAUSE_ROLE, n, wait))
-            except UmwayiError:
-                self.say(RECORD_FAILED)
+            except UmwayiError as err:
+                say_record_cause(self.say, 'the route pause entry', err)
                 raise _Done(Outcome(2, "", "", "record")) from None
         self.say(f"Bedrock route paused: the proxy still answered 429 after its own retries, so the account is throttled and every Bedrock model waits. "
                  f"Pause {n} of {usagepause.MAX_PAUSES}: the {role} helper of goal {self.goal} starts again in {wait} s, or when the proxy answers 200 "
@@ -4561,8 +4633,8 @@ class _Run:
         with self.locked():
             try:
                 logbook.append(self.root, usagepause.entry(e.when(), e.now(), self.goal, self.task_or_none(), role, n, wait))
-            except UmwayiError:
-                self.say(RECORD_FAILED)
+            except UmwayiError as err:
+                say_record_cause(self.say, 'the usage pause entry', err)
                 raise _Done(Outcome(2, "", "", "record")) from None
         self.say(f"Usage limit: the {role} helper of goal {self.goal} stopped at its usage limit. Pause {n} of "
                  f"{usagepause.MAX_PAUSES}: it starts again in {wait // 60} min. No try is counted.")
@@ -4665,6 +4737,10 @@ class _Run:
             environ["UMWAYI_FINAL_LOOK"] = "1"  # read by nothing in umwayi: a mark for a log and for a test double
         self.my_runs = getattr(self, "my_runs", frozenset()) | {run}
         try:
+            self.__dict__.setdefault("_run_began", {})[run] = e.mono()  # G-0715i (E41-35): this run's own start, for its own seconds
+        except Exception:  # noqa: BLE001
+            pass
+        try:
             own_platform = agents.find(agents.load(self.root), agent).platform  # G-0713e: the entries of this run's platform are never dropped as another run's
         except Exception:  # noqa: BLE001
             own_platform = None
@@ -4721,7 +4797,19 @@ class _Run:
         counted = goalbudget.own_before(before, after, agent, run)  # W9.R15.2: this child's run, when the ledger has it
         uu = goalbudget.spent_uu(counted, after, agent)
         self.spent[role] = self.spent.get(role, 0) + uu
-        loopspend.note_run(role, run, uu)  # G-0698b (Q-1408): the loop prints each run's UU with its role and id
+        secs = None
+        try:  # G-0715i (E41-35): the run's own seconds, not the task's
+            secs = max(0, int(self.env.mono() - self.__dict__.get("_run_began", {}).pop(run)))
+        except Exception:  # noqa: BLE001
+            pass
+        loopspend.note_run(role, run, uu, secs, agent)  # G-0698b (Q-1408): the loop prints each run's UU with its role and id
+        try:  # G-0715i (E41-35): the ledger names the agent of the reserve; a difference with the agent goalrun drew is said once for the run
+            reserved = after.reserves.get(run)
+            if reserved is not None and getattr(reserved, "agent", agent) != agent:
+                self.say(f"Run {run} of the {role}: goalrun drew agent {agent}, the ledger reserve names agent {reserved.agent} "
+                         f"({'declared' if run in after.settles and after.settles[run].tag == 'declared' else 'settled or open'}); the Run table names the ledger's agent.")
+        except Exception:  # noqa: BLE001  a trace line never changes a run
+            pass
         measured = getattr(self, "measured", None)  # W54: a task's runs only; the planning run keeps none
         if measured is not None:
             uu0, ok0 = measured.get(role, (0, True))
@@ -4729,6 +4817,10 @@ class _Run:
         if role == "builder":
             self.blocked = block_since(self.root, mark)
             self.blocked_hit = block_hit_since(self.root, mark) if self.blocked else None  # G-0702b: the owner's word of the rule that the call held
+            if self.blocked:  # G-0715i (E41-34): which entry is blamed and which filter condition kept it
+                trace = blame_trace(self.root, mark)
+                if trace:
+                    self.say(trace)
         guard = tuple(watched.changed(guard_before, watched.snapshot(self.root)))
         if helper_started(self.root, c2_mark, before, after, agent):
             self.after_started(code, reader)
@@ -5666,7 +5758,7 @@ class _Run:
             self.finish("provenance_not_recorded", facts=[("cause", {"word": "provenance_not_recorded"})])
         except provenance.ProvenanceError as e:
             if e.reason == "log":
-                self.say(RECORD_FAILED)
+                say_record_cause(self.say, 'the provenance record', e)
                 raise _Done(Outcome(2, "", "", "record")) from None
             self.finish("provenance_not_recorded", facts=[("cause", {"word": "provenance_not_recorded"})])
 
@@ -6622,8 +6714,8 @@ def run_task(env, goal, task):
             return run.go_pipeline()
         except _Done as d:
             return d.outcome
-        except gs.RecordFailed:
-            env.out(RECORD_FAILED)
+        except gs.RecordFailed as err:
+            say_record_cause(env.out, f"step {getattr(err, 'step', '?')} of the task run", err)
             return Outcome(2, "", "", "record")
 
 # ----------------------------------------------------------------------------------------------- one fix try (G-0047)
@@ -8175,8 +8267,8 @@ def run_fix_try(env, goal, task, fix_budget_uu=None, ci_head=None):
             o = run.bound_free_restart(o)
         except _Done as d:
             return d.outcome
-        except gs.RecordFailed:
-            env.out(RECORD_FAILED)
+        except gs.RecordFailed as err:
+            say_record_cause(env.out, f"step {getattr(err, 'step', '?')} of the free restart", err)
             return Outcome(2, "", "", "record")
     if _fix_try_events(env.root, goal, task) == before:  # still free: wait, doubling, before the loop starts the same task again
         env.sleep(FREE_WAIT_S * 2 ** max(0, run.free_restart_streak() - 1))
@@ -8200,8 +8292,8 @@ def _run_fix_try_once(env, goal, task, fix_budget_uu=None, ci_head=None):
             return run.go_fix()
         except _Done as d:
             return d.outcome
-        except gs.RecordFailed:
-            env.out(RECORD_FAILED)
+        except gs.RecordFailed as err:
+            say_record_cause(env.out, f"step {getattr(err, 'step', '?')} of the fix try", err)
             return Outcome(2, "", "", "record")
 
 # ----------------------------------------------------------------------------------------------- the merge by hand (G-0127)
@@ -8349,8 +8441,8 @@ def run_merge_try(env, goal, task, head, checks, publish):
             return run.go_merge(checks)
         except _Done as d:
             return d.outcome
-        except gs.RecordFailed:
-            env.out(RECORD_FAILED)
+        except gs.RecordFailed as err:
+            say_record_cause(env.out, f"step {getattr(err, 'step', '?')} of the merge", err)
             return Outcome(2, "", "", "record")
 
 
@@ -8572,8 +8664,8 @@ class _PlanRun(_Run):
         with self.locked():
             try:
                 logbook.append(self.root, gs.worktree_entry(self.env.when(), self.goal, "", "made", base=self.base))
-            except (UmwayiError, ValueError):
-                self.env.out(RECORD_FAILED)
+            except (UmwayiError, ValueError) as err:
+                say_record_cause(self.env.out, 'the worktree entry (made)', err)
                 raise _Done(Outcome(2, "", "", "record")) from None
         self.record_event("worktree", {"action": "made", "base": self.base[:8]})
         try:
@@ -9056,6 +9148,7 @@ class _PlanRun(_Run):
         if res.why == "signal":
             raise _Done(Outcome(2, "plan", "signal", "signal_received"))
         if res.why == "log":
+            say_record_cause(self.env.out, "the planning run's log entry", None)  # G-0715i (E41-32): the run's own log could not be written
             raise _Done(Outcome(2, "", "", "record"))
         if res.why == "owner":
             raise _Done(Outcome(2, "stopped", "owner", "owner_stop"))
@@ -9259,8 +9352,8 @@ def run_plan(env, goal):
             return Outcome(0, "plan", "", "planned")
         except _Done as d:
             return d.outcome
-        except gs.RecordFailed:
-            env.out(RECORD_FAILED)
+        except gs.RecordFailed as err:
+            say_record_cause(env.out, f"step {getattr(err, 'step', '?')} of the plan record", err)
             return Outcome(2, "", "", "record")
 
 
@@ -9275,8 +9368,8 @@ def remove_plan_worktree(env, goal):
     if done.removed:
         try:
             logbook.append(env.root, gs.worktree_entry(env.when(), goal, "", "removed"))
-        except (UmwayiError, ValueError):
-            env.out(RECORD_FAILED)
+        except (UmwayiError, ValueError) as err:
+            say_record_cause(env.out, 'the worktree entry (removed plan tree)', err)
         return "removed"
     return "none" if done.why == "gone" else "kept"
 
@@ -9337,8 +9430,8 @@ def cleanup_merged(env, goal, task, how):
         return "kept"
     try:
         logbook.append(env.root, gs.worktree_entry(env.when(), goal, task, "removed", how=how))
-    except (UmwayiError, ValueError):
-        env.out(RECORD_FAILED)
+    except (UmwayiError, ValueError) as err:
+        say_record_cause(env.out, 'the worktree entry (removed)', err)
     return "removed"
 
 
@@ -9547,8 +9640,8 @@ def _say_open_pass(run, subject, limit, have, of, per_run):
     with run.locked():
         try:
             logbook.append(run.root, budget.open_pass_entry(run.env.when(), line))
-        except UmwayiError:
-            run.say(RECORD_FAILED)
+        except UmwayiError as err:
+            say_record_cause(run.say, 'the open mode pass entry', err)
             raise _Done(Outcome(2, "", "", "record")) from None
     from umwayi import saidmemo  # G-0686e (R1-14, R2-12, R3-08): the logbook line above stays; the said line is once for each goal and limit while its words stay the same
     said = saidmemo.once(run.root, f"open:{run.goal}:{run.task}:{limit}", line, run.env.now(), environ=run.env.environ)

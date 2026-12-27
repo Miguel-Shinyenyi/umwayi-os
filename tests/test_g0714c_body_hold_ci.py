@@ -216,7 +216,7 @@ class GapLineTests(unittest.TestCase):  # E40-03
         run = gr._Run.__new__(gr._Run)
         said = []
         run.goal, run.task, run.say = "G-M0143", "T-01", said.append
-        run.root, run.env = "r", types.SimpleNamespace(when=lambda: "2026-12-27")
+        run.root, run.env = "r", types.SimpleNamespace(when=lambda: "2026-12-27", sleep=lambda s: None)  # G-0715i: one more try after a wait
         run.locked = contextlib.nullcontext
         with mock.patch.object(gr.taskqueue, "add_gap", side_effect=gr.UmwayiError("queue.md is busy")):
             run.queue_gap("failed", "already_done")
