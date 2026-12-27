@@ -62,6 +62,7 @@ TOOL = str(Path(__file__).resolve().parent.parent)
 STOP_FLAG = "STOP"
 STATE_FILE = "driver-state.json"
 SHADOW_FILE = "panel-shadow.jsonl"
+LINE_LANE_LEDGER = "Project %s: %s does not run this slice: the ledger cannot be read (%s), and every judge run needs a reservation in it."  # G-0716w (E43-05)
 LINE_NO_VOTE = "Project {project}: no panel vote this slice ({why})."
 LINE_ROWS = "Panel: the panel may approve alone after {n} more agreeing shadow rows ({cls})."
 
@@ -211,6 +212,7 @@ MAX_SLICES = 24  # `run --slices N`: slices one after another in one call
 KEEP_PAUSE_S, MIN_KEEP_PAUSE_S, MAX_KEEP_PAUSE_S = 600, 60, 3600  # `keep`: the wait between two rounds of slices
 KEEP_STEP_S = 15       # how often the stop flag is looked at during that wait
 MAX_KEEP_FAILS = 6     # rounds in a row that ended on a failed loop before `keep` gives up and says so
+LEDGER_UNREADABLE = "ledger_unreadable"  # G-0716w (E43-04): how a slice ends when the project root's ledger cannot be read (exit 3, nothing starts); like daily_cap it is not in ENDED
 GIVES_UP = ("not_enabled", "deadline_passed")  # only a person changes these: `keep` ends
 ENDED = ("loop_ended", "loop_asked", "loop_failed", "cut", "panel_work", "watchdog")  # how a slice ends when a further one may follow
 MAX_OLD_PLANS = 40  # old plans that were never approved, stopped in one slice
@@ -218,6 +220,10 @@ OLD_PLAN_GRACE_DAYS = 1  # G-0681e (e2e33 A8): an old plan younger than this man
 NO_PLAN_DAYS = 1  # G-0525: a goal that has had no plan for this many days is stopped by the panel (a planning run that was cut leaves one)
 ROOT_BEHIND_FILE = "root-behind.json"  # how many slices in a row the root care step left the root behind
 _GOAL_ID = re.compile(r"(?<![\w-])(G-[A-Z]?\d{4,})(?!\d)")
+
+
+class _LaneSkipped(Exception):
+    """G-0716w: the amendment lane was left out because the ledger cannot be read (said once)."""
 
 
 @dataclass(frozen=True)
@@ -394,6 +400,19 @@ class Driver:
             return budget.metered(budget.read_ledger(self.root), self.today())
         except (UmwayiError, OSError, AttributeError, ValueError):
             return None
+
+    def ledger_words(self) -> str:
+        """G-0716w (E43-01, E43-04, Q-1732): ` (cause: TYPE: text; logbook verify: its first problem)` for a ledger that cannot be read, or ` (a second
+        read worked, so the cause was brief)` when it reads now. The type and the first 120 characters of a UmwayiError (no entry is ever quoted),
+        and the first line of the read only `logbook.verify`. Reads only: it never recovers and never seals (owner commands). Never raises."""
+        try:
+            cause = budget.ledger_cause(self.root)
+            if not cause:
+                return " (a second read worked, so the cause was brief)"
+            problem = budget.ledger_problem(self.root)
+            return f" (cause: {cause}" + (f"; logbook verify: {problem}" if problem else "") + ")"
+        except Exception:  # noqa: BLE001
+            return ""
 
     def over_cap(self) -> bool:
         """True when the day's loops and votes must stop. G-0593: open mode (`limits.mode` in units.yaml) and test mode lift the day CAP: a spend
@@ -882,9 +901,9 @@ class Driver:
         stopped, removed = [], 0
         try:
             stopped = self.stop_stale()
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
             self._trouble("stale_stop_failed")
-            self.out(f"Project {self.p.id}: stale goals could not be stopped.")
+            self.out(f"Project {self.p.id}: stale goals could not be stopped ({budget.cause_of(e)}).")  # G-0716w (E43-03, Q-1732): the type and the first 120 characters of a UmwayiError, never an entry
         try:
             removed = self.clear_worktrees(stopped)[0] if stopped else 0
         except Exception:  # noqa: BLE001
@@ -1776,16 +1795,32 @@ class Driver:
             return
         self._end_said = True
         line = self.spent_line(self.mono() - getattr(self, "_slice_from_mono", self.mono()))  # G-0702f (E36-52): one spend line at the end of the slice
+        down = "" if line else self.ledger_down_words()  # G-0716w (E43-20, Q-1734): an unreadable ledger is said, never an empty place
         if line:
             self.out(f"Project {self.p.id}: {line}")
+        elif down:
+            self.out(f"Project {self.p.id}: Slice spent: not known ({down}).")
         top = self.top_cost_line()
         if top:
             self.out(f"Project {self.p.id}: {top}")
-        for row in self.run_table_lines():  # G-0714e (Q-1613): the UU of each run, task, role, agent and seconds
+        elif down:
+            self.out(f"Project {self.p.id}: Top 3 cost: not known ({down}).")
+        rows = self.run_table_lines()
+        for row in rows:  # G-0714e (Q-1613): the UU of each run, task, role, agent and seconds
             self.out(f"Project {self.p.id}: {row}")
+        if not rows and down:
+            self.out(f"Project {self.p.id}: Run table: not shown ({down}).")
         self.out(f"Project {self.p.id}: {self.pool_end_line()}")  # G-0716n (guide G-0409 note 3): every slice, 0 when the pool did nothing
         for extra in self.slice_end_lines():  # G-0705e: the votes, the lanes, the amendments applied
             self.out(f"Project {self.p.id}: {extra}")
+
+    def ledger_down_words(self) -> str:
+        """G-0716w: `the ledger cannot be read: CAUSE` when `budget.read_ledger` fails now, else '' (the spend line is empty for another reason). Never raises."""
+        try:
+            cause = budget.ledger_cause(self.root)
+            return f"the ledger cannot be read: {cause}" if cause else ""
+        except Exception:  # noqa: BLE001
+            return ""
 
     def pool_end_line(self) -> str:
         """G-0716n (guide G-0409 note 3): `Pool: spun up N, discarded M, UU spent U` for this slice. The counts are those of this slice's pool pass
@@ -1795,7 +1830,8 @@ class Driver:
             spent = pool.spent_uu(self.root, budget.read_ledger(self.root), getattr(self, "_ids_before", frozenset()))
             return pool.LINE_END % (getattr(self, "_pool_ups", 0), getattr(self, "_pool_downs", 0), spent)
         except Exception:  # noqa: BLE001
-            return "Pool: spun up 0, discarded 0, UU spent 0"
+            ups, downs = getattr(self, "_pool_ups", 0), getattr(self, "_pool_downs", 0)  # G-0716w (E43-20, Q-1734): the counts are real, the spend is not known: never a made up zero
+            return f"Pool: spun up {ups}, discarded {downs}, UU spent not known (the ledger cannot be read)"
 
     def end_lines_due(self) -> bool:
         """G-0711a: True when the slice end is within END_LINES_BEFORE_S (or past): the late steps must not be the reason the lines are lost."""
@@ -1937,17 +1973,40 @@ class Driver:
         except Exception:  # noqa: BLE001
             return False
 
+    def ledger_lane_blocked(self, lane: str) -> bool:
+        """G-0716w (E43-05, E43-23, Q-1740, Q-1736; e2e43: the amendment lane ran 447 s and every judge was silent, because each judge run reserves through the
+        ledger and the ledger could not be read): True when `budget.read_ledger` fails now. The lane that needs a reservation is skipped, with ONE line
+        per slice that names the cause. A ledger that reads is a plain False. Never raises."""
+        try:
+            cause = budget.ledger_cause(self.root)
+            if not cause:
+                return False
+            try:
+                from deploy import judgeslice
+                first = judgeslice.said_once(self.root, "ledger_lane_skip")
+            except Exception:  # noqa: BLE001
+                first = True
+            if first:
+                self.out(LINE_LANE_LEDGER % (self.p.id, lane, cause))
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
     def amend_lane(self) -> None:
         """G-0702b (E36-01, e2e36): the amendment lane of the panel (`deploy/amendlane.py`): count the calls that no rule matched, file a
         proposal for a new read only Yes rule, vote it with two judges of two platforms, and write it to the root's rules.yaml in shadow mode
         after a backup. One fixed line per step. A fault never stops the panel steps."""
         try:
+            if self.ledger_lane_blocked("the amendment lane"):  # G-0716w (E43-05, Q-1740): its votes reserve through the ledger, so each would be refused
+                raise _LaneSkipped
             from deploy import amendlane
             # G-0714d (E40-10): while a plan or an ask waits, the amendment votes take at most AMEND_LANE_MAX_S of one pass; the plans and the answers go next
             began = self.mono()
             limited = self._something_waits()
             amendlane.run(self.root, self.judge_names(), today=self.today(), out=self.out,
                           time_ok=(lambda: self.mono() - began < AMEND_LANE_MAX_S) if limited else None)
+        except _LaneSkipped:
+            pass
         except Exception:  # noqa: BLE001
             pass
         try:  # G-0712c: the trigger of the open questions for the owner files; at most 2 new ones in a slice, nothing waits
@@ -3228,6 +3287,8 @@ class Driver:
         if self.stop_asked():
             return "stop asked"
         if self.over_cap():
+            if getattr(self, "cap_why", None) == self.CAP_WHY["spend"]:
+                return "ledger cannot be read" + self.ledger_words()  # G-0716w (E43-04): the cap is not reached, the spend is unknown
             return "daily cap reached"
         return "" if not self.panel_ok() else None
 
@@ -4280,9 +4341,9 @@ class Driver:
         if spent is None or (spent >= self.p.daily_cap_uu and not (budget.open_mode(self.root, self.today()) or testmode.on(self.environ))):
             projects_file = str(getattr(self, "projects_file", None) or pj.FILE)
             if spent is None:
-                self.out(f"Ask me first: project {self.p.id}: the ledger cannot be read, so nothing more starts. "
+                self.out(f"Ask me first: project {self.p.id}: the ledger cannot be read{self.ledger_words()}, so nothing more starts. "
                          f"The cap is {self.p.daily_cap_uu} UU (daily_cap_uu in {projects_file}).")
-                return Result(3, "daily_cap", None, 0)
+                return Result(3, LEDGER_UNREADABLE, None, 0)  # G-0716w (E43-04): its own end word, so the panel line and the log do not say the cap was reached
             self.out(f"Ask me first: project {self.p.id} spent {spent} UU, at or over its cap of "
                      f"{self.p.daily_cap_uu} UU for today (daily_cap_uu in {projects_file}). "
                      "Every run recorded in the ledger of the project root counts toward the spent figure. "

@@ -3406,7 +3406,8 @@ class _Run:
         if why is not None:
             if receiver is not None:
                 receiver.stop()
-            return self.result(2, [f"{not_started} The reservation could not be logged, so nothing is started "
+            words = f" ({str(why).strip()[:budget.CAUSE_CHARS]})" if str(why).strip() else ""  # G-0716w (E43-23, Q-1736): the refusal names its cause, so a judge run refused on an unreadable ledger is told
+            return self.result(2, [f"{not_started} The reservation could not be logged{words}, so nothing is started "
                                    "(exit 2)."], why)
         self.budget = {"run": run, "micros": f.need, "units": u, "receiver": receiver}
         return None

@@ -159,6 +159,41 @@ def read_ledger(root: Path) -> Ledger:
     return parse_ledger(logbook.read_checked(root))
 
 
+CAUSE_CHARS = 120  # G-0716w (Q-1732): the longest cause text a line carries
+
+
+def cause_of(exc) -> str:
+    """G-0716w (E43-01, E43-03, Q-1732; e2e43: `the ledger cannot be read` stood for eleven causes and the text was dropped in three places): the words
+    that name a failure. The exception TYPE always, and for a UmwayiError its text up to CAUSE_CHARS characters (a logbook or ledger error never quotes
+    an entry: it names a state, an entry NUMBER or a command). An OSError adds the operating system's reason. Any other class says its type only. Pure."""
+    kind = type(exc).__name__
+    if isinstance(exc, UmwayiError):
+        return f"{kind}: {str(exc)[:CAUSE_CHARS]}"
+    if isinstance(exc, OSError) and exc.strerror:
+        return f"{kind}: {str(exc.strerror)[:CAUSE_CHARS]}"
+    return kind
+
+
+def ledger_cause(root) -> str:
+    """G-0716w: '' when `read_ledger` works on a root now, else `cause_of` the error. Reads only, never raises, changes no signature that
+    `read_ledger` callers rely on (`release_dead_reserves` and `rootstate.spent_today_uu` still answer None; the driver asks here for the words)."""
+    try:
+        read_ledger(Path(root))
+    except Exception as e:  # noqa: BLE001
+        return cause_of(e)
+    return ""
+
+
+def ledger_problem(root) -> str:
+    """G-0716w (E43-04): the first problem line of the read only `logbook.verify` (the function behind `umwayi logbook verify`), at most CAUSE_CHARS
+    characters. '' when it finds none or cannot run. This only reads: it never recovers and never seals (both are owner commands)."""
+    try:
+        found = logbook.verify(Path(root)).problems
+        return found[0].render()[:CAUSE_CHARS] if found else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 ONE_STEP_WAIT_SECONDS = 15.0
 
 
