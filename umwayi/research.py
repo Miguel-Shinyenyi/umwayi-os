@@ -405,6 +405,23 @@ def put_in(prompt: str, text: str) -> str:
     return (head + "\n" + text.rstrip("\n") + sep + tail + "\n") if sep else prompt.rstrip("\n") + "\n" + text
 
 
+def ids_line(root, topic: str, today: str = "") -> str:
+    """G-0715h (Q-1637, E40-10b, e2e40: u-codex accepted five plans and answers, was asked once more with the general refusal, answered with no `Sources:` line
+    again, and its verdict counted as none): the sentence a re-ask adds, which NAMES the stored research the judge may cite, the ids the research
+    block of the prompt holds for this topic. Fixed words and ids only, no excerpt. Never raises."""
+    try:
+        ids = [i["id"] for i in matching(root, topic, today)[-MAX_BLOCK_ITEMS:]]
+        why = impossible_reason(root, topic, today)
+    except Exception:  # noqa: BLE001
+        ids, why = [], None
+    if ids:
+        return (f"The research block of this prompt holds these ids for this topic: {', '.join(ids)}. "
+                f"End your answer with exactly one line `Sources: {ids[-1]}` (the id or ids of the items you used, taken from that list).")
+    if why:
+        return "No research is stored for this topic and the block says none was possible. End your answer with the line `Sources: none possible, because REASON`."
+    return "No research is stored for this topic yet."
+
+
 def named_ids(text: str):
     """The ids named on the last `Sources:` line of the text, or None when there is no such line, or the string of a
     `none possible` line as ('none', reason)."""

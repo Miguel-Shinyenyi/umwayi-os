@@ -609,6 +609,30 @@ def _approved(root) -> tuple:
         return ()
 
 
+def owner_write_ok(root, goal: str, task: str, blocked, when=None, out=None) -> tuple:
+    """G-0715h (Q-1638, owner 2026-12-27: an owner file changes only when the panel and the owner both allow it): (ok, owner files of the task plan).
+    For a block that is not an owner path block it is (True, []). For an owner path block the owner files the plan of the task names must each hold
+    an owner Yes row (`openq.approved_files`); a plan that names none holds no owner file, so the guard files of G-0631 go on as before. A plan that
+    cannot be read is not ok (fail closed). For each owner file with no Yes row ONE open question is filed (`openq.file_write_ask`) and one line says so."""
+    try:
+        if not panel.owner_path_block(blocked):
+            return True, []
+        from umwayi import openq
+        files = _task_plan_files(root, goal, task)
+        if files is None:
+            return False, []
+        owner = [p for p in files if openq.is_owner_file(p)]
+        waiting = [p for p in owner if p not in _approved(root)]
+        for p in waiting:
+            row = openq.file_write_ask(root, goal, task, p, shadow.log_today(root, when))
+            if out is not None and rolerotation.once(("owner_write", goal, task, p)):  # once per slice
+                out(f"Panel: goal {goal} task {task} asks to write the owner file {p}. It waits for your Yes"
+                    + (f" (question {row.id}: umwayi queue answer {row.id} Yes)" if row is not None else "") + ". Nothing is written until then.")
+        return not waiting, owner
+    except Exception:  # noqa: BLE001  closed: the owner decides
+        return False, []
+
+
 def _consume_owner_rows(root, paths, number, out) -> None:
     """G-0714b (Q-1626): a merge that wrote an owner file used its owner approval row; the row is closed, so one Yes covers one write. Never raises."""
     try:
@@ -894,7 +918,7 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
             return reply
         if out is not None:  # G-0713a (E39-17: u-codex asked twice on 3 of 4 plans, no line said why): a judge with a verdict is asked again only with this line
             out(LINE_REASK_SOURCES % (agent, line.split(". ")[0].rstrip(".")))
-        again = run(str(root), agent, research.put_in(prompt, "Your last answer was refused: " + line))
+        again = run(str(root), agent, research.put_in(prompt, "Your last answer was refused: " + line + " " + research.ids_line(root, topic, today)))  # G-0715h (Q-1637): the re-ask names the ids it may cite
         got = panel.parse_verdict(again, n)
         if got is None or got.verdict != panel.ACCEPT or research.check_reply(root, again, topic, today, os.environ)[0]:
             return again
@@ -2437,7 +2461,7 @@ def owner_only(root, goal: str, task: str, *, auto=False, environ=None, rows=(),
         if reason in GAP_REASONS or not isinstance(reason, str):
             return None
         if panel.may_answer(reason, blocked, 0, True, tester_all_passed(root, goal, task), swap=True, shadow=panelbackup.shadow_on(root),
-                            unanimous=True, retest=True):  # G-0653: the most open case, both judges accept, a retest tester may be found
+                            unanimous=True, retest=True, owner_ok=True):  # G-0653; G-0715h: the most open case, the owner's Yes may come: the most open case, both judges accept, a retest tester may be found
             return None
         if not panel.shadow_gate_open(panel.settled(list(rows)), "answer", needed, panelbackup.shadow_on(root)):
             return None
@@ -2690,10 +2714,11 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
             out(left_line(root, goal, task, reason or "unknown", shut))
             return word
         word_why = None
+        owner_ok, owner_files = owner_write_ok(root, goal, task, blocked, when, out) if reason == "ask" and word == "yes" else (False, [])  # G-0715h (Q-1638)
         if not panel.may_answer(reason, blocked, earlier, plain, tester_ok, swap=step[0] == needsyou.FIX_CAP,
                                 unanimous=getattr(first, "verdict", None) == panel.ACCEPT == getattr(second, "verdict", None),
                                 shadow=panelbackup.shadow_on(root),
-                                retest=step[0] == needsyou.TESTER_RETRY and word == "yes"):  # G-0620, G-0631, G-0653
+                                retest=step[0] == needsyou.TESTER_RETRY and word == "yes", owner_ok=owner_ok):  # G-0620, G-0631, G-0653, G-0715h
             word_why = "not_a_panel_reason"
         elif not panel.shadow_gate_open(rows, "answer", needed, panelbackup.shadow_on(root)):
             word_why = "too_few_rows"
@@ -2702,11 +2727,14 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
         elif not _yes_rule(root, "panel_answer", goal, task):  # G-0542: the one cause, named
             word_why = "no_yes_rule"
         elif (shadow_only_answer(root, reason, blocked, tester_ok)
-              and not shadow_backup(root, "task", f"goal {goal} task {task}", (), "wait answered by the panel vote, no user", out)):
+              and not shadow_backup(root, "task", f"goal {goal} task {task}", owner_files, "wait answered by the panel vote, no user", out)):
             word_why = "backup_failed"  # G-0631: fail closed, nothing is answered
         elif not _give_after(root, goal, task, word, out, give, step, when, roles.judges):
             word_why = "answer_not_given"
         if word_why is None:
+            if owner_files:  # G-0715h (Q-1638): one Yes of the owner covers one write; the row is closed once the panel answered
+                from umwayi import openq
+                openq.consume_files(root, owner_files, when, f"used by the answer of goal {goal} task {task}")
             _count_recheck(root, goal, task, reason, word, step, out)
             if needsyou.enabled(environ):
                 from deploy import autocount
