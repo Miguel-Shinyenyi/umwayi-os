@@ -311,7 +311,7 @@ class PruneSessionsSnapshots(Scratch):
         self.assertTrue(old.exists())  # a plan removes nothing
         total = prune.run_store(self.store, self.home, self.out.append, now=self.now)
         self.assertEqual(total, 2048)
-        self.assertEqual(self.out, ["Prune: removed 1 files 0.0 MB of kind sessions"])
+        self.assertEqual(self.out, ["Prune: removed 1 files 0.0 MB (2048 bytes) of kind sessions"])
         self.assertFalse(old.exists())
         for keep in (young, auth, self.base / "outside"):
             self.assertTrue(keep.exists(), keep)
@@ -352,7 +352,7 @@ class PruneHome(Scratch):
         task = self.make(self.goal() / "T-01.json", 300, 90)  # the task file is never in the list
         total = prune.run_home(self.root, self.home, self.out.append, now=self.now, environ={"MODAL_IS_REMOTE": "1"})
         self.assertEqual(total, 350)
-        self.assertEqual(self.out, ["Prune: removed 2 files 0.0 MB of kind outside"])
+        self.assertEqual(self.out, ["Prune: removed 2 files 0.0 MB (350 bytes) of kind outside"])
         self.assertFalse(old.exists() or (self.goal() / "T-01.outside").exists())
         self.assertTrue(keep.exists() and task.exists())
 
@@ -370,7 +370,7 @@ class PruneHome(Scratch):
             got = prune.run_docker(self.out.append, {}, runner=runner)
         self.assertEqual(calls, [["docker", "image", "prune", "-f"], ["docker", "builder", "prune", "-f", "--filter", "until=168h"]])
         self.assertEqual(got, 25_000_000)
-        self.assertEqual(self.out, ["Prune: removed unused docker images and build cache 23.8 MB of kind docker"])
+        self.assertEqual(self.out, ["Prune: removed unused docker images and build cache 23.8 MB (25000000 bytes) of kind docker"])
 
     def test_the_slice_total_is_noted_and_taken_once(self):
         self.make(self.store / "sessions" / "u-a" / "old.db", 1048576, 90)
@@ -404,7 +404,7 @@ class DriverPrune(t702.Case):
         d.prune_step()
         self.assertFalse(old.exists())
         self.assertEqual(d._pruned, 2048)
-        self.assertIn("Prune: removed 1 files 0.0 MB of kind outside", printed)
+        self.assertIn("Prune: removed 1 files 0.0 MB (2048 bytes) of kind outside", printed)
 
 
 if __name__ == "__main__":

@@ -195,8 +195,10 @@ def consume_files(root, paths, today: str, reason: str) -> list:
 
 
 ASK_SOURCE = "https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/"
+# G-0715f (guide G-0408 point 2): the sentence below is a verbatim quote, fetched from ASK_SOURCE on 2026-12-27 (section "Admission control phases").
+# The umwayi gloss that used to follow it was ours, not the page's, and is no longer stored as part of the excerpt.
 ASK_EXCERPT = ("If any of the controllers in either phase reject the request, the entire request is rejected immediately and an error is returned "
-               "(Kubernetes admission control: a request that no controller admits is denied, never admitted by silence).")
+               "to the end-user.")
 
 
 def file_ask_ended(root, goal: str, task: str, reason, today: str, environ=None):

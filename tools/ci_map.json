@@ -836,6 +836,7 @@
   "tests/test_g0714c_body_hold_ci.py": [],
   "tests/test_g0714d_own_pr_merge.py": ["umwayi.json"],
   "tests/test_g0714e_cost_prune.py": ["umwayi.json"],
+  "tests/test_g0715f_guide_notes.py": ["adapters", "rules.yaml", "umwayi.json"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

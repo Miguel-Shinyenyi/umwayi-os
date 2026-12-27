@@ -5307,8 +5307,9 @@ class _Run:
         if got is not None and not refresh:
             return got
         out = []
+        from umwayi import pinning
         try:
-            from umwayi import nearby, pinning
+            from umwayi import nearby
             if nearby.enabled(os.environ) and self.worktree is not None and os.path.isdir(str(self.worktree)):
                 path = str(self.worktree)
                 diff = GIT.fix_diff(self.root, path, self.base) if GIT.count_ahead(self.root, path, self.base) >= 1 else ""
@@ -5318,7 +5319,7 @@ class _Run:
                     out += [e["test"] for e in pinning.failed_entries(path, fix.get("names")) if e["test"] not in out]
         except Exception:  # noqa: BLE001
             out = []
-        self.__dict__["_allowed_tests"] = out[:20]
+        self.__dict__["_allowed_tests"] = pinning.confine_tests(out)  # G-0715f: only tests/**/*.py, never a guard file or an owner path
         return self.__dict__["_allowed_tests"]
 
     def scope_files(self):
