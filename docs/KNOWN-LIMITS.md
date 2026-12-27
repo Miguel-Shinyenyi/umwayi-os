@@ -4972,3 +4972,9 @@ Review G-0363 of pull request 541 (G-0474 answers it). Where the 624 of 772 UU w
 - `person_needed` reads `queue.md` with a line pattern for a row id, the word decision, and no closed or answered word. It does not use the queue parser.
 - It reads `rules.yaml` by splitting rule blocks on `- id:` and looking for an ask verdict and a matcher type containing publish or merge. It does not ask the real rules engine or evaluate other matcher fields.
 - It inspects the scripted builder, tester and check steps in `scripts.json` rather than the output or exit code of a real goal run. It is a test-world helper, not a live monitor.
+
+## Gap rows
+
+### 574. The wait cycle check reads only the wait record, so a goal whose waits were never recorded keeps its row
+
+A held gap row is closed with `gap_wait_cycle` only when the gap cap is full and every kept task of the goal the row names has a recorded wait for a free gap row (`gap-waits.json`) and is failed or needs the owner. A task that waits but was never taken by the panel has no record, so its row stays open until the older rules (rounds used, no progress, stopped goals) close it. A row whose goal is gone is also left to those rules.
