@@ -33,6 +33,7 @@ ROLES = ("builder", "tester", "guide", "judge")
 ENV, ENV_SIZE, ENV_IDLE, ENV_MAX, ENV_PER_SLICE = "UMWAYI_POOL", "UMWAYI_POOL_SIZE", "UMWAYI_POOL_IDLE", "UMWAYI_POOL_MAX", "UMWAYI_POOL_PER_SLICE"
 SIZE, IDLE, CEILING, PER_SLICE, DOWN_PER_SLICE = 6, 3, 12, 2, 1
 MAX_ROWS = 64
+MAX_BORN = 512
 PRIME_TRIES = 2
 _NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 OPEN_STATES = ("queued", "running", "in review", "needs owner")  # goal task states in which a task still names its agents
@@ -43,6 +44,7 @@ LINE_DOWN = "Pool: discarded %s (helper %s %s)"
 LINE_DRAIN = "Pool: draining %s (helper %s, its session is in use or a task names it, removed when free)"
 LINE_MET = "Pool: floor met for all roles"
 LINE_SHORT = "Pool: floor not met for %s: %d of %d drawable, %s"
+LINE_END = "Pool: spun up %d, discarded %d, UU spent %d"  # G-0716n (guide G-0409 note 3): said in the slice end line every slice, 0 when the pool did nothing
 LINE_FAULT = "Pool: this pass was skipped (fault %s). The agents are as they were."
 
 
@@ -84,7 +86,7 @@ def per_slice(environ=None) -> int:
 
 def read(root) -> dict:
     """{"agents": {NAME: row}, "seq": {role: n}, "slice": id, "ups": n, "downs": n}. Unreadable or wrong: without content. Never raises."""
-    empty = {"agents": {}, "seq": {}, "slice": "", "ups": 0, "downs": 0}
+    empty = {"agents": {}, "seq": {}, "slice": "", "ups": 0, "downs": 0, "born": []}
     try:
         data = json.loads(fsutil.read_regular(Path(root) / FILE, 256 * 1024).decode("utf-8"))
         rows = {n: r for n, r in (data.get("agents") or {}).items()
@@ -92,7 +94,8 @@ def read(root) -> dict:
         seq = {k: v for k, v in (data.get("seq") or {}).items() if k in ROLES and isinstance(v, int) and not isinstance(v, bool)}
         sl = data.get("slice") if isinstance(data.get("slice"), str) else ""
         ints = [data.get(k) if isinstance(data.get(k), int) and not isinstance(data.get(k), bool) else 0 for k in ("ups", "downs")]
-        return {"agents": dict(sorted(rows.items())[:MAX_ROWS]), "seq": seq, "slice": sl, "ups": ints[0], "downs": ints[1]}
+        born = sorted({n for n in (data.get("born") or []) if isinstance(n, str) and _NAME.match(n)})[-MAX_BORN:]  # G-0716n: every name ever spun up, so the UU of a discarded agent is still counted
+        return {"agents": dict(sorted(rows.items())[:MAX_ROWS]), "seq": seq, "slice": sl, "ups": ints[0], "downs": ints[1], "born": born}
     except (OSError, UmwayiError, ValueError, AttributeError, TypeError):
         return empty
 
@@ -101,7 +104,7 @@ def write(root, state) -> bool:
     try:
         path = Path(root) / FILE
         path.parent.mkdir(parents=True, exist_ok=True)
-        body = json.dumps({**state, "agents": dict(sorted(state["agents"].items())[:MAX_ROWS])}, sort_keys=True) + "\n"
+        body = json.dumps({**state, "agents": dict(sorted(state["agents"].items())[:MAX_ROWS]), "born": sorted(state.get("born") or [])[-MAX_BORN:]}, sort_keys=True) + "\n"
         fsutil.atomic_write(path, body.encode("utf-8"), 0o600)
         return True
     except (OSError, UmwayiError, ValueError, KeyError):
@@ -203,13 +206,32 @@ def named_in_flight(root, names) -> set:
 
 
 def forget(root, name) -> None:
-    """Delete umwayi's own records of a discarded pool agent. The helper's CLI store, agents.yaml, worktrees, branches and logs stay."""
+    """Delete umwayi's own records of a discarded pool agent: four files named after it under `.umwayi/sessions`. The helper's CLI store and its
+    logins, agents.yaml, worktrees, branches, the logbook and every other agent's files stay (tests/test_g0716n_review_notes.py)."""
+    if not isinstance(name, str) or not _NAME.match(name):  # G-0716n (guide G-0409 note 5): a pool name only; a path piece never reaches the delete
+        return
     d = Path(root) / ".umwayi" / "sessions"
     for tail in (".json", ".stale", ".lock", ".ledger.json"):
         try:
             (d / (name + tail)).unlink()
         except OSError:
             pass
+
+
+def spent_uu(root, led, before=frozenset()) -> int:
+    """G-0716n (guide G-0409 note 3): the UU that the runs of pool agents cost in this slice, measured from the settled rows of the ledger `led`
+    (`budget.Ledger`) that are not in `before` (the run ids that existed before the slice). A pool agent is a name in the pool file, now or ever
+    (`born`). 0 when there is none or the file cannot be read. Rounded up, as every UU figure. Never raises."""
+    try:
+        from umwayi import units
+        st = read(root)
+        names = set(st["agents"]) | set(st.get("born") or [])
+        if not names:
+            return 0
+        micros = sum(x.micros for run, x in led.settles.items() if run not in before and x.agent in names)
+        return units.uu(micros)
+    except Exception:  # noqa: BLE001
+        return 0
 
 
 def prime(root, names, out=print) -> set:
@@ -363,6 +385,7 @@ def _pass(root, slice_id, demand, eligible, named, free, primer, loaded, environ
         for x in fit_roles:
             drawable[x].append(name)
         st["ups"] += 1
+        st["born"] = sorted(set(st.get("born") or []) | {name})
         budget -= 1
         done["up"].append(name)
     write(root, st)

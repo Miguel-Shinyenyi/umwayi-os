@@ -29,7 +29,6 @@ CHAIN_RULE = """  - id: kiro-no-chain
     text: A shell command may not chain, pipe or redirect.
     verdict: no
     matchers:
-      platform: kiro
       type: tool_execute_bash
       input_command__contains: ["&&", "|", ";"]
 """
@@ -85,7 +84,7 @@ class TheBuilderCardAndTheForm(unittest.TestCase):
         self.assertIn("The call `cd` was refused", gf.block_form(chain))
         self.assertIn("no `cd`", gf.block_form(chain))
         self.assertEqual(gf.block_form({"rule": "kiro-no-delete", "answer": "No", "type": "tool_delete_file"}), "")
-        self.assertEqual(gf.block_form({"rule": "builder-no-chain", "answer": "Ask me first", "type": "tool_bash"}), "")
+        self.assertEqual(gf.block_form({"rule": "builder-no-chain", "answer": "Ask me first", "type": "tool_bash"}), gf.ASK_FORM)  # G-0716o: an ask has its own form
 
     def test_the_slice_line_names_the_allowed_form(self):
         from umwayi import goal
@@ -169,9 +168,12 @@ class AChainBlockIsNotAFailedTry(FixCase):
             self.blocked_try()
         self.assertEqual(self.tries(self.goal), [(1, "failed")])
 
-    def test_a_block_by_an_ask_is_not_free(self):
+    def test_a_block_by_an_ask_is_not_free_outside_shadow_mode(self):
+        # G-0716o (E42-08): the old test said an ask was never free. A NAMED rule that asks is now free in shadow mode (nobody answers it, no check ran),
+        # see tests/test_g0716o_e42.py. Outside shadow mode the ask keeps its old path and counts as a failed try, as this test always proved.
         self.goal = self.failed_task()
-        self.fix(self.goal, [{"steps": [{"hook": {"tool_name": "execute_bash", "tool_input": {"command": "curl x"}}, "exit_if_blocked": 2}], "spend": 1}])
+        with mock.patch("umwayi.gapfeed.shadow_on_root", return_value=False):
+            self.fix(self.goal, [{"steps": [{"hook": {"tool_name": "execute_bash", "tool_input": {"command": "curl x"}}, "exit_if_blocked": 2}], "spend": 1}])
         self.assertEqual(self.tries(self.goal), [(1, "failed")])
 
 

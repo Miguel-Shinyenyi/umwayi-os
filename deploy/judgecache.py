@@ -135,6 +135,36 @@ def reused() -> int:
     return _REUSED[0]
 
 
+_ASKED = [0]  # G-0716q (E42-52): judge asks this program really started (a replay from the cache is not one)
+_REPLAYED = [0]  # G-0716q: asks answered from a stored verdict by any path (the exact key, the accepted plan key, the cap of asks on one input)
+
+
+def note_asked() -> None:
+    """G-0716q: one judge ask was really started."""
+    with _LOCK:
+        _ASKED[0] += 1
+
+
+def note_replayed() -> None:
+    """G-0716q: one ask was answered from a stored verdict. `reused()` counts only the exact key hits."""
+    with _LOCK:
+        _REPLAYED[0] += 1
+
+
+def replayed() -> int:
+    return _REPLAYED[0]
+
+
+def asked() -> int:
+    """How many judge asks this program started so far."""
+    return _ASKED[0]
+
+
+def take_asked(since=0) -> int:
+    """The judge asks started after the count `since` (a value `asked()` gave earlier)."""
+    return _ASKED[0] - since
+
+
 def take_reused(since=0) -> int:
     """The reuses after the count `since` (a value `reused()` gave earlier)."""
     return _REUSED[0] - since

@@ -243,8 +243,10 @@ class TopCost(unittest.TestCase):
         fake.top_cost_line = lambda: "Top 1 cost (settled, measured first, then declared): x."
         fake.run_table_lines = lambda: []
         fake.slice_end_lines = lambda: []
+        fake.pool_end_line = lambda: "Pool: spun up 0, discarded 0, UU spent 0"  # G-0716n
         driver.Driver.say_end_lines(fake)
         self.assertEqual(said[:2], ["Project p: Slice spent: 1 runs.", "Project p: Top 1 cost (settled, measured first, then declared): x."])
+        self.assertEqual(said[2], "Project p: Pool: spun up 0, discarded 0, UU spent 0")
 
 
 class SessionTotals(unittest.TestCase):
@@ -267,7 +269,10 @@ class SessionTotals(unittest.TestCase):
         sessionstore.say_totals(seen, said.append)
         totals = [x for x in said if "pass(es)" in x]
         self.assertEqual(len(totals), 1, said)
-        self.assertEqual(totals[0], sessionstore.LINE_TOTALS % (3, 3, 3, 3))  # 2 saved first, 1 saved last; 2 + 1 unchanged... counted below
+        # G-0716n: exact, worked out from the fixture and written as text (not from the constant): 3 passes (two plain, one forced); saved 2 + 0 + 1 = 3
+        # (pass 1 saves u-a and u-b, pass 2 finds both unchanged, pass 3 saves only the changed u-a); skipped 0 + 2 + 1 = 3 (pass 2 skips both, pass 3 skips
+        # u-b); the fake clock ticks 1.0 on each call and a pass reads it twice, so 1 s a pass and 3 s.
+        self.assertEqual(totals[0], "Session store: 3 pass(es), 3 unit(s) saved, 3 skipped (unchanged by size, time or content hash, or held back), 3 s.")
         self.assertEqual(seen["q:tot"], [0, 0, 0, 0.0], "the count starts again after the line")
 
 

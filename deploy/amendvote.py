@@ -84,7 +84,9 @@ def start_vote(root, aid: str, author: str, names: list, run=None, seed: str | N
             raise amend.AmendError(f"refused: judge {', '.join(silent)} gave no verdict and no seat of the roster was free to sit in. "
                                    "Nothing was changed. The vote is kept and asked first in the next slice.")
         shadow.undefer_vote(root, aid)
-    return amend.record_vote(root, aid, [(n, _platform_of(root, names, n)) for n in judges], texts, nonce, today=today, now=now, send=_send,
+    # G-0716q (E42-32, e2e 42: `Amendment A-0014 waits for your veto` for a rule of rules.yaml that is never written without the owner's Yes, in a mode with no
+    # owner to veto): in shadow mode no veto notice is sent. The open question of the accepted amendment (`amend.owner_question`) is the one notice.
+    return amend.record_vote(root, aid, [(n, _platform_of(root, names, n)) for n in judges], texts, nonce, today=today, now=now, send=None if shadow_mode else _send,
                              same_platform_ok=True)  # G-0710c: the draw seats agents of one helper only in the short case; every judge must still accept
 
 

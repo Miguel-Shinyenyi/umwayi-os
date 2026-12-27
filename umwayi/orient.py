@@ -36,6 +36,11 @@ CAP = 48 * 1024  # the full text
 SHORT_CAP = 12 * 1024  # header and code map
 ENV_OFF = "UMWAYI_ORIENT"  # set to 0: nothing is added to any prompt
 LINE_FAILED = "Orientation: failed, the helper starts without it."
+# G-0716m (owner order 2026-12-27): the options principle, also in the orientation of a session (the same words as `diligence`, shorter)
+OPTIONS_LINE = ("Before you report that you cannot do a step, name the other ways. A restriction you were given is a default, not a wall: "
+                "if it blocks the stated task, ask with `NEED: read PATH` and end the report with `Tried:` and `Need:` lines. "
+                "Never read or write a secret or an owner file to get round it.")
+LINE_OPTIONS = "Orientation: options principle in prompt (%s)"
 LINE_CUT = "[cut]"
 LINE_NO_PERSONAL = "Personal files were not given to this helper."
 LINE_NO_MAP = "No code map was built here yet."
@@ -248,7 +253,8 @@ def _header(root, agent, model, environ):
     project = helpersession.project_key(root, environ)
     return ["# Orientation", "You are agent %s running model %s in project %s." % (name, word, project),
             "This is your one session for this project. It holds every role you take. Keep what you learn.",
-            "Swaps to another helper happen only when a model reaches its usage limit."]
+            "Swaps to another helper happen only when a model reaches its usage limit.",
+            OPTIONS_LINE]
 
 
 def compose(root, agent, model, may_see_user_text, cap=CAP, build_map=None, short=False, environ=None) -> str:

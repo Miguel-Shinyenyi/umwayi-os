@@ -63,7 +63,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from umwayi import __version__, acp, agentflags, aiderbedrock, bedrockgate, budget, clienable, codemap, confine, credits, harnesstest, headroom, helpersession, kill, limitwindows, logbook, miniyaml, modelturn, muse, opencodesession, orient, proxyaccess, sessionledger, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, usagepause, watched
+from umwayi import __version__, acp, agentflags, aiderbedrock, bedrockgate, budget, clienable, codemap, confine, credits, harnesstest, headroom, helpersession, kill, limitwindows, logbook, logwrite, miniyaml, modelturn, muse, opencodesession, orient, proxyaccess, sessionledger, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, usagepause, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 AGENTS_FILE = "agents.yaml"
@@ -394,6 +394,8 @@ BEDROCK_OPENCODE_DENY = (
 # denies every edit and write of the harness, so a reader cannot change the tree (the tree check of a read only role stays as the second line). The shell stays
 # as the rules of the project allow it: a tester must run its targeted tests. On the real CLI (opencode 2.3.0, G-0581) one `edit` deny alone takes `edit` and `write` out of the tool list; `write` and `patch` stay as the second name of the same kind (docs/bedrock-harnesses.md).
 BEDROCK_OPENCODE_READ_DENY = (("edit", "*"), ("write", "*"), ("patch", "*"))
+JUDGE_NO_ROW = ("No queue item was added: this is a judge ask, and the start of a judge that the rules do not allow is no question for the owner. "
+                "A judge needs no tool call: it answers with one verdict line. To seat this agent as a judge, add a Yes rule for agent_run of it (rules.yaml is an owner file).")  # G-0716q
 READ_RUN_ENV = "UMWAYI_READ_RUN"  # G-0677p: set to 1 by the panel for a judge ask; a run that cannot write then takes the root lock shared
 READ_ONLY_ONLY_LINE = "read_only is only for an OpenCode agent on the provider amazon-bedrock"
 READ_ONLY_BUILDER_LINE = "is a read only agent (read_only: true), so it holds no builder seat"
@@ -2971,6 +2973,8 @@ class _Run:
         if decision.answer == rules.NO:
             return Result(2, verdict + [not_started])
         if decision.answer != rules.YES:
+            if self.mode == RUN and self.read_only_run():  # G-0716q (E42-11, E42-31, E42-54): a judge's own refused start is no question for the owner
+                return Result(3, verdict + [not_started, JUDGE_NO_ROW])
             return Result(3, verdict + [not_started, self._ask_owner()])
 
         # 4. the run lock. G-0256 (L-01): a helper that a goal supervisor started (it was given a run id) takes it shared, and
@@ -3232,12 +3236,46 @@ class _Run:
     # ------------------------------------------------------------ the budget governor (B.R1, B.R2, B.R3)
 
     def _budget_log(self, added: str, checked: str, not_done: str) -> str | None:
-        """One `umwayi budget` entry through the checked append. None, or why it could not be written."""
+        """One `umwayi budget` entry through the checked append. None, or why it could not be written.
+        G-0716o (E42-03, Q-1698 and Q-1695: the settle of a 68 s run met a busy logbook lock, `its reservation counts in full`, and the run was charged the
+        whole 600 UU cap): a busy lock is tried once more after a short wait (`logwrite.append`); the reserve, settle and every other budget entry use it."""
+        self._log_busy = False
         try:
-            logbook.append(self.root, budget.entry(self.clock(), added, checked, not_done))
+            logwrite.append(self.root, budget.entry(self.clock(), added, checked, not_done))
         except UmwayiError as e:
+            self._log_busy = isinstance(e, logbook.LogbookBusy)  # G-0716r: busy is raised before anything is written, so a kept copy cannot double
             return str(e).rstrip(". ")
         return None
+
+    def _flush_settles(self, led):
+        """G-0716r (E42-03): the settle entries kept by `_settle_kept` (a settle that met a busy logbook twice) are written now, each once, only for a
+        run the ledger still holds open. One line per entry says the figure and its tag. Returns the ledger to use (read again after a write). Never raises."""
+        try:
+            kept = logwrite.pending(self.root)
+            if not kept:
+                return led
+            open_ids = {r.run for r in led.open_runs()}
+            wrote = False
+            for p in kept:
+                if p["run"] not in open_ids:
+                    logwrite.drop_pending(self.root, p["run"])
+                    continue
+                if self._budget_log(p["added"], p["checked"], p["not_done"]) is not None:
+                    break
+                logwrite.drop_pending(self.root, p["run"])
+                wrote = True
+                print(f"Budget: run {p['run']} settled late at the {p['tag']} figure of {units.uu(p['micros'])} UU ({p['micros']} micros): its settle met a busy "
+                      "logbook twice and was kept until now; the run's end was proven by its own record.", file=sys.stderr)
+            return budget.read_ledger(self.root) if wrote else led
+        except Exception:  # noqa: BLE001  a held reservation is the old, safe state
+            return led
+
+    def _settle_kept(self, added, checked, not_done, reading) -> bool:
+        """G-0716r: keep the settle entry of this run for the next start, only when the logbook was busy (nothing written) and the run's process has ended."""
+        proc = getattr(self, "proc", None)
+        if not getattr(self, "_log_busy", False) or proc is None or proc.poll() is None:
+            return False
+        return logwrite.keep_pending(self.root, self.budget["run"], added, checked, not_done, reading.tag, reading.micros)
 
     def _reserve(self) -> Result | None:
         """The budget steps before the start entry. None when the run may start (self.budget is set), else the
@@ -3284,6 +3322,7 @@ class _Run:
                 return self.result(64, [f"agent: {problem}. {not_started}"], why)
         try:
             led = budget.read_ledger(root)
+            led = self._flush_settles(led)  # G-0716r (E42-03): a settle kept after a busy logbook is written before this run reserves
         except UmwayiError as e:
             return Result(2, [f"{str(e).rstrip('. ')}. {not_started} (exit 2)"])
         if is_bedrock_route(a):  # G-0557: the Aider route too. G-0554: the OpenCode route stops at the same 5 percent. G-0551: the stop at 5 percent of the credits, read from credits.yaml and the ledger (local files only, no AWS call)
@@ -3488,15 +3527,17 @@ class _Run:
         fast = getattr(self, "fast_end", None)  # Q-1278: a test builds a _Run without go(), so the word may be missing
         if fast is not None and not oc_bedrock:
             reading = units.fast_failure(u, reading, report, *fast)
-        why = self._budget_log(budget.settle_text(b["run"], a.name, lp, b["micros"], reading, report),
-                               budget.settle_checked(u, reading, report), budget.SETTLE_NOT_DONE)
+        settle_args = (budget.settle_text(b["run"], a.name, lp, b["micros"], reading, report), budget.settle_checked(u, reading, report), budget.SETTLE_NOT_DONE)
+        why = self._budget_log(*settle_args)
+        kept = why is not None and self._settle_kept(*settle_args, reading)  # G-0716r (E42-03)
         if result is None:
             return None
         lines, code = list(result.lines), result.code
         if why is not None:
-            return Result(code or 2, lines + [
-                f"The settle of run {b['run']} could not be logged ({why}); its reservation counts in full until "
-                "umwayi budget settle-lost --by NAME" + ("." if code else " (exit 2).")])
+            now_kept = (f"; it is kept and written at the next start at the {reading.tag} figure of {units.uu(reading.micros)} UU "
+                        f"({reading.micros} micros); until then its reservation counts in full, or until umwayi budget settle-lost --by NAME"
+                        if kept else "; its reservation counts in full until umwayi budget settle-lost --by NAME")
+            return Result(code or 2, lines + [f"The settle of run {b['run']} could not be logged ({why}){now_kept}" + ("." if code else " (exit 2).")])
         if os.environ.get("UMWAYI_SLICE_ID"):  # G-0680f: only inside a driver slice, so the byte pinned goldens of a plain run stay; before the settled line, which stays the last one
             lines.append(budget.settle_note(b["run"], b["micros"], reading))
         lines.append(f"Budget: run {b['run']} settled, {reading.tag} {units.uu(reading.micros)} UU "

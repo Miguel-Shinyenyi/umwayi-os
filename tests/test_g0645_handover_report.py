@@ -12,7 +12,11 @@ from umwayi import goal, handover
 class NoCommitReportTests(tfr.FailedReportCase):
     def test_a_builder_that_left_a_file_of_its_scope_has_it_in_the_wip_commit(self):
         # G-0708: since G-0706e a file of the task's scope is kept in one WIP commit, so the branch and tip are recorded and nothing waits uncommitted
-        goal_id, code = self.run_goal([{"steps": [{"write": "umwayi/piece1.py", "text": "x\n"}, {"exit": 0}], "spend": 1}])
+        # G-0716p (E42-55): an exit 0 with this file is now committed for by umwayi and goes on to the tester (the old run ended at once as no commit and
+        # the WIP commit held the file). The tester fails it here, so the report still names the branch and tip and nothing waits uncommitted.
+        from tests.goal import runsupport as rs
+        goal_id, code = self.run_goal([{"steps": [{"write": "umwayi/piece1.py", "text": "x\n"}, {"exit": 0}], "spend": 1},
+                                       {"steps": rs.tester_steps(("fail",)), "spend": 1}])
         self.assertEqual(code, 2, self.err)
         text = self.report(goal_id)
         self.assertIn("- Branch: umwayi/g-0001-t-01, tip ", text)
@@ -20,7 +24,8 @@ class NoCommitReportTests(tfr.FailedReportCase):
 
     def test_a_builder_that_left_files_uncommitted_says_where_they_are(self):
         # G-0708: a file outside the scope is never put in the WIP commit, so it still waits in the worktree and the report says where
-        goal_id, code = self.run_goal([{"steps": [{"write": "docs/outside-scope.md", "text": "x\n"}, {"exit": 0}], "spend": 1}])
+        # G-0716p (E42-55): an exit 0 is committed for by umwayi, so this builder exits 1: only then is no commit made and the out of scope file left
+        goal_id, code = self.run_goal([{"steps": [{"write": "docs/outside-scope.md", "text": "x\n"}, {"exit": 1}], "spend": 1}])
         self.assertEqual(code, 2, self.err)
         text = self.report(goal_id)
         self.assertIn("- Branch: (none), tip (none) (no commit was recorded)", text)

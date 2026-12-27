@@ -793,7 +793,8 @@ MAX_SAME_INPUT_ASKS = 2  # G-0686d (R3-12): asks of one judge on one plan input 
 LINE_ZERO_RESEARCH ="Panel: judge %s was given 0 research items on %s, so its verdict counts as none (an answer cites stored research)."  # G-0686d (R3-11)
 UNINFORMED_CODES = ("scope", "not_the_goal")  # G-0640 (b): reasons that need the main goal to judge
 LINE_REUSED = ("Panel: judge %s is not asked again on %s: the same input got a verdict earlier in this slice (%s). "
-               "It is asked again only when the plan changes.")
+               "It is asked again only when the plan changes, or with the other judge's codes or a recheck note (twice at most).")  # G-0716q (E42-13): the line said `only when the plan changes` and the next ask came with other codes
+LINE_KEPT = "Panel: judge %s gave no answer this time on %s, so its earlier verdict on the same input stands (%s), and no reserve takes its seat."  # G-0716q (E42-13)
 LINE_UNINFORMED = ("Panel: judge %s is not given the main goal, so its reject (%s) on %s does not count; the verdict of judge %s stands for both. "
                    "The data rule is not loosened.")
 LINE_SAME_RECHECK = "Panel: the recheck of %s gave the same verdicts for the same input, so no more rechecks are asked."
@@ -851,6 +852,8 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
     btopic = None
     if rtopic is None and research.enabled(os.environ):
         btopic = " ".join(str(subject or "").split() + str(data or "").split())[:300]
+        if subject.startswith("queue decision") and data:  # G-0716q (E42-53, e2e 42: `queue` and `decision` of the subject matched stored research on dead letter queues): a queue vote's topic is the row's own text
+            btopic = " ".join(re.sub(r"^Queue decision \S+:\s*", "", str(data)).split())[:300]
 
     def withheld(agent) -> bool:
         if out is None:
@@ -907,7 +910,21 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
             reply = _sourced(agent, reply, n, prompt, vtopic, vtoday)
             reply = _zero_research(agent, reply)
         with lock:
-            return _finish(agent, reply, n, ck)
+            got = _finish(agent, reply, n, ck)
+            return got if got is not None or out is None else _kept(agent, got)
+
+    def _kept(agent, got):
+        """G-0716q (E42-13, e2e 42: u-vibe rejected the plan twice, was cut in the recheck round, and the plan was approved by its replacement with
+        both rejects dropped): a judge with no answer now keeps the verdict it gave on this same plan input earlier in the slice, as a vote keeps the
+        last ballot of a voter who left the room. Only a strict verdict of this same plan text is kept (`judgecache.put`)."""
+        try:
+            prior = judgecache.peek(root, judgecache.plan_key(agent, subject, question, data))
+        except Exception:  # noqa: BLE001
+            prior = None
+        if prior is None:
+            return got
+        out(LINE_KEPT % (agent, subject, prior.verdict + (", " + ", ".join(prior.codes) if prior.codes else "")))
+        return prior
 
     def _sourced(agent, reply, n, prompt, topic, today):
         got = panel.parse_verdict(reply, n)
@@ -942,6 +959,7 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
         if hit is None and (note or others or scope_note):  # G-0674a (F4, B8): a recheck note changes the key, but a judge that accepted this same plan is not asked again; the silent and the differing judge are
             hit = judgecache.get_accept(root, judgecache.plan_key(agent, subject, question, data))
         if hit is not None:
+            judgecache.note_replayed()  # G-0716q (E42-52)
             if out is not None and judgecache.first_said(root, agent, "reuse " + str(subject)):  # G-0654: one line per judge and subject per slice, not one per ask
                 out(LINE_REUSED % (agent, subject, hit.verdict + (", " + ", ".join(hit.codes) if hit.codes else "")))
             return hit, None, None, None
@@ -950,10 +968,12 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
         if prior is not None and judgecache.add_runs(root, "ask:" + pk + "|" + str(note or ""), 0) >= MAX_SAME_INPUT_ASKS:
             # G-0686d (R3-12, e2e 34: u-codex asked again and again on one plan, always `reject unsafe`): a judge that was asked this same input
             # twice in the slice with the same recheck note (once alone, once with the other judge's codes) is not asked a third time; its last verdict stands.
+            judgecache.note_replayed()  # G-0716q (E42-52)
             if out is not None and judgecache.first_said(root, agent, "same input " + str(subject)):
                 out(LINE_REUSED % (agent, subject, prior.verdict + (", " + ", ".join(prior.codes) if prior.codes else "")))
             return prior, None, None, None
         judgecache.add_runs(root, "ask:" + pk + "|" + str(note or ""), 1)
+        judgecache.note_asked()  # G-0716q (E42-52)
         n = nonce()
         lines = [f"You are a judge. You only read: change no file, run nothing that writes. Use no tool. Subject: {subject}.",
                  judgeprime.TOP_LINE,  # G-0455: the verdict line instruction at the top too, for a prompt that is cut
@@ -1245,16 +1265,19 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
             last_roles = {"builder": template["last_builder"], "tester": template["last_tester"]}
         held = rolerotation.last_helpers(root)  # G-0437: no helper twice in a row in one role
         helper_of = needsyou._platforms(root).get
+        both = []  # G-0716p (E42-14): the builder and tester names go to ONE skip_lines call, so a reason shared by both lists is ONE line (e2e42 lines 112 and 113)
         for kind, listed in (("builder", builders), ("tester", testers)):  # G-0575: the readiness record: say once who is skipped, or that nobody is ready
-            for line in roleseats.skip_lines(root, listed or roleseats.all_eligible(root, kind, None) or (), once=True):  # G-0677u: one line per reason, said once per slice
-                out(line)
+            both.extend(listed or roleseats.all_eligible(root, kind, None) or ())
+        for line in roleseats.skip_lines(root, both, once=True):  # G-0677u: one line per reason, said once per slice
+            out(line)
+        for kind, listed in (("builder", builders), ("tester", testers)):
             none = roleseats.none_line(root, kind, listed or ())
             if none:
                 out(none)
         builders = roleseats.pool(root, "builder", builders)  # G-0447: every helper that is on and can write takes part
         testers = roleseats.pool(root, "tester", testers)  # G-0447: every helper that is on and can read takes part
         need = roleseats.timeout_need(max(p.size for p in packets_now)) if packets_now else 0  # the same figure `goal approve` checks (umwayi/goal.py)
-        builders = _fit_timeout(root, builders, need, out)  # G-0599: skipped before approval is asked, never when all would be
+        builders = _fit_timeout(root, builders, need, out, max(p.size for p in packets_now) if packets_now else None)  # G-0599: skipped before approval is asked, never when all would be
         # G-0606: only the BUILDER's timeout is checked by `goal approve` (umwayi/goal.py), so testers are never skipped on it: e2e28 skipped
         # every tester and guide whose timeout is 10 minutes and the draw saw a handful of names.
         builders = builders or roleseats.all_eligible(root, "builder")  # G-0504: a project with no list draws from every free helper, not the last builder
@@ -1379,7 +1402,7 @@ _FIT_SAID = set()  # G-0614: one skip line per slice for an identical result
 builder_helper_last = roleseats.builder_helper_last  # G-0713e: one decider, in umwayi/roleseats.py
 
 
-def _fit_timeout(root, names, need, out):
+def _fit_timeout(root, names, need, out, size=None):
     """G-0599: the names whose timeout_minutes in agents.yaml is at least `need` (1.5 times the largest task), one
     `Draw: NAME skipped: ...` line for each other one. When every name would go, or nothing can be read, the list is
     returned as it is: the approval refuses as before. Never raises."""
@@ -1393,7 +1416,8 @@ def _fit_timeout(root, names, need, out):
         if key not in _FIT_SAID:
             _FIT_SAID.add(key)
             shown = ", ".join(low[:6]) + (f" and {len(low) - 6} more" if len(low) > 6 else "")
-            out(f"Draw: skipped {len(low)} builders: their timeout is under the {need} min this goal needs ({shown})")  # G-0677u: the old wording read as if the builders had timed out
+            why = f", 1.5 times its largest task of {size} min" if size is not None else ""  # G-0716p (E42-14): the figure differs by goal because the largest task does
+            out(f"Draw: skipped {len(low)} builders: their timeout is under the {need} min this goal needs{why} ({shown})")  # G-0677u: the old wording read as if the builders had timed out
         return tuple(n for n in names if n not in low)
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
         return names
@@ -1654,6 +1678,7 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
     if what != "owner" or not auto or not needsyou.enabled(environ):
         return roles, first, second, round_n, what
     kind = "plan" if task is None else "answer"
+    what_goal = f"goal {goal}" if task is None else f"goal {goal} task {task}"
     while what == "owner":
         word = needsyou.split_word(first, second)
         if word is None:
@@ -1670,7 +1695,7 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
         out((needsyou.LINE_SPLIT_PLAN % (goal, word, n, needsyou.MAX_PLAN_SPLIT_RECHECKS)) if task is None
             else (needsyou.LINE_SPLIT_ANSWER % (goal, task, word, n, needsyou.MAX_RECHECKS)))
         note = needsyou.split_note(first, second, files)
-        before, mark = (_verdict_words(first), _verdict_words(second)), judgecache.reused()
+        before, mark, asked_mark = (_verdict_words(first), _verdict_words(second)), judgecache.reused(), (judgecache.asked(), judgecache.replayed())
         first, second, round_n = ask(roles, note)
         try:
             roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, kind, out,
@@ -1679,10 +1704,10 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
         except Waits:  # G-0481
             return roles, first, second, round_n, DEFERRED
         what = panel.decide_plan(first, second, round_n)
-        if what == "owner" and judgecache.take_reused(mark) >= 2 and before == (_verdict_words(first), _verdict_words(second)):
+        if what == "owner" and (judgecache.take_reused(mark) >= 2 or (judgecache.replayed() > asked_mark[1] and judgecache.take_asked(asked_mark[0]) == 0)) and before == (_verdict_words(first), _verdict_words(second)):  # G-0716q (E42-52): also when answers were replayed from stored verdicts (the accepted plan key, the cap of asks on one input: no counted reuse) and no judge was really asked
             # G-0640 (a): both judges gave back the verdict they gave to the same input: another recheck would only repeat it (early stop of
             # an ensemble vote once the outcome cannot change); the split goes on as an exhausted split, with the rechecks used so far
-            out(LINE_SAME_RECHECK % (f"goal {goal}" if task is None else f"goal {goal} task {task}"))
+            out(LINE_SAME_RECHECK % what_goal)
             break
     return roles, first, second, round_n, what
 

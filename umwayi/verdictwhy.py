@@ -155,12 +155,15 @@ def exit_class(text) -> str:
 # G-0472: `umwayi agent run` ends with exit 2 when it REFUSES or stops a run, and says so in one sentence on its own output (umwayi/agents.py).
 # A judge wrapper reads that sentence here, as a supervisor reads the exit status of a service (systemd `status=2/INVALIDARGUMENT`, curl's
 # exit codes): the status says which class, the sentence only adds fixed words. Pure, total, never returns any part of the text.
-REFUSAL_WORDS = ("every_model_used_up", "gate", "limit", "rules", "kill_switch", "run_lock", "stopped", "not_started", "logbook_busy")  # G-0686d (R2-14): logbook_busy is no fault of the helper
+REFUSAL_WORDS = ("every_model_used_up", "gate", "limit", "rules", "kill_switch", "run_lock", "stopped", "not_started", "logbook_busy",
+                 "session_corrupt", "interrupted")  # G-0716q (E42-12, E42-56): a damaged session file and an interrupted run are not limits and not rules  # G-0686d (R2-14): logbook_busy is no fault of the helper
 _USED_UP = re.compile(r"every model is used up until (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) UTC", re.I)
 LOGBOOK_BUSY_NEEDLES = ("holds the logbook lock", "end could not be logged")  # G-0686d (R2-14, e2e 34): a run that ended well but could not write its end record
 _REFUSAL_KEYS = (  # the first needle that stands in the sentence names the words
     ("logbook_busy", LOGBOOK_BUSY_NEEDLES),
     ("gate", ("cannot be gated", "not gated")),
+    ("interrupted", ("keyboardinterrupt",)),  # G-0716q (E42-56, e2e 42): an owner stop in the middle of a run; before `rules`, whose needle `rule` stood in the judge's own words
+    ("session_corrupt", ("session file is corrupted", "corrupted or incompatible")),  # G-0716q (E42-12, e2e 42): u-copilot; the `Budget:` line next to it had said `limit`
     ("limit", ("limit", "budget", "cap ", "unit")),
     ("kill_switch", ("kill switch",)),
     ("run_lock", ("run lock",)),
@@ -195,3 +198,13 @@ def refusal(text) -> dict | None:
                     return {"klass": "refused", "words": word, "until": until, "cut_h": cut}
             return {"klass": "refused", "words": word, "until": until}
     return {"klass": "refused", "words": "not_started", "until": None}
+
+
+def rule_refusal(text) -> dict | None:
+    """G-0716q (E42-11, E42-31, E42-54, e2e 42): `agent run` ends with exit 3 and `Ask me first ... No rule matches this action` when the owner's rules
+    hold no Yes for the start of the agent. For a judge that is a rule gap, not an error of the run: {"klass": "refused", "words": "rules", "until": None},
+    else None. Pure, total, never returns any part of the text."""
+    low = text.lower() if isinstance(text, str) else ""
+    if "ask me first" in low and "no rule matches" in low:
+        return {"klass": "refused", "words": "rules", "until": None}
+    return None

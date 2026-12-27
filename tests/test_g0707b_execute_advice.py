@@ -71,7 +71,6 @@ CHAIN_RULE = """  - id: kiro-no-chain
     text: A shell command may not chain, pipe or redirect.
     verdict: no
     matchers:
-      platform: kiro
       type: tool_execute_bash
       input_command__contains: ["&&", "|", ";"]
 """

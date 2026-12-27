@@ -12,6 +12,7 @@ Parts, each as a heading with that name:
   Judged on: what is judged, plain text.
   Not allowed: what is not allowed, plain text.
   Never touch: an optional list of path prefixes, one per line.
+  Ask for: an optional line, what a helper may ask for and who answers (G-0716m; the default is a NEED line answered by the panel).
 
 load reads the file of a root. It returns None when the file is not
 there, else a record with end_date, must, judged, forbidden, never
@@ -41,7 +42,8 @@ MAX_SPEC_FILES = 20
 MAX_SPEC_BYTES = 20_000
 
 REQUIRED = ("end date", "must build", "judged on", "not allowed")
-OPTIONAL = ("never touch",)
+OPTIONAL = ("never touch", "ask for")
+DEFAULT_ASK_FOR = "NEED: line, answered by the panel"  # G-0716m: what a helper may ask for and who answers
 
 _HEADING = re.compile(r"^\s*#{1,6}\s*(.+?)\s*$")
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -173,7 +175,11 @@ def parse_text(raw) -> dict:
         if prefix in seen:
             _refuse()
         seen.add(prefix)
+    ask_for = _one_line(sections.get("ask for", "")) or DEFAULT_ASK_FOR
+    if len(ask_for) > 300:
+        _refuse()
     return {
+        "ask_for": ask_for,
         "end_date": end_date,
         "must": must.strip(),
         "judged": judged.strip(),
@@ -251,6 +257,9 @@ def extra_lines(brief: dict, nonce, today: str) -> list:
         when = "The brief ended %s." % brief["end_date"]
     lines = [when]
     lines += block_lines(brief.get("text", ""), nonce)
+    # G-0716m: every restriction of the brief carries its exit path, in fixed words outside the data block
+    lines.append("Ask for (fixed words from umwayi): the Not allowed and Never touch parts are defaults, not walls. If one blocks the stated task, "
+                 "ask with `NEED: read PATH`. " + str(brief.get("ask_for") or DEFAULT_ASK_FOR) + ".")
     return lines
 
 
