@@ -63,7 +63,7 @@ def _int(environ, name, default, low, high) -> int:
 
 
 def size(role, environ=None) -> int:
-    """The floor of drawable holders of `role`: `UMWAYI_POOL_SIZE_<ROLE>`, else `UMWAYI_POOL_SIZE`, else 6 (1 to 12)."""
+    """The floor of drawable holders of `role`: `UMWAYI_POOL_SIZE` with the role as a suffix, else `UMWAYI_POOL_SIZE`, else 6 (1 to 12)."""
     base = _int(environ, ENV_SIZE, SIZE, 1, CEILING)
     return _int(environ, ENV_SIZE + "_" + role.upper(), base, 1, CEILING)
 
