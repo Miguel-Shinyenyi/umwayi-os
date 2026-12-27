@@ -808,6 +808,8 @@ LINE_REUSED = ("Panel: judge %s is not asked again on %s: the same input got a v
 LINE_KEPT = "Panel: judge %s gave no answer this time on %s, so its earlier verdict on the same input stands (%s), and no reserve takes its seat."  # G-0716q (E42-13)
 LINE_UNINFORMED = ("Panel: judge %s is not given the main goal, so its reject (%s) on %s does not count; the verdict of judge %s stands for both. "
                    "The data rule is not loosened.")
+LINE_CANNOT_DIFFER = ("Panel: the recheck of %s cannot differ: same prompt, same judges, no new facts (a silent judge keeps its earlier verdict), "
+                      "so no more rechecks are asked.")  # E44-34
 LINE_SAME_RECHECK = "Panel: the recheck of %s gave the same verdicts for the same input, so no more rechecks are asked."
 
 
@@ -934,6 +936,7 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
             prior = None
         if prior is None:
             return got
+        judgecache.note_kept()  # E44-34: a recheck whose only asks were silent cannot differ
         out(LINE_KEPT % (agent, subject, prior.verdict + (", " + ", ".join(prior.codes) if prior.codes else "")))
         return prior
 
@@ -1706,7 +1709,7 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
         out((needsyou.LINE_SPLIT_PLAN % (goal, word, n, needsyou.MAX_PLAN_SPLIT_RECHECKS)) if task is None
             else (needsyou.LINE_SPLIT_ANSWER % (goal, task, word, n, needsyou.MAX_RECHECKS)))
         note = needsyou.split_note(first, second, files)
-        before, mark, asked_mark = (_verdict_words(first), _verdict_words(second)), judgecache.reused(), (judgecache.asked(), judgecache.replayed())
+        before, mark, asked_mark = (_verdict_words(first), _verdict_words(second)), judgecache.reused(), (judgecache.asked(), judgecache.replayed(), judgecache.kept())
         first, second, round_n = ask(roles, note)
         try:
             roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, kind, out,
@@ -1715,6 +1718,11 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
         except Waits:  # G-0481
             return roles, first, second, round_n, DEFERRED
         what = panel.decide_plan(first, second, round_n)
+        silent = judgecache.kept() - asked_mark[2]  # E44-34: asks of this recheck that came back silent (the earlier verdict was kept)
+        if (what == "owner" and silent and before == (_verdict_words(first), _verdict_words(second))
+                and judgecache.take_asked(asked_mark[0]) == silent and judgecache.replayed() + silent > asked_mark[1]):
+            out(LINE_CANNOT_DIFFER % what_goal)  # every ask was silent or replayed and the words are the same: another recheck is the same prompt again
+            break
         if what == "owner" and (judgecache.take_reused(mark) >= 2 or (judgecache.replayed() > asked_mark[1] and judgecache.take_asked(asked_mark[0]) == 0)) and before == (_verdict_words(first), _verdict_words(second)):  # G-0716q (E42-52): also when answers were replayed from stored verdicts (the accepted plan key, the cap of asks on one input: no counted reuse) and no judge was really asked
             # G-0640 (a): both judges gave back the verdict they gave to the same input: another recheck would only repeat it (early stop of
             # an ensemble vote once the outcome cannot change); the split goes on as an exhausted split, with the rechecks used so far

@@ -5650,8 +5650,10 @@ class _Run:
             seconds = nearby.seconds()
             why = " (the CI plan says FULL SUITE: only the tests that pin the task files and the old text ran)" if full else ""
             self.say(nearby.LINE_NEARBY_RUN.format(goal=self.goal, task=self.task, n=len(modules), size=nearby.BATCH, why=why))
+            began = time.monotonic()
             code, err, ran = _run_batches(modules, path, environ, seconds, nearby.BATCH)
-            self.say(f"Goal {self.goal} task {self.task}: " + siblings.line(len(modules) + left, ran, len(siblings.batches(modules[:ran], nearby.BATCH))) + ".")  # G-0717y (E44-08): pinned = ran + left out
+            took = time.monotonic() - began  # Q-1769: the line says how long the batches took
+            self.say(f"Goal {self.goal} task {self.task}: " + siblings.line(len(modules) + left, ran, len(siblings.batches(modules[:ran], nearby.BATCH)), took) + ".")  # G-0717y (E44-08): pinned = ran + left out
             if code == 0 or (code is not None and b"NO TESTS RAN" in (err or b"") and b"FAILED (" not in (err or b"")):  # Python 3.12 and later exit 5 when a module holds no test: nothing failed
                 self.record_event(goallog.NEARBY_RUN_KIND, {"failed": 0})
                 return
