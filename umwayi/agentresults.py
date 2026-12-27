@@ -17,7 +17,7 @@ FILE = ".umwayi/agent-results.jsonl"
 DIR = ".umwayi/agent-results"
 SLICE_FILE = ".umwayi/judges-out-slice.json"  # the slice stamp is kept by deploy/judgeslice.py; read here as data
 OK = "ok"
-CAUSES = ("no_commit", "exit_nonzero", "usage_limit", "timeout", "refused", "unclear", "helper_denied", "sign_in", "slow_start", "busy")  # E39-44: busy = the run ended well, its end record met the logbook lock
+CAUSES = ("no_commit", "exit_nonzero", "usage_limit", "timeout", "refused", "unclear", "helper_denied", "sign_in", "slow_start", "busy", "rule_refused", "session_corrupt", "interrupted")  # E39-44: busy = the run ended well, its end record met the logbook lock
 ROLES = ("builder", "tester", "guide", "judge", "reader")
 MAX_LINE = 400
 MAX_READ = 4 * 1024 * 1024  # a file past this is read from its tail only
@@ -94,6 +94,24 @@ def read(root, slice_stamp=None) -> list:
             continue
         runs.append(item)
     return runs
+
+
+def slow_starts(root) -> dict:
+    """G-0716r (E42-01): agent name -> how many judge runs of it ended as `slow_start`, over every slice the file still holds (the tail of at
+    most MAX_READ bytes). An amend line is no run. Unreadable lines are skipped; an unreadable file reads as none. Never raises."""
+    found = {}
+    try:
+        raw = (Path(root) / FILE).read_bytes()[-MAX_READ:]
+        for text in raw.decode("utf-8", "replace").splitlines():
+            try:
+                d = json.loads(text)
+            except ValueError:
+                continue
+            if isinstance(d, dict) and d.get("o") == "slow_start" and d.get("r") == "judge" and d.get("m") != 1 and isinstance(d.get("a"), str):
+                found[d["a"]] = found.get(d["a"], 0) + 1
+    except Exception:  # noqa: BLE001
+        return {}
+    return found
 
 
 def table(runs, roster) -> dict:

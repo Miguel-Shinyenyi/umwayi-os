@@ -12,7 +12,8 @@ class HaltLine(ta.AllCase):
         goal = self.g_ready(2)
         self.move(goal, "T-01", "running", "start")
         self.move(goal, "T-01", "failed", "scope")
-        self.loop_all()
+        with mock.patch.object(goalloop, "_release_uncounted"):  # G-0715i: this fake task ends in free restarts (no_branch); the test pins the halt line of the first pass, not the restarts
+            self.loop_all()
         lines = [l for l in self.out if "is halted" in l]
         self.assertEqual(len(lines), 1, self.out)
         self.assertNotIn("Nothing queued can start past it", lines[0])

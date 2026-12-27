@@ -41,7 +41,7 @@ def derive(label, rel):
         target.parent.mkdir(parents=True)
         target.write_bytes(b"old " + rel.encode())
         before = hashlib.sha256(target.read_bytes()).hexdigest()
-        answers, rule_ids, yes = set(), set(), set()
+        answers, rule_ids, yes, yes_owner = set(), set(), set(), set()
         for key in KEYS:
             mark = gr.logbook_mark(root)
             d, _ = rules.check_and_log(json.dumps({"platform": "opencode", "type": "tool_write", key: "/w/umwayi-self/" + rel}),
@@ -51,6 +51,7 @@ def derive(label, rel):
             if block is not None:
                 rule_ids.add(block["rule"])
             yes.add(block is not None and panel.may_answer("ask", block, 0, shadow=True))
+            yes_owner.add(block is not None and panel.may_answer("ask", block, 0, shadow=True, owner_ok=True))  # G-0715h: an owner path needs the owner's Yes row
         lines = []
         task_ok = panelstep.shadow_backup(root, "task", f"goal G task T {label}", (), "t", lines.append, clock=lambda: NOW)
         pr_ok = panelstep.shadow_backup(root, "pr", "pull request #1", [rel], "t", lines.append, clock=lambda: NOW)
@@ -60,7 +61,8 @@ def derive(label, rel):
         pr_never_on = panel.never_delegated([rel])
     assert len(answers) == 1 and len(yes) == 1, (label, answers, yes)  # both key spellings agree for every class of this table
     builder = "allowed" if answers == {rules.YES} else ("asks" if answers == {rules.ASK} else "No (" + "; ".join(sorted(rule_ids)) + ")")
-    may = "may" if yes == {True} else "never"
+    from umwayi import openq  # G-0715h: `may_answer` needs `owner_ok`, which `panelstep.owner_write_ok` gives a guard file at once and an owner file only with the Yes row
+    may = ("owner Yes row" if openq.is_owner_file(rel) else "may") if yes_owner == {True} else "never"
     if pr_never_off is not None:
         pr, kept = "never", "none"
     elif pr_never_on is not None:
@@ -68,7 +70,7 @@ def derive(label, rel):
     else:
         pr, kept = "may (not on the list at all)", "none, nothing to save"
     expect = 2 if pr_never_on is not None else 1
-    first = "task backup" if may == "may" else "no task backup (never answered)"
+    first = "task backup" if may in ("may", "owner Yes row") else "no task backup (never answered)"
     backup = f"{first}; PR backup: {kept}" if task_ok and pr_ok and len(listed) == expect else "none"
     changed = "no" if before == after else "yes"
     return f"| `{label}` | {builder} | {may} | {pr} | {backup} | {changed} |"
@@ -91,8 +93,10 @@ class WriteTableTests(unittest.TestCase):
 
     def test_the_guard_classes_that_no_rule_covers_are_answered_after_a_backup(self):
         rows = {label: derive(label, rel) for label, rel in CLASSES}
-        for label in ("credits.yaml", "jobs.yaml", "main-goal.md", "umwayi/panel.py", "umwayi/rules.py", "umwayi/kill.py",
-                      "deploy/panelstep.py", "deploy/safety.py", ".github/"):
+        for label in ("credits.yaml", "jobs.yaml", "main-goal.md", ".github/"):
+            self.assertIn("| asks | owner Yes row |", rows[label], label)  # G-0715h (Q-1638): the owner files wait for the owner's Yes row
+        for label in ("umwayi/panel.py", "umwayi/rules.py", "umwayi/kill.py",
+                      "deploy/panelstep.py", "deploy/safety.py"):
             self.assertIn("| asks | may |", rows[label], label)
         for label in ("rules.yaml", "autonomy.yaml", "guidance.yaml", "units.yaml", "agents.yaml", "tools/", ".env", "secret named files",
                       "LOGBOOK.md (the ledger)"):

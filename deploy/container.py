@@ -108,6 +108,69 @@ def fault_words(exc) -> str:
     return f"{name} errno {errno}" if errno is not None else name
 
 
+RUNUSER_TERM_HOLD_S = 5  # G-0715g: how long the probe child keeps working after SIGTERM, to see whether `runuser` kills it sooner
+RUNUSER_TERM_WAIT_S = 15  # G-0715g: how long the probe waits for the child to end
+
+
+def runuser_term_probe(user, argv_of=None) -> dict:
+    """G-0715g (guide G-0404 ask 4, Q-1578): a real `runuser` call that answers what `TERM_GRACE_S` assumes. util-linux `runuser -u` forks a watcher
+    that, on SIGTERM, sends SIGTERM to the child, sleeps 2 s and sends SIGKILL (su-common.c `create_watching_parent`), so the driver may have 2 s and
+    not `TERM_GRACE_S`. The child is a shell that says `seen` on SIGTERM and works `RUNUSER_TERM_HOLD_S` s more. Returns `saw_term`, `kept_hold`,
+    `seconds` and `text`, one fixed sentence. Fixed words and numbers only; never raises."""
+    import select
+    argv_of = argv_of or runuser_argv
+    hold = int(RUNUSER_TERM_HOLD_S)
+    script = f"trap 'echo seen; sleep {hold}; echo held; exit 0' TERM; echo ready; while :; do sleep 0.2; done"
+    proc = None
+    try:
+        proc = subprocess.Popen(argv_of(user, ["sh", "-c", script]), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+        ready = select.select([proc.stdout], [], [], 20)[0] and proc.stdout.readline().strip() == "ready"
+        if not ready:
+            return {"text": "runuser term probe: the child did not start"}
+        began = time.monotonic()
+        proc.send_signal(signal.SIGTERM)
+        try:
+            proc.wait(timeout=RUNUSER_TERM_WAIT_S)  # the end of the watcher, not of the pipe: a killed shell leaves its `sleep` holding the pipe open
+        except subprocess.TimeoutExpired:
+            pass
+        seconds = round(time.monotonic() - began, 1)
+        out, fd = "", proc.stdout.fileno()
+        os.set_blocking(fd, False)
+        try:
+            while True:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                out += chunk.decode("utf-8", "replace")
+        except OSError:  # nothing more to read now
+            pass
+        saw, kept = "seen" in out, "held" in out
+        if not saw:
+            text = "runuser did not pass SIGTERM on"
+        elif kept:
+            text = f"runuser passed SIGTERM on and the child kept its whole {hold} s"
+        else:
+            text = f"runuser passed SIGTERM on and the child was killed {seconds} s later"
+        return {"saw_term": saw, "kept_hold": kept, "seconds": seconds, "text": text}
+    except Exception as exc:  # noqa: BLE001
+        return {"text": "runuser term probe could not run: " + fault_words(exc)}
+    finally:
+        if proc is not None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)  # the child and the watcher: nothing of the probe stays
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=5)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                proc.stdout.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
 TERM_GRACE_S = 20  # G-0711d (E38-42): the wait between SIGTERM and SIGKILL when a run passes its timeout (as a pod's grace period does)
 
 
@@ -189,6 +252,7 @@ def child_environ(project, environ) -> dict:
         if environ.get(name) and not muse_route.is_key_variable(name):
             env[name] = environ[name]
     env["UMWAYI_ALL_HELPERS"] = "0" if str((environ or {}).get("UMWAYI_ALL_HELPERS", "")).strip() == "0" else "1"  # G-0451a: every helper that is on takes part in the role draws (umwayi/roleseats.py)
+    env["UMWAYI_POOL"] = "0" if str((environ or {}).get("UMWAYI_POOL", "")).strip() == "0" else "1"  # G-0715l: the elastic agent pool (umwayi/pool.py); the owner's word 0 turns it off
     env["UMWAYI_PIN_MODELS"] = "0" if str((environ or {}).get("UMWAYI_PIN_MODELS", "")).strip() == "0" else "1"  # G-0452: Claude Code and Muse runs use the agent's own pin (umwayi/agents.py PIN_ENV)
     env["FACTORY_DISABLE_KEYRING"] = "1"  # G-0596: Droid keeps its sign in on disk (`~/.factory/auth.v2.file` and `.key`), not in a keyring a container lacks (a Factory CLI user thread, github.com/codeious/orca/issues/7; unverified on Modal)
     env["VIBE_TOKEN_STORE"] = "file"  # G-0596: Vibe keeps its account sign in in ~/.vibe, not the system keyring a container lacks (docs.mistral.ai config reference: keyring, file, memory)
@@ -1559,6 +1623,10 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         out(f"Ask me first: project {project.id} is not enabled in the projects file. Nothing was started. "
             "The owner enables the project in deploy/projects.json (one setting) before a slice runs.")
         return dict(result, exit=3, why="not_enabled")
+    held_until = snapshot.lease_end(store)  # G-0715k (E41-18): a second container says the lease first and prints no boot block (it only reads here; `take_lease` below still takes it)
+    if held_until is not None and held_until > int(now()):
+        out(f"project {project.id}: another container holds the lease{lease_words(store, now())}. Nothing was done.")
+        return dict(result, exit=0, why="lease_held")
     from umwayi import switches
     try:
         lim = limits_status(store, environ, persist=True)  # G-0399: the first slice that sees the pause keeps its day; the one where the days ran out keeps `off`
@@ -1717,6 +1785,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             env[REFUSED_ENV] = refused_word(refused_logins)
             if cop_word:
                 env[COPILOT_ENV] = cop_word  # the driver's probe reads the same result
+        env["UMWAYI_POOL"] = "0" if str(environ.get("UMWAYI_POOL", "")).strip() == "0" else "1"  # G-0715l: the driver runs one pool pass a slice
         env[driver.WARM_ENV] = "0" if os.environ.get("UMWAYI_OPENCODE_OWN_DB") == "0" else "1"  # G-0468: the driver warms each OpenCode agent's database after its seed step
         env["UMWAYI_SEED_GOAL"] = "1" if states["seed_goal"] else "0"  # the driver child reads these two (the seed steps)
         env["UMWAYI_SEED_QUEUE"] = "1" if states["seed_queue"] else "0"
@@ -1792,6 +1861,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         try:  # G-0450: the last copy of the session stores, whatever the snapshot does
             if timed("session store save", sessionstore.save_changed, store, project.home, kept_stores, out, force=True, tag=project.id):
                 commit()
+            sessionstore.say_totals(kept_stores, out, tag=project.id)  # G-0715k (E41-51): one totals line, after the slice end pass
         except Exception:  # noqa: BLE001
             pass
         if logins:  # the sign ins leave the home before the snapshot is written
@@ -3373,6 +3443,8 @@ def probe(volume_dir: str, run=_run) -> dict:
     out = {"kernel": os.uname().release, "uid": os.getuid()}
     out["useradd"] = run(["useradd", "--create-home", "umwayi-probe"]) == 0
     out["runuser"] = run(runuser_argv("umwayi-probe", ["true"])) == 0
+    if out["runuser"]:
+        out["runuser_term"] = runuser_term_probe(PROBE_USER)["text"]  # G-0715g: does `runuser` pass SIGTERM on, and how soon does it kill the child
     for name, folder in (("flock_disk", "/tmp"), ("flock_volume", volume_dir)):
         path = os.path.join(folder, ".probe.lock")
         try:

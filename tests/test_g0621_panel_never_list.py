@@ -101,8 +101,9 @@ class ProtectedPathTests(Case):
                     if block["answer"] == "No":  # a rule on the action: still No, shadow mode or not
                         self.assertFalse(panel.may_answer("ask", block, 0, shadow=True), where)
                         continue
-                    self.assertTrue(panel.may_answer("ask", block, 0, shadow=True), where)
-                    self.assertFalse(panel.may_answer("ask", block, 1, shadow=True), where)  # once for a task
+                    self.assertFalse(panel.may_answer("ask", block, 0, shadow=True), where)  # G-0715h: an owner path waits for the owner's Yes row
+                    self.assertTrue(panel.may_answer("ask", block, 0, shadow=True, owner_ok=True), where)
+                    self.assertFalse(panel.may_answer("ask", block, 1, shadow=True, owner_ok=True), where)  # once for a task
                     self.assertFalse(panel.may_answer("ask", block, 0), where)  # not in shadow mode: the never list holds
                     lines = []
                     ok = panelstep.shadow_backup(self.root, "task", f"goal G-0001 task T-01 {label}", (), "test", lines.append,

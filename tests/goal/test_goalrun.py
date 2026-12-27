@@ -931,7 +931,8 @@ class BuilderTests(StartCase):
                 self.assertEqual(self.children.started(), 1)  # the tester was not started
 
     def test_exit_zero_with_no_commit_is_failed_outcome(self):
-        self.ends({"steps": [{"write": "umwayi/piece1.py", "text": "x\n"}, {"exit": 0}]}, "failed", "outcome", 2)
+        # G-0716p (E42-55): a builder that exits 0 and leaves files is now committed for by umwayi (see test_supervisor_commit), so this builder leaves nothing
+        self.ends({"steps": [{"exit": 0}]}, "failed", "outcome", 2)
         self.assertEqual(self.children.started(), 1)
 
     def test_a_dirty_tree_is_failed_outcome(self):
@@ -1291,7 +1292,10 @@ class WatchTests(StartCase):
 
     def test_a_builder_that_changes_a_file_all_the_time_is_not_stopped_for_stalling(self):
         goal, out = self.builder([{"change": "README.md", "every": 0.25, "times": 16}, {"exit": 0}])
-        self.assertEqual((out.state, out.reason), ("failed", "outcome"))  # it ended by itself: no commit
+        # G-0716u (G-0410 note 2): README.md is outside the packet, so umwayi does not commit it (exit 0 work is committed by named in scope paths only):
+        # no commit, as before PR 582. The run was not stopped as stalled or looping.
+        self.assertEqual((out.state, out.reason), ("failed", "outcome"))
+        self.assertNotIn(out.reason, ("stalled", "looping"))
 
     def test_the_same_error_twice_is_looping(self):
         goal, out = self.builder([{"error": "Error: could not open file 1234"}, {"print": "retrying"},

@@ -42,6 +42,11 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 ### Set by the container for the driver child
 
 - `UMWAYI_ALL_HELPERS`: `1` lets the role pools take every eligible helper; `0` keeps the owner's list. The container sets `1` unless the word is `0`.
+- `UMWAYI_POOL`: `0` turns the elastic agent pool off (G-0715l). The container sets `1` unless the word is `0`; the driver runs one pool pass a slice only with `1`.
+- `UMWAYI_POOL_SIZE`: the floor of drawable agents per role, default 6 (1 to 12). `UMWAYI_POOL_SIZE_BUILDER`, `_TESTER`, `_GUIDE` and `_JUDGE` set one role.
+- `UMWAYI_POOL_MAX`: the most pool agents in one project, default 12.
+- `UMWAYI_POOL_IDLE`: the idle slices before a pool agent is discarded, default 3.
+- `UMWAYI_POOL_PER_SLICE`: the most spin ups in one slice, default 2 (the most it can be). One discard a slice, fixed.
 - `UMWAYI_PIN_MODELS`: `1` makes Claude Code and Muse runs use the agent's own model pin. The container sets `1` unless the word is `0`.
 - `UMWAYI_CLAIM`: `1` makes a goal claim itself on the remote before it starts. The container and the driver set it. Default off elsewhere.
 - `UMWAYI_CLAIM_ENCRYPT`: `1` adds a private note, encrypted with git-crypt, to the claim. Default off.
@@ -82,7 +87,8 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 - `UMWAYI_PRIOR_ART`: `0` turns off the plan check of prior art. Tests use it. Default on.
 - `UMWAYI_STANDIN_FLOW`: `0` turns off the driver's shadow flow (the stand-in main goal talk and the grow pass in a thread; G-0672q). Default on, for a project that names a panel of three and a guide.
 - `UMWAYI_NEARBY_TESTS`: `0` turns off the nearby test run after the builder step (G-0714a, `umwayi/nearby.py`). Default on.
-- `UMWAYI_NEARBY_SECONDS`: the time cap of one nearby run, 30 to 3600 seconds. Default 900.
+- `UMWAYI_NEARBY_SECONDS`: the time cap of one nearby run, 30 to 3600 seconds. Default 900. The modules run in batches of 12, one process after the other, inside this cap (G-0716v).
+- `UMWAYI_NEARBY_MODULES`: the most test modules of one nearby run, ranked by relevance, 12 to 200 (G-0716v, `umwayi/nearby.py`). Default 40.
 - `UMWAYI_RESEARCH`: `0` turns off the research check (`Sources:` line, research step, research block). Tests use it. Default on.
 - `UMWAYI_LOGIN_REFUSED`: a list such as `agy=symlink,grok=too_many`. The container sets it after the login copy so the driver child knows which helpers had their login files refused, and says a copy fault instead of `not signed in`.
 - `UMWAYI_SLICE_ID`: one id the driver sets in the environment of its children (the loops and the review lane). `umwayi/saidmemo.py` keys its shared memory by it, so every lane reads the same memory. Unset: the parent process id.

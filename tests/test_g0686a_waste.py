@@ -134,10 +134,13 @@ class UnmatchedAskTests(unittest.TestCase):
 
     def test_in_shadow_mode_the_try_is_not_counted_and_the_builder_is_out(self):
         run = self.fix(True)
+        run.try_n = 1
         with mock.patch.object(run, "record_event", create=True) as ev:
             out, base = self.move(run, True)
         self.assertEqual(out, "moved")
-        ev.assert_not_called()  # no fix_try event: no try counted
+        # G-0716o (E42-02): the old assertion was `ev.assert_not_called()`. The try now leaves ONE `block_free` event (the next packet names the call and the
+        # allowed alternative); it is still no `fix_try` event, so no try is counted. This asserts that exactly.
+        self.assertEqual([c.args[0] for c in ev.call_args_list], [gr.goallog.BLOCK_FREE_KIND])
         self.assertEqual(base.call_args.args[:2], ("failed", "builder"))
         self.assertEqual(run.benched, ["u-aider"])
         line = run.said[0]

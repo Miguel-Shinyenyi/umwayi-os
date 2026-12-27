@@ -79,6 +79,30 @@ def failed_streak(root, goal, task) -> int:
     return streak
 
 
+def tries_used(root, goal, task) -> bool:
+    """G-0716p (E42-17): True when the task has used its fix tries (`goalfix.MAX_TRIES` failed `fix_try` events). Same event log as
+    `failed_streak`. False when the log cannot be read, so a guess releases nothing."""
+    try:
+        from umwayi import goalfix
+        path = gs.events_path(root, goal, task)
+        events, _skipped = goallog.read(path.read_bytes() if path.exists() else b"")
+        return goalfix.failed_tries(events) >= goalfix.MAX_TRIES
+    except Exception:  # noqa: BLE001  closed
+        return False
+
+
+def failed_counts(root, goal, task):
+    """G-0716p (E42-18): (failed runs in a row, counted failed fix tries) both read from the event log of the task, so the release line can name
+    both and never print one as the other. (0, 0) when it cannot be read."""
+    try:
+        from umwayi import goalfix
+        path = gs.events_path(root, goal, task)
+        events, _skipped = goallog.read(path.read_bytes() if path.exists() else b"")
+        return failed_streak(root, goal, task), goalfix.failed_tries(events)
+    except Exception:  # noqa: BLE001
+        return 0, 0
+
+
 IDLE_RELEASE_S = 600  # Q-1445: a `running` task whose events are 10 minutes old and whose helper is gone holds no file line
 _clock = time.time
 
@@ -120,6 +144,8 @@ def lets_go(root, goal, task, state, now=None) -> bool:
     (a Zuul gate re-tests the changes behind a failed change without it; a lock whose holder makes no progress is taken over, as a
     Kubernetes Lease is). A task in review holds its files as before: its work is done and waits for a merge."""
     if state in ("running", "queued") and failed_streak(root, goal, task) >= FAIL_RELEASE:
+        return True
+    if state == "queued" and tries_used(root, goal, task):  # G-0716p (E42-17): a queued task at the fix cap starts no fix try, only a plain start from its kept work; it must not hold the goals behind it
         return True
     if state == "running":  # Q-1445: no builder runs and nothing happened for 10 minutes, so the task holds no line
         idle = idle_s(root, goal, task, now)
@@ -287,17 +313,38 @@ def plan_overlap(root, goal, views=None) -> list:
         return []
 
 
+_GAP_TITLE = re.compile(r"^(G-[A-Z]?\d{3,6}) (T-\d{2,3}) parked as ")
+
+
+def gap_held(root) -> set:
+    """G-0715j (E41-15, Q-1664, e2e41: G-M0154 was planned on docs/enforce-audit-design.md while G-M0085 T-01, parked as fix_cap with its gap row still open, held the
+    same file, so no `make it one goal` ask came and three goals sat on one file): {(goal, task)} of the open gap rows (`gapfeed.MARK` in the title, the row of a
+    task that parked). A parked task whose gap row is open is still the owner of its files until the row is closed, as a merge queue keeps a failed entry's
+    claim until it is removed. Reads only; never raises."""
+    try:
+        from umwayi import taskqueue
+        out = set()
+        for r in taskqueue.open_tasks(root):
+            m = _GAP_TITLE.match(r.title or "")
+            if m:
+                out.add((m.group(1), m.group(2)))
+        return out
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 def plan_overlap_of(root, goal, mine, views) -> list:
     """G-0689a (R2-23): `plan_overlap` for a plan that is not recorded yet: `mine` is the set of files (not shared by right, see `counted`) that
     the plan lists. The same rule as `plan_overlap`; never raises."""
     try:
         found = []
+        parked = gap_held(root)  # G-0715j (E41-15)
         for other in sorted(views):
             if other == goal or views[other].stopped:
                 continue
             theirs = set()
             for task, tv in views[other].tasks.items():
-                if tv.state in WAITING_STATES:
+                if tv.state in WAITING_STATES or (tv.state not in ("merged", "stopped", "dropped") and (other, task) in parked):
                     theirs |= set(held_files(root, other, task))
             hit = overlap(sorted(mine), theirs) or overlap(sorted(theirs), mine)
             if hit:

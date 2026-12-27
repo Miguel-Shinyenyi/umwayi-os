@@ -96,7 +96,8 @@ class TaskCardTests(unittest.TestCase):
 
     def test_the_order_is_the_mode_the_scope_and_the_rules(self):
         lines = gr.task_card("builder", self.OWN, "enforcement: enforced", ["Rules in force: x."])
-        self.assertEqual([l.split(":")[0] for l in lines], ["Task card (fixed words from umwayi; the gate and the scope check decide, not these lines)", "Mode", "Scope", "Rules in force"])
+        self.assertEqual([l.split(":")[0] for l in lines], ["Task card (fixed words from umwayi; the gate and the scope check decide, not these lines)", "Mode", "Scope",
+                          "If a restriction above blocks the stated task, do not stop at it", "Rules in force"])  # G-0716m: the exit line of the restrictions sits between the scope and the rules
 
     def test_a_builder_scope_names_the_two_files_by_right_and_the_protected_list(self):
         scope = gr.task_card("builder", self.OWN, "m", [])[2]
@@ -128,7 +129,8 @@ class PromptsStartWithTheCardTests(cs.CmdCase):
                 self.assertTrue(lines[1].startswith("Task card (fixed words from umwayi"), lines[1])
                 self.assertEqual(lines[2], "Mode: enforcement: enforced. Enforcement is cooperative today and enforced where built.")
                 self.assertTrue(lines[3].startswith("Scope: "))
-                self.assertTrue(lines[4].startswith("Rules in force for claude-code"))
+                self.assertTrue(lines[4].startswith("If a restriction above blocks the stated task"), lines[4])  # G-0716m: every restriction carries its exit path
+                self.assertTrue(lines[5].startswith("Rules in force for claude-code"), lines[5])
                 self.assertTrue(text.endswith("Nonce: N\n"))
                 self.assertEqual(text.count("Nonce:"), 1)
 

@@ -27,7 +27,7 @@ import re
 import shutil
 import tempfile
 
-from umwayi import config, goalgit as gg, goalpacket as gp, goalpr, goalpublish, goalpush, goalstate as gs, kill, logbook
+from umwayi import anyproject, config, goalgit as gg, goalpacket as gp, goalpr, goalpublish, goalpush, goalstate as gs, kill, logbook
 from umwayi.errors import UmwayiError
 
 TASK, GOAL = "task", "goal"
@@ -181,6 +181,7 @@ def publish(root, goal: str, repo: str, *, when: str) -> tuple:
     if number is None:
         try:
             title, body = pr_text(root, goal, tasks)
+            body = goalpr.stop_first(body, goalpr.changed_paths(directory, tip, anyproject.default_branch(root)))  # G-0715f
         except (UmwayiError, KeyError, TypeError, ValueError):
             return "open_failed", None, tasks
         if not goalpr._log(root, when, goal, latest, "draft pull request attempt starts", "Pull requests to open: 1.",

@@ -12,7 +12,7 @@ Never touched: a login (anything under `snapshot.LOGIN_PATHS` that is not a sess
 volume, the logbook, a task worktree (a worktree given back is already gone; one that is in use stays), a path outside the roots given.
 
 `UMWAYI_PRUNE=0` turns all of it off. `plan_*` functions list what would go (the dry run the tests use); `run_*` remove it. One line per kind that
-removed something: `Prune: removed N files M MB of kind K`; the slice end line `Pruned: M MB` is the total (`take`). Standard library only."""
+removed something: `Prune: removed N files M MB (B bytes) of kind K`; the slice end line `Pruned: M MB` is the total (`take`). Standard library only."""
 from __future__ import annotations
 
 import json
@@ -33,7 +33,7 @@ TMP_DAYS = 1
 MAX_REMOVE = 5000  # files in one pass of one kind: the step is bounded, the rest waits for the next slice
 DOCKER_TIMEOUT_S = 120
 TOTAL_FILE = ".prune-slice.json"  # in the project home: the bytes pruned so far in this slice, read by the slice end line
-LINE = "Prune: removed %d files %s MB of kind %s"
+LINE = "Prune: removed %d files %s MB (%d bytes) of kind %s"
 LINE_TOTAL = "Pruned: %s MB"
 _SNAP = re.compile(r"snap-(\d{8})\.tar(?:\.sha256)?")
 _SECRET = re.compile(r"(?i)auth|credential|token|secret|password|\.pem$|\.key$")
@@ -189,7 +189,7 @@ def run_kind(kind, items, out, dry=False) -> int:
         return 0
     files, total = _remove(items)
     if files:
-        out(LINE % (files, mb(total), kind))
+        out(LINE % (files, mb(total), total, kind))
     return total
 
 
@@ -218,7 +218,7 @@ def run_docker(out, environ=None, runner=None) -> int:
         if m:
             total += int(float(m.group(1)) * _UNITS.get(m.group(2).upper(), 1))
     if total:
-        out(f"Prune: removed unused docker images and build cache {mb(total)} MB of kind docker")
+        out(f"Prune: removed unused docker images and build cache {mb(total)} MB ({total} bytes) of kind docker")
     return total
 
 

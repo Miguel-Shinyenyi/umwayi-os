@@ -50,6 +50,7 @@ LINE_LARGEST = "Session store: largest saved: %s."  # G-0666c: folder or agent n
 LINE_SKIPPED = "Session store: %d file(s) over the %d MB file cap were not saved, in %s: %s."  # G-0666c: the unit, then each file name and its size in KB
 LINE_WHERE = "Session store: kept at %s, %d KB in %d files."  # G-0674c (Q-1342): the real folder and what a root read counts there
 LINE_REFUSED = "Session store: %s not saved (it holds a sign in table with rows)."
+LINE_TOTALS = "Session store: %d pass(es), %d unit(s) saved, %d skipped (unchanged by size, time or content hash, or held back), %d s."  # G-0715k (E41-51, Q-1673): one line for the slice
 VOLATILE_FILES = (".log", ".lock", ".tmp", ".pid")  # G-0642: a file the CLI rewrites on every run; it never makes a unit "changed" by itself
 VOLATILE_DIRS = ("logs", "log", "cache", "caches", "tmp", "debug")
 _CRED_TABLES = ("credential", "account", "control_account")
@@ -339,6 +340,27 @@ def _prune(dest: Path, keep: set, base: Path | None) -> int:
     return gone
 
 
+def stored_state(store, rel):
+    """G-0716q (E42-57): (bytes, newest mtime in seconds) of the stored copy of a unit, or None when there is none. The mtime of a file or of a folder
+    that took an atomic rename is the time of the save, so it is read across the copy; it does not depend on the memory of one program (the lanes of a
+    slice are programs of their own and each kept its own `seen`, so one lane re-saved a 15 MB judge session the other had just saved). Never raises."""
+    try:
+        dest = Path(store) / STORE / rel
+        st = dest.lstat()
+        if not _stat.S_ISDIR(st.st_mode):
+            return (st.st_size, st.st_mtime)
+        size, newest = 0, st.st_mtime
+        for dirpath, dirs, files in os.walk(dest, followlinks=False):
+            newest = max(newest, os.lstat(dirpath).st_mtime)
+            for f in files:
+                one = os.lstat(os.path.join(dirpath, f))
+                size += one.st_size
+                newest = max(newest, one.st_mtime)
+        return (size, newest)
+    except OSError:
+        return None
+
+
 def stat_regular(st) -> bool:
     return _stat.S_ISREG(st.st_mode)
 
@@ -380,7 +402,9 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
     try:
         stamp = now()
         before = set(seen.get("q:waiting", ()))  # G-0677r (e2e32: u-opencode, 16 MB, took the pass cap 17 times and starved .claude/projects): what waited last pass goes first, as a fair queue serves the oldest waiter
-        for unit in sorted(_units(home), key=lambda u: (u[0] not in FIRST_UNITS, str(u[3]) not in before)):
+        waited = dict(seen.get("q:wait", {}))  # G-0716q (E42-34): passes each unit has waited, so the OLDEST waiter goes first, not every waiter of the last pass alike
+        age = lambda u: waited.get(str(u[3]), 1 if str(u[3]) in before else 0)  # noqa: E731
+        for unit in sorted(_units(home), key=lambda u: (u[0] not in FIRST_UNITS, -age(u))):
             key, kind, src, rel = unit
             sig = _signature(src, kind)
             if sig is None:
@@ -403,6 +427,11 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
                     and abs(sig[0] - seen.get("z:" + str(rel), sig[0])) < QUIET_GROWTH):
                 unchanged += 1  # G-0681f: changed by a few KB; the slice end (force) still saves it
                 continue
+            if not force and last is None and sig[0] > BIG_UNIT:  # G-0716q (E42-57): the stored copy is what a re-save would replace; a unit that this program has not saved yet (another lane did) and that moved by less than QUIET_GROWTH since that save, a short while ago, waits (the slice end still saves it)
+                kept = stored_state(store, rel)
+                if kept is not None and clock() - kept[1] < QUIET_EVERY_S and abs(sig[0] - kept[0]) < QUIET_GROWTH:
+                    unchanged += 1
+                    continue
             if not force and saved and spent + sig[0] > PASS_CAP:  # G-0670j: the pass has written its share; the unit stays unseen, so the next pass takes it (a slice end `force` never waits)
                 waiting.append(key)
                 seen.setdefault("q:next", set()).add(str(rel))
@@ -446,6 +475,7 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
             if kb >= 1024 and top:  # G-0666c: only a pass that wrote a megabyte or more says where it went
                 say(LINE_LARGEST % ", ".join(f"{name} {size} KB" for name, size in top))
         seen["q:waiting"] = seen.pop("q:next", set())
+        seen["q:wait"] = {rel: age_of + 1 for rel in seen["q:waiting"] for age_of in [waited.get(rel, 1 if rel in before else 0)]}  # G-0716q (E42-34)
         said_big = seen.setdefault("q:big", set())  # G-0686e (R3-16): one unit over the pass cap is saved alone (a unit is never split); say so once for it
         for name, size in sizes:
             if size * 1024 > PASS_CAP and name not in said_big:
@@ -475,7 +505,29 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
         _trim(store)
     except Exception:  # noqa: BLE001  a copy that cannot be made never stops a slice
         pass
+    try:  # G-0715k (E41-51: 59 passes took 76 s and nothing said so): the counts of the slice, said once at the slice end (`force`)
+        tot = seen.setdefault("q:tot", [0, 0, 0, 0.0])
+        tot[0] += 1
+        tot[1] += saved
+        tot[2] += unchanged
+        tot[3] += max(0.0, now() - stamp)
+    except Exception:  # noqa: BLE001
+        pass
     return saved
+
+
+def say_totals(seen: dict, out=print, tag=None, clock=time.time) -> bool:
+    """G-0715k (E41-51): the one totals line of the slice, called by the container after the slice end pass (not inside `save_changed`, so the pinned
+    lines of a pass stay as they were). Counts start again after it. True when a line was said. Never raises."""
+    try:
+        tot = seen.get("q:tot") or [0, 0, 0, 0.0]
+        seen["q:tot"] = [0, 0, 0, 0.0]
+        if not tot[0]:
+            return False
+        out(stamped(LINE_TOTALS % (tot[0], tot[1], tot[2], int(round(tot[3]))), tag, clock))
+        return True
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _trim(store) -> None:

@@ -339,6 +339,9 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
             turns = ""
         ctx.warn(f"No: the plan of goal {goal} was refused ({word}).{turns} {tail}")
         why = refusalnote.cause_of(ctx.root, goal)  # Q-1256, Q-1257: the agent, the platform and the cause, in one fixed form
+        if not why and o.word == "unlogged" and getattr(o, "note", ""):  # G-0716r (E42-09, e2e42 G-M0163): the word alone hid a logbook failure
+            from umwayi import scribe
+            why = f"the rules check of the plan start could not be logged: {scribe.scrub_message(o.note)}"
         if why:
             ctx.warn(f"Refused plan of goal {goal}: {why}")
         try:  # G-0524: an unproven guide whose plan was refused is out as a guide for 4 hours; its round is not used up
@@ -351,20 +354,67 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
 
 
 _ROW_OF = re.compile(r"Plan the queue task (Q-[A-Z]?\d{4,}):")
+_ALSO_OF = re.compile(r"Also answered by this goal: ((?:Q-[A-Z]?\d{4,}(?:, )?)+)")  # G-0715h (Q-1636, E40-09b)
+ALSO_MAX = 3  # G-0715h: the rows that one goal answers besides its own row (the goal text is at most `gs.MAX_TEXT` characters)
+_NAMED_PATH = re.compile(r"(?<![\w./-])((?:[A-Za-z0-9_-]+/)+[A-Za-z0-9_.-]+\.(?:md|py|yaml|yml|json|txt|html|js|ts|sh))(?![\w/-])")
+
+
+def named_paths(row) -> tuple:
+    """G-0714d (E40-09, e2e40: two scan rows on docs/enforce-audit-design.md became goals G-M0154 and G-M0155 in 2 minutes): the repo paths a row
+    names in its title and text, at most 6, in the order they appear. A path of the plain form `folder/name.ext` only; no file is read.
+    G-0715h: moved here from `goalloop` so goal creation can group the rows of one file."""
+    found = []
+    for text in (getattr(row, "title", ""), getattr(row, "text", ""), getattr(row, "body", "")):
+        for m in _NAMED_PATH.finditer(text if isinstance(text, str) else ""):
+            if m.group(1) not in found:
+                found.append(m.group(1))
+    return tuple(found[:6])
 
 
 def _row_goals(ctx) -> dict:
-    """Queue row id -> the goals that `goal next` planned from it, oldest first (read from each goal's text)."""
+    """Queue row id -> the goals that `goal next` planned from it, oldest first (read from each goal's text). G-0715h (Q-1636): a goal that
+    answers more rows (`Also answered by this goal: Q-a, Q-b`) is listed under each of them, so the second row of one file is in work, merged
+    or refused with the goal of the first."""
     found = {}
     for name in gs.list_goals(ctx.root):
         try:
             g = gs.read_goal(ctx.root, name)
         except UmwayiError:
             continue
-        m = _ROW_OF.match(g["text"] if isinstance(g.get("text"), str) else "")
+        text = g["text"] if isinstance(g.get("text"), str) else ""
+        m = _ROW_OF.match(text)
         if m:
             found.setdefault(m.group(1), []).append((name, g))
+            also = _ALSO_OF.search(text)
+            for other in (re.findall(r"Q-[A-Z]?\d{4,}", also.group(1)) if also else ()):
+                if other != m.group(1):
+                    found.setdefault(other, []).append((name, g))
     return found
+
+
+def also_rows(ctx, row, opened, planned, module=None) -> list:
+    """G-0715h (Q-1636, E40-09b, e2e40: scan rows Q-M0097 and Q-M0120 both named docs/enforce-audit-design.md and became two goals, G-M0154 and
+    G-M0155, two minutes apart): the other open scan rows that name a file this row names and have no goal yet, at most `ALSO_MAX`, oldest
+    first. One goal answers them all. A merge queue does the same: it groups the changes that touch one thing into one build. A gap row, a
+    question for the owner and a row of another module are never grouped; a gap row keeps its own twin rule (`_twin_in_work`). Reads only."""
+    if gapfeed.MARK in row.title or gapfeed.BLOCKED_WORD in row.title:
+        return []
+    mine = set(named_paths(row))
+    if not mine:
+        return []
+    out = []
+    for other in opened:
+        if other.id == row.id or len(out) >= ALSO_MAX:
+            continue
+        if gapfeed.MARK in other.title or gapfeed.BLOCKED_WORD in other.title or taskqueue.asks_the_owner(other.title):
+            continue
+        if module is not None and not _row_of_module(other, module):
+            continue
+        if planned.get(other.id):
+            continue  # it has a goal already: it is in work, merged or on its own rounds
+        if mine & set(named_paths(other)):
+            out.append(other)
+    return out
 
 
 def _main_module(root) -> str | None:
@@ -1036,9 +1086,11 @@ def _next_row(ctx, sweep=False):
         done = next((name for name, g in goals if g["refused"] == gp.COVERED or _goal_word(ctx, name) == "merged"), None)
         if done is not None:
             covered = any(g["refused"] == gp.COVERED for name, g in goals if name == done)
+            own = next((m.group(1) for name, g in goals if name == done and (m := _ROW_OF.match(str(g.get("text") or "")))), row.id)  # G-0715h (Q-1636)
+            how = "planned from this row" if own == row.id else f"planned together with row {own} (the same file)"
             try:
                 taskqueue.close(ctx.root, row.id, ctx.when, reason=(f"the guide of goal {done} found that the repository already does it"
-                                                                    if covered else f"goal {done}, planned from this row, is merged"))
+                                                                    if covered else f"goal {done}, {how}, is merged"))
                 ctx.say(f"Queue row {row.id} is closed: " + (f"goal {done} found it already done." if covered else f"goal {done} is merged."))
             except (UmwayiError, OSError):
                 ctx.say(f"Queue row {row.id} is done (goal {done}) but could not be closed. It is passed over.")
@@ -1244,6 +1296,16 @@ def _next_text(ctx):
         raise Refused("queue.md has no open task row. Nothing was made.")
     ctx.say(f"Planning from queue row {row.id}.")
     text = f"Plan the queue task {row.id}: {row.title}"
+    try:  # G-0715h (Q-1636): the rows that name the same file are answered by this one goal, each said once
+        together = also_rows(ctx, row, taskqueue.open_tasks(ctx.root), _row_goals(ctx), _main_module(ctx.root))
+    except Exception:  # noqa: BLE001  a help: with a fault the row is planned alone, as before
+        together = []
+    if together:
+        text += (f" Also answered by this goal: {', '.join(r.id for r in together)}. Their words: "
+                 + " | ".join(f"{r.id}: {' '.join(r.title.split())[:100]}" for r in together) + ".")
+        shared = ", ".join(sorted(set(named_paths(row)) & {p for r in together for p in named_paths(r)}))
+        for r in together:
+            ctx.say(f"Goal creation: row {r.id} is answered as part of the goal planned from row {row.id}: both name {shared}. One goal, no second goal on that file.")
     more = " ".join((row.recommendation or "").split())
     rule = ROW_RULE + (GAP_RULE if gapfeed.MARK in row.title else "")  # G-0711b (E38-30)
     if more:

@@ -695,7 +695,7 @@ class RealHookTests(AdapterCase):
             [o] = step["outcomes"]
             results.append("throw" if o.get("threw") else "go")
             if o.get("threw"):
-                self.assertTrue(o["message"].startswith("umwayi") and "Allowed next:" in o["message"] or "blocked" in o["message"], o["message"])  # G-0714b: the hook's own text
+                self.assertTrue((o["message"].startswith("umwayi") and "Allowed next:" in o["message"]) or ("blocked" in o["message"]), o["message"])  # G-0714b: the hook's own text
         return results
 
     TABLE = [
