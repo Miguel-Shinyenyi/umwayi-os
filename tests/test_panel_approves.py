@@ -308,7 +308,7 @@ class BuilderTurnTests(Case):
         self.g_approved()  # the owner's own approval: claude-build builds, kiro-test tests
         testers = ("kiro-test", "oc-build", "claude-build2")
         self.assertEqual(self.approve_with((), testers), (True, "claude-build", "oc-build"))  # OpenCode tests, with no model
-        self.assertEqual(self.approve_with((), testers), (True, "claude-build", "claude-build2"))
+        self.assertEqual(self.approve_with((), testers), (True, "claude-build", "kiro-test"))  # G-0713a (E39-14): claude-build2 is of the builder's helper, so it sits last while another helper is free
         self.assertTrue(any("the testers of this project take turns" in line for line in self.said))
         # both lists: the builder's turn is taken first, and the tester is never the builder
         ok, builder, tester = self.approve_with(("claude-build", "oc-build"), ("oc-build", "kiro-test"))

@@ -54,7 +54,7 @@ class UnmeasuredTests(unittest.TestCase):
 
 class HandoverLineTests(unittest.TestCase):
     def test_the_size_in_the_sent_line_is_the_whole_text(self):
-        self.assertIn("(2895 bytes in all)", handover.LINE_SENT % ("a", "b", 2895))
+        self.assertIn("(2895 bytes in all)", handover.LINE_SENT % ("a", handover.cause_words(None), "b", 2895))
 
     def test_the_diff_line_names_the_diff_part_and_the_files_left(self):
         line = handover.LINE_DIFF % (1200, 3)

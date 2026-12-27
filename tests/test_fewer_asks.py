@@ -232,6 +232,7 @@ class StandInTests(PanelCase):
         self.assertTrue(silent.startswith("muse"), self.asked)
         other = "muse-two" if silent == "muse-one" else "muse-one"
         self.assertFalse(kept)
+        self.assertEqual(len({j.split('-')[0] for j in roles.judges}), 2, roles.judges)  # G-0712a: one Claude and one Muse judge, never two of one helper
         self.assertIn(other, roles.judges)
         self.assertNotIn(silent, roles.judges)
         self.assertTrue(isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict))

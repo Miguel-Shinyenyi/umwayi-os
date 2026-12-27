@@ -164,6 +164,7 @@ PR_CLOSED_KIND = "pr_closed"  # Q-0646: the loop found the task's pull request C
 NO_CHANGE_FREE_KIND = "no_change_free"  # G-0688a: one fix try that ended with no change and was not counted (`goalrun.NO_CHANGE_FREE` bounds them)
 NOT_CLEAN_FREE_KIND = "not_clean_free"  # G-0692a: one fix try refused at `worktree_not_clean` and not counted (`goalrun.NOT_CLEAN_FREE` bounds them in a row)
 FREE_RESTART_KIND = "free_restart"  # G-0702a (E36-09): one fix try that ended for any uncounted cause and starts again by itself (`goalrun.FREE_RESTARTS` bounds them in a row)
+PROXY_BODY_KIND = "proxy_body"  # G-0713c (E39-25, E39-26): one run that the Bedrock proxy refused for its body: the agent, the bytes sent and the limit; the first one is not counted
 BLOCK_FREE_KIND = "block_free"  # G-0705a (E37-07): one fix try that a No rule block ended with no code check run; it is not counted and the next packet carries the allowed form
 SOURCE_REFUSED_KIND = "source_refused"  # G-0689b (Q-1374): one refusal of a builder report that cites no stored research id; two make the line a note only
 SOURCE_NOTE_KIND = "source_note"  # G-0691b (guide ask 4): a builder report with no research id was accepted with a note after the refusals; the pull request and the slice end line name it
@@ -222,6 +223,7 @@ ADDED_KINDS = {
     NO_CHANGE_FREE_KIND: ({"n": lambda v: _int(v) and v >= 1}, True),
     NOT_CLEAN_FREE_KIND: ({"n": lambda v: _int(v) and v >= 1}, True),
     FREE_RESTART_KIND: ({"n": lambda v: _int(v) and v >= 1, "cause": lambda v: isinstance(v, str) and 0 < len(v) <= 60}, True),
+    PROXY_BODY_KIND: ({"agent": lambda v: isinstance(v, str) and bool(re.fullmatch(r"[A-Za-z0-9._-]{1,64}", v)), "bytes": _int, "limit": _int}, True),
     BLOCK_FREE_KIND: ({"try_n": lambda v: _int(v) and v >= 1,
                        "blocked": lambda v: isinstance(v, dict) and 3 <= len(v) <= 4 and all(isinstance(k, str) and isinstance(x, str) and 0 < len(x) <= 80 for k, x in v.items())}, True),
     STORY_REFUSED_KIND: ({"n": lambda v: _int(v) and v >= 1}, True),

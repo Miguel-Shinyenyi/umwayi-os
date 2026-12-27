@@ -103,7 +103,10 @@ class SamePlatformTests(Base):
         d = driver.Driver.__new__(driver.Driver)
         d.same_platform_votes, d.vote_asks, d.vote_count, d._loop_total, d.root = 0, 0, 0, 0, self.root
         d.p = mock.Mock(lanes=False, loops=1)
-        self.assertFalse(any("Same platform" in x for x in d.slice_end_lines()))
+        lines = d.slice_end_lines()
+        self.assertFalse(any(x.startswith("Same platform votes") for x in lines))  # G-0713d: no line of its own prints when there were none
+        said = [x for x in lines if "Same platform votes" in x]  # the one place the words appear is the Checked and zero proof line
+        self.assertTrue(all(x.startswith("Proof lines not printed this slice:") and "Checked and zero" in x for x in said), said)
 
     def test_a_third_voice_never_turns_a_split_of_same_platform_judges_into_a_yes(self):
         yes = panel.Verdict("accept", ("ok",), "fine")

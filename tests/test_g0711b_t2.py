@@ -167,7 +167,7 @@ class LogFault(FixCase):
     def test_the_cause_word(self):
         self.assertEqual(gr.cause_of_exit(2, why="log_fault"), "log_fault")
         self.assertEqual(gr.cause_of_exit(2, why="unknown_exit_2"), "agent_exit_2")
-        self.assertEqual(gr.cause_of_exit(2, role="tester", why="log_fault"), "tester_exit_2")
+        self.assertEqual(gr.cause_of_exit(2, role="tester", why="log_fault"), "log_fault")  # G-0713c (E39-27): the tester and the check that met the logbook lock are no failed try either
 
     def test_a_fix_try_that_ends_on_the_logbook_is_not_counted_and_restarts_free(self):
         goal = self.failed_task()

@@ -17,7 +17,7 @@ FILE = ".umwayi/agent-results.jsonl"
 DIR = ".umwayi/agent-results"
 SLICE_FILE = ".umwayi/judges-out-slice.json"  # the slice stamp is kept by deploy/judgeslice.py; read here as data
 OK = "ok"
-CAUSES = ("no_commit", "exit_nonzero", "usage_limit", "timeout", "refused", "unclear", "helper_denied", "sign_in", "slow_start")
+CAUSES = ("no_commit", "exit_nonzero", "usage_limit", "timeout", "refused", "unclear", "helper_denied", "sign_in", "slow_start", "busy")  # E39-44: busy = the run ended well, its end record met the logbook lock
 ROLES = ("builder", "tester", "guide", "judge", "reader")
 MAX_LINE = 400
 MAX_READ = 4 * 1024 * 1024  # a file past this is read from its tail only
@@ -115,7 +115,8 @@ def table(runs, roster) -> dict:
     names = [n for n in order if n in rows] + sorted(n for n in rows if n not in order)
     out = [rows[n] for n in names]
     return {"rows": out, "idle": [n for n in order if n not in rows],
-            "clean": [x["agent"] for x in out if not x["fail"]], "faulty": [x["agent"] for x in out if x["fail"]]}
+            "clean": [x["agent"] for x in out if not set(x["fail"]) - {"busy"}],  # E39-44: a busy run is no fault of the agent
+            "faulty": [x["agent"] for x in out if set(x["fail"]) - {"busy"}]}
 
 
 def render(tab) -> list:

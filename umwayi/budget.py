@@ -538,16 +538,40 @@ def top_costs(rows, n: int = 3) -> list:
     return sorted(rows, key=lambda r: -r["uu"])[:n]
 
 
+def _one_try_rows(rows, led) -> list:
+    """G-0713d (E39-40): one row for one try. The loop's own run id and the agent's run id of one try were two rows with the same task, role, seconds and
+    cause and UU; the row whose run the ledger knows stays, so the same try is never counted twice. The order of the rows stays."""
+    kept, seen = [], {}
+    for r in rows:
+        key = (r["task"], r["role"], r["seconds"], r["cause"], r["uu"])
+        if key in seen:
+            i = seen[key]
+            if led is not None and r["run"] in led.reserves and kept[i]["run"] not in led.reserves:
+                kept[i] = r
+            continue
+        seen[key] = len(kept)
+        kept.append(r)
+    return kept
+
+
 def top_line(rows, led=None, n: int = 3) -> str:
-    """`Top 3 cost: G T run RUN role agent UU in S s (cause); ...`, or "" when no run was counted. The agent (helper) comes from the ledger's reserve of the run."""
-    top = top_costs(rows, n)
-    if not top:
+    """`Top 3 cost (settled): G T run RUN role agent UU settled in S s (cause); ... Reserve rows apart (...)`, or "" when no run was counted.
+    G-0713d (E39-40, e2e39: three 600 UU rows that were reserves of runs not settled, two of them one try): only a settled run is ranked, by its settled
+    UU; a run that is not settled is a held reserve, not a cost, and is counted apart; one try is one row. The agent comes from the ledger's reserve."""
+    rows = _one_try_rows(rows, led)
+    if not rows:
         return ""
+    settled = [r for r in rows if led is not None and r["run"] in led.settles]
+    ranked = sorted(({**r, "uu": units.uu(led.settles[r["run"]].micros)} for r in settled), key=lambda r: -r["uu"])[:n]
+    apart = [r for r in rows if r not in settled]
 
     def one(r):
         res = led.reserves.get(r["run"]) if led is not None else None
-        return f"{r['task']} run {r['run']} {r['role']} {res.agent if res else 'agent not in the ledger'} {r['uu']} UU in {r['seconds']} s ({r['cause']})"
-    return f"Top {len(top)} cost: " + "; ".join(one(r) for r in top) + "."
+        return f"{r['task']} run {r['run']} {r['role']} {res.agent if res else 'agent not in the ledger'} {r['uu']} UU settled in {r['seconds']} s ({r['cause']})"
+    text = f"Top {len(ranked)} cost (settled): " + "; ".join(one(r) for r in ranked) + "." if ranked else "Top cost: no run of this slice is settled yet."
+    if apart:
+        text += f" Reserve rows apart (not settled, a held reserve and not a cost): {len(apart)} run(s), {sum(r['uu'] for r in apart)} UU reserved."
+    return text
 
 
 def new_settle_notes(led: Ledger, before) -> list:

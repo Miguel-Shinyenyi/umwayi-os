@@ -105,7 +105,7 @@ class Phases(base.Case):
         lane.save_review_phases()  # a second pass adds
         d._phase_s = {"review wait": 1563}
         line = d.phases_line(1643)
-        self.assertIn("review lane (inside review wait): pull requests 20 s, plans 400 s, queue 1000 s", line)
+        self.assertIn("review lane (whole lane): pull requests 20 s, plans 400 s, queue 1000 s", line)
 
     def test_another_slice_is_not_added(self):
         d = self.driver()

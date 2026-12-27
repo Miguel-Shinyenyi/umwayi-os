@@ -120,7 +120,7 @@ class SignInCheckTests(unittest.TestCase):
         r = self.report({"OPENCODE_API_KEY": "x", "GEMINI_API_KEY": "x"})
         text = "\n".join(r["lines"])
         self.assertIn("helper opencode: installed, sign_in_unchecked", text)
-        self.assertIn("helper kimi: installed, sign_in_unchecked", text)
+        self.assertIn("helper kimi: installed, off by default (sign_in_unchecked: no status command, and it is not probed), so it sits out.", text)  # G-0713d: kimi is off by default, still installed and unchecked
         self.assertEqual(r["signed"], 0)
         self.assertEqual(container.helper_problem({}, self.which, self.p, self.run_as_self), container.NO_SIGN_IN)
         self.assertFalse((self.dir / "calls.txt").exists())  # nothing was run for them

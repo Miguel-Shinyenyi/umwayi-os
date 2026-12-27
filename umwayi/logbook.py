@@ -780,14 +780,25 @@ def _unchanged(root: Path, data: bytes | None) -> bool:
 
 
 def _command_word() -> str:
-    """E38-36: the name of this process's command for the lock file and the hold line: the program and its first word (`umwayi goal`), letters,
-    digits and `_.-` only, at most 23 characters. A path or an argument value never goes in."""
+    """E38-36, E39-38: the subcommand of this process for the lock file and the hold line (`agent`, `goal`, `panel`, `logbook`): the first word of
+    argv after the program that is not an option and not the value of `--root`. Lowercase letters, digits, `_` and `-` only, at most 16 characters.
+    A path or an argument value never goes in."""
     try:
-        argv = [os.path.basename(str(a)) for a in sys.argv[:2]]
+        args = [str(a) for a in sys.argv[1:]]
     except (TypeError, ValueError):
         return ""
-    word = " ".join(a for a in argv if re.fullmatch(r"[A-Za-z0-9_.-]{1,16}", a))
-    return word[:23]
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        if a == "--root":
+            skip = True
+            continue
+        if a.startswith("-"):
+            continue
+        return a if re.fullmatch(r"[a-z][a-z0-9_-]{0,15}", a) else ""
+    return ""
 
 
 def _holder(fd: int) -> str:
@@ -1201,8 +1212,13 @@ def _shared_check(root: Path, when: str) -> bool:
         os.close(fd)
 
 
+MAIN_HOP = None  # E39-36: set by deploy/votepool.py while its workers run: a write from a worker thread is run by the main thread (the signal handling needs it)
+
+
 def append(root: Path, entry: Entry) -> None:
     """Append one entry. Checked: lock, interrupted writes, hash record, format, date order."""
+    if MAIN_HOP is not None and threading.current_thread() is not threading.main_thread():
+        return MAIN_HOP(lambda: append(root, entry))
     block = render(entry)
     with _lock(root, "append"):
         _recover(root, entry.date)
@@ -1221,6 +1237,8 @@ def append_with(root: Path, when: str, build) -> bool:
     the Entry to append (dated `when`) or None for nothing. So two writers that saw the same change before taking
     the lock write it once. Returns True if an entry was appended.
     """
+    if MAIN_HOP is not None and threading.current_thread() is not threading.main_thread():
+        return MAIN_HOP(lambda: append_with(root, when, build))
     with _lock(root, "append_with"):
         _recover(root, when)
         data, prev = _check_before_write(root, when)

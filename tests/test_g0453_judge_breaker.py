@@ -269,6 +269,7 @@ class ReserveTests(StepTests):
         plans = rootstate.RootState(False, 0, (), {("G-0001", "T-01"): "needs owner"}, ("G-0009", "G-0008", "G-0007"), {})
         self.clock = 1260
         self.d._reserve_start, self.d._reserve_s, self.d._slice_deadline = 1260, 540, 1800
+        self.d.environ["UMWAYI_VOTE_PARALLEL"] = "1"  # G-0713b: plan votes run two at a time; this clock is one shared counter, so the votes run in turn here
         calls = []
 
         def plan(root, goal, guide, names, **kw):
