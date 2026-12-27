@@ -1656,7 +1656,7 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
         g = gs.read_goal(ctx.root, goal)
         if g["plan"] is None or g["approved"] or g["stopped"]:
             raise Refused(f"Goal {goal} has no plan that waits for approval. Nothing changed.")
-        if ctx.now >= g["plan"]["deadline"]:
+        if gs.plan_now(ctx.root, g, ctx.now) >= g["plan"]["deadline"]:
             raise Refused("This approval timed out and was denied. Nothing changed.")
         guide = g["guide"]
         b, t, model, effort = _pair_checked(ctx, guide, builder, tester, model, effort, tester_model, tester_effort)
@@ -2657,7 +2657,7 @@ def status_lines(ctx, only=None):
         g = gs.read_goal(ctx.root, goal)
         if g["plan"] and g["plan"]["answer"] is None and not g["approved"] and not g["stopped"]:
             a = gw.Approval("plan", goal, "", g["plan"]["asked"], g["plan"]["deadline"])
-            if ctx.now >= g["plan"]["deadline"]:  # B3: an expired plan is not shown as waiting (G-0010 expired unseen)
+            if gs.plan_now(ctx.root, g, ctx.now) >= g["plan"]["deadline"]:  # B3: an expired plan is not shown as waiting (G-0010 expired unseen)
                 waiting += [f"  Goal {goal} has a plan that EXPIRED unanswered at {_minute_utc(g['plan']['deadline'])}. It can no "
                             f"longer be approved: plan the goal again with umwayi goal start."]
             elif _panel_decides_plan(ctx, goal):  # G-0635: one wording for the panel's state; no approve command for a plan the panel decides

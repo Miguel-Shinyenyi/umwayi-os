@@ -45,7 +45,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from deploy import judgelog, notify, projects as pj, prune, rootstate, safety, seed, shadow, testmode, votepool
-from umwayi import amend, budget, fsutil, headroom, logbook, mergewatch, rolerotation, trouble
+from umwayi import amend, askclock, budget, fsutil, headroom, logbook, mergewatch, rolerotation, trouble
 from umwayi.errors import UmwayiError
 
 
@@ -1711,7 +1711,18 @@ class Driver:
         except Exception:  # noqa: BLE001
             pass
 
+    def ask_clock_mark(self, start=False) -> None:
+        """G-0718c (E44-16): the slice ran now (`umwayi/askclock.py`). At a slice start, a stop since the last mark is said once: the asks keep their
+        wait for that time. Never raises."""
+        try:
+            stop = askclock.mark(self.root, self.now())
+            if start and stop:
+                self.out(f"Project {self.p.id}: {askclock.line(stop)}")
+        except Exception:  # noqa: BLE001  a clock file never stops a slice
+            pass
+
     def run(self) -> Result:
+        self.ask_clock_mark(start=True)
         self._slice_deadline, shadow.DEADLINE = None, None  # G-0453b: set again by `slice`
         self._reserve_start, self._reserve_s, self._step_until, self._later_pending, self._done_first = None, 0, None, [], 0
         self._passed_over = {}  # G-0501: pull request number -> head the panel passed over this slice while its checks ran
@@ -1809,6 +1820,7 @@ class Driver:
         if getattr(self, "_end_said", False):
             return
         self._end_said = True
+        self.ask_clock_mark()
         line = self.spent_line(self.mono() - getattr(self, "_slice_from_mono", self.mono()))  # G-0702f (E36-52): one spend line at the end of the slice
         down = "" if line else self.ledger_down_words()  # G-0716w (E43-20, Q-1734): an unreadable ledger is said, never an empty place
         if line:
