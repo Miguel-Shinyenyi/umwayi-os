@@ -1014,7 +1014,7 @@ STALE_FILE = ".umwayi/gap-stale.json"
 ROUNDS_BEFORE_PARK = 3
 ROUND_S = 600  # the same number as `roundloop.ROUND_WAIT_S` (a test pins it); this module imports no roundloop
 OLD_ROW_S = 86400  # G-0677r (e2e32): a row first seen a day ago that still shows no work is parked at once, not after three rounds of this slice
-PARK_WORDS = ("gap_goal_missing", "gap_goal_halted", "gap_no_progress")
+PARK_WORDS = ("gap_goal_missing", "gap_goal_halted", "gap_no_progress", "gap_wait_cycle")  # G-M0137: gap_wait_cycle closes a row whose own goal waits for a free row
 LINE_PARKED = "Gap row %s parked (%s): no progress for %d min over %d passes, so its slot is free. The row stays listed as closed and is not fed again."
 # G-0686b (e2e34 R1-15, R1-17, R3-03: five rows held every slot for 19 passes, because `LEASE_S` of 3600 s is longer than a slice of about 2500 s and a
 # plan made anywhere reset the rounds): a pass is counted too. A pass is at least PASS_S s after the last counted one (the sweep runs once for each
