@@ -667,11 +667,28 @@ class JudgeLog:
         self.last[agent] = None
         self.__dict__.setdefault("none_for", set()).add(agent)
 
+    def note_helper_pair(self) -> None:
+        """G-0715g (guide G-0404 ask 5, Q-1576): a vote of exactly two judges that are agents of ONE helper counts as `helper_pair` in the slice file, and as
+        `helper_yes` when both said accept. A split, a reject or a silent judge is no yes: the pair waits. The slice end line prints both counts. Never raises."""
+        try:
+            if self.root is None or len(self.last) != 2:
+                return
+            names = list(self.last)
+            plats = shadow.platforms_of(self.root, names)
+            if plats[0] is None or plats[0] != plats[1]:
+                return
+            judgeslice.tally(self.root, "helper_pair")
+            if all(getattr(v, "verdict", None) == "accept" for v in self.last.values()):
+                judgeslice.tally(self.root, "helper_yes")
+        except Exception:  # noqa: BLE001
+            pass
+
     def summary(self, subject: str) -> None:
         """One line with every judge asked and what each said; nothing when no judge was asked through this wrapper."""
         try:
             if not self.asks:
                 return
+            self.note_helper_pair()
             parts = []
             rank = {a: i for i, a in enumerate(self.order)}
             for agent, v in sorted(self.last.items(), key=lambda kv: rank.get(kv[0], len(rank))):

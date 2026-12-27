@@ -196,6 +196,7 @@ AMEND_NO_SEAT = re.compile(r"(?i)no (?:free )?(?:judge )?seat|fewer than 2 agent
 LINE_ROSTER = "Judge roster: %d agents of %d helpers, %d outside the projects.json panel."  # G-0714e (Q-1616)
 LINE_SEATS = "Judge seats: %d votes seated, no vote seated one agent twice."
 LINE_SEATS_TWICE = "Judge seats: %d votes seated, %d vote(s) seated one agent twice."
+LINE_HELPER_PAIR = "Same helper votes: %d (two agents of one helper sat): both yes %d, split or silent %d (a split is a wait, never a yes)."  # G-0715g
 LINE_ZERO = "Proof lines not printed this slice: %s. Checked and zero."  # G-0713d: `Amendments applied` is not named: its own line says `none`
 SEAT_SHOWN = 5
 STALE_DAYS = 14  # a goal with a stopped or failed task and no logbook event for this long is stale
@@ -1565,6 +1566,13 @@ class Driver:
             lines.append(f"Same platform votes: {self.same_platform_votes} (both judges had to say yes).")
         else:
             zero.append("Same platform votes")
+        try:  # G-0715g (guide G-0404 ask 5): the votes whose two judges were agents of one helper, and how many ended with both yes; a split is a wait
+            from deploy import judgeslice
+            got = judgeslice.tallies(self.root)
+            pair, yes = got.get("helper_pair", 0), got.get("helper_yes", 0)
+            lines.append(LINE_HELPER_PAIR % (pair, yes, pair - yes))
+        except Exception:  # noqa: BLE001
+            pass
         repairs = self._repairs_now() - getattr(self, "_repairs_before", 0)  # G-0711e (guide G-0403 ask 1): repair lines of this slice, read from the logbook
         if repairs > 0:
             lines.append(f"Repairs: {repairs} (a task file ahead of the logbook; the logbook won).")

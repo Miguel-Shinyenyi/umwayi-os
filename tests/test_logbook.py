@@ -463,8 +463,9 @@ class LockTests(LogbookBase):
             append(self.root, entry(date="2026-01-02"))
         msg = str(cm.exception)
         # E38-36: the holder's own command word may follow the PID (fixed characters taken from the process name, never an argument value)
-        self.assertRegex(msg, r"another umwayi command \(PID 4242(?:, command [A-Za-z0-9_. -]{1,23})?\) holds the logbook lock \(\.umwayi/logbook\.lock\)")
-        self.assertIn("Nothing was written", msg)
+        # G-0715g: the stand-in holder writes a PID and no step or command, so the whole message is fixed
+        self.assertEqual(msg, "logbook: another umwayi command (PID 4242) holds the logbook lock (.umwayi/logbook.lock) and is writing the logbook. "
+                              "Try again in a moment. Nothing was written.")
         self.assertNotIn("delete", msg)  # the owner is never told to delete the lock file any more
         self.assertEqual(self.snap(), before)
         self.assertTrue(self.lock.exists())

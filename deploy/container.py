@@ -108,6 +108,69 @@ def fault_words(exc) -> str:
     return f"{name} errno {errno}" if errno is not None else name
 
 
+RUNUSER_TERM_HOLD_S = 5  # G-0715g: how long the probe child keeps working after SIGTERM, to see whether `runuser` kills it sooner
+RUNUSER_TERM_WAIT_S = 15  # G-0715g: how long the probe waits for the child to end
+
+
+def runuser_term_probe(user, argv_of=None) -> dict:
+    """G-0715g (guide G-0404 ask 4, Q-1578): a real `runuser` call that answers what `TERM_GRACE_S` assumes. util-linux `runuser -u` forks a watcher
+    that, on SIGTERM, sends SIGTERM to the child, sleeps 2 s and sends SIGKILL (su-common.c `create_watching_parent`), so the driver may have 2 s and
+    not `TERM_GRACE_S`. The child is a shell that says `seen` on SIGTERM and works `RUNUSER_TERM_HOLD_S` s more. Returns `saw_term`, `kept_hold`,
+    `seconds` and `text`, one fixed sentence. Fixed words and numbers only; never raises."""
+    import select
+    argv_of = argv_of or runuser_argv
+    hold = int(RUNUSER_TERM_HOLD_S)
+    script = f"trap 'echo seen; sleep {hold}; echo held; exit 0' TERM; echo ready; while :; do sleep 0.2; done"
+    proc = None
+    try:
+        proc = subprocess.Popen(argv_of(user, ["sh", "-c", script]), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+        ready = select.select([proc.stdout], [], [], 20)[0] and proc.stdout.readline().strip() == "ready"
+        if not ready:
+            return {"text": "runuser term probe: the child did not start"}
+        began = time.monotonic()
+        proc.send_signal(signal.SIGTERM)
+        try:
+            proc.wait(timeout=RUNUSER_TERM_WAIT_S)  # the end of the watcher, not of the pipe: a killed shell leaves its `sleep` holding the pipe open
+        except subprocess.TimeoutExpired:
+            pass
+        seconds = round(time.monotonic() - began, 1)
+        out, fd = "", proc.stdout.fileno()
+        os.set_blocking(fd, False)
+        try:
+            while True:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                out += chunk.decode("utf-8", "replace")
+        except OSError:  # nothing more to read now
+            pass
+        saw, kept = "seen" in out, "held" in out
+        if not saw:
+            text = "runuser did not pass SIGTERM on"
+        elif kept:
+            text = f"runuser passed SIGTERM on and the child kept its whole {hold} s"
+        else:
+            text = f"runuser passed SIGTERM on and the child was killed {seconds} s later"
+        return {"saw_term": saw, "kept_hold": kept, "seconds": seconds, "text": text}
+    except Exception as exc:  # noqa: BLE001
+        return {"text": "runuser term probe could not run: " + fault_words(exc)}
+    finally:
+        if proc is not None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)  # the child and the watcher: nothing of the probe stays
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=5)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                proc.stdout.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
 TERM_GRACE_S = 20  # G-0711d (E38-42): the wait between SIGTERM and SIGKILL when a run passes its timeout (as a pod's grace period does)
 
 
@@ -3373,6 +3436,8 @@ def probe(volume_dir: str, run=_run) -> dict:
     out = {"kernel": os.uname().release, "uid": os.getuid()}
     out["useradd"] = run(["useradd", "--create-home", "umwayi-probe"]) == 0
     out["runuser"] = run(runuser_argv("umwayi-probe", ["true"])) == 0
+    if out["runuser"]:
+        out["runuser_term"] = runuser_term_probe(PROBE_USER)["text"]  # G-0715g: does `runuser` pass SIGTERM on, and how soon does it kill the child
     for name, folder in (("flock_disk", "/tmp"), ("flock_volume", volume_dir)):
         path = os.path.join(folder, ".probe.lock")
         try:

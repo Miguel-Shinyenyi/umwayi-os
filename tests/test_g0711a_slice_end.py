@@ -70,7 +70,7 @@ class ReviewLane(base.Case):
         lane = self.driver(slice_s=3600)
         lane.set_deadline_epoch(time.time() + 50)
         self.assertAlmostEqual(lane.deadline_left(), 50, delta=5)
-        self.assertFalse(lane.vote_before_deadline() is False)
+        self.assertTrue(lane.vote_before_deadline())  # 50 s are left on the clock
         self.clock = 100.0
         lane._vote_t0 = 0.0
         self.assertFalse(lane.vote_time_ok())  # the fake clock is past the deadline
