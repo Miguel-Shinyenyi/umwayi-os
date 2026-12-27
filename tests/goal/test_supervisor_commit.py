@@ -62,7 +62,9 @@ class SupervisorCommitTests(StartCase):
     def test_a_file_outside_the_packet_is_still_refused_after_the_supervisor_commit(self):
         steps = [s for s in rs.builder_steps(files={"umwayi/piece1.py": "x\n", "umwayi/other.py": "y\n"}) if "git" not in s]
         with mock.patch.object(gr._Run, "supervisor_commits", lambda self: True):
-            self.ends({"steps": steps, "spend": 5}, "failed", "scope", 2)
+            # G-0717y (E44-07): the stray file is left out of the commit, so it is never in a commit; the try ends `tree_not_clean`
+            # (a free restart, not a counted scope failure) and the out of task line names the path
+            self.ends({"steps": steps, "spend": 5}, "failed", "outcome", 2)
 
 
 class WhoCommitsTests(unittest.TestCase):

@@ -16,10 +16,16 @@ from __future__ import annotations
 
 import hashlib
 import os
+import time
 import re
 import stat
 import tarfile
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover
+    fcntl = None
 
 KEEP = 3
 # G-0304 PR 4: where each helper CLI keeps its sign-in, relative to the home. Names only: nothing here opens any of
@@ -119,6 +125,7 @@ STATE_FILES = (".codex/state_5.sqlite", ".codex/state_5.sqlite-wal", ".codex/sta
 STATE_PARENTS = tuple(sorted({path.rsplit("/", 1)[0] for path in STATE_FILES}))
 SESSION_MAX_FILE = 50 * 1024 * 1024  # a session file over this is left out, so one runaway transcript cannot fill the Volume
 LEASE = "LEASE"
+SHELL_MARK = "LEASE.shell"  # G-0717z (E44-01): written by the owner's shell after it took the lease, so a slice that finds the lease held can say who holds it; a new holder takes it away
 SESSION_PROBE_ONLY = "SESSION_PROBE_ONLY"  # next to the snapshots: the next slice runs the session probe and ends (G-0370)
 STOP = "STOP"  # next to the snapshots: the owner's stop flag for the project, copied into its home before a slice
 _NAME = re.compile(r"snap-([0-9]{8})\.tar")
@@ -276,6 +283,76 @@ def _paths(store, n: int) -> tuple:
     return tar, Path(str(tar) + ".sha256")
 
 
+# G-0717z (Q-1745, e2e42: the half hour snapshot held LOGBOOK.md one entry longer than `.umwayi/logbook.sha256`, written 1.2 s apart): the logbook is
+# a file and its hash record, written one after the other under `.umwayi/logbook.lock` (`umwayi/logbook.py`). A tar walk reads each file at its own time, so it can
+# read the new entry and the old record. These names are left out of the walk and added afterwards while this process holds the same lock (flock on the same
+# file, so a logbook writer waits and a snapshot waits for a writer). The names are repeated here because this module takes no import of `umwayi`;
+# `tests/test_g0717z_judges_snapshot.py` pins them against `umwayi.logbook`.
+LOGBOOK_FILE = "LOGBOOK.md"
+LOGBOOK_STATE = ".umwayi"
+LOGBOOK_STATE_FILES = ("logbook.pending", "logbook.sha256", "logbook.verified")
+LOGBOOK_LOCK = "logbook.lock"
+LOGBOOK_LOCK_WAIT_S = 30
+
+
+def _logbook_root(name: str):
+    """The folder (relative to the home, "" for the home itself) whose logbook file `name` is, else None. Names only."""
+    rel = _rel(name)
+    base = rel.rsplit("/", 1)[-1]
+    head = rel[:-len(base)].rstrip("/") if "/" in rel else ""
+    if base == LOGBOOK_FILE:
+        return head
+    if base in LOGBOOK_STATE_FILES and head.rsplit("/", 1)[-1] == LOGBOOK_STATE:
+        return head[:-len(LOGBOOK_STATE)].rstrip("/")
+    return None
+
+
+def _take_logbook_lock(folder: Path, wait_s: float = LOGBOOK_LOCK_WAIT_S, sleep=time.sleep, clock=time.monotonic):
+    """The open file holding the logbook lock of `folder`, or None when there is no lock file, no flock, or a writer held it for `wait_s`
+    (the snapshot is then taken as before: a late snapshot of a busy logbook is better than none)."""
+    if fcntl is None:
+        return None
+    path = folder / LOGBOOK_STATE / LOGBOOK_LOCK
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_CLOEXEC", 0))
+    except OSError:
+        return None
+    end = clock() + wait_s
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except OSError:
+            if clock() >= end:
+                os.close(fd)
+                return None
+            sleep(0.05)
+
+
+def _add_logbooks(t, home, roots) -> int:
+    """Add the logbook files of each folder in `roots`, all of one folder while its logbook lock is held. Returns the files added."""
+    added = 0
+    for root in sorted(roots):
+        folder = Path(home) / root if root else Path(home)
+        fd = _take_logbook_lock(folder)
+        try:
+            for rel in [f"{LOGBOOK_STATE}/{n}" for n in LOGBOOK_STATE_FILES] + [LOGBOOK_FILE]:
+                full = folder / rel
+                try:
+                    if full.is_symlink() or not full.is_file():
+                        continue
+                    t.add(full, arcname="./" + (root + "/" if root else "") + rel, recursive=False)
+                    added += 1
+                except OSError:
+                    continue
+        finally:
+            if fd is not None:
+                os.close(fd)  # lets go of the lock
+    return added
+
+
 def save(home, store, keep: int = KEEP) -> int | None:
     """Write the next snapshot of `home` into `store` and drop all but the newest `keep`. The new number, or None when
     it could not be written (the earlier snapshots are untouched)."""
@@ -288,8 +365,18 @@ def save(home, store, keep: int = KEEP) -> int | None:
     try:
         store.mkdir(parents=True, exist_ok=True)
         with open(tmp, "wb") as f:
+            roots = set()
+
+            def walk_filter(info):
+                got = _without_logins(info)
+                if got is not None and not info.isdir() and _logbook_root(info.name) is not None:
+                    roots.add(_logbook_root(info.name))
+                    return None  # added below under the logbook lock
+                return got
+
             with tarfile.open(fileobj=f, mode="w", format=tarfile.PAX_FORMAT) as t:
-                t.add(home, arcname=".", recursive=True, filter=_without_logins)
+                t.add(home, arcname=".", recursive=True, filter=walk_filter)
+                _add_logbooks(t, home, roots)
                 _add_sessions(t, home)
             f.flush()
             os.fsync(f.fileno())
@@ -413,8 +500,29 @@ def take_lease(store, now: int, ttl_s: int) -> bool:
         tmp = Path(str(path) + ".tmp")
         tmp.write_text(f"{int(now) + int(ttl_s)}\n", encoding="ascii")
         os.replace(tmp, path)
+        try:
+            (store / SHELL_MARK).unlink()  # a new holder: the mark of the one before it is gone
+        except OSError:
+            pass
         return True
     except OSError:
+        return False
+
+
+def mark_shell(store) -> bool:
+    """G-0717z (E44-01): the lease just taken belongs to the owner's shell (`container.open_shell`). False when the mark could not be written."""
+    try:
+        (Path(store) / SHELL_MARK).write_text("shell\n", encoding="ascii")
+        return True
+    except OSError:
+        return False
+
+
+def shell_holds(store) -> bool:
+    """G-0717z: True when the mark of an owner's shell is there. Never raises."""
+    try:
+        return (Path(store) / SHELL_MARK).is_file()
+    except Exception:  # noqa: BLE001
         return False
 
 
@@ -428,10 +536,11 @@ def lease_end(store):
 
 
 def release(store) -> None:
-    try:
-        (Path(store) / LEASE).unlink()
-    except OSError:
-        pass
+    for name in (LEASE, SHELL_MARK):
+        try:
+            (Path(store) / name).unlink()
+        except OSError:
+            pass
 
 
 def stop_asked(store) -> bool:

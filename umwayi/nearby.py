@@ -104,7 +104,7 @@ def only_branch(failed, on_base) -> list:
     return [n for n in failed if n not in gone]
 
 
-LINE_NEARBY_RUN = "Goal {goal} task {task}: nearby tests: {n} module(s) ran as one process{why}."
+LINE_NEARBY_RUN = "Goal {goal} task {task}: nearby tests: {n} module(s) start in batches of at most {size}, one process after the other{why}."  # G-0717y (E44-06): PR 583 runs batches, not one process
 LINE_NEARBY_FAILED = ("Goal {goal} task {task}: nearby tests failed: {names}. They pass on the base and fail on this branch, so this try fails "
                       "(nearby_tests) and the next try reads the names.")
 LINE_NEARBY_BASE = "Goal {goal} task {task}: nearby tests: {n} failing test(s) also fail on the base and are not counted."

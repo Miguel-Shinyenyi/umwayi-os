@@ -114,6 +114,53 @@ def slow_starts(root) -> dict:
     return found
 
 
+def rule_refused_before(root) -> set:
+    """G-0717z (E44-13, e2e44: four u-bedrock-read-* judges were refused by `agent run` for want of a Yes rule, one run each, 1.5 s): the names of the agents whose
+    judge run ended as `rule_refused` in an EARLIER slice than the running one (the file keeps the tail of at most MAX_READ bytes). Such an agent is refused
+    again until the owner's rule changes, so the draw seats it last. An amend line is no run. Never raises."""
+    found = set()
+    try:
+        now = slice_id(root)
+        raw = (Path(root) / FILE).read_bytes()[-MAX_READ:]
+        for text in raw.decode("utf-8", "replace").splitlines():
+            try:
+                d = json.loads(text)
+            except ValueError:
+                continue
+            if isinstance(d, dict) and d.get("o") == "rule_refused" and d.get("r") == "judge" and d.get("m") != 1 and d.get("s") != now \
+                    and isinstance(d.get("a"), str):
+                found.add(d["a"])
+    except Exception:  # noqa: BLE001
+        return set()
+    return found
+
+
+def rule_refused_now(root) -> list:
+    """G-0717z: the agents whose judge run ended as `rule_refused` in the running slice, in the order of their first run. Never raises."""
+    try:
+        seen = []
+        for r in read(root):
+            if r["r"] == "judge" and r["o"] == "rule_refused" and r["a"] not in seen:
+                seen.append(r["a"])
+        return seen
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def join_ledger(runs, ledger_runs) -> list:
+    """G-0717z (E44-35, e2e44: the table said `did not run` for u-muse-build, u-hermes-build and u-opencode, whose `Run ... builder u-muse-build 37 s` lines stood a few lines
+    above): `ledger_runs` is [(agent, role, seconds)] of the runs the budget ledger holds for the slice. The records of `runs` are written under the agent the loop
+    named when the run ended, the ledger under the agent that was reserved and started, and the two differ when a builder was rotated or swapped. An agent of
+    the ledger that has no record under its own name gets one run line, outcome ok (its real outcome sits in the record of the other name). Pure; `runs` is kept."""
+    out = list(runs)
+    have = {r["a"] for r in out}
+    for agent, role, seconds in ledger_runs:
+        if isinstance(agent, str) and _NAME.fullmatch(agent) and agent not in have:
+            out.append({"a": agent, "r": _role(role), "o": OK, "t": seconds if isinstance(seconds, int) and not isinstance(seconds, bool) and seconds >= 0 else 0})
+            have.add(agent)
+    return out
+
+
 def table(runs, roster) -> dict:
     """`roster` is a list of (name, platform). Returns rows (agents that ran, in roster order, then names outside the roster),
     `idle` (roster names that did not run), `clean` and `faulty` (names). An agent is without a fault when it ran and no run failed."""

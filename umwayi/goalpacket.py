@@ -181,6 +181,34 @@ DENIAL_PHRASES = ("denied", "not permitted", "approval is not available", "appro
 HELPER_DENIED_TEXT = "the CLI was not allowed to write: it needs an allow flag (owner decision)"
 
 
+# G-0717y (E44-09, e2e44: `the CLI was not allowed to write: it needs an allow flag` named no flag): the write words that `routeplatform.argv` gives each route CLI for a builder.
+# A platform in this table is already started with its flag, so the line says so and names the denial line that matched; a missing flag is then not the cause.
+WRITE_FLAGS = {"codex": "-s workspace-write", "copilot": "--allow-tool=write --allow-tool=shell", "droid": "--auto medium", "vibe": "--auto-approve",
+               "agy": "--mode auto", "antigravity": "--mode auto", "cursor": "--force", "gemini": "--approval-mode yolo", "grok": "--always-approve",
+               "hermes": "--yolo", "kimi": "--yolo"}
+
+
+def denial_line(lines):
+    """The first line of `lines` that holds a word of DENIAL_PHRASES, printable and cut at 160 characters, or None. Pure."""
+    for line in lines or ():
+        text = str(line).replace("\u2019", "'")
+        if any(p in text.lower() for p in DENIAL_PHRASES):
+            return "".join(c if c.isprintable() else " " for c in text.strip())[:160]
+    return None
+
+
+def denied_text(platform, matched=None) -> str:
+    """HELPER_DENIED_TEXT with the exact flag of the platform and the line that matched: `... (codex is started with `-s workspace-write`, so the flag is
+    given; the line that matched: ...)`. A platform with no entry says only the text. Pure."""
+    flag = WRITE_FLAGS.get(platform) if isinstance(platform, str) else None
+    out = HELPER_DENIED_TEXT
+    if flag:
+        out += f" (umwayi starts {platform} with `{flag}` for a builder, so that flag is given)"
+    if matched:
+        out += f"; the line that matched: {matched}"
+    return out
+
+
 def helper_denied(lines) -> bool:
     """True when any printed line holds a word of DENIAL_PHRASES. Used only for a run that exited 0 and made no commit."""
     for line in lines or ():

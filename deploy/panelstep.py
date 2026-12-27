@@ -359,6 +359,15 @@ def carry_vote(root, votes_file, number: int, head, builder: str, names, draw=No
     return False
 
 
+def rows_waived(facts, first, second) -> bool:
+    """G-0717x (owner order 2026-12-27: "remove the 20 matching raw rule, as long as the panel agrees"): True when the count of matching shadow
+    rows no longer holds a merge back: both judges accept the head and the checks are green and the change merges clean. Only the count is
+    waived. The never list and the checks come before this step (`panel.panel_result`), and the owner's Yes rule `goal_merge`, the veto window,
+    the backup and the kill switch still follow it. Pure."""
+    both = all(isinstance(v, panel.Verdict) and v.verdict == panel.ACCEPT for v in (first, second))
+    return bool(both and isinstance(facts, dict) and facts.get("ci_green") is True and facts.get("mergeable") is True)
+
+
 def merge(root, number: int, builder: str, names, goal: str, task: str, *, shadow_file=shadow.RESULTS, run=shadow._code_run,
           gh=shadow._gh, head_of=_gh_head, do_merge=_gh_merge, sleep=time.sleep, veto_s=panel.VETO_MINUTES * 60,
           when=None, out=print, environ=None, post=None, seed=None, start_fix=False, run_fix=None, goal_fix=None,
@@ -494,7 +503,7 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
         return stop(word if result == panel.OWNER else "split", tell=True)
     cls = panel.classify(facts["paths"])
     latest = {r.get("pr"): r for r in shadow.read_rows(shadow_file)}
-    if not panel.shadow_gate_open(list(latest.values()), cls, needed, panelbackup.shadow_on(root)):
+    if not rows_waived(facts, first, second) and not panel.shadow_gate_open(list(latest.values()), cls, needed, panelbackup.shadow_on(root)):
         return stop("shadow_not_enough")
     try:
         answer, logged, why_gate = panel.ask_merge_full(root, goal, task, number, cls, when)
@@ -2835,6 +2844,16 @@ def _queue_allowed(root, when):
 
 
 LINE_SILENT_WAITS = "Queue decision %s: a judge gave no verdict, so no recheck is counted; the row waits for the next slice."  # G-0679a
+LINE_GUARD_OWNER = "Queue decision %s: both judges rejected it for a guard file (reason guard_file), so it goes to the owner at once; no recheck is asked."  # G-0717z (E44-18, E44-32)
+
+
+def both_guard_file(first, second) -> bool:
+    """G-0717z (E44-18, E44-32, e2e44: queue rows that touch guard files cost 20 to 51 judge runs before `owner decides`): True when both judges rejected and the
+    reason of each, as `verdictwhy.reason_word` reads it, is `guard_file`. Such a row is the owner's whatever a recheck would say. Pure; a missing verdict is False."""
+    from umwayi import verdictwhy
+    return all(isinstance(v, panel.Verdict) and v.verdict == panel.REJECT and verdictwhy.reason_word(v.reason) == "guard_file" for v in (first, second))
+
+
 LINE_SAME_INPUT = "Queue decision %s: the judges split and the input is the same as in the first vote of this slice, so no recheck is counted; it waits for a change."
 LINE_TIEBREAK = "Queue decision %s: the judges split; reserve judge %s broke the tie with judge %s."
 
@@ -3092,6 +3111,10 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                     done.append("waits")
                     continue
                 out(queuedecide.LINE_OWNER % (row.id, "the vote could not be written to the logbook"))
+                done.append("owner")
+                continue
+            if both_guard_file(first, second):  # G-0717z (E44-18, E44-32): two judges agree it is a guard file row: the owner's, at once, with no recheck
+                out(LINE_GUARD_OWNER % row.id)
                 done.append("owner")
                 continue
             done.append(queuedecide.settle(root, row, first, second, roles.judges, shadow.log_today(root, when), out, allowed,

@@ -2068,6 +2068,7 @@ def _allowed_of(run, refresh=False):
     return method(refresh=refresh) if callable(method) else ()
 
 
+LEDGER_AS_RULE_PLATFORM = {"bedrock": "opencode"}  # G-0717y (E44-04): `agents.ledger_platform` books an OpenCode run on Bedrock as `bedrock`; a rule matcher names it `opencode`
 NO_RUN_ID_PLATFORMS = frozenset({"codex"})  # G-0714d: the codex gate adapter writes no run id and no Matcher fields line (E40-06); the other gates stamp the run
 
 
@@ -2087,7 +2088,7 @@ def _rule_is_other_platform(entry, root, platform, mine, live_platforms=None) ->
     if not (bool(named) and platform not in named):
         return False
     if live_platforms is not None:  # CI fix of PR 582: some other live run must be one that could own the entry (its platform unknown, or one of the rule's)
-        return any(p in (None, "") or p in named for p in live_platforms)
+        return any(p in (None, "") or p in named or LEDGER_AS_RULE_PLATFORM.get(p) in named for p in live_platforms)  # G-0717y (E44-04): the ledger books OpenCode on Bedrock as `bedrock`, the rule says `opencode`
     return True
 
 
@@ -5377,11 +5378,8 @@ class _Run:
         _note_result(self, role, "exit_nonzero" if getattr(res, "code", 0) not in (0, None) else "unclear")
         sizes = None if got400 else proxy_body_sizes(getattr(res, "reader", None))
         model = proxy_body_model(getattr(res, "reader", None))
-        if got400 and not model:
-            try:
-                model = agents.find(agents.load(self.root), agent).model
-            except Exception:  # noqa: BLE001
-                model = None
+        if not model:  # G-0717y (E44-03): the reader's line may end before `, model X` (the budget text ran on after it): the agent's own model is the one that was refused
+            model = _Run.agent_model(self, agent)
         cap_before = aiderbedrock.cap_of(self.root, model) if model else 0
         if got400 and got400[0] == PROXY_400_TOO_LONG and model and aiderbedrock.learn_cap_400(self.root, model):  # G-0715k: a fitted prompt: the cap goes down by a quarter
             self.say(f"Goal {self.goal} task {self.task}: the body cap of {model} is now {aiderbedrock.cap_of(self.root, model)} bytes (was {cap_before}) in the table of the Aider route; the next prompt is fitted to it.")
@@ -5402,6 +5400,14 @@ class _Run:
         self.keep_why([f"{role} run cause {PROXY_BODY_CAUSE}: {line}"])
         self.finish(PROXY_BODY_CAUSE)
 
+    def agent_model(self, agent):
+        """G-0717y (E44-03): the model id that agent `agent` asks the Bedrock route for (`model`, else the first of `models` as `run_agent` takes it), or None. Never raises."""
+        try:
+            a = agents.find(agents.load(self.root), agent)
+            return a.model or (a.models[0] if a.models else None)
+        except Exception:  # noqa: BLE001
+            return None
+
     def learn_413(self, reader, sizes=None, model=None):
         """G-0716r (Q-1641, e2e42: the proxy refused bodies of 788084 bytes (limit 784000) and 1054297 (limit 1048576), the builder went on and ended on a refused
         shell call, so `end_on_proxy_body` never ran: no cap was learned and the `Aider fit after the 413` line of G-0715k never printed). Every run that printed a 413
@@ -5412,6 +5418,7 @@ class _Run:
             model = model or proxy_body_model(reader)
             if not sizes:
                 return
+            model = model or _Run.agent_model(self, self.agent_of("builder"))  # G-0717y (E44-03): `body cap 0 before, 0 now` was a model that the line did not name: learn the builder's own model
             seen = self.__dict__.setdefault("_fit_said", set())
             if (sizes, model) in seen:
                 return
@@ -5639,9 +5646,9 @@ class _Run:
             environ = tool_environ()
             seconds = nearby.seconds()
             why = " (the CI plan says FULL SUITE: only the tests that pin the task files and the old text ran)" if full else ""
-            self.say(nearby.LINE_NEARBY_RUN.format(goal=self.goal, task=self.task, n=len(modules), why=why))
+            self.say(nearby.LINE_NEARBY_RUN.format(goal=self.goal, task=self.task, n=len(modules), size=nearby.BATCH, why=why))
             code, err, ran = _run_batches(modules, path, environ, seconds, nearby.BATCH)
-            self.say(f"Goal {self.goal} task {self.task}: " + siblings.line(ran, total, left + len(modules) - ran) + ".")
+            self.say(f"Goal {self.goal} task {self.task}: " + siblings.line(len(modules) + left, ran, len(siblings.batches(modules[:ran], nearby.BATCH))) + ".")  # G-0717y (E44-08): pinned = ran + left out
             if code == 0 or (code is not None and b"NO TESTS RAN" in (err or b"") and b"FAILED (" not in (err or b"")):  # Python 3.12 and later exit 5 when a module holds no test: nothing failed
                 self.record_event(goallog.NEARBY_RUN_KIND, {"failed": 0})
                 return
@@ -6111,10 +6118,31 @@ class _Run:
             return False
         if git.count_ahead(root, path, self.base) >= 1:
             try:
-                return cannot_commit_itself(agents.find(agents.load(root), self.builder_now())) and git.commit_for_builder(root, path, self.branch)
+                return cannot_commit_itself(agents.find(agents.load(root), self.builder_now())) and _Run.commit_in_scope(self, git, path, root)
             except (UsageError, ConfigError, KeyError):
                 return False
-        return git.commit_for_builder(root, path, self.branch)
+        return _Run.commit_in_scope(self, git, path, root)
+
+    def commit_in_scope(self, git, path, root):
+        """G-0717y (E44-07, e2e44 G-M0157: `commit_now` committed a stray `_test_block_form.py` and the scope check then failed the try): the whole tree
+        is committed only when every changed path is in scope (or is the loop's own noise). With a stray path the commit names the in scope paths
+        (`exit0_commit_paths`, the filter of `commit_exit0_work`) and the stray one stays in the tree. A packet with no known files keeps the old whole tree commit."""
+        try:
+            files = _scope_of(self)
+            entries = git.status(root, path) if files else []
+            keep = exit0_commit_paths(self, entries) if entries else []
+            left = [e for e in entries if isinstance(e, tuple) and len(e) == 2 and e[1] not in keep and not gg.is_noise(e[1])]
+        except Exception:  # noqa: BLE001  a doubt keeps the old whole tree commit
+            return git.commit_for_builder(root, path, self.branch)
+        if not left:
+            return git.commit_for_builder(root, path, self.branch)
+        say = getattr(self, "say", None)
+        if callable(say):
+            names = [e[1] for e in left if isinstance(e[1], str)]
+            say(f"Goal {self.goal} task {self.task}: {len(names)} changed path(s) are outside the task and are left out of umwayi's commit: {reverted_line(names)}.")
+        if not keep or len(keep) > 200:
+            return False
+        return bool(git.commit_paths(root, path, self.branch, keep))
 
     def commit_exit0_work(self, git, path, root):
         """G-0716p (E42-55, e2e42 G-M0154 try 2: u-bedrock-opencode-qwen-next ended exit 0 with 2 changed paths and no commit, `umwayi commits for this
@@ -6232,9 +6260,14 @@ class _Run:
                                      + list(getattr(reader, "tail", None) or []))[-HELPER_TAIL_KEPT:]]
             if not gp.helper_denied(seen):
                 return
+            try:  # G-0717y (E44-09): the exact flag of the platform and the line that matched
+                platform = agents.find(agents.load(self.root), self.builder_now()).platform
+            except Exception:  # noqa: BLE001
+                platform = None
+            said_text = gp.denied_text(platform, gp.denial_line(seen))
         except Exception:  # noqa: BLE001  a note never changes a run
             return
-        line = f"Goal {self.goal} task {self.task}: {gp.HELPER_DENIED_TEXT}."
+        line = f"Goal {self.goal} task {self.task}: {said_text}."
         self.say(line)
         _note_result(self, "builder", "helper_denied", amend=True)  # G-0659
         self.keep_why([f"{gp.HELPER_DENIED_TEXT}.  builder {self.builder_now()} exited 0 with no commit"])
@@ -6938,7 +6971,32 @@ class _Run:
             self.end_on_proxy_body("builder")  # G-0711d (Q1 edge): a builder that exited 0 with its last call refused left work that cannot pass: the cause is the size of the request
             self.finish("check_failed")
         if "unclear" in words:
+            line = self.unclear_cause_line(parsed.value)  # G-0717y (E44-10): four tasks ended check_unclear with no cause named
+            self.say(line)
+            self.keep_why([line])
             self.finish("check_unclear")
+
+    def unclear_cause_line(self, verdicts):
+        """G-0717y (E44-10, e2e44: two testers ran 37 s and 33 s and four tasks ended `check_unclear`, and the line named no check): which checks the tester
+        called unclear, its first evidence words, how long the tester ran, and a note when the tester is the same helper that judged the goal's plan
+        or the task's build (then it is not an independent reader) or a run that short (under 60 s: too little time to run the checks). Never raises."""
+        try:
+            bad = [(n, e) for n, v, e in verdicts if v == "unclear"]
+            names = ", ".join(str(n) for n, _e in bad[:8])
+            first = gs.last_line_words([str(bad[0][1])], 120) if bad and bad[0][1] else ""
+            tester = self.agent_of("tester")
+            began = self.__dict__.get("_last_run", {}).get("tester")
+            secs = int(began[0]) if began else None
+            same = [role for role in ("guide", "builder") if self.agent_of(role) == tester]
+            parts = [f"Goal {self.goal} task {self.task}: tester {tester} called {len(bad)} of {len(self.packet.checks)} check(s) unclear (check {names})"
+                     + (f", first reason: {first}" if first else ", no reason given") + "."]
+            if secs is not None and secs < 60:
+                parts.append(f"The tester ran {secs} s, too short to run the checks.")
+            if same:
+                parts.append(f"The tester is the same helper as the {' and the '.join(same)} of this task, so it did not judge the work independently.")
+            return " ".join(parts)
+        except Exception:  # noqa: BLE001  a note never changes the end
+            return f"Goal {self.goal} task {self.task}: the tester called a check unclear (check_unclear)."
 
 
     def keep_why(self, lines):
@@ -9174,6 +9232,8 @@ class _PlanRun(_Run):
                 if value:
                     detail = make(value)
                     break
+            if detail is None and word == "unclear" and getattr(self, "refused_unclear", None):  # G-0717y (E44-10, e2e44: `Refused plan of goal G-M0163 ... cause: unclear`): the shape of the answer
+                detail = f"the plan answer did not parse ({self.refused_unclear})"
             if detail is None and word == "guard":  # G-0714d (E40-05): which guard, in fixed words (the watched names, never a path)
                 detail = guard_words(res)
             try:
@@ -9566,6 +9626,7 @@ class _PlanRun(_Run):
         parsed = gp.parse_result_line(res.reader.tagged_text(), "UMWAYI-PLAN", nonce, gp.MAX_PLAN_BYTES)
         if not parsed.ok:
             self.say(guide_unclear_line(self.agent_of("guide"), res.reader, parsed.word))  # G-0519: the shape of the answer, never its text
+            self.refused_unclear = guide_unclear_line("x", res.reader, parsed.word).split(" refused as unclear: ", 1)[-1]  # G-0717y (E44-10): the plan refusal names it, not only `unclear`
             return "unclear"
         allow = ()
         while True:

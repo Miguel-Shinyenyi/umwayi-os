@@ -483,6 +483,8 @@ def feed(root, goal, task, reason, facts, when):
         text = title(goal, task, word)
         if closed_gap(root, text):
             return None  # G-0503: this gap went round goal creation and the row is closed (done or discarded): it is not fed again
+        if word in RULE_BLOCK_WORDS and rule_block_row_exists(root, goal, task, word):
+            return None  # G-0717y (E44-15): the other producer of the row of a refused call has fed it already
         if (is_full(root) or older_waiter(root, goal, task, word)) and taskqueue.find_open(root, "task", text) is None:
             return None
         row, added = taskqueue.add_row(root, "task", text, gate_detail(root, goal, task) if cause == "agent_cannot_be_gated" else stuck_detail(root, goal, task, word), when, True)
@@ -744,6 +746,24 @@ def feed_self_limit(root, goal, task, when, tried, need, existed):
 
 
 RULE_BLOCK_WORD = "rule_blocks_tool"
+RULE_BLOCK_WORDS = ("tool_blocked_by_rule", RULE_BLOCK_WORD)  # G-0717y (E44-15): the two producers of the gap row of one refused call; one of them is enough
+
+
+def rule_block_row_exists(root, goal, task, own_word) -> bool:
+    """G-0717y (E44-15, e2e44: one refusal of G-M0119 T-01 filed Q-M0454 (`tool_blocked_by_rule`, the free restart path) and 2.5 minutes later Q-M0455
+    (`rule_blocks_tool`, the wait path)): True when the other producer already has a row (open or closed) for this goal and task. One row per refused call.
+    Reads only; an unreadable queue says False (the old behaviour: the row is fed). Never raises."""
+    try:
+        for word in RULE_BLOCK_WORDS:
+            if word == own_word:
+                continue
+            text = ("%s %s %s: plan how this task gets the tool a rule blocks, without changing the rule" % (goal, task, RULE_BLOCK_WORD)
+                    if word == RULE_BLOCK_WORD else title(goal, task, word))
+            if taskqueue.find_open(root, "task", text) is not None or closed_gap(root, text):
+                return True
+    except Exception:  # noqa: BLE001
+        return False
+    return False
 
 
 def feed_rule_block(root, goal, task, when):
@@ -755,7 +775,7 @@ def feed_rule_block(root, goal, task, when):
         if not (isinstance(goal, str) and _ID[0].match(goal) and isinstance(task, str) and _ID[1].match(task)):
             return None
         text = "%s %s %s: plan how this task gets the tool a rule blocks, without changing the rule" % (goal, task, RULE_BLOCK_WORD)
-        if len(text) > taskqueue.MAX_TITLE or "|" in text or MARK in text or closed_gap(root, text):
+        if len(text) > taskqueue.MAX_TITLE or "|" in text or MARK in text or closed_gap(root, text) or rule_block_row_exists(root, goal, task, RULE_BLOCK_WORD):
             return None
         row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
         if added:

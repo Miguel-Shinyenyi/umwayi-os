@@ -1021,6 +1021,16 @@ def slow_rank(root, names) -> dict:
         return {}
 
 
+def refused_rank(root, names) -> set:
+    """G-0717z (E44-13): the names of `names` whose judge run was refused by a rule (`rule_refused`) in an earlier slice. Never raises."""
+    try:
+        from umwayi import agentresults
+        before = agentresults.rule_refused_before(root)
+        return {n for n in names if n in before}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 def read_only_names(root, names) -> set:
     """G-0716r: the names of `names` whose agents.yaml row is `read_only: true` (a reader that cannot change the tree). Never raises."""
     try:
@@ -1039,14 +1049,17 @@ def rank_judges(root, members, agent_used) -> tuple:
     try:
         names = [n for n, _p in members]
         slow = slow_rank(root, names)
-        if not slow:
+        refused = refused_rank(root, names)  # G-0717z (E44-13): an agent that a rule refused in an earlier slice sits after every other
+        if not slow and not refused:
             return members, agent_used
         ro = read_only_names(root, names)
-        order = sorted(members, key=lambda m: (slow.get(m[0], 0), m[0] not in ro))
+        order = sorted(members, key=lambda m: (m[0] in refused, slow.get(m[0], 0), m[0] not in ro))
         used = dict(agent_used or {})
         top = max([v for v in used.values() if isinstance(v, int)] or [0])
         for n, c in slow.items():
             used[n] = top + c
+        for n in refused:
+            used[n] = top + 1000 + slow.get(n, 0)
         return order, used
     except Exception:  # noqa: BLE001
         return members, agent_used

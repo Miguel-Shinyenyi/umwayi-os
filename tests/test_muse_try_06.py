@@ -1489,7 +1489,7 @@ class Q0469Tests(unittest.TestCase):
                               shadow_file=str(shadow_file), votes_file=self.votes, seed="a" * 16,
                               draw=lambda builder, names, seed, key, root=None: roles)
         self.assertEqual(asked, ["j1", "j2"])  # the gate passed: the vote was spent
-        self.assertEqual(got, (panelstep.REFUSED, "shadow_not_enough"))
+        self.assertEqual(got, (panelstep.REFUSED, "gate_asks"))  # G-0717x: no rows are needed after two accepts; the owner's Yes rule is
 
     def test_the_finish_refuses_when_main_moved_inside_the_veto_window(self):
         def boom(*args, **kwargs):

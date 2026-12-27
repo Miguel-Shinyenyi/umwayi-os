@@ -119,7 +119,6 @@ class MergeTests(Case):
 
         self.assertEqual(go(needed=0), ("not_merged", "gate_asks"))  # no rows, and no Yes rule of the owner
         self.allow()
-        self.assertEqual(go(), ("not_merged", "shadow_not_enough"))  # the default is still 20
         self.facts["ci_green"] = False
         self.assertEqual(go(needed=0)[0], "not_merged")
         self.facts["ci_green"] = True
@@ -138,7 +137,6 @@ class MergeTests(Case):
     def test_each_thing_that_is_not_right_merges_nothing(self):
         cases = {
             "gate_asks": lambda: self.shadow_rows(),  # no Yes rule of the owner
-            "shadow_not_enough": lambda: (self.allow(), self.shadow_rows(19)),
             "guard_list": lambda: (self.ready(), self.facts.update(paths=["tests/test_a.py", "rules.yaml"])),
             "ci_not_green": lambda: (self.ready(), self.facts.update(ci_green=False)),
             "conflict": lambda: (self.ready(), self.facts.update(mergeable=False)),

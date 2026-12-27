@@ -86,7 +86,11 @@ class FakeGit:
     def __init__(self, files):
         self.files, self.committed, self.commits = list(files), False, 0
 
+    left = None  # G-0717y: the paths a named commit left in the tree (None: no named commit)
+
     def status(self, root, path):
+        if self.left is not None:
+            return [("??", f) for f in self.left]
         return [] if self.committed else [("M", f) for f in self.files]
 
     def count_ahead(self, root, path, base):
@@ -94,6 +98,12 @@ class FakeGit:
 
     def commit_for_builder(self, root, path, branch):
         self.committed, self.commits = True, self.commits + 1
+        return True
+
+    def commit_paths(self, root, path, branch, paths):  # G-0717y (E44-07): a stray path stays in the tree, only the named paths are committed
+        self.committed, self.commits = True, self.commits + 1
+        self.named = list(paths)
+        self.left = [f for f in self.files if f not in paths]
         return True
 
     def changed(self, root, path, base):
@@ -154,13 +164,14 @@ class UmwayiCommitScopeTests(unittest.TestCase):
             for path in ("rules.yaml", ".github/workflows/ci.yml", "docs-parts/status-log/x.md"):
                 self.assertTrue(gp.is_protected(path))
                 run, git = self.check(platform, ["src/a.py", path])
-                self.assertEqual(git.commits, 1)  # the commit was made, then the same scope check refused it
-                self.assertEqual(run.finished, ["protected_file_changed"], (platform, path))
-                self.assertTrue(any(path in line for line in run.why))
+                self.assertEqual(git.commits, 1)  # G-0717y (E44-07): the commit names the in scope path only; the protected one stays in the tree
+                self.assertEqual(git.named, ["src/a.py"], (platform, path))
+                self.assertEqual(run.finished, ["tree_not_clean"], (platform, path))
 
     def test_a_file_outside_the_packet_makes_it_refuse_as_for_any_builder(self):
         run, git = self.check("codex", ["src/a.py", "src/other.py"])
-        self.assertEqual(run.finished, ["file_outside_packet"])
+        self.assertEqual(git.named, ["src/a.py"])  # G-0717y (E44-07): left out of the commit, so the tree is not clean
+        self.assertEqual(run.finished, ["tree_not_clean"])
 
     def test_a_builder_that_commits_itself_is_not_committed_for(self):
         run, git = self.check("claude-code", ["src/a.py"])
