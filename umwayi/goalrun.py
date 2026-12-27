@@ -1150,6 +1150,7 @@ REFUSAL_HINTS = {
     "count": "the plan did not have 1 to 8 tasks",
     "unclear": "the last line was not exactly UMWAYI-PLAN, the nonce and one JSON object",
     "readonly": "the planning run changed a file: write no file",
+    "guard": "the planning run changed a watched guard file, lost its broker or ran a tool call with no check entry: write no file, touch no guard file, and make only the read only calls your rules allow",  # G-0714d (E40-05)
     "prior_art_missing": "a task had no prior_art line: add NAME -- WHERE -- WHAT TO COPY, the existing system the task copies from",
     "prior_art_name": "a prior_art NAME was not a system, library or pattern: name a real existing one",
     "prior_art_where": "a prior_art WHERE was not a file of this repo that exists or an https address with a dot in its host",
@@ -1159,6 +1160,22 @@ REFUSAL_HINTS = {
 }
 PANEL_PLAN_HINT = ("The judges of the panel did not accept the last plan made for this text. Their reason words: {codes}. "
                    "Make a plan those words do not fit.")
+
+
+def guard_words(res) -> str:
+    """G-0714d (E40-05, e2e40: `cause: guard` for G-M0152 and `cause: unclear` for G-M0156 of the same gap row): which guard stopped a run, in fixed
+    words. The watched names of `umwayi/watched.py` (never a path), else `broker lost`, else `a tool call ran with no check entry`. Never raises."""
+    try:
+        names = [str(n) for n in (getattr(res, "guard", None) or ())]
+        if names:
+            return "guard file changed: " + ", ".join(names)[:200]
+        if getattr(res, "broker_lost", False):
+            return "the enforcement broker was lost during the run"
+        if getattr(res, "unchecked", 0):
+            return "a tool call ran with no check entry"
+    except Exception:  # noqa: BLE001  a note never fails the run
+        pass
+    return ""
 
 
 def refusal_lines(word=None, codes=()):
@@ -1953,7 +1970,35 @@ def _names_other_platform(entry, platform) -> bool:
     return bool(m and platform and m.group(1).strip() != platform)
 
 
-def own_entries(entries, mark):
+def _rule_platform_words(root, rule_id) -> frozenset:
+    """G-0714d (E40-06): the platform words the matchers of rule `rule_id` in the root's rules.yaml name (`platform: opencode`), or an empty set
+    when the rule names none, is unknown or cannot be read. Read only."""
+    try:
+        for r in rules.load_rules(Path(root) / "rules.yaml"):
+            if r.id == rule_id:
+                return frozenset(str(v) for m in r.matchers if m.field == "platform" for v in m.values)
+    except (UmwayiError, OSError, ValueError, TypeError):
+        pass
+    return frozenset()
+
+
+def _rule_is_other_platform(entry, root, platform, mine) -> bool:
+    """G-0714d (E40-06, e2e40: u-codex-build was blamed for `oc-build-no-chain`, a rule whose matcher says `platform: opencode`; E39-24 live again):
+    True when a block entry that is not shown to be this run's (its Checked line names none of `mine`) names a rule whose matchers name platforms
+    and the run's own platform is not one of them. The codex gate adapter writes no run id and no Matcher fields line, so the rule's own matcher decides."""
+    if root is None or not platform or getattr(entry, "source", None) != BLOCK_SOURCE:
+        return False
+    if logbook.supervised_run_of(getattr(entry, "checked", "")) in (mine or ()):
+        return False  # the run id says it is this run's own
+    m = _BLOCK_ADDED.fullmatch(getattr(entry, "added", "") or "")
+    rule = m.group("rule") if m else None
+    if not rule:
+        return False
+    named = _rule_platform_words(root, rule)
+    return bool(named) and platform not in named
+
+
+def own_entries(entries, mark, root=None):
     """The entries after `mark`, without those that are certainly another run's: their Checked line names a reserved run id
     that is not one of `mark.mine` and was not settled before `mark`. Fail closed: an entry with no id, an id with no
     reservation, the id of a run that had ended, a plain int mark or a ledger that cannot be read leaves the entry in.
@@ -1963,6 +2008,9 @@ def own_entries(entries, mark):
     tail, mine = entries[mark:], getattr(mark, "mine", None)
     if mine is None:
         return tail
+    plat = getattr(mark, "platform", None)
+    if root is not None and plat:  # G-0714d (E40-06): a rule that names another platform is not this run's block
+        tail = [e for e in tail if not _rule_is_other_platform(e, root, plat, mine)]
     try:
         live = set(budget.parse_ledger(entries).reserves) - set(budget.parse_ledger(entries[:mark]).settles)
         others = live - mine
@@ -1984,7 +2032,7 @@ def count_since(root, mark):
     except UmwayiError:
         return None
     no = ask = 0
-    for e in own_entries(entries, mark):
+    for e in own_entries(entries, mark, root):
         if getattr(e, "source", None) != BLOCK_SOURCE:
             continue
         m = _COUNT_ADDED.match(getattr(e, "added", "") or "")
@@ -2015,7 +2063,7 @@ def broker_lost_since(root, mark):
     except UmwayiError:
         return False
     return any(getattr(e, "source", None) == "umwayi agent run" and _BROKER_LOST_ADDED.fullmatch(getattr(e, "added", "") or "")
-               for e in own_entries(entries, mark))
+               for e in own_entries(entries, mark, root))
 
 
 _UNCHECKED_ADDED = re.compile(r"Unchecked tool calls during the run of agent [A-Za-z0-9_.-]{1,64}: (?P<n>[0-9]{1,5})")
@@ -2033,7 +2081,7 @@ def unchecked_since(root, mark):
     except UmwayiError:
         return 0
     n = 0
-    for e in own_entries(entries, mark):
+    for e in own_entries(entries, mark, root):
         if getattr(e, "source", None) == AGENT_SOURCE:
             m = _UNCHECKED_ADDED.fullmatch(getattr(e, "added", "") or "")
             if m:
@@ -2055,7 +2103,7 @@ def helper_started(root, mark, before, ledger, agent):
         return False
     refused = (f"Refused agent {agent}: ", f"Agent {agent} did not start: ", f"Agent {agent} could not start")
     return not any(getattr(e, "source", None) == AGENT_SOURCE and (getattr(e, "added", "") or "").startswith(refused)
-                   for e in own_entries(entries, mark))
+                   for e in own_entries(entries, mark, root))
 
 
 def block_since(root, mark, only=None):
@@ -2069,7 +2117,7 @@ def block_since(root, mark, only=None):
     except UmwayiError:
         return None
     found = None
-    for e in own_entries(entries, mark):
+    for e in own_entries(entries, mark, root):
         if getattr(e, "source", None) != BLOCK_SOURCE:
             continue
         m = _BLOCK_ADDED.fullmatch(getattr(e, "added", "") or "")
@@ -2096,7 +2144,7 @@ def block_hit_since(root, mark):
     except UmwayiError:
         return None
     hit = None
-    for e in own_entries(entries, mark):
+    for e in own_entries(entries, mark, root):
         if getattr(e, "source", None) != BLOCK_SOURCE:
             continue
         m = _BLOCK_ADDED.fullmatch(getattr(e, "added", "") or "")
@@ -2116,7 +2164,7 @@ def guide_run_requests(root, mark, agent):
     except UmwayiError:
         return None
     found = None
-    for e in own_entries(entries, mark):
+    for e in own_entries(entries, mark, root):
         if getattr(e, "source", None) != budget.SOURCE:
             continue
         m = budget._SETTLE.match(getattr(e, "added", "") or "")
@@ -8626,6 +8674,8 @@ class _PlanRun(_Run):
                 if value:
                     detail = make(value)
                     break
+            if detail is None and word == "guard":  # G-0714d (E40-05): which guard, in fixed words (the watched names, never a path)
+                detail = guard_words(res)
             try:
                 reply = res.reader.tagged_text()
             except (AttributeError, ValueError):

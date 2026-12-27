@@ -686,6 +686,57 @@ def ci_running(root: str, number: int) -> bool | None:
     return draft or checks_running(checks) or checks_not_started(checks)
 
 
+def own_pr_facts(root: str, number: int) -> dict | None:
+    """G-0714d (E40-13, e2e40: umwayi's own pull request 579 was green and clean for 8 minutes and the guide merged it, not the panel): what the panel
+    needs to say whether a pull request of the loop is ready to merge, from one read only `gh pr view`: `state` (OPEN, MERGED, CLOSED), `draft`,
+    `pending` (how many checks still run or wait), `failed` (how many ended badly), `merge_state` (GitHub's mergeStateStatus, CLEAN when nothing
+    blocks the merge) and `owner_stop` (the first body line says `Owner stop: yes`). None when GitHub could not be asked."""
+    try:
+        p = subprocess.run(["gh", "pr", "view", str(number), "--json", "state,isDraft,mergeStateStatus,statusCheckRollup,body"], cwd=root,
+                           capture_output=True, text=True, timeout=120, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if p.returncode != 0:
+        return None
+    try:
+        d = json.loads(p.stdout)
+        checks = [c for c in (d.get("statusCheckRollup") or []) if isinstance(c, dict)]
+    except (ValueError, AttributeError, TypeError):
+        return None
+    if not isinstance(d, dict):
+        return None
+    pending = sum(1 for c in checks if c.get("status") in _RUNNING or c.get("state") in _RUNNING or ("status" in c and not c.get("conclusion")))
+    failed = sum(1 for c in checks if c.get("conclusion") in _FAILED_CONCLUSIONS or c.get("state") in _FAILED_STATES)
+    if not pending and checks_not_started(checks):
+        pending = len([c for c in checks if c.get("workflowName")])
+    return {"state": d.get("state"), "draft": d.get("isDraft") is True, "pending": pending, "failed": failed,
+            "green": checks_green(checks) and d.get("isDraft") is not True, "merge_state": d.get("mergeStateStatus"),
+            "owner_stop": owner_stop_first_line(d.get("body"))}
+
+
+def own_pr_word(facts) -> tuple:
+    """G-0714d (E40-13): (`ready`, ``) when a pull request of the loop is open, not a draft, green and clean; (`done`, ``) when it is merged or
+    closed; (`stay`, why) when its first body line says `Owner stop: yes`; else (`wait`, the one phrase why). Pure. The phrase is what the log says
+    after `Own PR #N waits: `."""
+    if not isinstance(facts, dict):
+        return "wait", "GitHub could not be asked"
+    if facts.get("state") in ("MERGED", "CLOSED"):
+        return "done", ""
+    if facts.get("owner_stop"):
+        return "stay", "its first body line says Owner stop: yes, so it stays for the owner or the guide"
+    if facts.get("draft"):
+        return "wait", "it is still a draft, not marked ready"
+    if facts.get("failed"):
+        return "wait", f"CI failed {facts['failed']} check(s)"
+    if facts.get("pending"):
+        return "wait", f"CI pending {facts['pending']} check(s)"
+    if not facts.get("green"):
+        return "wait", "the checks are not green"
+    if facts.get("merge_state") != "CLEAN":
+        return "wait", f"merge state {str(facts.get('merge_state') or 'unknown').lower()}, not clean"
+    return "ready", ""
+
+
 def ci_green_now(root: str, number: int) -> bool | None:
     """True when every check of the pull request has ended well and it is not a draft, False when not, None when GitHub
     could not be asked. Read only, one call, the same reading of the list as the merge step's `ci_green`."""

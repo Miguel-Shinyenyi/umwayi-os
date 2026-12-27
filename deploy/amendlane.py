@@ -62,8 +62,18 @@ def propose_new(root, today, out) -> list:
     return filed
 
 
+<<<<<<< HEAD
 def run(root, names, today=None, now=None, out=print, ask=None, seed=None, ensure=None) -> list:
     """The three steps. `ask(root, name, prompt)` asks one judge (tests pass a fake). Returns the ids that moved. Never raises."""
+=======
+LINE_TIME = "Amendment lane: its time share is used up with {n} proposal(s) left; the next pass takes them. Plans and answers vote first."  # G-0714d (E40-10)
+
+
+def run(root, names, today=None, now=None, out=print, ask=None, seed=None, time_ok=None) -> list:
+    """The three steps. `ask(root, name, prompt)` asks one judge (tests pass a fake). Returns the ids that moved. Never raises.
+    `time_ok()` (G-0714d, E40-10: the lane took 1693 s of a 3520 s review lane while 3 plans and 18 asks waited) is asked before each vote; False
+    ends the pass at once with one line, and the proposals left stay open for the next pass."""
+>>>>>>> hub/g0714d
     root = Path(root)
     moved: list = []
     try:
@@ -71,9 +81,13 @@ def run(root, names, today=None, now=None, out=print, ask=None, seed=None, ensur
         if amend.stopped(root) or not gapfeed.shadow_on_root(root) or len(list(names)) < 2:
             return moved
         moved += propose_new(root, today, out)
-        for aid, kind, target, status in amend.list_all(root):
+        listed = list(amend.list_all(root))
+        for pos, (aid, kind, target, status) in enumerate(listed):
             if kind != amend.NEW_RULE:
                 continue
+            if time_ok is not None and status == amend.OPEN and not time_ok():
+                out(LINE_TIME.format(n=sum(1 for _a, k, _t, s in listed[pos:] if k == amend.NEW_RULE and s == amend.OPEN)))
+                break
             if status in (amend.OPEN, amend.ACCEPTED):
                 why = amend.refuse_never(root, aid, today)  # Q-1460: the hard list, before a vote and before an apply
                 if why:
