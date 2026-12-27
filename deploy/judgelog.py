@@ -92,6 +92,7 @@ LINE_SLOW_PRIMER_LIMIT = "Panel judge %s: its primer took %s s and ended in a us
 LINE_RESET_CUT = "Panel judge %s: its limit text names a reset in %s h, longer than the cap, so it is out for %s h and then probed again."  # G-0686d (R1-22)
 LINE_LOGBOOK_BUSY = "Panel judge %s: logbook_busy, the run ended but its end record met the logbook lock after %s s (no fault of the judge, nobody is benched)."  # G-0686d (R2-14)
 LINE_LOGBOOK_HOLDER = "Panel judge %s: logbook_busy, the run ended but its end record met the logbook lock after %s s, held by %s (no fault of the judge, nobody is benched)."  # E37-11 (E36-34)
+LINE_INTERRUPTED = "Panel judge %s: its run was interrupted (an owner stop or a signal), so it is not counted as a bad run and the judge is not benched."  # G-0716q (E42-56)
 LINE_REFUSED = "Panel judge %s: its run was refused by agent run (%s)."  # G-0472: a fixed word of `verdictwhy.REFUSAL_WORDS`, never the sentence
 
 
@@ -126,6 +127,7 @@ def unasked_lines(root) -> list:
     except Exception:  # noqa: BLE001
         return []
 LINE_LOCK_BUSY = "Panel judge %s: the run lock was busy twice (%s s), so it was not asked. This is no verdict and no fault, and no mark is written."  # G-0677p
+WORD_CAUSE = {"rules": "rule_refused", "session_corrupt": "session_corrupt", "interrupted": "interrupted"}  # G-0716q: refusal word of `verdictwhy.refusal` -> cause word of the results table
 UNAVAILABLE = ("usage_limit", "refused", "catalog_not_ready", "no_login", "no_model", "bad_args", "timed_out")
 # G-0702d (E36-02: u-codex rejected queue decisions with `unsafe` and no reason, one split vote after another): a reject with one of these codes needs a reason.
 REASON_CODES = ("unsafe", "not_the_goal", "unclear")  # G-0715j (E41-11, E41-37): a reject that says only `unclear` and gives no reason is no decision either
@@ -193,6 +195,8 @@ class JudgeLog:
         self.noted = set()  # G-0449: one failure row per silent judge and vote, whatever the number of asks
         self.limited = set()  # E38-48: judges whose last refused run named usage limit words (the silent ask line says usage_limit, not sign_in)
         self.hard = set()  # G-0471: judges whose last bad run was a sign in or plan fault (exit class no_login): out for the slice after one run
+        self.why_word = {}  # G-0716q (E42-11, E42-12, E42-56): judge -> the refusal word of its last run (`rules`, `session_corrupt`, `interrupted`), read by the cause word
+        self.cause = {}  # G-0716q: judge -> the cause word of its last recorded run, the one the silent ask line and the out line both print
         self.bad = {}  # G-0453: judge -> True when its last call ended with a non-zero exit and no verdict, False when it answered
         self.timed = set()  # G-0666b: judges whose last run ended in a timeout (the error class or the exit class), the only runs the results table calls `timeout`
 
@@ -202,6 +206,7 @@ class JudgeLog:
         self.bad.pop(agent, None)
         self.hard.discard(agent)
         self.timed.discard(agent)
+        self.why_word.pop(agent, None)
         asks_before, began = self.per.get(agent, 0), time.monotonic()  # G-0659: not self.clock(): a test clock is a fixed list that a second read would run out
         text = self._run(root, agent, prompt, *args, **kw)
         self._record_result(root, agent, asks_before, began)
@@ -209,8 +214,9 @@ class JudgeLog:
             if isinstance(root, (str, bytes)) or hasattr(root, "__fspath__"):
                 if self.bad.get(agent) is True:
                     if judgeslice.fail(root, agent, immediate=agent in self.hard):
-                        judgeslice.note_cause(root, agent, "usage_limit" if agent in self.limited else "exit_2")  # G-0715j (E41-16): one cause for the refusal line and the seat line
-                        self.out(judgeslice.LINE % agent)
+                        cause = self.cause.get(agent)
+                        judgeslice.note_cause(root, agent, cause if cause in judgeslice.CAUSE_WORDS else ("usage_limit" if agent in self.limited else "exit_2"))  # G-0715j (E41-16): one cause for the refusal line and the seat line
+                        self.out(judgeslice.LINE_NOW % (agent, cause or "refused") if agent in self.hard else judgeslice.LINE % agent)  # G-0716q (E42-12): one bad run is not `twice in a row`
                         if agent in self.timed and judgelimit.mark(root, agent, until=int(time.time()) + TIMEOUT_OUT_S, now=time.time()):
                             self.out(LINE_TIMEOUT_OUT % agent)  # G-0681d (N7-C4): out for the slice by the old rule (two in a row); the next slice keeps it out 30 minutes
                 elif self.bad.get(agent) is False:
@@ -277,6 +283,8 @@ class JudgeLog:
                 word = "slow_start"  # G-0681d (e2e33 said usage_limit for a slow start): the run's own exit class, before the mark file is read
             elif agent in self.silent:
                 word = "unclear"
+            elif self.why_word.get(agent) in WORD_CAUSE:
+                word = WORD_CAUSE[self.why_word[agent]]  # G-0716q (E42-11, E42-12, E42-56): the real text of the refusal names the cause, never sign_in or usage_limit by default
             elif agent in judgelimit.out_today(root):
                 word = "usage_limit"
             elif agent in self.limited:
@@ -288,6 +296,7 @@ class JudgeLog:
             else:
                 word = "unclear"
             took = time.monotonic() - began
+            self.cause[agent] = word
             agentresults.record(root, agent, "judge", word, took)
             if word != agentresults.OK:
                 self.out(LINE_SILENT_ASK % (agent, word, round(took, 1)))  # G-0706b (E37-12): e2e37 said five judges silent and nothing of why
@@ -602,7 +611,14 @@ class JudgeLog:
                 _bump(self.root, "timeout")  # G-0499
                 sp = note.get("split") if isinstance(note.get("split"), dict) else {}
                 self.out(verdictwhy.LINE_TIMEOUT % (agent, took, f" (primer {round(float(sp.get('primer') or 0), 1)} s, ask {round(float(sp.get('run') or 0), 1)} s)"))
-            if klass == "refused" and code == 2 and note.get("words") and not fault:
+            if klass == "refused" and code in (2, 3) and note.get("words") in WORD_CAUSE and not fault:
+                self.why_word[agent] = note["words"]  # G-0716q
+            if self.why_word.get(agent) == "interrupted":  # G-0716q (E42-56): a run cut by an interrupt is no fault of the judge: no bad run, no hard stop, out for this vote only
+                self.bad.pop(agent, None)
+                self.unavailable.add(agent)
+                self._again = None
+                self.out(LINE_INTERRUPTED % agent)
+            elif klass == "refused" and code in (2, 3) and note.get("words") and not fault:
                 self.bad[agent] = True  # G-0472: `agent run` itself refused the run, and the same ask is refused again: the first one ends the judge for the slice
                 self.hard.add(agent)
                 self.out(LINE_REFUSED % (agent, note["words"]))
@@ -677,6 +693,7 @@ class JudgeLog:
             except Exception:  # noqa: BLE001
                 pass
         self.bad.clear()
+        self.why_word.clear()
         self._again = None
 
     def expect(self, *agents) -> None:

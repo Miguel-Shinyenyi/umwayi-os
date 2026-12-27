@@ -453,6 +453,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0716m_options.py` | `umwayi.json` |
 | `tests/test_g0716n_review_notes.py` | `rules.yaml`, `umwayi.json` |
 | `tests/test_g0716p_loop_gaps.py` | `tools`, `umwayi.json` |
+| `tests/test_g0716q_judge_gaps.py` | `adapters`, `rules.yaml` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |

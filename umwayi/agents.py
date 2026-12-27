@@ -394,6 +394,8 @@ BEDROCK_OPENCODE_DENY = (
 # denies every edit and write of the harness, so a reader cannot change the tree (the tree check of a read only role stays as the second line). The shell stays
 # as the rules of the project allow it: a tester must run its targeted tests. On the real CLI (opencode 2.3.0, G-0581) one `edit` deny alone takes `edit` and `write` out of the tool list; `write` and `patch` stay as the second name of the same kind (docs/bedrock-harnesses.md).
 BEDROCK_OPENCODE_READ_DENY = (("edit", "*"), ("write", "*"), ("patch", "*"))
+JUDGE_NO_ROW = ("No queue item was added: this is a judge ask, and the start of a judge that the rules do not allow is no question for the owner. "
+                "A judge needs no tool call: it answers with one verdict line. To seat this agent as a judge, add a Yes rule for agent_run of it (rules.yaml is an owner file).")  # G-0716q
 READ_RUN_ENV = "UMWAYI_READ_RUN"  # G-0677p: set to 1 by the panel for a judge ask; a run that cannot write then takes the root lock shared
 READ_ONLY_ONLY_LINE = "read_only is only for an OpenCode agent on the provider amazon-bedrock"
 READ_ONLY_BUILDER_LINE = "is a read only agent (read_only: true), so it holds no builder seat"
@@ -2971,6 +2973,8 @@ class _Run:
         if decision.answer == rules.NO:
             return Result(2, verdict + [not_started])
         if decision.answer != rules.YES:
+            if self.mode == RUN and self.read_only_run():  # G-0716q (E42-11, E42-31, E42-54): a judge's own refused start is no question for the owner
+                return Result(3, verdict + [not_started, JUDGE_NO_ROW])
             return Result(3, verdict + [not_started, self._ask_owner()])
 
         # 4. the run lock. G-0256 (L-01): a helper that a goal supervisor started (it was given a run id) takes it shared, and
