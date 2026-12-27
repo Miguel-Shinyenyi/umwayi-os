@@ -25,10 +25,10 @@ ROWS = (  # the shape of the real agents.yaml: name, platform, provider, model, 
     ("u-vibe", "vibe", None, None, 10, False), ("u-hermes", "hermes", None, None, 10, False))
 
 
-def agents_yaml() -> str:
+def agents_yaml(workdir: str = "/tmp") -> str:
     out = ["agents:"]
     for name, plat, prov, model, tmo, writes in ROWS:
-        out += [f"  - name: {name}", f"    platform: {plat}", f"    command: {plat if plat != 'claude-code' else 'claude'}", "    workdir: /tmp",
+        out += [f"  - name: {name}", f"    platform: {plat}", f"    command: {plat if plat != 'claude-code' else 'claude'}", f"    workdir: {workdir}",
                 f"    timeout_minutes: {tmo}"]
         out += [f"    provider: {prov}"] if prov else []
         out += [f"    model: {model}"] if model else []
@@ -43,7 +43,9 @@ class RootCase(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: shutil.rmtree(self.root, ignore_errors=True))
-        (self.root / "agents.yaml").write_text(agents_yaml(), encoding="utf-8")
+        work = tempfile.mkdtemp()  # a workdir may not sit inside the root (agents.py), and the root sits under /tmp
+        self.addCleanup(lambda: shutil.rmtree(work, ignore_errors=True))
+        (self.root / "agents.yaml").write_text(agents_yaml(work), encoding="utf-8")
 
 
 class JudgePoolTests(RootCase):
