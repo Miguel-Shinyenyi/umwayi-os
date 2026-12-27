@@ -73,51 +73,44 @@ class AmendmentAfterSeed(Scratch):
     def test_a_rule_that_stays_in_the_file_is_kept_and_the_line_says_so(self):
         self.applied()
         got, said = self.run_check()
-        self.assertEqual(got, {"kept": 1, "reapplied": 0, "reproposed": 0})
-        self.assertEqual(said[-1], "Amendments applied: 1 (kept after the seed), reapplied 0, re-proposed 0.")
+        self.assertEqual(got, {"kept": 1, "reproposed": 0})
+        self.assertEqual(said[-1], "Amendments applied: 1 (kept after the seed), re-proposed 0.")
 
     def test_no_amendment_prints_the_line_with_the_reason(self):
         got, said = self.run_check()
         self.assertEqual(got["kept"], 0)
-        self.assertEqual(said, ["Amendments applied: 0 (kept after the seed), reapplied 0, re-proposed 0 (no amendment is applied)."])
+        self.assertEqual(said, ["Amendments applied: 0 (kept after the seed), re-proposed 0 (no amendment is applied)."])
 
-    def test_the_seed_wipes_the_rule_and_the_owner_yes_on_the_record_writes_it_again(self):
-        aid = self.applied(with_yes=True)
-        self.assertIn("auto-yes-opencode-search", (self.root / "rules.yaml").read_text(encoding="utf-8"))
+    def test_the_seed_wipes_the_rule_and_it_is_never_written_again_by_umwayi(self):
+        """Owner 2026-12-27: the Mac copy of rules.yaml is the only source; a rewrite every slice is waste."""
+        self.applied(with_yes=True)
         self.seed_over()
         self.assertNotIn("auto-yes-opencode-search", (self.root / "rules.yaml").read_text(encoding="utf-8"), "the seed replaced the file: the rule is gone")
-        self.assertEqual(amend.list_all(self.root)[0][3], amend.APPLIED, "and the record still says applied (the e2e41 fault)")
+        before = (self.root / "rules.yaml").read_bytes()
         got, said = self.run_check()
-        self.assertEqual(got, {"kept": 0, "reapplied": 1, "reproposed": 0}, said)
-        self.assertIn("auto-yes-opencode-search", (self.root / "rules.yaml").read_text(encoding="utf-8"))
-        self.assertTrue((self.root / ".umwayi" / "amendments" / f"rules-before-reapply-{aid}.yaml").is_file(), "a backup of the seeded file first")
-        self.assertEqual(said[-1], "Amendments applied: 0 (kept after the seed), reapplied 1, re-proposed 0.")
-        self.assertEqual(self.run_check()[0]["kept"], 1, "the next slice finds it in place")
+        self.assertEqual(got, {"kept": 0, "reproposed": 1}, said)
+        self.assertEqual((self.root / "rules.yaml").read_bytes(), before, "not written again, even with a Yes on the record")
+        self.assertEqual(said[-1], "Amendments applied: 0 (kept after the seed), re-proposed 1.")
 
-    def test_a_record_with_no_owner_yes_is_asked_again_and_never_written(self):
+    def test_a_record_with_no_owner_yes_is_asked_again_once_and_never_written(self):
         aid = self.applied(with_yes=False)
         self.seed_over()
         before = (self.root / "rules.yaml").read_bytes()
         got, said = self.run_check()
-        self.assertEqual(got, {"kept": 0, "reapplied": 0, "reproposed": 1}, said)
+        self.assertEqual(got, {"kept": 0, "reproposed": 1}, said)
         self.assertEqual((self.root / "rules.yaml").read_bytes(), before, "rules.yaml is an owner file: nothing is written without the Yes")
         self.assertEqual(openq.count(self.root), 1)
         self.assertTrue([x for x in said if "NOT in rules.yaml" in x and aid in x], said)
-        self.assertEqual(said[-1], "Amendments applied: 0 (kept after the seed), reapplied 0, re-proposed 1.")
+        self.assertEqual(said[-1], "Amendments applied: 0 (kept after the seed), re-proposed 1.")
         got, _ = self.run_check()  # the next slice asks the same question: one row, not two
         self.assertEqual(openq.count(self.root), 1)
-        taskqueue.answer(self.root, openq.open_rows(self.root)[0].id, "Yes", TODAY, revisit_if="none")  # the owner says Yes
-        got, said = self.run_check()
-        self.assertEqual(got["reapplied"], 1, said)
-        self.assertIn("auto-yes-opencode-search", (self.root / "rules.yaml").read_text(encoding="utf-8"))
-        self.assertEqual(openq.approved_files(self.root), (), "one Yes covers one write")
 
     def test_the_driver_step_prints_the_line_every_slice(self):
         self.applied()
         said = []
         fake = NS(root=self.root, p=NS(id="p"), today=lambda: TODAY, out=said.append)
         driver.Driver.recheck_amendments(fake)
-        self.assertEqual(said[-1], "Project p: Amendments applied: 1 (kept after the seed), reapplied 0, re-proposed 0.")
+        self.assertEqual(said[-1], "Project p: Amendments applied: 1 (kept after the seed), re-proposed 0.")
 
 
 class RunFake(Scratch):

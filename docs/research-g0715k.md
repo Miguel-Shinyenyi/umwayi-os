@@ -14,7 +14,7 @@ Findings of run e2e41: E41-45 (Q-1668), E41-52 (Q-1671), E41-33 (Q-1676), E41-48
 
 ### Built (the code now)
 
-- `amend.recheck_applied` (called by `Driver.recheck_amendments` after `seed.place`): kept / reapplied / re-proposed, one line every slice, also at 0 with the reason. A missing rule is written again from the record's stored text only when the record carries the owner Yes of Q-1626 (`owner_yes`, stored by `apply_in_shadow`, or an unused Yes row for the exact text, which is consumed). Otherwise `owner_question` files the question again (one row). A backup of the seeded file comes first.
+- `amend.recheck_applied` (called by `Driver.recheck_amendments` after `seed.place`): kept / re-proposed, one line every slice, also at 0 with the reason. A missing rule is NOT written again (owner 2026-12-27: the Mac copy of rules.yaml is the only source, a rewrite every slice is waste); the open question is filed again, once.
 - `aiderbedrock.learn_cap(..., body)`: a body over a limit that equals the cap lowers the cap by the overshoot and 8 KB. `end_on_proxy_body` prints `Aider fit after the 413: body N bytes, limit M bytes, over by K bytes; ... before, ... now` on every 413 end.
 - `goalrun.proxy_400`: cause word `input_too_long` or `rejected`; same end as the 413 (`proxy_body` cause, free restart once, agent out of the draw); `learn_cap_400` lowers the cap by a quarter so the next prompt is fitted. The proxy line keeps 300 characters and names the cause.
 - `budget.top_line`: measured first, declared second, each row labelled; own line (`Driver.top_cost_line`); rows apart count the ledger's unsettled reserves, as the spend line does.
@@ -26,14 +26,14 @@ No built-in default. `rules.decide` answers only from rules.yaml; every Yes come
 
 ## Sources (fetched 2026-12-27)
 
-- Kubernetes declarative config (https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/): "The `kubectl apply` command calculates this patch request using the configuration file, the live configuration, and the `last-applied-configuration` annotation stored in the live configuration." Emulated: the amendment record is the last applied state, rules.yaml the live state; a difference is corrected from the record. Not emulated: a field level merge.
+- Kubernetes declarative config (https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/): "The `kubectl apply` command calculates this patch request using the configuration file, the live configuration, and the `last-applied-configuration` annotation stored in the live configuration." Emulated: the amendment record is the last applied state, rules.yaml the live state; a difference is reported, not corrected. Not emulated: a field level merge.
 - Terraform resource drift (https://developer.hashicorp.com/terraform/tutorials/state/resource-drift): "By default, Terraform compares your state file to real infrastructure." Emulated: compare record with file at every slice and say the result. Not emulated: a refresh-only apply that silently rewrites the record; here a missing rule needs the owner's Yes.
 - MDN 413 (https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/413): "The server might close the connection or return a `Retry-After` header field." Emulated: a 413 and a 400 are the server's limit, not the client's fault; the try is not counted and the next request is smaller. RFC 9110 section 15.5.14 itself was not readable through the fetch (truncated); unfetched.
 - Git racy-git (https://git-scm.com/docs/racy-git): "it also compares the contents with the object registered in the index entry to make sure they match." Emulated: the session store already compares stat data first and content only when it is ambiguous; no change needed there.
 
 ## Live lines the next Modal run must show
 
-- Boot, after the seed: `Amendments applied: N (kept after the seed), reapplied M, re-proposed K` (with `(no amendment is applied)` at 0).
+- Boot, after the seed: `Amendments applied: N (kept after the seed), re-proposed K` (with `(no amendment is applied)` at 0).
 - A 413: `Aider fit after the 413: body ... limit ... over by ...` and, for qwen3-next, `the body cap of qwen.qwen3-next-80b-a3b is now 1000189 bytes`.
 - A Bedrock 400: `ended on the Bedrock proxy's refusal of its request (upstream 400, cause input_too_long)` and `this try is NOT counted`; proxy line `... not retried by the proxy ... (cause input_too_long)`.
 - Slice end: `Top 3 cost (settled, measured first, then declared): ... UU measured, settled in ...` as its own line; its reserve rows equal the `not settled` count.
@@ -42,5 +42,5 @@ No built-in default. `rules.decide` answers only from rules.yaml; every Yes come
 
 ## Open questions
 
-1. rules.yaml of the Mac must carry A-0004's rule, or the seed drops it every slice and the panel writes it again from the record. Recommendation: add it to the Mac copy (text above).
+1. The Mac copy of rules.yaml carries `auto-yes-opencode-search` (owner said yes 2026-12-27; added by this PR). The seed carries it; umwayi never rewrites it.
 2. The real session store cost is the Volume write of whole growing units. Appending only a delta to a log is not atomic; not built. Recommendation: wait for the new totals line to show whether it matters.

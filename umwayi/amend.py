@@ -1388,7 +1388,7 @@ def revert_command(root, aid: str) -> str:
     return f"python3 -m umwayi --root {Path(root)} amend repeal {aid}"
 
 
-LINE_RECHECK = "Amendments applied: {kept} (kept after the seed), reapplied {again}, re-proposed {asked}{why}."  # G-0715k (E41-45, Q-1668)
+LINE_RECHECK = "Amendments applied: {kept} (kept after the seed), re-proposed {asked}{why}."  # G-0715k (E41-45, Q-1668)
 
 
 def _missing_ids(root, record: dict) -> list:
@@ -1400,13 +1400,12 @@ def _missing_ids(root, record: dict) -> list:
 def recheck_applied(root, today: str | None = None, out=print, ensure=None) -> dict:
     """G-0715k (E41-45, Q-1668): after a seed, every amendment that is marked applied is checked against rules.yaml. The seed replaces the file
     with the owner's copy, so a rule the panel wrote earlier can be gone while its record still says applied (e2e41: A-0004, the opencode
-    tool_search rule). Like a controller that compares live state with the stored desired state and corrects the drift, a missing rule is
-    written again from the record's stored text, but ONLY when the record carries the owner's Yes of Q-1626 (`owner_yes`, or an unused Yes
-    row for the exact text). Without that Yes the owner question is filed again (one question, `openq.file_question` dedupes). One line
-    is printed every time, also when nothing is applied. Returns {"kept", "reapplied", "reproposed"}; never raises."""
+    tool_search rule). A missing rule is NOT written again (owner 2026-12-27: a rewrite every slice is waste and a second rule source; the Mac copy of rules.yaml is the only
+    source). The open question is filed again instead (one question, `openq.file_question` dedupes). One line
+    is printed every time, also when nothing is applied. Returns {"kept", "reproposed"}; never raises."""
     root = Path(root)
     today = today or _today()
-    got = {"kept": 0, "reapplied": 0, "reproposed": 0}
+    got = {"kept": 0, "reproposed": 0}
     why = ""
     try:
         records = []
@@ -1423,31 +1422,6 @@ def recheck_applied(root, today: str | None = None, out=print, ensure=None) -> d
             if not missing:
                 got["kept"] += 1
                 continue
-            yes = rec.get("owner_yes") or None
-            approval = None
-            if not yes:
-                approval = owner_approval(root, aid)
-                yes = approval.id if approval is not None else None
-            if yes and not stopped(root):
-                try:
-                    check_never_shapes(rec)
-                    atomic_write(_dir(root) / f"rules-before-reapply-{aid}.yaml", (root / "rules.yaml").read_bytes())
-                    keep = [i for i in (rec.get("added_ids") or [rec["target"]]) if i not in missing]
-                    if keep:  # a part of a scoped pair is still there: drop it, the whole text is written again
-                        _remove_blocks(root, dict(rec, added_ids=keep))
-                    _append_blocks(root, rec)
-                    rec.update({"owner_yes": yes, "reapplied_at": today})
-                    _save(root, rec)
-                    _log_event(root, aid, "applied", "reseed")
-                    if approval is not None:
-                        from umwayi import openq
-                        openq.consume(root, approval, today, f"used by the re-apply of {aid}")
-                    got["reapplied"] += 1
-                    out(f"Amendment {aid}: rule {rec['target']} was missing from rules.yaml (the seed replaced the file); written again from the "
-                        f"stored text under the owner's Yes {yes}. Backup first: {DIR_REL}/rules-before-reapply-{aid}.yaml.")
-                    continue
-                except (AmendError, UmwayiError, OSError) as e:
-                    out(f"Amendment {aid}: rule {rec['target']} is missing from rules.yaml and could not be written again ({str(e)[:160]}).")
             try:
                 if not stopped(root):
                     owner_question(root, aid, today, ensure=ensure, out=out)
@@ -1459,7 +1433,7 @@ def recheck_applied(root, today: str | None = None, out=print, ensure=None) -> d
     except Exception as e:  # noqa: BLE001
         why = f" (the check stopped: {type(e).__name__})"
     try:
-        out(LINE_RECHECK.format(why=why, kept=got["kept"], again=got["reapplied"], asked=got["reproposed"]))
+        out(LINE_RECHECK.format(why=why, kept=got["kept"], asked=got["reproposed"]))
     except Exception:  # noqa: BLE001
         pass
     return got
