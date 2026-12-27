@@ -100,8 +100,10 @@ class PlanOverBudgetTests(cs.CmdCase):
                          scripts=[{"steps": [{"print": "hello"}], "spend": 5}])
         self.assertEqual(code, 2, self.err)
         goal = gs.list_goals(self.root)[-1]
-        self.assertEqual(self.err, [f"No: the plan of goal {goal} was refused (unclear). "
-                                    f"The goal stays without packets; start a new goal.", second_line(goal, "unclear")])
+        # G-0717y (E44-10): the second line still starts with the old text, and now says what the unclear answer looked like
+        self.assertEqual(len(self.err), 2, self.err)
+        self.assertEqual(self.err[0], f"No: the plan of goal {goal} was refused (unclear). The goal stays without packets; start a new goal.")
+        self.assertTrue(self.err[1].startswith(second_line(goal, "unclear") + ": the plan answer did not parse"), self.err[1])
         goal_dir = gs.goal_dir(self.root, goal)
         self.assertFalse((goal_dir / "plan.json").exists())
         self.assertFalse((goal_dir / gs.KEPT_PLAN_REL).exists())
