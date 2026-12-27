@@ -1620,6 +1620,17 @@ class Driver:
             pass
         return lines
 
+    def pool_pass(self) -> None:
+        """G-0715l (owner, 2026-12-27): one pass of the elastic agent pool before the draws of the slice (`umwayi/pool.py`): at most 2 spin ups
+        and one discard, the lines printed every slice. Only when the container set `UMWAYI_POOL=1`. A fault here never stops the slice."""
+        if self.environ.get("UMWAYI_POOL") != "1":
+            return
+        try:
+            from umwayi import pool
+            pool.slice_pass(self.root, self.queued_tasks(), self.unplanned_goals(), out=self.out, environ=self.environ)
+        except Exception:  # noqa: BLE001
+            pass
+
     def print_role_candidates(self) -> None:
         """G-0485: one line with the candidates of each role from the project's agents.yaml, and one fixed warning line when a role has
         fewer than MIN_CANDIDATES. A failure here never stops the slice."""
@@ -1687,6 +1698,7 @@ class Driver:
         self.shadow_flow()  # G-0672q: no user, so the panel agrees the main goal and its modules, and the grow pass turns them into goals
         self.log_helpers()
         self.print_role_candidates()  # G-0485
+        self.pool_pass()  # G-0715l: the elastic agent pool, one pass a slice
         before = rootstate.read(self.root, self.today())
         shadow.BESIDE = getattr(self.p, "lanes", False) is True  # a judge of the review lane runs beside a build
         self._slice_from = int(time.time())  # G-0546: the slice start, for the reserve lines

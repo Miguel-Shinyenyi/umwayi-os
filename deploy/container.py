@@ -252,6 +252,7 @@ def child_environ(project, environ) -> dict:
         if environ.get(name) and not muse_route.is_key_variable(name):
             env[name] = environ[name]
     env["UMWAYI_ALL_HELPERS"] = "0" if str((environ or {}).get("UMWAYI_ALL_HELPERS", "")).strip() == "0" else "1"  # G-0451a: every helper that is on takes part in the role draws (umwayi/roleseats.py)
+    env["UMWAYI_POOL"] = "0" if str((environ or {}).get("UMWAYI_POOL", "")).strip() == "0" else "1"  # G-0715l: the elastic agent pool (umwayi/pool.py); the owner's word 0 turns it off
     env["UMWAYI_PIN_MODELS"] = "0" if str((environ or {}).get("UMWAYI_PIN_MODELS", "")).strip() == "0" else "1"  # G-0452: Claude Code and Muse runs use the agent's own pin (umwayi/agents.py PIN_ENV)
     env["FACTORY_DISABLE_KEYRING"] = "1"  # G-0596: Droid keeps its sign in on disk (`~/.factory/auth.v2.file` and `.key`), not in a keyring a container lacks (a Factory CLI user thread, github.com/codeious/orca/issues/7; unverified on Modal)
     env["VIBE_TOKEN_STORE"] = "file"  # G-0596: Vibe keeps its account sign in in ~/.vibe, not the system keyring a container lacks (docs.mistral.ai config reference: keyring, file, memory)
@@ -1784,6 +1785,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             env[REFUSED_ENV] = refused_word(refused_logins)
             if cop_word:
                 env[COPILOT_ENV] = cop_word  # the driver's probe reads the same result
+        env["UMWAYI_POOL"] = "0" if str(environ.get("UMWAYI_POOL", "")).strip() == "0" else "1"  # G-0715l: the driver runs one pool pass a slice
         env[driver.WARM_ENV] = "0" if os.environ.get("UMWAYI_OPENCODE_OWN_DB") == "0" else "1"  # G-0468: the driver warms each OpenCode agent's database after its seed step
         env["UMWAYI_SEED_GOAL"] = "1" if states["seed_goal"] else "0"  # the driver child reads these two (the seed steps)
         env["UMWAYI_SEED_QUEUE"] = "1" if states["seed_queue"] else "0"
