@@ -1416,6 +1416,20 @@ class Driver:
                 found[name] = f"seat drawn as {'/'.join(roles)}, no run record" if roles else "not drawn"
         return found
 
+    def ledger_runs(self) -> list:
+        """G-0717z (E44-35): [(agent, role, seconds)] of the runs the loops counted this slice, the agent as the budget ledger reserved it (the one the `Run` lines
+        name). Never raises: an empty list."""
+        try:
+            led = budget.read_ledger(self.root)
+            found = []
+            for r in budget._one_try_rows(getattr(self, "run_log", []), led):
+                res = led.reserves.get(r["run"]) if led is not None else None
+                if res is not None and getattr(res, "agent", None):
+                    found.append((res.agent, r["role"], int(r["seconds"]) if isinstance(r.get("seconds"), (int, float)) else 0))
+            return found
+        except Exception:  # noqa: BLE001
+            return []
+
     def agent_results(self) -> None:
         """G-0659 (owner 2026-12-25): the table of the agents that worked in this slice, from the run records, and the same table in
         `.umwayi/agent-results/DATE.md`. Fixed words and numbers only. A failure never stops the slice."""
@@ -1423,7 +1437,7 @@ class Driver:
             from umwayi import agentresults, agents
             loaded = agents.load(self.root)
             roster = [(a.name, a.platform) for a in loaded]
-            tab = agentresults.table(agentresults.read(self.root), roster)
+            tab = agentresults.table(agentresults.join_ledger(agentresults.read(self.root), self.ledger_runs()), roster)  # G-0717z (E44-35): an agent of the run ledger ran
             try:  # G-0681e (e2e33 C11): every agent that did not run gets one cause word; a seat drawn for it names the role
                 tab["why"] = self.idle_whys(tab["idle"], loaded)
             except Exception:  # noqa: BLE001  a word that cannot be made leaves the name bare
@@ -1651,7 +1665,7 @@ class Driver:
             from deploy import judgeslice
             refused = judgeslice.tallies(self.root).get("rule_refused", 0)
             if refused > 0:
-                lines.append(f"Refused judge starts: {refused} (a rule refused the start of a judge run; no owner row is filed).")
+                lines.append(f"Refused judge starts: {refused} (a rule refused the start of a judge run; no owner row is filed)." + judgeslice.refused_rule_words(self.root))
         except Exception:  # noqa: BLE001
             pass
         if zero:
