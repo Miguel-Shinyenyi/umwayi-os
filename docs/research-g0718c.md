@@ -10,7 +10,7 @@ In e2e44 the Modal app was stopped for hours. Asks aged by the wall clock, so 11
 - Now: `umwayi/askclock.py` keeps `.umwayi/goals/ask-clock.json`. The driver marks the clock at the start of a slice and at its end (`Driver.ask_clock_mark`). A stretch longer than 3600 s between two marks is a stop. `goalstate.ask_now` (shadow mode only) is `now` less the stops since the ask began (`deadline` less its wait). With no file it is the wall clock.
 - The slice start line `Ask clock: no slice ran for H h M min (from to), so the waits of the asks are held for that time.` names each stop once.
 - `umwayi/logbook.py` is NOT changed: the deadline stays in the existing `Approval requested` and `Approval renewed` entries, and the clock lives beside the goal state. The second renewal is still refused (`tests/test_g0703d_ask_renewal.py`).
-- Plans (the goal plan ask, 168 h) keep the wall clock; only task asks have the 2 h and 6 h windows.
+- Plan asks (`plan_hours`, 168 h by default) use the same clock in shadow mode: `goalstate.plan_now` is `now` less the stops since the plan was asked. It is used at plan approval, `answer_approval`, `deny_expired` and the status lines in `goal.py`. Same file, no new write.
 
 ## Decisions log
 
@@ -31,7 +31,8 @@ Proof: `tests/test_g0718c_ask_clock.py` (10 tests). Fail first: a copy of `HEAD`
 
 Live line for the next Modal run: `Project <id>: Ask clock: no slice ran for H h M min (...), so the waits of the asks are held for that time.` at the first slice after a stop, and no `deadline_passed` for an ask whose waits had no slice.
 
+Owner answers (2026-12-27, via the coordinator): plan asks pause over a stop too (done: `plan_now`); no heartbeat per tick; the 3600 s stop threshold stays. Condition: only while it keeps the process fast, so no second file, no new write per tick and no extra loop. The change reuses `askclock.py` and one small helper. Proof: `PlanAskTests` in `tests/test_g0718c_ask_clock.py` (a plan ask with an 8 hour stop is not expired; it still ends after its hours over slices that ran; outside shadow mode the wall clock stays). Fail first: against `HEAD` without the change, the 8 hour stop test fails.
+
 ## Open questions
 
-- Plans (168 h) keep the wall clock. Should a plan wait pause too?
-- A slice killed with no end mark makes its own time a stop, so its asks wait a little longer. Is a heartbeat per tick wanted?
+- None open. A slice killed with no end mark counts its own time as a stop (its asks wait longer, never shorter); the owner chose no heartbeat.

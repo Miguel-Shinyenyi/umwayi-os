@@ -109,6 +109,40 @@ class AskAgesOverSlicesThatRanTests(GoalCase):
         self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [(goal, "T-01")])
 
 
+class PlanAskTests(GoalCase):
+    """Owner 2026-12-27: the plan ask (168 h) pauses over a stop too, in shadow mode."""
+
+    def planned_goal(self, shadow=True):
+        if shadow:
+            (self.root / "main-goal.md").write_text(SHADOW, encoding="utf-8")
+        askclock.mark(self.root, self.clock())
+        return self.planned(plan_hours=8)
+
+    def test_a_plan_ask_with_an_8_hour_stop_is_not_expired(self):
+        goal = self.planned_goal()
+        self.clock.advance(8 * H + 60)  # no slice ran in this time
+        askclock.mark(self.root, self.clock())
+        self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [])
+        g = gs.read_goal(self.root, goal)
+        self.assertIsNone(g["stopped"])
+        self.assertIsNone(g["plan"]["answer"])
+
+    def test_a_plan_ask_still_ends_after_its_hours_over_slices_that_ran(self):
+        goal = self.planned_goal()
+        self.clock.advance(8 * H)
+        askclock.mark(self.root, self.clock())
+        for _ in range(17):
+            self.clock.advance(1800)
+            askclock.mark(self.root, self.clock())
+        self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [(goal, "")])
+
+    def test_outside_shadow_mode_the_plan_keeps_the_wall_clock(self):
+        goal = self.planned_goal(shadow=False)
+        self.clock.advance(8 * H + 60)
+        askclock.mark(self.root, self.clock())
+        self.assertEqual(gs.deny_expired(self.root, when=self.when, now=self.clock()), [(goal, "")])
+
+
 class DriverMarksTests(unittest.TestCase):
     def test_a_slice_start_after_a_stop_says_the_stop_once_and_a_close_one_says_nothing(self):
         from pathlib import Path

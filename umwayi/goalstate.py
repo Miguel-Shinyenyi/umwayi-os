@@ -1918,7 +1918,7 @@ def approve_plan(root, goal, *, builder, tester, guide, model, effort, task_budg
     plan = g["plan"]
     if plan is None or g["approved"] or g["stopped"]:
         raise GoalError("this goal has no plan that waits for approval")
-    if now >= plan["deadline"]:
+    if plan_now(root, g, now) >= plan["deadline"]:
         _deny_plan(root, goal, g, when, now)
         raise _timed_out()
     if not gp.roles_ok(guide, builder, tester) or guide != g["guide"]:
@@ -2098,6 +2098,17 @@ def ask_now(root, goal, a, now):
         return now
 
 
+def plan_now(root, g, now):
+    """G-0718c (owner 2026-12-27): the same clock for the plan ask (`plan_hours`): in shadow mode `now` less the stops since the plan was asked.
+    Else `now`. Never raises."""
+    try:
+        if not grace_s(root):
+            return now
+        return askclock.ran_now(root, g["plan"]["asked"], now)
+    except Exception:  # noqa: BLE001  closed: the wall clock
+        return now
+
+
 def with_panel(root, now):
     """G-0646: [(goal, task)] of the tasks that need an answer, are past their 24 h and are in the panel's day. Reads only."""
     out = []
@@ -2121,7 +2132,7 @@ def answer_approval(root, goal, task, answer, *, when, now, panel=False):
         g = read_goal(root, goal)
         if g["plan"] is None or g["approved"] or g["stopped"] or g["plan"]["answer"] is not None:
             raise GoalError("nothing waits for the owner here")
-        if now >= g["plan"]["deadline"]:
+        if plan_now(root, g, now) >= g["plan"]["deadline"]:
             _deny_plan(root, goal, g, when, now)
             raise _timed_out()
         if answer == "yes":
@@ -2227,7 +2238,7 @@ def deny_expired(root, *, when, now, notes=None):
     for goal in list_goals(root):
         g = read_goal(root, goal)
         p = g["plan"]
-        if p and p["answer"] is None and not g["approved"] and not g["stopped"] and now >= p["deadline"]:
+        if p and p["answer"] is None and not g["approved"] and not g["stopped"] and plan_now(root, g, now) >= p["deadline"]:
             _deny_plan(root, goal, g, when, now)
             done.append((goal, ""))
         for task in list_tasks(root, goal):
