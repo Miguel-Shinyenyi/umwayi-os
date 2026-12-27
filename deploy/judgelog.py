@@ -86,6 +86,7 @@ def slow_refusal(root, agent, now=None):
         return None if len(free) >= MIN_JUDGES else KEPT_FEW
     except Exception:  # noqa: BLE001  closed: what cannot be counted is not marked
         return KEPT_FEW
+LINE_SLICE_OVER_CUT = "Panel judge %s: cut off by slice_over after %s s. It is no silence of the judge and it does not count."  # G-0717y (E44-12)
 LINE_SLICE_OVER = "Panel judge %s: no ask was run, the slice time is used up (this is not a timeout of the judge)."  # G-0481
 LINE_SLOW_PRIMER = "Panel judge %s: its primer took %s s and ended in a refusal, the judge is out for this slice."  # G-0507
 LINE_SLOW_PRIMER_LIMIT = "Panel judge %s: its primer took %s s and ended in a usage limit, the judge is out for this slice."  # G-0647 (e2e29)
@@ -278,6 +279,10 @@ class JudgeLog:
             if self.per.get(agent, 0) <= asks_before or not (isinstance(root, (str, bytes)) or hasattr(root, "__fspath__")):
                 return
             from umwayi import agentresults
+            if self.why_word.get(agent) == "slice_over" and agent not in self.silent:  # G-0717y (E44-12, e2e44: told as `silent ask, cause unclear`): the slice time cut the ask; no silent mark, no results row
+                self.cause[agent] = "slice_over"
+                self.out(LINE_SLICE_OVER_CUT % (agent, round(time.monotonic() - began, 1)))
+                return
             if self.last.get(agent) is not None and self.bad.get(agent) is not True:
                 word = agentresults.OK
             elif agent in self.busy:
@@ -654,6 +659,7 @@ class JudgeLog:
                     if note.get("cut_h"):
                         self.out(LINE_RESET_CUT % (agent, note["cut_h"], limitwindows.MAX_WAIT_S // 3600))
             if why == "slice_over":  # G-0481: no ask started, or the slice deadline cut it: not a failure of the judge, it does not count
+                self.why_word[agent] = "slice_over"  # G-0717y (E44-12): the result line names it; it is not a silent ask
                 self.bad.pop(agent, None)
                 self.unavailable.add(agent)
                 self._again = None

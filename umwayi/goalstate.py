@@ -2174,10 +2174,15 @@ def _expire_task(root, goal, task, a, when, now, notes=None):
     return "denied"
 
 
+# G-0717y (E44-16, e2e44: two asks stopped at `deadline_passed` in the same pass that told five others `it goes to the panel for 6 h more`): ONE rule, said the
+# same way in every line: the wait, the panel's window, one renewal with the same two parts, then the stop. The age of the ask decides which step it is at.
+ASK_RULE_WORDS = (f"The rule for every ask in shadow mode: it waits {SHADOW_WAIT_HOURS} h, then the panel has {PANEL_GRACE_S // 3600} h; it is then renewed once "
+                  f"for {SHADOW_WAIT_HOURS} h with the same {PANEL_GRACE_S // 3600} h of panel time; only after that it stops (deadline_passed). "
+                  "While its gap row is open or the panel works on it, it is not stopped.")
 RENEWED_LINE = ("Ask renewed: goal %s task %s had no answer after its deadline and the panel's time, so the ask is renewed once for %s h "
-                "(shadow mode); the panel answers it again.")
+                "(shadow mode); the panel answers it again. " + ASK_RULE_WORDS)
 RENEWED_END_LINE = ("Ask ended: goal %s task %s was renewed once and still has no answer, so it stops (deadline_passed). "
-                    "Goal creation replans from the gap row.")
+                    "It had the wait and the panel's window twice. Goal creation replans from the gap row.")
 
 
 def _deny_task(root, goal, task, a, when, now):

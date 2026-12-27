@@ -174,7 +174,7 @@ class E4237RestartLabels(GoalLoopCase):
         with mock.patch.object(goalloop.gl, "_events", return_value=([free, free, free], [])):
             first = goalloop._free_note(ctx, "G-0001", "T-01")
             second = goalloop._free_note(ctx, "G-0001", "T-01")
-        self.assertEqual(first, " (free restart 3 of 3, not counted)")
+        self.assertEqual(first, " (the 3 free restarts are used, so this try is counted if it ends the same way)")  # G-0717y (E44-14)
         self.assertIn("restart 1 after a record fault", second)  # old code: `free restart 3 of 3` again
         self.assertNotIn("free restart 3 of 3", second)
 
