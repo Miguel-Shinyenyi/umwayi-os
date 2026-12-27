@@ -55,6 +55,30 @@ class BlockedFreeTests(Deadlock):
         self.assertIsNone(result, "no row is closed when none has a goal")
         self.assertEqual(len([r for r in taskqueue.open_tasks(self.root) if gapfeed.MARK in r.title]), gapfeed.MAX_OPEN)
 
+    def test_free_stalled_row_never_closes_a_row_whose_goal_is_approved(self):
+        fill(self.root, self.when, 1)
+        row = taskqueue.open_tasks(self.root)[0]
+        text = "Plan the queue task %s: %s" % (row.id, row.title)
+        goal = gs.start_goal(self.root, text, "claude-guide", 20, when=self.when, now=self.clock())
+        gs.write_goal(self.root, goal, dict(gs.read_goal(self.root, goal), approved=True))
+        self.assertIsNone(gl.free_stalled_row(self.root, self.when))
+        self.assertIsNotNone(taskqueue.find_open(self.root, "task", row.title), "the row stays open")
+
+    def test_the_wait_is_handed_once_the_free_step_closes_a_stalled_row(self):
+        fill(self.root, self.when)
+        row = taskqueue.open_tasks(self.root)[0]
+        text = "Plan the queue task %s: %s" % (row.id, row.title)
+        goal = gs.start_goal(self.root, text, "claude-guide", 20, when=self.when, now=self.clock())
+        gs.stop_goal(self.root, goal, "owner", when=self.when, now=int(self.clock()))
+        waiter = self.new_wait()
+        for _ in range(gapfeed.MAX_FULL_PASSES - 1):
+            self.assertTrue(self.hand(waiter))
+            self.assertIsNotNone(taskqueue.find_open(self.root, "task", row.title), "the row is kept until the passes are used")
+            self.assertIsNone(gl.handled_gap(self.root, waiter, "T-01", "fix_cap"))
+        self.assertTrue(self.hand(waiter), self.out)
+        self.assertIsNone(taskqueue.find_open(self.root, "task", row.title), "the stalled row was freed")
+        self.assertIsNotNone(gl.handled_gap(self.root, waiter, "T-01", "fix_cap"), "the blocked task's row is fed")
+
 
 if __name__ == "__main__":
     unittest.main()
