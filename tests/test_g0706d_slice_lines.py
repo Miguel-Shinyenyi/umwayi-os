@@ -73,12 +73,12 @@ class AppliedAmendmentOnTheSliceEnd(shapes.Planted, Case):
         applied = [x for x in lines if x.startswith("Amendment A-0001 applied: rule auto-yes-opencode-ls")]
         self.assertEqual(len(applied), 1, lines)
         self.assertIn("Revert: python3 -m umwayi --root", applied[0])
-        self.assertNotIn(driver.LINE_APPLIED_NONE, lines)
+        self.assertFalse(any(x.startswith(driver.LINE_APPLIED_NONE) for x in lines))
 
     def test_no_amendment_says_none(self):
         d = self.make()
         d.root = self.root
-        self.assertIn(driver.LINE_APPLIED_NONE, d.slice_end_lines())
+        self.assertTrue(any(x.startswith(driver.LINE_APPLIED_NONE + " (voted 0") for x in d.slice_end_lines()))  # G-0714e: the line says why
 
 
 class OneShapePerLine(Case):

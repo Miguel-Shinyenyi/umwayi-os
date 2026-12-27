@@ -1620,6 +1620,11 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             return dict(result, exit=2, why="user_not_made")
         # G-0450: the helper session stores come back from the Volume AFTER the snapshot, so an old snapshot never rolls a session back
         kept_stores = {}  # G-0450: the signature of each session unit as last copied out; G-0642: `restore` fills it, so the first pass copies nothing back
+        try:  # G-0714e (Q-1614): the old session files and snapshots of the Volume go before the restore (deploy/prune.py; UMWAYI_PRUNE=0 turns it off)
+            from deploy import prune
+            prune.run_store(store, project.home, out)
+        except Exception:  # noqa: BLE001  housekeeping never stops a slice
+            pass
         sessionstore.restore(store, project.home, _user_ids(project), chown, out, tag=project.id, seen=kept_stores)
         staged = seed.apply(store, project.home, (owner_of or _owner_of)(project), chown, out, project.id)
         if staged is not None:
@@ -2351,10 +2356,15 @@ def helpers_in_use(project, on_volume, which, environ, out, now=None) -> None:
 
     root = os.path.join(project.home, "root")
     installed = [cli for cli in count_clis(environ) if _session_program(cli, which)]  # G-0433: Cursor is the program `agent`
+    route_of = {cli: route for cli, route in slice_routes(environ).items() if routetable.get(route) is not None}
+    # G-0714e (Q-1612, e2e39: gemini was counted `not signed in` with no login line and no version line): a program the login line never names and no probe
+    # recorded as working is named in the line and not counted as signed in or out
+    unlisted = tuple(cli for cli in installed if on_volume and cli not in on_volume and not probecount.session_worked(root, cli, now)
+                     and not (route_of.get(cli) and probecount.worked(root, route_of[cli], now)))
+    installed = [cli for cli in installed if cli not in unlisted]
     signed = {cli for cli in installed if on_volume.get(cli)}
     if "claude" in installed and (environ or {}).get("CLAUDE_CODE_OAUTH_TOKEN") and token_allowed(project, environ):
         signed.add("claude")
-    route_of = {cli: route for cli, route in slice_routes(environ).items() if routetable.get(route) is not None}
     working, unprobed, out_ = probecount.groups(root, installed, route_of, signed, now)
     pending, limited = False, set()
     try:  # G-0647 (e2e29: droid was counted working and not signed in): a helper whose probe said not signed in is not working
@@ -2370,7 +2380,7 @@ def helpers_in_use(project, on_volume, which, environ, out, now=None) -> None:
     except Exception:  # noqa: BLE001
         pass
     off = tuple(c for c in COUNT_CLIS if not cli_on(c, environ))
-    missing = tuple(c for c in count_clis(environ) if c not in installed)
+    missing = tuple(c for c in count_clis(environ) if c not in installed and c not in unlisted)
     try:  # G-0679a (RA7, RB10: e2e28 drew gemini, which the image had not installed, at the first draw): the agents of a missing CLI are marked, so no role draws them; the skip line is the draw's own
         from deploy import signinwatch as _sw
         from umwayi import roleseats
@@ -2381,7 +2391,7 @@ def helpers_in_use(project, on_volume, which, environ, out, now=None) -> None:
                 roleseats.mark_not_ready(root, agent, "not_installed", now=stamp)
     except Exception:  # noqa: BLE001  a mark never breaks the count line
         pass
-    said = probecount.line(project.id, working, unprobed, out_, off, missing, pending=pending)
+    said = probecount.line(project.id, working, unprobed, out_, off, missing, pending=pending, unlisted=unlisted)
     if limited:  # G-0681e (e2e33 A5): the helpers that the last run saw out of usage, named in the same line as the count
         said = said[:-1] + f", {len(limited)} out of usage ({', '.join(sorted(limited))})."
     if pending:  # G-0666c (e2e31 F12): printed before the sign in probes, so a login file still counts as working; the line says so

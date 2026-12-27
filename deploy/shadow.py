@@ -1234,11 +1234,27 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
         for seat, name in (("judge1", roles.judges[0]), ("judge2", roles.judges[1]), ("reserve", roles.reserve)):
             if name:
                 rolerotation.save(root, seat, name, plat.get(name, ""))
-        seated = [n for n in (*roles.judges, roles.reserve) if n]
+        # G-0714e (E39-16, Q-1611: copilot sat only as the reserve): the ticks go in the order reserve, judge1, judge2, so the reserve has the OLDEST of the
+        # three ticks. Marked last it had the newest, the next draw (least recently used first) put it last again, and with three helpers the order never turned.
+        seated = [n for n in (roles.reserve, *roles.judges) if n]
         rolerotation.mark_used(root, "judge", [plat.get(n, "") for n in seated], seated)  # G-0710c: the agent ticks too
+        note_seats(root, roles)  # G-0714e (Q-1616)
         if roles.reserve:  # G-0686d (R3-17, e2e 34: the reserve column of the seat table was 0 for every helper although a reserve sat in): the reserve seat is counted as its own kind too
             rolerotation.mark_used(root, "reserve", [plat.get(roles.reserve, "")], [roles.reserve])
     return roles
+
+
+def note_seats(root, roles) -> None:
+    """G-0714e (Q-1616, guide G-0406 proof 1): count one vote whose seats were drawn, and one that seated an agent twice (the builder, a judge and the
+    reserve are three different agents). The slice end line reads both (`judgeslice` tallies `seated` and `twice`). Never raises."""
+    try:
+        from deploy import judgeslice
+        names = [n for n in (roles.builder, *roles.judges, roles.reserve) if n]
+        judgeslice.tally(root, "seated")
+        if len(set(names)) != len(names):
+            judgeslice.tally(root, "twice")
+    except Exception:  # noqa: BLE001
+        pass
 
 
 SHORT_LINE = "Panel: helpers short: %d helper%s free for 2 seats, drawing by agent."  # G-0710c: said when the judges were drawn over agents
@@ -1299,6 +1315,7 @@ def judges_fallback(root, builder, names, key="", out=None):
     first = free[0]
     other = next((x for x in free[1:] if x[1] != first[1]), free[1])
     roles = _same_voice(root, panel.Roles(builder, (first[0], other[0]), by_agent=other[1] == first[1]))
+    note_seats(root, roles)  # G-0714e (Q-1616)
     if roles.by_agent and out is not None:  # said once per vote; the slice end line counts these lines
         out(LINE_SAME_PLATFORM % (key or "a vote", first[1]))
     return roles
