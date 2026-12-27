@@ -45,7 +45,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from deploy import judgelog, notify, projects as pj, prune, rootstate, safety, seed, shadow, testmode, votepool
-from umwayi import amend, budget, fsutil, headroom, logbook, rolerotation, trouble
+from umwayi import amend, budget, fsutil, headroom, logbook, mergewatch, rolerotation, trouble
 from umwayi.errors import UmwayiError
 
 
@@ -1115,6 +1115,8 @@ class Driver:
             while any(k[0].poll() is None for k in kids):
                 self.sleep(1)
                 tick += 1
+                if tick % PANEL_LOOK_S == 0:
+                    self.merge_watch()  # G-0717x: a green pull request with two accepts is told to the merge step at once
                 if why is None:
                     if self.stop_asked():
                         why = "stop_flag"
@@ -1894,6 +1896,7 @@ class Driver:
     def _panel_steps(self, loop_s, panel_from, restarts=0) -> None:
         self.out("Panel steps: after the loop" if not restarts else f"Panel steps: after loop restart {restarts}")  # G-0671m (B40): each pass has a header, the last ones had none
         self.say_order()  # G-0715j (E41-06): the order of the steps, with what waits
+        self.merge_green_first()  # G-0717x: a green pull request with two accepts merges before any vote
         self.vote_waiting(phase="answers")  # G-0476: the needs you answers first: a builder waits on each
         self.say_order_done()
         self._timed("pull requests", lambda: (self.judge_new(), self.merge_judged()))
@@ -2088,6 +2091,7 @@ class Driver:
                 for waiting in self._lane_attempted & self._lane_pulls:  # E39-37: a plan voted in the last round that still has no row
                     self._lane_plan_rounds[waiting] = self._lane_plan_rounds.get(waiting, 0) + 1
                 self._in_review_lane = True
+                self.merge_green_first()  # G-0717x: a green pull request with two accepts merges before any vote
                 self.vote_early()
                 self._timed("pull requests", lambda: (self.judge_new(), self.merge_judged()))  # G-0711a (E38-47): timed for the `Panel phases` line
                 if self.said_once(AMEND_EARLY_KEY):  # G-0711d (E38-44): once per slice, after the pull requests and before the plans and the queue rows
@@ -3557,6 +3561,9 @@ class Driver:
                 return False
             from deploy import panelstep
             from umwayi import goalstate as gs
+            if getattr(self.p, "panel_merges", False) and mergewatch.read(self.home):
+                self._work_kind, self._work_pr, self._work_done = "pull", mergewatch.read(self.home)[0]["pr"], True
+                return True  # G-0717x: the watcher found a green pull request with two accepts: the merge step runs now
             rows = shadow.read_rows(self.home / SHADOW_FILE)
             seen, voted = {r.get("pr") for r in rows}, {r.get("id") for r in rows}
             state = rootstate.read(self.root, self.today())
@@ -3676,7 +3683,29 @@ class Driver:
         self.out(LINE_QUEUE_LATER.format(n=skips, m=QUEUE_AGE_SLICES))
         return False
 
+    @contextlib.contextmanager
+    def off_vote_clock(self):
+        """G-0717x (E44-31, e2e44: the vote time ran out at 2471 s while 579 s of it was a wait for CI): the seconds spent inside the block are
+        not charged to the panel's vote time. The clock is moved on by what the block took; the slice deadline and the step share still hold."""
+        begun = self.mono()
+        try:
+            yield
+        finally:
+            t0 = getattr(self, "_vote_t0", None)
+            if t0 is not None:
+                self._vote_t0 = t0 + max(0.0, self.mono() - begun)
+
     def wait_for_checks(self, number, running=None) -> bool:
+        """G-0717x: the wait is not vote time: the vote clock is moved on by the seconds waited (`off_vote_clock`)."""
+        begun = self.mono()
+        try:
+            return Driver._wait_for_checks(self, number, running)
+        finally:
+            t0 = getattr(self, "_vote_t0", None)
+            if t0 is not None:
+                self._vote_t0 = t0 + max(0.0, self.mono() - begun)
+
+    def _wait_for_checks(self, number, running=None) -> bool:
         """G-0686c (R3-07, e2e34 lines 672-790): a pull request whose checks still run ended the slice open, and its merge waited a whole
         slice, with 589 s left. While the slice has time left (its deadline is known and more than CI_WAIT_MARGIN_S remain) the panel
         polls the checks every CI_POLL_S, as a merge queue waits for its required checks, and the caller goes on to the merge step when
@@ -3759,8 +3788,10 @@ class Driver:
         Q-0506: the head of a pull request is read once per pull request and pass; a pull request asked about
         MAX_MERGE_ASKS_PER_DAY times today is left until tomorrow, however its head moves; one pull request the step
         cannot even look at is said with its type and the next one is still looked at."""
+        told = {e["pr"] for e in mergewatch.take(self.home)}  # G-0717x: the watcher's green pull requests with two accepts, once for each finding
         if not getattr(self.p, "panel_merges", False) or len(self.p.panel) < shadow.panel.MIN_PANEL or self.stop_asked() or not self.panel_ok():
             return 0
+        prio = told
         try:
             from deploy import panelstep
             from umwayi import goalstate as gs, panel
@@ -3778,7 +3809,7 @@ class Driver:
             state = rootstate.read(self.root, self.today())
             pulls = self.loop_pulls(state)
             asked, waits = self._merge_asked(), self._merge_waits()
-            for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
+            for (goal, task), number in sorted(pulls.items(), key=lambda kv: (kv[1] not in prio, kv[1])):
                 try:
                     if task is None:
                         # muse try 6, step 18: the goal's pull request is the loop's own, with no single task
@@ -3801,11 +3832,12 @@ class Driver:
                         self.skip_say("pull", number, "author_unknown")
                         continue
                     sent_back = self.kept_not_accepted(number, head_of=head_of)  # read while the checks ran
-                    if not sent_back and (number not in seen or self.checks_still_run(number, running)):
+                    if not sent_back and number not in prio and (number not in seen or self.checks_still_run(number, running)):
                         continue
                     head = head_of(str(self.root), number)
                     day_left = not self.over_cap()  # Q-0479: a silent vote is asked again only while the budget lasts
-                    if self.refused_here(number, head, asked, green, day_left=day_left):
+                    retired = number in prio and asked.get(f"{number}:why") == "shadow_not_enough"  # G-0717x: that refusal no longer exists
+                    if not retired and self.refused_here(number, head, asked, green, day_left=day_left):
                         continue  # refused at this very head: not asked again until the head or its checks change
                     if self._ask_capped(number):
                         self.out(f"Project {self.p.id}: pull request #{number} was asked about "
@@ -3825,16 +3857,18 @@ class Driver:
                     if wait is not None and head is not None and wait["head"] == head:
                         if self.now() < wait["at"]:
                             continue  # inside the veto window: no vote, no merge, other work goes on
-                        result = (finish or panelstep.finish)(str(self.root), number, head, out=step_out,
-                                                             environ=self.environ, **kw)
+                        with self.off_vote_clock():  # G-0717x: the merge step is not vote time
+                            result = (finish or panelstep.finish)(str(self.root), number, head, out=step_out,
+                                                                 environ=self.environ, **kw)
                     else:  # no window open at this head (an older window is dropped: the change is judged again)
                         jl = judgelog.JudgeLog(step_out, inner=shadow._code_run)  # G-0385: the merge step's judges are said too
-                        result = (merge or panelstep.merge)(str(self.root), number, builder, self.judge_names(),
-                                                            goal, task, shadow_file=file, out=step_out,
-                                                            environ=self.environ, start_fix=True,
-                                                            needed=self.p.panel_after, defer=True, fix_waits=True,
-                                                            votes_file=self.home / shadow.VOTES, day_left=day_left,
-                                                            **kw, **({"run": jl.run} if merge is None else {}))
+                        with self.off_vote_clock():  # G-0717x: the merge step is not vote time
+                            result = (merge or panelstep.merge)(str(self.root), number, builder, self.judge_names(),
+                                                                goal, task, shadow_file=file, out=step_out,
+                                                                environ=self.environ, start_fix=True,
+                                                                needed=self.p.panel_after, defer=True, fix_waits=True,
+                                                                votes_file=self.home / shadow.VOTES, day_left=day_left,
+                                                                **kw, **({"run": jl.run} if merge is None else {}))
                         jl.summary(f"pull request #{number}")
                         self._note_ask(number)  # a judging ask counts toward the day's cap; a veto finish does not
                     word = result[0] if isinstance(result, tuple) and result else None
@@ -3919,6 +3953,55 @@ class Driver:
             return False
         return False
 
+    def merge_watch(self, facts_of=None, head_of=None) -> list:
+        """G-0717x (owner order 2026-12-27, e2e44: pull request 584 was green and accepted by both judges and nothing merged it): the merge
+        watcher. It looks at each open pull request of the loop that has a vote kept at its head, and finds the ones that are green, mergeable
+        and accepted at the head they have now (`mergewatch.pick`). With `panel_merges` it writes the file `.umwayi/merge-now.json` of the home,
+        so `panel_work` and the next merge step run now, and says one line for each head. Without `panel_merges` it says once for each head that
+        the owner decides. Reads GitHub only through the helpers of the driver. Returns what it found; never raises."""
+        try:
+            from deploy import panelstep
+            from umwayi import panel
+            if len(getattr(self.p, "panel", ())) < shadow.panel.MIN_PANEL or self.stop_asked():
+                return []
+            votes = self.home / shadow.VOTES
+            voted = {r["pr"] for r in shadow._vote_rows(votes)}
+            read = facts_of or shadow.own_pr_facts
+            head_at = head_of or panelstep._gh_head
+            waits = self._merge_waits()
+            cands = []
+            for number in self.own_numbers():
+                if number not in voted:
+                    continue  # no vote at all: no call to GitHub
+                head = head_at(str(self.root), number)
+                if head is None or shadow.kept_says(votes, number, head) != panel.MERGE:
+                    continue
+                word = shadow.own_pr_word(read(str(self.root), number))[0]
+                wait = waits.get(str(number))
+                cands.append({"pr": number, "head": head, "word": word, "kept": panel.MERGE,
+                              "wait_at": wait["at"] if wait is not None and wait["head"] == head else None})
+            found = mergewatch.pick(cands, self.now())
+            said = self.__dict__.setdefault("_watch_said", set())
+            on = getattr(self.p, "panel_merges", False) is True
+            fresh = [f for f in found if (f["pr"], f["head"], on) not in said]
+            for f in fresh:
+                said.add((f["pr"], f["head"], on))
+                self.out(mergewatch.LINE_NOW.format(n=f["pr"], head=f["head"]) if on else mergewatch.LINE_OFF.format(n=f["pr"]))
+            if on and fresh:
+                mergewatch.write(self.home, fresh, self.now())
+            return found
+        except Exception:  # noqa: BLE001  a watcher never stops a slice
+            return []
+
+    def merge_green_first(self) -> int:
+        """G-0717x: at the start of a panel step the watcher looks once; a green pull request with two accepts at its head is merged before any
+        answer, plan or queue vote (a merge queue serves what is ready first). Returns how many were asked."""
+        self.merge_watch()
+        if not mergewatch.read(self.home) or getattr(self.p, "panel_merges", False) is not True:
+            return 0
+        self.__dict__.setdefault("_phase_s", {})
+        return self._timed("pull requests", lambda: self.merge_judged())
+
     def own_pr_say(self, number, why) -> None:
         """One line why a pull request of the loop is not merged yet, said once for each reason."""
         said = self.__dict__.setdefault("_own_said", {})
@@ -3973,7 +4056,8 @@ class Driver:
                     break
                 for number, why in pending.items():
                     self.own_pr_say(number, why)
-                self.sleep(CI_POLL_S)
+                with self.off_vote_clock():  # G-0717x: a wait for CI is not vote time
+                    self.sleep(CI_POLL_S)
             return asked
         except Exception:  # noqa: BLE001  the last pass of a slice never ends it badly
             self.out(f"Project {self.p.id}: the panel's pass over its own pull requests could not finish.")

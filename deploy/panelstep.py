@@ -359,6 +359,15 @@ def carry_vote(root, votes_file, number: int, head, builder: str, names, draw=No
     return False
 
 
+def rows_waived(facts, first, second) -> bool:
+    """G-0717x (owner order 2026-12-27: "remove the 20 matching raw rule, as long as the panel agrees"): True when the count of matching shadow
+    rows no longer holds a merge back: both judges accept the head and the checks are green and the change merges clean. Only the count is
+    waived. The never list and the checks come before this step (`panel.panel_result`), and the owner's Yes rule `goal_merge`, the veto window,
+    the backup and the kill switch still follow it. Pure."""
+    both = all(isinstance(v, panel.Verdict) and v.verdict == panel.ACCEPT for v in (first, second))
+    return bool(both and isinstance(facts, dict) and facts.get("ci_green") is True and facts.get("mergeable") is True)
+
+
 def merge(root, number: int, builder: str, names, goal: str, task: str, *, shadow_file=shadow.RESULTS, run=shadow._code_run,
           gh=shadow._gh, head_of=_gh_head, do_merge=_gh_merge, sleep=time.sleep, veto_s=panel.VETO_MINUTES * 60,
           when=None, out=print, environ=None, post=None, seed=None, start_fix=False, run_fix=None, goal_fix=None,
@@ -494,7 +503,7 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
         return stop(word if result == panel.OWNER else "split", tell=True)
     cls = panel.classify(facts["paths"])
     latest = {r.get("pr"): r for r in shadow.read_rows(shadow_file)}
-    if not panel.shadow_gate_open(list(latest.values()), cls, needed, panelbackup.shadow_on(root)):
+    if not rows_waived(facts, first, second) and not panel.shadow_gate_open(list(latest.values()), cls, needed, panelbackup.shadow_on(root)):
         return stop("shadow_not_enough")
     try:
         answer, logged, why_gate = panel.ask_merge_full(root, goal, task, number, cls, when)

@@ -1,0 +1,4 @@
+date: 2026-12-27
+pr: 585
+what: G-0717x, the merge path (owner order 2026-12-27, e2e44: pull request 584 was green and accepted by both judges and never merged). The count of 20 matching shadow rows no longer holds a merge back when both judges accept the head and the checks are green and clean (`panelstep.rows_waived`); the owner's Yes rule, the veto window, the never list and the kill switch still hold. A green accepted pull request merges before any vote (`merge_green_first`); the CI wait and the merge step are not vote time (`off_vote_clock`). New `umwayi/mergewatch.py`: the merge watcher writes `.umwayi/merge-now.json` and says one line; with `panel_merges` off it says once for each head that the owner decides.
+tests: `tests/test_g0717x_merge_path.py`, `tests/test_panelstep.py`; fakes only, no network.
