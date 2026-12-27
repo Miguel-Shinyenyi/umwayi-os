@@ -753,9 +753,9 @@ def merge_cause(text) -> tuple:
     return cause, _gate_text(pick) if pick else ""
 
 
-def _finish_tool(proc):
-    """(exit code or None, error output) of a started tool, within MERGE_TIMEOUT_S and the repair time limit."""
-    end = time.monotonic() + MERGE_TIMEOUT_S
+def _finish_tool(proc, limit=None):
+    """(exit code or None, error output) of a started tool, within MERGE_TIMEOUT_S (or `limit` seconds, G-0714a) and the repair time limit."""
+    end = time.monotonic() + (MERGE_TIMEOUT_S if limit is None else min(float(limit), MERGE_TIMEOUT_S))
     while True:
         left, limit = end - time.monotonic(), time_left()
         if limit is not None:
@@ -781,14 +781,19 @@ def _finish_tool(proc):
         return None, b""
 
 
-def _run_test(module, worktree, environ):
+_NEARBY_BASE = {}  # G-0714a: (root, goal, task, base, modules) -> ids failing on the base, or None; once per task
+
+
+def _run_test(module, worktree, environ, limit=None):
     """G-0087: run one test module in the task's worktree, through `_spawn`. Returns (exit code or None, its error
-    output, where unittest writes its failure headers). The caller keeps test ids from it and nothing else."""
+    output, where unittest writes its failure headers). The caller keeps test ids from it and nothing else.
+    G-0714a: `module` may be a list of modules (one process for all of them) and `limit` a time cap in seconds."""
+    names = [module] if isinstance(module, str) else [str(m) for m in module]
     try:
-        proc = _spawn([sys.executable, "-B", "-m", "unittest", module], worktree, environ, stderr=subprocess.PIPE)
+        proc = _spawn([sys.executable, "-B", "-m", "unittest", *names], worktree, environ, stderr=subprocess.PIPE)
     except (OSError, ValueError):
         return None, b""
-    return _finish_tool(proc)
+    return _finish_tool(proc, limit)
 
 
 def _merge_main(worktree, environ):
@@ -5119,12 +5124,12 @@ class _Run:
         prompt = builder_prompt(self.packet, self.goal, self.task, self.branch, e.when(), nonce,
                                 mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
                                 rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(),
-                                own=self.own, test_command=_project_command(self.root), pins=self.task_pins())
+                                own=self.own, test_command=_project_command(self.root), pins=self.prompt_pins())
         prompt = self.with_research(prompt, last=True)  # G-0657: the stored research next to the brief; a builder is not refused for sources
         self.__dict__.setdefault("_redo_prompt", {})["builder"] = lambda: self.with_research(builder_prompt(  # G-0531: the same brief for a helper that takes over
             self.packet, self.goal, self.task, self.branch, e.when(), nonce, mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
             rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(), own=self.own, test_command=_project_command(self.root),
-            pins=self.task_pins()))
+            pins=self.prompt_pins()))
         res = self.start_role("builder", prompt)
         self.after_stop("builder", res)
         self.after_block(res)
@@ -5132,6 +5137,7 @@ class _Run:
         self.keep_builder_research(res)
         self.check_builder_report(res)
         self.scope_check()
+        self.nearby_tests()  # G-0714a: the tests nearest the change run before the tester; a test that passes on the base and fails here fails the try
 
     def keep_builder_research(self, res):
         """G-0682b: the builder's own `Research:` line (the last lines it printed) is stored as research of this goal's topic, so the
@@ -5163,6 +5169,112 @@ class _Run:
         except Exception:  # noqa: BLE001
             got = []
         self.__dict__["_pins"] = got
+        return got
+
+    def text_pins_now(self):
+        """G-0714a: the tests that still assert the old text of what the branch already removes or changes (`pinning.text_pins` on the diff since
+        the base), for the builder prompt of a try that has work on its branch. [] for a first build, with no worktree, or on any fault. Never raises."""
+        try:
+            from umwayi import nearby, pinning
+            if not nearby.enabled(os.environ) or self.worktree is None or not os.path.isdir(str(self.worktree)):
+                return []
+            if GIT.count_ahead(self.root, str(self.worktree), self.base) < 1:
+                return []
+            return pinning.text_pins(str(self.worktree), GIT.fix_diff(self.root, str(self.worktree), self.base))
+        except Exception:  # noqa: BLE001
+            return []
+
+    def prompt_pins(self):
+        """G-0714a: the file pins of the task and, for a try that has work on its branch, the text pins of that work, for the builder prompt."""
+        try:
+            return list(self.task_pins()) + self.text_pins_now()
+        except Exception:  # noqa: BLE001
+            return list(self.task_pins())
+
+    def nearby_tests(self):
+        """G-0714a (owner order 2026-12-27, PR 578: six tests that pinned a changed log line failed in CI): after the scope check, run the tests nearest
+        the change as ONE `python -m unittest` process (`umwayi.nearby.select`: the text pin tests, the tests that pin the changed files, the CI plan's
+        modules; at most CAP, never the full suite) with a time cap. A failing test that also fails on the base (run once per task, cached) is not counted;
+        one that passes there fails the try with the cause `nearby_tests` and its names in the Failure line. A run that ends on a logbook fault or a
+        timeout says nothing about the change: one line, no failed try. Never raises, except the end of the try."""
+        try:
+            from umwayi import goalpush, nearby, pinning, verdictwhy
+            if not nearby.enabled(os.environ) or self.worktree is None or not self.__dict__.get("own_diff"):
+                return
+            if _project_command(self.root) != anyproject.DEFAULT_TEST_COMMAND:
+                return
+            path = str(self.worktree)
+            if not os.path.isdir(os.path.join(path, "tests")) or time_left() == 0:
+                return
+            changed = [p for p in self.own_diff[2] if isinstance(p, str)]
+            diff = GIT.fix_diff(self.root, path, self.base)
+            text = pinning.text_pins(path, diff, max_pins=nearby.CAP)
+            own_tests = [p for p in changed if nearby.module_of(p)]
+            pins = [e["test"] for e in pinning.pinning_tests(path, changed, max_pins=nearby.CAP)]
+            plan = goalpush.nearby_plan(path)
+            modules, full = nearby.select(plan, [e["test"] for e in text], own_tests + pins,
+                                          exists=lambda m: os.path.isfile(os.path.join(path, *m.split(".")) + ".py"))
+            if not modules:
+                return
+            environ = tool_environ()
+            seconds = nearby.seconds()
+            why = " (the CI plan says FULL SUITE: only the tests that pin the task files and the old text ran)" if full else ""
+            self.say(nearby.LINE_NEARBY_RUN.format(goal=self.goal, task=self.task, n=len(modules), why=why))
+            code, err = _run_test(modules, path, environ, seconds)
+            if code == 0:
+                self.record_event(goallog.NEARBY_RUN_KIND, {"failed": 0})
+                return
+            word = "timeout" if code is None else ("log_fault" if any(n.encode() in (err or b"") for n in verdictwhy.LOGBOOK_BUSY_NEEDLES) else "")
+            if word:
+                self.record_event(goallog.NEARBY_RUN_KIND, {"failed": 0})
+                self.say(nearby.LINE_NEARBY_FREE.format(goal=self.goal, task=self.task, word=word))
+                return
+            names = [n for n in goalci.test_names(err or b"") if n.startswith("tests.")] or list(modules)[:goallog.MAX_CI_NAMES]
+            base_names = self.nearby_base(path, modules, environ, seconds)
+            bad = nearby.only_branch(names, base_names)
+            if len(bad) < len(names):
+                self.say(nearby.LINE_NEARBY_BASE.format(goal=self.goal, task=self.task, n=len(names) - len(bad)))
+            if not bad:
+                self.record_event(goallog.NEARBY_RUN_KIND, {"failed": 0})
+                return
+            shown = [n for n in bad if goallog.ci_name(n)][:goallog.MAX_CI_NAMES]
+            self.record_event(goallog.NEARBY_RUN_KIND, {"failed": 1})
+            self.say(nearby.LINE_NEARBY_FAILED.format(goal=self.goal, task=self.task, names=", ".join(shown) or "see the log"))
+            self.keep_why(["nearby tests failed on the branch and pass on the base: " + ", ".join(shown)])
+            err_line = goallog.publish_line(shown) if shown else None
+        except _Done:
+            raise
+        except Exception:  # noqa: BLE001  a check that cannot run never changes how a try ends
+            return
+        self.finish(nearby.CAUSE, error=err_line)
+
+    def nearby_base(self, path, modules, environ, seconds):
+        """G-0714a: the ids of the tests that fail when the same modules run on a git archive of the base, or None when the base cannot be made
+        (then every failing test counts). Run once per task: the answer is cached for the process by root, goal, task, base and modules."""
+        key = (str(self.root), self.goal, self.task, self.base, tuple(modules))
+        if key in _NEARBY_BASE:
+            return _NEARBY_BASE[key]
+        got = None
+        try:
+            import tarfile
+            import tempfile
+            if re.fullmatch(r"[0-9a-f]{40}", str(self.base or "")):
+                with tempfile.TemporaryDirectory(prefix="umwayi-base-") as tmp:
+                    tar, tree = os.path.join(tmp, "base.tar"), os.path.join(tmp, "tree")
+                    os.mkdir(tree)
+                    if _run_tool((*gg._PREFIX, path, "archive", "--format=tar", "--output", tar, self.base), path, environ) == 0:
+                        with tarfile.open(tar) as t:
+                            for m in t.getmembers():
+                                if (m.isfile() or m.isdir()) and not m.name.startswith("/") and ".." not in m.name.split("/"):
+                                    t.extract(m, tree)
+                        code, err = _run_test(list(modules), tree, environ, seconds)
+                        if code == 0:
+                            got = []
+                        elif code is not None:
+                            got = [n for n in goalci.test_names(err or b"") if n.startswith("tests.")] or list(modules)
+        except Exception:  # noqa: BLE001
+            got = None
+        _NEARBY_BASE[key] = got
         return got
 
     def check_builder_report(self, res):
@@ -7787,7 +7899,7 @@ class _FixRun(_Run):
         """G-0687e (item 4): the pins of the task's files with the test files of the failed CI tests of the fix packet first. Never raises."""
         try:
             from umwayi import pinning
-            return pinning.with_failed(self.root, self.task_pins(), (self.fix or {}).get("names"))
+            return pinning.with_failed(self.root, self.prompt_pins(), (self.fix or {}).get("names"))
         except Exception:  # noqa: BLE001
             return []
 

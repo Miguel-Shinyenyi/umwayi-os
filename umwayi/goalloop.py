@@ -4554,7 +4554,32 @@ def fallback_counts(root, since):
     return counts[goallog.STORY_FALLBACK_KIND], counts[goallog.SOURCE_NOTE_KIND]
 
 
-def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shadow=False, causes=None, opened=(), holders="", fallbacks=None):
+def nearby_counts(root, since):
+    """G-0714a: `(runs, failed)`, the `nearby_run` events of the task logs stamped at or after `since` (epoch seconds) and how many of them failed the try.
+    Reads only; an unreadable log counts as none."""
+    stamp, runs, failed = goallog._stamp(since), 0, 0
+    try:
+        goals = gs.list_goals(root)
+    except (UmwayiError, OSError):
+        return 0, 0
+    for goal in goals:
+        try:
+            tasks = gs.list_tasks(root, goal)
+        except (UmwayiError, OSError):
+            continue
+        for task in tasks:
+            try:
+                events = goallog.read(fsutil.read_regular(gs.events_path(root, goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
+            except (OSError, ValueError, UmwayiError):
+                continue
+            for e in events:
+                if isinstance(e, dict) and e.get("kind") == goallog.NEARBY_RUN_KIND and str(e.get("at")) >= stamp:
+                    runs += 1
+                    failed += 1 if (e.get("data") or {}).get("failed") == 1 else 0
+    return runs, failed
+
+
+def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shadow=False, causes=None, opened=(), holders="", fallbacks=None, nearby=None):
     """G-0615: the one line of a loop that ends having begun no task run: why no pull request can come from it.
     G-0652 (e2e30): the holds come first, with counts (answers, gap rows, plans that wait, halted goals). The clock is named only
     when nothing else holds: 22 minutes of held tasks were blamed on the 900 s floor."""
@@ -4580,8 +4605,16 @@ def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shado
         why.append(f"no build could start ({max(left, 0)} s left, a build needs {start_floor()} s)")
     if opened:  # G-0686c (R3-02, e2e34 line 734): a pull request came from this slice, so the line must not say "no PR"
         done = "Slice end: opened " + ", ".join(f"the pull request of goal {g} task {t}" for g, t in opened)
-        return done + ("; nothing more could start because: " + "; ".join(why) if why else ".") + _fallback_tail(fallbacks)
-    return "Slice end: no PR because: " + ("; ".join(why) or "no task could start") + _fallback_tail(fallbacks)
+        return done + ("; nothing more could start because: " + "; ".join(why) if why else ".") + _fallback_tail(fallbacks) + _nearby_tail(nearby)
+    return "Slice end: no PR because: " + ("; ".join(why) or "no task could start") + _fallback_tail(fallbacks) + _nearby_tail(nearby)
+
+
+def _nearby_tail(nearby):
+    """G-0714a: ` Nearby tests: N runs, M failed tries from them.` only when N is above 0."""
+    from umwayi import nearby as nb
+    runs, failed = nearby or (0, 0)
+    text = nb.tail(runs, failed)
+    return (" " + text) if text else ""
 
 
 def _fallback_tail(fallbacks):
@@ -4670,7 +4703,7 @@ def _slice_end(ctx, st):
         st.note_once(ctx, ("slice_end",), slice_end_text(st.started, _build_left(), asks, gaps, plans, halted, tuple(st.stops), gl._shadow_run(ctx),
                                                          causes=(true[0] if true else None), opened=opened_this_slice(ctx, st),
                                                          holders=(gapfeed.holders(ctx.root) if gaps else ""),
-                                                         fallbacks=fallback_counts(ctx.root, st.began)))  # G-0660: once per run, not once per loop process
+                                                         fallbacks=fallback_counts(ctx.root, st.began), nearby=nearby_counts(ctx.root, st.began)))  # G-0660: once per run, not once per loop process
     except Exception:  # noqa: BLE001 - a line of text never changes how the loop ends
         pass
 
