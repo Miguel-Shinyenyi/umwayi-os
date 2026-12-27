@@ -1127,7 +1127,8 @@ def seat_words(root, names, writers, off, limit, slice_out) -> dict:
             if n in off:
                 found[n] = "off"
             if n in slice_out:
-                found[n] = "exit_2"
+                from deploy import judgeslice
+                found[n] = judgeslice.cause_of(root, n) or "exit_2"  # G-0715j (E41-16): the cause the refusal line named, not always exit_2
             if n in limit:
                 found[n] = "usage_limit"
         from deploy import judgelog
@@ -1263,6 +1264,7 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
     from deploy import judgelimit, judgeslice
     from umwayi import roleseats as _rs
     gone = judgelimit.out_today(root) | _rs.draw_gone(root, "judge") | judgeslice.out_slice(root) | judgeprime.hold_due(root, names, out=_say_line)  # G-0707a: the one bench decider (platform limit, route pause); G-0446: a judge at its usage limit today is not drawn; G-0453: nor one that is out for the slice; G-0618: nor one held out after a refusal
+    gone = gone | judgeslice.silent_on(root, key)  # G-0715j (E41-02, E41-03): a judge silent on this subject in this slice is not seated on it again
     off = switched_off(root, names)  # G-0557: a row whose own switch is off is not drawn
     try:  # G-0647 (e2e29: u-droid was drawn right after its probe said not signed in): an agent with a live readiness mark is not drawn
         from umwayi import roleseats
@@ -1334,10 +1336,18 @@ LINE_SAME_PLATFORM = (SAME_PLATFORM_START + "%s, so two judges of the helper %s 
                       "run one model, a split is a wait.")  # G-0709p2 (G-0402 ask 4), G-0710c
 
 
-def _closed_for_judges(root, names) -> set:
+import contextvars
+
+SUBJECT = contextvars.ContextVar("judge_subject", default="")  # G-0715j: the subject of the vote whose seats are drawn again (`panelstep._revote`)
+
+
+def _closed_for_judges(root, names, subject="") -> set:
     """The names that may not judge now (writers, usage limits and platform limits, held out, switched off, not ready): one place for `judges_fallback`,
     `reseat_fallback` and `no_seat_text`."""
     closed = writers_of(root, names) | _limit_names(root, names) | switched_off(root, names)
+    if subject or SUBJECT.get():  # G-0715j (E41-02, E41-03): the judges silent on this subject in this slice
+        from deploy import judgeslice
+        closed |= judgeslice.silent_on(root, subject or SUBJECT.get())
     try:
         from umwayi import roleseats
         closed |= set(roleseats.not_ready(root)) | roleseats.draw_gone(root, "judge")  # G-0707a
@@ -1346,7 +1356,7 @@ def _closed_for_judges(root, names) -> set:
     return closed
 
 
-def judges_fallback(root, builder, names, key="", out=None):
+def judges_fallback(root, builder, names, key="", out=None):  # G-0715j: `key` also names the subject whose silent judges stay out
     """G-0705k (E37-15: six queue rows went to the owner with `no panel could be seated` in shadow mode, where there is no owner): two free seats
     of the SAME roster when `judges_for` found no two helpers. Two helpers first, else two agents of one helper; closed seats as
     `reseat_fallback` (builder, writers, out of usage or at a platform limit, held out, switched off, not ready, helper not in `judge_pool()`).
@@ -1355,7 +1365,7 @@ def judges_fallback(root, builder, names, key="", out=None):
     which rule it fell back to (`out`)."""
     names = list(names)
     plats = platforms_of(root, names)
-    closed = _closed_for_judges(root, names)
+    closed = _closed_for_judges(root, names, key)
     pool = judge_pool()
     free = [(n, p) for n, p in zip(names, plats) if n != builder and n not in closed and p is not None and p in pool]
     if len(free) < 2:
@@ -1617,7 +1627,7 @@ def _limit_names(root, names=()) -> set:
     return judgelimit.out_today(root) | judgeslice.out_slice(root) | judgeprime.hold_due(root, names, out=_say_line) | roleseats.draw_gone(root, "judge")  # G-0707a: the one decider (platform limit, route pause, cooling)
 
 
-def reseat_next(root, builder, names, roles: panel.Roles, silent: str):
+def reseat_next(root, builder, names, roles: panel.Roles, silent: str, subject=""):
     """The next member of the panel's list that can sit in for a judge that stayed silent, or None. It is of another
     platform than the silent judge and than the judge that answered, so the vote stays one of two different helpers;
     it is not the author, not a seated judge, not an agent that writes and not a judge at its usage limit today, and its
@@ -1626,6 +1636,9 @@ def reseat_next(root, builder, names, roles: panel.Roles, silent: str):
         order = list(names)
         plats = platforms_of(root, order)
         writers = writers_of(root, order) | _limit_names(root, order) | switched_off(root, order)  # G-0446: a judge at its limit today does not sit in; G-0557: nor a row whose switch is off
+        if subject or SUBJECT.get():  # G-0715j (E41-02, E41-03): nor a judge that was silent on this subject in this slice
+            from deploy import judgeslice
+            writers = writers | judgeslice.silent_on(root, subject or SUBJECT.get())
         try:  # G-0677p (e2e32: u-droid, u-cursor and u-grok sat in while out of usage): a readiness mark or a usage limit of the roles also closes a seat
             from umwayi import roleseats
             writers = writers | (set(roleseats.not_ready(root)) | roleseats.draw_gone(root, "judge")) & set(order)  # G-0707a
@@ -1654,19 +1667,19 @@ def reseat_next(root, builder, names, roles: panel.Roles, silent: str):
     return None
 
 
-def _reseated(root, builder, names, roles: panel.Roles, silent: list):
+def _reseated(root, builder, names, roles: panel.Roles, silent: list, subject=""):
     """`roles` with every silent seat given to the next judge of another platform. A seat with no such judge stays."""
     judges = list(roles.judges)
     for pos, name in enumerate(judges):
         if name in silent:
-            seat = reseat_next(root, builder, names, panel.Roles(roles.builder, tuple(judges), False, roles.reserve), name)
+            seat = reseat_next(root, builder, names, panel.Roles(roles.builder, tuple(judges), False, roles.reserve), name, subject)
             if seat is not None:
                 judges[pos] = seat
     import dataclasses
     return _same_voice(root, dataclasses.replace(roles, judges=tuple(judges)))  # G-0711d: the flag follows the judges that now sit
 
 
-def reseat_fallback(root, builder, names, roles: panel.Roles, silent: str):
+def reseat_fallback(root, builder, names, roles: panel.Roles, silent: str, subject=""):
     """G-0705k (E37-10, E37-08; quorum degradation as a scheduler does it: fewer seats, the same rule, then wait). Used after `reseat_next` found
     no judge of another helper. G-0710c: the SHORT case: the next seat of the SAME roster that is free is any other agent, of a helper that is
     drawn already or not (the author's helper too), a helper of `judge_pool()`: an agent of a helper not seated in the vote first (G-0712a), then the agent that held a judge seat longest ago. Closed as
@@ -1675,7 +1688,7 @@ def reseat_fallback(root, builder, names, roles: panel.Roles, silent: str):
     try:
         order = list(names)
         plats = platforms_of(root, order)
-        closed = _closed_for_judges(root, order)
+        closed = _closed_for_judges(root, order, subject)
         pool = judge_pool()
         seated = [j for j in roles.judges if j != silent]
         from umwayi import rolerotation
@@ -1690,13 +1703,13 @@ def reseat_fallback(root, builder, names, roles: panel.Roles, silent: str):
         return None
 
 
-def reseated_fallback(root, builder, names, roles: panel.Roles, silent: list):
+def reseated_fallback(root, builder, names, roles: panel.Roles, silent: list, subject=""):
     """G-0705k: `roles` with every silent seat that `_reseated` could not fill given to `reseat_fallback`. Seats are given one at a time, so
     two silent judges never get the same agent."""
     judges = list(roles.judges)
     for pos, name in enumerate(judges):
         if name in silent:
-            seat = reseat_fallback(root, builder, names, panel.Roles(roles.builder, tuple(judges), False, roles.reserve), name)
+            seat = reseat_fallback(root, builder, names, panel.Roles(roles.builder, tuple(judges), False, roles.reserve), name, subject)
             if seat is not None:
                 judges[pos] = seat
     import dataclasses
@@ -1924,6 +1937,8 @@ def vote(root: str, number: int, roles: panel.Roles, run=_code_run, nonce=lambda
                                      scope_note or "") if x)  # G-0694c
         reply = run(root, agent, judge_prompt(number, n, others, diff, goals, extra or None, context))
         v, how = panel.parse_lenient(reply, n)
+        if panel.read_accept(v, how):  # G-0715j (E41-13): a word read as an accept is never an accept: the judge is silent
+            return None
         if how == "unclear" and any(w in reply.lower() for w in LIMIT_WORDS):
             return None  # a reply with limit words and no verdict is a limit: the judge is silent, not a reject
         return v

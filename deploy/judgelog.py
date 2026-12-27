@@ -128,10 +128,11 @@ def unasked_lines(root) -> list:
 LINE_LOCK_BUSY = "Panel judge %s: the run lock was busy twice (%s s), so it was not asked. This is no verdict and no fault, and no mark is written."  # G-0677p
 UNAVAILABLE = ("usage_limit", "refused", "catalog_not_ready", "no_login", "no_model", "bad_args", "timed_out")
 # G-0702d (E36-02: u-codex rejected queue decisions with `unsafe` and no reason, one split vote after another): a reject with one of these codes needs a reason.
-REASON_CODES = ("unsafe", "not_the_goal")
+REASON_CODES = ("unsafe", "not_the_goal", "unclear")  # G-0715j (E41-11, E41-37): a reject that says only `unclear` and gives no reason is no decision either
 REASON_REMINDER = ("Your last reply rejected with no reason. Reply again with the same verdict line as before, and as the last line "
                    "`reason: why`, one sentence of at most 200 characters, naming the fact or file that decides it.")
 LINE_REASON_ASK = "Panel judge %s: reject (%s) without a reason, asking once more for the reason."
+LINE_NEVER_ACCEPT = "Panel judge %s: no verdict line, its words are never read as an accept."  # G-0715j (E41-13)
 LINE_NO_REASON = "Panel judge %s: reject without a reason, counted as unclear, another helper is asked in its place"
 ONE_WORD = "Answer with exactly one word: accept or reject, then a reason word."
 GAVE_NOTHING = "Judge gave nothing usable."  # `panel.parse_lenient` reads it as a reject with the code unclear
@@ -208,6 +209,7 @@ class JudgeLog:
             if isinstance(root, (str, bytes)) or hasattr(root, "__fspath__"):
                 if self.bad.get(agent) is True:
                     if judgeslice.fail(root, agent, immediate=agent in self.hard):
+                        judgeslice.note_cause(root, agent, "usage_limit" if agent in self.limited else "exit_2")  # G-0715j (E41-16): one cause for the refusal line and the seat line
                         self.out(judgeslice.LINE % agent)
                         if agent in self.timed and judgelimit.mark(root, agent, until=int(time.time()) + TIMEOUT_OUT_S, now=time.time()):
                             self.out(LINE_TIMEOUT_OUT % agent)  # G-0681d (N7-C4): out for the slice by the old rule (two in a row); the next slice keeps it out 30 minutes
@@ -237,6 +239,9 @@ class JudgeLog:
         try:
             if self.last.get(agent) is not None and agent not in self.silent and (agent in self.retried or agent in self.one_word):
                 judgeslice.remember_shape(root, agent, "reminder")  # G-0681d (N7-C3): it answered only after a repair
+            if self.last.get(agent) is None and agent not in self.busy and (agent in self.silent or agent in self.timed or agent in self.slow
+                                                                              or agent in self.unavailable):
+                judgeslice.note_silent(root, agent, self.subject)  # G-0715j (E41-02, E41-03): not seated on this subject again in this slice
             if agent in self.noreason:  # G-0705k (E37-16, e2e37: u-codex benched for an hour after three reasonless rejects): an answer, so the silent count starts again
                 judgeslice.answered(root, agent)
             elif agent in self.silent:
@@ -396,7 +401,7 @@ class JudgeLog:
         found = _NONCE.findall(prompt) if isinstance(prompt, str) else []
         if not found or not self.retry:
             return text
-        if panel.parse_lenient(text, found[-1])[1] in ("strict", "read"):
+        if self._usable(text, found[-1]):
             return text
         if self.bad.get(agent) is True and agent in self.retried:  # G-0453: a run with a non-zero exit was asked once more already (the shape ask): no one word ask, the seat stays silent
             return text
@@ -416,9 +421,15 @@ class JudgeLog:
         if agent in self.unavailable:
             self.last[agent] = None
             return said if isinstance(said, str) else ""
-        if panel.parse_lenient(said, found[-1])[1] in ("strict", "read"):
+        if self._usable(said, found[-1]):
             return said
         return self._abstain(agent)
+
+    @staticmethod
+    def _usable(text, nonce) -> bool:
+        """G-0715j (E41-13): a well formed line, or a verdict word read from the reply that is a reject. A word read as an ACCEPT is not usable."""
+        v, how = panel.parse_lenient(text, nonce)
+        return how == "strict" or (how == "read" and not panel.read_accept(v, how))
 
     def _not_ready(self, agent, why, reply="", code=None) -> bool:
         """G-0575: the readiness record (`roleseats.mark_not_ready`) of a judge whose run showed a fact the same ask will meet again. A fault here never changes the vote."""
@@ -473,6 +484,9 @@ class JudgeLog:
         try:
             found = _NONCE.findall(prompt) if isinstance(prompt, str) else []
             v, how = panel.parse_lenient(text, found[-1]) if (found and isinstance(text, str)) else (None, "silent")
+            if panel.read_accept(v, how):  # G-0715j (E41-13): no verdict line and an accept only read from the words: it is no accept; the same asks as for no verdict word
+                self.out(LINE_NEVER_ACCEPT % agent + self._on())
+                v, how = panel.Verdict(panel.REJECT, ("unclear",), panel.UNCLEAR_LINE), "unclear"
             if v is not None and v.verdict in ("accept", "reject") and how == "strict":
                 self.last[agent] = v
                 self.bad[agent] = False  # G-0453

@@ -23,6 +23,7 @@ from umwayi import clienable, fsutil, headroom, limitwindows, probecount, rolero
 from umwayi.errors import UmwayiError
 
 KINDS = ("builder", "tester", "guide")
+JUDGE = "judge"  # G-0715j (E41-12): a seat of its own: the judge pool is every agent that can start as a reader and does not write (the tester rule, Muse included)
 HELPERS = ("claude-code", "muse", "opencode") + tuple(routeplatform.BUILT) + tuple(routeplatform.TRIAL)
 LIMIT_FILE = ".umwayi/judges-at-limit.json"
 HELPER_FILE = ".umwayi/helpers-at-limit.json"  # G-0448: the helpers (platform words) whose every free model is used up, and the day
@@ -320,9 +321,11 @@ def draw_gone(root, kind, now=None, loaded=None) -> set:
 def fits(agent, kind) -> bool:
     """True when this agent may hold a seat of `kind` (the table above)."""
     plat = getattr(agent, "platform", None)
-    if plat not in HELPERS or kind not in KINDS:
+    if plat not in HELPERS or kind not in (*KINDS, JUDGE):  # G-0715j (E41-12, Q-1659, Q-1663): `judge` was no kind, so `eligible(root, "judge")` was always empty and the roster never grew past projects.json
         return False
     writes = bool(getattr(agent, "writes", False))
+    if kind == JUDGE:
+        return plat not in routeplatform.NO_READ_ONLY and not writes
     if kind == "builder":
         if getattr(agent, "read_only", False) is True:  # G-0576: a reader row of the Bedrock OpenCode route
             return False
