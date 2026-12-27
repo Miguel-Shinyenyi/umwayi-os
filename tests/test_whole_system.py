@@ -943,8 +943,8 @@ class GoalWholeSystemTests(unittest.TestCase):
         self.assertIn("Supervisor: alive", text)
         self.assertNotIn(SENTINEL, text)
         rc, _out, _err = w.finish(p)
-        self.assertEqual(rc, 2)  # G-0716p (E42-55): umwayi commits the exit 0 work it finds in the tree, and the scope check then fails the task (README.md is outside its scope)
-        self.assertEqual(w.state(goal), ("failed", "scope"))
+        self.assertEqual(rc, 2)  # the builder made no commit and README.md is outside its scope, so umwayi commits nothing (G-0716u): failed (outcome), as before PR 582
+        self.assertEqual(w.state(goal), ("failed", "outcome"))
         self.end_checks()
 
     # ---- pitfall 4: one malformed log line stalling the log

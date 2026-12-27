@@ -1022,6 +1022,14 @@ class _Git:
         except (ValueError, UmwayiError):
             return False
 
+    def commit_paths(self, root, path, branch, paths):
+        """G-0716u (G-0410 note 3): the supervisor commits exactly `paths` (an exit 0 builder's in scope files), not the whole tree. True if it did."""
+        from umwayi import goalcommit  # late
+        try:
+            return goalcommit.commit_paths(root, path, branch, paths, exit0=True)
+        except (ValueError, UmwayiError):
+            return False
+
     def branch_tip(self, root, branch):
         """G-0037: the commit an existing task branch points to (`rev-parse --verify --quiet refs/heads/BRANCH`), or None
         when the branch does not exist or the answer is not a commit name."""
@@ -2010,6 +2018,28 @@ def _scope_of(run):
     """G-0714a: the packet's files plus the test files that hold the changed text; a stand in for a run (a test double) with no such method keeps the packet's files."""
     method = getattr(run, "scope_files", None)
     return method() if callable(method) else tuple(getattr(getattr(run, "packet", None), "files", ()) or ())
+
+
+def exit0_commit_paths(run, entries):
+    """G-0716u (G-0410 note 3): the paths of `entries` ((code, path) pairs of `git status`) that an exit 0 supervisor commit may take: in the packet's
+    scope, not protected, not the loop's own files, not a `.env` file, and not a credential shaped name (`giveup._SECRET_PATH`) unless the packet
+    lists that exact file. Pure."""
+    files, own = _scope_of(run), tuple(getattr(run, "own", None) or ())
+    listed = {f for f in (getattr(getattr(run, "packet", None), "files", ()) or ()) if isinstance(f, str)}
+    keep = []
+    for entry in entries:
+        try:
+            code, rel = entry
+        except (TypeError, ValueError):
+            continue
+        if not (isinstance(rel, str) and rel.isprintable() and isinstance(code, str)) or "U" in code or code in ("AA", "DD"):
+            continue
+        if gg.is_noise(rel) or gp.scope_violations([rel], files, own=own):
+            continue
+        if rel.rsplit("/", 1)[-1].startswith(".env") or (giveup.is_secret(rel) and rel not in listed):
+            continue
+        keep.append(rel)
+    return keep
 
 
 def _allowed_of(run, refresh=False):
@@ -5990,12 +6020,21 @@ class _Run:
         """G-0716p (E42-55, e2e42 G-M0154 try 2: u-bedrock-opencode-qwen-next ended exit 0 with 2 changed paths and no commit, `umwayi commits for this
         platform: no`; the try failed as no_commit and counted, and the work went to a WIP commit only after): when the builder's last run ended with exit
         code 0 (not a usage limit) and left changes in the tree, the supervisor commits them as for a platform it commits for. The commit is no pass:
-        the scope check, the recorded checks and the tester run on it as on any other work. True when a commit was made. Never raises."""
+        the scope check, the recorded checks and the tester run on it as on any other work. G-0716u (G-0410 note 3): it commits NAMED paths only (the
+        task's scope, never a protected file, a file of the loop's own such as `.umwayi`, a `.env` file or a credential shaped name unless the packet
+        lists that exact file); a path left out stays in the tree and the try ends `tree_not_clean`, so nothing outside the scope is ever in a commit.
+        True when a commit was made. Never raises."""
         try:
             began = self.__dict__.get("_last_run", {}).get("builder")
-            if began is None or began[1].code != 0 or _exit_class_of(began[1]) == "usage_limit" or not git.status(root, path):
+            if began is None or began[1].code != 0 or _exit_class_of(began[1]) == "usage_limit":
                 return False
-            return bool(git.commit_for_builder(root, path, self.branch))
+            entries = git.status(root, path)
+            if not entries:
+                return False
+            keep = exit0_commit_paths(self, entries)
+            if not keep or len(keep) > 200:
+                return False
+            return bool(git.commit_paths(root, path, self.branch, keep))
         except Exception:  # noqa: BLE001  a doubt keeps the old path: no_commit
             return False
 

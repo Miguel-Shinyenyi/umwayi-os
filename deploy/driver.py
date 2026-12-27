@@ -1619,6 +1619,20 @@ class Driver:
                 zero.append("Open questions")
         except Exception:  # noqa: BLE001
             pass
+        try:  # G-0716u (guide G-0410 note 4): the tasks that ended tries on a free rule block, so a loop on one block shows (nothing is printed for 0)
+            from umwayi import goalfix
+            said = goalfix.free_blocks_line(self.root)
+            if said:
+                lines.append(said)
+        except Exception:  # noqa: BLE001
+            pass
+        try:  # G-0716u (guide G-0410 note 7): a judge start that agent run refused by a rule (no owner row is filed for it), counted in the slice file
+            from deploy import judgeslice
+            refused = judgeslice.tallies(self.root).get("rule_refused", 0)
+            if refused > 0:
+                lines.append(f"Refused judge starts: {refused} (a rule refused the start of a judge run; no owner row is filed).")
+        except Exception:  # noqa: BLE001
+            pass
         if zero:
             lines.append(LINE_ZERO % ", ".join(zero))
         total = int(self._loop_total)
