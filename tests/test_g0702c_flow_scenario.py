@@ -13,6 +13,7 @@ e2e36 never saw the flow: every goal had one task, no goal combined, no two unre
      step is the sync: `0 sent back` and the leaf stays queued for ever.
 
 Helpers are the made up ones of the flow test; no network, no real helper CLI."""
+import datetime
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -90,7 +91,7 @@ class Scenario(flow.FlowCase):
             return {"stopped": "", "line": "ok"}
         with mock.patch.object(maingoal, "_resolve_auto", return_value=(["g"], ["g", "j1", "j2"], "agents")), \
                 mock.patch("deploy.shadow.judges_for", return_value=SimpleNamespace(judges=["j1", "j2"])), mock.patch.object(maingoal, "grow", grow):
-            result = maingoal.grow_due(self.root, when="2026-12-26", out=said.append, make_tree=True)
+            result = maingoal.grow_due(self.root, when=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"), out=said.append, make_tree=True)  # the logbook never takes a date before its last entry, so the real day
         self.assertTrue(result["ran"], said)  # old code: "the goal tree still has open leaves"
         self.assertIn("Main goal: leaf 1.2 vetted again (count 1 of 3), now vetted.", said)
 
