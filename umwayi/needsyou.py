@@ -48,7 +48,7 @@ OWNER, PANEL, MECHANICAL = "owner only", "panel vote", "loop"
 # G-0681b: in shadow mode (no user) these OWNER causes are a gap row, not a wait for a person: a config fault of a helper or a route (the gap row
 # allows nothing: no allow flag is set by it) and a worktree left over. The rest of OWNER stays: money, a key, a security control, a guard file,
 # a closed pull request. `gapfeed.SHADOW_CAUSES` is a subset (a test pins it).
-SHADOW_ROUTED = ("helper_denied", "agent_exit_64", "worktree_cap", "worktree_not_made", "agent_cannot_be_gated")  # G-0702g (E36-19): a worktree the loop could not make is a gap, not a person's choice
+SHADOW_ROUTED = ("helper_denied", "agent_exit_64", "worktree_cap", "worktree_not_made", "agent_cannot_be_gated", "self_limit")  # G-0716m: self_limit; G-0702g (E36-19): a worktree the loop could not make is a gap, not a person's choice
 # cause word -> (who answers, what the answer is, why that who). Every cause that moves a task to `needs owner` has a row:
 # `test_g0437` pins that, so a new cause cannot wait on the owner without a decision here.
 TABLE = {

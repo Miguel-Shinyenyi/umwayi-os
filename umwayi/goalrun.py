@@ -60,7 +60,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from umwayi import agentresults, agents, anyproject, budget, fsutil, goalbudget, loopspend, goaldocs, goalfix as gf, goalgit as gg, goallog
-from umwayi import aiderbedrock, diligence, goalci, goalclaim
+from umwayi import aiderbedrock, diligence, giveup, orient, goalci, goalclaim
 from umwayi import goalpacket as gp
 from umwayi import goalstate as gs, goalwatch as gw, goalwhy, goalworktree
 from umwayi import enforce, failurectx, guardask, handover, kill, logbook, panel, refusalnote, routeplatform, rules, runlock, scribe, seats, taskqueue, units, usagepause, watched
@@ -1739,6 +1739,7 @@ def task_card(role, own, mode, rules_lines):
                          "never change them: " + ", ".join(gp.PROTECTED) + ".")
     else:
         lines.append("Scope: you change no file. A change to any file fails the task.")
+    lines.append(giveup.EXIT_LINE)  # G-0716m: every restriction above carries its exit path
     lines.extend(rules_lines)
     return lines
 
@@ -1865,7 +1866,7 @@ def tester_prompt(packet, branch, tip, nonce, mode="", own=(), rules=(), diff=No
     from umwayi import pinning  # G-0687a: at most five named modules, never a suite
     lines += [s for s in (pinning.tester_section(pins),) if s]
     lines += [_tester_test_scope(test_command), *own_files_line(own), diligence.block("tester").rstrip("\n"),
-              "If you cannot tell, say unclear.",
+              "If you cannot tell, say unclear and add a `Tried: OPTION; OPTION` line that names what you tried.",
               'Print exactly one last line: UMWAYI-RESULT <nonce> {"checks":[{"n":1,"verdict":"pass","evidence":"..."}]} '
               "with one entry for each number above, the verdict pass, fail or unclear, and evidence of 5 to 300 "
               "characters.", "Nonce: " + nonce]
@@ -5374,12 +5375,16 @@ class _Run:
             self.packet, self.goal, self.task, self.branch, e.when(), nonce, mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
             rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(), own=self.own, test_command=_project_command(self.root),
             pins=self.prompt_pins()))
+        self.say(f"Goal {self.goal} task {self.task}: " + orient.LINE_OPTIONS % "builder")  # G-0716m
+        prompt = giveup.ensure_exit(prompt)  # G-0716m: a restriction in the brief never goes out without its exit path
+        self.say(f"Goal {self.goal} task {self.task}: " + giveup.LINE_BRIEF % "of the task card")
         res = self.start_role("builder", prompt)
         self.after_stop("builder", res)
         self.after_block(res)
         self.after_exit(res)
         self.keep_builder_research(res)
         self.check_builder_report(res)
+        self.check_builder_options(res)  # G-0716m: options before cannot (a report that says cannot, a NEED line)
         self.scope_check()
         self.nearby_tests()  # G-0714a: the tests nearest the change run before the tester; a test that passes on the base and fails here fails the try
 
@@ -5600,6 +5605,71 @@ class _Run:
         if refuse:
             self.record_event(goallog.SOURCE_REFUSED_KIND, {"n": self.story_refusals(goallog.SOURCE_REFUSED_KIND) + 1})
             self.finish("no_research_source", error=_part_error_line("report", "no stored research id cited"))
+
+    def check_builder_options(self, res):
+        """G-0716m (owner order 2026-12-27: agents weigh options before they report cannot). Two checks of the builder's last lines, once per
+        try. A `NEED: read PATH` line is answered by the panel at once (`giveup.answer`): one file, read only, for this run, put in ONE more
+        prompt in the same try. A report that says cannot with no `Tried:` and `Need:` lines gets ONE more prompt (as `source_reask` does for
+        Sources); a second miss is noted, never a failed try. A report that gave the options, or a NEED, files a `self_limit` gap row when an
+        option existed. Never raises and never fails the try."""
+        try:
+            if self.__dict__.get("_options_done"):
+                return
+            tail = "\n".join(str(x) for x in list(getattr(getattr(res, "reader", None), "tail", []) or []))
+            needs = giveup.parse_needs(tail)
+            ok, why = giveup.check(tail)
+            if not needs and ok:
+                return
+            self.__dict__["_options_done"] = True
+            who = self.builder_now()
+            head = f"Goal {self.goal} task {self.task}: "
+            today = self.env.when()[:10]
+            if needs:
+                decision, line, text = giveup.answer(self.root, self.goal, self.task, who, needs[0], today, environ=os.environ)
+                self.say(head + line)
+                if decision == "grant":
+                    again = _Run.options_reask(self, giveup.grant_prompt(self.goal, self.task, needs[0][1], text))
+                    tail = "\n".join(str(x) for x in list(getattr(getattr(again, "reader", None), "tail", []) or [])) or tail
+                self._options_gap(tail, needs[0], today)
+                return
+            self.say(head + giveup.LINE_NO_TRIED % who)
+            again = _Run.options_reask(self, giveup.reask_prompt(self.goal, self.task, why))
+            tail2 = "\n".join(str(x) for x in list(getattr(getattr(again, "reader", None), "tail", []) or []))
+            if again is not None and giveup.check(tail2)[0] and giveup.says_cannot(tail2):
+                self.say(head + giveup.LINE_FOUND % (giveup._line(giveup._NEED_LINE, tail2)[:80]))
+                self._options_gap(tail2, None, today)
+            else:
+                self.say(head + giveup.LINE_UNSHOWN % who)
+                self._options_gap(tail, None, today, unshown=True)
+        except _Done:
+            raise
+        except Exception:  # noqa: BLE001  a check of the options never stops the try
+            return
+
+    def _options_gap(self, tail, need, today, unshown=False):
+        """The `self_limit` gap row of one try, when an option existed (or none was shown). Names and fixed words only."""
+        from umwayi import gapfeed
+        tried, said_need = giveup._line(giveup._TRIED, tail), giveup._line(giveup._NEED_LINE, tail)
+        existed = unshown or giveup.option_existed(tried, need)
+        if existed:
+            row = gapfeed.feed_self_limit(self.root, self.goal, self.task, today, tried, said_need or (f"{need[0]} {need[1]}" if need else ""), existed)
+            if row:
+                self.say(f"Goal {self.goal} task {self.task}: " + giveup.LINE_GAP % (self.goal, self.task, "yes"))
+
+    def options_reask(self, prompt):
+        """G-0716m: the one more prompt of `check_builder_options`, run as `source_reask` runs its own. None when it could not run."""
+        try:
+            again = self.start_role_again("builder", prompt)
+        except _Done:
+            raise
+        except Exception:  # noqa: BLE001
+            return None
+        if again is None:
+            return None
+        self.after_stop("builder", again)
+        self.after_block(again)
+        self.after_exit(again)
+        return again
 
     def say_no_source(self, refuse):
         """The refusal line of a builder report with no research id, and the note after `SOURCE_REFUSALS_MAX` refused tries. Never raises."""
@@ -6599,6 +6669,7 @@ class _Run:
         prompt = self.with_research(prompt)  # G-0657
         before = self.tree_mark()
         self.__dict__.setdefault("_redo_prompt", {})["tester"] = lambda: prompt  # G-0531: the tester that takes over after a limit reads the same brief
+        self.say(f"Goal {self.goal} task {self.task}: " + orient.LINE_OPTIONS % "tester")  # G-0716m
         res = self.start_role("tester", prompt)
         self.after_stop("tester", res)
         if self.tree_mark() != before or self.tip_moved():

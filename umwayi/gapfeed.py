@@ -68,6 +68,7 @@ FIX = {
     "failed_looping": "re-plan the task smaller so a helper does not repeat itself",
     "failed_timeout": "re-plan the task smaller so it ends in time",
     "failed_outcome": "re-plan the task so its result is clear",
+    "self_limit": "show which option was tried before the helper reports cannot, or grant the read it asked for",  # G-0716m
 }
 # the failed reasons that become a gap; `budget` and `readonly` are the owner's (money, the rules) and are not fed back
 FAILED_REASONS = tuple(w[len("failed_"):] for w in FIX if w.startswith("failed_"))
@@ -80,7 +81,8 @@ FAILED_REASONS = tuple(w[len("failed_"):] for w in FIX if w.startswith("failed_"
 # G-0687d (owner, chat 2026-12-26): `worktree_cap` is NOT here any more. A task held by the cap of eight trees is not a gap in umwayi: the loop's sweep
 # gives trees back and `goalloop._requeue_capped` queues the task again. A row would hold a gap slot for a wait that clears itself (`cap_held`).
 SHADOW_CAUSES = {"helper_denied": "config", "agent_exit_64": "config", "worktree_not_made": "config",
-                 "agent_cannot_be_gated": "config"}  # G-0702g (E36-19): worktree_not_made added; Q-1439: a gate that said no is a gap row too
+                 "agent_cannot_be_gated": "config",
+                 "self_limit": "config"}  # G-0716m: a helper that reported cannot with an option left is a gap in umwayi, not the owner's  # G-0702g (E36-19): worktree_not_made added; Q-1439: a gate that said no is a gap row too
 
 
 def cap_held(root, goal, task) -> bool:
@@ -708,6 +710,33 @@ def feed_cost(root, goal, task, when):
         row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
         if added:
             say("Gap queued: %s for goal %s task %s (reason %s)" % (row.id, goal, task, COST_WORD))
+            return row.id
+        return None
+    except Exception:  # noqa: BLE001  the loop never stops for a feed back
+        return None
+
+
+SELF_LIMIT_WORD = "self_limit"
+
+
+def feed_self_limit(root, goal, task, when, tried, need, existed):
+    """G-0716m (owner order 2026-12-27): a helper reported cannot (or asked with `NEED:`) while an option existed. One queue task row (reason
+    `self_limit`) asks goal creation to put the option or the narrow read in the prompt or the brief. The row carries the helper's `Tried:` and
+    `Need:` lines, cut and scrubbed, so the panel judge can say whether an option existed. It grants nothing. One row per task. Returns the
+    row id or None (not shadow mode, a bad id). Never raises."""
+    try:
+        if not (isinstance(goal, str) and _ID[0].match(goal) and isinstance(task, str) and _ID[1].match(task) and shadow_on_root(root)):
+            return None
+        text = "%s %s %s: %s" % (goal, task, SELF_LIMIT_WORD, FIX[SELF_LIMIT_WORD])
+        if len(text) > taskqueue.MAX_TITLE or "|" in text or MARK in text or closed_gap(root, text):
+            return None
+        from umwayi import scribe
+        shown = [scribe.clean_line(x, root) or "(dropped)" for x in (("Tried: " + str(tried)[:150]) if tried else "Tried: (none shown)", "Need: " + str(need)[:150])]
+        detail = ("Option existed: %s (proxy; the panel judge confirms from Tried and Need). %s. %s. Plan this gap as a task. Answering this "
+                  "queue item starts nothing." % ("yes" if existed else "no", shown[0], shown[1]))
+        row, added = taskqueue.add_row(root, "task", text, detail[:taskqueue.MAX_RECOMMENDATION], when, True)
+        if added:
+            say("Gap queued: %s for goal %s task %s (reason %s)" % (row.id, goal, task, SELF_LIMIT_WORD))
             return row.id
         return None
     except Exception:  # noqa: BLE001  the loop never stops for a feed back
