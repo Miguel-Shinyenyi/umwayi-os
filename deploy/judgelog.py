@@ -203,6 +203,20 @@ class JudgeLog:
         self.bad = {}  # G-0453: judge -> True when its last call ended with a non-zero exit and no verdict, False when it answered
         self.timed = set()  # G-0666b: judges whose last run ended in a timeout (the error class or the exit class), the only runs the results table calls `timeout`
 
+    def _repair_session(self, root, agent) -> None:
+        """G-0717z (E44-17): a judge whose run ended on `session_corrupt` gets a new session: its record moves to the next generation and the damaged session folder
+        is renamed aside (`helpersession.repair_corrupt`). One line. Never raises, never deletes."""
+        try:
+            if self.why_word.get(agent) != "session_corrupt" or not (isinstance(root, (str, bytes)) or hasattr(root, "__fspath__")):
+                return
+            from umwayi import helpersession
+            plat = shadow.platforms_of(root, [agent])[0]
+            said = helpersession.repair_corrupt(root, agent, plat)
+            if said:
+                self.out(said)
+        except Exception:  # noqa: BLE001
+            pass
+
     def run(self, root, agent, prompt, *args, **kw):
         """G-0453: one judge run. A judge whose runs end with no verdict and a non-zero exit twice in a row is out for the slice
         (`deploy/judgeslice.py`); one that answered starts its count again."""
@@ -213,6 +227,7 @@ class JudgeLog:
         asks_before, began = self.per.get(agent, 0), time.monotonic()  # G-0659: not self.clock(): a test clock is a fixed list that a second read would run out
         text = self._run(root, agent, prompt, *args, **kw)
         self._record_result(root, agent, asks_before, began)
+        self._repair_session(root, agent)
         try:
             if isinstance(root, (str, bytes)) or hasattr(root, "__fspath__"):
                 if self.bad.get(agent) is True:

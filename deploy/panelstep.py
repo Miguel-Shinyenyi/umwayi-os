@@ -2835,6 +2835,16 @@ def _queue_allowed(root, when):
 
 
 LINE_SILENT_WAITS = "Queue decision %s: a judge gave no verdict, so no recheck is counted; the row waits for the next slice."  # G-0679a
+LINE_GUARD_OWNER = "Queue decision %s: both judges rejected it for a guard file (reason guard_file), so it goes to the owner at once; no recheck is asked."  # G-0717z (E44-18, E44-32)
+
+
+def both_guard_file(first, second) -> bool:
+    """G-0717z (E44-18, E44-32, e2e44: queue rows that touch guard files cost 20 to 51 judge runs before `owner decides`): True when both judges rejected and the
+    reason of each, as `verdictwhy.reason_word` reads it, is `guard_file`. Such a row is the owner's whatever a recheck would say. Pure; a missing verdict is False."""
+    from umwayi import verdictwhy
+    return all(isinstance(v, panel.Verdict) and v.verdict == panel.REJECT and verdictwhy.reason_word(v.reason) == "guard_file" for v in (first, second))
+
+
 LINE_SAME_INPUT = "Queue decision %s: the judges split and the input is the same as in the first vote of this slice, so no recheck is counted; it waits for a change."
 LINE_TIEBREAK = "Queue decision %s: the judges split; reserve judge %s broke the tie with judge %s."
 
@@ -3092,6 +3102,10 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                     done.append("waits")
                     continue
                 out(queuedecide.LINE_OWNER % (row.id, "the vote could not be written to the logbook"))
+                done.append("owner")
+                continue
+            if both_guard_file(first, second):  # G-0717z (E44-18, E44-32): two judges agree it is a guard file row: the owner's, at once, with no recheck
+                out(LINE_GUARD_OWNER % row.id)
                 done.append("owner")
                 continue
             done.append(queuedecide.settle(root, row, first, second, roles.judges, shadow.log_today(root, when), out, allowed,

@@ -2061,6 +2061,8 @@ def _restore_term(previous) -> None:
             pass
 
 
+LEASE_SHELL_WORDS = ("; an owner shell holds it (a terminal opened with the shell command): type exit twice in that terminal, "
+                     "so the snapshot is written and the lease is given back")  # G-0717z (E44-01)
 LEASE_SLICE_WORDS = ("; that is longer than a shell holds it, so it comes from a slice: a fresh shell opened after the slice ends "
                      "reads the Volume again")
 
@@ -2073,6 +2075,8 @@ def lease_words(store, now) -> str:
         if end is None:
             return ""
         when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(end))
+        if snapshot.shell_holds(store):  # G-0717z (E44-01): the lease is the owner's shell, not a container
+            return f" until {when}" + LEASE_SHELL_WORDS
         return f" until {when}" + (LEASE_SLICE_WORDS if end - int(now) > SHELL_LEASE_S else "")
     except Exception:  # noqa: BLE001  never raises: a store or a time that cannot be read gives the old message text
         return ""
@@ -2091,9 +2095,10 @@ def open_shell(project, store, *, run=_run, exists=user_exists, environ=None, co
     environ = os.environ if environ is None else environ
     result = {"project": project.id, "exit": None, "restored": None, "saved": None, "why": None}
     if not snapshot.take_lease(store, int(now()), SHELL_LEASE_S):
-        out(f"project {project.id}: another container holds the lease{lease_words(store, now())} (a slice is running). "
-            "Try again when it has ended.")
+        out(f"project {project.id}: another container holds the lease{lease_words(store, now())}"
+            + ("" if snapshot.shell_holds(store) else " (a slice is running)") + ". Try again when it has ended.")
         return dict(result, exit=3, why="lease_held")
+    snapshot.mark_shell(store)  # G-0717z (E44-01): a slice that meets this lease says an owner shell holds it
     commit()
     try:
         if not os.path.isdir(os.path.join(project.home, "root")):
