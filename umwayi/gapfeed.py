@@ -208,6 +208,10 @@ def stuck_detail(root, goal, task, word=None) -> str:
             parts.append("Last causes: %s." % ", ".join(causes))
         if causes and causes[-1] == "already_done":
             parts.append(ALREADY_DONE_MARK)
+        if word == "fix_cap":  # M0144: the cause of the last failed fix try tells the next plan what to shrink or make exact
+            tried = [c for _n, c, _i in goalfix.earlier_failures(events, 99) if c != goalfix.UNKNOWN_CAUSE and _WORD.match(c)]
+            if tried:
+                parts.append("Last failed fix try cause: %s." % tried[-1])
         if isinstance(last, str) and last.isprintable():
             parts.append("Last report line: %s" % last[:90])
         parts.append(MUST % (goal, task))
