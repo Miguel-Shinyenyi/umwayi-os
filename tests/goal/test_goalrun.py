@@ -1292,9 +1292,9 @@ class WatchTests(StartCase):
 
     def test_a_builder_that_changes_a_file_all_the_time_is_not_stopped_for_stalling(self):
         goal, out = self.builder([{"change": "README.md", "every": 0.25, "times": 16}, {"exit": 0}])
-        # G-0716p (E42-55): it ended by itself with changes, so umwayi committed them and the scope check failed README.md (outside the packet). The old
-        # word was `outcome` (no commit). What this test proves holds: the run was not stopped as stalled or looping.
-        self.assertEqual((out.state, out.reason), ("failed", "scope"))
+        # G-0716u (G-0410 note 2): README.md is outside the packet, so umwayi does not commit it (exit 0 work is committed by named in scope paths only):
+        # no commit, as before PR 582. The run was not stopped as stalled or looping.
+        self.assertEqual((out.state, out.reason), ("failed", "outcome"))
         self.assertNotIn(out.reason, ("stalled", "looping"))
 
     def test_the_same_error_twice_is_looping(self):

@@ -637,6 +637,8 @@ class JudgeLog:
                 self.out(verdictwhy.LINE_TIMEOUT % (agent, took, f" (primer {round(float(sp.get('primer') or 0), 1)} s, ask {round(float(sp.get('run') or 0), 1)} s)"))
             if klass == "refused" and code in (2, 3) and note.get("words") in WORD_CAUSE and not fault:
                 self.why_word[agent] = note["words"]  # G-0716q
+                if note["words"] == "rules" and (isinstance(self.root, (str, bytes)) or hasattr(self.root, "__fspath__")):
+                    judgeslice.tally(self.root, "rule_refused")  # G-0716u (guide G-0410 note 7): counted for the slice end line
             if self.why_word.get(agent) == "interrupted":  # G-0716q (E42-56): a run cut by an interrupt is no fault of the judge: no bad run, no hard stop, out for this vote only
                 self.bad.pop(agent, None)
                 self.unavailable.add(agent)
