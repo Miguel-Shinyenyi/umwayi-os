@@ -42,6 +42,11 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 ### Set by the container for the driver child
 
 - `UMWAYI_ALL_HELPERS`: `1` lets the role pools take every eligible helper; `0` keeps the owner's list. The container sets `1` unless the word is `0`.
+- `UMWAYI_POOL`: `0` turns the elastic agent pool off (G-0715l). The container sets `1` unless the word is `0`; the driver runs one pool pass a slice only with `1`.
+- `UMWAYI_POOL_SIZE`: the floor of drawable agents per role, default 6 (1 to 12). `UMWAYI_POOL_SIZE_BUILDER`, `_TESTER`, `_GUIDE` and `_JUDGE` set one role.
+- `UMWAYI_POOL_MAX`: the most pool agents in one project, default 12.
+- `UMWAYI_POOL_IDLE`: the idle slices before a pool agent is discarded, default 3.
+- `UMWAYI_POOL_PER_SLICE`: the most spin ups in one slice, default 2 (the most it can be). One discard a slice, fixed.
 - `UMWAYI_PIN_MODELS`: `1` makes Claude Code and Muse runs use the agent's own model pin. The container sets `1` unless the word is `0`.
 - `UMWAYI_CLAIM`: `1` makes a goal claim itself on the remote before it starts. The container and the driver set it. Default off elsewhere.
 - `UMWAYI_CLAIM_ENCRYPT`: `1` adds a private note, encrypted with git-crypt, to the claim. Default off.
