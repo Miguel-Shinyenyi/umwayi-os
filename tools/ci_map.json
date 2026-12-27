@@ -855,6 +855,7 @@
   "tests/test_g0716r_settle_kept.py": [],
   "tests/test_g0716r_slow_judges.py": ["umwayi.json"],
   "tests/test_g0716s_busy_judges.py": [],
+  "tests/test_g0716v_siblings.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],
