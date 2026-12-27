@@ -77,7 +77,7 @@ class RetryKeyReleased(tl.LoopCase):
         key = ("retry", goal, "T-01", 0)
         st.held.add(key)
         with mock.patch.object(goalloop.gl, "_fix_results", return_value=[]):
-            goalloop._release_uncounted(self.ctx(), st, key, goal, "T-01", 0)
+            goalloop._release_uncounted(self.ctx(), st, key, goal, "T-01", 0, 2)
         self.assertNotIn(key, st.held)  # old code: no such function, the key stayed held for the whole loop run
         self.assertEqual(st.released[key], 1)
 
@@ -87,8 +87,18 @@ class RetryKeyReleased(tl.LoopCase):
         key = ("retry", goal, "T-01", 0)
         st.held.add(key)
         with mock.patch.object(goalloop.gl, "_fix_results", return_value=["failed"]):
-            goalloop._release_uncounted(self.ctx(), st, key, goal, "T-01", 0)
+            goalloop._release_uncounted(self.ctx(), st, key, goal, "T-01", 0, 2)
         self.assertIn(key, st.held)
+
+    def test_a_try_that_answers_ok_or_no_code_keeps_its_key(self):
+        goal = self.g_ready(1)
+        st = goalloop._State()
+        key = ("retry", goal, "T-01", 0)
+        for ran in (0, None, mock.MagicMock()):
+            st.held.add(key)
+            with mock.patch.object(goalloop.gl, "_fix_results", return_value=[]):
+                goalloop._release_uncounted(self.ctx(), st, key, goal, "T-01", 0, ran)
+            self.assertIn(key, st.held)
 
     def test_the_release_is_bounded(self):
         goal = self.g_ready(1)
@@ -97,7 +107,7 @@ class RetryKeyReleased(tl.LoopCase):
         with mock.patch.object(goalloop.gl, "_fix_results", return_value=[]):
             for _ in range(goalloop.RELEASE_MAX + 2):
                 st.held.add(key)
-                goalloop._release_uncounted(self.ctx(), st, key, goal, "T-01", 0)
+                goalloop._release_uncounted(self.ctx(), st, key, goal, "T-01", 0, 2)
         self.assertIn(key, st.held)  # the fourth release is refused
         self.assertEqual(st.released[key], goalloop.RELEASE_MAX)
 

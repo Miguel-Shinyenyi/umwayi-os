@@ -176,8 +176,9 @@ class Upstream400(RunFake):
         from deploy import bedrockproxy as bp
         body = json.dumps({"__type": "ValidationException", "message": "Input is too long for requested model. " + "x" * 400}).encode()
         text = bp.error_line(400, body)
-        self.assertGreater(len(text), 250)
-        self.assertEqual(bp.cause_400(text), "input_too_long")
+        self.assertLessEqual(len(text), bp.ERR_MAX + 20, "the one line cap stays")
+        self.assertEqual(bp.cause_of_400_body(body), "input_too_long", "read from the whole message, before the cap cuts it")
+        self.assertEqual(bp.cause_of_400_body(b"[1]"), "rejected")
         self.assertEqual(bp.cause_400("upstream error 400 ValidationException: bad tool"), "rejected")
         self.assertLessEqual(len(bp.error_line(500, body)), bp.ERR_MAX + 20)
 
@@ -262,6 +263,8 @@ class SessionTotals(unittest.TestCase):
         self.assertFalse([x for x in said if "pass(es)" in x], "said only at the slice end")
         (db / "u-a.json").write_text('{"n": 1}', encoding="utf-8")
         sessionstore.save_changed(store, home, seen, said.append, force=True, now=clock)
+        self.assertFalse([x for x in said if "pass(es)" in x], "save_changed itself never says it: the pinned pass lines stay")
+        sessionstore.say_totals(seen, said.append)
         totals = [x for x in said if "pass(es)" in x]
         self.assertEqual(len(totals), 1, said)
         self.assertEqual(totals[0], sessionstore.LINE_TOTALS % (3, 3, 3, 3))  # 2 saved first, 1 saved last; 2 + 1 unchanged... counted below

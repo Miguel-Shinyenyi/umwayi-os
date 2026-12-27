@@ -80,7 +80,6 @@ OUT_FIELDS = ("max_tokens", "max_completion_tokens", "max_gen_len", "max_new_tok
 # `inferenceConfig.maxTokens` for every model.
 INVOKE_OUT_FIELD = {"openai": "max_completion_tokens", "qwen": "max_tokens", "minimax": "max_tokens", "nova": None}
 OPENAI_MIN_OUT = 16  # G-0591: Converse refuses `maxTokens` under 16 for OpenAI models (LiteLLM PR 41870 and 59520), so a smaller value is raised to 16
-ERR_MAX_400 = 300  # G-0715k (E41-33): a 400 keeps more of the message, so the cause word (input length, validation) is not cut off
 ERR_MAX = 200  # G-0586: characters of a Bedrock error type and message kept in the log line of a call that failed (status 400 and up)
 ERR_READ = 8192  # G-0586: the most bytes of an error answer that are read for that line (the rest still goes on to the client)
 THROTTLE_BASE_S = 10  # G-0702e (E36-40): the first shared wait after Bedrock answers 429 (Kubernetes Job back-off: 10 s, 20 s, 40 s, capped)
@@ -155,8 +154,18 @@ def error_line(status, body: bytes, header_type=None) -> str:
         kind = header_type
     kind = kind.rsplit("#", 1)[-1]
     text = " ".join(f"{kind}: {message}".strip(": ").split())
-    limit = (ERR_MAX_400 if status == 400 else ERR_MAX) + 20
-    return scrub(f"upstream error {status} {text}" if text else f"upstream error {status}")[:limit]
+    return scrub(f"upstream error {status} {text}" if text else f"upstream error {status}")[:ERR_MAX + 20]
+
+
+def cause_of_400_body(body: bytes) -> str:
+    """G-0715k: `cause_400` of the whole message of an upstream 400 answer (read before the one line cap of `error_line` cuts it). The cause word goes on the
+    `NOT_RETRIED_400` line, so the error line keeps its pinned form and its cap."""
+    try:
+        obj = json.loads(body.decode("utf-8"))
+        raw = obj.get("message", obj.get("Message")) if isinstance(obj, dict) else None
+        return cause_400(raw if isinstance(raw, str) else "")
+    except (ValueError, UnicodeError):
+        return cause_400("")
 
 
 def cause_400(line: str) -> str:
@@ -753,7 +762,7 @@ def make_handler(proxy: Proxy):
                 if status >= 400:
                     proxy.log(f"{tag} {error_line(status, err, resp.getheader('x-amzn-ErrorType'))}")
                 if status == 400:
-                    proxy.log(f"{tag} {NOT_RETRIED_400} (cause {cause_400(error_line(status, err, resp.getheader('x-amzn-ErrorType')))})")  # G-0676x: a 400 is the harness's own request; the proxy passes it on and never sends it again
+                    proxy.log(f"{tag} {NOT_RETRIED_400} (cause {cause_of_400_body(err)})")  # G-0676x: a 400 is the harness's own request; the proxy passes it on and never sends it again
             except (OSError, http.client.HTTPException):
                 if n_out == 0 and status == 502:
                     proxy.record(model, op, status, len(body), n_out, run)

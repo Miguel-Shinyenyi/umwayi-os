@@ -83,7 +83,7 @@ def per_slice(environ=None) -> int:
 # ------------------------------------------------------------------ state
 
 def read(root) -> dict:
-    """{"agents": {NAME: row}, "seq": {role: n}, "slice": id, "ups": n, "downs": n}. Unreadable or wrong: empty. Never raises."""
+    """{"agents": {NAME: row}, "seq": {role: n}, "slice": id, "ups": n, "downs": n}. Unreadable or wrong: without content. Never raises."""
     empty = {"agents": {}, "seq": {}, "slice": "", "ups": 0, "downs": 0}
     try:
         data = json.loads(fsutil.read_regular(Path(root) / FILE, 256 * 1024).decode("utf-8"))

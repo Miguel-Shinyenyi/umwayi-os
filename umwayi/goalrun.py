@@ -3194,7 +3194,7 @@ def proxy_400(reader):
         if not hits:
             return None
         text = next((t for t in reversed(hits) if "upstream error 400" in t), hits[-1])
-        cause = PROXY_400_TOO_LONG if any(_PROXY_400_SIZE.search(t) for t in hits) else PROXY_400_OTHER
+        cause = PROXY_400_TOO_LONG if any(_PROXY_400_SIZE.search(t) or f"cause {PROXY_400_TOO_LONG}" in t for t in hits) else PROXY_400_OTHER  # the proxy line names the cause first
         return cause, (gs.last_line_words([text], 300) or text[:300])
     except Exception:  # noqa: BLE001
         return None

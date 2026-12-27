@@ -482,12 +482,23 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
         tot[1] += saved
         tot[2] += unchanged
         tot[3] += max(0.0, now() - stamp)
-        if force:
-            say(LINE_TOTALS % (tot[0], tot[1], tot[2], int(round(tot[3]))))
-            seen["q:tot"] = [0, 0, 0, 0.0]
     except Exception:  # noqa: BLE001
         pass
     return saved
+
+
+def say_totals(seen: dict, out=print, tag=None, clock=time.time) -> bool:
+    """G-0715k (E41-51): the one totals line of the slice, called by the container after the slice end pass (not inside `save_changed`, so the pinned
+    lines of a pass stay as they were). Counts start again after it. True when a line was said. Never raises."""
+    try:
+        tot = seen.get("q:tot") or [0, 0, 0, 0.0]
+        seen["q:tot"] = [0, 0, 0, 0.0]
+        if not tot[0]:
+            return False
+        out(stamped(LINE_TOTALS % (tot[0], tot[1], tot[2], int(round(tot[3]))), tag, clock))
+        return True
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _trim(store) -> None:

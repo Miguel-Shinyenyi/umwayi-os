@@ -14,7 +14,7 @@ from umwayi import panel
 
 NONCE = "0123456789abcdef"
 PROMPT = f"You are a judge. You only read.\nEnd with exactly one line: {panel.TAG} {NONCE} {{...}}\nNonce: {NONCE}"
-VERDICT = f'{panel.TAG} {NONCE} {{"verdict": "accept"}}'
+VERDICT = f'{panel.TAG} {NONCE} {{"verdict": "accept", "codes": ["ok"], "line": "fine"}}'  # G-0715j: a well formed line; the old `{"verdict": "accept"}` only passed because an accept was read from its words
 SHARED = "droid-a"  # the agent that two asks of the pass both seat as a judge
 
 

@@ -1705,22 +1705,25 @@ def _drain_hold(ctx, goal, st):
 RELEASE_MAX = 3  # G-0715i: how often one retry key is given back in a loop run (a try that keeps ending uncounted must not spin)
 
 
-def _release_uncounted(ctx, st, key, g, t, before):
+def _release_uncounted(ctx, st, key, g, t, before, ran=None):
     """G-0715i (E41-31, Q-1674): a fix try that ended and was NOT counted (a `proxy_body` free restart, a `record` failure) leaves the count of
     failed tries as it was, so its key `("retry", g, t, failed)` would stay held for this whole loop run and the try never started again
-    (e2e41: 2 tries ready, 2 lanes idle for 8 minutes). The key is given back, at most RELEASE_MAX times. A counted try keeps its key."""
+    (e2e41: 2 tries ready, 2 lanes idle for 8 minutes). The key is given back, at most RELEASE_MAX times, when `fix_run` answered a real non zero
+    exit code (it says `NOT counted` and returns it) AND the count did not change. A counted try, a pass, or a double that answers no code keeps its key."""
     try:
+        if not isinstance(ran, int) or isinstance(ran, bool) or ran == OK:
+            return
         if len(gl._fix_results(ctx, g, t)) != before:
             return
-    except Exception:  # noqa: BLE001  a count that cannot be read keeps the key held, as before
+        n = st.released.get(key, 0)
+        if n >= RELEASE_MAX:
+            return
+        st.released[key] = n + 1
+        st.held.discard(key)
+        st.note(ctx, f"Loop: the fix try of goal {g} task {t} was not counted (a free restart or a record that was not written), so its key is released "
+                     f"and the try is asked for again ({n + 1} of {RELEASE_MAX})." + _loop_name())
+    except Exception:  # noqa: BLE001  a help: a fault or a test double keeps the key held, as before
         return
-    n = st.released.get(key, 0)
-    if n >= RELEASE_MAX:
-        return
-    st.released[key] = n + 1
-    st.held.discard(key)
-    st.note(ctx, f"Loop: the fix try of goal {g} task {t} was not counted (a free restart or a record that was not written), so its key is released "
-                 f"and the try is asked for again ({n + 1} of {RELEASE_MAX})." + _loop_name())
 
 
 def _retry_failed(ctx, goal, st):
@@ -1842,8 +1845,8 @@ def _retry_failed_claimed(ctx, goal, st, claims):
                 fix_began = _mono()  # G-0702c (E36-17, E36-54): the end line says how long the lane was busy
                 try:
                     tries_before = len(gl._fix_results(ctx, g, t["id"]))
-                    gl.fix_run(ctx, g, t["id"])
-                    _release_uncounted(ctx, st, key, g, t["id"], tries_before)
+                    ran = gl.fix_run(ctx, g, t["id"])
+                    _release_uncounted(ctx, st, key, g, t["id"], tries_before, ran)
                     _BUSY[0] += int(max(0, _mono() - fix_began))
                     spent = loopspend.runs_text(loopspend.runs_since(fix_mark))
                     ctx.say(f"Loop: fix try {failed + 1} of goal {g} task {t['id']} ended after {int(max(0, _mono() - fix_began))} s.{spent}" + _loop_name())

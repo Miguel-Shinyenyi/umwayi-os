@@ -194,7 +194,9 @@ class FailedTaskTests(AllCase):
 
     def test_an_error_that_leaves_no_failed_record_still_ends_the_loop(self):
         self.g_ready(1)
-        with mock.patch.object(self, "fake_supervise", lambda env, g: gr.Outcome(2, "", "", "record")):
+        # G-0715i: the words `record` and `unlogged` and a task left `running` are now a fault of that task (the lane goes on, see
+        # tests/test_g0715i_loop_robustness.py); any other error that leaves no failed record still ends the loop
+        with mock.patch.object(self, "fake_supervise", lambda env, g: gr.Outcome(2, "", "", "state")):
             self.assertEqual(self.loop_all(), 2)
         self.assertEqual(self.naps, 0)
 

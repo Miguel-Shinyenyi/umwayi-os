@@ -458,13 +458,16 @@ class LockTests(LogbookBase):
     def test_held_lock_refuses_with_a_clear_message_and_changes_nothing(self):
         append(self.root, entry(date="2026-01-01"))
         self.hold()
+        # The first append left its own step and command word in the lock file (on Linux the command comes from /proc, on the Mac it is empty), and the
+        # stand-in holder only rewrites the first 31 bytes. So the holder line is written whole here: the message is the same on every platform.
+        with open(self.lock, "r+b") as f:
+            f.write(f"{4242:>10} {'unknown':>20} {'append':<20} {'umwayi':<23}\n".encode("ascii"))
         before = self.snap()
         with self.assertRaises(UmwayiError) as cm:
             append(self.root, entry(date="2026-01-02"))
         msg = str(cm.exception)
-        # E38-36: the holder's own command word may follow the PID (fixed characters taken from the process name, never an argument value)
-        # G-0715g: the stand-in holder writes a PID and no step or command, so the whole message is fixed
-        self.assertEqual(msg, "logbook: another umwayi command (PID 4242) holds the logbook lock (.umwayi/logbook.lock) and is writing the logbook. "
+        # E38-36: the holder's step and command word follow the PID (fixed characters, never an argument value). G-0715g: the whole message is fixed
+        self.assertEqual(msg, "logbook: another umwayi command (PID 4242, step append, command umwayi) holds the logbook lock (.umwayi/logbook.lock) and is writing the logbook. "
                               "Try again in a moment. Nothing was written.")
         self.assertNotIn("delete", msg)  # the owner is never told to delete the lock file any more
         self.assertEqual(self.snap(), before)

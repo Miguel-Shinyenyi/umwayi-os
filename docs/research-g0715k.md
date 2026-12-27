@@ -16,9 +16,9 @@ Findings of run e2e41: E41-45 (Q-1668), E41-52 (Q-1671), E41-33 (Q-1676), E41-48
 
 - `amend.recheck_applied` (called by `Driver.recheck_amendments` after `seed.place`): kept / re-proposed, one line every slice, also at 0 with the reason. A missing rule is NOT written again (owner 2026-12-27: the Mac copy of rules.yaml is the only source, a rewrite every slice is waste); the open question is filed again, once.
 - `aiderbedrock.learn_cap(..., body)`: a body over a limit that equals the cap lowers the cap by the overshoot and 8 KB. `end_on_proxy_body` prints `Aider fit after the 413: body N bytes, limit M bytes, over by K bytes; ... before, ... now` on every 413 end.
-- `goalrun.proxy_400`: cause word `input_too_long` or `rejected`; same end as the 413 (`proxy_body` cause, free restart once, agent out of the draw); `learn_cap_400` lowers the cap by a quarter so the next prompt is fitted. The proxy line keeps 300 characters and names the cause.
+- `goalrun.proxy_400`: cause word `input_too_long` or `rejected`; same end as the 413 (`proxy_body` cause, free restart once, agent out of the draw); `learn_cap_400` lowers the cap by a quarter so the next prompt is fitted. The proxy names the cause on the not-retried line, read from the whole message before the 220 character line cap cuts it.
 - `budget.top_line`: measured first, declared second, each row labelled; own line (`Driver.top_cost_line`); rows apart count the ledger's unsettled reserves, as the spend line does.
-- `sessionstore.LINE_TOTALS` at the slice end. `goalloop.settle_notes(own=)` names only the lane's own runs. `container.run_slice` reads the lease before the boot lines.
+- `sessionstore.say_totals` (the container calls it after the slice end pass; `save_changed` prints nothing new). `goalloop.settle_notes(own=)` names only the lane's own runs. `container.run_slice` reads the lease before the boot lines.
 
 ## Decisions log
 

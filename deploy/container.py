@@ -1861,6 +1861,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         try:  # G-0450: the last copy of the session stores, whatever the snapshot does
             if timed("session store save", sessionstore.save_changed, store, project.home, kept_stores, out, force=True, tag=project.id):
                 commit()
+            sessionstore.say_totals(kept_stores, out, tag=project.id)  # G-0715k (E41-51): one totals line, after the slice end pass
         except Exception:  # noqa: BLE001
             pass
         if logins:  # the sign ins leave the home before the snapshot is written
