@@ -78,6 +78,8 @@ def owner_why(reason, blocked=None, earlier=0, tester_passed=False) -> str:
             return "a second wait of this kind"
         if isinstance(blocked, dict) and blocked.get("answer") == "No":
             return "a rule blocks a tool that is not a read"
+        if owner_path_block(blocked):
+            return "a write of an owner file waits for the owner's Yes row"  # G-0715h (Q-1638)
         return "a rule asks the owner"
     if reason == "unclear":
         return "a second wait of this kind" if earlier else ("the tester did not pass" if not tester_passed else "the owner decides")
@@ -97,7 +99,8 @@ def owner_path_block(blocked) -> bool:
             and blocked.get("type") in NO_RULE_WRITE_TYPES)
 
 
-def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False, swap=False, unanimous=False, shadow=False, retest=False) -> bool:
+def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False, swap=False, unanimous=False, shadow=False, retest=False,
+               owner_ok=False) -> bool:
     """May the panel answer a task that needs the owner? A retry (busy, stale) as before; once for a task, an
     `ask` whose block is `read_only_block`; and, once for a task, a `leftover` wait that is `plain`: the caller looked
     and nothing is left over but the task's own branch (`panelstep.plain_leftover`), so a yes only starts the task again
@@ -111,7 +114,11 @@ def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False
     G-0631 (the owner in chat, 2026-12-25): in shadow mode (`shadow` True) an owner path block is answered too, after a backup
     (`panelbackup`). A block with the answer No (a rule) is never answered here, in shadow mode or not.
     G-0653: in shadow mode an `unclear` wait is also answered once (`earlier` 0) when `retest`: the caller found every recorded check unclear and
-    another tester on another route (`needsyou.next_tester`); the yes starts the task again with that tester."""
+    another tester on another route (`needsyou.next_tester`); the yes starts the task again with that tester.
+    G-0715h (Q-1638, the owner 2026-12-27: an owner file changes only when the panel and the owner both allow it): an owner path block is answered in
+    shadow mode only with `owner_ok` True, which the caller sets when every owner file the task's plan names holds an owner approval row
+    (`openq.approved_files`) or the plan names none (`panelstep.owner_write_ok`). Without it the wait stays until the owner's Yes row.
+    This is a guard file."""
     if reason == "fix_cap":
         return swap is True and earlier == 0
     if reason == PLAIN_REASON:
@@ -120,8 +127,8 @@ def may_answer(reason, blocked=None, earlier=0, plain=False, tester_passed=False
         return ((tester_passed is True and (earlier == 0 or unanimous is True)) or (shadow is True and shadowresolve.unclear_ok(earlier, unanimous))  # G-0646
                 or (shadow is True and retest is True and earlier == 0))  # G-0653
     return reason in ANSWER_REASONS or (reason == "ask" and earlier == 0 and (read_only_block(blocked) or no_rule_write(blocked)
-                                                                      or (shadow is True and (owner_path_block(blocked)
-                                                                                              or shadowresolve.ask_ok(blocked)))))  # G-0646
+                                                                      or (shadow is True and ((owner_path_block(blocked) and owner_ok is True)
+                                                                                              or (not owner_path_block(blocked) and shadowresolve.ask_ok(blocked))))))  # G-0646, G-0715h
 # The helpers that may sit on a panel. A panel is the agents the owner names: of two or more of these helpers (the owner,
 # 2026-12-12: "switch the panel number dynamically, in case later on I add other helpers, it is easy to add and remove
 # helpers from the panel list"). To let a new helper sit, add its platform word here; to seat or unseat one, change the

@@ -8,6 +8,7 @@ from unittest import mock
 from tests.goal import cmdsupport as cs
 from tests.goal import test_goal_loop_all as loop_all
 from umwayi import goalloop
+from umwayi import goalstate as gs
 from umwayi import taskqueue
 
 
@@ -59,12 +60,39 @@ class HeldByTests(HeldCase):
         self.plan_lane()
         self.assert_held("no row")
 
-    def test_a_plan_waiting_for_the_panel(self):
+    def test_a_plan_waiting_for_the_panel_holds_a_row_that_names_its_file(self):
+        self.g_ready(1)
+        self.g_start(1)  # its plan files are umwayi/piece1.py and umwayi/notes.md
+        self.row("Shadow: tidy umwayi/piece1.py")
+        self.plan_lane()
+        self.assert_held("a waiting plan")
+
+    def test_a_plan_waiting_for_the_panel_holds_nothing_when_no_file_is_shared(self):
+        """G-0715h (Q-1637, E40-10b): goals that share no file are planned side by side; the waiting plan does not hold the next one."""
+        self.g_ready(1)
+        waiting = self.g_start(1)
+        self.row("Shadow: tidy docs/other-topic.md")
+        self.plan_lane(scripts=[{"steps": [cs.plan_line(1)], "spend": 5}])
+        lines = self.lines()
+        self.assertEqual(len(lines), 1, self.text())
+        self.assertNotIn("held by", lines[0])
+        self.assertIn("a plan was made", lines[0])
+        self.assertEqual(len([g for g in gs.list_goals(self.root) if g != waiting]) >= 2, True)
+
+    def test_a_row_that_names_no_file_shares_nothing_with_a_waiting_plan(self):
         self.g_ready(1)
         self.g_start(1)
         self.row()
-        self.plan_lane()
-        self.assert_held("a waiting plan")
+        self.assertIsNone(goalloop._waiting_plan_hold(self.ctx()))
+
+    def test_the_cap_is_named_as_the_cap(self):
+        """G-0715h: 3 of at most 3 ready is `enough plans ready`, not `a waiting plan` (the e2e40 line named the wrong cause)."""
+        self.g_ready(1)
+        self.g_start(1)
+        self.g_start(1)
+        self.row("Shadow: tidy docs/other-topic.md")
+        with mock.patch.object(goalloop, "_max_ready_plans", return_value=3):
+            self.assertEqual(goalloop._waiting_plan_hold(self.ctx()), "enough plans ready")
 
     def test_enough_startable_queued_tasks(self):
         self.g_ready(goalloop.MIN_QUEUED)

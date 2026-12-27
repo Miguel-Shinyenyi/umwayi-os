@@ -445,6 +445,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0714b_owner_decisions.py` | `adapters`, `rules.yaml`, `umwayi.json` |
 | `tests/test_g0714d_own_pr_merge.py` | `umwayi.json` |
 | `tests/test_g0714e_cost_prune.py` | `umwayi.json` |
+| `tests/test_g0715h_flow_items.py` | `umwayi.json` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_goal_fix_failure_line.py` | `umwayi.json` |
 | `tests/test_goal_loop_adopt_pr.py` | `umwayi.json` |

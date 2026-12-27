@@ -2720,6 +2720,49 @@ def _gap_row_next(ctx) -> bool:
         return False
 
 
+def _waiting_plan_files(ctx, goal):
+    """G-0715h: the plan files that count (`goalfiles.counted`) of a goal whose plan waits, over every task of its packets, or None when they
+    cannot be read (an unknown set is never taken as disjoint). Reads only."""
+    try:
+        found = set()
+        for packet, _task in gl._packets(ctx, goal):
+            files = goalfiles.counted(packet.files)
+            if files is None:
+                return None
+            found |= files
+        return found
+    except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def _waiting_plan_hold(ctx):
+    """G-0715h (Q-1637, E40-10b, e2e40: `3 of at most 3 ready ... held by a waiting plan`, 3 unrelated plans waited, no new goal was planned):
+    why the plans that wait for the panel hold the next plan, as the word the plan lane line says, or None when nothing holds it.
+    The owner flow: goals that share no file are made and built side by side; one goal holds another only when they share a file. The cap
+    `_max_ready_plans` is the one count limit (`enough plans ready`). Below the cap the next row is held (`a waiting plan`) only when a file
+    it names (`_row_files`) is a file of a waiting plan, or when the files of a plan or of the row cannot be read. A row that names no file
+    shares nothing. The same rule as `rowpass.batch` and `goalfiles.conflict`; Bazel and Pants run the targets whose inputs are disjoint
+    at the same time (docs/research-g0715h.md). Never raises: a fault holds, as before."""
+    try:
+        if _ready_total(ctx) >= _max_ready_plans():
+            return "enough plans ready"
+        if _pr_open(ctx) is not False:
+            return "a waiting plan"  # the fill's own rule (`_fill_hold`): while a pull request is open, or cannot be read, one plan is kept and no second one is made
+        row = _peek_row(ctx)
+        if row is None:
+            return None  # no row: the pass says `no row` itself
+        mine = set(_row_files(ctx, row))
+        if not mine:
+            return None
+        for name in _split_waiting(ctx)[0]:
+            theirs = _waiting_plan_files(ctx, name)
+            if theirs is None or goalfiles.overlap(sorted(mine), theirs):
+                return "a waiting plan"
+        return None
+    except Exception:  # noqa: BLE001  a help: with a fault the plan lane holds as before
+        return "a waiting plan"
+
+
 def _wants_plan(ctx, goal, held=None, gap=False):
     """The goal record to plan with, or None when no planning run may start now. When the owner gate, a waiting plan
     or enough queued tasks is why, its name is appended to `held` for the plan lane's line (G-0303)."""
@@ -2742,8 +2785,10 @@ def _wants_plan(ctx, goal, held=None, gap=False):
             return None
     # The plan lane plans while a task is being built: a planning run holds the plan lock, not the run lock (G-0120).
     if _plan_waits(ctx) and not gap:
-        held.append("a waiting plan")
-        return None
+        why = _waiting_plan_hold(ctx)  # G-0715h (Q-1637, E40-10b): a waiting plan holds the next plan only when they share a file
+        if why:
+            held.append(why)
+            return None
     if gap and _ready_total(ctx) >= _max_ready_plans():  # G-0666d (e2e31: 4 of at most 3 ready): a gap row passes a waiting plan, never the cap itself
         held.append("enough plans ready")
         return None
@@ -3299,18 +3344,9 @@ def _fill_hold(ctx, goal, st, prior):
     return None
 
 
-_NAMED_PATH = re.compile(r"(?<![\w./-])((?:[A-Za-z0-9_-]+/)+[A-Za-z0-9_.-]+\.(?:md|py|yaml|yml|json|txt|html|js|ts|sh))(?![\w/-])")
-
-
 def _named_paths(row) -> tuple:
-    """G-0714d (E40-09, e2e40: two scan rows on docs/enforce-audit-design.md became goals G-M0154 and G-M0155 in 2 minutes): the repo paths a row
-    names in its title and text, at most 6, in the order they appear. A path of the plain form `folder/name.ext` only; no file is read."""
-    found = []
-    for text in (getattr(row, "title", ""), getattr(row, "text", ""), getattr(row, "body", "")):
-        for m in _NAMED_PATH.finditer(text if isinstance(text, str) else ""):
-            if m.group(1) not in found:
-                found.append(m.group(1))
-    return tuple(found[:6])
+    """G-0714d (E40-09): the repo paths a row names in its words, at most 6 (`goal.named_paths`, G-0715h: one place for goal creation and its batch)."""
+    return gl.named_paths(row)
 
 
 def _row_files(ctx, row):
