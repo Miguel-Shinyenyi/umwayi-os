@@ -574,6 +574,32 @@ def top_line(rows, led=None, n: int = 3) -> str:
     return text
 
 
+RUN_TABLE_MAX = 40
+
+
+def run_table(rows, led=None, n: int = RUN_TABLE_MAX) -> list:
+    """G-0714e (Q-1613, guide G-0405 and G-0406): one line for each run of the slice, from the loop end lines (`run_rows`) and the ledger:
+    `Run G T run RUN role agent S s: declared D UU, measured M UU.` The settle tag decides the words: `declared` fills the declared figure, `measured`
+    the measured one; a run that is `unknown` or not settled says `measured unknown` and never prints the worst case as a cost. One try is one row
+    (`_one_try_rows`). Empty when no run was counted. Pure; reads only the ledger it is given."""
+    out, rows = [], _one_try_rows(rows, led)
+    for r in rows[:n]:
+        res = led.reserves.get(r["run"]) if led is not None else None
+        st = led.settles.get(r["run"]) if led is not None else None
+        declared, measured = "none", "unknown"
+        if st is not None and st.tag == "declared":
+            declared = f"{units.uu(st.micros)} UU"
+        elif st is not None and st.tag == "measured":
+            measured = f"{units.uu(st.micros)} UU"
+        elif st is None:
+            measured = "unknown (not settled)"
+        out.append(f"Run {r['task']} run {r['run']} {r['role']} {res.agent if res else 'agent not in the ledger'} {r['seconds']} s: "
+                   f"declared {declared}, measured {measured}.")
+    if len(rows) > n:
+        out.append(f"Run table: {len(rows) - n} more run(s) not listed.")
+    return out
+
+
 def new_settle_notes(led: Ledger, before) -> list:
     """G-0681f: `settle_note` for each run that the ledger reserved after `before` (a set of run ids) and has settled, oldest first."""
     out = []

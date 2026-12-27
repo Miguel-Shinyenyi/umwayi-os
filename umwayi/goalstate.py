@@ -2183,6 +2183,12 @@ RENEWED_END_LINE = ("Ask ended: goal %s task %s was renewed once and still has n
 def _deny_task(root, goal, task, a, when, now):
     change_state(root, goal, task, "stopped", "unanswered", when=when, now=now,
                  pre=[approval_denied_entry(when, goal, task, _dt(a["deadline"]))], close_row=(a["row"], "No: timed out"))
+    try:  # G-0714b (Q-1625): the end of an ask is one open question for the owner; the denial stands and nothing is approved
+        from umwayi import openq
+        if (Path(root) / "queue.md").exists():
+            openq.file_ask_ended(root, _gid(goal), _tid(task), "deadline_passed", str(when)[:10])
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _panel_holds(root, goal, task, t) -> bool:

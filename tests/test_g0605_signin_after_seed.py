@@ -73,7 +73,7 @@ class DriverPassTests(Fixture):
         self.assertEqual(d.signin_marks(probe_of=probe_of), [])
         self.assertEqual(seen, [("direct", True, "1"), "vibe"])  # claude and codex came from the early states
         # G-0674b (e2e31 B3): claude and codex were said by the early pass of the container, so the late pass says only what is new
-        self.assertEqual(self.out, ["project toy: Sign-in check: vibe signed in"])
+        self.assertEqual(self.out, ["project toy: Sign-in check: vibe signed in", "Project toy: Sign-in result after the probes: signed in (vibe)."])  # G-0714e: one line with the final state
 
     def test_a_failing_probe_marks_that_clis_agents_sign_in(self):
         self.seeded()

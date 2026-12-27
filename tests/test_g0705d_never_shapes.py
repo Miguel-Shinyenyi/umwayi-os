@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests import owner_yes
 from deploy import amendlane, amendvote
 from umwayi import amend, rules
 from umwayi.rules import ASK, NO, YES
@@ -65,7 +66,10 @@ class Planted(unittest.TestCase):
                 mock.patch("deploy.shadow.judges_for", return_value=roles), \
                 mock.patch("deploy.shadow.platforms_of", return_value=["opencode", "claude-code", "muse"]), \
                 mock.patch.object(amendvote, "_send", return_value=True):
-            return amendlane.run(self.root, ["author", "judge-a", "judge-b"], today=TODAY, now=1000.0, out=self.said.append, ask=judge_accepts)
+            first = amendlane.run(self.root, ["author", "judge-a", "judge-b"], today=TODAY, now=1000.0, out=self.said.append, ask=judge_accepts, ensure=owner_yes.ensure)
+            if owner_yes.answer_yes(self.root, TODAY):  # G-0714b (Q-1626): rules.yaml is an owner file; the rule is written after the owner's Yes
+                return list(first) + list(amendlane.run(self.root, ["author", "judge-a", "judge-b"], today=TODAY, now=1000.0, out=self.said.append, ask=judge_accepts, ensure=owner_yes.ensure))
+            return first
 
     def rules_text(self):
         return (self.root / "rules.yaml").read_text(encoding="utf-8")

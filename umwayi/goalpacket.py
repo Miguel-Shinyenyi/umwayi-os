@@ -105,6 +105,8 @@ CAUSES = {
     "file_outside_packet": ("failed", "scope"),
     "protected_file_changed": ("failed", "scope"),
     "check_failed": ("failed", "tests"),
+    # G-0714a (owner order 2026-12-27): a test nearest the change passes on the base and fails on the branch; a counted failed try, the names go to the next try
+    "nearby_tests": ("failed", "tests"),
     "guide_rejected": ("failed", "rejected"),
     "no_progress": ("failed", "stalled"),
     "same_error_twice": ("failed", "looping"),

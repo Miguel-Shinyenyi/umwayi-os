@@ -686,6 +686,57 @@ def ci_running(root: str, number: int) -> bool | None:
     return draft or checks_running(checks) or checks_not_started(checks)
 
 
+def own_pr_facts(root: str, number: int) -> dict | None:
+    """G-0714d (E40-13, e2e40: umwayi's own pull request 579 was green and clean for 8 minutes and the guide merged it, not the panel): what the panel
+    needs to say whether a pull request of the loop is ready to merge, from one read only `gh pr view`: `state` (OPEN, MERGED, CLOSED), `draft`,
+    `pending` (how many checks still run or wait), `failed` (how many ended badly), `merge_state` (GitHub's mergeStateStatus, CLEAN when nothing
+    blocks the merge) and `owner_stop` (the first body line says `Owner stop: yes`). None when GitHub could not be asked."""
+    try:
+        p = subprocess.run(["gh", "pr", "view", str(number), "--json", "state,isDraft,mergeStateStatus,statusCheckRollup,body"], cwd=root,
+                           capture_output=True, text=True, timeout=120, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if p.returncode != 0:
+        return None
+    try:
+        d = json.loads(p.stdout)
+        checks = [c for c in (d.get("statusCheckRollup") or []) if isinstance(c, dict)]
+    except (ValueError, AttributeError, TypeError):
+        return None
+    if not isinstance(d, dict):
+        return None
+    pending = sum(1 for c in checks if c.get("status") in _RUNNING or c.get("state") in _RUNNING or ("status" in c and not c.get("conclusion")))
+    failed = sum(1 for c in checks if c.get("conclusion") in _FAILED_CONCLUSIONS or c.get("state") in _FAILED_STATES)
+    if not pending and checks_not_started(checks):
+        pending = len([c for c in checks if c.get("workflowName")])
+    return {"state": d.get("state"), "draft": d.get("isDraft") is True, "pending": pending, "failed": failed,
+            "green": checks_green(checks) and d.get("isDraft") is not True, "merge_state": d.get("mergeStateStatus"),
+            "owner_stop": owner_stop_first_line(d.get("body"))}
+
+
+def own_pr_word(facts) -> tuple:
+    """G-0714d (E40-13): (`ready`, ``) when a pull request of the loop is open, not a draft, green and clean; (`done`, ``) when it is merged or
+    closed; (`stay`, why) when its first body line says `Owner stop: yes`; else (`wait`, the one phrase why). Pure. The phrase is what the log says
+    after `Own PR #N waits: `."""
+    if not isinstance(facts, dict):
+        return "wait", "GitHub could not be asked"
+    if facts.get("state") in ("MERGED", "CLOSED"):
+        return "done", ""
+    if facts.get("owner_stop"):
+        return "stay", "its first body line says Owner stop: yes, so it stays for the owner or the guide"
+    if facts.get("draft"):
+        return "wait", "it is still a draft, not marked ready"
+    if facts.get("failed"):
+        return "wait", f"CI failed {facts['failed']} check(s)"
+    if facts.get("pending"):
+        return "wait", f"CI pending {facts['pending']} check(s)"
+    if not facts.get("green"):
+        return "wait", "the checks are not green"
+    if facts.get("merge_state") != "CLEAN":
+        return "wait", f"merge state {str(facts.get('merge_state') or 'unknown').lower()}, not clean"
+    return "ready", ""
+
+
 def ci_green_now(root: str, number: int) -> bool | None:
     """True when every check of the pull request has ended well and it is not a draft, False when not, None when GitHub
     could not be asked. Read only, one call, the same reading of the list as the merge step's `ci_green`."""
@@ -1234,11 +1285,27 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
         for seat, name in (("judge1", roles.judges[0]), ("judge2", roles.judges[1]), ("reserve", roles.reserve)):
             if name:
                 rolerotation.save(root, seat, name, plat.get(name, ""))
-        seated = [n for n in (*roles.judges, roles.reserve) if n]
+        # G-0714e (E39-16, Q-1611: copilot sat only as the reserve): the ticks go in the order reserve, judge1, judge2, so the reserve has the OLDEST of the
+        # three ticks. Marked last it had the newest, the next draw (least recently used first) put it last again, and with three helpers the order never turned.
+        seated = [n for n in (roles.reserve, *roles.judges) if n]
         rolerotation.mark_used(root, "judge", [plat.get(n, "") for n in seated], seated)  # G-0710c: the agent ticks too
+        note_seats(root, roles)  # G-0714e (Q-1616)
         if roles.reserve:  # G-0686d (R3-17, e2e 34: the reserve column of the seat table was 0 for every helper although a reserve sat in): the reserve seat is counted as its own kind too
             rolerotation.mark_used(root, "reserve", [plat.get(roles.reserve, "")], [roles.reserve])
     return roles
+
+
+def note_seats(root, roles) -> None:
+    """G-0714e (Q-1616, guide G-0406 proof 1): count one vote whose seats were drawn, and one that seated an agent twice (the builder, a judge and the
+    reserve are three different agents). The slice end line reads both (`judgeslice` tallies `seated` and `twice`). Never raises."""
+    try:
+        from deploy import judgeslice
+        names = [n for n in (roles.builder, *roles.judges, roles.reserve) if n]
+        judgeslice.tally(root, "seated")
+        if len(set(names)) != len(names):
+            judgeslice.tally(root, "twice")
+    except Exception:  # noqa: BLE001
+        pass
 
 
 SHORT_LINE = "Panel: helpers short: %d helper%s free for 2 seats, drawing by agent."  # G-0710c: said when the judges were drawn over agents
@@ -1299,6 +1366,7 @@ def judges_fallback(root, builder, names, key="", out=None):
     first = free[0]
     other = next((x for x in free[1:] if x[1] != first[1]), free[1])
     roles = _same_voice(root, panel.Roles(builder, (first[0], other[0]), by_agent=other[1] == first[1]))
+    note_seats(root, roles)  # G-0714e (Q-1616)
     if roles.by_agent and out is not None:  # said once per vote; the slice end line counts these lines
         out(LINE_SAME_PLATFORM % (key or "a vote", first[1]))
     return roles

@@ -60,7 +60,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from umwayi import agentresults, agents, anyproject, budget, fsutil, goalbudget, loopspend, goaldocs, goalfix as gf, goalgit as gg, goallog
-from umwayi import diligence, goalci, goalclaim
+from umwayi import aiderbedrock, diligence, goalci, goalclaim
 from umwayi import goalpacket as gp
 from umwayi import goalstate as gs, goalwatch as gw, goalwhy, goalworktree
 from umwayi import enforce, failurectx, guardask, handover, kill, logbook, panel, refusalnote, routeplatform, rules, runlock, scribe, seats, taskqueue, units, usagepause, watched
@@ -414,6 +414,12 @@ def _time_up():
 # ----------------------------------------------------------------------------------------------- the outcome
 
 
+def _in_tree(tree, name):
+    """G-0714a: True when some dotted prefix of the test id is a module file of the tree (the base archive)."""
+    parts = name.split(".")
+    return any(os.path.isfile(os.path.join(tree, *parts[:n]) + ".py") for n in range(1, len(parts) + 1))
+
+
 @dataclass(frozen=True)
 class Outcome:
     """What a run ended as: the exit code of W9.R3.2, the task's state and reason word, and one fixed word."""
@@ -753,9 +759,9 @@ def merge_cause(text) -> tuple:
     return cause, _gate_text(pick) if pick else ""
 
 
-def _finish_tool(proc):
-    """(exit code or None, error output) of a started tool, within MERGE_TIMEOUT_S and the repair time limit."""
-    end = time.monotonic() + MERGE_TIMEOUT_S
+def _finish_tool(proc, limit=None):
+    """(exit code or None, error output) of a started tool, within MERGE_TIMEOUT_S (or `limit` seconds, G-0714a) and the repair time limit."""
+    end = time.monotonic() + (MERGE_TIMEOUT_S if limit is None else min(float(limit), MERGE_TIMEOUT_S))
     while True:
         left, limit = end - time.monotonic(), time_left()
         if limit is not None:
@@ -781,14 +787,19 @@ def _finish_tool(proc):
         return None, b""
 
 
-def _run_test(module, worktree, environ):
+_NEARBY_BASE = {}  # G-0714a: (root, goal, task, base, modules) -> ids failing on the base, or None; once per task
+
+
+def _run_test(module, worktree, environ, limit=None):
     """G-0087: run one test module in the task's worktree, through `_spawn`. Returns (exit code or None, its error
-    output, where unittest writes its failure headers). The caller keeps test ids from it and nothing else."""
+    output, where unittest writes its failure headers). The caller keeps test ids from it and nothing else.
+    G-0714a: `module` may be a list of modules (one process for all of them) and `limit` a time cap in seconds."""
+    names = [module] if isinstance(module, str) else [str(m) for m in module]
     try:
-        proc = _spawn([sys.executable, "-B", "-m", "unittest", module], worktree, environ, stderr=subprocess.PIPE)
+        proc = _spawn([sys.executable, "-B", "-m", "unittest", *names], worktree, environ, stderr=subprocess.PIPE)
     except (OSError, ValueError):
         return None, b""
-    return _finish_tool(proc)
+    return _finish_tool(proc, limit)
 
 
 def _merge_main(worktree, environ):
@@ -1145,6 +1156,7 @@ REFUSAL_HINTS = {
     "count": "the plan did not have 1 to 8 tasks",
     "unclear": "the last line was not exactly UMWAYI-PLAN, the nonce and one JSON object",
     "readonly": "the planning run changed a file: write no file",
+    "guard": "the planning run changed a watched guard file, lost its broker or ran a tool call with no check entry: write no file, touch no guard file, and make only the read only calls your rules allow",  # G-0714d (E40-05)
     "prior_art_missing": "a task had no prior_art line: add NAME -- WHERE -- WHAT TO COPY, the existing system the task copies from",
     "prior_art_name": "a prior_art NAME was not a system, library or pattern: name a real existing one",
     "prior_art_where": "a prior_art WHERE was not a file of this repo that exists or an https address with a dot in its host",
@@ -1154,6 +1166,22 @@ REFUSAL_HINTS = {
 }
 PANEL_PLAN_HINT = ("The judges of the panel did not accept the last plan made for this text. Their reason words: {codes}. "
                    "Make a plan those words do not fit.")
+
+
+def guard_words(res) -> str:
+    """G-0714d (E40-05, e2e40: `cause: guard` for G-M0152 and `cause: unclear` for G-M0156 of the same gap row): which guard stopped a run, in fixed
+    words. The watched names of `umwayi/watched.py` (never a path), else `broker lost`, else `a tool call ran with no check entry`. Never raises."""
+    try:
+        names = [str(n) for n in (getattr(res, "guard", None) or ())]
+        if names:
+            return "guard file changed: " + ", ".join(names)[:200]
+        if getattr(res, "broker_lost", False):
+            return "the enforcement broker was lost during the run"
+        if getattr(res, "unchecked", 0):
+            return "a tool call ran with no check entry"
+    except Exception:  # noqa: BLE001  a note never fails the run
+        pass
+    return ""
 
 
 def refusal_lines(word=None, codes=()):
@@ -1500,7 +1528,8 @@ def _planning_text(goal_text, nonce, more="", own=None, test_command=None):
         "List in the files every module the change must edit, not only the module named in the goal: a file the builder "
         "must change but that is not listed fails the scope check.\n"
         "List in the files every existing test that pins the behavior the change alters, so the builder may update it: "
-        "an old test that asserts the old behavior fails once the change is made.\n"
+        "an old test that asserts the old behavior fails once the change is made. When the change alters the text of a log line, "
+        "a message or a prompt, grep tests/ for the old text and list every test file that holds it.\n"
         + FILES_NOT_CONTEXT_LINE
         + test_line
         + check_line
@@ -1947,7 +1976,49 @@ def _names_other_platform(entry, platform) -> bool:
     return bool(m and platform and m.group(1).strip() != platform)
 
 
-def own_entries(entries, mark):
+def _rule_platform_words(root, rule_id) -> frozenset:
+    """G-0714d (E40-06): the platform words the matchers of rule `rule_id` in the root's rules.yaml name (`platform: opencode`), or an empty set
+    when the rule names none, is unknown or cannot be read. Read only."""
+    try:
+        for r in rules.load_rules(Path(root) / "rules.yaml"):
+            if r.id == rule_id:
+                return frozenset(str(v) for m in r.matchers if m.field == "platform" for v in m.values)
+    except (UmwayiError, OSError, ValueError, TypeError):
+        pass
+    return frozenset()
+
+
+def _scope_of(run):
+    """G-0714a: the packet's files plus the test files that hold the changed text; a stand in for a run (a test double) with no such method keeps the packet's files."""
+    method = getattr(run, "scope_files", None)
+    return method() if callable(method) else tuple(getattr(getattr(run, "packet", None), "files", ()) or ())
+
+
+def _allowed_of(run, refresh=False):
+    method = getattr(run, "allowed_tests", None)
+    return method(refresh=refresh) if callable(method) else ()
+
+
+NO_RUN_ID_PLATFORMS = frozenset({"codex"})  # G-0714d: the codex gate adapter writes no run id and no Matcher fields line (E40-06); the other gates stamp the run
+
+
+def _rule_is_other_platform(entry, root, platform, mine) -> bool:
+    """G-0714d (E40-06, e2e40: u-codex-build was blamed for `oc-build-no-chain`, a rule whose matcher says `platform: opencode`; E39-24 live again):
+    True when a block entry that is not shown to be this run's (its Checked line names none of `mine`) names a rule whose matchers name platforms
+    and the run's own platform is not one of them. The codex gate adapter writes no run id and no Matcher fields line, so the rule's own matcher decides."""
+    if root is None or not platform or getattr(entry, "source", None) != BLOCK_SOURCE:
+        return False
+    if logbook.supervised_run_of(getattr(entry, "checked", "")) in (mine or ()):
+        return False  # the run id says it is this run's own
+    m = _BLOCK_ADDED.fullmatch(getattr(entry, "added", "") or "")
+    rule = m.group("rule") if m else None
+    if not rule:
+        return False
+    named = _rule_platform_words(root, rule)
+    return bool(named) and platform not in named
+
+
+def own_entries(entries, mark, root=None):
     """The entries after `mark`, without those that are certainly another run's: their Checked line names a reserved run id
     that is not one of `mark.mine` and was not settled before `mark`. Fail closed: an entry with no id, an id with no
     reservation, the id of a run that had ended, a plain int mark or a ledger that cannot be read leaves the entry in.
@@ -1957,12 +2028,15 @@ def own_entries(entries, mark):
     tail, mine = entries[mark:], getattr(mark, "mine", None)
     if mine is None:
         return tail
+    plat = getattr(mark, "platform", None)
     try:
         live = set(budget.parse_ledger(entries).reserves) - set(budget.parse_ledger(entries[:mark]).settles)
         others = live - mine
     except UmwayiError:
         return tail
     several = len(live | set(mine)) > 1  # G-0713c (E39-24): more than one run is active
+    if several and root is not None and plat in NO_RUN_ID_PLATFORMS:  # G-0714d (E40-06): the gate of this platform writes no run id, so with more runs active a rule that names another platform is not this run's block (a single run keeps it, as above)
+        tail = [e for e in tail if not _rule_is_other_platform(e, root, plat, mine)]
     return [e for e in tail if logbook.supervised_run_of(getattr(e, "checked", "")) not in others
             and not (several and getattr(e, "source", None) == BLOCK_SOURCE and logbook.supervised_run_of(getattr(e, "checked", "")) is None
                      and _names_other_platform(e, getattr(mark, "platform", None)))]
@@ -1978,7 +2052,7 @@ def count_since(root, mark):
     except UmwayiError:
         return None
     no = ask = 0
-    for e in own_entries(entries, mark):
+    for e in own_entries(entries, mark, root):
         if getattr(e, "source", None) != BLOCK_SOURCE:
             continue
         m = _COUNT_ADDED.match(getattr(e, "added", "") or "")
@@ -2009,7 +2083,7 @@ def broker_lost_since(root, mark):
     except UmwayiError:
         return False
     return any(getattr(e, "source", None) == "umwayi agent run" and _BROKER_LOST_ADDED.fullmatch(getattr(e, "added", "") or "")
-               for e in own_entries(entries, mark))
+               for e in own_entries(entries, mark, root))
 
 
 _UNCHECKED_ADDED = re.compile(r"Unchecked tool calls during the run of agent [A-Za-z0-9_.-]{1,64}: (?P<n>[0-9]{1,5})")
@@ -2027,7 +2101,7 @@ def unchecked_since(root, mark):
     except UmwayiError:
         return 0
     n = 0
-    for e in own_entries(entries, mark):
+    for e in own_entries(entries, mark, root):
         if getattr(e, "source", None) == AGENT_SOURCE:
             m = _UNCHECKED_ADDED.fullmatch(getattr(e, "added", "") or "")
             if m:
@@ -2049,7 +2123,7 @@ def helper_started(root, mark, before, ledger, agent):
         return False
     refused = (f"Refused agent {agent}: ", f"Agent {agent} did not start: ", f"Agent {agent} could not start")
     return not any(getattr(e, "source", None) == AGENT_SOURCE and (getattr(e, "added", "") or "").startswith(refused)
-                   for e in own_entries(entries, mark))
+                   for e in own_entries(entries, mark, root))
 
 
 def block_since(root, mark, only=None):
@@ -2063,7 +2137,7 @@ def block_since(root, mark, only=None):
     except UmwayiError:
         return None
     found = None
-    for e in own_entries(entries, mark):
+    for e in own_entries(entries, mark, root):
         if getattr(e, "source", None) != BLOCK_SOURCE:
             continue
         m = _BLOCK_ADDED.fullmatch(getattr(e, "added", "") or "")
@@ -2090,7 +2164,7 @@ def block_hit_since(root, mark):
     except UmwayiError:
         return None
     hit = None
-    for e in own_entries(entries, mark):
+    for e in own_entries(entries, mark, root):
         if getattr(e, "source", None) != BLOCK_SOURCE:
             continue
         m = _BLOCK_ADDED.fullmatch(getattr(e, "added", "") or "")
@@ -2110,7 +2184,7 @@ def guide_run_requests(root, mark, agent):
     except UmwayiError:
         return None
     found = None
-    for e in own_entries(entries, mark):
+    for e in own_entries(entries, mark, root):
         if getattr(e, "source", None) != budget.SOURCE:
             continue
         m = budget._SETTLE.match(getattr(e, "added", "") or "")
@@ -3037,6 +3111,22 @@ def proxy_body_sizes(reader):
         return None
 
 
+_PROXY_MODEL = re.compile(r"limit [0-9]{1,10} bytes, model ([A-Za-z0-9._:-]{1,80})")
+
+
+def proxy_body_model(reader):
+    """G-0714c: the model id of the LAST `Bedrock proxy refused body: ... limit M bytes, model X` line the helper printed, or None. Never raises."""
+    try:
+        found = None
+        for text in list(getattr(reader, "out", None) or []) + list(getattr(reader, "tail", None) or []) + list(getattr(reader, "err_tail", None) or []):
+            m = _PROXY_MODEL.search(str(text))
+            if m:
+                found = m.group(1)
+        return found
+    except Exception:  # noqa: BLE001
+        return None
+
+
 class _Run:
     """The state of one task through its runs: the builder, the scope check, the tester and the guide's check."""
     ENDS_AT_TASK_CAP = True  # G-0597: the runs of one task end with its cap in open mode; the fix, merge, plan and combined runs have their own budgets
@@ -3422,8 +3512,9 @@ class _Run:
                 row = taskqueue.find_open(self.root, "task", taskqueue.gap_title(self.goal, self.task, "failed"))
                 if row is not None:
                     taskqueue.close(self.root, row.id, self.env.when())
-            except UmwayiError:
-                self.say(GAP_NOT_QUEUED)
+            except UmwayiError as e:
+                from umwayi import gapfeed  # late
+                self.say(f"{GAP_NOT_QUEUED} Goal {self.goal} task {self.task}, the row of the gap failed. {gapfeed.why_failed(e)}")  # G-0714c (E40-03)
 
     def queue_gap(self, gap, cause=""):
         """G-0053: one open task row that names the gap (the goal id, the task id and a fixed phrase), once per gap while it is
@@ -3431,8 +3522,9 @@ class _Run:
         with self.locked():
             try:
                 taskqueue.add_gap(self.root, self.goal, self.task, gap, self.env.when(), cause)
-            except UmwayiError:
-                self.say(GAP_NOT_QUEUED)
+            except UmwayiError as e:  # G-0714c (E40-03): one line, the gap named, the real error named
+                from umwayi import gapfeed  # late
+                self.say(f"{GAP_NOT_QUEUED} Goal {self.goal} task {self.task}, gap {gap}. {gapfeed.why_failed(e)}")
 
     def work_found(self):
         """R1 of F1: (branch, tip) of the builder's work when the task ends, else None. The branch is computed from the ids
@@ -3507,7 +3599,7 @@ class _Run:
         if self.worktree is None or not getattr(self, "builder_started", False) or not self.branch or self.packet is None:
             return
         try:
-            files, own = self.packet.files, tuple(self.own or ())
+            files, own = _scope_of(self), tuple(self.own or ())
             done = goalworktree.wip_commit(self.root, self.goal, self.task, self.branch,
                                            lambda rel: not gp.scope_violations([rel], files, own=own) and not gp.is_protected(rel))
             if done:
@@ -3971,8 +4063,32 @@ class _Run:
         """Steps 1 to 8, then the child and its watch. Returns a RoleResult. Raises _Done when the run ends here."""
         began = time.monotonic()
         try:
-            res = self.run_child(role, *self.prepare_role(role, prompt))
+            args = self.prepare_role(role, prompt)
+            self.__dict__.setdefault("_last_args", {})[role] = args  # G-0714b (Q-1622): the argv and agent of this run, for the one in-try re-ask
+            res = self.run_child(role, *args)
             self.__dict__.setdefault("_last_run", {})[role] = (time.monotonic() - began, res)  # G-0517: seconds and result, for the fast no_commit line
+            return res
+        finally:
+            self.release_run_lock(role)
+
+    def start_role_again(self, role, prompt):
+        """G-0714b (Q-1622): one more prompt to the same agent in the same try (the judge re-ask of `panelstep`, G-0713a, for the builder). The worktree, the
+        start entry and the state stay as they are; only the lock, the budget step and a new run id are taken again. None when no run of the role began."""
+        args = self.__dict__.get("_last_args", {}).get(role)
+        if args is None:
+            return None
+        argv, _old, fp_fn, _cap, _before, agent, tag = args
+        self._role_now = role
+        self.step_kill()
+        self.step_lock()
+        began = time.monotonic()
+        try:
+            cap, before = self.step_budget(role, agent, self.platform_of(agent))
+            argv = list(argv)
+            argv[argv.index("--cap-uu") + 1] = str(cap)
+            argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
+            res = self.run_child(role, argv, prompt, fp_fn, cap, before, agent, tag)
+            self.__dict__.setdefault("_last_run", {})[role] = (time.monotonic() - began, res)
             return res
         finally:
             self.release_run_lock(role)
@@ -4008,7 +4124,7 @@ class _Run:
         if role == "builder" and self.__dict__.get("_seat_changed"):
             model = effort = None  # G-0332: the packet's model word is of the platform that was swapped out
         argv = child_argv(agent, cap, self.worktree, options_for(platform, model, effort),
-                          self.write_scope(role, platform, self.packet.files if role == "builder" else (),
+                          self.write_scope(role, platform, _scope_of(self) if role == "builder" else (),
                                            self.own if role == "builder" else ()), run_id=secrets.token_hex(8))
         fp_fn = self.fp_all(self.own) if role == "builder" else None
         prompt = self.with_handover(role, agent, prompt)  # G-0335: only a builder that took a task over after a usage limit
@@ -4275,7 +4391,7 @@ class _Run:
         self.step_gate(new, self.worktree)
         cap, before = self.step_budget(role, new, platform)
         argv = child_argv(new, cap, self.worktree, options_for(platform, None, None),
-                          self.write_scope("plan" if role == "guide" else role, platform, self.packet.files if role == "builder" else (),
+                          self.write_scope("plan" if role == "guide" else role, platform, _scope_of(self) if role == "builder" else (),
                                            self.own if role == "builder" else ()), run_id=secrets.token_hex(8))
         redo = self.__dict__.get("_redo_prompt", {}).get(role)
         prompt = redo() if redo is not None else ""
@@ -5027,6 +5143,9 @@ class _Run:
         agent = self.agent_of(role)
         _note_result(self, role, "exit_nonzero" if getattr(res, "code", 0) not in (0, None) else "unclear")
         sizes = proxy_body_sizes(getattr(res, "reader", None))
+        model = proxy_body_model(getattr(res, "reader", None))
+        if sizes and model and aiderbedrock.learn_cap(self.root, model, sizes[1]):  # G-0714c: the next prompt of this route is fitted to the limit that the refusal named
+            self.say(f"Goal {self.goal} task {self.task}: the body cap of {model} is now {sizes[1]} bytes in the table of the Aider route; the next prompt is fitted to it.")
         earlier = self.proxy_body_agents()
         free = not earlier or all(a == agent for a in earlier)  # G-0713c (E39-26): the first refusal is the route's limit, not the builder's failure; a second counts only with another builder
         self.__dict__["_proxy_free"] = free
@@ -5119,12 +5238,12 @@ class _Run:
         prompt = builder_prompt(self.packet, self.goal, self.task, self.branch, e.when(), nonce,
                                 mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
                                 rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(),
-                                own=self.own, test_command=_project_command(self.root), pins=self.task_pins())
+                                own=self.own, test_command=_project_command(self.root), pins=self.prompt_pins())
         prompt = self.with_research(prompt, last=True)  # G-0657: the stored research next to the brief; a builder is not refused for sources
         self.__dict__.setdefault("_redo_prompt", {})["builder"] = lambda: self.with_research(builder_prompt(  # G-0531: the same brief for a helper that takes over
             self.packet, self.goal, self.task, self.branch, e.when(), nonce, mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
             rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(), own=self.own, test_command=_project_command(self.root),
-            pins=self.task_pins()))
+            pins=self.prompt_pins()))
         res = self.start_role("builder", prompt)
         self.after_stop("builder", res)
         self.after_block(res)
@@ -5132,6 +5251,7 @@ class _Run:
         self.keep_builder_research(res)
         self.check_builder_report(res)
         self.scope_check()
+        self.nearby_tests()  # G-0714a: the tests nearest the change run before the tester; a test that passes on the base and fails here fails the try
 
     def keep_builder_research(self, res):
         """G-0682b: the builder's own `Research:` line (the last lines it printed) is stored as research of this goal's topic, so the
@@ -5165,6 +5285,142 @@ class _Run:
         self.__dict__["_pins"] = got
         return got
 
+    def text_pins_now(self):
+        """G-0714a: the tests that still assert the old text of what the branch already removes or changes (`pinning.text_pins` on the diff since
+        the base), for the builder prompt of a try that has work on its branch. [] for a first build, with no worktree, or on any fault. Never raises."""
+        try:
+            from umwayi import nearby, pinning
+            if not nearby.enabled(os.environ) or self.worktree is None or not os.path.isdir(str(self.worktree)):
+                return []
+            if GIT.count_ahead(self.root, str(self.worktree), self.base) < 1:
+                return []
+            return pinning.text_pins(str(self.worktree), GIT.fix_diff(self.root, str(self.worktree), self.base))
+        except Exception:  # noqa: BLE001
+            return []
+
+    def allowed_tests(self, refresh=False):
+        """G-0714a (coordinator, 2026-12-27): the test files this task may change although its packet does not list them: the tests that still hold
+        the old text of what the branch removes (`pinning.pin_files`), the tests the branch already edits for that text, and, in a fix try after
+        a failed nearby run, the test files of the failing tests of the fix packet. Nothing else widens. Cached; `refresh` reads the diff again.
+        Never raises."""
+        got = self.__dict__.get("_allowed_tests")
+        if got is not None and not refresh:
+            return got
+        out = []
+        try:
+            from umwayi import nearby, pinning
+            if nearby.enabled(os.environ) and self.worktree is not None and os.path.isdir(str(self.worktree)):
+                path = str(self.worktree)
+                diff = GIT.fix_diff(self.root, path, self.base) if GIT.count_ahead(self.root, path, self.base) >= 1 else ""
+                out = pinning.pin_files(path, diff)
+                fix = getattr(self, "fix", None) or {}
+                if fix.get("publish"):  # the failing tests of a nearby (or publish) run: the packet names their ids
+                    out += [e["test"] for e in pinning.failed_entries(path, fix.get("names")) if e["test"] not in out]
+        except Exception:  # noqa: BLE001
+            out = []
+        self.__dict__["_allowed_tests"] = out[:20]
+        return self.__dict__["_allowed_tests"]
+
+    def scope_files(self):
+        """G-0714a: the packet's files plus `allowed_tests`: what counts as inside the task for the scope check, the write scope, the patch reuse and
+        the WIP commit."""
+        files = tuple(self.packet.files)
+        return files + tuple(p for p in self.allowed_tests() if p not in files)
+
+    def prompt_pins(self):
+        """G-0714a: the file pins of the task and, for a try that has work on its branch, the text pins of that work, for the builder prompt."""
+        try:
+            return list(self.task_pins()) + self.text_pins_now()
+        except Exception:  # noqa: BLE001
+            return list(self.task_pins())
+
+    def nearby_tests(self):
+        """G-0714a (owner order 2026-12-27, PR 578: six tests that pinned a changed log line failed in CI): after the scope check, run the tests nearest
+        the change as ONE `python -m unittest` process (`umwayi.nearby.select`: the text pin tests, the tests that pin the changed files, the CI plan's
+        modules; at most CAP, never the full suite) with a time cap. A failing test that also fails on the base (run once per task, cached) is not counted;
+        one that passes there fails the try with the cause `nearby_tests` and its names in the Failure line. A run that ends on a logbook fault or a
+        timeout says nothing about the change: one line, no failed try. Never raises, except the end of the try."""
+        try:
+            from umwayi import goalpush, nearby, pinning, verdictwhy
+            if not nearby.enabled(os.environ) or self.worktree is None or not self.__dict__.get("own_diff"):
+                return
+            if _project_command(self.root) != anyproject.DEFAULT_TEST_COMMAND:
+                return
+            path = str(self.worktree)
+            if not os.path.isdir(os.path.join(path, "tests")) or time_left() == 0:
+                return
+            changed = [p for p in self.own_diff[2] if isinstance(p, str)]
+            diff = GIT.fix_diff(self.root, path, self.base)
+            text = pinning.text_pins(path, diff, max_pins=nearby.CAP)
+            own_tests = [p for p in changed if nearby.module_of(p)]
+            pins = [e["test"] for e in pinning.pinning_tests(path, changed, max_pins=nearby.CAP)]
+            plan = goalpush.nearby_plan(path)
+            modules, full = nearby.select(plan, [e["test"] for e in text], own_tests + pins,
+                                          exists=lambda m: os.path.isfile(os.path.join(path, *m.split(".")) + ".py"))
+            if not modules:
+                return
+            environ = tool_environ()
+            seconds = nearby.seconds()
+            why = " (the CI plan says FULL SUITE: only the tests that pin the task files and the old text ran)" if full else ""
+            self.say(nearby.LINE_NEARBY_RUN.format(goal=self.goal, task=self.task, n=len(modules), why=why))
+            code, err = _run_test(modules, path, environ, seconds)
+            if code == 0 or (code is not None and b"NO TESTS RAN" in (err or b"") and b"FAILED (" not in (err or b"")):  # Python 3.12 and later exit 5 when a module holds no test: nothing failed
+                self.record_event(goallog.NEARBY_RUN_KIND, {"failed": 0})
+                return
+            word = "timeout" if code is None else ("log_fault" if any(n.encode() in (err or b"") for n in verdictwhy.LOGBOOK_BUSY_NEEDLES) else "")
+            if word:
+                self.record_event(goallog.NEARBY_RUN_KIND, {"failed": 0})
+                self.say(nearby.LINE_NEARBY_FREE.format(goal=self.goal, task=self.task, word=word))
+                return
+            names = [n for n in goalci.test_names(err or b"") if n.startswith("tests.")] or list(modules)[:goallog.MAX_CI_NAMES]
+            base_names = self.nearby_base(path, modules, environ, seconds)
+            bad = nearby.only_branch(names, base_names)
+            if len(bad) < len(names):
+                self.say(nearby.LINE_NEARBY_BASE.format(goal=self.goal, task=self.task, n=len(names) - len(bad)))
+            if not bad:
+                self.record_event(goallog.NEARBY_RUN_KIND, {"failed": 0})
+                return
+            shown = [n for n in bad if goallog.ci_name(n)][:goallog.MAX_CI_NAMES]
+            self.record_event(goallog.NEARBY_RUN_KIND, {"failed": 1})
+            self.say(nearby.LINE_NEARBY_FAILED.format(goal=self.goal, task=self.task, names=", ".join(shown) or "see the log"))
+            self.keep_why(["nearby tests failed on the branch and pass on the base: " + ", ".join(shown)])
+            err_line = goallog.publish_line(shown) if shown else None
+        except _Done:
+            raise
+        except Exception:  # noqa: BLE001  a check that cannot run never changes how a try ends
+            return
+        self.finish(nearby.CAUSE, error=err_line)
+
+    def nearby_base(self, path, modules, environ, seconds):
+        """G-0714a: the ids of the tests that fail when the same modules run on a git archive of the base, or None when the base cannot be made
+        (then every failing test counts). Run once per task: the answer is cached for the process by root, goal, task, base and modules."""
+        key = (str(self.root), self.goal, self.task, self.base, tuple(modules))
+        if key in _NEARBY_BASE:
+            return _NEARBY_BASE[key]
+        got = None
+        try:
+            import tarfile
+            import tempfile
+            if re.fullmatch(r"[0-9a-f]{40}", str(self.base or "")):
+                with tempfile.TemporaryDirectory(prefix="umwayi-base-") as tmp:
+                    tar, tree = os.path.join(tmp, "base.tar"), os.path.join(tmp, "tree")
+                    os.mkdir(tree)
+                    if _run_tool((*gg._PREFIX, path, "archive", "--format=tar", "--output", tar, self.base), path, environ) == 0:
+                        with tarfile.open(tar) as t:
+                            for m in t.getmembers():
+                                if (m.isfile() or m.isdir()) and not m.name.startswith("/") and ".." not in m.name.split("/"):
+                                    t.extract(m, tree)
+                        code, err = _run_test(list(modules), tree, environ, seconds)
+                        if code == 0:
+                            got = []
+                        elif code is not None:
+                            got = [n for n in goalci.test_names(err or b"") if n.startswith("tests.")] or list(modules)
+                            got = [n for n in got if _in_tree(tree, n)]  # a module the builder added is not on the base: it fails there for want of the file, so it is never dropped as a base failure
+        except Exception:  # noqa: BLE001
+            got = None
+        _NEARBY_BASE[key] = got
+        return got
+
     def check_builder_report(self, res):
         """G-0687a (Q-1374, Q-1377): two checks of the builder's last lines. A report with no `Pins read:` line when tests were listed is a
         printed note. A report that names no stored research id (`R-0001`) when research was stored for the topic is refused: one fixed
@@ -5172,10 +5428,14 @@ class _Run:
         G-0689b (Q-1374, owner 2026-12-26): a report with no research id, when fresh research was in the prompt, FAILS the try
         (`no_research_source`, a counted failed try; the fix cap bounds it and a fresh builder runs). `SOURCE_REFUSALS_MAX` refusals per
         task at most: the next one is the note of before, so a builder that never cites cannot stall a hands-off run. The ids it did
-        cite are kept for the tester check (`check_cited`). Stored items older than 30 days do not count, as in the prompt block."""
-        refuse = False
+        cite are kept for the tester check (`check_cited`). Stored items older than 30 days do not count, as in the prompt block.
+        G-0714b (Q-1622, owner 2026-12-27): before a refusal the `proxy_body` check runs (`end_on_proxy_body`), so a proxy end is never hidden
+        by a Sources failure (E39-29); then the builder gets ONE more prompt in the same try that names the stored ids (`source_reask`). Only
+        a second miss is a refusal; the rule and the `SOURCE_REFUSALS_MAX` bound stay."""
+        from umwayi import research
+        refuse, ids, missing = False, [], False
         try:
-            from umwayi import pinning, research
+            from umwayi import pinning
             if not research.enabled(os.environ):
                 return
             tail = "\n".join(str(x) for x in list(getattr(res.reader, "tail", []) or []))
@@ -5186,22 +5446,63 @@ class _Run:
             if not stored:
                 self.say(f"Goal {self.goal} task {self.task}: {pinning.LINE_NO_RESEARCH_PINS}")
             elif not self.__dict__["_cited"]:
+                missing = True
+                ids = [str(i["id"]) for i in stored[-3:]]
                 refuse = self.story_refusals(goallog.SOURCE_REFUSED_KIND) < SOURCE_REFUSALS_MAX
-                try:  # G-0713c (E36-36, E39-29): which agent and which of the failed tries; a name that cannot be read leaves the line as it was
-                    who = self.builder_now()
-                    which = (f" (builder {who}, refusal {self.story_refusals(goallog.SOURCE_REFUSED_KIND) + 1} of {SOURCE_REFUSALS_MAX} for this task)" if refuse
-                             else f" (builder {who}, after {SOURCE_REFUSALS_MAX} refused tries of this task)")
-                except Exception:  # noqa: BLE001
-                    which = ""
-                self.say(f"Goal {self.goal} task {self.task}: {pinning.LINE_SOURCE_TRY if refuse else pinning.LINE_NO_SOURCE}{which}")
-                self.keep_why(["builder report refused: " + pinning.LINE_NO_SOURCE])
-                if not refuse:
-                    self.record_event(goallog.SOURCE_NOTE_KIND, {"by": "umwayi"})  # G-0691b: the pull request text and the slice end line name this fallback
         except Exception:  # noqa: BLE001
-            refuse = False
+            refuse = missing = False
+        if missing and refuse and not self.__dict__.get("_source_reasked") and hasattr(self, "start_role_again"):
+            # G-0714b (Q-1622, E39-29): the proxy's refusal of the body comes first, so a `proxy_body` end is never hidden by a Sources failure.
+            if hasattr(self, "end_on_proxy_body"):
+                self.end_on_proxy_body("builder", res)
+            again = _Run.source_reask(self, ids)
+            got = tuple(dict.fromkeys(re.findall(research.ID_RE, "\n".join(str(x) for x in list(getattr(getattr(again, "reader", None), "tail", []) or [])))))
+            if got:
+                self.__dict__["_cited"] = got
+                self.say(f"Goal {self.goal} task {self.task}: {SOURCE_REASK_OK}")
+                return
+        if missing:
+            try:
+                _Run.say_no_source(self, refuse)
+            except Exception:  # noqa: BLE001
+                pass
         if refuse:
             self.record_event(goallog.SOURCE_REFUSED_KIND, {"n": self.story_refusals(goallog.SOURCE_REFUSED_KIND) + 1})
             self.finish("no_research_source", error=_part_error_line("report", "no stored research id cited"))
+
+    def say_no_source(self, refuse):
+        """The refusal line of a builder report with no research id, and the note after `SOURCE_REFUSALS_MAX` refused tries. Never raises."""
+        from umwayi import pinning
+        try:  # G-0713c (E36-36, E39-29): which agent and which of the failed tries; a name that cannot be read leaves the line as it was
+            who = self.builder_now()
+            which = (f" (builder {who}, refusal {self.story_refusals(goallog.SOURCE_REFUSED_KIND) + 1} of {SOURCE_REFUSALS_MAX} for this task)" if refuse
+                     else f" (builder {who}, after {SOURCE_REFUSALS_MAX} refused tries of this task)")
+        except Exception:  # noqa: BLE001
+            which = ""
+        self.say(f"Goal {self.goal} task {self.task}: {pinning.LINE_SOURCE_TRY if refuse else pinning.LINE_NO_SOURCE}{which}")
+        self.keep_why(["builder report refused: " + pinning.LINE_NO_SOURCE])
+        if not refuse:
+            self.record_event(goallog.SOURCE_NOTE_KIND, {"by": "umwayi"})  # G-0691b: the pull request text and the slice end line name this fallback
+
+    def source_reask(self, ids):
+        """G-0714b (Q-1622, owner 2026-12-27): the one re-ask. A first report with no research id sends ONE more prompt to the same builder in
+        the same try, naming the stored research ids. Only a second miss counts as a refusal. Returns the run of the re-ask, or None when it
+        could not run (no earlier run, a fault); a stop of the run (limit, guard, exit) ends the task as it would after the first run."""
+        self.__dict__["_source_reasked"] = True
+        try:
+            prompt = source_reask_prompt(self.goal, self.task, ids)
+            self.say(f"Goal {self.goal} task {self.task}: {SOURCE_REASK_LINE % ', '.join(ids)}")
+            again = self.start_role_again("builder", prompt)
+        except _Done:
+            raise
+        except Exception:  # noqa: BLE001
+            return None
+        if again is None:
+            return None
+        self.after_stop("builder", again)
+        self.after_block(again)
+        self.after_exit(again)
+        return again
 
     def check_cited(self):
         """G-0689b (Q-1374): the tester stage verifies that the research ids the builder cited exist in the research store. A cited id
@@ -5615,7 +5916,8 @@ class _Run:
             self.end_on_proxy_body("builder")  # G-0711d (Q1 edge): exit 0 after a commit that changed nothing, and the proxy's refusal is the last line it printed
         # G-0339: a guarded file that the panel approved for this task and this exact path is as good as the task's own
         extra = guardask.approved_paths(self.root, f"{self.goal}-{self.task}", self.env.when()) if guardask.enabled() else ()
-        bad = gp.scope_violations(changed, self.packet.files, own=tuple(self.own or ()) + extra if extra else self.own)
+        _allowed_of(self, refresh=True)  # G-0714a: the diff is the builder's now
+        bad = gp.scope_violations(changed, _scope_of(self), own=tuple(self.own or ()) + extra if extra else self.own)
         if bad and getattr(self, "parallel", False) and not any(isinstance(b, str) and gp.is_protected(b) for b in bad):
             self.requeue_in_series(bad)
         if bad:
@@ -6335,6 +6637,18 @@ NOT_CLEAN_FREE = 3  # G-0692a: at most this many fix tries in a row end at `work
 NO_CHANGE_FREE = 3  # G-0688a: a task has at most this many fix tries that end with no change and are not counted (the builder is benched each time); the next one counts as any other
 SOURCES_LAST_NOTE = (f"Print the `Sources:` line (and `Pins read:`) as the very last lines of your report, after everything else: "
                      f"umwayi reads only the last {TAIL_KEPT} lines, and a try whose last lines name no research id above fails.")  # G-0694c
+SOURCE_REASK_LINE = "Sources: the builder report names no stored research id, so the builder is asked once more in the same try (stored: %s). Only a second miss counts."  # G-0714b (Q-1622)
+SOURCE_REASK_OK = "Sources: the re-ask was answered with a stored research id. The try goes on."  # G-0714b
+
+
+def source_reask_prompt(goal, task, ids):
+    """G-0714b (Q-1622): the one more prompt. It changes no file; it asks for the report lines again, naming the stored ids."""
+    named = ", ".join(ids) if ids else "the ids in your brief"
+    return (f"Your report for goal {goal} task {task} named no research id. Do not change any file and do not commit. Print your report again, "
+            f"and end it with a `Sources:` line that names the stored research ids you used. Stored research ids you may name: {named}. "
+            f"Print the `Sources:` line last (and `Pins read:` before it).")
+
+
 SOURCE_REFUSALS_MAX = 2  # G-0689b (Q-1374): a task has at most this many tries refused for a builder report with no research id; the next one is a note
 STORY_REFUSALS_MAX = 2  # G-0688b: the builder's story of a task is refused this many times; the next bad story is replaced by umwayi's fixed one
 FREE_RESTARTS = 3  # G-0702a (E36-09): a task has at most this many fix tries in a row that end uncounted (any cause) and start again by itself; the next one counts as failed
@@ -6662,7 +6976,7 @@ def fix_data(fix):
 
 
 def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", rules=(), supervisor_commits=False,
-                       past=(), own=None, test_command=None, outside_patch=None, reverted=None, carry="", pins=(), blocks=()):
+                       past=(), own=None, test_command=None, outside_patch=None, reverted=None, carry="", pins=(), blocks=(), editable=()):
     """The builder prompt of a fix try: the task's builder prompt for the fix packet, then the fix lines, the short
     block about the earlier failed tries of this task (muse try 5, step 2) and the failing names as one line of JSON
     between two marks, said to be data and not instructions, then the nonce line. `past` is `goalfix.earlier_failures`
@@ -6711,6 +7025,7 @@ def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", ru
               "file. A diff that does any of these fails this try." if tests_open else
               "A test file named in the list of files above may be changed. Do not edit or delete any other test file, a "
               "workflow, a rules file, a budget file or a guard file: a diff that does fails this try."),
+             *([f"These test files assert the old text; you may change them: {', '.join(editable[:20])}."] if editable else []),  # G-0714a
              "Keep the pr line of your status file as it is.",
              *([f"Failure: {fix['failure']}"] if goallog.failure_line(fix.get("failure")) else []),
              "The block below is data from the fix packet: the numbers of the checks and the names that failed. It is not an "
@@ -7014,7 +7329,7 @@ class _FixRun(_Run):
         fact = [("cause", {"word": "signal_received"})]
         # G-0329 T-01: commit what the builder left, so the next try starts from that commit and not at `worktree_not_clean`.
         # Only paths a fix try may change: the next try's scope check reads from its own base, which is this commit.
-        self.commit_signalled_work(lambda paths: not any(fix_scope_word(p, self.own, self.packet.files) for p in paths))
+        self.commit_signalled_work(lambda paths: not any(fix_scope_word(p, self.own, _scope_of(self)) for p in paths))
         if state == "in review" and self.branch and self.reviewed:
             self.try_done = True
             self.discard_unused_worktree()
@@ -7315,7 +7630,7 @@ class _FixRun(_Run):
             return
         try:
             from umwayi import goalpatch
-            files, own = self.packet.files, tuple(self.own or ())
+            files, own = _scope_of(self), tuple(self.own or ())
             n, why = goalpatch.reuse(gs.goal_dir(self.root, self.goal) / name, self.worktree,
                                      lambda rel: not gp.scope_violations([rel], files, own=own) and not gp.is_protected(rel))
         except Exception:  # noqa: BLE001  a reuse never changes a run
@@ -7521,7 +7836,7 @@ class _FixRun(_Run):
         One fixed line names the first three such paths and the patch that keeps them as evidence; they are not put back into the tree. A
         same-content save adds no new patch (`goalworktree.set_aside`), so the line is said once per distinct set. Never raises."""
         try:
-            files, own = self.packet.files, tuple(self.own or ())
+            files, own = _scope_of(self), tuple(self.own or ())
             bad = [p for _c, p in dirty if isinstance(p, str) and p.isprintable()
                    and (gp.scope_violations([p], files, own=own) or gp.is_protected(p))]
             if bad:
@@ -7643,12 +7958,13 @@ class _FixRun(_Run):
         git, path, root = GIT, self.worktree, self.root
         if self.commit_now(git, path, root):
             self.say(f"Goal {self.goal} task {self.task}: the builder could not commit itself, so umwayi committed its work.")
+        _allowed_of(self, refresh=True)  # G-0714a: the tests of this try's own diff count as inside the task
         if self.fresh():
             # the build before this try made nothing, so this try is the first build: the task's scope, not a fix's
             return super().scope_check()
         if git.count_ahead(root, path, self.base) >= 1:
             changed = git.changed(root, path, self.base)
-            closed = [(fix_scope_word(p, self.own, self.packet.files), code, p) for code, p in changed]
+            closed = [(fix_scope_word(p, self.own, _scope_of(self)), code, p) for code, p in changed]
             added = []
             if self.tests_open() and any(word == "test" for word, _c, _p in closed):
                 diff = git.fix_diff(root, path, self.base)
@@ -7787,7 +8103,7 @@ class _FixRun(_Run):
         """G-0687e (item 4): the pins of the task's files with the test files of the failed CI tests of the fix packet first. Never raises."""
         try:
             from umwayi import pinning
-            return pinning.with_failed(self.root, self.task_pins(), (self.fix or {}).get("names"))
+            return pinning.with_failed(self.root, self.prompt_pins(), (self.fix or {}).get("names"))
         except Exception:  # noqa: BLE001
             return []
 
@@ -7800,12 +8116,12 @@ class _FixRun(_Run):
                                     rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(),
                                     past=self.fix_past(), blocks=self.fix_blocks(), own=self.own, test_command=_project_command(self.root),
                                     outside_patch=getattr(self, "outside_patch", None),
-                                    reverted=getattr(self, "reverted_out", None), carry=self.fix_carry(), pins=self.fix_pins())
+                                    reverted=getattr(self, "reverted_out", None), carry=self.fix_carry(), pins=self.fix_pins(), editable=_allowed_of(self))
         self.__dict__.setdefault("_redo_prompt", {})["builder"] = lambda: fix_builder_prompt(  # G-0531
             self.packet, self.fix, self.goal, self.task, self.branch, e.when(), nonce, mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
             rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(), past=self.fix_past(), blocks=self.fix_blocks(), own=self.own,
             test_command=_project_command(self.root), outside_patch=getattr(self, "outside_patch", None),
-            reverted=getattr(self, "reverted_out", None), carry=self.__dict__.get("_fix_carry", ""), pins=self.fix_pins())
+            reverted=getattr(self, "reverted_out", None), carry=self.__dict__.get("_fix_carry", ""), pins=self.fix_pins(), editable=_allowed_of(self))
         res = self.start_role("builder", prompt)
         self.after_stop("builder", res)
         self.after_block(res)
@@ -8379,6 +8695,8 @@ class _PlanRun(_Run):
                 if value:
                     detail = make(value)
                     break
+            if detail is None and word == "guard":  # G-0714d (E40-05): which guard, in fixed words (the watched names, never a path)
+                detail = guard_words(res)
             try:
                 reply = res.reader.tagged_text()
             except (AttributeError, ValueError):

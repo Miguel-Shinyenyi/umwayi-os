@@ -198,7 +198,8 @@ class ApprovalStateTests(GoalCase):
         self.assertEqual(denied, [(goal, "T-01")])
         t = gs.read_task(self.root, goal, "T-01")
         self.assertEqual((t["state"], t["reason"]), ("stopped", "unanswered"))
-        self.assertEqual(self.open_rows(), [])
+        # G-0714b (Q-1625): the end of the ask is ONE open question for the owner (keep the denial); the ask's own row is closed and nothing is approved
+        self.assertEqual([r.recommendation.split(":")[0] for r in self.open_rows()], ["owner-file-change"])
         row = [r for r in taskqueue.list_rows(self.root) if "T-01" in r.title][0]
         self.assertEqual((row.status, row.answer), ("closed", "No: timed out"))
         denials = [a for a in self.added_lines() if a.startswith("Approval denied: task T-01 of goal")]

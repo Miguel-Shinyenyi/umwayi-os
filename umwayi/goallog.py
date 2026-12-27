@@ -167,6 +167,7 @@ FREE_RESTART_KIND = "free_restart"  # G-0702a (E36-09): one fix try that ended f
 PROXY_BODY_KIND = "proxy_body"  # G-0713c (E39-25, E39-26): one run that the Bedrock proxy refused for its body: the agent, the bytes sent and the limit; the first one is not counted
 BLOCK_FREE_KIND = "block_free"  # G-0705a (E37-07): one fix try that a No rule block ended with no code check run; it is not counted and the next packet carries the allowed form
 SOURCE_REFUSED_KIND = "source_refused"  # G-0689b (Q-1374): one refusal of a builder report that cites no stored research id; two make the line a note only
+NEARBY_RUN_KIND = "nearby_run"  # G-0714a: one run of the tests nearest a change (`umwayi.nearby`): failed 1 when it failed the try, else 0; the slice end line counts them
 SOURCE_NOTE_KIND = "source_note"  # G-0691b (guide ask 4): a builder report with no research id was accepted with a note after the refusals; the pull request and the slice end line name it
 STORY_REFUSED_KIND = "story_refused"  # G-0688b: one refusal of the builder's story (no analogy, or under 100 words); two make umwayi use its fixed story
 STORY_FALLBACK_KIND = "story_fallback"  # G-0688b: umwayi used its fixed story after the second refusal; the pull request names it
@@ -230,6 +231,7 @@ ADDED_KINDS = {
     SOURCE_REFUSED_KIND: ({"n": lambda v: _int(v) and v >= 1}, True),
     STORY_FALLBACK_KIND: ({"by": lambda v: v == "umwayi"}, True),
     SOURCE_NOTE_KIND: ({"by": lambda v: v == "umwayi"}, True),
+    NEARBY_RUN_KIND: ({"failed": lambda v: v in (0, 1)}, True),
     # Q-0646: the task's pull request was closed on GitHub without a merge: its number only, never other text
     PR_CLOSED_KIND: ({"pr": _big}, True),
     # muse try 6, step 1: one step of an amendment: its id and the fixed step word only, never rule text

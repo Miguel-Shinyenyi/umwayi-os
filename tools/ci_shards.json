@@ -3292,6 +3292,31 @@
    "seconds": 6.1,
    "shard": 7
   },
+  "tests/test_g0714a_nearby_tests.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 6
+  },
+  "tests/test_g0714b_owner_decisions.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 8
+  },
+  "tests/test_g0714c_body_hold_ci.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 9
+  },
+  "tests/test_g0714d_own_pr_merge.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 10
+  },
+  "tests/test_g0714e_cost_prune.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 5
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 3

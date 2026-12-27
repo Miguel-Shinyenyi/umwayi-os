@@ -1636,6 +1636,14 @@ def _fix_claim(root, goal, task):
         os.close(fd)  # closing the descriptor drops the flock
 
 
+def _fix_running_now(root, goal, task) -> bool:
+    """G-0714e (E39-20): True only while some lane holds the fix claim of this task right now. `st.running_fix` remembers a claim that was held in an
+    EARLIER pass; the try may have ended since, and then the halt line must not say `after the running fix try`. Asks the same flock `_fix_claim` takes
+    (and gives it back at once). A claim that cannot be made reads as not running, as `_fix_claim` yields True then."""
+    with _fix_claim(root, goal, task) as got:
+        return not got
+
+
 LINE_SLICE_END_HELD = "Loop: slice end held: {n} fix try(s) ready, {left} s left; they start before the loop ends, no new build starts."  # Q-1442 (G-0705f)
 
 
@@ -1702,7 +1710,7 @@ def _retry_failed_claimed(ctx, goal, st, claims):
     tries left (`goalfix.MAX_TRIES`). One try in a pass, and one for each count of failed tries in a run of the loop, so
     a try that could not start is not asked for again and again. It is the same `goal fix G T --run` the owner would
     type, with its rules, budget and locks. True when a try was asked for."""
-    from umwayi import goalfix
+    from umwayi import gapfeed, goalfix
     try:
         goals = [goal] if goal != ALL else [g for g in gs.list_goals(ctx.root)]
         for g in goals:
@@ -1714,6 +1722,13 @@ def _retry_failed_claimed(ctx, goal, st, claims):
                     continue
                 failed = goalfix.failed_tries(gl._events(ctx, g, t["id"])[0])
                 key = ("retry", g, t["id"], failed)
+                same = t["state"] == "failed" and gapfeed.repeat_hold(ctx.root, g, t["id"])  # G-0714c (E40-04): two runs ended on one cause: held, one gap row
+                if same:
+                    st.held.add(key)
+                    st.nostart.add((g, t["id"]))
+                    st.note_once(ctx, ("same_cause", g, t["id"]), gapfeed.LINE_SAME_CAUSE % (g, t["id"], same[1], same[0], same[2], same[3]))
+                    gapfeed.feed_same_cause(ctx.root, g, t["id"], same, ctx.when)
+                    continue
                 if failed >= goalfix.MAX_TRIES or key in st.held:
                     why = "the fix tries are used" if failed >= goalfix.MAX_TRIES else "the try for this count was already asked"
                     st.note_once(ctx, ("retry_skip", g, t["id"], why), LINE_RETRY_SKIP.format(g=g, t=t["id"], why=why))  # G-0697b (Q-1403)
@@ -2108,7 +2123,7 @@ def _end_all(ctx, st):
         if tried is not False and tried < goalfix.MAX_TRIES and (goal, t["id"]) not in (lambda n: n if isinstance(n, (set, frozenset)) else ())(getattr(st, "nostart", None)):  # a refused or waiting try does not "start by itself"
             tail = (f"Its fix try {tried + 1} of {goalfix.MAX_TRIES} starts by itself; no later task of goal {goal} starts before it "
                     "ends, and the other goals go on. ")
-        elif (goal, t["id"]) in getattr(st, "running_fix", ()):  # G-0713d (E39-20): a fix try of this task runs on another lane, so the goal is not stopped for good
+        elif (goal, t["id"]) in getattr(st, "running_fix", ()) and _fix_running_now(ctx.root, goal, t["id"]):  # G-0713d (E39-20): a fix try of this task runs on another lane, so the goal is not stopped for good
             tail = f"Goal {goal} is halted after the running fix try; no later task of it starts before that try ends, and the other goals go on. "
         else:
             tail = f"Nothing more of goal {goal} starts; the other goals go on. "  # G-0658: it said the same twice and read as a stop of every goal
@@ -2171,6 +2186,10 @@ def _gate_all(ctx, own_goal_only=False):
                         continue
                     what = (f"Nothing more of goal {goal} starts until you answer; the other goals go on."
                             if own_goal_only else "Nothing more starts until you answer.")
+                    if shadow_quiet:  # G-0714d (E40-07): no user in shadow mode; the panel decides this wait next, so nothing tells anyone to answer
+                        lines.append(f"The panel decides next: goal {goal} task {task} needs an answer ({t['reason']}) and no user answers in shadow mode. "
+                                     f"Nothing more of goal {goal} starts until the panel has decided; no action for you.")
+                        continue
                     lines.append(f"Waiting for you: goal {goal} task {task} needs you ({t['reason']}). {what} "
                                  f"Answer with: umwayi goal answer {goal} {task} yes   (or no)")
         except UmwayiError:
@@ -3280,11 +3299,25 @@ def _fill_hold(ctx, goal, st, prior):
     return None
 
 
+_NAMED_PATH = re.compile(r"(?<![\w./-])((?:[A-Za-z0-9_-]+/)+[A-Za-z0-9_.-]+\.(?:md|py|yaml|yml|json|txt|html|js|ts|sh))(?![\w/-])")
+
+
+def _named_paths(row) -> tuple:
+    """G-0714d (E40-09, e2e40: two scan rows on docs/enforce-audit-design.md became goals G-M0154 and G-M0155 in 2 minutes): the repo paths a row
+    names in its title and text, at most 6, in the order they appear. A path of the plain form `folder/name.ext` only; no file is read."""
+    found = []
+    for text in (getattr(row, "title", ""), getattr(row, "text", ""), getattr(row, "body", "")):
+        for m in _NAMED_PATH.finditer(text if isinstance(text, str) else ""):
+            if m.group(1) not in found:
+                found.append(m.group(1))
+    return tuple(found[:6])
+
+
 def _row_files(ctx, row):
     """G-0678: the files of a queue row, in the notion of `goalfiles` (`counted`: files that tasks write by right do not count). A gap row
     (`G-NNNN T-NN` before the mark) names the task whose packet holds them; any other row has no plan yet and so shares nothing."""
     if gl.gapfeed.MARK not in row.title:
-        return ()
+        return _named_paths(row)  # G-0714d (E40-09): a scan row names its file in its words; two rows on one file are one piece of work
     parts = row.title.partition(gl.gapfeed.MARK)[0].split()
     if len(parts) != 2:
         return ()
@@ -3316,17 +3349,18 @@ def _row_batch(ctx, st, module, hold=None):
         opened = taskqueue.open_tasks(ctx.root)
         blocking = {r.id: gl.gapfeed.blocked_by(ctx.root, r.title) for r in opened if gl._gap_first(r)}
         rows = sorted(opened, key=lambda r: (not gl._gap_first(r), -blocking.get(r.id, 0)))
-        by_id, ids = {}, []
+        by_id, ids, in_work = {}, [], set()
         for r in rows:
             if module is not None and not gl._row_of_module(r, module):
                 continue
             if taskqueue.asks_the_owner(r.title):
                 continue
             if any(w not in gl.REPLAN_WORDS for w in gl._row_words(ctx, planned.get(r.id, []))):
+                in_work |= set(_row_files(ctx, r))  # G-0714d (E40-09): the files of a row with a goal in work are held for the other rows
                 continue  # a goal of it waits, is approved or runs: the row is in work
             by_id[r.id] = r
             ids.append(r.id)
-        busy = {f for f, _o, _t in goalfiles.busy_files(ctx.root, None)}
+        busy = {f for f, _o, _t in goalfiles.busy_files(ctx.root, None)} | in_work
         taken, waiting = rowpass.batch(ids, lambda i: _row_files(ctx, by_id[i]), _fill_cap(ctx), busy=busy)
         if ids and hold is not None:  # G-0702c (E36-15): no plan follows, so no row was "taken": one line with the reason, once for each reason
             st.note_once(ctx, ("rowpass_held", hold), rowpass.held_line(taken, waiting, hold))
@@ -4429,7 +4463,8 @@ def _say_block(ctx, st, key, head, items, extra=(), short=False):
     if not used:
         decide(None)
     if got["what"] == "full" and short:  # G-0681b: shadow mode prints one short line, not the list of 7, 9 or 15 items again
-        ctx.say(f"{head} ({len(items)}): " + (_grouped_items(items) if key == "handled" else _short_items(items)) + ".", *extra)  # G-0686b: the handled block names each cause
+        ctx.say(f"{head} ({len(items)}): " + (_grouped_items(items) if key == "handled" else _short_items(items)) + "."
+                + (" The panel decides these next; no user answers in shadow mode." if key == "owner" else ""), *extra)  # G-0686b: the handled block names each cause; G-0714d (E40-07): and who decides the owner list
     elif got["what"] == "full":
         ctx.say(f"{head} ({len(items)}):", *[f"  {n}. {line}" for n, line in enumerate(items, 1)], *extra)
     elif got["what"] == "unchanged":
@@ -4554,7 +4589,32 @@ def fallback_counts(root, since):
     return counts[goallog.STORY_FALLBACK_KIND], counts[goallog.SOURCE_NOTE_KIND]
 
 
-def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shadow=False, causes=None, opened=(), holders="", fallbacks=None):
+def nearby_counts(root, since):
+    """G-0714a: `(runs, failed)`, the `nearby_run` events of the task logs stamped at or after `since` (epoch seconds) and how many of them failed the try.
+    Reads only; an unreadable log counts as none."""
+    stamp, runs, failed = goallog._stamp(since), 0, 0
+    try:
+        goals = gs.list_goals(root)
+    except (UmwayiError, OSError):
+        return 0, 0
+    for goal in goals:
+        try:
+            tasks = gs.list_tasks(root, goal)
+        except (UmwayiError, OSError):
+            continue
+        for task in tasks:
+            try:
+                events = goallog.read(fsutil.read_regular(gs.events_path(root, goal, task), goallog.MAX_LOG + goallog.MAX_LINE + 1))[0]
+            except (OSError, ValueError, UmwayiError):
+                continue
+            for e in events:
+                if isinstance(e, dict) and e.get("kind") == goallog.NEARBY_RUN_KIND and str(e.get("at")) >= stamp:
+                    runs += 1
+                    failed += 1 if (e.get("data") or {}).get("failed") == 1 else 0
+    return runs, failed
+
+
+def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shadow=False, causes=None, opened=(), holders="", fallbacks=None, nearby=None):
     """G-0615: the one line of a loop that ends having begun no task run: why no pull request can come from it.
     G-0652 (e2e30): the holds come first, with counts (answers, gap rows, plans that wait, halted goals). The clock is named only
     when nothing else holds: 22 minutes of held tasks were blamed on the 900 s floor."""
@@ -4580,8 +4640,16 @@ def slice_end_text(started, left, asks, gaps, plans=0, halted=0, stops=(), shado
         why.append(f"no build could start ({max(left, 0)} s left, a build needs {start_floor()} s)")
     if opened:  # G-0686c (R3-02, e2e34 line 734): a pull request came from this slice, so the line must not say "no PR"
         done = "Slice end: opened " + ", ".join(f"the pull request of goal {g} task {t}" for g, t in opened)
-        return done + ("; nothing more could start because: " + "; ".join(why) if why else ".") + _fallback_tail(fallbacks)
-    return "Slice end: no PR because: " + ("; ".join(why) or "no task could start") + _fallback_tail(fallbacks)
+        return done + ("; nothing more could start because: " + "; ".join(why) if why else ".") + _fallback_tail(fallbacks) + _nearby_tail(nearby)
+    return "Slice end: no PR because: " + ("; ".join(why) or "no task could start") + _fallback_tail(fallbacks) + _nearby_tail(nearby)
+
+
+def _nearby_tail(nearby):
+    """G-0714a: ` Nearby tests: N runs, M failed tries from them.` only when N is above 0."""
+    from umwayi import nearby as nb
+    runs, failed = nearby or (0, 0)
+    text = nb.tail(runs, failed)
+    return (" " + text) if text else ""
 
 
 def _fallback_tail(fallbacks):
@@ -4670,7 +4738,7 @@ def _slice_end(ctx, st):
         st.note_once(ctx, ("slice_end",), slice_end_text(st.started, _build_left(), asks, gaps, plans, halted, tuple(st.stops), gl._shadow_run(ctx),
                                                          causes=(true[0] if true else None), opened=opened_this_slice(ctx, st),
                                                          holders=(gapfeed.holders(ctx.root) if gaps else ""),
-                                                         fallbacks=fallback_counts(ctx.root, st.began)))  # G-0660: once per run, not once per loop process
+                                                         fallbacks=fallback_counts(ctx.root, st.began), nearby=nearby_counts(ctx.root, st.began)))  # G-0660: once per run, not once per loop process
     except Exception:  # noqa: BLE001 - a line of text never changes how the loop ends
         pass
 

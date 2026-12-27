@@ -168,6 +168,9 @@ class QuickPublish(Publish):
 
     def setUp(self):
         super().setUp()
+        env = mock.patch.dict(os.environ, {"UMWAYI_NEARBY_TESTS": "0"})  # G-0714a: this file pins the quick files at publish; the nearby run of the build would end the try first
+        env.start()
+        self.addCleanup(env.stop)
         path = self.root / QUICK
         path.parent.mkdir(parents=True, exist_ok=True)
         for folder in (self.root / "tests", path.parent):

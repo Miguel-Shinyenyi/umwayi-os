@@ -32,6 +32,10 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 - `UMWAYI_BEDROCK_PROXY_URL` and `UMWAYI_BEDROCK_PROXY_TOKEN`: set by the container for the driver while a Bedrock harness is on (G-0560): the local address of the credential proxy and its local token. `UMWAYI_PROXY_TOKEN` is the same token as the harness sees it, with dummy AWS words. None is an AWS secret. See `docs/bedrock-harnesses.md`.
 - `UMWAYI_BEDROCK_TOKENS_FILE`: set by the container for the driver beside the proxy words (G-0687e): the path of the file in which the proxy writes the token total of each run word (`{"RUN": [input, output]}`, no secret). The run reads it to measure its spend.
 - `UMWAYI_PROBE`: `0` or `1` turns the slice's probe of signed in route CLIs off or on. Default on inside a Modal container and off elsewhere.
+- `UMWAYI_HOP_TIMEOUT_S`: seconds a vote worker waits for the main thread to take a logbook write (1 to 3600, default 60). After it the worker gets `logbook hop timed out after N s (the main thread was busy)` and the vote is not counted. G-0714e, `deploy/votepool.py`.
+- `UMWAYI_PRUNE`: `0` turns off the automatic housekeeping of `deploy/prune.py` (old session files, snapshots beyond 3, old outside patches, docker leftovers). Default on. G-0714e.
+- `UMWAYI_PRUNE_SESSION_DAYS`: age in days of a session store file that is removed (default 30). G-0714e.
+- `UMWAYI_PRUNE_PATCH_DAYS`: age in days of an outside patch that is removed (default 14). G-0714e.
 - `UMWAYI_VOTE_PARALLEL`: how many asks of one panel pass are voted at the same time (1 to 4, default 2; `1` is the old one after the other). G-0696b, `deploy/votepool.py`.
 - `UMWAYI_JUDGE_PRIMER`: `0` turns the judge primer off. The owner or a test sets it. Default on.
 
@@ -77,6 +81,8 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 - `UMWAYI_ORIENT`: `0` adds nothing to any helper prompt. Tests use it. Default on.
 - `UMWAYI_PRIOR_ART`: `0` turns off the plan check of prior art. Tests use it. Default on.
 - `UMWAYI_STANDIN_FLOW`: `0` turns off the driver's shadow flow (the stand-in main goal talk and the grow pass in a thread; G-0672q). Default on, for a project that names a panel of three and a guide.
+- `UMWAYI_NEARBY_TESTS`: `0` turns off the nearby test run after the builder step (G-0714a, `umwayi/nearby.py`). Default on.
+- `UMWAYI_NEARBY_SECONDS`: the time cap of one nearby run, 30 to 3600 seconds. Default 900.
 - `UMWAYI_RESEARCH`: `0` turns off the research check (`Sources:` line, research step, research block). Tests use it. Default on.
 - `UMWAYI_LOGIN_REFUSED`: a list such as `agy=symlink,grok=too_many`. The container sets it after the login copy so the driver child knows which helpers had their login files refused, and says a copy fault instead of `not signed in`.
 - `UMWAYI_SLICE_ID`: one id the driver sets in the environment of its children (the loops and the review lane). `umwayi/saidmemo.py` keys its shared memory by it, so every lane reads the same memory. Unset: the parent process id.

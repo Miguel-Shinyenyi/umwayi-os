@@ -23,18 +23,18 @@ class RefusedRerunTests(tgc.CiCase):
         self.assertIn("reason ", text)
         self.assertIn("nothing is asked of you", text)
         self.assertNotIn("rerun it yourself", text)
-        self.assertEqual(self.ci_steps(), ["rerun", "rerun_refused"])
+        self.assertEqual(self.ci_steps(), ["rerun", "rerun_refused", "fix"])  # G-0714c (E40-11): the fix try is taken in the same pass
+        self.assertIn("is completed with failure (attempt 1)", text)  # G-0714c: the real state of the refused run
 
-    def test_the_next_pass_never_says_the_rerun_has_no_result_and_takes_the_fix_try(self):
-        self.refuse()
+    def test_the_fix_try_starts_in_the_pass_of_the_refusal_and_the_next_pass_never_says_the_rerun_has_no_result(self):  # G-0714c (E40-11)
+        self.github.broken = {"rerun"}
+        self.look(self.fix_scripts(("pass",)))
+        self.assertGreater(self.children.started(), 0)
         self.said.clear()
-        self.github.fails_again()  # the same run shows no new attempt: the old code waited here for ever
-        self.github.run = {"status": "completed", "conclusion": "failure", "attempt": 1}
-        self.look(self.fix_scripts(("pass",)), held=set())
+        self.look(held=set())
         text = "\n".join(self.said)
         self.assertNotIn("has no result yet", text)
         self.assertEqual(len(self.github.made("rerun")), 1)
-        self.assertGreater(self.children.started(), 0)
 
     def test_an_accepted_rerun_still_waits_for_its_result(self):
         self.look()

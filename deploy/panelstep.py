@@ -401,7 +401,7 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
             return stop("no_goal_pull", tell=True)
     if facts.get("merged"):
         return stop("already_merged")
-    never = panel.never_delegated(facts["paths"], shadow=panelbackup.shadow_on(root))
+    never = panel.never_delegated(facts["paths"], shadow=panelbackup.shadow_on(root), approved=_approved(root))
     if never:
         return stop(never, tell=True)
     if behind_main(root, head):
@@ -453,7 +453,7 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
         out(f"Panel: the vote on pull request #{number} was kept for this head. No judge was asked again.")
     conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
                   "chain_whole": review.chain(root)[0]}
-    result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles, shadow=panelbackup.shadow_on(root))  # G-0699: in shadow mode no file class holds the panel back (owner, 2026-12-26: umwayi-os must not be limited)
+    result, word = panel.panel_result(facts["paths"], first, second, round_n, conditions, roles, shadow=panelbackup.shadow_on(root), approved=_approved(root))  # G-0699: in shadow mode no file class holds the panel back (owner, 2026-12-26: umwayi-os must not be limited)
     shadow.log_vote(root, f"pull request #{number} (merge step)", roles, first, second, round_n, result, when)
     codes, rejects = reject_codes(first, second)
     split = result == panel.OWNER and rejects == 1 and round_n == 2 and first is not None and second is not None
@@ -527,6 +527,7 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
         return stop("backup_failed", tell=True)
     if not do_merge(root, number, head):
         return stop("merge_failed", tell=True)
+    _consume_owner_rows(root, facts["paths"], number, out)
     # point 6: a merged goal pull request is recorded like a task pull request, at the next slice start: every
     # combined task carries the one number, so the driver's merge lane records each of them in one pass, and a
     # task left out of the combine keeps its own state.
@@ -572,7 +573,7 @@ def finish(root, number: int, head: str, *, gh=shadow._gh, head_of=_gh_head, do_
         return REFUSED, BEHIND_MAIN
     if limit_number_taken(root, head, facts.get("paths")):
         return stop(NUMBER_TAKEN)
-    if panel.never_delegated(facts.get("paths") or (), shadow=panelbackup.shadow_on(root)):
+    if panel.never_delegated(facts.get("paths") or (), shadow=panelbackup.shadow_on(root), approved=_approved(root)):
         return stop("never_list", tell=True)
     if head_of(root, number) != head:
         return stop("head_moved", tell=True)
@@ -580,6 +581,7 @@ def finish(root, number: int, head: str, *, gh=shadow._gh, head_of=_gh_head, do_
         return stop("backup_failed", tell=True)
     if not do_merge(root, number, head):
         return stop("merge_failed", tell=True)
+    _consume_owner_rows(root, facts.get("paths") or (), number, out)
     out(f"Panel: pull request #{number} was merged at the head that was judged, after the veto window.")
     return MERGED, "agree"
 
@@ -596,6 +598,27 @@ def shadow_only_answer(root, reason, blocked, tester_ok) -> bool:
     if reason == "ask":
         return not (panel.read_only_block(blocked) or panel.no_rule_write(blocked)) and (panel.owner_path_block(blocked) or shadowresolve.ask_ok(blocked))
     return reason == "unclear" and not tester_ok
+
+
+def _approved(root) -> tuple:
+    """G-0714b (Q-1626): the owner files that hold an owner approval row (the open question answered Yes). Never raises; none on a doubt."""
+    try:
+        from umwayi import openq
+        return openq.approved_files(root)
+    except Exception:  # noqa: BLE001
+        return ()
+
+
+def _consume_owner_rows(root, paths, number, out) -> None:
+    """G-0714b (Q-1626): a merge that wrote an owner file used its owner approval row; the row is closed, so one Yes covers one write. Never raises."""
+    try:
+        from umwayi import openq
+        closed = openq.consume_files(root, [p for p in paths if openq.is_owner_file(p)], datetime.now().strftime("%Y-%m-%d"),
+                                     f"used by the merge of pull request #{number}")
+        if closed:
+            out(f"Panel: the owner approval {', '.join(closed)} was used by pull request #{number} and is closed.")
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def shadow_backup(root, kind: str, ref: str, paths, why: str, out, who="panel vote", clock=None) -> bool:
@@ -1857,7 +1880,7 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
 
     if what == "approve" and auto:
         try:
-            never = panel.never_delegated(_plan_files(root, goal), shadow=panelbackup.shadow_on(root))
+            never = panel.never_delegated(_plan_files(root, goal), shadow=panelbackup.shadow_on(root), approved=_approved(root))
         except (UmwayiError, OSError, KeyError, TypeError):
             never = "path_unclear"
         if never:
@@ -1950,7 +1973,7 @@ def approve_voted(root, goal: str, *, shadow_file, out=print, approve=_approve_a
     owner sees; no new vote means no new vote entry."""
     when = shadow.log_today(root)
     try:
-        never = panel.never_delegated(_plan_files(root, goal), shadow=panelbackup.shadow_on(root))
+        never = panel.never_delegated(_plan_files(root, goal), shadow=panelbackup.shadow_on(root), approved=_approved(root))
     except (UmwayiError, OSError, KeyError, TypeError):
         never = "path_unclear"
     if never:
@@ -2166,6 +2189,11 @@ def _gap_answer(root, goal, task, reason, word, when, out, give, environ, judges
     if not _yes_rule(root, "panel_answer", goal, task):
         return "no_yes_rule"
     from umwayi import gapfeed
+    if word == "yes" and reason == "fix_cap":  # G-0714c (E40-04: G-M0143 T-01 got a retry after two runs of tries that all ended already_done): held, one gap row, no retry
+        same = gapfeed.repeat_hold(Path(root), goal, task)
+        if same:
+            gapfeed.feed_same_cause(Path(root), goal, task, same, when)
+            return gapfeed.SAME_CAUSE
     if word == "yes":
         gapfeed.take(Path(root), goal, task, reason, gapfeed.CLOSED, _main_tip(root))  # the tip is marked first: a failed try is not repeated at once
     if not _give_after(root, goal, task, word, out, give, (None, None), when, judges):

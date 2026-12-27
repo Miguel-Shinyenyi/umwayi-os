@@ -164,6 +164,153 @@ def prompt_text(task) -> str:
     return text
 
 
+# G-0714c (E40-02, E40-08: the Bedrock proxy answered 413 for bodies of 7349599 and 7931254 bytes against caps of 512000 and 1048576). Nothing in the prompt of umwayi
+# is that big (the fix block, the hand over, the research block and the pin list are each capped). The size comes from Aider itself: with `--yes-always` it adds to
+# the chat every tracked file whose path (or a unique basename with a `.`, `_`, `-` or `/`) is a word of the message (`Coder.get_file_mentions`), and sends each
+# whole. `fit_prompt` reads the same rule, keeps the files that fit the body cap of the model and hides the name of the others (braces round it), so Aider does not add them.
+BODY_BYTES_PER_TOKEN = 4  # the same numbers as `deploy/bedrockproxy.py` (BYTES_PER_TOKEN, BODY_CAP_MAX); a test keeps them equal
+BODY_CAP_MAX = 1024 * 1024
+BODY_SLACK = 24 * 1024  # bytes kept free for Aider's own system prompt, the edit format examples and the fences round each file
+CAPS_FILE = "bedrock-caps.json"  # `<root>/.umwayi/bedrock-caps.json`: model id -> the smallest limit in bytes a refusal line named
+TOO_BIG_LINE = ("Bedrock proxy: the body is over the size cap of this model before the first call (status 413, %d bytes, limit %d bytes): "
+                "the files that this task changes are too big for this route")
+LEFT_OUT_NOTE = ("These files are too big for this route and are not in the chat; do not edit them and do not rewrite them: %s. "
+                 "Write a note about them in your report instead.")
+_QUOTES = "\"'`*_"
+
+
+def body_budget(model) -> int:
+    """The most bytes of one request body the proxy takes for `model` (`bedrockproxy.body_cap`): the window in tokens times 4, never above 1 MiB."""
+    return min(limits(model)[0] * BODY_BYTES_PER_TOKEN, BODY_CAP_MAX)
+
+
+def _caps_path(root) -> Path:
+    return Path(root) / ".umwayi" / CAPS_FILE
+
+
+def learned_caps(root) -> dict:
+    """The table model id -> limit in bytes read from the refusal lines of earlier runs, or {} (no file, a bad file). Whole numbers only. Never raises."""
+    try:
+        data = json.loads(_caps_path(root).read_text(encoding="utf-8")[:65536])
+        return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and 65536 <= v <= BODY_CAP_MAX} if isinstance(data, dict) else {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def cap_of(root, model) -> int:
+    """The body cap to fit a prompt to: the card based number, or a smaller limit that a refusal line named for this model. The outer limit of the proxy
+    (4194304) is never smaller than the card number, so it never lowers it."""
+    return min(body_budget(model), learned_caps(root).get(model, BODY_CAP_MAX))
+
+
+def learn_cap(root, model, limit) -> bool:
+    """Record `limit` (bytes, from `Bedrock proxy refused body: status 413, N bytes, limit M bytes, model X`) for `model` when it is smaller than what is known.
+    A limit above the card number, or a model that is not one of the route's eight, is not recorded. True when the file changed. Never raises."""
+    try:
+        if model not in LIMITS or not isinstance(limit, int) or isinstance(limit, bool) or not 65536 <= limit < cap_of(root, model):
+            return False
+        table = learned_caps(root)
+        table[model] = limit
+        path = _caps_path(root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(table, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, path)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+SKIP_DIRS = (".git", "node_modules", "__pycache__", ".venv", ".umwayi")
+MAX_WALK = 20000  # files read at most
+
+
+def tracked_sizes(worktree) -> dict:
+    """`{relative path: bytes}` of the plain files under `worktree`, the folders in SKIP_DIRS left out, no link followed. Aider adds only files that git tracks (`get_addable_relative_files`);
+    this list is a superset (it also holds an untracked file), so a prompt is fitted with a margin and umwayi starts no program for it. {} when the folder cannot be read."""
+    sizes = {}
+    try:
+        for base, dirs, names in os.walk(str(worktree)):
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not os.path.islink(os.path.join(base, d))]
+            for n in names:
+                path = os.path.join(base, n)
+                if not os.path.islink(path):
+                    sizes[os.path.relpath(path, str(worktree))] = os.path.getsize(path)
+                if len(sizes) >= MAX_WALK:
+                    return sizes
+    except OSError:
+        return sizes
+    return sizes
+
+
+def _core(word: str) -> str:
+    """The word as Aider reads it: sentence marks cut from the end, quotes cut from both ends."""
+    return word.rstrip(",.!;:?").strip(_QUOTES)
+
+
+def mentioned(text, names) -> set:
+    """The tracked paths of `names` that Aider's `get_file_mentions` would add for the message `text`: the path is a word, or the basename is a word, is unique among
+    the tracked names and holds a `/`, `.`, `_` or `-`."""
+    words = {_core(w).replace("\\", "/") for w in str(text).split()}
+    by_base = {}
+    for rel in names:
+        base = os.path.basename(rel)
+        if any(c in base for c in "/\\._-"):
+            by_base.setdefault(base, []).append(rel)
+    hit = {rel for rel in names if rel.replace("\\", "/") in words}
+    hit |= {rels[0] for base, rels in by_base.items() if len(rels) == 1 and base in words}
+    return hit
+
+
+def own_files(text) -> list:
+    """The paths listed under `You may change only these files` in a builder prompt (the lines that start with `- `)."""
+    out, on = [], False
+    for line in str(text).splitlines():
+        if line.startswith("You may change only these files"):
+            on = True
+        elif on and line.startswith("- "):
+            out.append(line[2:].strip())
+        elif on:
+            break
+    return out
+
+
+def hide(text, left) -> str:
+    """`text` with each word that Aider would read as one of the paths in `left` put in braces, so Aider does not add the file."""
+    left = set(left)
+    names = {os.path.basename(r): r for r in left}
+    parts = []
+    for tok in re.split(r"(\s+)", str(text)):
+        core = _core(tok)
+        if core and (core in left or core in names):
+            tok = tok.replace(core, "{" + core + "}", 1)
+        parts.append(tok)
+    return "".join(parts)
+
+
+def fit_prompt(prompt, worktree, model, cap=None):
+    """G-0714c: `(text, kept, left out, base)` for the prompt of an Aider run: the files Aider would add for it (`mentioned`) must fit the body cap with the prompt
+    itself. The files the task may change come first, then the smaller ones; a file that does not fit is hidden (`hide`) and named in a note. `base` is the prompt's
+    own bytes. Nothing changes when all fit or when the worktree cannot be read."""
+    cap = body_budget(model) if cap is None else int(cap)
+    room = cap - BODY_SLACK
+    sizes = tracked_sizes(worktree)
+    base = len(str(prompt).encode("utf-8", "replace"))
+    hit = mentioned(prompt, sizes) if sizes else set()
+    if base + sum(sizes[f] for f in hit) <= room:
+        return prompt, sorted(hit), [], base
+    own = [f for f in own_files(prompt) if f in hit]
+    order = own + sorted((f for f in hit if f not in own), key=lambda f: (sizes[f], f))
+    kept, used = [], base
+    for f in order:
+        if used + sizes[f] <= room:
+            kept.append(f)
+            used += sizes[f]
+    left = sorted(f for f in hit if f not in kept)
+    text = hide(prompt, left) + "\n" + LEFT_OUT_NOTE % ", ".join("{%s} (%d bytes)" % (f, sizes[f]) for f in left) + "\n"
+    return text, sorted(kept), left, base
+
+
 def _private_file(path: Path, text: str) -> None:
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:

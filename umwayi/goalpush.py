@@ -340,6 +340,24 @@ def _quick_tool(worktree: str, environ: dict, out: str):
                               _quick_base(worktree), "--github-output", out), worktree, environ)
 
 
+def nearby_plan(worktree: str):
+    """G-0714a: the CI plan for the branch (the dict `tools/ci_plan.py` prints as `plan=`, written through its `--github-output` file), asked from the
+    repo's own tool as `quick_modules` does. None when the repo has no such tool or the tool fails: the caller then treats it as FULL SUITE."""
+    import tempfile
+    from umwayi import nearby
+    if not _has_quick_tool(worktree):
+        return None
+    try:
+        with tempfile.TemporaryDirectory(prefix="umwayi-nearby-") as folder:
+            out = os.path.join(folder, "plan")
+            if _quick_tool(worktree, _tool_environ(), out) != 0:
+                return None
+            with open(out, encoding="utf-8") as f:
+                return nearby.parse_plan(f.read(2_000_000))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+
+
 def quick_modules(worktree: str) -> list:
     """Q-0437, Q-0438, Q-0415 (2026-12-14): the test modules the `quick` job of CI would run for this branch, asked from
     the repo's own `tools/ci_plan.py`, so umwayi fails a task on them before the pull request does. Pull requests 399

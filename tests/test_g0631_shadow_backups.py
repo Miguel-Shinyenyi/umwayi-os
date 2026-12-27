@@ -110,7 +110,11 @@ class ShadowRuleTests(Base):
     def test_never_list_only_when_shadow_is_off(self):
         for p in ("rules.yaml", "umwayi/panel.py", "deploy/safety.py", ".github/workflows/ci.yml", ".env"):
             self.assertIsNotNone(panel.never_delegated([p]), p)
-            self.assertIsNone(panel.never_delegated([p], shadow=True), p)
+            if p in ("rules.yaml", ".github/workflows/ci.yml"):  # G-0714b (Q-1626): an owner file needs the owner's Yes row, also in shadow mode
+                self.assertEqual(panel.never_delegated([p], shadow=True), "owner_file", p)
+                self.assertIsNone(panel.never_delegated([p], shadow=True, approved=(p,)), p)
+            else:
+                self.assertIsNone(panel.never_delegated([p], shadow=True), p)
         self.assertEqual(panel.never_delegated(["../x"], shadow=True), "path_unclear")
         self.assertEqual(panel.never_delegated(["a.py"], ["budget_raise"], shadow=True), "budget_raise")
 
