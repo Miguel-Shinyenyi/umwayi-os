@@ -1,6 +1,8 @@
 """G-0716p: loop, goal and builder gaps of e2e42 (E42-10, 14 to 20, 33, 35 to 38, 55, 58).
 
 Each test fails on the base commit a0d0a4fd and passes here. Fakes only: no helper, no network."""
+import os
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -10,6 +12,20 @@ from deploy import judgelog, shadow
 from tests.test_g0564_cross_goal import GoalLoopCase
 from umwayi import budget, goalfiles, goalfix, goalloop, goallog, goalrun as gr
 from umwayi import goalstate as gs
+
+
+_HERE = {}
+
+
+def setUpModule():
+    # Tests here use the relative root "r"; run them in a temp directory so no `r/.umwayi` file lands in the tree.
+    _HERE["cwd"], _HERE["tmp"] = os.getcwd(), tempfile.TemporaryDirectory()
+    os.chdir(_HERE["tmp"].name)
+
+
+def tearDownModule():
+    os.chdir(_HERE["cwd"])
+    _HERE["tmp"].cleanup()
 
 
 class E4217QueuedAtTheFixCap(GoalLoopCase):
