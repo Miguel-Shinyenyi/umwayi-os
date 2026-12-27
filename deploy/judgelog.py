@@ -474,11 +474,21 @@ class JudgeLog:
             raise
         finally:
             self._say(agent, prompt, text, round(self.clock() - start, 1), fault)
-            if state is not None:
+            if state is not None and not self._not_started():  # G-0716p (E42-20): no session line for an agent that was refused before it started
                 try:
                     self.out(judgeprime.LINE_SESSION % (agent, state))  # G-0449: one fixed line per judge run, from the session record
                 except Exception:  # noqa: BLE001  a line never breaks a vote
                     pass
+
+    def _not_started(self) -> bool:
+        """G-0716p (E42-20, e2e42 lines 85, 172, 195: `Session: u-bedrock-read-... new (judge run)` after `Agent was not started`): True when the run that
+        just ended was refused before the agent began (exit class `refused`, or its last lines say it was not started). Never raises."""
+        try:
+            note = shadow.last_outcome()
+            tail = [x for x in (note.get("tail") or ()) if isinstance(x, str)] if isinstance(note.get("tail"), (list, tuple)) else []
+            return note.get("klass") == "refused" or any("was not started" in x for x in tail)
+        except Exception:  # noqa: BLE001
+            return False
 
     def _say(self, agent, prompt, text, took, fault) -> None:
         try:

@@ -3098,7 +3098,7 @@ def _helper_last_words(reader):
     joined by ' / ' and cut at NO_COMMIT_LAST_MAX characters. None when nothing is left. Never raises."""
     try:
         lines = [str(x) for x in (list(getattr(reader, "tail", None) or []) or list(getattr(reader, "out", None) or []))
-                 if str(x).strip() and not str(x).lstrip().startswith("Budget:")]
+                 if str(x).strip() and not str(x).lstrip().startswith(("Budget:", "Session:"))]  # G-0716p (E42-35): a `Session:` line is umwayi's own orientation note, never a cause
         parts = [w for w in (gs.last_line_words([x], NO_COMMIT_LAST_MAX, slash=True) for x in lines[-3:]) if w]
         from umwayi import logline  # G-0686e (R1-28): cut at a word, not in the middle of one
         return logline.cut_words(" / ".join(parts).strip(), NO_COMMIT_LAST_MAX) or None
@@ -3222,6 +3222,19 @@ def proxy_body_model(reader):
         return None
 
 
+def first_redraw_say(goal, task, role, name, new) -> bool:
+    """G-0716p (E42-15): True the first time in this process for the five words, False after. The line `Draw: ... is not drawn` was said at every fix try."""
+    key = (goal, task, role, name, new)
+    if key in _SAID_REDRAW:
+        return False
+    _SAID_REDRAW.add(key)
+    return True
+
+
+_SAID_REDRAW = set()  # G-0716p (E42-15): (goal, task, role, out agent, replacement) whose redraw line was said in this process
+_SAID_EMPTY_REMAKE = set()  # G-0716p (E42-36): (goal, task) pairs whose empty-branch remake line was said in this process
+
+
 class _Run:
     """The state of one task through its runs: the builder, the scope check, the tester and the guide's check."""
     ENDS_AT_TASK_CAP = True  # G-0597: the runs of one task end with its cap in open mode; the fix, merge, plan and combined runs have their own budgets
@@ -3343,7 +3356,8 @@ class _Run:
             if role == "builder":
                 self.__dict__["_seat_changed"] = True  # the packet's model words belong to the platform that was left (no hand over: no `_seat_from`)
                 self.__dict__.pop("_seated", None)
-            self.say(f"Draw: the {role} {name} of goal {self.goal} task {self.task} is not drawn ({word}), so {new} takes the {role} work. No try is counted.")
+            if first_redraw_say(self.goal, self.task, role, name, new):  # G-0716p (E42-15): each fix try found the same out agent again and said the same line; once for the pair in this process
+                self.say(f"Draw: the {role} {name} of goal {self.goal} task {self.task} is not drawn ({word}), so {new} takes the {role} work. No try is counted.")
             return new
         except Exception:  # noqa: BLE001  a draw note never stops a start
             return name
@@ -4441,6 +4455,16 @@ class _Run:
             argv[argv.index("--cap-uu") + 1] = str(cap)
             argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
 
+    def refusal_cause_text(self, res) -> str:
+        """G-0716p (E42-16, e2e42 lines 307 and 313: `refused (not_started)` and nothing else): ` (cause: LINE)` with the last line the refused run printed
+        that names why (a rule row, a reason, `was not started`), else its last printed line, through the scrub; "" when it printed none. Never raises."""
+        try:
+            lines = [x.strip() for x in list(getattr(res.reader, "err_tail", None) or []) + list(getattr(res.reader, "tail", None) or []) if isinstance(x, str) and x.strip()]
+            pick = next((x for x in reversed(lines) if re.search(r"Rule:|Reason:|was not started|could not be started|Nothing was started", x)), lines[-1] if lines else "")
+            return f" (cause: {scribe.scrub_message(pick, 160)})" if pick else " (cause: the run printed no line; exit code " + str(getattr(res, 'code', None)) + ")"
+        except Exception:  # noqa: BLE001
+            return ""
+
     def limit_swap(self, role, agent, res, redraw=None):
         """G-0531 (owner, 2026-12-23: when one helper reaches its usage limit the others go on with the work from the saved code map
         and notes): a builder or a tester that stopped at its usage limit is replaced at once, in the same worktree, by the next
@@ -4473,8 +4497,8 @@ class _Run:
             self.say(f"Route swap: the Bedrock route is paused, so {new} takes the {role} work of goal {self.goal} task {self.task} from {agent} at once "
                      "in the same worktree. No try is counted.")
         elif redraw is not None:  # G-0585: not a swap of the builder and not a usage limit: the role is drawn again from the agents that are ready
-            self.say(f"Role re-draw: the {role} helper {agent} of goal {self.goal} task {self.task} was refused ({redraw}), so {new} takes the {role} "
-                     "work, drawn from the agents that are ready. No try is counted.")
+            self.say(f"Role re-draw: the {role} helper {agent} of goal {self.goal} task {self.task} was refused ({redraw}){self.refusal_cause_text(res)}, "
+                     f"so {new} takes the {role} work, drawn from the agents that are ready. No try is counted.")
         else:
             self.say(f"Limit swap: the {role} helper {agent} of goal {self.goal} task {self.task} reached its usage limit, so {new} takes "
                      f"the {role} work on in the same worktree. No try is counted.")
@@ -4830,7 +4854,12 @@ class _Run:
             secs = max(0, int(self.env.mono() - self.__dict__.get("_run_began", {}).pop(run)))
         except Exception:  # noqa: BLE001
             pass
-        loopspend.note_run(role, run, uu, secs, agent)  # G-0698b (Q-1408): the loop prints each run's UU with its role and id
+        try:  # G-0716p (E42-38): the ledger's own tag for the run; the Budget line says `declared 100 UU`, so the loop line says it too
+            settle = after.settles.get(run)
+            tag = getattr(settle, "tag", None) if settle is not None else None
+        except Exception:  # noqa: BLE001
+            tag = None
+        loopspend.note_run(role, run, uu, secs, agent, tag)  # G-0698b (Q-1408): the loop prints each run's UU with its role and id
         try:  # G-0715i (E41-35): the ledger names the agent of the reserve; a difference with the agent goalrun drew is said once for the run
             reserved = after.reserves.get(run)
             if reserved is not None and getattr(reserved, "agent", agent) != agent:
@@ -5140,7 +5169,8 @@ class _Run:
                         f"The builder is out for the next {bench_s // 60} minutes and the next draw takes another builder"
                         if votable else
                         f"No vote can resolve this call, so the task swaps to the next builder now (this builder is out for {bench_s // 60} minutes only)")
-                     + ("; the panel's answer then starts the task again with another builder." if counted else "; a fix try is not counted for this."))
+                     + (("; the panel's answer then starts the task again with another builder." if votable else "; the task waits for the panel's answer, which then starts it with that next builder.") if counted
+                        else "; a fix try is not counted for this."))  # G-0716p (E42-33): one true line; a counted plain run ends as an ask, it does not swap by itself
             if not votable:
                 self.ask_owner_for_rule(b, platform)
         except Exception:  # noqa: BLE001  a note never changes a run
@@ -5791,8 +5821,10 @@ class _Run:
                          "again, so the task builds from the start and stops as leftover until you remove it.")
                 return None
             self.kept_tree = (base, gg.worktree_path(gg.real_root(self.root), self.goal, self.task))
-            self.say(f"Goal {self.goal} task {self.task}: its worktree is gone, so it is made again from its "
-                     "branch, which holds no work. The task builds from the start in it.")
+            if (self.goal, self.task) not in _SAID_EMPTY_REMAKE:  # G-0716p (E42-36): said once for a task in this process; a kept commit takes the path below
+                _SAID_EMPTY_REMAKE.add((self.goal, self.task))
+                self.say(f"Goal {self.goal} task {self.task}: its worktree is gone, so it is made again from its "
+                         "branch, which holds no work (no commit of an earlier try reached it). The task builds from the start in it.")
             return None
         kept = answered_cap_point(self.root, self.goal, self.task)
         if kept is None:  # the branch moved under us; the build below stops as leftover, as today
@@ -5926,6 +5958,19 @@ class _Run:
                 return False
         return git.commit_for_builder(root, path, self.branch)
 
+    def commit_exit0_work(self, git, path, root):
+        """G-0716p (E42-55, e2e42 G-M0154 try 2: u-bedrock-opencode-qwen-next ended exit 0 with 2 changed paths and no commit, `umwayi commits for this
+        platform: no`; the try failed as no_commit and counted, and the work went to a WIP commit only after): when the builder's last run ended with exit
+        code 0 (not a usage limit) and left changes in the tree, the supervisor commits them as for a platform it commits for. The commit is no pass:
+        the scope check, the recorded checks and the tester run on it as on any other work. True when a commit was made. Never raises."""
+        try:
+            began = self.__dict__.get("_last_run", {}).get("builder")
+            if began is None or began[1].code != 0 or _exit_class_of(began[1]) == "usage_limit" or not git.status(root, path):
+                return False
+            return bool(git.commit_for_builder(root, path, self.branch))
+        except Exception:  # noqa: BLE001  a doubt keeps the old path: no_commit
+            return False
+
     def satisfied_without_change(self, git, path, root):
         """R1-05 (e2e34: three builders said nothing was left to change and were benched for 4 h and a try was counted): True when the
         builder exited 0 and left the tree clean, every plain file the task lists is already there, and every check umwayi can run itself
@@ -5987,7 +6032,8 @@ class _Run:
                 roleseats.mark_out(root, name, until=int(time.time()) + HARD_FAULT_S)
                 self.no_change_swap = True  # R2-02: a fix try that ends this way is not counted; the next one draws another builder
                 self.say(f"Goal {self.goal} task {self.task}: builder {name} made no change at all, so it is out as a builder for the "
-                         f"next {HARD_FAULT_S // 3600} hours.")
+                         f"next {HARD_FAULT_S // 3600} hours. Cause: the run ended with exit code {code if code is not None else 'none'} after {int(seconds)} s and "
+                         f"{'printed no line of its own' if not _helper_last_words(res.reader) else 'printed no change'}; a session line of umwayi is not the cause.")  # G-0716p (E42-35)
         except Exception:  # noqa: BLE001  a note never changes a run
             pass
 
@@ -6112,6 +6158,10 @@ class _Run:
         git, path, root = GIT, self.worktree, self.root
         if self.commit_now(git, path, root):  # Q-r4: a confined builder cannot commit; the supervisor does
             self.say(f"Goal {self.goal} task {self.task}: the builder could not commit itself, so umwayi committed its work.")
+        if git.count_ahead(root, path, self.base) < 1 and self.commit_exit0_work(git, path, root):
+            self.say(f"Goal {self.goal} task {self.task}: the builder ended with exit code 0, left changes and made no commit, and it is not "
+                     "a platform that umwayi commits for, so umwayi committed what it left. The scope check, the checks and the tester judge that work now; "
+                     "nothing is passed unchecked.")  # G-0716p (E42-55)
         if git.count_ahead(root, path, self.base) < 1:
             self.end_on_proxy_body("builder")  # G-0710a (E38-04): first: a builder whose every call the proxy refused changed nothing, and that is no satisfied task
             if _Run.satisfied_without_change(self, git, path, root):  # R1-05: the task is already satisfied: the builder is not blamed or benched

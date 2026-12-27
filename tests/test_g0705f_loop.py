@@ -148,7 +148,7 @@ class ReleaseReason(GoalLoopCase):
         self.move(first, "T-01", "failed", "builder")
         self.move(first, "T-01", "running", "start", fix_try=True)
         goalloop._guarded_pick(self.ctx(), goalloop._State(), None, ())
-        self.assertTrue(any(f"goal {first} task T-01 no longer holds the file line (2 failed tries in a row)" in o for o in self.out), self.out)
+        self.assertTrue(any(f"goal {first} task T-01 no longer holds the file line (2 failed runs in a row, 0 of them counted fix tries)" in o for o in self.out), self.out)
 
 
 class FixTryAfterTheSignal(unittest.TestCase):

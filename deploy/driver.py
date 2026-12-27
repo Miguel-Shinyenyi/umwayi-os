@@ -4239,6 +4239,9 @@ class Driver:
         drain_at = deadline - drain_window(loop_s)
         if until is None:
             self._reserve_start, self._reserve_s = deadline, total_s - loop_s
+        released = budget.release_dead_reserves(self.root, self.today())  # G-0716p (E42-19): open reservations of a dead run are not part of the day
+        if released:
+            self.out(released)
         spent = rootstate.spent_today_uu(self.root, self.today())
         if (spent is not None and spent >= self.p.daily_cap_uu
                 and (budget.open_mode(self.root, self.today()) or testmode.on(self.environ))):  # step 19: the cap is lifted, said once per slice

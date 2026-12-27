@@ -1245,16 +1245,19 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
             last_roles = {"builder": template["last_builder"], "tester": template["last_tester"]}
         held = rolerotation.last_helpers(root)  # G-0437: no helper twice in a row in one role
         helper_of = needsyou._platforms(root).get
+        both = []  # G-0716p (E42-14): the builder and tester names go to ONE skip_lines call, so a reason shared by both lists is ONE line (e2e42 lines 112 and 113)
         for kind, listed in (("builder", builders), ("tester", testers)):  # G-0575: the readiness record: say once who is skipped, or that nobody is ready
-            for line in roleseats.skip_lines(root, listed or roleseats.all_eligible(root, kind, None) or (), once=True):  # G-0677u: one line per reason, said once per slice
-                out(line)
+            both.extend(listed or roleseats.all_eligible(root, kind, None) or ())
+        for line in roleseats.skip_lines(root, both, once=True):  # G-0677u: one line per reason, said once per slice
+            out(line)
+        for kind, listed in (("builder", builders), ("tester", testers)):
             none = roleseats.none_line(root, kind, listed or ())
             if none:
                 out(none)
         builders = roleseats.pool(root, "builder", builders)  # G-0447: every helper that is on and can write takes part
         testers = roleseats.pool(root, "tester", testers)  # G-0447: every helper that is on and can read takes part
         need = roleseats.timeout_need(max(p.size for p in packets_now)) if packets_now else 0  # the same figure `goal approve` checks (umwayi/goal.py)
-        builders = _fit_timeout(root, builders, need, out)  # G-0599: skipped before approval is asked, never when all would be
+        builders = _fit_timeout(root, builders, need, out, max(p.size for p in packets_now) if packets_now else None)  # G-0599: skipped before approval is asked, never when all would be
         # G-0606: only the BUILDER's timeout is checked by `goal approve` (umwayi/goal.py), so testers are never skipped on it: e2e28 skipped
         # every tester and guide whose timeout is 10 minutes and the draw saw a handful of names.
         builders = builders or roleseats.all_eligible(root, "builder")  # G-0504: a project with no list draws from every free helper, not the last builder
@@ -1379,7 +1382,7 @@ _FIT_SAID = set()  # G-0614: one skip line per slice for an identical result
 builder_helper_last = roleseats.builder_helper_last  # G-0713e: one decider, in umwayi/roleseats.py
 
 
-def _fit_timeout(root, names, need, out):
+def _fit_timeout(root, names, need, out, size=None):
     """G-0599: the names whose timeout_minutes in agents.yaml is at least `need` (1.5 times the largest task), one
     `Draw: NAME skipped: ...` line for each other one. When every name would go, or nothing can be read, the list is
     returned as it is: the approval refuses as before. Never raises."""
@@ -1393,7 +1396,8 @@ def _fit_timeout(root, names, need, out):
         if key not in _FIT_SAID:
             _FIT_SAID.add(key)
             shown = ", ".join(low[:6]) + (f" and {len(low) - 6} more" if len(low) > 6 else "")
-            out(f"Draw: skipped {len(low)} builders: their timeout is under the {need} min this goal needs ({shown})")  # G-0677u: the old wording read as if the builders had timed out
+            why = f", 1.5 times its largest task of {size} min" if size is not None else ""  # G-0716p (E42-14): the figure differs by goal because the largest task does
+            out(f"Draw: skipped {len(low)} builders: their timeout is under the {need} min this goal needs{why} ({shown})")  # G-0677u: the old wording read as if the builders had timed out
         return tuple(n for n in names if n not in low)
     except (UmwayiError, OSError, KeyError, TypeError, ValueError, AttributeError):
         return names
