@@ -226,15 +226,32 @@ def file_ask_ended(root, goal: str, task: str, reason, today: str, environ=None)
 WRITE_SOURCE = ASK_SOURCE
 
 
-def file_write_ask(root, goal: str, task: str, path: str, today: str, environ=None):
+def file_write_ask(root, goal: str, task: str, path: str, today: str, environ=None, need=None):
     """G-0715h (Q-1638, owner 2026-12-27: an owner file changes only when the panel and the owner both allow it): a builder's `Ask me first` write of
     the owner file `path` (the plan of `goal` task `task` names it) is not answered by the panel on its own. ONE open question for the owner is
     filed, recommended Yes only after the owner reads it; the panel then writes after a backup and the write closes the row (`consume`). The same
-    task and file is one question for ever (`file_question` keys it). Returns the row or None; never raises, a question never changes the wait."""
+    task and file is one question for ever (`file_question` keys it). Returns the row or None; never raises, a question never changes the wait.
+    G-0716o (E42-02): `need` (one line, fixed words) names a call that no rule answers and that a builder was refused; the question then asks for that
+    Yes rule and says no builder wrote the file."""
     try:
         if not is_owner_file(path):
             return None
         issue = f"{goal} task {task}"
+        if isinstance(need, str) and need.strip():
+            need = " ".join(need.split())[:200]
+            topic = research_topic(path, issue)
+            env = os.environ if environ is None else environ
+            if research.enabled(env) and not research.matching(root, topic, today):
+                research.append(root, topic, ASK_SOURCE, ASK_EXCERPT, "umwayi", today)
+            ids = [i["id"] for i in research.matching(root, topic, today)[-3:]]
+            row, _added = file_question(
+                root, path, f"(the file as it is, before the Yes rule for {goal} task {task})", f"(the change: {need})", issue,
+                f"A builder of {goal} task {task} was refused a call that no rule of its platform matches, so the default Ask me first applied and nobody answers it in shadow mode: {need}.",
+                "A call with no rule asks every time; nobody answers in shadow mode, so each builder that makes it ends its try. The run swaps builders and goes on without it.",
+                "Answer Yes and add the rule to the Mac copy of rules.yaml yourself. Answer No and the builders keep being told the allowed alternative (read, search and edit tools, one plain shell command per call).",
+                "A Yes rule for a call that runs commands can let an unreviewed action through; a read only call is safe.",
+                "Read what the call can do, then answer Yes only for a read only call. Nothing is added to rules.yaml in code.", ids, today, environ=env)
+            return row
         topic = research_topic(path, issue)
         env = os.environ if environ is None else environ
         if research.enabled(env) and not research.matching(root, topic, today):

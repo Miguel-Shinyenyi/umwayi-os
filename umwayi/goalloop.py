@@ -99,7 +99,7 @@ import sys
 import threading
 import time
 
-from umwayi import budget, fsutil, goal as gl, goalci, goalclaim, goalcombine, goalconflict, goaldraw, goalfiles, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, loopspend, rowpass, treedraw, treesync
+from umwayi import budget, fsutil, goal as gl, goalci, goalclaim, goalcombine, goalconflict, goaldraw, goalfiles, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, logwrite, loopspend, rowpass, treedraw, treesync
 from umwayi import needsyou, refusalnote, saidmemo
 from umwayi import goalbranch, goalsync, guidance, kill, rolerotation, roleseats, rules, taskqueue, trouble, units, goalwindow
 from umwayi.errors import ConfigError, UmwayiError, UsageError
@@ -3549,7 +3549,7 @@ def _tree_sync(ctx, st):
                          f"Loop: leaf {a.get('node')} is back: its goal is halted. The grow pass vets it again, "
                          "then it is planned as a new goal.")  # G-0705f: the text promised a split into tasks that no pass makes (E36-14 residual)
     try:
-        logbook.append(ctx.root, logbook.Entry(ctx.when, "umwayi goal loop",
+        logwrite.append(ctx.root, logbook.Entry(ctx.when, "umwayi goal loop",
                                                f"Tree sync: {done} leaf(s) done, {back} sent back for vetting.",
                                                "the recorded goals and tasks",
                                                "No task was planned, approved or built by this entry."))
@@ -3633,7 +3633,7 @@ def _requeue_stale_task(ctx, goal, task, t):
     except (UmwayiError, OSError):
         return False
     try:
-        logbook.append(ctx.root, logbook.Entry(ctx.when, "umwayi goal loop",
+        logwrite.append(ctx.root, logbook.Entry(ctx.when, "umwayi goal loop",
                                                "requeued %s %s root_current" % (goal, task),
                                                "none", "nothing"))
     except Exception:  # noqa: BLE001 the entry is visibility only
@@ -3761,7 +3761,7 @@ def _clear_leftover_task(ctx, goal, task, t, st=None):
         return False
     needsyou.bump(ctx.root, goal, task, "leftover")
     try:
-        logbook.append(ctx.root, logbook.Entry(ctx.when, "umwayi goal loop",
+        logwrite.append(ctx.root, logbook.Entry(ctx.when, "umwayi goal loop",
                                                "requeued %s %s leftover_cleared" % (goal, task), "none", "nothing"))
     except Exception:  # noqa: BLE001 the entry is visibility only
         pass

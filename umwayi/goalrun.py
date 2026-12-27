@@ -63,7 +63,7 @@ from umwayi import agentresults, agents, anyproject, budget, fsutil, goalbudget,
 from umwayi import aiderbedrock, diligence, giveup, orient, goalci, goalclaim
 from umwayi import goalpacket as gp
 from umwayi import goalstate as gs, goalwatch as gw, goalwhy, goalworktree
-from umwayi import enforce, failurectx, guardask, handover, kill, logbook, panel, refusalnote, routeplatform, rules, runlock, scribe, seats, taskqueue, units, usagepause, watched
+from umwayi import enforce, failurectx, guardask, handover, kill, logbook, logwrite, panel, refusalnote, routeplatform, rules, runlock, scribe, seats, taskqueue, units, usagepause, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 try:
@@ -2052,7 +2052,12 @@ def own_entries(entries, mark, root=None):
     except UmwayiError:
         return tail
     several = len(live | set(mine)) > 1  # G-0713c (E39-24): more than one run is active
-    if several and root is not None and plat in NO_RUN_ID_PLATFORMS:  # G-0714d (E40-06): the gate of this platform writes no run id, so with more runs active a rule that names another platform is not this run's block (a single run keeps it, as above)
+    # G-0714d (E40-06) for codex, G-0716o (E42-06, Q-1699) for every platform: the opencode plugin writes no run id and no Matcher fields line either, so an
+    # unstamped block of `oc-build-no-chain` (matcher `platform: opencode`) was blamed on a vibe, a bedrock-aider and a claude-code builder (e2e42 Blame trace:
+    # a yes, b no, e yes, entry kept). It may belong to ANY opencode run, but never to this one: the rule can only fire for a call of its own platform and this
+    # run's platform is not in its list. So with more runs active the entry is dropped when the rule's platform words exclude this run's platform. A single
+    # active run keeps it, as before: with no other run the entry cannot be told from this run's own, and the fail closed side is to count it.
+    if several and root is not None and plat:
         tail = [e for e in tail if not _rule_is_other_platform(e, root, plat, mine)]
     return [e for e in tail if logbook.supervised_run_of(getattr(e, "checked", "")) not in others
             and not (several and getattr(e, "source", None) == BLOCK_SOURCE and logbook.supervised_run_of(getattr(e, "checked", "")) is None
@@ -4609,7 +4614,7 @@ class _Run:
         roleseats.route_pause_write(self.root, now + wait, level)
         with self.locked():
             try:
-                logbook.append(self.root, usagepause.entry(e.when(), now, self.goal, self.task_or_none(), ROUTE_PAUSE_ROLE, n, wait))
+                logwrite.append(self.root, usagepause.entry(e.when(), now, self.goal, self.task_or_none(), ROUTE_PAUSE_ROLE, n, wait))
             except UmwayiError as err:
                 say_record_cause(self.say, 'the route pause entry', err)
                 raise _Done(Outcome(2, "", "", "record")) from None
@@ -4655,7 +4660,7 @@ class _Run:
         wait = usagepause.wait_s(reset, e.now())
         with self.locked():
             try:
-                logbook.append(self.root, usagepause.entry(e.when(), e.now(), self.goal, self.task_or_none(), role, n, wait))
+                logwrite.append(self.root, usagepause.entry(e.when(), e.now(), self.goal, self.task_or_none(), role, n, wait))
             except UmwayiError as err:
                 say_record_cause(self.say, 'the usage pause entry', err)
                 raise _Done(Outcome(2, "", "", "record")) from None
@@ -4818,7 +4823,7 @@ class _Run:
             self.keep_why([f"{role} error output: {line}" for line in tail])
         after = budget.read_ledger(self.root)
         counted = goalbudget.own_before(before, after, agent, run)  # W9.R15.2: this child's run, when the ledger has it
-        uu = goalbudget.spent_uu(counted, after, agent)
+        uu = goalbudget.spent_uu(counted, after, agent, run)  # G-0716o (E42-05): with the run id, so a helper redirect (the reserve names another agent) is still this run's spend
         self.spent[role] = self.spent.get(role, 0) + uu
         secs = None
         try:  # G-0715i (E41-35): the run's own seconds, not the task's
@@ -4836,7 +4841,7 @@ class _Run:
         measured = getattr(self, "measured", None)  # W54: a task's runs only; the planning run keeps none
         if measured is not None:
             uu0, ok0 = measured.get(role, (0, True))
-            measured[role] = (uu0 + uu, ok0 and goalbudget.window_measured(counted, after, agent))
+            measured[role] = (uu0 + uu, ok0 and goalbudget.window_measured(counted, after, agent, run))
         if role == "builder":
             self.blocked = block_since(self.root, mark)
             self.blocked_hit = block_hit_since(self.root, mark) if self.blocked else None  # G-0702b: the owner's word of the rule that the call held
@@ -5136,7 +5141,26 @@ class _Run:
                         if votable else
                         f"No vote can resolve this call, so the task swaps to the next builder now (this builder is out for {bench_s // 60} minutes only)")
                      + ("; the panel's answer then starts the task again with another builder." if counted else "; a fix try is not counted for this."))
+            if not votable:
+                self.ask_owner_for_rule(b, platform)
         except Exception:  # noqa: BLE001  a note never changes a run
+            pass
+
+    def ask_owner_for_rule(self, b, platform):
+        """G-0716o (E42-02, Q-1697: the `run` tool of codex and opencode builders has no rule, so the default Ask me first applied at every call and
+        no vote could resolve it): ONE open question for the owner file rules.yaml through `openq.file_write_ask` (the same path as a builder's write
+        of an owner file; the same task and file is one question for ever), and one fixed line that names the exact need and the allowed alternative.
+        No Yes is added in code (a Yes in code would be a second, invisible rule source, as docs/research-g0715k.md decided for opencode `tool_search`).
+        Never raises."""
+        try:
+            from umwayi import openq
+            call = b["type"] + (f" ({b['command']})" if "command" in b else f" (tool {b['tool']})" if "tool" in b else "")
+            row = openq.file_write_ask(self.root, self.goal, self.task, "rules.yaml", time.strftime("%Y-%m-%d", time.gmtime(self.env.now())), os.environ,
+                                       need=f"a Yes rule for platform {platform}, action {call}")
+            self.say(f"Goal {self.goal} task {self.task}: need: a Yes rule in the owner file rules.yaml for platform {platform}, action {call}. "
+                     + (f"Open question {row.id} is filed for the owner (nothing is written to rules.yaml). " if row is not None else "No open question could be filed. ")
+                     + "Until then the builder is told: " + gf.ASK_FORM)
+        except Exception:  # noqa: BLE001  a question never changes a run
             pass
 
     def swap_on_rule_block(self, b):
@@ -7632,6 +7656,7 @@ class _FixRun(_Run):
             self.try_done = True
             self.blocked_failed = True  # the run ends as a failed task, not as an ask
             self.bench_unmatched_builder(b)
+            self.record_event(goallog.BLOCK_FREE_KIND, {"try_n": self.try_n, "blocked": dict(b)})  # G-0716o (E42-02): the next packet names the call and the allowed alternative (`goalfix.ASK_FORM`)
             return super().move("failed", self.origin[1], facts=[gs.blocked_fact(b), ("cause", {"word": BLOCKED_CAUSE})])
         if (self.fix_started and new == "needs owner" and said == BLOCKED_CAUSE and self.origin[0] == "failed" and self.origin[1] in gp.REASONS["failed"]
                 and not self.try_done and self.block_is_free(b)):
@@ -8239,7 +8264,9 @@ class _FixRun(_Run):
         so the try is not a failed try. A call that no rule matched (`none`) has its own branch. Bounded by `FREE_RESTARTS` (`bound_free_restart`)."""
         try:
             from umwayi import gapfeed
-            return bool(b) and b.get("answer") == "No" and b.get("rule") not in (None, "none", "owner-path") and gapfeed.shadow_on_root(self.root)
+            # G-0716o (E42-08, Q-1702): a NAMED rule that says Ask me first (`oc-ask-agent`) is free too: nobody answers an ask in shadow mode, the call never ran and
+            # no check ran, so the try says nothing about the work (it counted as failed try 1 of G-M0154). The owner's asks outside shadow mode keep their path.
+            return bool(b) and b.get("answer") in ("No", "Ask me first") and b.get("rule") not in (None, "none", "owner-path") and gapfeed.shadow_on_root(self.root)
         except Exception:  # noqa: BLE001
             return False
 
@@ -8772,7 +8799,7 @@ class _PlanRun(_Run):
         path = made.path
         with self.locked():
             try:
-                logbook.append(self.root, gs.worktree_entry(self.env.when(), self.goal, "", "made", base=self.base))
+                logwrite.append(self.root, gs.worktree_entry(self.env.when(), self.goal, "", "made", base=self.base))
             except (UmwayiError, ValueError) as err:
                 say_record_cause(self.env.out, 'the worktree entry (made)', err)
                 raise _Done(Outcome(2, "", "", "record")) from None
@@ -9476,7 +9503,7 @@ def remove_plan_worktree(env, goal):
         return "kept"
     if done.removed:
         try:
-            logbook.append(env.root, gs.worktree_entry(env.when(), goal, "", "removed"))
+            logwrite.append(env.root, gs.worktree_entry(env.when(), goal, "", "removed"))
         except (UmwayiError, ValueError) as err:
             say_record_cause(env.out, 'the worktree entry (removed plan tree)', err)
         return "removed"
@@ -9538,7 +9565,7 @@ def cleanup_merged(env, goal, task, how):
     if not done.removed:
         return "kept"
     try:
-        logbook.append(env.root, gs.worktree_entry(env.when(), goal, task, "removed", how=how))
+        logwrite.append(env.root, gs.worktree_entry(env.when(), goal, task, "removed", how=how))
     except (UmwayiError, ValueError) as err:
         say_record_cause(env.out, 'the worktree entry (removed)', err)
     return "removed"
@@ -9748,7 +9775,7 @@ def _say_open_pass(run, subject, limit, have, of, per_run):
     line = f"{subject}: " + budget.open_pass_text(limit, have, of, per_run)
     with run.locked():
         try:
-            logbook.append(run.root, budget.open_pass_entry(run.env.when(), line))
+            logwrite.append(run.root, budget.open_pass_entry(run.env.when(), line))
         except UmwayiError as err:
             say_record_cause(run.say, 'the open mode pass entry', err)
             raise _Done(Outcome(2, "", "", "record")) from None

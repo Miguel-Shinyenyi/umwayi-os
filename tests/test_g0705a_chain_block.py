@@ -29,7 +29,6 @@ CHAIN_RULE = """  - id: kiro-no-chain
     text: A shell command may not chain, pipe or redirect.
     verdict: no
     matchers:
-      platform: kiro
       type: tool_execute_bash
       input_command__contains: ["&&", "|", ";"]
 """
@@ -85,7 +84,7 @@ class TheBuilderCardAndTheForm(unittest.TestCase):
         self.assertIn("The call `cd` was refused", gf.block_form(chain))
         self.assertIn("no `cd`", gf.block_form(chain))
         self.assertEqual(gf.block_form({"rule": "kiro-no-delete", "answer": "No", "type": "tool_delete_file"}), "")
-        self.assertEqual(gf.block_form({"rule": "builder-no-chain", "answer": "Ask me first", "type": "tool_bash"}), "")
+        self.assertEqual(gf.block_form({"rule": "builder-no-chain", "answer": "Ask me first", "type": "tool_bash"}), gf.ASK_FORM)  # G-0716o: an ask has its own form
 
     def test_the_slice_line_names_the_allowed_form(self):
         from umwayi import goal

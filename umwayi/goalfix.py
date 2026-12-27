@@ -209,6 +209,11 @@ ONE_COMMAND_FORM = ("Run one command per call: no `&&`, no `;`, no `|`, no redir
 EXECUTE_FORM = ("If the call was the `execute` tool (Code Mode): it is the execute tool that is refused here, not your idea. Do not use `execute`; "
                 "use the read and search tools, or one shell command per call.")
 CHAIN_RULE_WORD = "no-chain"
+# G-0716o (E42-02, E42-08): a call that asks (a rule says Ask me first, or no rule matches and the default asks) gets no answer while the run goes on,
+# so the call never ran. The builder is told what it may use instead; it is not told to ask again.
+ASK_FORM = ("That call would have to wait for an answer that nobody gives while you work, so it did not run. Do not ask a question and do not start "
+            "a sub agent or the `run` tool: decide from the task text and the files, use the read, search and edit tools, and run one plain shell "
+            "command per call.")
 
 
 def is_chain_block(b):
@@ -217,7 +222,10 @@ def is_chain_block(b):
 
 
 def block_form(b):
-    """The allowed form that follows a block, a fixed sentence, or "" when the block is not a chain block."""
+    """The allowed form that follows a block, a fixed sentence, or "" when the block is not a chain block.
+    G-0716o (E42-02, E42-08): an `Ask me first` block (a rule that asks, or no rule at all) nobody can answer in shadow mode gets ASK_FORM, the allowed alternative."""
+    if isinstance(b, dict) and b.get("answer") == "Ask me first":
+        return ASK_FORM
     if not is_chain_block(b):
         return ""
     cmd = b.get("command")

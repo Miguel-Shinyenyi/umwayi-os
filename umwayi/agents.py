@@ -63,7 +63,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from umwayi import __version__, acp, agentflags, aiderbedrock, bedrockgate, budget, clienable, codemap, confine, credits, harnesstest, headroom, helpersession, kill, limitwindows, logbook, miniyaml, modelturn, muse, opencodesession, orient, proxyaccess, sessionledger, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, usagepause, watched
+from umwayi import __version__, acp, agentflags, aiderbedrock, bedrockgate, budget, clienable, codemap, confine, credits, harnesstest, headroom, helpersession, kill, limitwindows, logbook, logwrite, miniyaml, modelturn, muse, opencodesession, orient, proxyaccess, sessionledger, routeplatform, routetable, routetable, rules, runlock, seatbelt, sessionfacts, taskqueue, telemetry, toolcheck, trouble, units, usagepause, watched
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 AGENTS_FILE = "agents.yaml"
@@ -3232,9 +3232,11 @@ class _Run:
     # ------------------------------------------------------------ the budget governor (B.R1, B.R2, B.R3)
 
     def _budget_log(self, added: str, checked: str, not_done: str) -> str | None:
-        """One `umwayi budget` entry through the checked append. None, or why it could not be written."""
+        """One `umwayi budget` entry through the checked append. None, or why it could not be written.
+        G-0716o (E42-03, Q-1698 and Q-1695: the settle of a 68 s run met a busy logbook lock, `its reservation counts in full`, and the run was charged the
+        whole 600 UU cap): a busy lock is tried once more after a short wait (`logwrite.append`); the reserve, settle and every other budget entry use it."""
         try:
-            logbook.append(self.root, budget.entry(self.clock(), added, checked, not_done))
+            logwrite.append(self.root, budget.entry(self.clock(), added, checked, not_done))
         except UmwayiError as e:
             return str(e).rstrip(". ")
         return None
