@@ -31,6 +31,6 @@ Sources:
 
 ## Open questions
 
-- A builder may not edit a test file that is not in the task's files (scope check, fix scope). A text pin test outside the files fails the try and the next try cannot edit it either. Plan creation should list the pinning tests among the task's files. Queue row proposed.
+- Closed (second commit): a test file that holds the old text of what the diff removes, a test the branch already updated for it, and (in a fix try whose packet carries the failing ids of a nearby or publish run) the failing test files count as inside the task: `GoalRun.scope_files` feeds the scope check, the write scope, the patch reuse, the WIP commit and the fix scope word. Nothing else widens, and CI failure lists do not. The fix prompt says `These test files assert the old text; you may change them`. The plan prompt asks the guide to grep tests/ for the old text of a changed log line, message or prompt and list each test file. The status and known-limits parts are the task's own files and did not need a change.
 - The base run in a git archive has no `.git`, so a test that needs git fails there too and is then not counted.
 - The base answer is kept per process, not on disk.

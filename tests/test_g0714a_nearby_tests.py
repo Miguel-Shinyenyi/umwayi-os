@@ -245,6 +245,73 @@ class TheStep(unittest.TestCase):
         self.assertEqual(nearby.seconds({"UMWAYI_NEARBY_SECONDS": "120"}), 120.0)
 
 
+def edit_pin_test(root):
+    path = root / "tests" / "test_widget_log.py"
+    path.write_text(path.read_text(encoding="utf-8").replace(OLD, NEW), encoding="utf-8")
+    git(root, "commit", "-q", "-am", "update the pinning test")
+
+
+class ScopeOfTheTexts(unittest.TestCase):
+    """The coordinator's gap: a gate that fails a try the builder cannot fix would stall tasks."""
+
+    def stub(self, root, base, fix=None):
+        stub = Stub(root, base, ("lib/widget.py",))
+        stub.packet = types.SimpleNamespace(files=("lib/widget.py",))
+        stub.fix = fix
+        stub.allowed_tests = types.MethodType(goalrun._Run.allowed_tests, stub)
+        stub.scope_files = types.MethodType(goalrun._Run.scope_files, stub)
+        return stub
+
+    def files(self, stub):
+        with mock.patch.object(goalrun, "GIT", types.SimpleNamespace(
+                fix_diff=lambda *a: diff_of(Path(stub.root), stub.base), count_ahead=lambda *a: 1)):
+            return stub.scope_files()
+
+    def test_a_builder_that_renames_the_line_and_edits_the_pinning_test_passes_scope_and_the_nearby_run(self):
+        tmp, root, base = scratch()
+        self.addCleanup(tmp.cleanup)
+        rename_line(root)
+        edit_pin_test(root)
+        stub = self.stub(root, base)
+        files = self.files(stub)
+        self.assertEqual(files, ("lib/widget.py", "tests/test_widget_log.py"))
+        self.assertEqual(goalpacket.scope_violations(["lib/widget.py", "tests/test_widget_log.py"], files), [])
+        self.assertIsNone(run_step(root, base, FULL).ended)
+
+    def test_the_same_edit_to_an_unrelated_test_is_still_out_of_scope(self):
+        tmp, root, base = scratch()
+        self.addCleanup(tmp.cleanup)
+        rename_line(root)
+        stub = self.stub(root, base)
+        files = self.files(stub)  # the pinning test still holds the old text: it may be changed, the other may not
+        self.assertEqual(files, ("lib/widget.py", "tests/test_widget_log.py"))
+        self.assertEqual(goalpacket.scope_violations(["tests/test_unrelated.py"], files), ["tests/test_unrelated.py"])
+        self.assertEqual(goalrun.fix_scope_word("tests/test_unrelated.py", (), files), "test")
+        self.assertIsNone(goalrun.fix_scope_word("tests/test_widget_log.py", (), files))
+
+    def test_a_fix_try_after_a_nearby_failure_may_edit_the_failing_test_file(self):
+        tmp, root, base = scratch()
+        self.addCleanup(tmp.cleanup)
+        stub = self.stub(root, base, fix={"publish": True, "names": ["tests.test_widget_log.T.test_line"]})
+        with mock.patch.object(goalrun, "GIT", types.SimpleNamespace(count_ahead=lambda *a: 0)):
+            files = stub.scope_files()
+        self.assertEqual(files, ("lib/widget.py", "tests/test_widget_log.py"))
+        self.assertIsNone(goalrun.fix_scope_word("tests/test_widget_log.py", (), files))
+        other = self.stub(root, base, fix={"ci": True, "names": ["tests.test_widget_log.T.test_line"]})
+        with mock.patch.object(goalrun, "GIT", types.SimpleNamespace(count_ahead=lambda *a: 0)):
+            self.assertEqual(other.scope_files(), ("lib/widget.py",))  # a CI failure list does not widen the scope
+
+    def test_the_fix_prompt_names_the_files_as_editable(self):
+        pkt = types.SimpleNamespace(goal="Change the widget log line.", context=["lib/widget.py"], checks=["A test passes."],
+                                    files=["lib/widget.py"], budget_uu=1)
+        text = goalrun.fix_builder_prompt(pkt, {"try_n": 1}, GOAL, TASK, "br", "2026-12-27", "nonce1", editable=["tests/test_widget_log.py"])
+        self.assertIn("These test files assert the old text; you may change them: tests/test_widget_log.py.", text)
+        self.assertNotIn("you may change them", goalrun.fix_builder_prompt(pkt, {"try_n": 1}, GOAL, TASK, "br", "2026-12-27", "nonce1"))
+
+    def test_the_plan_prompt_asks_for_the_tests_that_hold_changed_text(self):
+        self.assertIn("grep tests/ for the old text", goalrun._planning_text("Goal text.", "n1"))
+
+
 class SliceEnd(unittest.TestCase):
     def test_the_line_names_runs_and_failed_tries_only_when_there_were_runs(self):
         plain = goalloop.slice_end_text(0, 747, 3, 2)

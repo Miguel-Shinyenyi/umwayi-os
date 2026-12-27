@@ -23,7 +23,7 @@ LINE_SOURCE_TRY = "Sources: the builder report names no stored research id altho
 LINE_CITED_MISSING = "Sources: the builder cited a research id that is not in the research store"  # G-0689b: the tester check fails; ids follow
 MIN_TEXT = 12  # G-0714a: a removed string of fewer characters than this is not looked for in the tests
 MAX_FRAGMENTS = 40
-LINE_TEXT_PINS = "These tests assert the old text of what you change: update them with your change (a test file that this task may not change stays as it is: say so in your report)."
+LINE_TEXT_PINS = "These tests assert the old text of what you change: update them with your change. These test files assert the old text; you may change them."
 _STR_RE = re.compile(r"""(?<![A-Za-z0-9_])([rRbBfFuU]{0,2})("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')""")
 _HOLE_RE = re.compile(r"\{[^{}]*\}|%[-+ #0]*\d*(?:\.\d+)?[sdrfx]")
 READ_RE = re.compile(r"(?im)^[ \t>*_-]*Pins read\s*:\s*(\S.*?)\s*$")
@@ -214,6 +214,33 @@ def removed_texts(diff_text: str) -> list:
         return out[:MAX_FRAGMENTS]
     except Exception:  # noqa: BLE001
         return []
+
+
+def edited_tests(diff_text: str) -> list:
+    """G-0714a: the test files under tests/ whose removed lines in `diff_text` hold a removed piece of source text, that is the tests the branch already
+    updated for the text it changed. Pure; never raises."""
+    try:
+        frags = [t for _p, t in removed_texts(diff_text)]
+        out, path = [], None
+        for line in (diff_text or "").split("\n"):
+            if line.startswith("diff --git "):
+                path = None
+            elif line.startswith("+++ "):
+                path = line[6:] if line.startswith("+++ b/") else None
+            elif path and path.startswith("tests/") and ".." not in path.split("/") and line.startswith("-") and not line.startswith("--- "):
+                if any(t in line for t in frags) and path not in out:
+                    out.append(path)
+        return out
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def pin_files(root, diff_text: str, max_files: int = 20) -> list:
+    """G-0714a: the test files a task may change for the text its diff removes: `text_pins` (still hold the old text) and `edited_tests` (already
+    updated). Paths relative to the repo, at most max_files. Never raises."""
+    out = [e["test"] for e in text_pins(root, diff_text, max_pins=max_files)]
+    out += [p for p in edited_tests(diff_text) if p not in out]
+    return out[:max_files]
 
 
 def text_pins(root, diff_text: str, max_pins: int = MAX_PINS) -> list:
