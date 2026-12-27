@@ -14,7 +14,9 @@ It reuses what exists, it builds no new queue kind and no new command:
   * the owner answers with the existing `umwayi queue answer ID Yes` (agree) or `umwayi queue answer ID No --revisit-if ...` (disagree);
   * the detail (what, why, options, the research ids, the risk, the recommended option, the old and new text) is written to
     `.umwayi/open-questions/KEY.md`; research is mandatory: the ids must exist in the research store (`umwayi/research.py`).
-Agree applies nothing here. The owner applies the change in the owner file the way the owner always did. Nothing waits for the answer.
+G-0714b (owner 2026-12-27): an owner file may change only when the panel AND the owner both allow it. The panel judges the write necessary, files this
+question (`file_question`), and writes only after the owner's Yes (`approval`, `approved_files`); the write then closes the row (`consume`). Until
+the Yes nothing is written and everything keeps running. Without a panel write the owner applies an agreed change the way the owner always did.
 Pure: no network, no subprocess, no clock (callers pass `today`)."""
 from __future__ import annotations
 
@@ -35,8 +37,9 @@ NEVER_FILES = ("umwayi/panel.py", "umwayi/amend.py")  # code, never an owner fil
 HEADING = "Open questions for you (owner files)"
 KEEPS_RUNNING = "Everything keeps running with the file as it is until you decide."
 MAX_FIELD = 600
+MAX_CHANGE = 4000  # G-0714b: the old and the new text of a change (a rule block is longer than a field)
 MAX_WHAT = 160
-_ISSUE = re.compile(r"(?:Q-[A-Z]?\d{4,}|E\d{1,3}-\d{1,3}|G-[A-Z]?\d{4,}(?: task T-\d{2})?)")
+_ISSUE = re.compile(r"(?:Q-[A-Z]?\d{4,}|E\d{1,3}-\d{1,3}|A-\d{4,}|G-[A-Z]?\d{4,}(?: task T-\d{2})?)")
 _KEY = re.compile(r"[0-9a-f]{8}")
 _TITLE = re.compile(r"Change (\S{1,80}) \(([0-9a-f]{8})\), do you agree\?")
 _YES = re.compile(r"(?i)(?:yes|agree|accept)\b.*")
@@ -90,7 +93,8 @@ def file_question(root, path: str, old: str, new: str, issue: str, evidence: str
         if not ids or any(not research.ID_RE.fullmatch(i) for i in ids) or research.missing_ids(root, ids):
             raise UsageError("open question: research is mandatory. Name the ids of stored research (R-0001) that the recommendation rests on. "
                              "Nothing was filed.")
-    old_t, new_t = _field(old, "the old text", required=False), _field(new, "the new text", required=False)
+    old_t = _field(old, "the old text", MAX_CHANGE, required=False)
+    new_t = _field(new, "the new text", MAX_CHANGE, required=False)
     if not old_t and not new_t:
         raise UsageError("open question: name the old text or the new text of the change. Nothing was filed.")
     fields = {"Issue that needs it": issue, "Evidence": _field(evidence, "the evidence"), "Why": _field(why, "the why"),
@@ -149,3 +153,69 @@ def end_line(root) -> str:
     """`Open questions: N` for the slice end, only when N is above 0."""
     n = count(root)
     return f"Open questions: {n}" if n > 0 else ""
+
+
+def approval(root, path: str, k: str = ""):
+    """G-0714b (owner 2026-12-27): the answered Yes row of this kind for the file (and, with `k`, the exact change key), or None. This is the
+    owner approval row that a panel write of an owner file needs. A closed row (already used) is not one. Never raises."""
+    for r in agreed_rows(root):
+        m = _TITLE.fullmatch(r.title)
+        if m and m.group(1) == path and (not k or m.group(2) == k):
+            return r
+    return None
+
+
+def approved_files(root) -> tuple:
+    """The owner files that have an unused Yes row. Reads only."""
+    out = []
+    for r in agreed_rows(root):
+        m = _TITLE.fullmatch(r.title)
+        if m and m.group(1) not in out:
+            out.append(m.group(1))
+    return tuple(out)
+
+
+def consume(root, row, today: str, reason: str) -> None:
+    """Close an approval row after the panel wrote the file, so one Yes covers one write. Never raises."""
+    try:
+        taskqueue.close(Path(root), row.id, today, reason[:200])
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def consume_files(root, paths, today: str, reason: str) -> list:
+    """Close the approval rows of the owner files in `paths` after a panel merge. The ids closed."""
+    done = []
+    for p in dict.fromkeys(x for x in (paths or ()) if isinstance(x, str)):
+        row = approval(root, p)
+        if row is not None:
+            consume(root, row, today, reason)
+            done.append(row.id)
+    return done
+
+
+ASK_SOURCE = "https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/"
+ASK_EXCERPT = ("If any of the controllers in either phase reject the request, the entire request is rejected immediately and an error is returned "
+               "(Kubernetes admission control: a request that no controller admits is denied, never admitted by silence).")
+
+
+def file_ask_ended(root, goal: str, task: str, reason, today: str, environ=None):
+    """G-0714b (Q-1625, owner 2026-12-27): an ask ended on `deadline_passed`. ONE open question for the owner (cause, recommendation: keep the
+    denial) is filed. It never approves anything and never writes an owner file. Returns the row or None; never raises."""
+    try:
+        issue = f"{goal} task {task}"
+        topic = research_topic("rules.yaml", issue)
+        env = os.environ if environ is None else environ
+        if research.enabled(env) and not research.matching(root, topic, today):
+            research.append(root, topic, ASK_SOURCE, ASK_EXCERPT, "umwayi", today)
+        ids = [i["id"] for i in research.matching(root, topic, today)[-3:]]
+        row, _added = file_question(
+            root, "rules.yaml", f"(no rule answers the ask of {goal} task {task})", f"(a Yes rule for the action of the ask of {goal} task {task})",
+            issue, f"The ask of {goal} task {task} (reason {reason}) got no answer in its time, was renewed at most once, and ended on deadline_passed.",
+            "An ask that nobody answers is a denial; the task stopped and goal creation replans it from the gap row.",
+            "Keep the denial (the task stays stopped), or add a Yes rule for the action so it would not ask again.",
+            "A Yes rule that nobody read could let an unreviewed action through.",
+            "Keep the denial. Answer No. Never approve on a timeout.", ids, today, environ=env)
+        return row
+    except Exception:  # noqa: BLE001  a question never changes the denial
+        return None

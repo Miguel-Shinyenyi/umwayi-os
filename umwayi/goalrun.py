@@ -3977,8 +3977,32 @@ class _Run:
         """Steps 1 to 8, then the child and its watch. Returns a RoleResult. Raises _Done when the run ends here."""
         began = time.monotonic()
         try:
-            res = self.run_child(role, *self.prepare_role(role, prompt))
+            args = self.prepare_role(role, prompt)
+            self.__dict__.setdefault("_last_args", {})[role] = args  # G-0714b (Q-1622): the argv and agent of this run, for the one in-try re-ask
+            res = self.run_child(role, *args)
             self.__dict__.setdefault("_last_run", {})[role] = (time.monotonic() - began, res)  # G-0517: seconds and result, for the fast no_commit line
+            return res
+        finally:
+            self.release_run_lock(role)
+
+    def start_role_again(self, role, prompt):
+        """G-0714b (Q-1622): one more prompt to the same agent in the same try (the judge re-ask of `panelstep`, G-0713a, for the builder). The worktree, the
+        start entry and the state stay as they are; only the lock, the budget step and a new run id are taken again. None when no run of the role began."""
+        args = self.__dict__.get("_last_args", {}).get(role)
+        if args is None:
+            return None
+        argv, _old, fp_fn, _cap, _before, agent, tag = args
+        self._role_now = role
+        self.step_kill()
+        self.step_lock()
+        began = time.monotonic()
+        try:
+            cap, before = self.step_budget(role, agent, self.platform_of(agent))
+            argv = list(argv)
+            argv[argv.index("--cap-uu") + 1] = str(cap)
+            argv[argv.index("--run-id") + 1] = secrets.token_hex(8)
+            res = self.run_child(role, argv, prompt, fp_fn, cap, before, agent, tag)
+            self.__dict__.setdefault("_last_run", {})[role] = (time.monotonic() - began, res)
             return res
         finally:
             self.release_run_lock(role)
@@ -5314,10 +5338,14 @@ class _Run:
         G-0689b (Q-1374, owner 2026-12-26): a report with no research id, when fresh research was in the prompt, FAILS the try
         (`no_research_source`, a counted failed try; the fix cap bounds it and a fresh builder runs). `SOURCE_REFUSALS_MAX` refusals per
         task at most: the next one is the note of before, so a builder that never cites cannot stall a hands-off run. The ids it did
-        cite are kept for the tester check (`check_cited`). Stored items older than 30 days do not count, as in the prompt block."""
-        refuse = False
+        cite are kept for the tester check (`check_cited`). Stored items older than 30 days do not count, as in the prompt block.
+        G-0714b (Q-1622, owner 2026-12-27): before a refusal the `proxy_body` check runs (`end_on_proxy_body`), so a proxy end is never hidden
+        by a Sources failure (E39-29); then the builder gets ONE more prompt in the same try that names the stored ids (`source_reask`). Only
+        a second miss is a refusal; the rule and the `SOURCE_REFUSALS_MAX` bound stay."""
+        from umwayi import research
+        refuse, ids, missing = False, [], False
         try:
-            from umwayi import pinning, research
+            from umwayi import pinning
             if not research.enabled(os.environ):
                 return
             tail = "\n".join(str(x) for x in list(getattr(res.reader, "tail", []) or []))
@@ -5328,22 +5356,63 @@ class _Run:
             if not stored:
                 self.say(f"Goal {self.goal} task {self.task}: {pinning.LINE_NO_RESEARCH_PINS}")
             elif not self.__dict__["_cited"]:
+                missing = True
+                ids = [str(i["id"]) for i in stored[-3:]]
                 refuse = self.story_refusals(goallog.SOURCE_REFUSED_KIND) < SOURCE_REFUSALS_MAX
-                try:  # G-0713c (E36-36, E39-29): which agent and which of the failed tries; a name that cannot be read leaves the line as it was
-                    who = self.builder_now()
-                    which = (f" (builder {who}, refusal {self.story_refusals(goallog.SOURCE_REFUSED_KIND) + 1} of {SOURCE_REFUSALS_MAX} for this task)" if refuse
-                             else f" (builder {who}, after {SOURCE_REFUSALS_MAX} refused tries of this task)")
-                except Exception:  # noqa: BLE001
-                    which = ""
-                self.say(f"Goal {self.goal} task {self.task}: {pinning.LINE_SOURCE_TRY if refuse else pinning.LINE_NO_SOURCE}{which}")
-                self.keep_why(["builder report refused: " + pinning.LINE_NO_SOURCE])
-                if not refuse:
-                    self.record_event(goallog.SOURCE_NOTE_KIND, {"by": "umwayi"})  # G-0691b: the pull request text and the slice end line name this fallback
         except Exception:  # noqa: BLE001
-            refuse = False
+            refuse = missing = False
+        if missing and refuse and not self.__dict__.get("_source_reasked") and hasattr(self, "start_role_again"):
+            # G-0714b (Q-1622, E39-29): the proxy's refusal of the body comes first, so a `proxy_body` end is never hidden by a Sources failure.
+            if hasattr(self, "end_on_proxy_body"):
+                self.end_on_proxy_body("builder", res)
+            again = _Run.source_reask(self, ids)
+            got = tuple(dict.fromkeys(re.findall(research.ID_RE, "\n".join(str(x) for x in list(getattr(getattr(again, "reader", None), "tail", []) or [])))))
+            if got:
+                self.__dict__["_cited"] = got
+                self.say(f"Goal {self.goal} task {self.task}: {SOURCE_REASK_OK}")
+                return
+        if missing:
+            try:
+                _Run.say_no_source(self, refuse)
+            except Exception:  # noqa: BLE001
+                pass
         if refuse:
             self.record_event(goallog.SOURCE_REFUSED_KIND, {"n": self.story_refusals(goallog.SOURCE_REFUSED_KIND) + 1})
             self.finish("no_research_source", error=_part_error_line("report", "no stored research id cited"))
+
+    def say_no_source(self, refuse):
+        """The refusal line of a builder report with no research id, and the note after `SOURCE_REFUSALS_MAX` refused tries. Never raises."""
+        from umwayi import pinning
+        try:  # G-0713c (E36-36, E39-29): which agent and which of the failed tries; a name that cannot be read leaves the line as it was
+            who = self.builder_now()
+            which = (f" (builder {who}, refusal {self.story_refusals(goallog.SOURCE_REFUSED_KIND) + 1} of {SOURCE_REFUSALS_MAX} for this task)" if refuse
+                     else f" (builder {who}, after {SOURCE_REFUSALS_MAX} refused tries of this task)")
+        except Exception:  # noqa: BLE001
+            which = ""
+        self.say(f"Goal {self.goal} task {self.task}: {pinning.LINE_SOURCE_TRY if refuse else pinning.LINE_NO_SOURCE}{which}")
+        self.keep_why(["builder report refused: " + pinning.LINE_NO_SOURCE])
+        if not refuse:
+            self.record_event(goallog.SOURCE_NOTE_KIND, {"by": "umwayi"})  # G-0691b: the pull request text and the slice end line name this fallback
+
+    def source_reask(self, ids):
+        """G-0714b (Q-1622, owner 2026-12-27): the one re-ask. A first report with no research id sends ONE more prompt to the same builder in
+        the same try, naming the stored research ids. Only a second miss counts as a refusal. Returns the run of the re-ask, or None when it
+        could not run (no earlier run, a fault); a stop of the run (limit, guard, exit) ends the task as it would after the first run."""
+        self.__dict__["_source_reasked"] = True
+        try:
+            prompt = source_reask_prompt(self.goal, self.task, ids)
+            self.say(f"Goal {self.goal} task {self.task}: {SOURCE_REASK_LINE % ', '.join(ids)}")
+            again = self.start_role_again("builder", prompt)
+        except _Done:
+            raise
+        except Exception:  # noqa: BLE001
+            return None
+        if again is None:
+            return None
+        self.after_stop("builder", again)
+        self.after_block(again)
+        self.after_exit(again)
+        return again
 
     def check_cited(self):
         """G-0689b (Q-1374): the tester stage verifies that the research ids the builder cited exist in the research store. A cited id
@@ -6478,6 +6547,18 @@ NOT_CLEAN_FREE = 3  # G-0692a: at most this many fix tries in a row end at `work
 NO_CHANGE_FREE = 3  # G-0688a: a task has at most this many fix tries that end with no change and are not counted (the builder is benched each time); the next one counts as any other
 SOURCES_LAST_NOTE = (f"Print the `Sources:` line (and `Pins read:`) as the very last lines of your report, after everything else: "
                      f"umwayi reads only the last {TAIL_KEPT} lines, and a try whose last lines name no research id above fails.")  # G-0694c
+SOURCE_REASK_LINE = "Sources: the builder report names no stored research id, so the builder is asked once more in the same try (stored: %s). Only a second miss counts."  # G-0714b (Q-1622)
+SOURCE_REASK_OK = "Sources: the re-ask was answered with a stored research id. The try goes on."  # G-0714b
+
+
+def source_reask_prompt(goal, task, ids):
+    """G-0714b (Q-1622): the one more prompt. It changes no file; it asks for the report lines again, naming the stored ids."""
+    named = ", ".join(ids) if ids else "the ids in your brief"
+    return (f"Your report for goal {goal} task {task} named no research id. Do not change any file and do not commit. Print your report again, "
+            f"and end it with a `Sources:` line that names the stored research ids you used. Stored research ids you may name: {named}. "
+            f"Print the `Sources:` line last (and `Pins read:` before it).")
+
+
 SOURCE_REFUSALS_MAX = 2  # G-0689b (Q-1374): a task has at most this many tries refused for a builder report with no research id; the next one is a note
 STORY_REFUSALS_MAX = 2  # G-0688b: the builder's story of a task is refused this many times; the next bad story is replaced by umwayi's fixed one
 FREE_RESTARTS = 3  # G-0702a (E36-09): a task has at most this many fix tries in a row that end uncounted (any cause) and start again by itself; the next one counts as failed

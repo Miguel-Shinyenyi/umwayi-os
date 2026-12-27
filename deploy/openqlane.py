@@ -13,7 +13,8 @@ lane, at the panel steps after the loop (next to `deploy/amendlane.py`), adds ON
    `Open question Q-nnnn filed for FILE: ...`.
 
 At most MAX_PER_SLICE new questions in a slice (a number, never a limit on work). A row is tried once: the answer, filed or none, is kept in
-`.umwayi/open-questions/tried.json`, so the guide is not asked again for it. No owner file is written. Nothing here reaches `umwayi/amend.py`.
+`.umwayi/open-questions/tried.json`, so the guide is not asked again for it. G-0714b (Q-1624): an answer that does not parse is asked ONE more time
+with a new nonce (the guide is asked at most twice for a row); the first try is kept as `ROW#1`, the final one as `ROW`. No owner file is written. Nothing here reaches `umwayi/amend.py`.
 """
 from __future__ import annotations
 
@@ -34,6 +35,8 @@ KEYS = ("file", "old", "new", "evidence", "why", "options", "risk", "recommended
 _TITLE = re.compile(r"(G-[A-Z]?\d{4,}) (T-\d{2}) (?:parked as (\w+)|(rule_blocks_tool)):")
 LINE_FILED = "Open question {qid} filed for {file}: {what}"
 LINE_NONE = "Open question not filed for gap {row}: {why}."
+LINE_RETRY = "Open question for gap {row}: the guide's answer was not in the fixed shape, so it is asked once more with a new nonce."  # G-0714b (Q-1624)
+RETRY_MARK = "#1"  # the key suffix of the first try in tried.json
 
 
 def cause_of(row):
@@ -116,6 +119,13 @@ def run(root, names, today, ask=None, out=print, cap=MAX_PER_SLICE, ensure=None,
                 continue
             n = nonce() if nonce else secrets.token_hex(8)
             got = parse(ask(str(root), names[0], prompt(row, n)), n)
+            if got is None:  # G-0714b (Q-1624, owner 2026-12-27): an unparseable answer is asked once more with a new nonce, then `none`
+                _mark(root, row.id + RETRY_MARK, "none")  # the first try, kept in tried.json beside the final mark
+                n2 = nonce() if nonce else secrets.token_hex(8)
+                if n2 == n:
+                    n2 = secrets.token_hex(8)
+                out(LINE_RETRY.format(row=row.id))
+                got = parse(ask(str(root), names[0], prompt(row, n2)), n2)
             if not isinstance(got, dict):
                 _mark(root, row.id, "none")
                 out(LINE_NONE.format(row=row.id, why="the guide named no owner file change in the fixed shape" if got is None else "no owner file needs to change"))

@@ -68,7 +68,12 @@ def is_guarded(root, path):
         in_shadow = panelbackup.shadow_on(root)
     except Exception:  # noqa: BLE001  a doubt keeps the list
         in_shadow = False
-    never = panel.never_delegated([path], shadow=in_shadow)  # G-0699: in shadow mode no file class holds the panel back (owner, 2026-12-26)
+    try:
+        from umwayi import openq
+        approved = openq.approved_files(root) if in_shadow else ()  # G-0714b (Q-1626): an owner file needs the owner's Yes row, also in shadow mode
+    except Exception:  # noqa: BLE001
+        approved = ()
+    never = panel.never_delegated([path], shadow=in_shadow, approved=approved)  # G-0699: in shadow mode no file class holds the panel back (owner, 2026-12-26)
     if never:
         return never
     if goalpacket.is_protected(path):

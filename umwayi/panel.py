@@ -28,7 +28,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from umwayi import kill, logbook, routeplatform, rules, shadowresolve, watched
+from umwayi import kill, logbook, openq, routeplatform, rules, shadowresolve, watched
 from umwayi.rolerotation import take
 
 SOURCE = "umwayi panel"
@@ -488,11 +488,14 @@ def decide_plan(first: Verdict | None, second: Verdict | None, round_n: int = 1)
     return {MERGE: "approve", FIX: "refuse"}.get(what, what)
 
 
-def never_delegated(paths, actions=(), shadow=False) -> str | None:
+def never_delegated(paths, actions=(), shadow=False, approved=()) -> str | None:
     """The fixed word of why this change is the owner's alone, or None. `paths` are the changed files of the pull request
     (or the files a plan names); `actions` are words of NEVER_ACTIONS that the change does. A path that cannot be read as
     a plain relative path is the owner's: closed. G-0631 (the owner in chat, 2026-12-25): with `shadow` True no path is on the
-    list: the panel decides and `panelbackup` saves the original first. The named actions (money, secrets, publish) are rules and stay."""
+    list: the panel decides and `panelbackup` saves the original first. The named actions (money, secrets, publish) are rules and stay.
+    G-0714b (Q-1626, the owner 2026-12-27, replacing the G-0631 skip for owner files): an owner file (`openq.is_owner_file`) is skipped in shadow mode
+    only when it is in `approved`, the files that hold an owner approval row (`openq.approved_files`: the open question answered Yes). Else the word
+    is `owner_file`: the panel and the owner both allow a write, never one alone. This is a guard file."""
     for a in actions or ():
         if a in NEVER_ACTIONS:
             return a
@@ -500,7 +503,9 @@ def never_delegated(paths, actions=(), shadow=False) -> str | None:
         if not isinstance(p, str) or not p or p.startswith("/") or ".." in p.split("/") or len(p) > 400:
             return "path_unclear"
         if shadow is True:
-            continue
+            if p in approved or not openq.is_owner_file(p):
+                continue
+            return "owner_file"
         if p in CI_LISTS:
             continue
         if p in watched.FILES or any(p == t or p.startswith(t + "/") for t in watched.TREES):
@@ -556,10 +561,10 @@ def ask_merge_full(root, goal: str, task: str, number: int, cls: str, when: str)
     return decision.answer, logged, decision.reason
 
 
-def panel_result(paths, first, second, round_n, conditions: dict, roles: Roles | None, actions=(), shadow=False) -> tuple:
+def panel_result(paths, first, second, round_n, conditions: dict, roles: Roles | None, actions=(), shadow=False, approved=()) -> tuple:
     """What the panel would do with one pull request, before the gate is asked: (`merge` | `fix` | `again` | `owner`, word).
     The never list and the conditions come before the vote, so no pair of accepts gets past them."""
-    never = never_delegated(paths, actions, shadow)
+    never = never_delegated(paths, actions, shadow, approved)
     if never:
         return OWNER, never
     what, codes = decide(first, second, round_n)

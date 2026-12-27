@@ -12,6 +12,7 @@ const MAX_OUTPUT = 64 * 1024
 const ASKED = new Set(["read", "glob", "grep", "write", "edit", "shell", "webfetch", "question", "subagent"])
 const TOKEN = /^[A-Za-z0-9_-]{16,128}$/
 const DENIED = "umwayi: this tool call was not allowed by the rules. Allowed next: do not do this; ask the owner to do it, or to change the rule."
+const MAX_REASON = 600
 const BAD_OPTIONS = "umwayi: the gate options are missing or wrong"
 
 const text = (v) => typeof v === "string" && v.length > 0 && !v.includes("\0")
@@ -24,22 +25,41 @@ function readOptions(o) {
   return { hook: [...o.hook], canary: o.canary, token: o.token }
 }
 
-// "allow", "ask" or "deny". The hook's exit code (0 allow, 3 ask) and the decision in its one JSON line must agree;
+// G-0714b (Q-1623, Q-1492): the hook's own reason line goes to the model, so it sees the rule's `Allowed next` (E37-06). Only when the hook's
+// exit code and its decision agree (2 and deny, 3 and ask) and the reason is one printable line of at most MAX_REASON characters; any other
+// doubt (a timeout, a signal, garbage, a mismatch) keeps the fixed DENIED. The hook writes a reason that never holds the tool input.
+function reasonOf(r, decision) {
+  try {
+    const reason = JSON.parse(r.stdout).reason
+    const agreed = (r.status === 2 && decision === "deny") || (r.status === 3 && decision === "ask")
+    const ok = typeof reason === "string" && reason.length > 0 && reason.length <= MAX_REASON && /^[\x20-\x7e]+$/.test(reason)
+    return agreed && ok ? reason : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function deniedText(reason) {
+  return typeof reason === "string" ? reason : DENIED
+}
+
+// {answer, reason}: "allow", "ask" or "deny". The hook's exit code (0 allow, 3 ask) and the decision in its one JSON line must agree;
 // anything else is a deny: another code, a signal, a timeout, a start error, output that is not that line.
 function ask(hook, tool, input, dir) {
   try {
-    if (input !== undefined && input !== null && (typeof input !== "object" || Array.isArray(input))) return "deny"
+    if (input !== undefined && input !== null && (typeof input !== "object" || Array.isArray(input))) return { answer: "deny" }
     const r = spawnSync(hook[0], hook.slice(1), {
       input: JSON.stringify(dir === undefined ? { tool_name: tool, tool_input: input ?? {} } : { tool_name: tool, tool_input: input ?? {}, cwd: dir }),
       ...(dir === undefined ? {} : { cwd: dir }), encoding: "utf8", shell: false,
       timeout: TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer: MAX_OUTPUT, stdio: ["pipe", "pipe", "ignore"],
     })
-    if (r.error || r.signal || typeof r.stdout !== "string") return "deny"
+    if (r.error || r.signal || typeof r.stdout !== "string") return { answer: "deny" }
     const decision = JSON.parse(r.stdout).decision
-    if (r.status === 0 && decision === "allow") return "allow"
-    return r.status === 3 && decision === "ask" ? "ask" : "deny"
+    if (r.status === 0 && decision === "allow") return { answer: "allow" }
+    const reason = reasonOf(r, decision)
+    return r.status === 3 && decision === "ask" ? { answer: "ask", reason } : { answer: "deny", reason }
   } catch {
-    return "deny"
+    return { answer: "deny" }
   }
 }
 
@@ -75,9 +95,9 @@ export default {
     await ctx.tool.hook("execute.before", (event) => {
       const tool = event?.tool
       if (typeof tool !== "string" || tool.length === 0) throw new Error(DENIED)
-      const answer = ask(hook, tool, event.input, dir)
-      if (answer === "allow" || (answer === "ask" && ASKED.has(tool))) return
-      throw new Error(DENIED)
+      const got = ask(hook, tool, event.input, dir)
+      if (got.answer === "allow" || (got.answer === "ask" && ASKED.has(tool))) return
+      throw new Error(deniedText(got.reason))
     })
     // A permission request must reach umwayi even if the ask rule of the inline config is lost: allow becomes ask.
     await ctx.permission.hook("evaluate", (event) => {

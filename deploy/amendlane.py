@@ -7,7 +7,8 @@ the next builder fails the same way. This lane, at the panel steps after the loo
 1. counts the unmatched calls from the logbook (`umwayi.amend.unmatched_shapes`), and files one proposal for a new Yes rule for each read only
    shape that repeats on at least two runs (`amend.propose_new_rule`);
 2. asks two judges of two platforms (`deploy.amendvote.start_vote`, the vote of every amendment);
-3. after an accept, writes the rule to the ROOT's rules.yaml in shadow mode, after a backup (`amend.apply_in_shadow`). The owner's own
+3. after an accept, files ONE open question for rules.yaml (`amend.owner_question`) and writes the rule to the ROOT's rules.yaml, after a backup
+   (`amend.apply_in_shadow`), only after the owner's Yes (G-0714b, Q-1626, owner 2026-12-27: the panel and the owner both allow an owner file write). The owner's own
    rules.yaml of the umwayi-os repository is never read or written here: only the file of the root the loop runs in.
 
 Only in shadow mode (the panel stands in for the owner, 2026-12-25), and never while STOP-AMEND is in the root. The floors stay: a No rule beats
@@ -27,6 +28,7 @@ from umwayi.errors import UmwayiError
 LINE_PROPOSED = "Amendment {aid} proposed for rule {rule} ({harms} unmatched calls on {runs} runs of {platform} {call})."
 LINE_VOTED = "Amendment {aid} for rule {rule}: the panel voted, result {status}."
 LINE_APPLIED = "Amendment {aid} applied in shadow mode: rule {rule} is in rules.yaml now (backup {backup} first)."
+LINE_ASKED = "Amendment {aid} for rule {rule}: accepted by the panel; rules.yaml is an owner file, so open question {qid} waits for the owner's Yes. The rule is NOT written."  # G-0714b (Q-1626)
 LINE_NEVER = "Amendment {aid} for rule {rule}: refused by the hard list, no vote and no apply ({why})."
 LINE_FAILED ="Amendment {aid} for rule {rule}: {step} did not finish ({why}). Nothing was changed."
 
@@ -60,7 +62,7 @@ def propose_new(root, today, out) -> list:
     return filed
 
 
-def run(root, names, today=None, now=None, out=print, ask=None, seed=None) -> list:
+def run(root, names, today=None, now=None, out=print, ask=None, seed=None, ensure=None) -> list:
     """The three steps. `ask(root, name, prompt)` asks one judge (tests pass a fake). Returns the ids that moved. Never raises."""
     root = Path(root)
     moved: list = []
@@ -87,6 +89,17 @@ def run(root, names, today=None, now=None, out=print, ask=None, seed=None) -> li
                 status = record["status"]
                 moved.append(aid)
             if status == amend.ACCEPTED:
+                if amend.owner_approval(root, aid) is None:  # G-0714b (Q-1626): the panel AND the owner; no skipping
+                    try:
+                        if ensure is None:
+                            from deploy import researchstep
+                            ensure = researchstep.ensure
+                        qrow, _added = amend.owner_question(root, aid, today, ensure=ensure, out=out)
+                    except (amend.AmendError, UmwayiError, OSError) as e:
+                        out(LINE_FAILED.format(aid=aid, rule=target, step="the open question", why=str(e)))
+                        continue
+                    out(LINE_ASKED.format(aid=aid, rule=target, qid=qrow.id))
+                    continue
                 try:
                     record = amend.apply_in_shadow(root, aid, today=today, now=now)
                 except (amend.AmendError, UmwayiError, OSError) as e:

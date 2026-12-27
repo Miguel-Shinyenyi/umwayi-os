@@ -65,8 +65,12 @@ class InShadowMode(Judging):
         self.addCleanup(patch.stop)
 
     def test_shadow_mode_does_not_hold_a_file_class_back_and_a_vote_decides(self):
-        self.facts["paths"] = ["queue.md"]
+        self.facts["paths"] = ["umwayi/panel.py"]  # G-0714b (Q-1626): a guard file; an owner file such as queue.md needs the owner's Yes row
         self.assertEqual(self.judge(160)["panel"], "merge")
+
+    def test_an_owner_file_waits_for_the_owner_row_even_in_shadow_mode(self):
+        self.facts["paths"] = ["queue.md"]
+        self.assertEqual(self.judge(160)["panel"], "owner")
 
     def test_money_secret_and_publish_actions_still_go_to_the_owner_in_shadow_mode(self):
         for action in panel.NEVER_ACTIONS:

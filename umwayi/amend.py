@@ -1294,9 +1294,48 @@ def _remove_blocks(root, record: dict) -> None:
     (Path(root) / "rules.yaml").write_text(text, encoding="utf-8")
 
 
+def owner_key(record: dict) -> str:
+    """G-0714b (Q-1626): the key of the open question for this amendment: the file rules.yaml and the exact text that would be added."""
+    from umwayi import openq
+    return openq.key("rules.yaml", "", str(record.get("new_text") or "").strip())  # `file_question` keys the stripped text
+
+
+def owner_approval(root, aid: str):
+    """G-0714b (Q-1626, owner 2026-12-27): the owner's Yes row for this amendment's exact change, or None. rules.yaml is an owner file: the
+    panel's accept alone never writes it."""
+    from umwayi import openq
+    return openq.approval(root, "rules.yaml", owner_key(_load(root, aid)))
+
+
+def owner_question(root, aid: str, today: str | None = None, ensure=None, out=print):
+    """G-0714b (Q-1626): ONE open question for the exact change of an accepted amendment (file rules.yaml, the old and the new text). The same
+    change is one question (`openq.file_question` dedupes). Returns (row, added). Raises AmendError when the question cannot be filed."""
+    from umwayi import openq, research
+    from umwayi.errors import UsageError
+    root = Path(root)
+    today = today or _today()
+    record = _load(root, aid)
+    topic = openq.research_topic("rules.yaml", aid)
+    try:
+        if ensure is not None:
+            ensure(root, topic, today, out=out)
+        ids = [i["id"] for i in research.matching(root, topic, today)[-3:]]
+        ev = record.get("evidence") or {}
+        return openq.file_question(
+            root, "rules.yaml", "", str(record.get("new_text") or ""), aid,
+            f"Amendment {aid} was accepted by the panel vote: {ev.get('harms', 0)} unmatched calls on {ev.get('tasks', 0)} runs.",
+            str(record.get("protects") or "A read only call that no rule matches stops the builder in shadow mode."),
+            "Write the rule after your Yes, or keep rules.yaml as it is (the builders stay stopped on that call).",
+            "A Yes rule is a wider allow; the always owner stop and every No rule stay.",
+            f"Add the Yes rule {record.get('target')} (read only) to rules.yaml. The panel writes it only after your Yes.", ids, today)
+    except UsageError as e:
+        raise AmendError(f"refused: the open question for {aid} could not be filed ({e}). Nothing was changed.") from e
+
+
 def apply_in_shadow(root, aid: str, today: str | None = None, now: float | None = None) -> dict:
-    """The panel stands in for the owner (shadow mode, the owner's word of 2026-12-25): an accepted new Yes rule is written to the ROOT's
-    rules.yaml at once, after a backup, validated, with a review date. The veto wait is not kept (nobody is there to veto); STOP-AMEND
+    """G-0714b (owner 2026-12-27): replaces the owner's word of 2026-12-25 for this file. rules.yaml is an owner file, so an accepted new Yes rule is
+    written only after the owner's Yes row (`owner_question`, `owner_approval`); without it AmendError and nothing changes. With it the rule is
+    written to the ROOT's rules.yaml, after a backup, validated, with a review date, and the Yes row is closed. The veto wait is not kept (nobody is there to veto); STOP-AMEND
     still stops it. Only for `new_rule`: a changed text of an owner rule and a guard keep the owner's apply."""
     root = Path(root)
     today = today or _today()
@@ -1309,6 +1348,10 @@ def apply_in_shadow(root, aid: str, today: str | None = None, now: float | None 
     if record["status"] != ACCEPTED or record.get("applied_at") is not None:
         raise AmendError(f"refused: amendment {aid} is not accepted ({record['status']}). Nothing was changed.")
     check_never_shapes(record)  # Q-1460: before the backup, so a refused shape leaves no trace
+    approval = owner_approval(root, aid)  # G-0714b (Q-1626): rules.yaml is an owner file; the panel's accept is not enough
+    if approval is None:
+        raise AmendError(f"refused: rules.yaml is an owner file and changes only when the panel and the owner both allow it; "
+                         f"amendment {aid} has no owner Yes row (open question for rules.yaml {owner_key(record)}). Nothing was changed.")
     backup = backup_rules(root, aid)
     before = (root / "rules.yaml").read_bytes()
     _append_blocks(root, record)
@@ -1319,6 +1362,8 @@ def apply_in_shadow(root, aid: str, today: str | None = None, now: float | None 
     _logbook(root, f"Amendment {aid} added the Yes rule {record['target']} to rules.yaml in shadow mode.",
              f"Backup first: {backup}; the file passed umwayi rules validate; review_by {AUTO_REVIEW_DAYS} days ahead; "
              "the always owner stop and every No rule are unchanged.", "Nothing else was changed by this entry.", today)
+    from umwayi import openq
+    openq.consume(root, approval, today, f"used by the write of {aid}")  # one Yes covers one write
     return record
 
 

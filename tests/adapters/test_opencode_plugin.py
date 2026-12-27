@@ -44,6 +44,7 @@ RULES_EXAMPLE = REPO / "adapters" / "opencode" / "rules.example.yaml"
 TOKEN = "0123456789abcdef0123456789abcdef"
 SECRET = "sk-live-PLUGIN-TEST-SECRET"
 DENIED = "umwayi: this tool call was not allowed by the rules. Allowed next: do not do this; ask the owner to do it, or to change the rule."
+FAKE_REASON = "umwayi: fake"  # the reason line of tests/adapters/fake_gate_hook.py
 BAD_OPTIONS = "umwayi: the gate options are missing or wrong"
 ASKED = ["read", "glob", "grep", "write", "edit", "shell", "webfetch", "question", "subagent"]
 NOT_ASKED = ["execute", "opencode_worktree_list", "opencode_worktree_remove", "opencode_session_move",
@@ -62,6 +63,18 @@ class _Sentinel:
 
 ABSENT = _Sentinel("ABSENT")  # the key is left out
 DEFAULT = _Sentinel("DEFAULT")  # the usual good value
+
+
+def message_for(argv) -> str:
+    """G-0714b (Q-1623, Q-1492): the text the plugin throws for a fake hook. The hook's own reason line when its exit code and its decision agree
+    (2 and deny, 3 and ask) and the line is plain; the fixed DENIED for every other doubt."""
+    code = int(argv[argv.index("--exit") + 1]) if "--exit" in argv else 0
+    say = argv[argv.index("--say") + 1] if "--say" in argv else "auto"
+    auto = {0: "allow", 3: "ask"}.get(code, "deny")
+    decision = auto if say in ("auto", "secret") else say if say in ("allow", "ask", "deny") else None
+    reason = FAKE_REASON if say in ("auto", "allow", "ask", "deny") else ("umwayi: " + SECRET if say == "secret" else None)
+    agreed = (code == 2 and decision == "deny") or (code == 3 and decision == "ask")
+    return reason if agreed and reason else DENIED
 
 
 def need_node() -> str:
@@ -143,10 +156,10 @@ class PluginCase(unittest.TestCase):
     def assert_goes_on(self, result, msg=""):
         self.assertEqual(result["outcomes"], [GO], msg)
 
-    def assert_throws(self, result, msg=""):
+    def assert_throws(self, result, msg="", hook=None):
         [o] = result["outcomes"]
         self.assertTrue(o.get("threw"), f"{msg}: {o}")
-        self.assertEqual(o["message"], DENIED, msg)
+        self.assertEqual(o["message"], DENIED if hook is None else message_for(hook), msg)
 
 
 # ------------------------------------------------------------------------------------------------ setup
@@ -259,7 +272,7 @@ class ToolGateTests(PluginCase):
         c = self.run_one([{"op": "setup"}, self.tool(tool, input or {"path": "/a"})], options=self.options(hook=hook))
         [o] = c["steps"][1]["outcomes"]
         if o.get("threw"):
-            self.assertEqual(o["message"], DENIED)
+            self.assertEqual(o["message"], message_for(hook))
             return "throw"
         self.assertEqual(o, GO)
         return "go"
@@ -269,13 +282,13 @@ class ToolGateTests(PluginCase):
         cases = [self.case(f"{label}|{tool}", [{"op": "setup"}, self.tool(tool, {"path": "/a"})],
                            options=self.options(hook=hook)) for label, hook, tool, _ in rows]
         out = self.run_cases(cases)
-        for (label, _, tool, expected), c in zip(rows, out["cases"]):
+        for (label, hook, tool, expected), c in zip(rows, out["cases"]):
             [o] = c["steps"][1]["outcomes"]
             got = "throw" if o.get("threw") else "go"
             with self.subTest(label=label, tool=tool):
                 self.assertEqual(got, expected, o)
                 if got == "throw":
-                    self.assertEqual(o["message"], DENIED)
+                    self.assertEqual(o["message"], message_for(hook))
                 else:
                     self.assertEqual(o, GO)
 
@@ -352,7 +365,7 @@ class ToolGateTests(PluginCase):
                          options=self.options(hook=self.hook(3)))
         results = c["steps"][1:]
         self.assert_goes_on(results[0])
-        self.assert_throws(results[1])
+        self.assert_throws(results[1], hook=self.hook(3))
         self.assert_goes_on(results[2])
         self.assert_goes_on(results[3])
         self.assertEqual(len(self.calls()), 4)  # one hook run per call
@@ -425,7 +438,7 @@ class WhatReachesTheHookTests(PluginCase):
             self.assert_throws(result)
         self.assertEqual(self.calls(), [])
 
-    def test_a_thrown_error_has_the_fixed_text_and_nothing_from_the_call(self):
+    def test_a_thrown_error_has_the_hook_text_or_the_fixed_text_and_nothing_from_the_call(self):
         marks = [SECRET + "-path", SECRET + "-command", SECRET + "-tool"]
         cases = []
         for exit_code, say in ((2, "secret"), (1, "auto"), (3, "secret"), (0, "garbage"), (0, "kill")):  # all throw
@@ -435,13 +448,17 @@ class WhatReachesTheHookTests(PluginCase):
                 {"op": "tool", "tool": "execute", "input": {"path": marks[0], "command": marks[1]}}],
                 options=self.options(hook=self.hook(exit_code, say, stderr=SECRET + "-stderr"))))
         out = self.run_cases(cases)
-        for c in out["cases"]:
+        for c, case in zip(out["cases"], cases):
             for result in c["steps"][1:]:
                 [o] = result["outcomes"]
-                self.assertEqual(o["message"], DENIED, c["name"])
+                # G-0714b: the hook's own reason line is the text when the exit code and the decision agree (the hook writes no tool input);
+                # every other doubt keeps the fixed text
+                self.assertEqual(o["message"], message_for(case["options"]["hook"]), c["name"])
                 self.assertFalse(o["hasCause"], c["name"])  # a cause could carry the hook's output
                 self.assertEqual(o["name"], "Error")
-        self.assertNotIn(SECRET, json.dumps(out))
+        self.assertNotIn(SECRET + "-path", json.dumps(out))  # nothing of the tool call
+        self.assertNotIn(SECRET + "-command", json.dumps(out))
+        self.assertNotIn(SECRET + "-stderr", json.dumps(out))  # and nothing of the hook's stderr
 
 
 class TimeoutTests(PluginCase):
@@ -634,7 +651,7 @@ class CanaryTests(PluginCase):
                 self.assertEqual(c["steps"][0]["ok"], True)
                 self.assertEqual(c["steps"][2], {"exists": False})  # no canary: umwayi refuses the chat
                 self.assert_goes_on(c["steps"][3])
-                self.assert_throws(c["steps"][4])
+                self.assert_throws(c["steps"][4], hook=self.hook(3))
 
     def test_the_token_is_not_in_any_error_text(self):
         out = self.run_cases([self.case("c", [{"op": "setup"}, self.tool("execute", {"code": "1"})],
@@ -678,7 +695,7 @@ class RealHookTests(AdapterCase):
             [o] = step["outcomes"]
             results.append("throw" if o.get("threw") else "go")
             if o.get("threw"):
-                self.assertEqual(o["message"], DENIED)
+                self.assertTrue(o["message"].startswith("umwayi") and "Allowed next:" in o["message"] or "blocked" in o["message"], o["message"])  # G-0714b: the hook's own text
         return results
 
     TABLE = [
@@ -847,11 +864,11 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(re.findall(r"types:\s*\[([^\]]*)\]", self.src), ['"session.created"'])
         self.assertEqual(sorted(set(re.findall(r"\bctx\.(\w+)", self.src))), ["event", "location", "options", "permission", "tool"])
 
-    def test_the_two_error_texts_are_fixed_and_hold_no_variable(self):
+    def test_the_two_error_texts_are_fixed_and_the_hook_text_is_the_only_other(self):
         self.assertIn(f'const DENIED = "{DENIED}"', self.src)
         self.assertIn(f'const BAD_OPTIONS = "{BAD_OPTIONS}"', self.src)
-        for m in re.finditer(r"new Error\(([^)]*)\)", self.src):
-            self.assertIn(m.group(1), ("DENIED", "BAD_OPTIONS"))
+        for m in re.finditer(r"new Error\((.*)\)\s*$", self.src, re.M):
+            self.assertIn(m.group(1), ("DENIED", "BAD_OPTIONS", "deniedText(got.reason)"))  # G-0714b (Q-1623): the hook's reason, else DENIED
         self.assertNotIn("${", self.src)  # no template string, so nothing is put into any text
         self.assertNotIn("cause", self.src)
 
