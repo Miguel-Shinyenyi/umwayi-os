@@ -138,8 +138,6 @@ class TermFirst(unittest.TestCase):
     def test_the_timeout_sends_term_first_and_the_handler_runs(self):  # old code: SIGKILL, the handler never ran
         d = tempfile.mkdtemp()
         mark, up = os.path.join(d, "mark"), os.path.join(d, "up")
-        stop = [False]
-
         def start():
             return container._run([sys.executable, "-c", self.SCRIPT, mark, up], timeout=2)
         with mock.patch.object(container, "TERM_GRACE_S", 10):
@@ -147,10 +145,8 @@ class TermFirst(unittest.TestCase):
                 start()
         self.assertTrue(os.path.exists(up))
         self.assertEqual(Path(mark).read_text(), "term")
-        del stop
 
     def test_a_child_that_ignores_term_is_killed_after_the_grace(self):
-        d = tempfile.mkdtemp()
         script = "import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\ntime.sleep(60)\n"
         began = time.monotonic()
         with mock.patch.object(container, "TERM_GRACE_S", 1):
@@ -158,7 +154,6 @@ class TermFirst(unittest.TestCase):
                 container._run([sys.executable, "-c", script], timeout=1)
         self.assertLess(time.monotonic() - began, 20)
         self.assertEqual(container._run([sys.executable, "-c", "pass"], timeout=30), 0)
-        del d
 
 
 class ProxyBodyNext(unittest.TestCase):
@@ -176,7 +171,6 @@ class ProxyBodyNext(unittest.TestCase):
 class JudgeMarks(unittest.TestCase):
     def test_only_builder_and_tester_marks_bench_a_helper(self):  # old code: three judge marks benched the helper
         root = tempfile.mkdtemp()
-        from umwayi import agents
         names = ("u-a-claude", "u-b-claude", "u-c-claude")
         now = int(time.time())
         loaded = [mock.Mock(platform="claude-code", provider=None) for _ in names]
@@ -189,7 +183,6 @@ class JudgeMarks(unittest.TestCase):
         roleseats.mark_not_ready(root, names[0], "exit_2", now=now)
         roleseats.mark_not_ready(root, names[1], "exit_2", now=now)
         self.assertEqual(len(roleseats.failing_helpers(root, loaded, now)), 1)
-        del agents
 
 
 class CommittedThenRefused(ad.Idle):

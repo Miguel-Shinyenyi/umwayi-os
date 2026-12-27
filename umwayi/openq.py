@@ -195,8 +195,10 @@ def consume_files(root, paths, today: str, reason: str) -> list:
 
 
 ASK_SOURCE = "https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/"
+# G-0715f (guide G-0408 point 2): the sentence below is a verbatim quote, fetched from ASK_SOURCE on 2026-12-27 (section "Admission control phases").
+# The umwayi gloss that used to follow it was ours, not the page's, and is no longer stored as part of the excerpt.
 ASK_EXCERPT = ("If any of the controllers in either phase reject the request, the entire request is rejected immediately and an error is returned "
-               "(Kubernetes admission control: a request that no controller admits is denied, never admitted by silence).")
+               "to the end-user.")
 
 
 def file_ask_ended(root, goal: str, task: str, reason, today: str, environ=None):
@@ -218,4 +220,33 @@ def file_ask_ended(root, goal: str, task: str, reason, today: str, environ=None)
             "Keep the denial. Answer No. Never approve on a timeout.", ids, today, environ=env)
         return row
     except Exception:  # noqa: BLE001  a question never changes the denial
+        return None
+
+
+WRITE_SOURCE = ASK_SOURCE
+
+
+def file_write_ask(root, goal: str, task: str, path: str, today: str, environ=None):
+    """G-0715h (Q-1638, owner 2026-12-27: an owner file changes only when the panel and the owner both allow it): a builder's `Ask me first` write of
+    the owner file `path` (the plan of `goal` task `task` names it) is not answered by the panel on its own. ONE open question for the owner is
+    filed, recommended Yes only after the owner reads it; the panel then writes after a backup and the write closes the row (`consume`). The same
+    task and file is one question for ever (`file_question` keys it). Returns the row or None; never raises, a question never changes the wait."""
+    try:
+        if not is_owner_file(path):
+            return None
+        issue = f"{goal} task {task}"
+        topic = research_topic(path, issue)
+        env = os.environ if environ is None else environ
+        if research.enabled(env) and not research.matching(root, topic, today):
+            research.append(root, topic, ASK_SOURCE, ASK_EXCERPT, "umwayi", today)
+        ids = [i["id"] for i in research.matching(root, topic, today)[-3:]]
+        row, _added = file_question(
+            root, path, f"(the file as it is, before the write of {goal} task {task})", f"(the change that the plan of {goal} task {task} makes to {path})",
+            issue, f"A builder of {goal} task {task} asked to write {path}. The rules answer Ask me first for an owner file; the task waits.",
+            "An owner file changes only when the panel and the owner both allow it, never one alone.",
+            "Answer Yes and the panel lets the write happen once, after a backup of the file. Answer No and the task stays as it is.",
+            "A wrong change to an owner file steers the whole run; the backup (`umwayi panel revert`) puts the old file back.",
+            "Read the change in the task plan, then answer Yes only when you agree with it.", ids, today, environ=env)
+        return row
+    except Exception:  # noqa: BLE001
         return None

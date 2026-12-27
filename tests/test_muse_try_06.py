@@ -2590,7 +2590,8 @@ class Q0554Step3Tests(loop_all.AllCase):
         for i in range(3):
             self.add_row(f"Small piece of work number {i}", "in deploy/driver.py")
         scripts = [self.plan_scripts(1)[0], {"steps": [], "spend": 1, "exit": 2}]
-        self.assertEqual(self.run_plans(goalloop.ALL, 3, scripts, lane="plan"), 0, self.err)
+        # G-0715h: no waiting plan shares a file with the rows, so a later round asks the guide again; one round pins the fill of one pass
+        self.assertEqual(self.run_plans(goalloop.ALL, 1, scripts, lane="plan"), 0, self.err)
         new = [g for g in gs.list_goals(self.root) if g != goal]
         self.assertEqual(len(new), 2)
         said = [line for line in self.out + self.err if line.startswith("Loop: no plan was made.")]
@@ -2642,7 +2643,7 @@ class Q0554RepairOwnerWaitTests(loop_all.AllCase):
         self.shadow_module()
         for i in range(6):
             self.add_row(f"Shadow: piece of work number {i}", "in deploy/driver.py")
-        self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(3), lane="plan"), 0, self.err)
+        self.assertEqual(self.run_plans(goalloop.ALL, 1, self.plan_scripts(3), lane="plan"), 0, self.err)
         new = [g for g in gs.list_goals(self.root) if g not in (goal, waiting)]
         self.assertEqual(len(new), 3)
         self.assertIn(waiting, goalloop._owner_waiting_goals(self.ctx()))
@@ -2666,7 +2667,7 @@ class Q0554RepairOwnerWaitTests(loop_all.AllCase):
         goal = self.g_ready(1)
         waiting = self.g_start(1)  # the panel judged nothing yet, so the plan still waits for the panel
         self.shadow_module()
-        self.add_row("Shadow: a piece of work", "in deploy/driver.py")
+        self.add_row("Shadow: a piece of work in umwayi/piece1.py", "in deploy/driver.py")  # G-0715h: a waiting plan holds a row only when they share a file
         self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(1), lane="plan"), 0, self.err)
         self.assertEqual([g for g in gs.list_goals(self.root) if g not in (goal, waiting)], [])
         self.assertNotIn(waiting, goalloop._owner_waiting_goals(self.ctx()))
@@ -2712,7 +2713,7 @@ class Q0554RepairOwnerWaitTests(loop_all.AllCase):
         for i in range(3):
             self.add_row(f"Shadow: piece of work number {i}", "in deploy/driver.py")
         skipped = self.add_row("Budget: another piece of work", "in umwayi/goalloop.py").id
-        self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(3), lane="plan"), 0, self.err)
+        self.assertEqual(self.run_plans(goalloop.ALL, 1, self.plan_scripts(3), lane="plan"), 0, self.err)
         new = [g for g in gs.list_goals(self.root) if g not in (goal, waiting)]
         self.assertEqual(len(new), 3)
         texts = [gs.read_goal(self.root, g)["text"] for g in new]

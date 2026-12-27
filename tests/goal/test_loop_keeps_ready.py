@@ -168,8 +168,11 @@ class PlansNothingTests(ReadyCase):
         self.ending = "failed"
         goal = self.g_ready(1)
         self.task_row()
-        self.assertEqual(self.run_loop(goal), 2)
-        self.assertEqual(self.run_loop(goal), 2)  # and a new loop run finds it failed already
+        # G-0715i: this fake task has no branch, so its fix tries end as free restarts; the retry key is no longer held for them (E41-31). The test pins
+        # that a failed task starts no planning, not the restarts, so the release is switched off here
+        with mock.patch.object(goalloop, "_release_uncounted"):
+            self.assertEqual(self.run_loop(goal), 2)
+            self.assertEqual(self.run_loop(goal), 2)  # and a new loop run finds it failed already
         self.assertEqual(self.calls, [])
 
     def test_a_stopped_task_starts_no_planning(self):

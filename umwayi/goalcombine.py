@@ -439,6 +439,7 @@ def publish(root, goal: str, repo: str, *, when: str, main_tip=None, run=None, g
     if number is None:
         try:
             title, body = combine_text(root, goal, tasks)
+            body = goalpr.stop_first(body, goalpr.changed_paths(directory, tip, goalpr.anyproject.default_branch(root)))  # G-0715f
         except (UmwayiError, KeyError, TypeError, ValueError):
             return "open_failed", None, tasks
         if not goalpr._log(root, when, goal, tasks[-1], "draft pull request attempt starts",

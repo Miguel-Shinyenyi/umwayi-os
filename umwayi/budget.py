@@ -509,13 +509,13 @@ def fast_failure_cuts(entries, before=frozenset()) -> list:
 # Q-1450 (G-0400 ask 1): the runs of a slice with their task, from the loop's own end lines, and the top of them by UU.
 _ATTEMPT = re.compile(r"Loop: goal (G-[A-Za-z0-9]{3,12}) task (T-[0-9]{1,3}) run ended after ([0-9]{1,6}) s: (.{1,80}?)\.(?: Spent [0-9]{1,7} UU: (.*))?$")
 _FIX_TRY = re.compile(r"Loop: fix try ([0-9]) of goal (G-[A-Za-z0-9]{3,12}) task (T-[0-9]{1,3}) ended after ([0-9]{1,6}) s\.(?: Spent [0-9]{1,7} UU: (.*))?$")
-_RUN_UU = re.compile(r"([a-z]{3,12}) ([0-9a-f]{16}) ([0-9]{1,7}) UU")
+_RUN_UU = re.compile(r"([a-z]{3,12}) ([0-9a-f]{16}) ([0-9]{1,7}) UU(?: in ([0-9]{1,6}) s)?")  # G-0715i: the run's own seconds, when the line has them
 _TAIL = re.compile(r"\s*\(loop [a-z]{2,8}-[0-9]{1,2}\)(?: \[UU slice .*)?$|\s*\[UU slice .*$")
 
 
 def run_rows(line) -> list:
     """The runs of one loop end line (`Loop: goal G task T run ended after S s: STATE. Spent N UU: builder RUN 5 UU, ...` or the fix try line):
-    dicts with task, run, role, seconds (of the whole attempt), uu and cause. A line of another shape gives none. Pure."""
+    dicts with task, run, role, seconds (the run's own when the line has them, else those of the whole attempt), uu and cause. A line of another shape gives none. Pure."""
     text = _TAIL.sub("", str(line)).strip()
     i = text.find("Loop: ")
     if i < 0:
@@ -529,8 +529,8 @@ def run_rows(line) -> list:
         if not m:
             return []
         goal, task, secs, spent, cause = m.group(2), m.group(3), int(m.group(4)), m.group(5), f"fix try {m.group(1)}"
-    return [{"task": f"{goal} {task}", "run": run, "role": role, "seconds": secs, "uu": int(uu), "cause": cause}
-            for role, run, uu in _RUN_UU.findall(spent or "")]
+    return [{"task": f"{goal} {task}", "run": run, "role": role, "seconds": int(own) if own else secs, "uu": int(uu), "cause": cause}
+            for role, run, uu, own in _RUN_UU.findall(spent or "")]  # G-0715i (E41-35): a run with its own seconds keeps them, not the whole attempt's
 
 
 def top_costs(rows, n: int = 3) -> list:
@@ -554,23 +554,34 @@ def _one_try_rows(rows, led) -> list:
     return kept
 
 
-def top_line(rows, led=None, n: int = 3) -> str:
-    """`Top 3 cost (settled): G T run RUN role agent UU settled in S s (cause); ... Reserve rows apart (...)`, or "" when no run was counted.
+def top_line(rows, led=None, n: int = 3, before=None) -> str:
+    """`Top 3 cost (settled, measured first, then declared): G T run RUN role agent UU measured|declared, settled in S s (cause); ... Reserve rows apart (...)`, or "" when no run was counted.
     G-0713d (E39-40, e2e39: three 600 UU rows that were reserves of runs not settled, two of them one try): only a settled run is ranked, by its settled
-    UU; a run that is not settled is a held reserve, not a cost, and is counted apart; one try is one row. The agent comes from the ledger's reserve."""
+    UU; a run that is not settled is a held reserve, not a cost, and is counted apart; one try is one row. The agent comes from the ledger's reserve.
+    G-0715k (E41-48, e2e41: three flat `declared 100 UU` rows ranked above the one measured run of 31 UU, and `1 run(s)` apart against `4 not settled`):
+    measured runs rank first, declared runs second, any other tag last, each by its UU; every row says which figure it is. With `before` (the run ids that were
+    in the ledger before this slice) the rows apart are the ledger's own reserves that are not settled, the same set as the `not settled` count of the spend line."""
     rows = _one_try_rows(rows, led)
     if not rows:
         return ""
     settled = [r for r in rows if led is not None and r["run"] in led.settles]
-    ranked = sorted(({**r, "uu": units.uu(led.settles[r["run"]].micros)} for r in settled), key=lambda r: -r["uu"])[:n]
-    apart = [r for r in rows if r not in settled]
+    order = {"measured": 0, "declared": 1}
+    ranked = sorted(({**r, "uu": units.uu(led.settles[r["run"]].micros), "tag": led.settles[r["run"]].tag} for r in settled),
+                    key=lambda r: (order.get(r["tag"], 2), -r["uu"]))[:n]
+    if led is not None and before is not None:
+        held = [r for run, r in led.reserves.items() if run not in before and run not in led.settles]
+        apart_n, apart_uu = len(held), sum(units.uu(r.micros) for r in held)
+    else:
+        apart = [r for r in rows if r not in settled]
+        apart_n, apart_uu = len(apart), sum(r["uu"] for r in apart)
 
     def one(r):
         res = led.reserves.get(r["run"]) if led is not None else None
-        return f"{r['task']} run {r['run']} {r['role']} {res.agent if res else 'agent not in the ledger'} {r['uu']} UU settled in {r['seconds']} s ({r['cause']})"
-    text = f"Top {len(ranked)} cost (settled): " + "; ".join(one(r) for r in ranked) + "." if ranked else "Top cost: no run of this slice is settled yet."
-    if apart:
-        text += f" Reserve rows apart (not settled, a held reserve and not a cost): {len(apart)} run(s), {sum(r['uu'] for r in apart)} UU reserved."
+        word = r["tag"] if r["tag"] in order else "unknown"
+        return f"{r['task']} run {r['run']} {r['role']} {res.agent if res else 'agent not in the ledger'} {r['uu']} UU {word}, settled in {r['seconds']} s ({r['cause']})"
+    text = f"Top {len(ranked)} cost (settled, measured first, then declared): " + "; ".join(one(r) for r in ranked) + "." if ranked else "Top cost: no run of this slice is settled yet."
+    if apart_n:
+        text += f" Reserve rows apart (not settled, a held reserve and not a cost): {apart_n} run(s), {apart_uu} UU reserved."
     return text
 
 

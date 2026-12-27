@@ -157,6 +157,22 @@ def error_line(status, body: bytes, header_type=None) -> str:
     return scrub(f"upstream error {status} {text}" if text else f"upstream error {status}")[:ERR_MAX + 20]
 
 
+def cause_of_400_body(body: bytes) -> str:
+    """G-0715k: `cause_400` of the whole message of an upstream 400 answer (read before the one line cap of `error_line` cuts it). The cause word goes on the
+    `NOT_RETRIED_400` line, so the error line keeps its pinned form and its cap."""
+    try:
+        obj = json.loads(body.decode("utf-8"))
+        raw = obj.get("message", obj.get("Message")) if isinstance(obj, dict) else None
+        return cause_400(raw if isinstance(raw, str) else "")
+    except (ValueError, UnicodeError):
+        return cause_400("")
+
+
+def cause_400(line: str) -> str:
+    """G-0715k: the cause word of an upstream 400 line: `input_too_long` when the message names a length or size limit, else `rejected`."""
+    return "input_too_long" if re.search(r"too long|too large|too many tokens|exceed|context (?:length|window)|input (?:is|length)", str(line), re.I) else "rejected"
+
+
 # ---- the money bound of one call (G-0582) -------------------------------------------------------------------------------------------------------
 
 def sized(line, got, cap) -> str:
@@ -746,7 +762,7 @@ def make_handler(proxy: Proxy):
                 if status >= 400:
                     proxy.log(f"{tag} {error_line(status, err, resp.getheader('x-amzn-ErrorType'))}")
                 if status == 400:
-                    proxy.log(f"{tag} {NOT_RETRIED_400}")  # G-0676x: a 400 is the harness's own request; the proxy passes it on and never sends it again
+                    proxy.log(f"{tag} {NOT_RETRIED_400} (cause {cause_of_400_body(err)})")  # G-0676x: a 400 is the harness's own request; the proxy passes it on and never sends it again
             except (OSError, http.client.HTTPException):
                 if n_out == 0 and status == 502:
                     proxy.record(model, op, status, len(body), n_out, run)

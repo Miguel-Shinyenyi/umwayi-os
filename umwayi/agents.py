@@ -1098,7 +1098,21 @@ def _root(root) -> Path:
 
 
 def load(root, given: str | None = None) -> list:
-    """Every agent, or a config error (exit 64) that says how many problems the file has."""
+    """Every agent, or a config error (exit 64) that says how many problems the file has. G-0715l: with the project's own agents file (no
+    `given`), the agents of the elastic pool (`.umwayi/pool.json`, `umwayi/pool.py`) follow those of the file. No pool file or
+    `UMWAYI_POOL=0`: the list of the file, as before. A fault in the pool leaves the list of the file."""
+    found = load_file(root, given)
+    if given is None:
+        try:
+            from umwayi import pool
+            found = found + pool.agents(_root(root), found)
+        except Exception:  # noqa: BLE001
+            pass
+    return found
+
+
+def load_file(root, given: str | None = None) -> list:
+    """The agents of the agents file only (no pool agents), or a config error (exit 64)."""
     root = _root(root)
     path = agents_path(root, given)
     agents, problems = check_text(read_file(path), root)

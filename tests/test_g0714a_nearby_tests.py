@@ -206,8 +206,10 @@ class TheStep(unittest.TestCase):
         git(root, "add", "-A")
         git(root, "commit", "-q", "-m", "add a test")
         stub = run_step(root, base, FULL)
-        self.assertEqual(stub.ended, goalpacket.CAUSE_NEARBY if hasattr(goalpacket, "CAUSE_NEARBY") else stub.ended)
         self.assertIsNotNone(stub.ended)
+        self.assertEqual(stub.ended[0], "nearby_tests")  # the cause word, not a tautology (guide G-0408 point 1)
+        self.assertIn("test_added_by_builder.N.test_new_and_failing", stub.ended[1]["error"])
+        self.assertTrue(goallog.failure_line(stub.ended[1]["error"]))
 
     def test_a_module_with_no_test_in_it_fails_nothing(self):
         """Python 3.12 and later exit 5 and print NO TESTS RAN for a module that holds no test; a builder's helper file under tests/ is not a failure."""

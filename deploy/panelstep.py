@@ -609,6 +609,30 @@ def _approved(root) -> tuple:
         return ()
 
 
+def owner_write_ok(root, goal: str, task: str, blocked, when=None, out=None) -> tuple:
+    """G-0715h (Q-1638, owner 2026-12-27: an owner file changes only when the panel and the owner both allow it): (ok, owner files of the task plan).
+    For a block that is not an owner path block it is (True, []). For an owner path block the owner files the plan of the task names must each hold
+    an owner Yes row (`openq.approved_files`); a plan that names none holds no owner file, so the guard files of G-0631 go on as before. A plan that
+    cannot be read is not ok (fail closed). For each owner file with no Yes row ONE open question is filed (`openq.file_write_ask`) and one line says so."""
+    try:
+        if not panel.owner_path_block(blocked):
+            return True, []
+        from umwayi import openq
+        files = _task_plan_files(root, goal, task)
+        if files is None:
+            return False, []
+        owner = [p for p in files if openq.is_owner_file(p)]
+        waiting = [p for p in owner if p not in _approved(root)]
+        for p in waiting:
+            row = openq.file_write_ask(root, goal, task, p, shadow.log_today(root, when))
+            if out is not None and rolerotation.once(("owner_write", goal, task, p)):  # once per slice
+                out(f"Panel: goal {goal} task {task} asks to write the owner file {p}. It waits for your Yes"
+                    + (f" (question {row.id}: umwayi queue answer {row.id} Yes)" if row is not None else "") + ". Nothing is written until then.")
+        return not waiting, owner
+    except Exception:  # noqa: BLE001  closed: the owner decides
+        return False, []
+
+
 def _consume_owner_rows(root, paths, number, out) -> None:
     """G-0714b (Q-1626): a merge that wrote an owner file used its owner approval row; the row is closed, so one Yes covers one write. Never raises."""
     try:
@@ -894,7 +918,7 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
             return reply
         if out is not None:  # G-0713a (E39-17: u-codex asked twice on 3 of 4 plans, no line said why): a judge with a verdict is asked again only with this line
             out(LINE_REASK_SOURCES % (agent, line.split(". ")[0].rstrip(".")))
-        again = run(str(root), agent, research.put_in(prompt, "Your last answer was refused: " + line))
+        again = run(str(root), agent, research.put_in(prompt, "Your last answer was refused: " + line + " " + research.ids_line(root, topic, today)))  # G-0715h (Q-1637): the re-ask names the ids it may cite
         got = panel.parse_verdict(again, n)
         if got is None or got.verdict != panel.ACCEPT or research.check_reply(root, again, topic, today, os.environ)[0]:
             return again
@@ -968,6 +992,8 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
                 judgecache.put(root, judgecache.plan_key(agent, subject, question, data), v)
             return v
         v, how = panel.parse_lenient(reply, n)  # G-0440: a bad answer is a verdict, only no text at all is silent
+        if panel.read_accept(v, how):  # G-0715j (E41-13): a word read as an accept is never an accept
+            how = "unclear"
         if how == "strict" and isinstance(v, panel.Verdict):
             pk = judgecache.plan_key(agent, subject, question, data)
             said = judgecache.changed_line(agent, subject, judgecache.peek(root, pk), v)  # G-0677t (RA4): say the verdict that counts
@@ -1553,7 +1579,17 @@ def _defer_cause(root, roles) -> str:
     return "no_seat"
 
 
-def _revote(root, builder, names, roles, first, second, round_n, what, out, ask, more=0, time_ok=None):
+def _revote(root, builder, names, roles, first, second, round_n, what, out, ask, more=0, time_ok=None, subject=""):
+    """G-0715j (E41-02, E41-03): `subject` (`plan G-1`, `answer G-1 T-01`, `queue Q-1`) is held in `shadow.SUBJECT` while the seats are drawn again, so a judge
+    that was silent on it in this slice is not seated for it (`judgeslice.silent_on`)."""
+    token = shadow.SUBJECT.set(subject or "")
+    try:
+        return _revote_seats(root, builder, names, roles, first, second, round_n, what, out, ask, more, time_ok)
+    finally:
+        shadow.SUBJECT.reset(token)
+
+
+def _revote_seats(root, builder, names, roles, first, second, round_n, what, out, ask, more=0, time_ok=None):
     """Q-1131 (owner, 2026-12-21: the panel takes a revote when a judge is silent or hits a usage limit). One revote at most:
     each silent judge is seated out for the next member of the panel list of another platform (`shadow.reseat_next`,
     only from `shadow.JUDGE_RESUME_PLATFORMS`), and `ask(new roles)` asks both judges of the new roles again (the judge that
@@ -1638,7 +1674,8 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
         first, second, round_n = ask(roles, note)
         try:
             roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, kind, out,
-                                                    lambda r: ask(r, note), more=needsyou.MAX_RESEATS, time_ok=recheck_ok)
+                                                    lambda r: ask(r, note), more=needsyou.MAX_RESEATS, time_ok=recheck_ok,
+                                                    subject=f"{kind} {goal}" + ("" if task is None else f" {task}"))
         except Waits:  # G-0481
             return roles, first, second, round_n, DEFERRED
         what = panel.decide_plan(first, second, round_n)
@@ -1853,10 +1890,21 @@ def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=No
     first, second, round_n = ask(roles)
     try:
         roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "plan", out, ask,
-                                                more=needsyou.MAX_RESEATS if auto and needsyou.enabled(environ) else 0, time_ok=recheck_ok)
+                                                more=needsyou.MAX_RESEATS if auto and needsyou.enabled(environ) else 0, time_ok=recheck_ok, subject=f"plan {goal}")
     except Waits:  # G-0481: the slice time ran out between rounds: no row, no word to the owner, the vote comes again
         return DEFERRED
     what = panel.decide_plan(first, second, round_n)
+    if what == "owner" and auto and needsyou.enabled(environ) and isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict) \
+            and first.verdict != second.verdict:
+        # G-0715j (E41-20, Q-1665: a 1-1 split was rechecked twice and replanned with the reserve idle; a merge queue and a Raft vote break a tie with the
+        # third voter before they retry): the idle reserve of the draw is asked ONCE; two against one decides. G-0709p2: two judges of one helper and one
+        # model keep a split a wait (`_tiebreak` leaves them alone); G-0710c: a reserve of another model may break a split.
+        before = roles
+        roles, first, second = _tiebreak(roles, first, second, goal, lambda r: _vote_text(root, f"the plan of goal {goal}", PLAN_QUESTION, r, run, data=data,
+                                                                                            changed=planned, planned=[], out=out, single=True, note="")[0], out, LINE_TIEBREAK_PLAN)
+        if roles is before:
+            out(LINE_TIEBREAK_NONE % goal)
+        what = panel.decide_plan(first, second, round_n)
     roles, first, second, round_n, what = _split_rechecks(root, goal, None, builder, names, roles, first, second, round_n, what,
                                                           out, ask, environ, auto, recheck_ok, files=planned or ())  # G-0446
     if what == DEFERRED:  # G-0453: no row, no word to the owner: the recheck comes later
@@ -2437,7 +2485,7 @@ def owner_only(root, goal: str, task: str, *, auto=False, environ=None, rows=(),
         if reason in GAP_REASONS or not isinstance(reason, str):
             return None
         if panel.may_answer(reason, blocked, 0, True, tester_all_passed(root, goal, task), swap=True, shadow=panelbackup.shadow_on(root),
-                            unanimous=True, retest=True):  # G-0653: the most open case, both judges accept, a retest tester may be found
+                            unanimous=True, retest=True, owner_ok=True):  # G-0653; G-0715h: the most open case, the owner's Yes may come: the most open case, both judges accept, a retest tester may be found
             return None
         if not panel.shadow_gate_open(panel.settled(list(rows)), "answer", needed, panelbackup.shadow_on(root)):
             return None
@@ -2651,7 +2699,7 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
                           r, run, data=data, changed=files, planned=[], out=out, note=note)
     first, second, round_n = ask(roles)
     try:
-        roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "answer", out, ask, time_ok=recheck_ok)
+        roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "answer", out, ask, time_ok=recheck_ok, subject=f"answer {goal} {task}")
     except Waits:  # G-0481
         return DEFERRED
     what = panel.decide_plan(first, second, round_n)
@@ -2690,10 +2738,11 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
             out(left_line(root, goal, task, reason or "unknown", shut))
             return word
         word_why = None
+        owner_ok, owner_files = owner_write_ok(root, goal, task, blocked, when, out) if reason == "ask" and word == "yes" else (False, [])  # G-0715h (Q-1638)
         if not panel.may_answer(reason, blocked, earlier, plain, tester_ok, swap=step[0] == needsyou.FIX_CAP,
                                 unanimous=getattr(first, "verdict", None) == panel.ACCEPT == getattr(second, "verdict", None),
                                 shadow=panelbackup.shadow_on(root),
-                                retest=step[0] == needsyou.TESTER_RETRY and word == "yes"):  # G-0620, G-0631, G-0653
+                                retest=step[0] == needsyou.TESTER_RETRY and word == "yes", owner_ok=owner_ok):  # G-0620, G-0631, G-0653, G-0715h
             word_why = "not_a_panel_reason"
         elif not panel.shadow_gate_open(rows, "answer", needed, panelbackup.shadow_on(root)):
             word_why = "too_few_rows"
@@ -2702,11 +2751,14 @@ def answer(root, goal: str, task: str, builder: str, names, *, run=shadow._agent
         elif not _yes_rule(root, "panel_answer", goal, task):  # G-0542: the one cause, named
             word_why = "no_yes_rule"
         elif (shadow_only_answer(root, reason, blocked, tester_ok)
-              and not shadow_backup(root, "task", f"goal {goal} task {task}", (), "wait answered by the panel vote, no user", out)):
+              and not shadow_backup(root, "task", f"goal {goal} task {task}", owner_files, "wait answered by the panel vote, no user", out)):
             word_why = "backup_failed"  # G-0631: fail closed, nothing is answered
         elif not _give_after(root, goal, task, word, out, give, step, when, roles.judges):
             word_why = "answer_not_given"
         if word_why is None:
+            if owner_files:  # G-0715h (Q-1638): one Yes of the owner covers one write; the row is closed once the panel answered
+                from umwayi import openq
+                openq.consume_files(root, owner_files, when, f"used by the answer of goal {goal} task {task}")
             _count_recheck(root, goal, task, reason, word, step, out)
             if needsyou.enabled(environ):
                 from deploy import autocount
@@ -2756,7 +2808,11 @@ LINE_SAME_INPUT = "Queue decision %s: the judges split and the input is the same
 LINE_TIEBREAK = "Queue decision %s: the judges split; reserve judge %s broke the tie with judge %s."
 
 
-def _tiebreak(roles, first, second, rid, ask_one, out):
+LINE_TIEBREAK_PLAN = "Plan of goal %s: the judges split; reserve judge %s broke the tie with judge %s, so the plan is not made again for a split."  # G-0715j (E41-20)
+LINE_TIEBREAK_NONE = "Plan of goal %s: the judges split and no reserve judge could break the tie."  # G-0715j (E41-20)
+
+
+def _tiebreak(roles, first, second, rid, ask_one, out, line=None):
     """G-0654 (read2 N8): two real verdicts that differ go to the reserve judge, the third seat of the draw, once. Two against one decides;
     this is a majority of three, as a quorum does, and not a recheck. With no reserve (or a silent one) nothing changes.
     Returns (roles, first, second) where the pair is the two judges that agree."""
@@ -2771,7 +2827,7 @@ def _tiebreak(roles, first, second, rid, ask_one, out):
         return roles, first, second
     for judge, v in zip(roles.judges, (first, second)):
         if v.verdict == third.verdict:
-            out(LINE_TIEBREAK % (rid, reserve, judge))
+            out((line or LINE_TIEBREAK) % (rid, reserve, judge))
             return panel.Roles(roles.builder, (judge, reserve), roles.same_helper, None), v, third
     return roles, first, second
 
@@ -2967,7 +3023,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                 try:
                     roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, "queue", out, ask,
                                                             more=needsyou.MAX_RESEATS if panelbackup.shadow_on(root) is True else 0,  # G-0706b (E37-12): in shadow mode a silent seat is replaced again, from the same roster, until two judges answer
-                                                            time_ok=hard_ok if timed else None)
+                                                            time_ok=hard_ok if timed else None, subject=f"queue {row.id}")
                 except Waits:  # G-0481: the slice time ran out between rounds: this row and the rest wait for the next slice
                     left("vote_time")
                     break

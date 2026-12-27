@@ -2385,26 +2385,40 @@ def mark_lost(root, *, when, now, holding=False):
     was lost."""
     lost = find_lost(root, holding)
     for goal, task in lost:
-        try:
-            fix, resumes, origin = _last_start(root, goal, task)
-        except UmwayiError:
-            fix, resumes, origin = True, MAX_RESUMES, (None, None)
-        try:
-            if not fix and resumes < MAX_RESUMES:
-                change_state(root, goal, task, "queued", "resumed", when=when, now=now)
-                continue
-            t = read_task(root, goal, task)
-            if fix and origin[0] == "in review" and t.get("branch") and t.get("tip"):
-                change_state(root, goal, task, "in review", "checked", when=when, now=now, branch=t["branch"], tip=t["tip"],
-                             not_done="nodiff", facts=LOST_FACT)
-                continue
-            if fix and origin[0] == "failed" and origin[1] in gp.REASONS["failed"]:
-                change_state(root, goal, task, "failed", origin[1], when=when, now=now, facts=LOST_FACT)
-                continue
-        except GoalError:
-            pass  # that move was refused: the old end below
-        change_state(root, goal, task, "stopped", "supervisor", when=when, now=now)
+        _lose_one(root, goal, task, when, now)
     return lost
+
+
+def mark_lost_one(root, goal, task, *, when, now):
+    """G-0715i (E41-30): the same end as `mark_lost`, for ONE task whose run just ended in a way nobody logged (still `running`, its own
+    task lock free). True when the task was moved. Other lanes' running tasks are not looked at, and the goal lock need not be free."""
+    t = _file_state(root, goal, task)
+    if t is None or t["state"] != "running" or not task_free(root, goal, task):
+        return False
+    _lose_one(root, goal, task, when, now)
+    return True
+
+
+def _lose_one(root, goal, task, when, now):
+    try:
+        fix, resumes, origin = _last_start(root, goal, task)
+    except UmwayiError:
+        fix, resumes, origin = True, MAX_RESUMES, (None, None)
+    try:
+        if not fix and resumes < MAX_RESUMES:
+            change_state(root, goal, task, "queued", "resumed", when=when, now=now)
+            return
+        t = read_task(root, goal, task)
+        if fix and origin[0] == "in review" and t.get("branch") and t.get("tip"):
+            change_state(root, goal, task, "in review", "checked", when=when, now=now, branch=t["branch"], tip=t["tip"],
+                         not_done="nodiff", facts=LOST_FACT)
+            return
+        if fix and origin[0] == "failed" and origin[1] in gp.REASONS["failed"]:
+            change_state(root, goal, task, "failed", origin[1], when=when, now=now, facts=LOST_FACT)
+            return
+    except GoalError:
+        pass  # that move was refused: the old end below
+    change_state(root, goal, task, "stopped", "supervisor", when=when, now=now)
 
 
 def stopped_of(root, tasks):

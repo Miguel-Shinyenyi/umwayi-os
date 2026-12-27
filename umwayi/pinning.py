@@ -235,6 +235,29 @@ def edited_tests(diff_text: str) -> list:
         return []
 
 
+_FORBIDDEN_NAMES = frozenset(("rules.yaml", "agents.yaml", "units.yaml", "autonomy.yaml", "guidance.yaml", "credits.yaml", "jobs.yaml",
+                              "main-goal.md", "queue.md", "projects.json", "enforcement.yaml"))
+
+
+def confine_tests(paths, max_files: int = 20) -> list:
+    """G-0715f (guide G-0408 point 4): of `paths`, only a plain relative `tests/**/*.py` file that is not a guard file. Never a path under `.github`,
+    a file named rules.yaml, agents.yaml, units.yaml, autonomy.yaml, guidance.yaml, credits.yaml, jobs.yaml, main-goal.md, queue.md or projects.json,
+    a path the panel never delegates (`panel.never_delegated`), an owner path (`rules.names_owner_path`) or an owner file (`openq.is_owner_file`).
+    What a test file holds is not asked here: `text_pins` and `edited_tests` choose the files by the old text; this only keeps the rest out. Pure."""
+    from umwayi import openq, panel, rules
+    out = []
+    for p in paths or ():
+        if not isinstance(p, str) or not p or p in out or "\\" in p or p.startswith("/"):
+            continue
+        parts = p.split("/")
+        if parts[0] != "tests" or len(parts) < 2 or not p.endswith(".py") or any(x in ("", ".", "..", ".github") for x in parts):
+            continue
+        if parts[-1] in _FORBIDDEN_NAMES or panel.never_delegated([p]) or rules.names_owner_path({"path": p}) or openq.is_owner_file(p):
+            continue
+        out.append(p)
+    return out[:max_files]
+
+
 def pin_files(root, diff_text: str, max_files: int = 20) -> list:
     """G-0714a: the test files a task may change for the text its diff removes: `text_pins` (still hold the old text) and `edited_tests` (already
     updated). Paths relative to the repo, at most max_files. Never raises."""

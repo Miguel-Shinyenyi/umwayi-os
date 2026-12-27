@@ -20,7 +20,7 @@ LIMIT = 2  # bad runs in a row that put a judge out for the slice
 MAX_NAMES = 32
 # G-0618 (e2e 28: `Judge runs: 5` after ten answered votes, `4 votes` and `2 votes` for one slice): the review lane is a program of its own, so a
 # counter in memory counts one program. These counts live in the slice file, the one place every program of the slice reads and writes.
-TALLY_KEYS = ("runs", "slow_start", "timeout", "votes", "turns", "lock_retry", "seated", "twice")  # G-0714e: seated, the votes whose seats were drawn; twice, those that seated one agent in two seats. G-0681d: lock_retry, asks lost to the run lock and queued for the next vote
+TALLY_KEYS = ("runs", "slow_start", "timeout", "votes", "turns", "lock_retry", "seated", "twice", "helper_pair", "helper_yes")  # G-0714e: seated, the votes whose seats were drawn; twice, those that seated one agent in two seats. G-0715g: helper_pair, the votes whose two judges were agents of one helper; helper_yes, those that ended with both yes. G-0681d: lock_retry, asks lost to the run lock and queued for the next vote
 MAX_SAID = 400  # G-0666b: keys of lines said once in the slice
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
@@ -81,6 +81,84 @@ def was_said(root, key) -> bool:
         return isinstance(key, str) and key[:120] in _read(root)["said"]
     except Exception:  # noqa: BLE001
         return False
+
+
+# G-0715j (E41-02, E41-03, Q-1646, Q-1647; a node that failed a task is not offered the same task again, as a Kubernetes Job backoff and a Zuul
+# reviewer list do): a judge that was silent on a subject (a timeout, a slow start, no usable answer) in this slice is not seated on that subject
+# again in this slice, neither as a judge nor as the seat that takes over from another silent judge. The keys live in the said list of the slice
+# file, so the next slice starts clean and every program of the slice shares them.
+_SUBJECTS = (
+    (re.compile(r"\bplan (?:of goal )?(G-[A-Za-z0-9]{2,12})"), "plan %s"),
+    (re.compile(r"\bgoal (G-[A-Za-z0-9]{2,12}) task T-\d+"), "answer %s"),
+    (re.compile(r"\banswer (G-[A-Za-z0-9]{2,12})"), "answer %s"),
+    (re.compile(r"\bqueue (?:decision )?(Q-[A-Za-z0-9]{2,12})"), "queue %s"),
+    (re.compile(r"\b(?:pull request #|pr )(\d{1,7})\b"), "pr %s"),
+    (re.compile(r"\bamend (A-[A-Za-z0-9]{2,12})"), "amend %s"),
+)
+SILENT_ON = "silent|"
+
+
+def subject_key(text) -> str:
+    """The one key of what a vote is on, from the fixed subject of its prompt (`the plan of goal G-M0155`, `queue decision Q-M0402`, `goal G T-01, which waits
+    for an answer`, `pull request #5`) or from the key of a draw (`plan G-M0155`, `answer G T-01`, `queue Q-M0402`, `pr 5`). "" when it names none."""
+    if not isinstance(text, str):
+        return ""
+    for rx, form in _SUBJECTS:
+        m = rx.search(text)
+        if m:
+            return form % m.group(1)
+    return ""
+
+
+def note_silent(root, name, subject) -> bool:
+    """`name` gave no usable answer on `subject` in this slice. True when it is newly noted. Never raises."""
+    try:
+        key = subject_key(subject)
+        if not key or not isinstance(name, str) or not _NAME.fullmatch(name):
+            return False
+        return said_once(root, f"{SILENT_ON}{name}|{key}")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def silent_on(root, subject) -> set:
+    """The names that were silent on `subject` in this slice (not to be seated on it again). Reads only; never raises."""
+    try:
+        key = subject_key(subject)
+        if not key:
+            return set()
+        tail = "|" + key
+        return {k[len(SILENT_ON):-len(tail)] for k in _read(root)["said"] if k.startswith(SILENT_ON) and k.endswith(tail)}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+CAUSE = "cause|"
+CAUSE_WORDS = ("usage_limit", "exit_2")
+
+
+def note_cause(root, name, word) -> bool:
+    """G-0715j (E41-16, Q-1666: the refusal line of u-copilot said usage_limit and the seat line said exit_2 for the same run): the cause of the bad runs that put `name`
+    out for this slice, kept once per slice with the said keys. The seat line reads it (`cause_of`), so the two lines tell one cause. No usage mark is written here:
+    a helper is out of usage only when its own limit mark says so. Never raises."""
+    try:
+        if word not in CAUSE_WORDS or not isinstance(name, str) or not _NAME.fullmatch(name):
+            return False
+        return said_once(root, f"{CAUSE}{name}|{word}")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def cause_of(root, name) -> str:
+    """The cause word noted for `name` in this slice (`usage_limit` wins over `exit_2`), or "". Reads only; never raises."""
+    try:
+        said = _read(root)["said"]
+        for word in CAUSE_WORDS:
+            if f"{CAUSE}{name}|{word}" in said:
+                return word
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
 
 
 SILENT_FILE = ".umwayi/judges-silent.json"  # G-0681d: per judge, the votes in a row with no usable answer; it outlives a slice (the bench is an hour)
