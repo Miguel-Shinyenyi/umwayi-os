@@ -135,7 +135,7 @@ def silent_on(root, subject) -> set:
 
 
 CAUSE = "cause|"
-CAUSE_WORDS = ("usage_limit", "rule_refused", "session_corrupt", "interrupted", "exit_2")  # G-0716q: the real cause words of a refused run
+CAUSE_WORDS = ("usage_limit", "rule_refused", "session_corrupt", "interrupted", "exit_2", "refused")  # G-0716s: a refusal of agent run that is no rule; G-0716q: the real cause words of a refused run
 
 
 def note_cause(root, name, word) -> bool:

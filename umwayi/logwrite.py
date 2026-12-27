@@ -22,6 +22,11 @@ RETRY_WAIT_S = 1.0  # the wait before the one retry; the lock itself already wai
 _sleep = time.sleep
 
 
+def pause(wait_s=None, sleep=None):
+    """G-0716s (E42-61): the one wait before a second try, for a caller that retries something other than `append` (a judge ask whose end record met the lock)."""
+    (sleep or _sleep)(RETRY_WAIT_S if wait_s is None else wait_s)
+
+
 def append(root, entry, wait_s=None, sleep=None):
     """`logbook.append(root, entry)`, and one more try after `wait_s` seconds when the first raised `logbook.LogbookBusy`. The second `LogbookBusy`
     (and every other error) goes up as it came, so the caller ends the run as before. Returns what `logbook.append` returns."""

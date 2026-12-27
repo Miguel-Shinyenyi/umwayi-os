@@ -19,7 +19,7 @@ import re
 import time
 
 from deploy import judgecache, judgelimit, judgeprime, judgeslice, shadow
-from umwayi import failurectx, limitwindows, panel, verdictwhy
+from umwayi import failurectx, limitwindows, logwrite, panel, verdictwhy
 
 NO_ANSWER_PLATFORMS = ("copilot", "codex")  # G-0672: platforms whose bad exit with no reply is labelled `no answer`
 LINE_SILENT_ASK = "Panel judge %s: silent ask, cause %s, %s s."  # G-0706b (E37-12): one line per silent ask, with the cause word of the results table and the seconds
@@ -90,6 +90,7 @@ LINE_SLICE_OVER = "Panel judge %s: no ask was run, the slice time is used up (th
 LINE_SLOW_PRIMER = "Panel judge %s: its primer took %s s and ended in a refusal, the judge is out for this slice."  # G-0507
 LINE_SLOW_PRIMER_LIMIT = "Panel judge %s: its primer took %s s and ended in a usage limit, the judge is out for this slice."  # G-0647 (e2e29)
 LINE_RESET_CUT = "Panel judge %s: its limit text names a reset in %s h, longer than the cap, so it is out for %s h and then probed again."  # G-0686d (R1-22)
+LINE_BUSY_AGAIN = "Panel judge %s: logbook_busy, the run ended but its end record met the logbook lock after %s s; it is asked once more after %s s (no fault of the judge, nobody is benched)."  # G-0716s (E42-61)
 LINE_LOGBOOK_BUSY = "Panel judge %s: logbook_busy, the run ended but its end record met the logbook lock after %s s (no fault of the judge, nobody is benched)."  # G-0686d (R2-14)
 LINE_LOGBOOK_HOLDER = "Panel judge %s: logbook_busy, the run ended but its end record met the logbook lock after %s s, held by %s (no fault of the judge, nobody is benched)."  # E37-11 (E36-34)
 LINE_INTERRUPTED = "Panel judge %s: its run was interrupted (an owner stop or a signal), so it is not counted as a bad run and the judge is not benched."  # G-0716q (E42-56)
@@ -127,7 +128,8 @@ def unasked_lines(root) -> list:
     except Exception:  # noqa: BLE001
         return []
 LINE_LOCK_BUSY = "Panel judge %s: the run lock was busy twice (%s s), so it was not asked. This is no verdict and no fault, and no mark is written."  # G-0677p
-WORD_CAUSE = {"rules": "rule_refused", "session_corrupt": "session_corrupt", "interrupted": "interrupted"}  # G-0716q: refusal word of `verdictwhy.refusal` -> cause word of the results table
+WORD_CAUSE = {"rules": "rule_refused", "session_corrupt": "session_corrupt", "interrupted": "interrupted", "gate": "refused", "kill_switch": "refused",
+              "run_lock": "refused", "stopped": "refused", "not_started": "refused"}  # G-0716s (E42-60): a refusal of agent run that is no sign in is told as `refused`, never `sign_in`;  # G-0716q: refusal word of `verdictwhy.refusal` -> cause word of the results table
 UNAVAILABLE = ("usage_limit", "refused", "catalog_not_ready", "no_login", "no_model", "bad_args", "timed_out")
 # G-0702d (E36-02: u-codex rejected queue decisions with `unsafe` and no reason, one split vote after another): a reject with one of these codes needs a reason.
 REASON_CODES = ("unsafe", "not_the_goal", "unclear")  # G-0715j (E41-11, E41-37): a reject that says only `unclear` and gives no reason is no decision either
@@ -191,6 +193,7 @@ class JudgeLog:
         self.subject = ""  # G-0681d (N7-C6): what the vote is on, from the first fixed lines of the prompt, said at the end of the lines that name no verdict
         self.silent = set()  # G-0681d: judges that gave no usable answer in this vote: an abstention, re-asked on another helper
         self.slow = set()  # G-0681d: judges whose run ended with the exit class slow_start (the results table says so, never usage_limit)
+        self.busy_tried, self._busy_again = set(), False  # G-0716s (E42-61): judges asked once more after a busy end record; the flag of the ask just ended
         self.busy = set()  # E39-44: judges whose run ended well but met the logbook lock (the results table says `busy`, not `unclear`)
         self.noted = set()  # G-0449: one failure row per silent judge and vote, whatever the number of asks
         self.limited = set()  # E38-48: judges whose last refused run named usage limit words (the silent ask line says usage_limit, not sign_in)
@@ -245,7 +248,7 @@ class JudgeLog:
         try:
             if self.last.get(agent) is not None and agent not in self.silent and (agent in self.retried or agent in self.one_word):
                 judgeslice.remember_shape(root, agent, "reminder")  # G-0681d (N7-C3): it answered only after a repair
-            if self.last.get(agent) is None and agent not in self.busy and (agent in self.silent or agent in self.timed or agent in self.slow
+            if self.last.get(agent) is None and (agent in self.silent or agent in self.timed or agent in self.slow
                                                                               or agent in self.unavailable):
                 judgeslice.note_silent(root, agent, self.subject)  # G-0715j (E41-02, E41-03): not seated on this subject again in this slice
             if agent in self.noreason:  # G-0705k (E37-16, e2e37: u-codex benched for an hour after three reasonless rejects): an answer, so the silent count starts again
@@ -342,6 +345,21 @@ class JudgeLog:
         if agent in self.unavailable:
             self.last[agent] = None
             return text if isinstance(text, str) else ""
+        if self._busy_again:  # G-0716s (E42-61): the end record met the logbook lock; the lock clears by itself, so one more ask after the wait of `umwayi/logwrite.py`
+            self._busy_again = False
+            logwrite.pause()
+            try:
+                text = self._call(root, agent, self._with_shape(root, agent, prompt) if isinstance(root, (str, bytes)) or hasattr(root, "__fspath__") else prompt, *args, **kw)
+            except Exception:  # noqa: BLE001  the extra ask never ends the vote: the judge counts as busy, as before
+                self.unavailable.add(agent)
+                self.busy.add(agent)
+                self.last[agent] = None
+                return ""
+            if agent in self.silent:
+                return ""
+            if agent in self.unavailable:
+                self.last[agent] = None
+                return text if isinstance(text, str) else ""
         again, self._again = self._again, None
         if self.retry and again and agent not in self.retried and isinstance(prompt, str):
             self.retried.add(agent)
@@ -555,6 +573,12 @@ class JudgeLog:
                 # G-0686d (R2-14, e2e 34): the run ended well but its end record met the logbook lock. No fault of the judge: no bad run, no readiness
                 # mark, no hard stop; it sits out this vote only, like a busy run lock, and the next vote asks it again.
                 self.bad.pop(agent, None)
+                if agent not in self.busy_tried and self.last.get(agent) is None:  # G-0716s (E42-61): the first time, the end record is tried again after one wait
+                    self.busy_tried.add(agent)
+                    self._busy_again = True
+                    self._again = None
+                    self.out(LINE_BUSY_AGAIN % (agent, took, logwrite.RETRY_WAIT_S) + self._on())
+                    return
                 self.unavailable.add(agent)
                 self.busy.add(agent)  # E39-44
                 self._again = None
@@ -687,7 +711,7 @@ class JudgeLog:
         """G-0706b (E37-12, e2e37 10:48:25: five judges silent in 16 asks): one JudgeLog serves every row of a queue pass, so a judge that was out for the
         first row stayed out for all later ones, and each later call still counted as one more silent vote (`_streak`) with no ask at all. A new row is a new
         vote: the per vote sets start again. The files (`judgeslice`, `judgelimit`) keep what is out for the slice or the hour. Never raises."""
-        for name in ("unavailable", "silent", "slow", "hard", "timed", "retried", "one_word", "reasoned", "noreason", "noted"):
+        for name in ("unavailable", "silent", "slow", "hard", "timed", "retried", "one_word", "reasoned", "noreason", "noted", "busy_tried", "busy"):
             try:
                 getattr(self, name).clear()
             except Exception:  # noqa: BLE001
