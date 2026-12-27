@@ -1988,6 +1988,20 @@ def _rule_platform_words(root, rule_id) -> frozenset:
     return frozenset()
 
 
+def _scope_of(run):
+    """G-0714a: the packet's files plus the test files that hold the changed text; a stand in for a run (a test double) with no such method keeps the packet's files."""
+    method = getattr(run, "scope_files", None)
+    return method() if callable(method) else tuple(getattr(getattr(run, "packet", None), "files", ()) or ())
+
+
+def _allowed_of(run, refresh=False):
+    method = getattr(run, "allowed_tests", None)
+    return method(refresh=refresh) if callable(method) else ()
+
+
+NO_RUN_ID_PLATFORMS = frozenset({"codex"})  # G-0714d: the codex gate adapter writes no run id and no Matcher fields line (E40-06); the other gates stamp the run
+
+
 def _rule_is_other_platform(entry, root, platform, mine) -> bool:
     """G-0714d (E40-06, e2e40: u-codex-build was blamed for `oc-build-no-chain`, a rule whose matcher says `platform: opencode`; E39-24 live again):
     True when a block entry that is not shown to be this run's (its Checked line names none of `mine`) names a rule whose matchers name platforms
@@ -2015,14 +2029,14 @@ def own_entries(entries, mark, root=None):
     if mine is None:
         return tail
     plat = getattr(mark, "platform", None)
-    if root is not None and plat:  # G-0714d (E40-06): a rule that names another platform is not this run's block
-        tail = [e for e in tail if not _rule_is_other_platform(e, root, plat, mine)]
     try:
         live = set(budget.parse_ledger(entries).reserves) - set(budget.parse_ledger(entries[:mark]).settles)
         others = live - mine
     except UmwayiError:
         return tail
     several = len(live | set(mine)) > 1  # G-0713c (E39-24): more than one run is active
+    if several and root is not None and plat in NO_RUN_ID_PLATFORMS:  # G-0714d (E40-06): the gate of this platform writes no run id, so with more runs active a rule that names another platform is not this run's block (a single run keeps it, as above)
+        tail = [e for e in tail if not _rule_is_other_platform(e, root, plat, mine)]
     return [e for e in tail if logbook.supervised_run_of(getattr(e, "checked", "")) not in others
             and not (several and getattr(e, "source", None) == BLOCK_SOURCE and logbook.supervised_run_of(getattr(e, "checked", "")) is None
                      and _names_other_platform(e, getattr(mark, "platform", None)))]
@@ -3585,7 +3599,7 @@ class _Run:
         if self.worktree is None or not getattr(self, "builder_started", False) or not self.branch or self.packet is None:
             return
         try:
-            files, own = self.scope_files(), tuple(self.own or ())
+            files, own = _scope_of(self), tuple(self.own or ())
             done = goalworktree.wip_commit(self.root, self.goal, self.task, self.branch,
                                            lambda rel: not gp.scope_violations([rel], files, own=own) and not gp.is_protected(rel))
             if done:
@@ -4110,7 +4124,7 @@ class _Run:
         if role == "builder" and self.__dict__.get("_seat_changed"):
             model = effort = None  # G-0332: the packet's model word is of the platform that was swapped out
         argv = child_argv(agent, cap, self.worktree, options_for(platform, model, effort),
-                          self.write_scope(role, platform, self.scope_files() if role == "builder" else (),
+                          self.write_scope(role, platform, _scope_of(self) if role == "builder" else (),
                                            self.own if role == "builder" else ()), run_id=secrets.token_hex(8))
         fp_fn = self.fp_all(self.own) if role == "builder" else None
         prompt = self.with_handover(role, agent, prompt)  # G-0335: only a builder that took a task over after a usage limit
@@ -4377,7 +4391,7 @@ class _Run:
         self.step_gate(new, self.worktree)
         cap, before = self.step_budget(role, new, platform)
         argv = child_argv(new, cap, self.worktree, options_for(platform, None, None),
-                          self.write_scope("plan" if role == "guide" else role, platform, self.scope_files() if role == "builder" else (),
+                          self.write_scope("plan" if role == "guide" else role, platform, _scope_of(self) if role == "builder" else (),
                                            self.own if role == "builder" else ()), run_id=secrets.token_hex(8))
         redo = self.__dict__.get("_redo_prompt", {}).get(role)
         prompt = redo() if redo is not None else ""
@@ -5902,8 +5916,8 @@ class _Run:
             self.end_on_proxy_body("builder")  # G-0711d (Q1 edge): exit 0 after a commit that changed nothing, and the proxy's refusal is the last line it printed
         # G-0339: a guarded file that the panel approved for this task and this exact path is as good as the task's own
         extra = guardask.approved_paths(self.root, f"{self.goal}-{self.task}", self.env.when()) if guardask.enabled() else ()
-        self.allowed_tests(refresh=True)  # G-0714a: the diff is the builder's now
-        bad = gp.scope_violations(changed, self.scope_files(), own=tuple(self.own or ()) + extra if extra else self.own)
+        _allowed_of(self, refresh=True)  # G-0714a: the diff is the builder's now
+        bad = gp.scope_violations(changed, _scope_of(self), own=tuple(self.own or ()) + extra if extra else self.own)
         if bad and getattr(self, "parallel", False) and not any(isinstance(b, str) and gp.is_protected(b) for b in bad):
             self.requeue_in_series(bad)
         if bad:
@@ -7315,7 +7329,7 @@ class _FixRun(_Run):
         fact = [("cause", {"word": "signal_received"})]
         # G-0329 T-01: commit what the builder left, so the next try starts from that commit and not at `worktree_not_clean`.
         # Only paths a fix try may change: the next try's scope check reads from its own base, which is this commit.
-        self.commit_signalled_work(lambda paths: not any(fix_scope_word(p, self.own, self.scope_files()) for p in paths))
+        self.commit_signalled_work(lambda paths: not any(fix_scope_word(p, self.own, _scope_of(self)) for p in paths))
         if state == "in review" and self.branch and self.reviewed:
             self.try_done = True
             self.discard_unused_worktree()
@@ -7616,7 +7630,7 @@ class _FixRun(_Run):
             return
         try:
             from umwayi import goalpatch
-            files, own = self.scope_files(), tuple(self.own or ())
+            files, own = _scope_of(self), tuple(self.own or ())
             n, why = goalpatch.reuse(gs.goal_dir(self.root, self.goal) / name, self.worktree,
                                      lambda rel: not gp.scope_violations([rel], files, own=own) and not gp.is_protected(rel))
         except Exception:  # noqa: BLE001  a reuse never changes a run
@@ -7822,7 +7836,7 @@ class _FixRun(_Run):
         One fixed line names the first three such paths and the patch that keeps them as evidence; they are not put back into the tree. A
         same-content save adds no new patch (`goalworktree.set_aside`), so the line is said once per distinct set. Never raises."""
         try:
-            files, own = self.scope_files(), tuple(self.own or ())
+            files, own = _scope_of(self), tuple(self.own or ())
             bad = [p for _c, p in dirty if isinstance(p, str) and p.isprintable()
                    and (gp.scope_violations([p], files, own=own) or gp.is_protected(p))]
             if bad:
@@ -7944,13 +7958,13 @@ class _FixRun(_Run):
         git, path, root = GIT, self.worktree, self.root
         if self.commit_now(git, path, root):
             self.say(f"Goal {self.goal} task {self.task}: the builder could not commit itself, so umwayi committed its work.")
-        self.allowed_tests(refresh=True)  # G-0714a: the tests of this try's own diff count as inside the task
+        _allowed_of(self, refresh=True)  # G-0714a: the tests of this try's own diff count as inside the task
         if self.fresh():
             # the build before this try made nothing, so this try is the first build: the task's scope, not a fix's
             return super().scope_check()
         if git.count_ahead(root, path, self.base) >= 1:
             changed = git.changed(root, path, self.base)
-            closed = [(fix_scope_word(p, self.own, self.scope_files()), code, p) for code, p in changed]
+            closed = [(fix_scope_word(p, self.own, _scope_of(self)), code, p) for code, p in changed]
             added = []
             if self.tests_open() and any(word == "test" for word, _c, _p in closed):
                 diff = git.fix_diff(root, path, self.base)
@@ -8102,12 +8116,12 @@ class _FixRun(_Run):
                                     rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(),
                                     past=self.fix_past(), blocks=self.fix_blocks(), own=self.own, test_command=_project_command(self.root),
                                     outside_patch=getattr(self, "outside_patch", None),
-                                    reverted=getattr(self, "reverted_out", None), carry=self.fix_carry(), pins=self.fix_pins(), editable=self.allowed_tests())
+                                    reverted=getattr(self, "reverted_out", None), carry=self.fix_carry(), pins=self.fix_pins(), editable=_allowed_of(self))
         self.__dict__.setdefault("_redo_prompt", {})["builder"] = lambda: fix_builder_prompt(  # G-0531
             self.packet, self.fix, self.goal, self.task, self.branch, e.when(), nonce, mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
             rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(), past=self.fix_past(), blocks=self.fix_blocks(), own=self.own,
             test_command=_project_command(self.root), outside_patch=getattr(self, "outside_patch", None),
-            reverted=getattr(self, "reverted_out", None), carry=self.__dict__.get("_fix_carry", ""), pins=self.fix_pins(), editable=self.allowed_tests())
+            reverted=getattr(self, "reverted_out", None), carry=self.__dict__.get("_fix_carry", ""), pins=self.fix_pins(), editable=_allowed_of(self))
         res = self.start_role("builder", prompt)
         self.after_stop("builder", res)
         self.after_block(res)

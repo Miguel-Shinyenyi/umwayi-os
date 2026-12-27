@@ -133,11 +133,19 @@ class OtherPlatformRule(unittest.TestCase):
                        checked="rules matched: oc-build-no-chain")
             mine = NS(source=gr.BLOCK_SOURCE, added="Rule oc-build-no-chain gave No; action type: tool_shell",
                       checked=f"rules matched: oc-build-no-chain; supervised run: {self.RUN}")
-            with mock.patch.object(gr.budget, "parse_ledger", return_value=NS(reserves={self.RUN: 1}, settles={})):
+            with mock.patch.object(gr.budget, "parse_ledger", return_value=NS(reserves={self.RUN: 1, "b" * 16: 1}, settles={})):  # two runs are active, as in e2e40
                 codex = gr.own_entries([block, mine], gr.run_mark(0, {self.RUN}, "codex"), t)
                 opencode = gr.own_entries([block, mine], gr.run_mark(0, {self.RUN}, "opencode"), t)
             self.assertEqual(codex, [mine], "the entry that names this run stays, the opencode rule's block is dropped")
             self.assertEqual(opencode, [block, mine])
+
+    def test_a_single_run_keeps_the_entry(self):  # one active run: the entry cannot be another run's
+        with tempfile.TemporaryDirectory() as t:
+            Path(t, "rules.yaml").write_text("rules:\n  - id: oc-build-no-chain\n    title: t\n    text: x\n    cause: c\n    verdict: no\n"
+                                             "    matchers:\n      platform: opencode\n      type: tool_shell\n", encoding="utf-8")
+            block = NS(source=gr.BLOCK_SOURCE, added="Rule oc-build-no-chain gave No; action type: tool_shell; command word: git", checked="rules matched: oc-build-no-chain")
+            with mock.patch.object(gr.budget, "parse_ledger", return_value=NS(reserves={self.RUN: 1}, settles={})):
+                self.assertEqual(gr.own_entries([block], gr.run_mark(0, {self.RUN}, "codex"), t), [block])
 
 
 class GuardName(unittest.TestCase):

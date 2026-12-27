@@ -199,7 +199,7 @@ class BanTests(unittest.TestCase):
                 tree = ast.parse(path.read_text(encoding="utf-8"))
                 for n in ast.walk(tree):
                     if isinstance(n, ast.Constant) and n.value == "prune":
-                        self.assertEqual(path.name, "goalgit.py", f"{path}: the word prune")
+                        self.assertIn(path.name, ("goalgit.py", "prune.py"), f"{path}: the word prune")  # prune.py (G-0714e): the two fixed `docker ... prune` lists, not a git call
                     if isinstance(n, ast.Constant) and n.value == "worktree_prune":
                         self.assertEqual(path.name, "goalgit.py", f"{path}: worktree_prune")
         text = (self.ROOT / "umwayi" / "goalgit.py").read_text(encoding="utf-8")
