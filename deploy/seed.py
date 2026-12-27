@@ -47,8 +47,8 @@ REPLACE_TRACKED = ("rules.yaml", "units.yaml")
 SHADOW_ROWS = "panel-shadow.jsonl"
 TEMPLATE_NAME = "approval-template.json"  # G-0422: the facts the panel copies for a first approval, placed in `<root>/.umwayi/`
 WORKTREES_SUFFIX = "-worktrees"  # umwayi/goalgit.py SUFFIX: the goal worktrees live in `<root real path>-worktrees`
-# `cwd__prefix: /abs/...-worktrees[/more]` (also `path__prefix`, `input_path__prefix`); group 3 is the worktree root part.
-PREFIX_LINE = re.compile(r"""^(\s*(?:-\s+)?(?:cwd|path|input_path)__prefix:\s*)(["']?)(/[^"'#\r\n]*?-worktrees)([^"'#\r\n]*?)(\2)(\s*(?:#.*)?)$""")
+# `cwd__prefix: /abs/...-worktrees[/more]` (also `path__prefix`, `input_path__prefix`, `input_filePath__prefix`); group 3 is the worktree root part.
+PREFIX_LINE = re.compile(r"""^(\s*(?:-\s+)?(?:cwd|path|input_path|input_filePath)__prefix:\s*)(["']?)(/[^"'#\r\n]*?-worktrees)([^"'#\r\n]*?)(\2)(\s*(?:#.*)?)$""")
 WORKDIR_FOLDER = "agentwork"  # G-0347: in the project's home; where a `workdir:` of another machine is moved to
 # `workdir: /abs/path` (list dash, quotes and a trailing comment allowed); group 3 is the path, groups 1, 2, 4 and 5 stay as they are.
 WORKDIR_LINE = re.compile(r"""^(\s*(?:-\s+)?workdir:\s*)(["']?)(/[^"'#\r\n]*?)(\2)(\s*(?:#.*)?)$""")
@@ -355,7 +355,7 @@ def _hide(git, rel: str) -> bool:
 
 
 def _rewrite_prefixes(root, target, why: dict) -> int:
-    """G-0350a: in the placed rules.yaml, every `cwd__prefix`, `path__prefix` and `input_path__prefix` whose value is a worktree
+    """G-0350a (G-0718d: and `input_filePath__prefix`, the key OpenCode 2.3.0 sends): in the placed rules.yaml, every `cwd__prefix`, `path__prefix`, `input_path__prefix` and `input_filePath__prefix` whose value is a worktree
     root of another machine (`/abs/path-worktrees`) names this root's worktree root instead (`<root real path>-worktrees`, the
     one `umwayi/goalgit.py` makes). Without it no rule that names a goal worktree matches on Modal, and every tool call there asks.
     Lines are edited one by one, by KEY; the part after `-worktrees` (a sub folder) and every other byte stay. Returns how many
