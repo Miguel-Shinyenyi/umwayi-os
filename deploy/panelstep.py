@@ -2189,6 +2189,11 @@ def _gap_answer(root, goal, task, reason, word, when, out, give, environ, judges
     if not _yes_rule(root, "panel_answer", goal, task):
         return "no_yes_rule"
     from umwayi import gapfeed
+    if word == "yes" and reason == "fix_cap":  # G-0714c (E40-04: G-M0143 T-01 got a retry after two runs of tries that all ended already_done): held, one gap row, no retry
+        same = gapfeed.repeat_hold(Path(root), goal, task)
+        if same:
+            gapfeed.feed_same_cause(Path(root), goal, task, same, when)
+            return gapfeed.SAME_CAUSE
     if word == "yes":
         gapfeed.take(Path(root), goal, task, reason, gapfeed.CLOSED, _main_tip(root))  # the tip is marked first: a failed try is not repeated at once
     if not _give_after(root, goal, task, word, out, give, (None, None), when, judges):

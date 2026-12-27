@@ -833,6 +833,7 @@
   "tests/test_g0713e_audit.py": [],
   "tests/test_g0714a_nearby_tests.py": [],
   "tests/test_g0714b_owner_decisions.py": ["adapters", "rules.yaml", "umwayi.json"],
+  "tests/test_g0714c_body_hold_ci.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_goal_auto_publish.py": [],
   "tests/test_goal_command_lines.py": [],

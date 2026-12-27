@@ -56,6 +56,7 @@ SLICE_CALLS = 600  # G-0566: the call cap of one slice, which is one proxy proce
 MAX_CALLS = SLICE_CALLS  # the old name
 OPEN_CALLS = 0  # G-0706a (E37-17): a cap of 0 or less is no cap. The default of the proxy, the launcher and the command line, so open budget mode never meets a 429 of this proxy's own
 NO_RUN = "-"  # G-0570: the run word of a call with none ("-" is also a legal word; it then shares the one bucket)
+MAX_REFUSED = 512  # G-0714c: distinct refused bodies one proxy remembers
 MAX_RUNS = 256  # distinct run words one proxy counts; a harness that rotates words meets the slice cap and then this one
 RUN_SEP = "~"  # the path word is `TOKEN` or `TOKEN~RUN`
 TAIL_BYTES = 4096  # G-0687e (R1-27): the last bytes of an answer that are searched for its token counts (the usage sits at the end)
@@ -333,6 +334,7 @@ class Proxy:
         self.throttle_retries = THROTTLE_RETRIES if throttle_retries is None else throttle_retries
         self.tokens_file = tokens_file  # G-0687e (R1-27): the token total of each run word, in a folder the project user can read (the usage file is root only)
         self.tokens = {}
+        self.refused = {}  # G-0714c: (run, model, status, bytes) -> times refused, so a repeat of the same body prints no second line
         self.fd = None
         if usage_file:
             self.fd = os.open(os.fspath(usage_file), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -360,14 +362,43 @@ class Proxy:
     def log(self, text):
         self._log(scrub(text, (self.local_token, self.access, self.secret, self.session_token or "")))
 
-    def refused_body(self, status, got, cap, model):
-        """Q-1449 (E36-35): ONE line per refused request body, so the Modal log shows the cause without Aider's own output: `Bedrock proxy refused body: status 413, N bytes, limit M bytes, model X`. Numbers and the model id only: no body text and no key."""
-        size = f"{got} bytes" if isinstance(got, int) and got >= 0 else "size unknown"
-        self.log(f"Bedrock proxy refused body: status {status}, {size}, limit {cap} bytes, model {model}")
+    def refused_body(self, status, got, cap, model, run=None):
+        """Q-1449 (E36-35): ONE line per refused request body, so the Modal log shows the cause without Aider's own output: `Bedrock proxy refused body: status 413, N bytes, limit M bytes, model X`. Numbers and the model id only: no body text and no key.
+        G-0714c (E40-02, E40-08: one run sent the same 7931254 byte body 11 times in 90 s): a body of the same size, model and run that was refused before gets no second line (the 413 is still answered and counted) and
+        the run's refusal count goes up in the tokens file (`write_refused`), so the run's watcher ends the call as `proxy_body`. Returns how many times this body was refused, this one included."""
+        key = (run or NO_RUN, model, status, got)
+        with self.lock:
+            times = self.refused.get(key, 0) + 1
+            if times > 1 or len(self.refused) < MAX_REFUSED:
+                self.refused[key] = times
+        if times == 1:
+            size = f"{got} bytes" if isinstance(got, int) and got >= 0 else "size unknown"
+            self.log(f"Bedrock proxy refused body: status {status}, {size}, limit {cap} bytes, model {model}")
         if status == 413:  # G-0713d (E39-45): the summary line counts the refusals too, with the largest body
             with self.lock:
                 self._largest_413 = max(getattr(self, "_largest_413", 0), got if isinstance(got, int) and got > 0 else 0)
+                self.write_refused(run, got, cap, times)
             self.count_other(413, "body over cap")
+        return times
+
+    def write_refused(self, run, got, cap, times):
+        """G-0714c: the key `refused-RUN` of the tokens file holds `[bytes, times, limit]` of the newest refused body of the run word (numbers only), so the run's own watcher
+        can read it (`proxyaccess.run_refused`). Called with the lock held. A fault is ignored."""
+        if not self.tokens_file or not isinstance(run, str) or run == NO_RUN or not _RUN.fullmatch(run) or not isinstance(got, int) or got < 0:
+            return
+        key = "refused-" + run
+        if key not in self.tokens and len(self.tokens) >= MAX_RUNS:
+            return
+        self.tokens[key] = [got, times, int(cap)]
+        tmp = os.fspath(self.tokens_file) + ".tmp"
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+            with os.fdopen(fd, "w", encoding="ascii") as f:
+                f.write(json.dumps(self.tokens, sort_keys=True))
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, os.fspath(self.tokens_file))
+        except OSError:
+            pass
 
     def call_label(self, number, run=None, label=None):
         """G-0613: `Bedrock proxy: YYYY-MM-DD HH:MM:SS call N` (G-0680e: the tag of the other lines and the date; N unique in this process, taken when the call was reserved) and the run word when the caller sent one."""
@@ -602,7 +633,7 @@ def make_handler(proxy: Proxy):
 
         do_GET = do_PUT = do_DELETE = do_HEAD = do_PATCH = do_OPTIONS = _other
 
-        def _read_chunked(self, cap, model=""):
+        def _read_chunked(self, cap, model="", run=None):
             """G-0702e (E36-35): the body of a chunked request, read chunk by chunk and never past `cap` bytes. Returns `(body, None)` or `(None, (status, line))`."""
             out, total = [], 0
             while True:
@@ -620,7 +651,7 @@ def make_handler(proxy: Proxy):
                     return b"".join(out), None
                 total += size
                 if total > cap:
-                    proxy.refused_body(413, total, cap, model)
+                    proxy.refused_body(413, total, cap, model, run)
                     return None, (413, sized(LINES["too_big"] if cap < MAX_BODY else LINES["over_max"], total, cap) + " (chunked)")
                 data = self.rfile.read(size)
                 if len(data) != size:
@@ -638,7 +669,7 @@ def make_handler(proxy: Proxy):
                 return self._fail(415, LINES["type"])
             cap = body_cap(model)
             if "chunked" in self.headers.get("Transfer-Encoding", "").lower():  # G-0702e (E36-35): a client that streams its body has no Content-Length
-                body, refused = self._read_chunked(cap, model)
+                body, refused = self._read_chunked(cap, model, proxy.run_of(self.path))
                 if refused:
                     return self._fail(*refused)
             else:
@@ -650,10 +681,10 @@ def make_handler(proxy: Proxy):
                     proxy.refused_body(411, -1, cap, model)
                     return self._fail(411, LINES["body"])
                 if length > MAX_BODY:
-                    proxy.refused_body(413, length, MAX_BODY, model)
+                    proxy.refused_body(413, length, MAX_BODY, model, proxy.run_of(self.path))
                     return self._fail(413, sized(LINES["over_max"], length, MAX_BODY))
                 if length > cap:  # G-0582: refused before it is read, so it is never held, forwarded or logged
-                    proxy.refused_body(413, length, cap, model)
+                    proxy.refused_body(413, length, cap, model, proxy.run_of(self.path))
                     return self._fail(413, sized(LINES["too_big"], length, cap))
                 body = self.rfile.read(length)
             try:

@@ -156,7 +156,7 @@ class OnceTests(GapCase):
         out = self.run_task(goal, T1, [{"steps": limit_steps(), "spend": 2}, {"steps": rs.tester_steps(), "spend": 1},
                                        {"steps": rs.check_steps(), "spend": 1}])
         self.assertEqual((out.state, out.reason), ("in review", "checked"))
-        self.assertIn(gr.GAP_NOT_QUEUED, self.out)
+        self.assertTrue(any(x.startswith(gr.GAP_NOT_QUEUED) and "Cause: UmwayiError" in x for x in self.out))  # G-0714c: one line with the real cause
 
 
 if __name__ == "__main__":
