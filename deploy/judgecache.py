@@ -151,6 +151,19 @@ def note_replayed() -> None:
         _REPLAYED[0] += 1
 
 
+_KEPT = [0]  # Q-1769/E44-34: asks that came back silent, so the judge's earlier verdict on the same input was kept
+
+
+def note_kept() -> None:
+    """E44-34: one really started ask was silent and the earlier verdict stands (no new fact came in)."""
+    with _LOCK:
+        _KEPT[0] += 1
+
+
+def kept() -> int:
+    return _KEPT[0]
+
+
 def replayed() -> int:
     return _REPLAYED[0]
 
