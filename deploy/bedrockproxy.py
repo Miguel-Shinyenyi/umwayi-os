@@ -389,7 +389,7 @@ class Proxy:
         if not self.tokens_file or not isinstance(run, str) or run == NO_RUN or not _RUN.fullmatch(run) or not isinstance(got, int) or got < 0:
             return
         key = "refused-" + run
-        if key not in self.tokens and len(self.tokens) >= MAX_RUNS:
+        if key not in self.tokens and sum(1 for k in self.tokens if k.startswith("refused-")) >= MAX_RUNS:  # its own cap: the refused rows never push out the 0 token row of a run
             return
         self.tokens[key] = [got, times, int(cap)]
         tmp = os.fspath(self.tokens_file) + ".tmp"
@@ -515,7 +515,7 @@ class Proxy:
         words and counts only, no key, no token, no path) with a rename, mode 0644. A fault is ignored: the run is then settled at the unknown worst case, as before."""
         if not self.tokens_file or not counts or not isinstance(run, str) or run == NO_RUN or not _RUN.fullmatch(run):
             return
-        if run not in self.tokens and len(self.tokens) >= MAX_RUNS:
+        if run not in self.tokens and sum(1 for k in self.tokens if not k.startswith("refused-")) >= MAX_RUNS:
             return
         old = self.tokens.get(run, [0, 0])
         self.tokens[run] = [old[0] + counts[0], old[1] + counts[1]]

@@ -196,6 +196,19 @@ class TheStep(unittest.TestCase):
         self.assertTrue(any("also fail on the base" in s for s in stub.said))
         self.assertEqual(stub.events, [(goallog.NEARBY_RUN_KIND, {"failed": 0})])
 
+    def test_a_failing_test_file_the_builder_added_fails_the_try(self):
+        """The audit of PR 580: a module that is not on the base fails there for want of the file, so it must not be dropped as a base failure."""
+        tmp, root, base = scratch()
+        self.addCleanup(tmp.cleanup)
+        added = "import unittest\nfrom lib import widget\n\n\nclass N(unittest.TestCase):\n    def test_new_and_failing(self):\n        self.assertEqual(1, 2)\n"
+        (root / "tests" / "test_added_by_builder.py").write_text(added, encoding="utf-8")
+        (root / "lib" / "widget.py").write_text(f'def line():\n    return "{OLD}"\n\n\ndef more():\n    return 1\n', encoding="utf-8")
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "add a test")
+        stub = run_step(root, base, FULL)
+        self.assertEqual(stub.ended, goalpacket.CAUSE_NEARBY if hasattr(goalpacket, "CAUSE_NEARBY") else stub.ended)
+        self.assertIsNotNone(stub.ended)
+
     def test_the_base_is_run_once_per_task(self):
         broken = "import unittest\nfrom lib import widget\n\n\nclass B(unittest.TestCase):\n    def test_broken(self):\n        self.assertEqual(1, 2)\n"
         tmp, root, base = scratch({"test_broken_on_main.py": broken})

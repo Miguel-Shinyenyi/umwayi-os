@@ -414,6 +414,12 @@ def _time_up():
 # ----------------------------------------------------------------------------------------------- the outcome
 
 
+def _in_tree(tree, name):
+    """G-0714a: True when some dotted prefix of the test id is a module file of the tree (the base archive)."""
+    parts = name.split(".")
+    return any(os.path.isfile(os.path.join(tree, *parts[:n]) + ".py") for n in range(1, len(parts) + 1))
+
+
 @dataclass(frozen=True)
 class Outcome:
     """What a run ended as: the exit code of W9.R3.2, the task's state and reason word, and one fixed word."""
@@ -5395,6 +5401,7 @@ class _Run:
                             got = []
                         elif code is not None:
                             got = [n for n in goalci.test_names(err or b"") if n.startswith("tests.")] or list(modules)
+                            got = [n for n in got if _in_tree(tree, n)]  # a module the builder added is not on the base: it fails there for want of the file, so it is never dropped as a base failure
         except Exception:  # noqa: BLE001
             got = None
         _NEARBY_BASE[key] = got
