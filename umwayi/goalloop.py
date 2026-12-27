@@ -1702,7 +1702,7 @@ def _retry_failed_claimed(ctx, goal, st, claims):
     tries left (`goalfix.MAX_TRIES`). One try in a pass, and one for each count of failed tries in a run of the loop, so
     a try that could not start is not asked for again and again. It is the same `goal fix G T --run` the owner would
     type, with its rules, budget and locks. True when a try was asked for."""
-    from umwayi import goalfix
+    from umwayi import gapfeed, goalfix
     try:
         goals = [goal] if goal != ALL else [g for g in gs.list_goals(ctx.root)]
         for g in goals:
@@ -1714,6 +1714,13 @@ def _retry_failed_claimed(ctx, goal, st, claims):
                     continue
                 failed = goalfix.failed_tries(gl._events(ctx, g, t["id"])[0])
                 key = ("retry", g, t["id"], failed)
+                same = t["state"] == "failed" and gapfeed.repeat_hold(ctx.root, g, t["id"])  # G-0714c (E40-04): two runs ended on one cause: held, one gap row
+                if same:
+                    st.held.add(key)
+                    st.nostart.add((g, t["id"]))
+                    st.note_once(ctx, ("same_cause", g, t["id"]), gapfeed.LINE_SAME_CAUSE % (g, t["id"], same[1], same[0], same[2], same[3]))
+                    gapfeed.feed_same_cause(ctx.root, g, t["id"], same, ctx.when)
+                    continue
                 if failed >= goalfix.MAX_TRIES or key in st.held:
                     why = "the fix tries are used" if failed >= goalfix.MAX_TRIES else "the try for this count was already asked"
                     st.note_once(ctx, ("retry_skip", g, t["id"], why), LINE_RETRY_SKIP.format(g=g, t=t["id"], why=why))  # G-0697b (Q-1403)

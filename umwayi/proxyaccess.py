@@ -58,6 +58,24 @@ def run_tokens(environ, run):
         return None
 
 
+def run_refused(environ, run):
+    """G-0714c (E40-02, E40-08): `(bytes, times, limit)` of the newest request body the proxy refused (413) for the run word `run`, read from the key `refused-RUN` of the
+    file named by `TOKENS_ENV`, or None (no file, no such key, a bad row). `times` counts how often the same body was refused. Read only; whole counts only. Never raises."""
+    try:
+        path = (environ or {}).get(TOKENS_ENV)
+        if not isinstance(path, str) or not path or not isinstance(run, str) or not RUN_WORD.fullmatch(run):
+            return None
+        import json
+        with open(path, "rb") as f:
+            data = json.loads(f.read(MAX_TOKENS_BYTES + 1)[:MAX_TOKENS_BYTES].decode("ascii"))
+        row = data.get("refused-" + run) if isinstance(data, dict) else None
+        if not (isinstance(row, list) and len(row) == 3 and all(isinstance(n, int) and not isinstance(n, bool) and 0 <= n < 10**10 for n in row)):
+            return None
+        return row[0], row[1], row[2]
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def endpoint(info) -> str:
     """The base url the harness calls: `http://127.0.0.1:PORT/p/TOKEN`. The proxy reads the token from the path prefix."""
     url, token = info

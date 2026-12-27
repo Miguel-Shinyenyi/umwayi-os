@@ -60,7 +60,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from umwayi import agentresults, agents, anyproject, budget, fsutil, goalbudget, loopspend, goaldocs, goalfix as gf, goalgit as gg, goallog
-from umwayi import diligence, goalci, goalclaim
+from umwayi import aiderbedrock, diligence, goalci, goalclaim
 from umwayi import goalpacket as gp
 from umwayi import goalstate as gs, goalwatch as gw, goalwhy, goalworktree
 from umwayi import enforce, failurectx, guardask, handover, kill, logbook, panel, refusalnote, routeplatform, rules, runlock, scribe, seats, taskqueue, units, usagepause, watched
@@ -3043,6 +3043,22 @@ def proxy_body_sizes(reader):
         return None
 
 
+_PROXY_MODEL = re.compile(r"limit [0-9]{1,10} bytes, model ([A-Za-z0-9._:-]{1,80})")
+
+
+def proxy_body_model(reader):
+    """G-0714c: the model id of the LAST `Bedrock proxy refused body: ... limit M bytes, model X` line the helper printed, or None. Never raises."""
+    try:
+        found = None
+        for text in list(getattr(reader, "out", None) or []) + list(getattr(reader, "tail", None) or []) + list(getattr(reader, "err_tail", None) or []):
+            m = _PROXY_MODEL.search(str(text))
+            if m:
+                found = m.group(1)
+        return found
+    except Exception:  # noqa: BLE001
+        return None
+
+
 class _Run:
     """The state of one task through its runs: the builder, the scope check, the tester and the guide's check."""
     ENDS_AT_TASK_CAP = True  # G-0597: the runs of one task end with its cap in open mode; the fix, merge, plan and combined runs have their own budgets
@@ -3428,8 +3444,9 @@ class _Run:
                 row = taskqueue.find_open(self.root, "task", taskqueue.gap_title(self.goal, self.task, "failed"))
                 if row is not None:
                     taskqueue.close(self.root, row.id, self.env.when())
-            except UmwayiError:
-                self.say(GAP_NOT_QUEUED)
+            except UmwayiError as e:
+                from umwayi import gapfeed  # late
+                self.say(f"{GAP_NOT_QUEUED} Goal {self.goal} task {self.task}, the row of the gap failed. {gapfeed.why_failed(e)}")  # G-0714c (E40-03)
 
     def queue_gap(self, gap, cause=""):
         """G-0053: one open task row that names the gap (the goal id, the task id and a fixed phrase), once per gap while it is
@@ -3437,8 +3454,9 @@ class _Run:
         with self.locked():
             try:
                 taskqueue.add_gap(self.root, self.goal, self.task, gap, self.env.when(), cause)
-            except UmwayiError:
-                self.say(GAP_NOT_QUEUED)
+            except UmwayiError as e:  # G-0714c (E40-03): one line, the gap named, the real error named
+                from umwayi import gapfeed  # late
+                self.say(f"{GAP_NOT_QUEUED} Goal {self.goal} task {self.task}, gap {gap}. {gapfeed.why_failed(e)}")
 
     def work_found(self):
         """R1 of F1: (branch, tip) of the builder's work when the task ends, else None. The branch is computed from the ids
@@ -5033,6 +5051,9 @@ class _Run:
         agent = self.agent_of(role)
         _note_result(self, role, "exit_nonzero" if getattr(res, "code", 0) not in (0, None) else "unclear")
         sizes = proxy_body_sizes(getattr(res, "reader", None))
+        model = proxy_body_model(getattr(res, "reader", None))
+        if sizes and model and aiderbedrock.learn_cap(self.root, model, sizes[1]):  # G-0714c: the next prompt of this route is fitted to the limit that the refusal named
+            self.say(f"Goal {self.goal} task {self.task}: the body cap of {model} is now {sizes[1]} bytes in the table of the Aider route; the next prompt is fitted to it.")
         earlier = self.proxy_body_agents()
         free = not earlier or all(a == agent for a in earlier)  # G-0713c (E39-26): the first refusal is the route's limit, not the builder's failure; a second counts only with another builder
         self.__dict__["_proxy_free"] = free

@@ -42,6 +42,7 @@ FIX = {
     "leftover": "remove its clean leftover worktree itself before a task starts",
     "already_done": "close the task: every file is there and the checks pass",
     "fix_cap": "make the task smaller or its checks exact so three fix tries are enough",
+    "same_cause": "plan the task so it ends another way: two runs of tries ended on the same cause",
     "check_unclear": "make its checks decisive so a tester can say pass or fail",
     "guide_unclear": "make its packet and checks plain so the guide can judge the result",
     "unclear": "name the cause of the wait and make the step decisive",
@@ -187,6 +188,59 @@ def task_events(root, goal, task) -> list:
         return []
 
 
+# G-0714c (E40-04, e2e40: G-M0143 T-01 had 6 failed tries in a row over two runs, the last already_done again, and still started): after two runs of
+# MAX_TRIES tries that all ended on one cause, the task is held (it stays `failed`, no loop pass and no panel retry starts it) and ONE gap row names the
+# cause and the counts. Method of a job queue with a dead letter queue (Sidekiq, SQS): a job that fails the same way past its retries is parked visibly.
+SAME_CAUSE = "same_cause"
+REPEAT_RUNS = 2  # runs (of MAX_TRIES tries) that must end on the same cause
+
+
+def repeat_hold(root, goal, task):
+    """`(cause, ends, free restarts, counted tries)` for a task whose last REPEAT_RUNS * MAX_TRIES run ends (`fix_try` failed and `free_restart` events of its own
+    log) all name one cause, else None. Reads only; never raises."""
+    try:
+        from umwayi import goalfix, goallog
+        need = REPEAT_RUNS * goalfix.MAX_TRIES
+        ends = []
+        for e in task_events(root, goal, task):
+            data = e.get("data") if isinstance(e, dict) else None
+            if not isinstance(data, dict):
+                continue
+            if e.get("kind") == goalfix.FIX_TRY_KIND and data.get("result") == "failed" and isinstance(data.get("cause"), str):
+                ends.append((data["cause"], "try"))
+            elif e.get("kind") == goallog.FREE_RESTART_KIND and isinstance(data.get("cause"), str):
+                ends.append((data["cause"], "free"))
+        last = ends[-need:]
+        if len(last) < need or len({c for c, _k in last}) != 1 or not _WORD.match(last[0][0]):
+            return None
+        return last[0][0], need, sum(1 for _c, k in last if k == "free"), sum(1 for _c, k in last if k == "try")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+LINE_SAME_CAUSE = ("Goal %s task %s is held: its last %d runs all ended on %s (%d free restarts, %d counted tries). No try and no retry starts it again; "
+                   "its gap row is for goal creation.")
+
+
+def feed_same_cause(root, goal, task, same, when):
+    """The one gap row of a held task (`repeat_hold`), once (the same title is never added twice), said once. Returns the row id or None. Never raises."""
+    try:
+        text = title(goal, task, SAME_CAUSE)
+        if closed_gap(root, text):
+            return None
+        row, added = taskqueue.add_row(root, "task", text, stuck_detail(root, goal, task, SAME_CAUSE), when, True)
+        if added:
+            say_row(root, row.id, goal, task, SAME_CAUSE)
+            return row.id
+        return None
+    except Exception as e:  # noqa: BLE001
+        try:
+            say(LINE_FAILED % (goal, task, SAME_CAUSE) + " " + why_failed(e))
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+
 def stuck_detail(root, goal, task, word=None) -> str:
     """The row body (under taskqueue.MAX_RECOMMENDATION): the stuck task and its branch, its last 3 cause words, the last report line and the
     one thing a plan must do. Fixed words and recorded names only, never helper text. A task that cannot be read gives `DETAIL`. Never raises."""
@@ -212,6 +266,10 @@ def stuck_detail(root, goal, task, word=None) -> str:
             tried = [c for _n, c, _i in goalfix.earlier_failures(events, 99) if c != goalfix.UNKNOWN_CAUSE and _WORD.match(c)]
             if tried:
                 parts.append("Last failed fix try cause: %s." % tried[-1])
+        if word == SAME_CAUSE:  # G-0714c: the counts of the repeated runs
+            same = repeat_hold(root, goal, task)
+            if same:
+                parts.append("The last %d runs all ended on %s (%d free restarts, %d counted tries)." % (same[1], same[0], same[2], same[3]))
         if isinstance(last, str) and last.isprintable():
             parts.append("Last report line: %s" % last[:90])
         parts.append(MUST % (goal, task))
@@ -219,6 +277,12 @@ def stuck_detail(root, goal, task, word=None) -> str:
         return out if len(out) <= taskqueue.MAX_RECOMMENDATION else out[:taskqueue.MAX_RECOMMENDATION - 1].rstrip() + "."
     except Exception:  # noqa: BLE001  the plain text stands
         return DETAIL
+
+
+def why_failed(error) -> str:
+    """G-0714c (E40-03: `umwayi could not add the queue row ...` with no cause): `Cause: ClassName: text`, the error's own words on one line, 160 characters at most."""
+    text = " ".join(str(error).split())[:160]
+    return "Cause: %s%s." % (type(error).__name__, ": " + text.rstrip(".") if text else "")
 
 
 def say_row(root, row_id, goal, task, word) -> None:
@@ -424,9 +488,9 @@ def feed(root, goal, task, reason, facts, when):
             say_row(root, row.id, goal, task, word)
             return row.id
         return None
-    except Exception:  # noqa: BLE001  the loop never stops for a feed back
+    except Exception as e:  # noqa: BLE001  the loop never stops for a feed back
         try:
-            say(LINE_FAILED % (goal, task, reason))
+            say(LINE_FAILED % (goal, task, reason) + " " + why_failed(e))  # G-0714c (E40-03): one line with the real cause
         except Exception:  # noqa: BLE001
             pass
         return None
@@ -488,9 +552,9 @@ def feed_failed(root, goal, task, reason, capped, when):
             say_row(root, row.id, goal, task, word)
             return row.id
         return None
-    except Exception:  # noqa: BLE001  the loop never stops for a feed back
+    except Exception as e:  # noqa: BLE001  the loop never stops for a feed back
         try:
-            say(LINE_FAILED % (goal, task, reason))
+            say(LINE_FAILED % (goal, task, reason) + " " + why_failed(e))  # G-0714c (E40-03): one line with the real cause
         except Exception:  # noqa: BLE001
             pass
         return None

@@ -837,7 +837,9 @@ def _step(ctx, say, held, repair_s, said, at):
         why("ci_outside", f"CI: pull request #{number} failed outside the test shards. That is for you; nothing is rerun.")
         return False
     if rerun is None:
-        _rerun(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run)
+        if _rerun(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run) is REFUSED:
+            # G-0714c (E40-11: GitHub refused the rerun and the fix try waited a whole pass): no rerun runs, so the one fix try of the failed shard starts in this pass
+            return _second_failure(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run, jobs, repair_s)
         return False
     return _second_failure(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run, jobs, repair_s)
 
@@ -934,6 +936,29 @@ def _publish_fix(ctx, say, held, said, repo, goal, task, number, branch, head, t
     return True
 
 
+REFUSED = "refused"  # G-0714c: `_rerun` gives this when GitHub took no rerun and the refusal was recorded
+
+
+def run_state_words(gh, repo, head, run):
+    """G-0714c (E40-11: `run cannot be rerun; its workflow file may be broken` named no state): the state of `run` read again from GitHub in plain words: `in progress`,
+    `cancelled`, `stale (a newer run N of the same workflow replaced it)`, or `completed with CONCLUSION (attempt N)`. Never raises."""
+    try:
+        now = read_runs(gh, repo, head)
+        if now is None:
+            return "its state could not be read"
+        mine = next((r for r in now if r["databaseId"] == run["databaseId"]), None)
+        if mine is None:
+            newer = [r["databaseId"] for r in now if r["databaseId"] > run["databaseId"] and r.get("workflowName") == run.get("workflowName")]
+            return f"stale (a newer run {newer[0]} of the same workflow replaced it)" if newer else "stale (it is not among the runs of this head any more)"
+        if mine.get("status") != "completed":
+            return f"in progress (status {mine.get('status')})"
+        if mine.get("conclusion") == "cancelled":
+            return "cancelled"
+        return f"completed with {mine.get('conclusion') or 'no conclusion'} (attempt {mine['attempt']})"
+    except Exception:  # noqa: BLE001
+        return "its state could not be read"
+
+
 def _rerun(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run, what="a shard of pull request #{number}"):
     key = ("rerun", goal, task, head)
     if key in held:
@@ -968,10 +993,13 @@ def _rerun(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run
     line = goalpr.LAST_LINE
     try:
         _record(ctx, goal, task, "rerun_refused", number, head, run["databaseId"], run["attempt"])
-        nxt = "No rerun is running. The next pass takes the one fix try of the failed shard on its own; nothing is asked of you."
+        nxt = "No rerun is running. The one fix try of the failed shard starts in this pass; nothing is asked of you."
+        recorded = True
     except (UmwayiError, OSError):
-        nxt = "It is not tried again."
-    say(f"CI: GitHub did not accept the rerun of pull request #{number} (reason {word}{': ' + line if line else ''}). {nxt}")
+        nxt, recorded = "It is not tried again.", False
+    state = run_state_words(gh, repo, head, run)
+    say(f"CI: GitHub did not accept the rerun of pull request #{number} (reason {word}{': ' + line if line else ''}); run {run['databaseId']} is {state}. {nxt}")
+    return REFUSED if recorded else None
 
 
 def _second_goal_failure(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run, names,

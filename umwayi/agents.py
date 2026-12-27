@@ -2640,6 +2640,8 @@ def check_agent(root, name: str, given: str | None = None, home: Path | None = N
 
 SOURCE = "umwayi agent run"
 SECONDS_PER_MINUTE = 60
+SAME_BODY_REFUSALS = 2  # G-0714c: the run of an Aider builder ends when the proxy refused the same body this many times
+SAME_BODY_LINE = "Bedrock proxy: the body is over the limit of the model: the same %d bytes were refused again (limit %d bytes, %d times); a body that was refused is not sent again"
 WATCH_INTERVAL = 1.0  # seconds between kill switch, logbook and timeout checks while an agent runs
 STOP_GRACE = 10.0  # seconds between SIGTERM and SIGKILL
 TELEMETRY_GRACE = 6.0  # seconds, at most, for a report still being received after the agent was stopped (B.R2)
@@ -3103,7 +3105,15 @@ class _Run:
         `aiderbedrock.environment(folder, {AWS_REGION}, proxy)`, made in `_start`; the folder is kept as `self.aider_private`."""
         try:
             self.aider_proxy = proxyaccess.found(os.environ, (self.budget or {}).get("run"))  # G-0565: the token of this run (TOKEN~RUN); G-0560: no .aws folder or link in the private HOME; the credential proxy of the launcher, or no run
-            made = aiderbedrock.prepare(folder, self.prompt, self.agent.model, self.aider_proxy)
+            text, kept, left, base = aiderbedrock.fit_prompt(self.prompt, self.agent.workdir, self.agent.model, aiderbedrock.cap_of(self.root, self.agent.model))  # G-0714c: the files Aider adds for the prompt must fit the body cap of the model
+            cap = aiderbedrock.cap_of(self.root, self.agent.model)
+            own = [f for f in aiderbedrock.own_files(self.prompt) if f in left]
+            if own or base > cap - aiderbedrock.BODY_SLACK:
+                size = base + sum(aiderbedrock.tracked_sizes(self.agent.workdir).get(f, 0) for f in own)
+                return (aiderbedrock.TOO_BIG_LINE % (size, cap)).rstrip(".")
+            if left:
+                print(f"Aider on Bedrock: the request was fitted to the {cap} byte limit of {self.agent.model}: {len(left)} file(s) named in the task stay out of the chat ({', '.join(left[:5])}), {len(kept)} stay in.", file=sys.stderr)
+            made = aiderbedrock.prepare(folder, text, self.agent.model, self.aider_proxy)
         except ValueError as e:
             return str(e).rstrip(".")
         except OSError:
@@ -4125,6 +4135,10 @@ class _Run:
         token = self._budget_tick()
         if token is not None:
             return token
+        if self.mode == RUN and self.agent.platform == "bedrock-aider":  # G-0714c (E40-02, E40-08): the same refused body twice ends the call
+            seen = proxyaccess.run_refused(os.environ, (getattr(self, "budget", None) or {}).get("run"))
+            if seen is not None and seen[1] >= SAME_BODY_REFUSALS:
+                return ("proxy_body", seen)
         limit = LOGIN_TIMEOUT if self.mode == LOGIN else self.agent.timeout_minutes * SECONDS_PER_MINUTE
         if time.monotonic() >= self.started + limit:
             return ("timeout",)
@@ -4157,6 +4171,11 @@ class _Run:
                            "the receiver refused to count a report of the agent's own", NOT_LOGGED)
             return self.result(2, [f"Agent {a.name} was stopped: its telemetry report was not valid ({token[1]}), so "
                                    "its run is settled at the full reservation (exit 2)."], why)
+        if token[0] == "proxy_body":  # G-0714c: Aider sent the same body again after a 413; the proxy refuses it every time, so the run ends at the second refusal
+            got, times, cap = token[1]
+            line = SAME_BODY_LINE % (got, cap, times)
+            why = self.log(f"Agent {a.name} was stopped: {line}", "the proxy's refusal count of this run word was read every second", NOT_LOGGED)
+            return self.result(2, [f"{line} Agent {a.name} was stopped (exit 2).", f"Bedrock proxy refused body: status 413, {got} bytes, limit {cap} bytes"], why)
         if token[0] == "billing":  # 10.R12.8: the adapter said a subscription no longer pays
             why = self.log(f"Agent {a.name} was stopped: the Claude Code login changed and a subscription no longer "
                            "pays", "the adapter's _auth/status_update named another payer; the adapter and every "
