@@ -2152,7 +2152,7 @@ def judge_outside(root, number: int, names, file=RESULTS, seed=None, run=_code_r
                   environ=None, post=None, votes_file=None, who=None, day_left=None) -> dict | None:
     """One shadow vote on a pull request that is not of a task. The vote and the `would merge` line go to the shadow
     file; nothing is merged here, ever (merging one is the driver's merge lane, behind the owner's switch). A pull
-    request whose body starts with `Owner stop: yes` is never voted on here: the driver sends it to the owner."""
+    request body line `Owner stop: yes` is not read (owner order 2026-12-27: no owner stop in shadow mode)."""
     facts = gh(root, number)
     if facts is None:
         out(f"No: pull request #{number} could not be read. Nothing was judged.")

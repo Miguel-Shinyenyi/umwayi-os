@@ -399,8 +399,8 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     goal_tasks = None
     if task is None:
         # point 6 (muse try 6, step 18): the goal's pull request, on the goal branch `umwayi/g-NNNN`, with no
-        # single task. The panel votes once on it; Owner stop: yes on its body is handled as for a task pull
-        # request of the loop (it is the loop's own pull request, not an outside one).
+        # single task. The panel votes once on it; the body line Owner stop: yes is not read (owner order
+        # 2026-12-27).
         from umwayi import goalcombine as _gc
 
         goal_tasks = _gc.goal_pull_tasks(root, goal, number)
