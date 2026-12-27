@@ -121,7 +121,7 @@ class AiderMeasured(unittest.TestCase):
 
     def test_a_run_whose_every_call_was_refused_is_measured_at_zero_and_not_unknown(self):  # E39-35: `unknown 100 UU` of a 413 run
         self.proxy().refused_body(413, 1106495, 512000, MODEL, run=self.RUN)
-        self.assertEqual(json.loads(self.tokens.read_text()), {self.RUN: [0, 0]})
+        self.assertEqual(json.loads(self.tokens.read_text()).get(self.RUN), [0, 0])  # G-0714c adds a refused-RUN row beside it
         report = self.read_report(self.agent_run(None))
         self.assertIsNotNone(report)
         reading = units.reading(units.parse(UNITS, "units.yaml") if hasattr(units, "parse") else _load(UNITS, self.dir), "bedrock-aider", report, True, 600 * units.MICROS_PER_UU)
