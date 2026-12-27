@@ -287,17 +287,38 @@ def plan_overlap(root, goal, views=None) -> list:
         return []
 
 
+_GAP_TITLE = re.compile(r"^(G-[A-Z]?\d{3,6}) (T-\d{2,3}) parked as ")
+
+
+def gap_held(root) -> set:
+    """G-0715j (E41-15, Q-1664, e2e41: G-M0154 was planned on docs/enforce-audit-design.md while G-M0085 T-01, parked as fix_cap with its gap row still open, held the
+    same file, so no `make it one goal` ask came and three goals sat on one file): {(goal, task)} of the open gap rows (`gapfeed.MARK` in the title, the row of a
+    task that parked). A parked task whose gap row is open is still the owner of its files until the row is closed, as a merge queue keeps a failed entry's
+    claim until it is removed. Reads only; never raises."""
+    try:
+        from umwayi import taskqueue
+        out = set()
+        for r in taskqueue.open_tasks(root):
+            m = _GAP_TITLE.match(r.title or "")
+            if m:
+                out.add((m.group(1), m.group(2)))
+        return out
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 def plan_overlap_of(root, goal, mine, views) -> list:
     """G-0689a (R2-23): `plan_overlap` for a plan that is not recorded yet: `mine` is the set of files (not shared by right, see `counted`) that
     the plan lists. The same rule as `plan_overlap`; never raises."""
     try:
         found = []
+        parked = gap_held(root)  # G-0715j (E41-15)
         for other in sorted(views):
             if other == goal or views[other].stopped:
                 continue
             theirs = set()
             for task, tv in views[other].tasks.items():
-                if tv.state in WAITING_STATES:
+                if tv.state in WAITING_STATES or (tv.state not in ("merged", "stopped", "dropped") and (other, task) in parked):
                     theirs |= set(held_files(root, other, task))
             hit = overlap(sorted(mine), theirs) or overlap(sorted(theirs), mine)
             if hit:

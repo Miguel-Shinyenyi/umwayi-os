@@ -477,6 +477,13 @@ def parse_lenient(text, nonce: str) -> tuple:
     return Verdict(REJECT, tuple(named) or ("unclear",), "verdict word read from the reply"), "read"
 
 
+def read_accept(v, how) -> bool:
+    """G-0715j (E41-13, Q-1660, Q-M0402: `judge u-codex gave no verdict line, read as accept from its words`): True for the pair `parse_lenient`
+    gives when an ACCEPT was only read from the words of a reply with no verdict line. A word is never an accept: the callers ask once more
+    for the line and, still without it, the judge abstains. A read reject stays a reject (a refusal is the safe side). Pure."""
+    return how == "read" and isinstance(v, Verdict) and v.verdict == ACCEPT
+
+
 def decide(first: Verdict | None, second: Verdict | None, round_n: int = 1) -> tuple:
     """(what happens, codes): `merge`, `fix` with both judges' codes, `again` (round 1 of a split), or `owner`. A missing
     verdict is never an accept: it goes to the owner."""

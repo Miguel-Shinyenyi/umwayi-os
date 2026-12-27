@@ -145,6 +145,8 @@ VOTE_SHARE = 0.6  # G-0453: the panel's vote steps after a slice (and the one be
 LINE_VOTE_TIME = "Panel: vote time used up for this slice ({n} s), the rest waits for the next slice."
 LINE_VOTE_LOG_FAULT = "Panel: a vote of one %s ended with log_fault (%s); it is NOT counted as a turn and starts again in the next pass (free restart)."  # G-0714e (Q-1615)
 LINE_VOTE_FAULT = "Panel: a vote of one %s ended with a fault (%s); the counts and the later lists are kept and the pass goes on."  # G-0697b
+LINE_ORDER = "Panel order: answers first (%d waiting, %d overdue), then pull requests and amendments, then plans (%d waiting) and queue decisions."  # G-0715j (E41-06)
+LINE_ORDER_DONE = "Panel order: answers done before the first plan vote: %d of %d voted, %d not taken (%s)."  # G-0715j (E41-06)
 LINE_SKIP = "Panel skipped {kind} {ident}: {word}."  # G-0538: one line per waiting item and slice; ids and a fixed word only
 MAX_JUDGED = 3  # pull requests judged after one slice: each costs two helper runs
 
@@ -1782,7 +1784,9 @@ class Driver:
 
     def _panel_steps(self, loop_s, panel_from, restarts=0) -> None:
         self.out("Panel steps: after the loop" if not restarts else f"Panel steps: after loop restart {restarts}")  # G-0671m (B40): each pass has a header, the last ones had none
+        self.say_order()  # G-0715j (E41-06): the order of the steps, with what waits
         self.vote_waiting(phase="answers")  # G-0476: the needs you answers first: a builder waits on each
+        self.say_order_done()
         self._timed("pull requests", lambda: (self.judge_new(), self.merge_judged()))
         if not self.amend_done_early():  # G-0711d (E38-44): the review lane runs the amendment lane right after the pull requests, before the queue rows use up the seats
             self._timed("amendments", self.amend_lane)  # G-0702b (E36-01): a call that no rule matches, counted, becomes a vote on a new Yes rule; Q-1441: timed
@@ -1823,6 +1827,29 @@ class Driver:
         self.flow_counts()  # G-0681e (RB-23)
         self.helper_gaps()  # G-0681e (RA-4, RA-13)
         self.agent_results()  # G-0659: after the slice summary, the table of each agent's runs
+
+    def say_order(self) -> None:
+        """G-0715j (E41-06, Q-1651: 15 asks waited 2 h and the log never showed that answers come before plan votes; a scheduler logs its queue order): one line
+        before the first step, the number of asks that wait, how many of them are overdue (the ones `answer_order` serves first), and the number of plans
+        that wait. Counts and fixed words only. Never raises."""
+        try:
+            state = rootstate.read(self.root, self.today())
+            asks = [k for k, st in (state.tasks or {}).items() if st == "needs owner"]
+            over = sum(1 for g, t in asks if self.answer_order(g, t)[0] == 0)
+            self.out(LINE_ORDER % (len(asks), over, len(state.plans or ())))
+        except Exception:  # noqa: BLE001  a line never stops a slice
+            pass
+
+    def say_order_done(self) -> None:
+        """G-0715j (E41-06): after the answers step, the proof that it ran before the first plan vote: asks voted, asks left and the fixed words that left them. Never raises."""
+        try:
+            done, total = getattr(self, "_answer_turns", (0, 0))
+            skips = getattr(self, "_answer_skips", [])
+            if total:
+                words = sorted({str(x).rsplit(" ", 1)[-1] for x in skips})[:4]
+                self.out(LINE_ORDER_DONE % (done, total, max(0, total - done), ", ".join(words) or "none"))
+        except Exception:  # noqa: BLE001
+            pass
 
     def judge_names(self) -> list:
         """G-0713a (E39-09): the roster of every judge draw, the project's panel first, then the other eligible judge agents of agents.yaml (`shadow.judge_roster`)."""
@@ -1933,6 +1960,8 @@ class Driver:
                 self._timed("pull requests", lambda: (self.judge_new(), self.merge_judged()))  # G-0711a (E38-47): timed for the `Panel phases` line
                 if self.said_once(AMEND_EARLY_KEY):  # G-0711d (E38-44): once per slice, after the pull requests and before the plans and the queue rows
                     self._timed("amendments", self.amend_lane)
+                if self.said_once("panel_order"):
+                    self.say_order()  # G-0715j (E41-06): once per slice in the lane too
                 self.vote_waiting()
                 if not self.pull_waits_in_lane() or not self.vote_before_deadline():
                     break
