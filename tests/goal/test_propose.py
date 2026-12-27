@@ -332,7 +332,7 @@ class MeasuredTests(rs.RunCase):
 
     def test_a_run_that_was_not_settled_measured_is_not_history(self):
         goal = self.approved(1)
-        with mock.patch.object(goalbudget, "window_measured", lambda before, led, agent: agent != "kiro-test"):
+        with mock.patch.object(goalbudget, "window_measured", lambda before, led, agent, run=None: agent != "kiro-test"):  # G-0716o: the real function takes the run id as a fourth, optional word
             self.run_task(goal, "T-01", [{"steps": rs.builder_steps(), "spend": 7}, {"steps": rs.tester_steps(), "spend": 3},
                                          {"steps": rs.check_steps(), "spend": 2}])
         self.assertEqual(gs.read_task(self.root, goal, "T-01")[gs.MEASURED_KEY], {"builder": 7, "tester": None, "check": 2})

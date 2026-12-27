@@ -46,6 +46,10 @@ class RunCmdCase(FixCase):
         self.said, self.warned = [], []
         return gl.dispatch(self.ctx(), Args(goal, T1, read=read, run=run))
 
+    def result_lines(self):
+        """The said lines without the `Orientation:` notes of G-0716m (the options principle is in the prompt of each role)."""
+        return [x for x in self.said if ": Orientation: options principle in prompt" not in x]
+
     def failing(self, n):
         return [{"steps": fix_builder(n), "spend": 1}, {"steps": rs.tester_steps(("fail",)), "spend": 1}]
 
@@ -91,7 +95,7 @@ class RunTests(RunCmdCase):
         self.assertEqual(self.children.started(), 3)
         self.assertEqual(self.tries(goal), [(1, "passed")])
         self.assertEqual(self.record(goal)["state"], "in review")
-        self.assertTrue(self.said[0].startswith(f"Fix try 1 of task {T1} of goal {goal} passed"), self.said)
+        self.assertTrue(self.result_lines()[0].startswith(f"Fix try 1 of task {T1} of goal {goal} passed"), self.said)
 
     def test_a_failed_task_gets_exactly_one_failing_try_and_exit_0(self):
         goal = self.failed_task()
@@ -101,7 +105,7 @@ class RunTests(RunCmdCase):
         self.assertEqual(self.children.started(), 2)
         self.assertEqual(self.tries(goal), [(1, "failed")])
         self.assertEqual(self.record(goal)["state"], "failed")
-        self.assertIn("Fix tries: 1 (1 failed).", self.said[0])
+        self.assertIn("Fix tries: 1 (1 failed).", self.result_lines()[0])
 
     def test_the_command_calls_run_fix_try_once(self):
         goal = self.failed_task()

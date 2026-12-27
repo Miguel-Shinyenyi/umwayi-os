@@ -2020,7 +2020,7 @@ def _allowed_of(run, refresh=False):
 NO_RUN_ID_PLATFORMS = frozenset({"codex"})  # G-0714d: the codex gate adapter writes no run id and no Matcher fields line (E40-06); the other gates stamp the run
 
 
-def _rule_is_other_platform(entry, root, platform, mine) -> bool:
+def _rule_is_other_platform(entry, root, platform, mine, live_platforms=None) -> bool:
     """G-0714d (E40-06, e2e40: u-codex-build was blamed for `oc-build-no-chain`, a rule whose matcher says `platform: opencode`; E39-24 live again):
     True when a block entry that is not shown to be this run's (its Checked line names none of `mine`) names a rule whose matchers name platforms
     and the run's own platform is not one of them. The codex gate adapter writes no run id and no Matcher fields line, so the rule's own matcher decides."""
@@ -2033,7 +2033,11 @@ def _rule_is_other_platform(entry, root, platform, mine) -> bool:
     if not rule:
         return False
     named = _rule_platform_words(root, rule)
-    return bool(named) and platform not in named
+    if not (bool(named) and platform not in named):
+        return False
+    if live_platforms is not None:  # CI fix of PR 582: some other live run must be one that could own the entry (its platform unknown, or one of the rule's)
+        return any(p in (None, "") or p in named for p in live_platforms)
+    return True
 
 
 def own_entries(entries, mark, root=None):
@@ -2059,7 +2063,11 @@ def own_entries(entries, mark, root=None):
     # run's platform is not in its list. So with more runs active the entry is dropped when the rule's platform words exclude this run's platform. A single
     # active run keeps it, as before: with no other run the entry cannot be told from this run's own, and the fail closed side is to count it.
     if several and root is not None and plat:
-        tail = [e for e in tail if not _rule_is_other_platform(e, root, plat, mine)]
+        # CI fix of PR 582: a platform other than codex drops the entry only when a live OTHER run could own it, that is when the platform of that run is
+        # unknown or is one of the rule's own. A fixture or a host where the other live runs are all of this run's platform keeps the entry (fail closed), as before.
+        reserves = budget.parse_ledger(entries).reserves
+        live_platforms = None if plat in NO_RUN_ID_PLATFORMS else [getattr(reserves.get(r), "platform", None) for r in others]
+        tail = [e for e in tail if not _rule_is_other_platform(e, root, plat, mine, live_platforms)]
     return [e for e in tail if logbook.supervised_run_of(getattr(e, "checked", "")) not in others
             and not (several and getattr(e, "source", None) == BLOCK_SOURCE and logbook.supervised_run_of(getattr(e, "checked", "")) is None
                      and _names_other_platform(e, getattr(mark, "platform", None)))
@@ -6179,7 +6187,7 @@ class _Run:
         git, path, root = GIT, self.worktree, self.root
         if self.commit_now(git, path, root):  # Q-r4: a confined builder cannot commit; the supervisor does
             self.say(f"Goal {self.goal} task {self.task}: the builder could not commit itself, so umwayi committed its work.")
-        if git.count_ahead(root, path, self.base) < 1 and self.commit_exit0_work(git, path, root):
+        if git.count_ahead(root, path, self.base) < 1 and _Run.commit_exit0_work(self, git, path, root):
             self.say(f"Goal {self.goal} task {self.task}: the builder ended with exit code 0, left changes and made no commit, and it is not "
                      "a platform that umwayi commits for, so umwayi committed what it left. The scope check, the checks and the tester judge that work now; "
                      "nothing is passed unchecked.")  # G-0716p (E42-55)
