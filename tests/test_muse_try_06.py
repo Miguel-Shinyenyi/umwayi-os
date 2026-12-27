@@ -679,8 +679,8 @@ class Q0582Tests(unittest.TestCase):
 
 class Q0463Tests(unittest.TestCase):
     """Step 5 only: the panel votes on every open pull request, not only the loop's. An outside pull request gets a
-    shadow vote and a `would merge` line, never a merge without the owner's switch; `Owner stop: yes` goes to the
-    owner; one outside pull request per pass after the loop's own, within the day budget."""
+    shadow vote and a `would merge` line, never a merge without the owner's switch; `Owner stop: yes` is not read;
+    one outside pull request per pass after the loop's own, within the day budget."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -863,27 +863,20 @@ class Q0463Tests(unittest.TestCase):
             self.assertEqual((d.judge_outside(**kw), handled), (1, [8, 9]))
             self.assertEqual((d.judge_outside(**kw), handled), (0, [8, 9]))
 
-    def test_owner_stop_goes_to_the_owner_once_per_head(self):
+    def test_owner_stop_line_is_not_read_and_the_pull_request_is_judged(self):  # G-0718a (owner order 2026-12-27); old code: sent to the owner, nothing judged
         from deploy import notify as _nt
         self.seagoing()
-        sent = []
+        sent, judged = [], []
         state = self.state({}, {})
         d = self.driver()
-        kw = dict(judge=lambda *a, **kw: {"pr": a[1]}, open_prs=lambda root: [8],
+        kw = dict(judge=lambda *a, **kw: judged.append(a[1]) or {"pr": a[1]}, open_prs=lambda root: [8],
                   who=lambda root, n: ("someone", True), head_of=lambda root, n: self.heads.get(8, "h1"),
                   running=lambda root, n: False)
         with mock.patch.object(rootstate, "read", return_value=state), \
                 mock.patch.object(_nt, "send", lambda m, env, **kw: sent.append(m)):
             self.assertEqual(d.judge_outside(**kw), 1)
-            self.assertEqual(d.judge_outside(**kw), 0)  # told at this head: nothing more
-            self.assertEqual(len(sent), 1)
-            self.heads[8] = "h2"  # a push: the new head goes to the owner again
-            self.assertEqual(d.judge_outside(**kw), 1)
-            self.assertEqual(len(sent), 2)
-        rows = (self.home / driver.SHADOW_FILE).read_text(encoding="utf-8") if \
-            (self.home / driver.SHADOW_FILE).exists() else ""
-        self.assertNotIn("would_merge", rows)  # no vote was taken, nothing was judged
-        self.assertTrue(any("goes to the owner" in line for line in self.out))
+        self.assertEqual((judged, sent), ([8], []))
+        self.assertFalse(any("Owner stop" in line for line in self.out))
 
     def test_over_cap_judges_nothing_and_lists_nothing(self):
         listed = []

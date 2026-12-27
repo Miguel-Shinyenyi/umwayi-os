@@ -168,6 +168,59 @@ class UmwayiCommitScopeTests(unittest.TestCase):
                 self.assertEqual(git.named, ["src/a.py"], (platform, path))
                 self.assertEqual(run.finished, ["tree_not_clean"], (platform, path))
 
+    def test_a_protected_path_never_reaches_a_push(self):  # G-0718a (guide G-0412 note 3)
+        """Two places refuse it. (1) `goalrun.exit0_commit_paths` (the filter of the supervisor commit) leaves a protected path out of every commit
+        umwayi makes, so the try ends `tree_not_clean`. (2) When the builder commits it itself, `scope_check` (`goalpacket.scope_violations`)
+        ends the try as `protected_file_changed` before the publish steps. A push comes after the scope check, so neither reaches one."""
+        pushed = []
+
+        class Pushing(FakeGit):
+            def push(self, *a, **k):
+                pushed.append(a)
+        for path in ("rules.yaml", ".github/workflows/ci.yml", "docs-parts/status-log/x.md"):
+            run, agent = make_run("codex")
+            git = Pushing(["src/a.py", path])
+            with mock.patch.object(agents, "load", return_value=None), mock.patch.object(agents, "find", return_value=agent), \
+                    mock.patch.dict(os.environ, {"UMWAYI_GUARD_ASK": "0"}), mock.patch.object(gr, "GIT", git):
+                with self.assertRaises(Finished):
+                    gr._Run.scope_check(run)
+            self.assertEqual((run.finished, git.named), (["tree_not_clean"], ["src/a.py"]), path)
+            run, agent = make_run("claude-code")  # the builder commits the protected path itself
+            git = Pushing(["src/a.py", path])
+            git.committed = True
+            with mock.patch.object(agents, "load", return_value=None), mock.patch.object(agents, "find", return_value=agent), \
+                    mock.patch.dict(os.environ, {"UMWAYI_GUARD_ASK": "0"}), mock.patch.object(gr, "GIT", git):
+                with self.assertRaises(Finished):
+                    gr._Run.scope_check(run)
+            self.assertEqual(run.finished, ["protected_file_changed"], path)
+        self.assertEqual(pushed, [])
+
+    def test_more_than_200_paths_end_the_try_with_the_count_and_add_nothing(self):  # G-0718a (guide G-0412 note 4); old code: False, then no_commit
+        files = [f"src/f{i}.py" for i in range(201)]
+        run, agent = make_run("codex")
+        run.packet = SimpleNamespace(files=("src/",))
+        git = FakeGit(files)
+        with mock.patch.object(agents, "load", return_value=None), mock.patch.object(agents, "find", return_value=agent), \
+                mock.patch.dict(os.environ, {"UMWAYI_GUARD_ASK": "0"}), mock.patch.object(gr, "GIT", git):
+            with self.assertRaises(Finished):
+                gr._Run.scope_check(run)
+        self.assertEqual(run.finished, ["tree_not_clean"])
+        self.assertEqual((git.commits, git.committed), (0, False))  # no whole tree add, no named commit
+        self.assertTrue(any("201 changed paths" in line and "200" in line for line in run.said), run.said)
+
+    def test_exactly_200_paths_are_committed_by_name(self):
+        files = [f"src/f{i}.py" for i in range(200)]
+        run, agent = make_run("codex")
+        run.packet = SimpleNamespace(files=("src/",))
+        git = FakeGit(files)
+        with mock.patch.object(agents, "load", return_value=None), mock.patch.object(agents, "find", return_value=agent), \
+                mock.patch.dict(os.environ, {"UMWAYI_GUARD_ASK": "0"}), mock.patch.object(gr, "GIT", git):
+            try:
+                gr._Run.scope_check(run)
+            except Finished:
+                pass
+        self.assertEqual(git.commits, 1)
+
     def test_a_file_outside_the_packet_makes_it_refuse_as_for_any_builder(self):
         run, git = self.check("codex", ["src/a.py", "src/other.py"])
         self.assertEqual(git.named, ["src/a.py"])  # G-0717y (E44-07): left out of the commit, so the tree is not clean

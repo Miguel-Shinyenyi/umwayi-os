@@ -2041,6 +2041,9 @@ def _scope_of(run):
     return method() if callable(method) else tuple(getattr(getattr(run, "packet", None), "files", ()) or ())
 
 
+MAX_SUPERVISOR_PATHS = 200  # G-0718a: the most paths umwayi commits for a builder in one commit (the same bound as `goalcommit.MAX_WIP_PATHS`)
+
+
 def exit0_commit_paths(run, entries):
     """G-0716u (G-0410 note 3): the paths of `entries` ((code, path) pairs of `git status`) that an exit 0 supervisor commit may take: in the packet's
     scope, not protected, not the loop's own files, not a `.env` file, and not a credential shaped name (`giveup._SECRET_PATH`) unless the packet
@@ -6134,13 +6137,17 @@ class _Run:
             left = [e for e in entries if isinstance(e, tuple) and len(e) == 2 and e[1] not in keep and not gg.is_noise(e[1])]
         except Exception:  # noqa: BLE001  a doubt keeps the old whole tree commit
             return git.commit_for_builder(root, path, self.branch)
+        if len(keep) > MAX_SUPERVISOR_PATHS:  # G-0718a (guide G-0412 note 4): never a whole tree add and never a silent False; the try ends, with the count
+            self.say(f"Goal {self.goal} task {self.task}: the builder left {len(keep)} changed paths in the task, more than the {MAX_SUPERVISOR_PATHS} "
+                     "that umwayi commits for it, so nothing was committed and the try ends as tree_not_clean.")
+            self.finish("tree_not_clean")
         if not left:
             return git.commit_for_builder(root, path, self.branch)
         say = getattr(self, "say", None)
         if callable(say):
             names = [e[1] for e in left if isinstance(e[1], str)]
             say(f"Goal {self.goal} task {self.task}: {len(names)} changed path(s) are outside the task and are left out of umwayi's commit: {reverted_line(names)}.")
-        if not keep or len(keep) > 200:
+        if not keep:
             return False
         return bool(git.commit_paths(root, path, self.branch, keep))
 
