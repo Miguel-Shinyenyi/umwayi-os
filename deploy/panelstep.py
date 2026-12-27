@@ -394,6 +394,8 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     head = head_of(root, number)
     if facts is None or head is None:
         return stop("unreadable", tell=True)
+    if isinstance(facts.get("head"), str) and facts["head"] != head:
+        return stop("head_moved")  # G-0718a: a push between the facts and the head read; the diff is not the head, so nothing is judged or kept
     goal_tasks = None
     if task is None:
         # point 6 (muse try 6, step 18): the goal's pull request, on the goal branch `umwayi/g-NNNN`, with no

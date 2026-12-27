@@ -3990,7 +3990,10 @@ class Driver:
                 head = head_at(str(self.root), number)
                 if head is None or shadow.kept_says(votes, number, head) != panel.MERGE:
                     continue
-                word = shadow.own_pr_word(read(str(self.root), number))[0]
+                facts = read(str(self.root), number)
+                # G-0718a (owner order 2026-12-27: no owner stop pull requests in shadow mode): the body line `Owner stop: yes` is not read here;
+                # the panel verdict, the Yes rule, panel_merges, the veto window, the kill switch and the never list decide
+                word = shadow.own_pr_word(dict(facts, owner_stop=False) if isinstance(facts, dict) else facts)[0]
                 wait = waits.get(str(number))
                 cands.append({"pr": number, "head": head, "word": word, "kept": panel.MERGE,
                               "wait_at": wait["at"] if wait is not None and wait["head"] == head else None})

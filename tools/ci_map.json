@@ -861,6 +861,7 @@
   "tests/test_g0717x_merge_path.py": ["umwayi.json"],
   "tests/test_g0717y_build_gaps.py": [],
   "tests/test_g0717z_judges_snapshot.py": [],
+  "tests/test_g0718a_review585.py": ["umwayi.json"],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_gm0260_blocked_free.py": ["umwayi.json"],
   "tests/test_goal_auto_publish.py": [],
