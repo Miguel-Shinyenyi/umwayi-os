@@ -449,9 +449,19 @@ class Driver:
             seed.place(self.home, self.root, self.out, self.p.id, git=lambda *a: self.git(str(self.root), *a))
         except OSError:
             self.out(f"project {self.p.id}: the seed could not be placed. The slice goes on.")
+        self.recheck_amendments()
         if not safety.install_hook(self.root, self.p.kind, TOOL, repo=self.p.repo):
             return "hook_not_installed"
         return None
+
+    def recheck_amendments(self) -> None:
+        """G-0715k (E41-45, Q-1668): after the seed, each amendment marked applied is checked against rules.yaml (`amend.recheck_applied`).
+        One line every slice. A fault here never stops the slice."""
+        try:
+            from deploy import researchstep
+            amend.recheck_applied(self.root, self.today(), out=lambda line: self.out(f"Project {self.p.id}: {line}"), ensure=researchstep.ensure)
+        except Exception:  # noqa: BLE001
+            self.out(f"Project {self.p.id}: Amendments applied: not checked (the check stopped by an unexpected error).")
 
     def warm_opencode(self, warm=None) -> int:
         """G-0468 (e2e ten): the OpenCode warm up ran in the container BEFORE this driver's seed step had placed and rewritten
@@ -1509,8 +1519,15 @@ class Driver:
                              f"(tags {', '.join(sorted({c[1] for c in cuts}))} kept).")
             except Exception:  # noqa: BLE001
                 pass
-            top = budget.top_line(getattr(self, "run_log", []), led)  # Q-1450 (G-0400 ask 1): where the UU went, the three largest runs
-            return text + (" " + top if top else "")
+            return text
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def top_cost_line(self) -> str:
+        """G-0715k (E41-48): `Top 3 cost` stands as a line of its own after `Slice spent` (Q-1450, G-0400 ask 1: where the UU went, the three largest runs).
+        The rows apart use the ledger's not settled runs, so the figure agrees with the `not settled` count of the spend line. Empty on a fault."""
+        try:
+            return budget.top_line(getattr(self, "run_log", []), budget.read_ledger(self.root), before=getattr(self, "_ids_before", frozenset()))
         except Exception:  # noqa: BLE001
             return ""
 
@@ -1717,6 +1734,9 @@ class Driver:
         line = self.spent_line(self.mono() - getattr(self, "_slice_from_mono", self.mono()))  # G-0702f (E36-52): one spend line at the end of the slice
         if line:
             self.out(f"Project {self.p.id}: {line}")
+        top = self.top_cost_line()
+        if top:
+            self.out(f"Project {self.p.id}: {top}")
         for row in self.run_table_lines():  # G-0714e (Q-1613): the UU of each run, task, role, agent and seconds
             self.out(f"Project {self.p.id}: {row}")
         for extra in self.slice_end_lines():  # G-0705e: the votes, the lanes, the amendments applied

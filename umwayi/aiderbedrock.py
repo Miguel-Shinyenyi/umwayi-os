@@ -203,14 +203,59 @@ def cap_of(root, model) -> int:
     return min(body_budget(model), learned_caps(root).get(model, BODY_CAP_MAX))
 
 
-def learn_cap(root, model, limit) -> bool:
+LEARN_MARGIN = 8 * 1024  # G-0715k: bytes kept under the learned cap on top of the overshoot of the refusal
+
+
+def learned_value(root, model, limit, body=None):
+    """G-0715k (E41-52): the cap a refusal teaches, or None. A limit below the cap is the cap (as before). When the body shows over the limit
+    and the limit equals the cap (qwen3-next: 1039619 bytes against 1024000), the part that Aider adds besides the named files (repo map, history,
+    system prompt) is bigger than BODY_SLACK, so the cap goes down by the overshoot and a margin: the fitted room shrinks by the same amount."""
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 65536 <= limit:
+        return None
+    cap = cap_of(root, model)
+    if limit < cap:
+        return limit
+    if isinstance(body, int) and not isinstance(body, bool) and body > limit:
+        new = limit - (body - limit) - LEARN_MARGIN
+        if 65536 <= new < cap:
+            return new
+    return None
+
+
+def learn_cap(root, model, limit, body=None) -> bool:
     """Record `limit` (bytes, from `Bedrock proxy refused body: status 413, N bytes, limit M bytes, model X`) for `model` when it is smaller than what is known.
-    A limit above the card number, or a model that is not one of the route's eight, is not recorded. True when the file changed. Never raises."""
+    G-0715k: with `body` over a limit that equals the known cap, the cap is lowered by the overshoot and a margin (`learned_value`). A limit above the card number,
+    or a model that is not one of the route's eight, is not recorded. True when the file changed. Never raises."""
     try:
-        if model not in LIMITS or not isinstance(limit, int) or isinstance(limit, bool) or not 65536 <= limit < cap_of(root, model):
+        if model not in LIMITS:
+            return False
+        value = learned_value(root, model, limit, body)
+        if value is None:
             return False
         table = learned_caps(root)
-        table[model] = limit
+        table[model] = value
+        path = _caps_path(root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(table, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, path)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def learn_cap_400(root, model) -> bool:
+    """G-0715k (E41-33): an upstream 400 that names an input length limit gives no byte number, so the cap of the model goes down by a quarter (never below 65536
+    bytes), and the next prompt is fitted to it. True when the file changed. Never raises."""
+    try:
+        if model not in LIMITS:
+            return False
+        cap = cap_of(root, model)
+        new = max(65536, cap * 3 // 4)
+        if new >= cap:
+            return False
+        table = learned_caps(root)
+        table[model] = new
         path = _caps_path(root)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".tmp")

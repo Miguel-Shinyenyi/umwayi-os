@@ -1356,7 +1356,7 @@ def apply_in_shadow(root, aid: str, today: str | None = None, now: float | None 
     before = (root / "rules.yaml").read_bytes()
     _append_blocks(root, record)
     record.update({"rules_before_sha256": logbook.sha256_hex(before), "backup": backup, "applied_at": today,
-                   "applied_shadow": False, "status": APPLIED, "applied_in": "shadow"})
+                   "applied_shadow": False, "status": APPLIED, "applied_in": "shadow", "owner_yes": approval.id})  # G-0715k: the Yes travels with the record
     _save(root, record)
     _log_event(root, aid, "applied", "shadow")
     _logbook(root, f"Amendment {aid} added the Yes rule {record['target']} to rules.yaml in shadow mode.",
@@ -1386,6 +1386,83 @@ def refuse_never(root, aid: str, today: str | None = None) -> str | None:
 def revert_command(root, aid: str) -> str:
     """The one line that puts the old rules.yaml back for an applied amendment. The owner's terminal runs it (repeal needs one)."""
     return f"python3 -m umwayi --root {Path(root)} amend repeal {aid}"
+
+
+LINE_RECHECK = "Amendments applied: {kept} (kept after the seed), reapplied {again}, re-proposed {asked}{why}."  # G-0715k (E41-45, Q-1668)
+
+
+def _missing_ids(root, record: dict) -> list:
+    """The rule ids of an applied new rule that rules.yaml does not hold now."""
+    ids = record.get("added_ids") or [record.get("target")]
+    return [i for i in ids if isinstance(i, str) and i and _rule_by_id(root, i) is None]
+
+
+def recheck_applied(root, today: str | None = None, out=print, ensure=None) -> dict:
+    """G-0715k (E41-45, Q-1668): after a seed, every amendment that is marked applied is checked against rules.yaml. The seed replaces the file
+    with the owner's copy, so a rule the panel wrote earlier can be gone while its record still says applied (e2e41: A-0004, the opencode
+    tool_search rule). Like a controller that compares live state with the stored desired state and corrects the drift, a missing rule is
+    written again from the record's stored text, but ONLY when the record carries the owner's Yes of Q-1626 (`owner_yes`, or an unused Yes
+    row for the exact text). Without that Yes the owner question is filed again (one question, `openq.file_question` dedupes). One line
+    is printed every time, also when nothing is applied. Returns {"kept", "reapplied", "reproposed"}; never raises."""
+    root = Path(root)
+    today = today or _today()
+    got = {"kept": 0, "reapplied": 0, "reproposed": 0}
+    why = ""
+    try:
+        records = []
+        for aid, kind, _target, status in list_all(root):
+            if kind == NEW_RULE and status == APPLIED:
+                rec = _load(root, aid)
+                if rec.get("repealed_at") is None:
+                    records.append(rec)
+        if not records:
+            why = " (no amendment is applied)"
+        for rec in records:
+            aid = rec["id"]
+            missing = _missing_ids(root, rec)
+            if not missing:
+                got["kept"] += 1
+                continue
+            yes = rec.get("owner_yes") or None
+            approval = None
+            if not yes:
+                approval = owner_approval(root, aid)
+                yes = approval.id if approval is not None else None
+            if yes and not stopped(root):
+                try:
+                    check_never_shapes(rec)
+                    atomic_write(_dir(root) / f"rules-before-reapply-{aid}.yaml", (root / "rules.yaml").read_bytes())
+                    keep = [i for i in (rec.get("added_ids") or [rec["target"]]) if i not in missing]
+                    if keep:  # a part of a scoped pair is still there: drop it, the whole text is written again
+                        _remove_blocks(root, dict(rec, added_ids=keep))
+                    _append_blocks(root, rec)
+                    rec.update({"owner_yes": yes, "reapplied_at": today})
+                    _save(root, rec)
+                    _log_event(root, aid, "applied", "reseed")
+                    if approval is not None:
+                        from umwayi import openq
+                        openq.consume(root, approval, today, f"used by the re-apply of {aid}")
+                    got["reapplied"] += 1
+                    out(f"Amendment {aid}: rule {rec['target']} was missing from rules.yaml (the seed replaced the file); written again from the "
+                        f"stored text under the owner's Yes {yes}. Backup first: {DIR_REL}/rules-before-reapply-{aid}.yaml.")
+                    continue
+                except (AmendError, UmwayiError, OSError) as e:
+                    out(f"Amendment {aid}: rule {rec['target']} is missing from rules.yaml and could not be written again ({str(e)[:160]}).")
+            try:
+                if not stopped(root):
+                    owner_question(root, aid, today, ensure=ensure, out=out)
+                    got["reproposed"] += 1
+                    out(f"Amendment {aid}: recorded as applied but rule {rec['target']} is NOT in rules.yaml (the seed replaced it) and the record "
+                        "has no owner Yes: the open question for rules.yaml is filed again. The owner's Mac copy must carry the rule.")
+            except (AmendError, UmwayiError, OSError) as e:
+                out(f"Amendment {aid}: rule {rec['target']} is NOT in rules.yaml and the open question could not be filed ({str(e)[:160]}).")
+    except Exception as e:  # noqa: BLE001
+        why = f" (the check stopped: {type(e).__name__})"
+    try:
+        out(LINE_RECHECK.format(why=why, kept=got["kept"], again=got["reapplied"], asked=got["reproposed"]))
+    except Exception:  # noqa: BLE001
+        pass
+    return got
 
 
 def applied_lines(root) -> list:

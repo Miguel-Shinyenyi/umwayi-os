@@ -3625,13 +3625,16 @@ def goalbudget_ids(root):
         return frozenset()
 
 
-def settle_notes(root, before, environ=None):
+def settle_notes(root, before, environ=None, own=None):
     """G-0681f: the `Budget: run R reserved ... released` lines of the runs settled since `before` (at most four), only inside a driver slice
-    (`UMWAYI_SLICE_ID`), so a plain run keeps its bytes. Never raises."""
+    (`UMWAYI_SLICE_ID`), so a plain run keeps its bytes. G-0715k (E41-17: four amendment judge runs of the panel were tagged `(loop build-2)`):
+    with `own` (the run ids this lane counted, `loopspend.runs_since`) a run of another process is not named under this lane. Never raises."""
     try:
         if not (environ if environ is not None else os.environ).get("UMWAYI_SLICE_ID"):
             return []
         notes = budget.new_settle_notes(budget.read_ledger(root), before)
+        if own is not None:
+            notes = [n for n in notes if (re.match(r"Budget: run (\S+) ", n) or [None, None])[1] in own]
         # G-0686e (R2-13: the same four run ids with the same numbers after each of three runs; `before` is what ONE loop saw at its start, so a run that
         # another loop settled meanwhile looked new to each): a run id is said once in a slice
         # G-0687c: the cap of four is applied while the notes are marked as said, newest first. The old order marked every note, kept the
@@ -4215,7 +4218,7 @@ def _pass_steps(ctx, goal, st):
         _BUSY[0] += _RUNS[-1]
         ctx.say(f"Loop: goal {picked_goal} task {task} run ended after {int(max(0, _mono() - began))} s: {state_word}"
                 + (f" ({o.reason})" if o.reason else "") + "." + loopspend.runs_text(loopspend.runs_since(spend_mark)) + _loop_name())  # G-0698b (Q-1408)
-        for note in settle_notes(ctx.root, ids_before):  # G-0681f (e2e33: 0 settle notes in the log): the goal build's own result lines never reach this log
+        for note in settle_notes(ctx.root, ids_before, own=frozenset(run for _role, run, _uu in loopspend.runs_since(spend_mark))):  # G-0681f (e2e33: 0 settle notes in the log): the goal build's own result lines never reach this log
             ctx.say(note + _loop_name())
         lane_ended = _lane_text(picked_goal, task, _RUNS[-1])  # G-0706e (E36-17, Q-1480)
         if lane_ended:
