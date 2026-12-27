@@ -2284,11 +2284,17 @@ def _settle_gap(root, goal: str, task: str, reason: str, when, out, give=_answer
         if left is None:
             gapfeed.drop(r, goal, task, reason)
             return "handed"
-        if left == gapfeed.FULL and n >= gapfeed.MAX_FULL_PASSES and gl.expire_gap_row(r, shadow.log_today(root, when), out) is not None:
-            left = _hand_to_goal_creation(root, goal, task, reason, when, out)
-            if left is None:
-                gapfeed.drop(r, goal, task, reason)
-                return "handed"
+        if left == gapfeed.FULL and n >= gapfeed.MAX_FULL_PASSES:
+            if gl.free_stalled_row(r, shadow.log_today(root, when), out) is not None:  # G-M0138: a stalled row whose goals are all stopped is freed
+                left = _hand_to_goal_creation(root, goal, task, reason, when, out)
+                if left is None:
+                    gapfeed.drop(r, goal, task, reason)
+                    return "handed"
+            if left == gapfeed.FULL and gl.expire_gap_row(r, shadow.log_today(root, when), out) is not None:
+                left = _hand_to_goal_creation(root, goal, task, reason, when, out)
+                if left is None:
+                    gapfeed.drop(r, goal, task, reason)
+                    return "handed"
         if left == gapfeed.FULL:
             if n >= gapfeed.MAX_FULL_PASSES:  # G-0616: the dead letter found no row to close: say plainly who holds the slots
                 clause = gapfeed.wait_clause(r, goal, task, reason)  # G-0706c (E37-02): the true cause, never `held by none` beside a refusal

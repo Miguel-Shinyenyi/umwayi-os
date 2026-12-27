@@ -3,6 +3,7 @@ the full cap, and no `Goal creation pass` line was said). Real code in planted r
 only the clock and the lane are stood in. Methods copied from proven systems (docs/research-g0681c.md): a work queue with bounded concurrency
 (the oldest MAX_OPEN rows hold the slots, the rest wait in line), the Kubernetes workqueue rate limited retry (a failed attempt that never ran is
 no attempt), and a lease with a timeout (a holder that does not renew loses its slot)."""
+import os
 from unittest import mock
 
 from tests.test_g0641_gap_deadlock import Deadlock
@@ -14,6 +15,13 @@ T0 = 1_800_000_000
 
 
 class Base(Deadlock):
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ)  # the driver sets UMWAYI_CLAIM=1, and a claim needs a remote
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("UMWAYI_CLAIM", None)
+
     def qc(self, now, said=None):
         return gl.make_ctx(self.root, out=(said if said is not None else []).append, now=now)
 
