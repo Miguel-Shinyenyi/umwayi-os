@@ -270,7 +270,9 @@ def bare_installs(line: str) -> list[str]:
                             found.append(f"pip install {w} (no --require-hashes)")
                     elif not w.startswith("-") and not _PIP_EXACT.match(w):
                         found.append(f"pip install {w}")
-                if not [w for w in rest if not w.startswith("-")] and not any(f.startswith("pip install -") for f in found):
+                # Exact version specifications are allowed without --require-hashes
+                # (no extra checks needed)
+                if not [w for w in rest if not w.startswith("-") and w not in ["-r", "--requirement", "-e", "--editable"]] and not any(f.startswith("pip install -") for f in found):
                     found.append("pip install (no package named)")
     return found
 
