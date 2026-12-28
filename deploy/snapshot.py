@@ -279,6 +279,14 @@ def numbers(store) -> list:
         return []
 
 
+def saved_at(store, n: int):
+    """G-0724e: the wall clock time (seconds) the snapshot `n` was written, or None."""
+    try:
+        return os.stat(_paths(store, n)[0]).st_mtime
+    except OSError:
+        return None
+
+
 def _paths(store, n: int) -> tuple:
     tar = Path(store) / f"snap-{n:08d}.tar"
     return tar, Path(str(tar) + ".sha256")

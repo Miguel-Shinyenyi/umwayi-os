@@ -177,8 +177,8 @@ class LiveSnapshotTests(Case):
             self.seen = snapshot.numbers(self.store)
 
         self.in_driver = in_driver
-        with mock.patch.object(container, "FLAG_EVERY_S", 0.05), mock.patch.object(container, "LIVE_SNAPSHOT_S", 0.1):
-            r = self.slice()
+        with mock.patch.object(container, "FLAG_EVERY_S", 0.05):  # G-0724e: the interval is the word UMWAYI_SNAPSHOT_EVERY_MIN (minutes), 0.1 s here
+            r = self.slice(environ={"CLAUDE_CODE_OAUTH_TOKEN": "k" * 20, container.SNAPSHOT_EVERY_ENV: str(0.1 / 60)})
         self.assertEqual(self.seen, [1])  # written while the driver was still running
         self.assertEqual(r["saved"], 2)  # and the one at the end
         self.assertGreaterEqual(len(self.commits), 3)

@@ -31,7 +31,7 @@ class StoreSummaryTests(unittest.TestCase):
             (self.sess / f"{n}.json").write_text("{}")
         self.assertEqual(self.run_pass(), 3)
         self.assertEqual(len(self.lines), 1)
-        self.assertRegex(self.lines[0], r"^Session store: saved 3 changed, 0 unchanged, \d+ KB\.$")
+        self.assertRegex(self.lines[0], r"^Session store: 3 unit\(s\) changed, 0 unchanged and skipped, \d+ KB\.$")
         self.assertEqual(self.run_pass(), 0)
         self.assertEqual(len(self.lines), 1, "an unchanged pass prints nothing")
 
