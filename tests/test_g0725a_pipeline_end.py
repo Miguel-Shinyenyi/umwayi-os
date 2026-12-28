@@ -43,19 +43,23 @@ class MergeThenPublish(unittest.TestCase):
             return panelstep.finish(root, number, head, gh=lambda r, n: facts, head_of=lambda r, n: HEAD, do_merge=do_merge, **kw)
 
         reads = [[("G-M0170", "T-01"), ("G-M0171", "T-01")], [("G-M0171", "T-01")]]
+        sticky = [("G-M0171", "T-01")]  # n02 (guide note 2): a second publish after the first still finds a ready task, so a double publish is seen
         with mock.patch.object(panelstep, "behind_main", return_value=False), mock.patch.object(panelstep, "limit_number_taken", return_value=False), \
                 mock.patch.object(panelstep, "shadow_backup", return_value=True), mock.patch.object(panelstep, "_consume_owner_rows"), \
                 mock.patch.object(panelstep, "merge_commit", return_value="c" * 40), \
                 mock.patch.object(panelstep, "record_merged", side_effect=lambda root, g, t, sha, out: recorded.append((g, t, sha)) or order.append(("record",)) or True), \
-                mock.patch.object(goalloop, "_unpublished", side_effect=lambda c: reads.pop(0) if reads else []), \
+                mock.patch.object(goalloop, "_unpublished", side_effect=lambda c: reads.pop(0) if reads else list(sticky)), \
                 mock.patch.object(goalloop, "_task_pending", side_effect=lambda c, p: p), mock.patch.object(goalloop.goalpr, "memo_end"), \
                 mock.patch.object(goalloop, "_publish", side_effect=lambda *a, **kw: order.append(("publish",))) as pub, \
+                mock.patch.object(goalloop, "publish_next", wraps=goalloop.publish_next) as pub_next, \
                 mock.patch.object(gl, "make_ctx", wraps=gl.make_ctx) as make_ctx:
             asked = []
             self.assertEqual(d.merge_judged(finish=finish_step, merge=lambda *a, **kw: asked.append(a) or ("not_merged", "must_not_run")), 1)
         self.assertEqual(asked, [])  # the window ended: no vote again, the finish step ran
         self.assertEqual([o for o in order if o[0] == "merge"], [("merge", 7, HEAD)])  # the merge step ran exactly once, at the judged head
         self.assertEqual(pub.call_count, 1)  # publish_next published exactly once
+        self.assertEqual([c.args[1] for c in pub_next.call_args_list], [7])  # n02, note 2: one publish_next call for the one merge: a double publish fails here
+        self.assertEqual([o for o in order if o[0] == "publish"], [("publish",)])  # n02, note 2: a skipped publish leaves this list empty and fails here
         self.assertEqual([o[0] for o in order], ["merge", "record", "publish"])  # merge, then the record that frees the files, then the publish
         self.assertEqual(recorded, [("G-0001", "T-01", "c" * 40)])
         self.assertTrue(make_ctx.called)
