@@ -51,8 +51,8 @@ GUARD_FILES = ("rules.yaml", "agents.yaml", "units.yaml", "autonomy.yaml", "guid
 _DOC_PATH = re.compile(r"`((?:umwayi|deploy|tools|tests)/[A-Za-z0-9_./-]+\.(?:py|md|json|yaml))`")
 _PLACEHOLDER = re.compile(r"[<>*{}$]|NNNN|NN\b|XXXX|_NNNN")
 _GOAL_DIR = ".umwayi/goals"
-# a line that says the path is an example, another project's file, the owner's own or not on main yet is no dead reference
-_SAYS_NOT_OURS = re.compile(r"\bexample\b|e\.g\.|for instance|owner's|not on `main`|\bon `main`|another repo|other project|\bwould\b|\bplanned\b", re.I)
+# a line that says the path is an example, another project's file, the owner's own, not on main yet, dropped or not built is no dead reference
+_SAYS_NOT_OURS = re.compile(r"\bexample\b|e\.g\.|for instance|owner's|not on `main`|\bon `main`|another repo|other project|\bwould\b|\bplanned\b|\bdropped\b|\bnot built\b", re.I)
 
 
 def say(line) -> None:

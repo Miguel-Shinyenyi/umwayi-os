@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-28 | 594 | Dead code scan ignores docs lines that call a missing path dropped or not built. | tests.test_g0505_scan_dead (20) |
 | 2026-12-28 | 593 | The audit row title for an unfinished goal now shows the stop cause of each unmerged task right after its state | python3 -m unittest tests.test_g0687h_auditor passes (20 tests) |
 | 2026-12-28 | 592 | The aged-row sweep closes a gap_rows_blocked row whose named task is merged or dropped. | tests.test_g0728_blocked_aged (4 tests) |
 | 2026-12-28 | 591 | G-0721c lane C. A file-stuck goal counts no queued task. The plan wait ends when the ready count drops. A queue row skipped for a pull request says pull_first and is asked first next round. | tests/test_g0721c_plan_count.py (9) fails on main; lane, loop caps, plan_lane_held, loop_one_waiting, plan_skip, merge_path, driver run one at a time. |
