@@ -2163,6 +2163,8 @@ class Driver:
             return True
         if self.own_ci_done():  # G-0714d (E40-13): a pull request passed over for its running checks is read as soon as they end
             return True
+        if self.merge_due():  # G-0721a: a veto window that ended is finished at once, not after the queue rows
+            return True
         # E39-37 (e2e39: two plans whose vote lost a judge to the logbook lock waited 15 to 17 minutes while 13 queue rows voted first): a plan
         # voted in this round that still has no vote row goes before the next queue row, in the next round, at most LANE_PLAN_ROUNDS times
         rounds = getattr(self, "_lane_plan_rounds", {})
@@ -3939,6 +3941,8 @@ class Driver:
                     self._write_json(MERGE_WAITS, waits)
                     if word != panelstep.WAITING and (word == panelstep.MERGED or head is not None):
                         self._write_json(MERGE_ASKED, asked)
+                    if word == panelstep.MERGED:
+                        self.publish_after_merge(number)  # G-0721a: the next waiting task is published at once
                     return 1
                 except Exception as e:  # noqa: BLE001
                     # Q-0506: the type and the pull request are said, never a traceback; the next one is still asked
@@ -4015,15 +4019,46 @@ class Driver:
             found = mergewatch.pick(cands, self.now())
             said = self.__dict__.setdefault("_watch_said", set())
             on = getattr(self.p, "panel_merges", False) is True
-            fresh = [f for f in found if (f["pr"], f["head"], on) not in said]
+            ended = {c["pr"] for c in cands if c["wait_at"] is not None}  # G-0721a: a window that has passed is a new finding at the same head
+            fresh = [f for f in found if (f["pr"], f["head"], on, f["pr"] in ended) not in said]
             for f in fresh:
-                said.add((f["pr"], f["head"], on))
-                self.out(mergewatch.LINE_NOW.format(n=f["pr"], head=f["head"]) if on else mergewatch.LINE_OFF.format(n=f["pr"]))
+                said.add((f["pr"], f["head"], on, f["pr"] in ended))
+                line = mergewatch.LINE_WINDOW if f["pr"] in ended else mergewatch.LINE_NOW
+                self.out(line.format(n=f["pr"], head=f["head"]) if on else mergewatch.LINE_OFF.format(n=f["pr"]))
             if on and fresh:
                 mergewatch.write(self.home, fresh, self.now())
             return found
         except Exception:  # noqa: BLE001  a watcher never stops a slice
             return []
+
+    def merge_due(self) -> bool:
+        """G-0721a (owner order 2026-12-28, e2e 48: the veto window of pull request 590 ended 04:28:47 and the merge ran 04:34:34, because no pass
+        came between): True once for each veto window of an own pull request that has ended. The review lane then ends its queue step, and the next
+        round starts with the merge (`merge_green_first`), a merge queue's way: the change lands when its wait is over. Read only; False on a fault."""
+        try:
+            done = self.__dict__.setdefault("_due_said", set())
+            own = set(self.own_numbers())
+            for number, wait in sorted(self._merge_waits().items()):
+                key = (number, wait["head"], wait["at"])
+                if number.isdigit() and int(number) in own and self.now() >= wait["at"] and key not in done:
+                    done.add(key)
+                    return True
+        except Exception:  # noqa: BLE001
+            return False
+        return False
+
+    def publish_after_merge(self, number, publish=None) -> object:
+        """G-0721a (owner order 2026-12-28, e2e 48: after the merge of 590 task T-01 of G-M0170 stayed in review for the 13 minutes left, because no
+        build fit and the loop that publishes was over): right after a merge the oldest ready task that waited on the one open pull request rule
+        is published at once, in this pass, with no build. One task, one pull request. Returns what `goalloop.publish_next` returned; never raises."""
+        try:
+            if publish is None:
+                from umwayi import goal as gl, goalloop
+                ctx = gl.make_ctx(self.root, out=self.out, err=self.out, now=int(self.now()))
+                return goalloop.publish_next(ctx, number)
+            return publish(number)
+        except Exception:  # noqa: BLE001
+            return None
 
     def merge_green_first(self) -> int:
         """G-0717x: at the start of a panel step the watcher looks once; a green pull request with two accepts at its head is merged before any

@@ -675,6 +675,36 @@ def _task_pending(ctx, pending):
     return kept
 
 
+LINE_NEXT = "Publish next: pull request #{merged} was merged. Goal {goal} task {task}, the oldest ready task, is published now."
+
+
+def publish_next(ctx, merged=None):
+    """G-0721a (owner order 2026-12-28, e2e 48: pull request 590 merged and task T-01 of G-M0170 waited in review for the 13 minutes left):
+    right after a merge, the oldest ready task that waited on the one-open-PR rule is published at once, with no loop pass and no build (a
+    merge queue starts the next queued change when the one before it lands: GitHub merge queue, Zuul). The kill switch holds it. The
+    same `_publish` runs, so the open list is read fresh and only one pull request opens. Says one line naming the merged number and the
+    task. Returns (goal, task) of the task that is now published, or None. Never raises."""
+    try:
+        if kill.stopped(kill.state(ctx.root)):
+            return None
+        pending = _unpublished(ctx)
+        pending = _task_pending(ctx, pending) if pending else []
+        if not pending:
+            return None
+        goalpr.memo_end()  # a merge just happened: the open list is read again
+        st = _State()
+        st.passes = 1
+        _publish(ctx, st, True)
+        after = set(_unpublished(ctx) or pending)
+        done = [p for p in pending if p not in after]
+        if not done:
+            return None
+        ctx.say(LINE_NEXT.format(merged=merged if merged is not None else "?", goal=done[0][0], task=done[0][1]))
+        return done[0]
+    except Exception:  # noqa: BLE001  a publish after a merge never ends a slice
+        return None
+
+
 def _publish(ctx, st, every=False):
     """Step 4: publish one ready task when the slot is free. One pull request at a time: the open list is asked first.
     With `every` (loop all) only the first ready task is tried."""
