@@ -2097,36 +2097,26 @@ def open_prs(root, _run=None) -> list:
     return sorted(out)
 
 
-def owner_stop_first_line(body) -> bool:
-    """True when the first line of a pull request body is `Owner stop: yes`, with an optional sentence after it (the
-    loop's own template writes `Owner stop: yes. ...`). Anything else, including an empty body, is False."""
-    first = (body if isinstance(body, str) else "").splitlines()
-    line = first[0].strip() if first else ""
-    return line == "Owner stop: yes" or line.startswith(("Owner stop: yes ", "Owner stop: yes."))
-
-
-def pr_author_and_stop(root, number: int, _run=None) -> tuple:
-    """(the author login or None, True when the first body line is `Owner stop: yes`). Read only (`gh pr view`).
-    Anything unreadable is (None, False): a pull request is voted on, never sent to the owner on a guess."""
+def pr_author(root, number: int, _run=None):
+    """The author login of a pull request, or None. Read only (`gh pr view`). Anything unreadable is None: a pull request
+    is voted on with the outside builder name, never skipped on a guess. The body is not read (owner order 2026-12-27)."""
     try:
         if _run is None:
-            p = subprocess.run(["gh", "pr", "view", str(number), "--json", "author,body"],
+            p = subprocess.run(["gh", "pr", "view", str(number), "--json", "author"],
                                cwd=root, capture_output=True, text=True, timeout=120, check=False)
         else:
             p = _run(root, number)
     except Exception:  # noqa: BLE001  read only: anything unreadable is voted on, never sent on a guess
-        return None, False
+        return None
     if p.returncode != 0:
-        return None, False
+        return None
     try:
         d = json.loads(p.stdout)
     except ValueError:
-        return None, False
-    if not isinstance(d, dict):
-        return None, False
-    author = d.get("author")
+        return None
+    author = d.get("author") if isinstance(d, dict) else None
     login = author.get("login") if isinstance(author, dict) else None
-    return (login if isinstance(login, str) and login else None, owner_stop_first_line(d.get("body")))
+    return login if isinstance(login, str) and login else None
 
 
 def judges_for_outside(author, names, seed: str, key: str, root) -> panel.Roles:
@@ -2161,7 +2151,7 @@ def judge_outside(root, number: int, names, file=RESULTS, seed=None, run=_code_r
         out(f"Shadow: pull request #{number} is already merged. Nothing was judged.")
         return None
     seed = seed or secrets.token_hex(16)
-    author, _stop = (who or pr_author_and_stop)(root, number)
+    author = (who or pr_author)(root, number)
     builder = author if author else OUTSIDE_BUILDER
     try:
         roles = judges_for_outside(builder, names, seed, f"pr {number}", root)
