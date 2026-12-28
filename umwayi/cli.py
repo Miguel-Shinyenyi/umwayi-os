@@ -328,8 +328,13 @@ def build_parser() -> argparse.ArgumentParser:
     mpsub = mp.add_subparsers(dest="map_command", parser_class=_Parser)
     mpb = mpsub.add_parser("build", help="walk the tracked files and write .umwayi/code-map.json (code only)")
     mpb.add_argument("--test-map", help="a JSON file inside the project that maps source files to test files")
-    mps = mpsub.add_parser("show", help="print the areas of .umwayi/code-map.json, or one area (changes nothing)")
-    mps.add_argument("folder", nargs="?", help="one area, for example src (default: every area)")
+    mps = mpsub.add_parser("show", help="print the areas of .umwayi/code-map.json, one area, or one file with its purpose, defs and imports (changes nothing)")
+    mps.add_argument("folder", nargs="?", help="one area, for example src, or one file (default: every area)")
+    mpd = mpsub.add_parser("deps", help="print what one file imports and what imports it, from .umwayi/code-map.json (changes nothing)")
+    mpd.add_argument("file", help="one tracked Python file, for example umwayi/goalloop.py")
+    mpd.add_argument("--depth", type=int, default=1, help="how many levels out, 1 to 3 (default 1)")
+    mpw = mpsub.add_parser("where", help="print the file and line of fixed log lines that hold the text, from .umwayi/code-map.json (changes nothing)")
+    mpw.add_argument("text", help="text to find in the fixed start of a log line (any case)")
 
     tr = sub.add_parser("tree", help="the goal tree of the project (muse try 7, step 3): the tree of goals of the current module; code only, no helper")
     trsub = tr.add_subparsers(dest="tree_command", parser_class=_Parser)
@@ -922,10 +927,21 @@ def _cmd_map(args, out) -> int:
             path = _codemap.record_path(root)
             path.parent.mkdir(parents=True, exist_ok=True)
             from umwayi.fsutil import atomic_write
-            atomic_write(path, (json.dumps(record, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+            atomic_write(path, _codemap.dumps(record).encode("utf-8"))
             files = sum(len(a.get("files", [])) for a in record["areas"])
             out.write(f"Wrote .umwayi/code-map.json: {len(record['areas'])} areas, {files} files, "
                       f"{len(record['skipped'])} skipped.\n")
+            return 0
+        if args.map_command == "deps":
+            if not 1 <= args.depth <= 3:
+                raise UsageError("--depth is a whole number from 1 to 3")
+            out.write("\n".join(_codemap.deps_lines(root, args.file, args.depth)) + "\n")
+            return 0
+        if args.map_command == "where":
+            if not args.text.strip():
+                raise UsageError("where needs some text to look for")
+            found = _codemap.where_lines(root, args.text)
+            out.write("\n".join(found or ["no log line holds that text"]) + "\n")
             return 0
         out.write("\n".join(_codemap.show_lines(root, args.folder)) + "\n")
         return 0

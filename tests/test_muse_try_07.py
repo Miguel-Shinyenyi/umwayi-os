@@ -512,7 +512,7 @@ class Step01CommandTests(unittest.TestCase):
         self.assertEqual(built.returncode, 0, built.stderr)
         self.assertRegex(built.stdout.strip(), r"^Wrote .umwayi/code-map.json: \d+ areas, \d+ files, \d+ skipped\.$")
         record = json.loads((self.root / ".umwayi" / "code-map.json").read_text(encoding="utf-8"))
-        self.assertEqual(record["version"], 1)
+        self.assertEqual(record["version"], 2)  # G-0722b: version 2 adds the code graph fields
         shown = self.run_umwayi("map", "show")
         self.assertEqual(shown.returncode, 0, shown.stderr)
         self.assertIn("src/cart.ts", shown.stdout)
