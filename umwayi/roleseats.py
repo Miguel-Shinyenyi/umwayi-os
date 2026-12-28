@@ -301,6 +301,76 @@ def out_today(root, day=None, now=None) -> set:
     return names  # G-0707a: a usage limit only; a route pause is no usage limit (see `draw_gone`)
 
 
+PROBE_FILE = ".umwayi/judge-probe.json"  # G-0724c: {"slice": stamp, "bad": {cli: word}}: the helpers whose judge probe did not pass in this slice
+PROBE_KINDS = ("tester", "guide", "judge")  # the read only seats: a builder is not asked to give a verdict line
+PROBE_LINE = "Seat %s is skipped as %s: probe not passed (%s)"
+PROBE_WHYS = ("silent", "failed")
+
+
+def probe_note(root, cli, kind, word="") -> bool:
+    """G-0724c (E49-07, e2e49: u-vibe was silent three times as a judge and called every check unclear as a tester): record the outcome of the judge
+    probe of `cli` (`deploy/judgeprobe.py`) for this slice. `kind` is `ok`, `silent` or `failed`; `word` the fixed word of the probe line. A new slice
+    stamp starts the record again. Fixed words only, never any reply text. Never raises."""
+    try:
+        if not isinstance(cli, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", cli):
+            return False
+        stamp = _slice_stamp(root)
+        rec = _probe_read(root)
+        bad = dict(rec["bad"]) if rec["slice"] == stamp else {}
+        if kind in PROBE_WHYS:
+            bad[cli] = word if isinstance(word, str) and re.fullmatch(r"[a-z][a-z_]{0,23}", word) else kind
+        else:
+            bad.pop(cli, None)
+        path = Path(root) / PROBE_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fsutil.atomic_write(path, (json.dumps({"slice": stamp, "bad": dict(sorted(bad.items())[:32])}, sort_keys=True) + "\n").encode("utf-8"), 0o600)
+        return True
+    except (UmwayiError, OSError, ValueError, TypeError):
+        return False
+
+
+def _probe_read(root) -> dict:
+    try:
+        data = json.loads(fsutil.read_regular(Path(root) / PROBE_FILE, 65536).decode("utf-8"))
+        bad = {c: w for c, w in (data.get("bad") or {}).items() if isinstance(c, str) and isinstance(w, str)}
+        return {"slice": str(data.get("slice") or ""), "bad": bad}
+    except (OSError, UmwayiError, ValueError, AttributeError, TypeError):
+        return {"slice": "", "bad": {}}
+
+
+def probe_bad(root) -> dict:
+    """{cli: word} of the helpers whose judge probe did not pass in the running slice. With no probe record in this slice nothing is known and
+    nothing is skipped (as `probecount.not_working`). Reads only."""
+    rec = _probe_read(root)
+    return dict(rec["bad"]) if rec["slice"] == _slice_stamp(root) else {}
+
+
+def probe_gone(root, kind, loaded=None) -> dict:
+    """G-0724c: {agent name: word} of the agents left out of a read only seat (`PROBE_KINDS`) because their helper's judge probe did not pass in
+    this slice. Empty for a builder and when nothing is recorded. Never raises."""
+    try:
+        bad = probe_bad(root) if kind in PROBE_KINDS else {}
+        if not bad:
+            return {}
+        if loaded is None:
+            from umwayi import agents
+            loaded = agents.load(Path(root))
+        return {a.name: bad[c] for a in loaded for c in (clienable.cli_of(a.platform, getattr(a, "provider", None)),) if c in bad}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def probe_skip_lines(root, kind, names=None, loaded=None) -> list:
+    """G-0724c: one fixed line per skipped seat, said once per slice (`_said_in_slice`): `Seat u-vibe is skipped as tester: probe not passed (silent)`.
+    `names` limits it to the agents of the draw. Never raises."""
+    try:
+        gone = probe_gone(root, kind, loaded)
+        pick = [n for n in (names if names is not None else gone) if n in gone]
+        return _said_in_slice(root, [PROBE_LINE % (n, kind, gone[n]) for n in dict.fromkeys(pick)])
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def draw_gone(root, kind, now=None, loaded=None) -> set:
     """G-0707a (E37-13, L1): the ONE decider of who is left out of a draw of `kind` (builder, tester, guide, judge): usage limits (`out_today`), a
     platform at its usage limit (`platform_limited`), agents cooling or not ready (`cooling`), unproven guides of the day (`guides_blocked`, guide
@@ -313,6 +383,7 @@ def draw_gone(root, kind, now=None, loaded=None) -> set:
         gone |= cooling(root, now)  # G-0575: every role
         gone |= platform_limited(root, loaded, now)  # G-0705k (E37-13)
         gone |= route_paused_names(root, now)  # G-0706a (NEW-A-01)
+        gone |= set(probe_gone(root, kind, loaded))  # G-0724c: a read only seat is not given to a helper whose judge probe did not pass in this slice
         return gone
     except Exception:  # noqa: BLE001
         return set()

@@ -93,11 +93,13 @@ def line_for(cli, ok, word, raw, nonce=NONCE) -> tuple:
     return "silent", LINE_SILENT % (cli, verdictwhy.why_not(reply, nonce) or "no_tag_line")
 
 
-def step(out, clis, found_of, argv_of, ask, now, left_s, prompt, unfit=()) -> dict:
+def step(out, clis, found_of, argv_of, ask, now, left_s, prompt, unfit=(), record=None) -> dict:
     """One probe turn for each helper of JUDGES that is in `clis`, in the fixed order. `found_of(cli)` is its program (or None: no
     line), `argv_of(cli, found, prompt)` its turn command, `ask(cli, argv)` runs it as the project user and gives `(ok, word, text)`.
     A helper in `unfit` (its session probe did not work) is named and not asked. After `left_s` seconds every helper not yet asked
-    gets one fixed line. A fault in one helper never stops the others. Returns the counts, with the number of turns asked."""
+    gets one fixed line. A fault in one helper never stops the others. Returns the counts, with the number of turns asked.
+    G-0724c: `record(cli, kind, word)` (when given) is told the outcome of each helper asked, `kind` ok, silent or failed and `word` the fixed word
+    of its line, so a seat is not drawn for a helper whose probe did not pass in this slice (`roleseats.probe_gone`)."""
     counts = {"ok": 0, "silent": 0, "failed": 0, "turns": 0}
     started = now()
     for cli in JUDGES:
@@ -128,5 +130,10 @@ def step(out, clis, found_of, argv_of, ask, now, left_s, prompt, unfit=()) -> di
             kind, line = "failed", LINE_FAILED % (cli, "fault")
         counts[kind] += 1
         out(line)
+        if record is not None:
+            try:
+                record(cli, kind, line[line.rindex("(") + 1:-1].split(" ", 1)[-1] if kind != "ok" and "(" in line else "")
+            except Exception:  # noqa: BLE001  the record never stops the probe
+                pass
     out(SUMMARY % (counts["ok"], counts["silent"], counts["failed"]))
     return counts

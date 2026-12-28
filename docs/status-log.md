@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-28 | 596 | G-0724c, Q-1813 and Q-1805. A vibe session is made again in the folder of the run (`vibe` in `FOLDER_PLATFORMS`). The judge probe records its outcome per slice (`.umwayi/judge-probe.json`); a tester, guide or judge seat is not drawn for a helper whose probe did not pass in this slice, with one line per slice. Live lines: `Seat u-vibe is skipped as tester: probe not passed (WORD)` and `Judge probe: vibe ...`. Q-1805 is an open question. | `tests/test_g0724c_seats.py`; fakes only. Research: [research-g0724c.md](research-g0724c.md). |
 | 2026-12-28 | 594 | Dead code scan ignores docs lines that call a missing path dropped or not built. | tests.test_g0505_scan_dead (20) |
 | 2026-12-28 | 593 | The audit row title for an unfinished goal now shows the stop cause of each unmerged task right after its state | python3 -m unittest tests.test_g0687h_auditor passes (20 tests) |
 | 2026-12-28 | 592 | The aged-row sweep closes a gap_rows_blocked row whose named task is merged or dropped. | tests.test_g0728_blocked_aged (4 tests) |

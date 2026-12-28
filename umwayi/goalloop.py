@@ -2849,6 +2849,8 @@ def _guide_turn(ctx, g, environ=None):
             last, last_words = sg["guide"], (sg.get("guide_model") or "", sg.get("guide_effort") or "")
         for line in roleseats.skip_lines(ctx.root, names, environ=environ):  # G-0575: the readiness record, said once per draw
             ctx.say(line)
+        for line in roleseats.probe_skip_lines(ctx.root, "guide", names):  # G-0724c: a guide whose judge probe did not pass in this slice
+            ctx.say(line)
         none = roleseats.none_line(ctx.root, "guide", names)
         if none:
             ctx.say(none)

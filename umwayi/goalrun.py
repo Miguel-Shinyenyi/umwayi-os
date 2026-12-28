@@ -4680,6 +4680,8 @@ class _Run:
         for line in roleseats.skip_lines(self.root, [a.name for a in loaded], now=now):  # G-0585: a switched off CLI is said once per draw (and never drawn: `eligible`)
             if roleseats.LINE_OFF_WHY in line:  # G-0686d: the words now carry who switched it off after them
                 self.say(line)
+        for line in roleseats.probe_skip_lines(self.root, "guide" if role in ("guide", "check") else role, [a.name for a in loaded], loaded):  # G-0724c: a seat whose judge probe did not pass is said once per slice
+            self.say(line)
         for name in roleseats.eligible(self.root, "guide" if role in ("guide", "check") else role, now=now):  # G-0710c: the env clock, as the marks were written
             other = agents.find(loaded, name)
             if name == agent or name in keep:

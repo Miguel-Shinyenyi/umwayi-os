@@ -1316,6 +1316,8 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
     from deploy import judgelimit, judgeslice
     from umwayi import roleseats as _rs
     gone = judgelimit.out_today(root) | _rs.draw_gone(root, "judge") | judgeslice.out_slice(root) | judgeprime.hold_due(root, names, out=_say_line)  # G-0707a: the one bench decider (platform limit, route pause); G-0446: a judge at its usage limit today is not drawn; G-0453: nor one that is out for the slice; G-0618: nor one held out after a refusal
+    for _line in _rs.probe_skip_lines(root, "judge", names):  # G-0724c: a judge whose probe did not pass in this slice is said once
+        _say_line(_line)
     gone = gone | judgeslice.silent_on(root, key)  # G-0715j (E41-02, E41-03): a judge silent on this subject in this slice is not seated on it again
     off = switched_off(root, names)  # G-0557: a row whose own switch is off is not drawn
     try:  # G-0647 (e2e29: u-droid was drawn right after its probe said not signed in): an agent with a live readiness mark is not drawn
