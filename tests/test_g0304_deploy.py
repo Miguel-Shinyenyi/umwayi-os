@@ -175,12 +175,10 @@ class SignInCheckTests(unittest.TestCase):
 class WorkflowTests(unittest.TestCase):
     def test_it_never_runs_on_a_pull_request(self):
         on = re.search(r"^on:\n((?:  .*\n)+)", CODE, re.M).group(1)
-        self.assertEqual(re.findall(r"^  (\w+):", on, re.M), ["workflow_run", "workflow_dispatch"])
+        self.assertEqual(re.findall(r"^  (\w+):", on, re.M), ["schedule", "workflow_dispatch"])
         self.assertNotIn("pull_request", CODE)
-        self.assertIn("workflows: [tests]", CODE)
-        self.assertIn("branches: [main]", CODE)
-        self.assertIn("github.event.workflow_run.conclusion == 'success'", CODE)
-        self.assertIn("github.event.workflow_run.event == 'push'", CODE)
+        self.assertNotIn("workflow_run", CODE)
+        self.assertIn('- cron: "0 0 * * *"', CODE)
 
     def test_every_action_is_pinned_by_a_full_commit_sha(self):
         uses = re.findall(r"^\s*-?\s*uses:\s*(\S+)", CODE, re.M)
