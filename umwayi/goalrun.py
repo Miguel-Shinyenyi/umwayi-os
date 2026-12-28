@@ -1866,7 +1866,7 @@ def cannot_commit_itself(agent) -> bool:
 
 
 def builder_prompt(packet, goal, task, branch, date, nonce, mode="", rules=(), supervisor_commits=False, own=None,
-                 test_command=None, pins=()):
+                 test_command=None, pins=(), slice_text=""):
     default = gp.own_files(goal, task)
     own = default if own is None else tuple(own)
     status = own[0] if len(own) >= 1 else None
@@ -1891,7 +1891,7 @@ def builder_prompt(packet, goal, task, branch, date, nonce, mode="", rules=(), s
         if limits is not None:
             lines += [_LIMITS_FORMAT.format(limits=limits).rstrip("\n")]
     from umwayi import pinning  # G-0687a: the tests that pin the task's files, named, with the line that matches
-    lines += [s for s in (pinning.builder_section(pins),) if s]
+    lines += [s for s in (pinning.builder_section(pins), slice_text) if s]  # G-0416: the code map of the named files, depth 1
     lines += [_builder_test_scope(test_command), BUILDER_ONE_COMMAND, BUILDER_NO_CHAIN, diligence.block("builder").rstrip("\n"),
               "Write no em dash. When you are done, stop.", "Nonce: " + nonce]
     return "\n".join(lines) + "\n"
@@ -5589,12 +5589,12 @@ class _Run:
         prompt = builder_prompt(self.packet, self.goal, self.task, self.branch, e.when(), nonce,
                                 mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
                                 rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(),
-                                own=self.own, test_command=_project_command(self.root), pins=self.prompt_pins())
+                                own=self.own, test_command=_project_command(self.root), pins=self.prompt_pins(), slice_text=self.task_slice())
         prompt = self.with_research(prompt, last=True)  # G-0657: the stored research next to the brief; a builder is not refused for sources
         self.__dict__.setdefault("_redo_prompt", {})["builder"] = lambda: self.with_research(builder_prompt(  # G-0531: the same brief for a helper that takes over
             self.packet, self.goal, self.task, self.branch, e.when(), nonce, mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
             rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(), own=self.own, test_command=_project_command(self.root),
-            pins=self.prompt_pins()))
+            pins=self.prompt_pins(), slice_text=self.task_slice()))
         self.say(f"Goal {self.goal} task {self.task}: " + orient.LINE_OPTIONS % "builder")  # G-0716m
         prompt = giveup.ensure_exit(prompt)  # G-0716m: a restriction in the brief never goes out without its exit path
         self.say(f"Goal {self.goal} task {self.task}: " + giveup.LINE_BRIEF % "of the task card")
@@ -5688,6 +5688,13 @@ class _Run:
         the WIP commit."""
         files = tuple(self.packet.files)
         return files + tuple(p for p in self.allowed_tests() if p not in files)
+
+    def task_slice(self):
+        """G-0416: the code map slice (purpose, imports, imported_by) of the files the packet names, for the builder prompt; "" when none."""
+        try:
+            return orient.task_slice(self.root, tuple(self.packet.files))
+        except Exception:  # noqa: BLE001
+            return ""
 
     def prompt_pins(self):
         """G-0714a: the file pins of the task and, for a try that has work on its branch, the text pins of that work, for the builder prompt."""
@@ -7619,7 +7626,7 @@ def fix_data(fix):
 
 
 def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", rules=(), supervisor_commits=False,
-                       past=(), own=None, test_command=None, outside_patch=None, reverted=None, carry="", pins=(), blocks=(), editable=(), siblings=()):
+                       past=(), own=None, test_command=None, outside_patch=None, reverted=None, carry="", pins=(), blocks=(), editable=(), siblings=(), slice_text=""):
     """The builder prompt of a fix try: the task's builder prompt for the fix packet, then the fix lines, the short
     block about the earlier failed tries of this task (muse try 5, step 2) and the failing names as one line of JSON
     between two marks, said to be data and not instructions, then the nonce line. `past` is `goalfix.earlier_failures`
@@ -7628,7 +7635,7 @@ def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", ru
     cause and path, never from the owner's why file, with the sentence that the earlier try was refused for this and
     the plain word that the refused commit is still on the branch and must be corrected by a new commit."""
     head = builder_prompt(packet, goal, task, branch, date, nonce, mode=mode, rules=rules,
-                          supervisor_commits=supervisor_commits, own=own, test_command=test_command, pins=pins)  # G-0687e (item 4): the same pin section as a task prompt
+                          supervisor_commits=supervisor_commits, own=own, test_command=test_command, pins=pins, slice_text=slice_text)  # G-0687e (item 4): the same pin section as a task prompt
     head = head[:-len("Nonce: " + nonce + "\n")]
     history = gf.history_lines(past, fix.get("checks") or (), packet.checks, packet.files)
     refused = gf.refusal_lines(past)
@@ -8804,12 +8811,12 @@ class _FixRun(_Run):
                                     rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(),
                                     past=self.fix_past(), blocks=self.fix_blocks(), own=self.own, test_command=_project_command(self.root),
                                     outside_patch=getattr(self, "outside_patch", None),
-                                    reverted=getattr(self, "reverted_out", None), carry=self.fix_carry(), pins=self.fix_pins(), editable=_allowed_of(self), siblings=self.fix_sibling_lines())
+                                    reverted=getattr(self, "reverted_out", None), carry=self.fix_carry(), pins=self.fix_pins(), editable=_allowed_of(self), siblings=self.fix_sibling_lines(), slice_text=self.task_slice())
         self.__dict__.setdefault("_redo_prompt", {})["builder"] = lambda: fix_builder_prompt(  # G-0531
             self.packet, self.fix, self.goal, self.task, self.branch, e.when(), nonce, mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
             rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(), past=self.fix_past(), blocks=self.fix_blocks(), own=self.own,
             test_command=_project_command(self.root), outside_patch=getattr(self, "outside_patch", None),
-            reverted=getattr(self, "reverted_out", None), carry=self.__dict__.get("_fix_carry", ""), pins=self.fix_pins(), editable=_allowed_of(self), siblings=self.fix_sibling_lines())
+            reverted=getattr(self, "reverted_out", None), carry=self.__dict__.get("_fix_carry", ""), pins=self.fix_pins(), editable=_allowed_of(self), siblings=self.fix_sibling_lines(), slice_text=self.task_slice())
         res = self.start_role("builder", prompt)
         self.after_stop("builder", res)
         self.after_block(res)
