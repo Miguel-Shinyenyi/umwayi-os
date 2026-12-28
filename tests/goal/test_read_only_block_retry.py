@@ -160,6 +160,28 @@ class ReadOnlyRetryTests(rs.RunCase):
         self.assertTrue(gl.close_satisfied(self.ctx(), goal, T1))
         self.assertEqual((self.record(goal)["state"], self.record(goal)["reason"]), ("merged", "observed"))
 
+    def test_a_blocked_build_with_uncommitted_work_is_not_closed_as_already_done(self):
+        (self.root / "tests").mkdir(exist_ok=True)
+        (self.root / "tests" / "test_piece1.py").write_text(
+            "import unittest\n\n\nclass Piece1Test(unittest.TestCase):\n    def test_piece1(self):\n        self.assertEqual(1 + 1, 2)\n",
+            encoding="utf-8")
+        (self.root / "umwayi" / "piece1.py").write_text("x = 1\n", encoding="utf-8")
+        rs.git(self.root, "add", "tests/test_piece1.py", "umwayi/piece1.py")
+        rs.git(self.root, "commit", "-q", "-m", "the files of the task are already there")
+        plan = {"tasks": [{"goal": "Do the numbered piece of work number 1 now.", "context": ["umwayi/notes.md"],
+                           "checks": ["python3 -m unittest tests.test_piece1 passes"], "size": 40,
+                           "files": ["umwayi/piece1.py", "tests/test_piece1.py"]}]}
+        goal = self.started()
+        gs.record_plan(self.root, goal, gp.parse_plan(json.dumps(plan).encode("utf-8")), "claude-guide",
+                       when=self.when, now=self.clock())
+        gs.approve_plan(self.root, goal, builder="claude-build", tester="kiro-test", guide="claude-guide", model="sonnet",
+                        effort="high", task_budget_uu=30, goal_budget_uu=100, per_day=500, when=self.when, now=self.clock())
+        steps = [{"write": "umwayi/piece1.py", "text": "x = 2\n"}, {"hook": BASH_LS, "exit_if_blocked": 2}]
+        out = self.run_task(goal, T1, [{"steps": steps, "spend": 2}])
+        self.assertEqual((out.exit, out.state, out.reason, out.word), (2, "failed", "builder", "tool_blocked_by_rule"))
+        self.assertEqual(self.children.started(), 1, "the uncommitted work keeps the task for a fix try")
+        self.assertFalse(gl.close_satisfied(self.ctx(), goal, T1))
+
 
 class LoopStartsTheFixTryTests(cs.CmdCase):
     def setUp(self):

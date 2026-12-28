@@ -5412,11 +5412,11 @@ class _Run:
                     recommendation=block_recommendation(self.goal, self.task, b, *self.builder_words()))
 
     def read_only_satisfied(self):
-        """G-M0196: True when the task is already satisfied although its builder was blocked on a read-only call: every plain
-        file the task lists is in the worktree and every check umwayi can run itself passes on the tree as it is, and at
-        least one ran. Anything unreadable is False. Never raises."""
+        """G-M0196: True when the task is already satisfied although its builder was blocked on a read-only call: the tree
+        is clean, every plain file the task lists is in the worktree and every check umwayi can run itself passes on the
+        tree as it is, and at least one ran. Anything unreadable is False. Never raises."""
         try:
-            if self.worktree is None:
+            if self.worktree is None or GIT.status(self.root, self.worktree):
                 return False
             if not already_done([], self.packet.files, self.own, self.worktree):
                 return False
