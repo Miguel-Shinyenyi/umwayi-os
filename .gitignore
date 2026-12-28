@@ -43,6 +43,8 @@ outbox/
 .umwayi/provenance/
 # G-0631: the panel's backups of what it changed, kept 30 days (umwayi/panelbackup.py)
 .umwayi/panel-backups/
+# N-03 (guide G-0418 note 3): the code map `umwayi map build` and the first slice request write; a derived file, never in a pull request
+.umwayi/code-map.json
 # E47-03: crash reports of an unexpected error (frames only, mode 0600), a diagnostic and not code
 .umwayi/crashes/
 root/
