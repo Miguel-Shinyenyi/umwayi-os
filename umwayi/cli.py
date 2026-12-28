@@ -41,6 +41,7 @@ import json
 import re
 import os
 import sys
+import traceback
 from datetime import date
 from pathlib import Path
 
@@ -2046,6 +2047,7 @@ def main(argv: list[str] | None = None, out=None) -> int:
         args = parser.parse_args(argv)
     except SystemExit as e:
         return e.code if isinstance(e.code, int) else EXIT_USAGE
+    _RUN_NOW["argv"], _RUN_NOW["root"] = (list(argv) if argv is not None else None), args.root
     try:
         if args.command == "check":
             return _cmd_check(args, out)
@@ -2162,26 +2164,102 @@ def main(argv: list[str] | None = None, out=None) -> int:
         return EXIT_ERROR
     except OSError as e:
         if e.errno != errno.ENAMETOOLONG:
-            return _crashed(e)
+            return _crashed(e, argv, args.root)
         # S.2: a path argument longer than the system allows is a usage error, not a crash; the path is not printed
         sys.stderr.write("umwayi: error: a path is longer than this system allows. Nothing was changed.\n")
         return EXIT_USAGE
     except (Exception, KeyboardInterrupt) as e:
-        return _crashed(e)
+        return _crashed(e, argv, args.root)
     parser.print_usage(sys.stderr)
     return EXIT_USAGE
 
 
-def _crashed(e: BaseException) -> int:
-    """An unexpected error: exit 2, like No. Never print the message: it may hold file content or a secret. The type
-    name is enough to start."""
+_RUN_NOW: dict = {"argv": None, "root": None}  # Q-1784: what main() was called with, for a crash raised inside a command handler
+_CRASH_WORD = re.compile(r"^[a-z][a-z-]{0,20}$")
+
+
+def _crash_words(argv) -> str:
+    """Q-1784: the first two command words, for the crash line. Only plain lower case words; `--root` and its value are skipped;
+    a path, an id, a note or any other value is never printed."""
+    items = list(sys.argv[1:] if argv is None else argv)
+    words, skip = [], False
+    for a in items:
+        if skip:
+            skip = False
+            continue
+        if a == "--root":
+            skip = True
+            continue
+        if isinstance(a, str) and a.startswith("-"):
+            continue
+        words.append(a)
+    return " ".join(w for w in words[:2] if isinstance(w, str) and _CRASH_WORD.match(w))
+
+
+def _crash_frames(e: BaseException):
+    """(basename, line, function, inside) for each frame of the traceback; `inside` is true for a file of the umwayi or deploy package."""
+    here = Path(__file__).resolve().parent
+    pkgs = (here, here.parent / "deploy")
+    out = []
+    for fs in traceback.extract_tb(e.__traceback__):
+        try:
+            inside = any(Path(fs.filename).resolve().is_relative_to(p) for p in pkgs)
+        except (OSError, ValueError):
+            inside = False
+        out.append((os.path.basename(fs.filename), fs.lineno, fs.name, inside))
+    return out
+
+
+def _crash_file(e: BaseException, frames, root) -> str:
+    """Q-1784: the traceback of a crash, frames only (no message, no source line, no local), each line through the secret filter of
+    scribe.clean_line, in `.umwayi/crashes/<UTC>-<pid>.txt` (mode 0600). Returns the relative name, or "" when nothing was written."""
+    from datetime import datetime, timezone
+
+    from umwayi import scribe
+    base = Path(root)
+    if not base.is_dir():
+        return ""
+    now = datetime.now(timezone.utc)
+    rel = f".umwayi/crashes/{now.strftime('%Y%m%dT%H%M%SZ')}-{os.getpid()}.txt"
+    lines = [f"crash {now.strftime('%Y-%m-%dT%H:%M:%SZ')} pid {os.getpid()} {type(e).__name__}"]
+    for name, no, func, _inside in frames:
+        lines.append(scribe.clean_line(f"{name}:{no} {func}") or "(frame hidden by the secret filter)")
+    target = base / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    return rel
+
+
+def _crashed(e: BaseException, argv=None, root=None) -> int:
+    """An unexpected error: exit 2, like No. Never print the message: it may hold file content or a secret. Q-1784: the line names
+    the type, the innermost frame in the umwayi or deploy package (file name, line, function) and the command words, so the crash
+    can be found; the full frames go to a private file under the root."""
     try:
+        argv = _RUN_NOW["argv"] if argv is None else argv
+        root = _RUN_NOW["root"] if root is None else root
+        frames = _crash_frames(e)
+        inner = [f for f in frames if f[3]]
+        where = f" in {inner[-1][0]}:{inner[-1][1]} {inner[-1][2]}" if inner else ""
+        words = _crash_words(argv)
+        cmd = f" while running {words}" if words else ""
+        note = ""
+        if root is not None:
+            try:
+                rel = _crash_file(e, frames, root)
+                note = f" Frames saved in {rel}." if rel else ""
+            except Exception:
+                note = ""
         sys.stderr.write(
-            f"umwayi: stopped by an unexpected error ({type(e).__name__}). Exit {EXIT_CRASH}. "
+            f"umwayi: stopped by an unexpected error ({type(e).__name__}){where}{cmd}. Exit {EXIT_CRASH}.{note} "
             "Check 'umwayi logbook verify' and the files this command works on.\n"
         )
     except Exception:
-        pass
+        try:
+            sys.stderr.write(f"umwayi: stopped by an unexpected error ({type(e).__name__}). Exit {EXIT_CRASH}.\n")
+        except Exception:
+            pass
     return EXIT_CRASH
 
 

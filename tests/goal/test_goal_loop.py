@@ -9,6 +9,9 @@ it must never do.
 import contextlib
 import inspect
 import io
+import os
+import re
+import stat
 import subprocess
 import sys
 import unittest
@@ -386,6 +389,39 @@ class ExitCodeTests(LoopCase):
             code = cli.main(["--root", str(self.root), "goal", "loop", goal], out=out)
         self.assertEqual(code, 2)
         self.assertNotIn("SECRET-TEXT", err.getvalue() + out.getvalue())
+
+    def crash_in_run_task(self):
+        goal = self.g_ready(1)
+        err = io.StringIO()
+        boom = AttributeError("'NoneType' object has no attribute 'secret_marker_x'")
+        with mock.patch.object(gr, "run_task", side_effect=boom), \
+                mock.patch.object(gr, "observe_merges", lambda env, g: []), mock.patch.object(sys, "stderr", err):
+            code = cli.main(["--root", str(self.root), "goal", "loop", goal], out=io.StringIO())
+        return code, err.getvalue()
+
+    def test_q1784_a_crash_line_names_the_frame_and_the_command_but_not_the_message(self):
+        code, err = self.crash_in_run_task()
+        self.assertEqual(code, 2)
+        self.assertIn("stopped by an unexpected error (AttributeError)", err)
+        self.assertRegex(err, r"in goalrun\.py:\d+ \w+")
+        self.assertIn("while running goal loop", err)
+        self.assertNotIn("secret_marker_x", err)
+        self.assertNotIn(str(self.root), err)
+        self.assertNotIn(os.path.expanduser("~"), err)
+
+    def test_q1784_the_crash_file_is_private_holds_frames_and_passes_the_secret_filter(self):
+        from umwayi import scribe
+        code, err = self.crash_in_run_task()
+        m = re.search(r"Frames saved in (\.umwayi/crashes/\S+\.txt)\.", err)
+        self.assertIsNotNone(m, err)
+        path = self.root / m.group(1)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        text = path.read_text()
+        self.assertRegex(text, r"goalrun\.py:\d+ ")
+        self.assertNotIn("secret_marker_x", text)
+        self.assertNotIn(str(self.root), text)
+        for line in text.splitlines():
+            self.assertEqual(scribe.clean_line(line), line)
 
     def test_a_loop_held_by_the_goal_lock_waits_and_does_not_end_with_1(self):
         goal = self.g_ready(1)
