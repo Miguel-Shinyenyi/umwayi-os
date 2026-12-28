@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from deploy import driver, panelstep, rootstate, shadow
+from deploy import driver, notify, panelstep, rootstate, shadow, votepool
 from tests import test_deploy_driver as base
 from umwayi import goalstate as gs, logbook
 
@@ -25,7 +25,8 @@ class Wired(base.Case):
 
     def setUp(self):
         super().setUp()
-        self.d = self.driver(dataclasses.replace(base.PROJECT, panel=NAMES))
+        # Two plan votes run side by side by default (deploy/votepool.py), so `plan` was called in a racing order. One worker keeps the order.
+        self.d = self.driver(dataclasses.replace(base.PROJECT, panel=NAMES), environ={notify.TOPIC_ENV: base.TOPIC, votepool.ENV: "1"})
         self.home.mkdir(parents=True, exist_ok=True)
         self.plans = ["G-0059", "G-0060"]
         state = lambda *a, **k: rootstate.RootState(False, 0, (), {}, tuple(self.plans), {})  # noqa: E731
