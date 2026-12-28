@@ -119,6 +119,8 @@ class ModeTests(Base):
     def expected(self, label: str, umask: int, is_dir: bool) -> int:
         if label in PRIVATE:
             return PRIVATE[label]
+        if label.startswith(".umwayi/crashes/") and not is_dir:
+            return 0o600  # E47-03: a crash report holds frames of the code, so it is private whatever the umask
         if label.startswith("units/"):
             return 0o644
         return (0o777 if is_dir else 0o666) & ~umask

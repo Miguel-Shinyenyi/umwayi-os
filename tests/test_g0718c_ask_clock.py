@@ -168,9 +168,6 @@ class DriverMarksTests(unittest.TestCase):
         self.assertEqual(askclock.paused_s(root, 0, now[0] + 1), 8 * H)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class PauseCapTests(GoalCase):
     """G-0719b (guide G-0413 note 2): one pause is capped, and the paused time is said in the slice end line."""
@@ -219,3 +216,7 @@ class PauseCapTests(GoalCase):
         self.assertTrue(any("counted for 24 h only" in x for x in said), said)
         driver.Driver.say_end_lines(d)
         self.assertTrue(any("Ask clock: paused 24 h at the start of this slice" in x for x in said), said)
+
+
+if __name__ == "__main__":
+    unittest.main()
