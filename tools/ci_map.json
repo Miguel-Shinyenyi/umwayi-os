@@ -939,6 +939,7 @@
   "tests/test_loop_guide_turn.py": ["umwayi.json"],
   "tests/test_loop_ready_draft.py": ["umwayi.json"],
   "tests/test_loop_repair_first.py": ["umwayi.json"],
+  "tests/test_m0306_idle_lane.py": [],
   "tests/test_memory.py": [],
   "tests/test_merge_main.py": [".kiro", "docs", "docs-parts", "tools", "ui"],
   "tests/test_merge_main_b.py": ["tools"],
