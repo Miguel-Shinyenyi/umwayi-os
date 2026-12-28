@@ -72,8 +72,10 @@ def grade(views):
             bad = []
             for tid, t in tasks:
                 if t.state != "merged":
-                    why = ", %s" % t.cause if t.cause else ""
-                    bad.append("%s %s%s" % (tid, t.state, why))
+                    if t.cause:
+                        bad.append("%s %s, %s" % (tid, t.state, t.cause))
+                    else:
+                        bad.append("%s %s" % (tid, t.state))
             partial["goal %s" % goal] = "%s goal %s is not done (%s): plan the missing work" % (PREFIX, goal, ", ".join(bad[:4]))
     return done, partial, blocked
 
