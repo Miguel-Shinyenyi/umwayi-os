@@ -653,6 +653,11 @@
    "seconds": 4.8,
    "shard": 8
   },
+  "tests/goal/test_loop_wake_and_ids.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 2
+  },
   "tests/goal/test_merge_all_goals.py": {
    "seconds": 0.3,
    "shard": 4
@@ -1614,6 +1619,11 @@
   "tests/test_g0416_grow_resume.py": {
    "seconds": 0.3,
    "shard": 10
+  },
+  "tests/test_g0416_task_slice.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 2
   },
   "tests/test_g0417_judge_probe.py": {
    "seconds": 0.2,
@@ -3537,6 +3547,11 @@
    "seconds": 6.1,
    "shard": 6
   },
+  "tests/test_g0724d_pin_checker.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 2
+  },
   "tests/test_g0724d_task_retries.py": {
    "estimated": true,
    "seconds": 6.1,
@@ -3546,6 +3561,11 @@
    "estimated": true,
    "seconds": 6.1,
    "shard": 9
+  },
+  "tests/test_g0725a_pipeline_end.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 2
   },
   "tests/test_g0728_blocked_aged.py": {
    "estimated": true,
@@ -3675,6 +3695,26 @@
   "tests/test_goalpush_worktree.py": {
    "seconds": 1.3,
    "shard": 10
+  },
+  "tests/test_h02b_panel_decisions.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 2
+  },
+  "tests/test_h03b_driver_time.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 1
+  },
+  "tests/test_h04_cap_grace_restart.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 3
+  },
+  "tests/test_h06_blockers.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 4
   },
   "tests/test_helpers.py": {
    "seconds": 3.3,

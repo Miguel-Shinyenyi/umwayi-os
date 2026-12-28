@@ -1866,7 +1866,7 @@ def cannot_commit_itself(agent) -> bool:
 
 
 def builder_prompt(packet, goal, task, branch, date, nonce, mode="", rules=(), supervisor_commits=False, own=None,
-                 test_command=None, pins=()):
+                 test_command=None, pins=(), slice_text=""):
     default = gp.own_files(goal, task)
     own = default if own is None else tuple(own)
     status = own[0] if len(own) >= 1 else None
@@ -1891,7 +1891,7 @@ def builder_prompt(packet, goal, task, branch, date, nonce, mode="", rules=(), s
         if limits is not None:
             lines += [_LIMITS_FORMAT.format(limits=limits).rstrip("\n")]
     from umwayi import pinning  # G-0687a: the tests that pin the task's files, named, with the line that matches
-    lines += [s for s in (pinning.builder_section(pins),) if s]
+    lines += [s for s in (pinning.builder_section(pins), slice_text) if s]  # G-0416: the code map of the named files, depth 1
     lines += [_builder_test_scope(test_command), BUILDER_ONE_COMMAND, BUILDER_NO_CHAIN, diligence.block("builder").rstrip("\n"),
               "Write no em dash. When you are done, stop.", "Nonce: " + nonce]
     return "\n".join(lines) + "\n"
@@ -3323,7 +3323,7 @@ def proxy_400(reader):
     try:
         lines = [str(x).strip() for x in (list(getattr(reader, "out", None) or []) + list(getattr(reader, "tail", None) or [])
                                           + list(getattr(reader, "err_tail", None) or []))]
-        hits = [t for t in lines[-20:] if _PROXY_400.search(t)]  # the last lines only: an older 400 that the helper got past is not the cause of the end
+        hits = [t for t in lines[-20:] if _PROXY_400.search(t) or aiderbedrock._AIDER_SIZE.search(t)]  # H04 (Q-1827): Aider's own size error line counts too; the last lines only: an older 400 that the helper got past is not the cause of the end
         if not hits:
             return None
         text = next((t for t in reversed(hits) if "upstream error 400" in t), hits[-1])
@@ -5589,12 +5589,12 @@ class _Run:
         prompt = builder_prompt(self.packet, self.goal, self.task, self.branch, e.when(), nonce,
                                 mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
                                 rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(),
-                                own=self.own, test_command=_project_command(self.root), pins=self.prompt_pins())
+                                own=self.own, test_command=_project_command(self.root), pins=self.prompt_pins(), slice_text=self.task_slice())
         prompt = self.with_research(prompt, last=True)  # G-0657: the stored research next to the brief; a builder is not refused for sources
         self.__dict__.setdefault("_redo_prompt", {})["builder"] = lambda: self.with_research(builder_prompt(  # G-0531: the same brief for a helper that takes over
             self.packet, self.goal, self.task, self.branch, e.when(), nonce, mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
             rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(), own=self.own, test_command=_project_command(self.root),
-            pins=self.prompt_pins()))
+            pins=self.prompt_pins(), slice_text=self.task_slice()))
         self.say(f"Goal {self.goal} task {self.task}: " + orient.LINE_OPTIONS % "builder")  # G-0716m
         prompt = giveup.ensure_exit(prompt)  # G-0716m: a restriction in the brief never goes out without its exit path
         self.say(f"Goal {self.goal} task {self.task}: " + giveup.LINE_BRIEF % "of the task card")
@@ -5688,6 +5688,13 @@ class _Run:
         the WIP commit."""
         files = tuple(self.packet.files)
         return files + tuple(p for p in self.allowed_tests() if p not in files)
+
+    def task_slice(self):
+        """G-0416: the code map slice (purpose, imports, imported_by) of the files the packet names, for the builder prompt; "" when none."""
+        try:
+            return orient.task_slice(self.root, tuple(self.packet.files))
+        except Exception:  # noqa: BLE001
+            return ""
 
     def prompt_pins(self):
         """G-0714a: the file pins of the task and, for a try that has work on its branch, the text pins of that work, for the builder prompt."""
@@ -6313,11 +6320,28 @@ class _Run:
                 from umwayi import roleseats
                 roleseats.mark_out(root, name, until=int(time.time()) + HARD_FAULT_S)
                 self.no_change_swap = True  # R2-02: a fix try that ends this way is not counted; the next one draws another builder
+                word = _Run.aider_no_change(self, res) if code == 0 else None  # H04 (Q-1827, E49-21): an Aider run that exited 0 gets a cause word, not `printed no change`
                 self.say(f"Goal {self.goal} task {self.task}: builder {name} made no change at all, so it is out as a builder for the "
-                         f"next {HARD_FAULT_S // 3600} hours. Cause: the run ended with exit code {code if code is not None else 'none'} after {int(seconds)} s and "
-                         f"{'printed no line of its own' if not _helper_last_words(res.reader) else 'printed no change'}; a session line of umwayi is not the cause.")  # G-0716p (E42-35)
+                         f"next {HARD_FAULT_S // 3600} hours. Cause: " + (f"{word[0]}: {word[1]}" if word else
+                         f"the run ended with exit code {code if code is not None else 'none'} after {int(seconds)} s and "
+                         f"{'printed no line of its own' if not _helper_last_words(res.reader) else 'printed no change'}") + "; a session line of umwayi is not the cause.")  # G-0716p (E42-35)
+                if word:
+                    self.keep_why([f"no change cause {word[0]}: {word[1]}"])
         except Exception:  # noqa: BLE001  a note never changes a run
             pass
+
+    def aider_no_change(self, res):
+        """H04 (Q-1827): `(cause word, sentence)` of an Aider builder run that exited 0 and changed nothing (`aiderbedrock.no_change_cause`), or None when the builder is
+        not on the Aider route or the output cannot be read. Never raises."""
+        try:
+            a = agents.find(agents.load(self.root), self.builder_now())
+            if getattr(a, "platform", None) != "bedrock-aider":
+                return None
+            r = res.reader
+            text = "\n".join(str(x) for x in list(getattr(r, "out", None) or []) + list(getattr(r, "tail", None) or []) + list(getattr(r, "err_tail", None) or []))
+            return aiderbedrock.no_change_cause(text)
+        except Exception:  # noqa: BLE001
+            return None
 
     def bench_denied_builder(self):
         """G-0679c (RC12): a builder that ended `helper_denied` is out for HARD_FAULT_S (4 hours, as a builder that changed nothing) through the readiness mark (`roleseats.mark_out`), so the next fix try draws another builder. One fixed line. The allow flag stays the owner's decision, and
@@ -6454,6 +6478,7 @@ class _Run:
             found = goalcommit.reverted_main_work(self.root, self.worktree, self.base, GIT.head(self.root, self.worktree))
         except Exception:  # noqa: BLE001  a doubt does not block
             return
+        found = [(p, why) for p, why in found or [] if not gp.declared_removed(getattr(self, "packet", None), p)]  # G-0724d (Q-1834): the plan names this delete
         if found:
             shown = ", ".join(f"{p} (main: {why})" for p, why in found[:3])
             line = f"Goal {self.goal} task {self.task}: the branch reverts work that was merged into main after its base: {shown}. It is not published."
@@ -7018,7 +7043,7 @@ class _Run:
         if res is None or self.check_again(res):
             self.say(f"Goal {self.goal} task {self.task}: the guide's check is run again, after the tester.")
             return self.check_run()
-        value = self.check_read(res, box["nonce"], box["before"])
+        value = self.check_read(res, box["nonce"], box["before"], again=lambda: self.check_ask(None))
         if value[0] == "accept":
             # The owner, 2026-12-13: the guide sees the tester's evidence at the end. Its accept was given without it,
             # so it reads the verdicts and the evidence now and gives its final answer, which replaces the first. A
@@ -7042,15 +7067,16 @@ class _Run:
         except Exception:  # noqa: BLE001  a tester then runs as before
             return False
 
-    def reread_wanted(self, word):
+    def reread_wanted(self, word, who="tester"):
         """G-0724d (Q-1819, e2e49 G-M0170 T-01: two builder runs of 268 s and 173 s ended result_unparsed): the tester's answer cannot be read, but
         the worktree holds the builder's commit, clean, inside the task's files. That work is not thrown away: one more read, once per run, says
         one line. True when the tester is to be asked again."""
-        if getattr(self, "_reread_done", False) or not self.worktree_outcome_ok():
+        flag = "_reread_done" if who == "tester" else f"_reread_done_{who}"  # G-0724d (Q-1833): the guide's check has its own one re-read
+        if getattr(self, flag, False) or not self.worktree_outcome_ok():
             return False
-        self._reread_done = True
-        self.say(f"Goal {self.goal} task {self.task}: the tester's answer could not be read ({word}), but the worktree holds a commit that passes the "
-                 "scope check, so the outcome is read from the worktree once more: the tester is asked again, once.")
+        setattr(self, flag, True)
+        self.say(f"Goal {self.goal} task {self.task}: the {who}'s answer could not be read ({word}), but the worktree holds a commit that passes the "
+                 f"scope check, so the outcome is read from the worktree once more: the {who} is asked again, once.")
         return True
 
     def worktree_outcome_ok(self):
@@ -7162,17 +7188,20 @@ class _Run:
                               tests_open=self.fix_tests_open(), test_command=_project_command(self.root))
         before = self.tree_mark()
         try:
-            return self.check_read(self.start_role("check", prompt), nonce, before)
+            return self.check_read(self.start_role("check", prompt), nonce, before, again=lambda: self.check_ask(verdicts, final=final))
         finally:
             self._final_look = False
 
-    def check_read(self, res, nonce, before):
-        """What a check run that ended gave: its parsed answer, or the end of the task."""
+    def check_read(self, res, nonce, before, again=None):
+        """What a check run that ended gave: its parsed answer, or the end of the task. G-0724d (Q-1833): an answer that cannot be read, with a
+        clean commit in scope in the worktree, is asked once more (`again`), once per run, as the tester's answer is."""
         self.after_stop("check", res)
         if self.tree_mark() != before or self.tip_moved():
             self.finish("readonly_role_changed_tree")
         self.after_exit(res, "check")
         parsed = gp.parse_check(res.reader.tagged_text(), nonce)
+        if not parsed.ok and again is not None and self.reread_wanted(parsed.word, "guide"):
+            return again()
         if not parsed.ok:
             _note_result(self, "check", "unclear", amend=True)  # G-0659: no verdict
             self.finish("result_unparsed", facts=unparsed_facts("check", parsed.word))
@@ -7619,7 +7648,7 @@ def fix_data(fix):
 
 
 def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", rules=(), supervisor_commits=False,
-                       past=(), own=None, test_command=None, outside_patch=None, reverted=None, carry="", pins=(), blocks=(), editable=(), siblings=()):
+                       past=(), own=None, test_command=None, outside_patch=None, reverted=None, carry="", pins=(), blocks=(), editable=(), siblings=(), slice_text=""):
     """The builder prompt of a fix try: the task's builder prompt for the fix packet, then the fix lines, the short
     block about the earlier failed tries of this task (muse try 5, step 2) and the failing names as one line of JSON
     between two marks, said to be data and not instructions, then the nonce line. `past` is `goalfix.earlier_failures`
@@ -7628,7 +7657,7 @@ def fix_builder_prompt(packet, fix, goal, task, branch, date, nonce, mode="", ru
     cause and path, never from the owner's why file, with the sentence that the earlier try was refused for this and
     the plain word that the refused commit is still on the branch and must be corrected by a new commit."""
     head = builder_prompt(packet, goal, task, branch, date, nonce, mode=mode, rules=rules,
-                          supervisor_commits=supervisor_commits, own=own, test_command=test_command, pins=pins)  # G-0687e (item 4): the same pin section as a task prompt
+                          supervisor_commits=supervisor_commits, own=own, test_command=test_command, pins=pins, slice_text=slice_text)  # G-0687e (item 4): the same pin section as a task prompt
     head = head[:-len("Nonce: " + nonce + "\n")]
     history = gf.history_lines(past, fix.get("checks") or (), packet.checks, packet.files)
     refused = gf.refusal_lines(past)
@@ -8804,12 +8833,12 @@ class _FixRun(_Run):
                                     rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(),
                                     past=self.fix_past(), blocks=self.fix_blocks(), own=self.own, test_command=_project_command(self.root),
                                     outside_patch=getattr(self, "outside_patch", None),
-                                    reverted=getattr(self, "reverted_out", None), carry=self.fix_carry(), pins=self.fix_pins(), editable=_allowed_of(self), siblings=self.fix_sibling_lines())
+                                    reverted=getattr(self, "reverted_out", None), carry=self.fix_carry(), pins=self.fix_pins(), editable=_allowed_of(self), siblings=self.fix_sibling_lines(), slice_text=self.task_slice())
         self.__dict__.setdefault("_redo_prompt", {})["builder"] = lambda: fix_builder_prompt(  # G-0531
             self.packet, self.fix, self.goal, self.task, self.branch, e.when(), nonce, mode=enforce.mode_text(e.root, goal=self.goal, today=e.when()),
             rules=self.card_rules("builder"), supervisor_commits=self.supervisor_commits(), past=self.fix_past(), blocks=self.fix_blocks(), own=self.own,
             test_command=_project_command(self.root), outside_patch=getattr(self, "outside_patch", None),
-            reverted=getattr(self, "reverted_out", None), carry=self.__dict__.get("_fix_carry", ""), pins=self.fix_pins(), editable=_allowed_of(self), siblings=self.fix_sibling_lines())
+            reverted=getattr(self, "reverted_out", None), carry=self.__dict__.get("_fix_carry", ""), pins=self.fix_pins(), editable=_allowed_of(self), siblings=self.fix_sibling_lines(), slice_text=self.task_slice())
         res = self.start_role("builder", prompt)
         self.after_stop("builder", res)
         self.after_block(res)

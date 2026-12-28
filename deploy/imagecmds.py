@@ -34,6 +34,9 @@ checksum, a moved download, a program that will not start) removes what it insta
 """
 from __future__ import annotations
 
+import re
+import shlex
+
 NODE_VERSION = "24.24.0"
 NODE_FILE = f"node-v{NODE_VERSION}-linux-x64.tar.xz"
 NODE_URL = f"https://nodejs.org/dist/v{NODE_VERSION}/{NODE_FILE}"
@@ -223,3 +226,46 @@ _AIDER_CHAIN = (f"python3 -c 'import sys; sys.exit(0 if sys.version_info[:2] == 
                 f"{AIDER_DIR}/venv/bin/aider --version > /dev/null && ln -sf {AIDER_DIR}/venv/bin/aider /usr/local/bin/aider && test -x /usr/local/bin/aider")
 AIDER_CLEANUP = f"rm -rf {AIDER_DIR}/venv; rm -f /usr/local/bin/aider"
 AIDER_COMMANDS = (guarded("aider", _AIDER_CHAIN, AIDER_CLEANUP),)
+
+
+# G-0724d (Q-1817, PR 595 rebuilt): a small check of the pin rule at the top of this file. It reads one shell line and names each `npm install`
+# argument without an exact `@x.y.z` and each `pip install` that has neither `--require-hashes` nor an exact `name==version`. It does not run
+# anything and it judges no download (those are `checked_download` lines with a sha256). A test runs it over every `*_COMMANDS` tuple.
+_STEP = re.compile(r"&&|\|\||;|\||\n")
+_NPM_EXACT = re.compile(r"^(@[\w.~-]+/)?[\w.~-]+@\d+\.\d+\.\d+([-+][\w.+-]+)?$")
+_PIP_EXACT = re.compile(r"^[\w.-]+(\[[\w,.-]+\])?==\d[\w.+!-]*$")
+_PIP_TAKES_VALUE = ("-i", "--index-url", "--extra-index-url", "-t", "--target", "--prefix", "-c", "--constraint", "--root", "-f", "--find-links",
+                    "-r", "--requirement", "-e", "--editable")
+
+
+def unpinned_installs(line: str) -> list[str]:
+    """The `npm install` and `pip install` words of one shell line that are not pinned, as short names. [] when every install is pinned."""
+    found: list[str] = []
+    for step in _STEP.split(line):
+        try:
+            words = shlex.split(step)
+        except ValueError:
+            words = step.split()
+        for i, word in enumerate(words[:-1]):
+            tool, verb = word.rsplit("/", 1)[-1], words[i + 1]
+            rest = words[i + 2:]
+            if tool == "npm" and verb in ("install", "i", "add"):
+                args = [w for w in rest if not w.startswith("-")]
+                found += [f"npm install {a}" for a in args if not _NPM_EXACT.match(a)] or ([] if args else ["npm install (no package named)"])
+            elif tool in ("pip", "pip3") and verb == "install" and "--require-hashes" not in rest:
+                args, skip = [], False
+                for w in rest:
+                    if skip:
+                        skip = False
+                    elif w in _PIP_TAKES_VALUE:
+                        skip = True
+                        args.append(f"{w} (a requirements or path input needs --require-hashes)") if w in ("-r", "--requirement", "-e", "--editable") else None
+                    elif not w.startswith("-"):
+                        args.append(w)
+                found += [f"pip install {a}" for a in args if not _PIP_EXACT.match(a)] or ([] if args else ["pip install (no package named)"])
+    return found
+
+
+def command_tuples() -> dict[str, tuple[str, ...]]:
+    """Every module level `*_COMMANDS` tuple of strings in this file, by name."""
+    return {k: v for k, v in sorted(globals().items()) if k.endswith("_COMMANDS") and isinstance(v, tuple) and all(isinstance(x, str) for x in v)}

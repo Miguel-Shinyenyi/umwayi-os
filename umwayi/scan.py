@@ -1063,7 +1063,7 @@ def _writes_in(body) -> bool:
     for n in _own_nodes(body):
         if not isinstance(n, ast.Call):
             continue
-        name = _call_name(n)
+        name = _call_name(n) or ""  # a call like f()() has no name
         if name.startswith("write") or name in ("atomic_write", "replace", "rename", "unlink", "remove"):  # any write call
             return True
         if name == "open" and len(n.args) > 1 and isinstance(n.args[1], ast.Constant) and isinstance(n.args[1].value, str) \

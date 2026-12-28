@@ -1777,6 +1777,16 @@ def _free_note(ctx, goal, task) -> str:
         return ""
 
 
+def fix_holds(ctx, goal, t) -> bool:
+    """G-0725a (guide review G-0415, note 2): the `holds_work` input of `goalfix.fix_try_ready`, for the loop's count (`_ready_fix_tries`) and the
+    driver's end hold (`Driver.fix_ready_keys`) alike: True for a task that holds a pull request or a kept branch (`_holds_pull_request`,
+    `_holds_branch`). Only a task answered with yes can hold work (`goalfix.holds_work`), so a failed or stopped task is False here. Never raises."""
+    try:
+        return bool(_holds_pull_request(ctx, goal, t) or _holds_branch(ctx, goal, t))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _ready_fix_tries(ctx, goal, st):
     """Q-1442 (G-0705f): how many fix tries could start now: a failed task (or one that holds a branch or pull request) with tries left,
     not asked for at this count yet and not waiting for a lock. Reads only; any fault says 0."""
@@ -1785,13 +1795,14 @@ def _ready_fix_tries(ctx, goal, st):
     try:
         for g in ([goal] if goal != ALL else list(gs.list_goals(ctx.root))):
             for t in _tasks_of_open_goal(ctx, g) or ():
-                if t["state"] != "failed" and not _holds_pull_request(ctx, g, t) and not _holds_branch(ctx, g, t):
+                holds = fix_holds(ctx, g, t)
+                if t["state"] != "failed" and not holds:
                     continue
                 failed = goalfix.failed_tries(gl._events(ctx, g, t["id"])[0])
                 key = ("retry", g, t["id"], failed)
                 busy = st.busy.get(key)
                 aside = key in st.held or (g, t["id"]) in st.nostart or (busy is not None and st.passes < busy[0])
-                if goalfix.fix_try_ready(t["state"], True, failed, aside):  # G-0721b: the one test the driver's end hold uses too
+                if goalfix.fix_try_ready(t["state"], holds, failed, aside):  # G-0721b: the one test the driver's end hold uses too, with the same `holds` (`fix_holds`)
                     n += 1
     except Exception:  # noqa: BLE001  a count that cannot be read is 0: the loop ends as before
         return 0
@@ -1804,7 +1815,7 @@ def _publish_measure(ctx, st):
     try:
         skip = {(k[1], k[2]) for k in st.held if isinstance(k, tuple) and len(k) > 2} | set(st.nostart)
         skip |= {(k[1], k[2]) for k, b in st.busy.items() if st.passes < b[0]}
-        goalfix.write_measure(ctx.root, _RUNS, skip)
+        goalfix.write_measure(ctx.root, _RUNS, skip, _loop_name().strip().strip("()").replace("loop ", ""))  # G-0726d: one file for each lane
     except Exception:  # noqa: BLE001  a note for the driver never stops the loop
         pass
 
@@ -5092,13 +5103,41 @@ def _slice_end(ctx, st):
         pass
 
 
-def _wait(ctx, goal, wait_s, sleep):
-    """Wait `wait_s` seconds in slices of one, looking for a stop after each. None, or the exit code that ends the loop."""
-    for _ in range(wait_s):
+WAKE_FLOOR_S = 5  # G-0726a (Q-1797): an event ends a wait no sooner than this many seconds after it began, so a noisy writer cannot make the loop poll each second
+
+
+def wake_mark(root):
+    """G-0726a (Q-1797, Q-1796): what a lane watches while it waits, one tuple of modification times: the goals folder, the folder of each
+    goal (a state file is written by an atomic rename, so a task that ends, fails, reaches review or merges changes its goal folder) and queue.md
+    (a queue row). A running task only appends to its event file, which changes none of them. Stat calls only; a fault says an empty mark.
+    As a Kubernetes watch carries a resource version, the wait compares the mark it took with the mark it sees."""
+    marks = []
+    try:
+        base = os.path.join(os.fspath(root), gs.GOALS_REL)
+        paths = [base, os.path.join(os.fspath(root), taskqueue.QUEUE_NAME)]
+        with os.scandir(base) as it:
+            paths += [e.path for e in it if e.is_dir(follow_symlinks=False)]
+        for path in sorted(paths):
+            try:
+                marks.append((path, os.stat(path).st_mtime_ns))
+            except OSError:
+                marks.append((path, None))
+    except OSError:
+        pass
+    return tuple(marks)
+
+
+def _wait(ctx, goal, wait_s, sleep, mark=None):
+    """Wait `wait_s` seconds in slices of one, looking for a stop after each. None, or the exit code that ends the loop.
+    G-0726a (Q-1797): `wait_s` is the ceiling. With a `mark` (from `wake_mark`), a change of the mark after `WAKE_FLOOR_S` seconds ends the wait:
+    a task that ended, failed, merged or was queued in another lane starts the next pass at once and not up to a minute later."""
+    for n in range(wait_s):
         sleep(1)
         halt = _halt(ctx, goal)
         if halt:
             return _say_halt(ctx, halt)
+        if mark is not None and n + 1 >= WAKE_FLOOR_S and wake_mark(ctx.root) != mark:
+            return None
     return None
 
 
@@ -5138,6 +5177,7 @@ def _run_loop(ctx, goal, wait_s, max_passes, sleep):
         while True:
             passes += 1
             pctx = dataclasses.replace(ctx, now=ctx.env().now())  # a fresh time for each pass
+            pass_began = _mono()
             code = _pass(pctx, goal, st)
             planning = lane() == PLAN_LANE  # the build lane takes a moved main and says what waits for the owner
             if code is None and st.idle and not planning and _restart_due(pctx, st):
@@ -5151,8 +5191,11 @@ def _run_loop(ctx, goal, wait_s, max_passes, sleep):
             if st.idle:
                 if not planning:
                     _say_waiting(pctx, st)
-                code = _wait(pctx, goal, _no_build_wait(wait_s, st) if st.no_build and not st.soon else
-                             soon_wait(wait_s) if st.soon else wait_s, sleep)
+                mark = wake_mark(pctx.root)  # after this pass's own writes: only a change by another lane or a person wakes the wait
+                pause = _no_build_wait(wait_s, st) if st.no_build and not st.soon else soon_wait(wait_s) if st.soon else wait_s
+                if pause == wait_s:  # G-0726a (Q-1796): a fixed rate, as cron and a controller resync: a pass that took long leaves a short wait, because what blocked a task may have ended meanwhile
+                    pause = max(WAKE_FLOOR_S if wait_s > WAKE_FLOOR_S else 1, wait_s - int(max(0, _mono() - pass_began)))
+                code = _wait(pctx, goal, pause, sleep, mark)
                 if code is not None:
                     _slice_end(pctx, st)  # G-0636: a drain that comes in a wait ends the loop here, and the line was never said
                     return code

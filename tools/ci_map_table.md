@@ -147,6 +147,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_loop_retries_refused_plan.py` | `umwayi.json` |
 | `tests/goal/test_loop_says_why.py` | `umwayi.json` |
 | `tests/goal/test_loop_take_main.py` | `umwayi.json` |
+| `tests/goal/test_loop_wake_and_ids.py` | `umwayi.json` |
 | `tests/goal/test_merge_all_goals.py` | `umwayi.json` |
 | `tests/goal/test_merged_chat_yes.py` | `umwayi.json` |
 | `tests/goal/test_merged_while_waiting.py` | `umwayi.json` |
@@ -472,6 +473,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0723a_finish_mode.py` | `umwayi.json` |
 | `tests/test_g0724a_merge_record.py` | `umwayi.json` |
 | `tests/test_g0724b_judges.py` | `umwayi.json` |
+| `tests/test_g0725a_pipeline_end.py` | `umwayi.json` |
 | `tests/test_g0728_blocked_aged.py` | `umwayi.json` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_gm0259_wait_cycle.py` | `umwayi.json` |
@@ -488,6 +490,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_goalpublish_tests.py` | `umwayi.json` |
 | `tests/test_goalpush_limit_number.py` | `umwayi.json` |
 | `tests/test_goalpush_stopped.py` | `umwayi.json` |
+| `tests/test_h06_blockers.py` | `umwayi.json` |
 | `tests/test_helpers.py` | `rules.yaml` |
 | `tests/test_honest.py` | `.kiro`, `adapters`, `docs`, `rules.yaml` |
 | `tests/test_lessons_as_checks.py` | `docs`, `docs-parts` |

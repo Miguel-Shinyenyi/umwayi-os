@@ -44,7 +44,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from deploy import judgelog, notify, projects as pj, prune, rootstate, safety, seed, shadow, testmode, votepool
+from deploy import ghbatch, judgelog, notify, projects as pj, prune, quietlog, rootstate, safety, seed, shadow, testmode, votepool
 from umwayi import amend, askclock, budget, finish, fsutil, headroom, logbook, mergewatch, rolerotation, trouble
 from umwayi.errors import UmwayiError
 
@@ -133,6 +133,7 @@ MIN_LOOP_RESTART_S = 120  # less loop time than this left in the slice: no resta
 MAX_LOOP_RESTARTS = 3  # restarts of the loop in one slice, so a loop that exits at once cannot spin
 AMEND_LANE_MAX_S = 300  # G-0714d (E40-10): the longest the amendment votes hold one review pass while a plan or an ask waits
 OWN_PR_WAIT_S = 600  # G-0714d (E40-13): the longest the one `pull requests` pass after the loop deadline re-polls the checks of the loop's own pull requests
+CI_SAY_S = 120  # Q-1830 (E49-24): the wait for checks says one progress line this often
 CI_POLL_S = 30  # G-0686c (R3-07): the wait between two looks at the checks of a pull request the panel waits for
 CI_WAIT_MAX_S = 600  # G-0686c: the longest the panel waits for the checks of one pull request in one look
 CI_WAIT_MARGIN_S = 60  # G-0686c: the panel stops waiting for checks this long before the slice ends, so the merge step still has time
@@ -425,18 +426,29 @@ class Driver:
         return self.finish_mode()
 
     def fix_ready_keys(self) -> set:
-        """The (goal, task) keys whose fix try the loop could start (see `fix_ready_count`). Never raises: the empty set."""
+        """The (goal, task) keys whose fix try the loop could start (see `fix_ready_count`). Never raises: the empty set.
+        G-0725a (guide review G-0415, note 2): the input is the loop's. A failed task is ready with tries left. A queued task answered with yes
+        that holds a kept branch (no pull request yet) or a pull request is ready too (`goalloop.fix_holds`, the call `_ready_fix_tries` makes).
+        Old code counted only failed tasks, so a branch only task was ready for the loop and not for the end hold. A stopped task is never
+        ready: the loop passes it over (`goalfix.holds_work` needs a queued task)."""
         try:
-            from umwayi import gapfeed, goalfix
+            from umwayi import gapfeed, goal as gl, goalfix, goalloop, goalstate as gs
             state = rootstate.read(self.root, self.today())
-            pulls = dict(state.pulls or {})
             aside = goalfix.read_measure(self.root)[1]
+            ctx = None
             keys = set()
             for key, v in (state.tasks or {}).items():
-                if v not in ("failed", "stopped"):
+                holds = False
+                if v == "queued":
+                    try:
+                        ctx = ctx or gl.make_ctx(self.root, out=lambda s: None, err=lambda s: None)
+                        holds = goalloop.fix_holds(ctx, key[0], gs.read_task(self.root, key[0], key[1]))
+                    except Exception:  # noqa: BLE001
+                        holds = False
+                if v != "failed" and not holds:
                     continue
                 tries = gapfeed.failed_tries(self.root, key[0], key[1])
-                if goalfix.fix_try_ready(v, key in pulls, 0 if tries is None else tries, key in aside):
+                if goalfix.fix_try_ready(v, holds, 0 if tries is None else tries, key in aside):
                     keys.add(key)
             return keys
         except Exception:  # noqa: BLE001
@@ -1161,6 +1173,8 @@ class Driver:
                 self._behind_seen = True
                 if not self._said_once(("behind_line", line.split("(main_behind_origin)")[0][-60:])):
                     continue
+            if not self.__dict__.setdefault("_quiet", quietlog.Quiet()).show(line):  # Q-1826 (E49-20): a line that says the same again is counted, not printed
+                continue
             seat = SEAT_LINE.search(line)
             if seat and (seat.group(1) in self.seat_counts or len(self.seat_counts) < MAX_SEAT_LINES):
                 self.seat_counts[seat.group(1)] += 1
@@ -1407,8 +1421,9 @@ class Driver:
 
     def fix_ready_count(self) -> int:
         """G-0702f (E36-53): how many tasks have a fix try the loop could start. G-0721b (e2e 48: `slice end held: 10 fix try(s) ready` when the loop
-        started none): the count asks the loop's own test (`goalfix.fix_try_ready`): a failed task, or a stopped one that holds a pull request,
-        with fewer than `goalfix.MAX_TRIES` failed tries, and not among the tasks the loop set aside (`goalfix.read_measure`). Never raises: 0."""
+        started none): the count asks the loop's own test (`goalfix.fix_try_ready`): a failed task,
+        with fewer than `goalfix.MAX_TRIES` failed tries, and not among the tasks the loop set aside (`goalfix.read_measure`). Never raises: 0.
+        G-0725a: a queued task that holds a kept branch or pull request counts, as in the loop (see `fix_ready_keys`)."""
         return len(self.fix_ready_keys())
 
     def end_floor(self) -> int:
@@ -1425,7 +1440,7 @@ class Driver:
         """G-0721b: remove the loop's measure file at the start of a slice (the loop writes it again as its runs end). Never raises."""
         try:
             from umwayi import goalfix
-            (Path(self.root) / goalfix.MEASURE_FILE).unlink(missing_ok=True)
+            goalfix.clear_measure(self.root)  # G-0726d: the file of every lane
         except Exception:  # noqa: BLE001
             pass
 
@@ -1900,7 +1915,7 @@ class Driver:
             if start:
                 self._ask_stop = stop
             if start and stop:
-                self.out(f"Project {self.p.id}: {askclock.line(stop)}")
+                self.out(f"Project {self.p.id}: {askclock.line(stop, os.environ.get(askclock.RESTART_ENV) == '1')}")  # H04 (Q-1832)
                 if askclock.cap_line(stop):  # G-0719b
                     self.out(f"Project {self.p.id}: {askclock.cap_line(stop)}")
         except Exception:  # noqa: BLE001  a clock file never stops a slice
@@ -1978,6 +1993,7 @@ class Driver:
         loop_from = slice_from = self.mono()
         self._slice_from_mono, self._end_said = slice_from, False
         result = self.slice()
+        self.say_quiet_summary()
         loop_s = int(self.mono() - loop_from)
         self._loop_total += loop_s  # G-0705e: the loop time the lane lines are counted against
         panel_from = self.mono()
@@ -1996,6 +2012,7 @@ class Driver:
             loop_from = self.mono()
             self._queued_before = self.queued_tasks()  # G-0666a: the next restart is told from what was queued when this one began
             result = self.slice(until=self._reserve_start)
+            self.say_quiet_summary()
             loop_s = int(self.mono() - loop_from)
             self._loop_total += loop_s
             panel_from = self.mono()
@@ -2342,7 +2359,7 @@ class Driver:
             rows = {r.get("pr") for r in shadow.read_rows(self.home / SHADOW_FILE)}
             ids = {r.get("id") for r in shadow.read_rows(self.home / SHADOW_FILE)}
             state = rootstate.read(self.root, self.today())
-            found = {f"pr:{n}" for n in self.merge_pulls(state).values() if n not in rows}
+            found = {f"pr:{n}" for n in self.live_pulls(state).values() if n not in rows}
             return found | {f"plan:{g}" for g in (state.plans or ()) if f"plan:{g}" not in ids}
         except Exception:  # noqa: BLE001
             return set()
@@ -3840,7 +3857,7 @@ class Driver:
                                                                                 "failed") \
                         or not self.author_ok(gs.builder_of(self.root, goal, task)):
                     continue
-                running = shadow.ci_running(str(self.root), number)
+                running = self.pr_batch().ci_running(str(self.root), number)
                 if running is True and shadow.kept_says(self.home / shadow.VOTES, number,
                                                         head_of(number)) is None:
                     seen_head = getattr(self, "_passed_over", {}).get(number, False)
@@ -3967,12 +3984,17 @@ class Driver:
         stop = min(stop, begun + CI_WAIT_MAX_S + CI_WAIT_MARGIN_S)  # one pull request never takes the whole slice
         self.out(f"Project {self.p.id}: waiting for the checks of pull request #{number} (pending); the panel merges it when they pass, "
                  f"{int(stop - begun)} s of the slice are left.")
-        check = running or shadow.ci_running
+        check = running or self.pr_batch().ci_running
+        said = begun
         while self.mono() < stop - CI_WAIT_MARGIN_S:
             self.sleep(CI_POLL_S)
             if check(str(self.root), number) is not True:
                 self.out(f"Project {self.p.id}: the checks of pull request #{number} ended after {int(self.mono() - begun)} s.")
                 return False
+            if self.mono() - said >= CI_SAY_S:  # Q-1830 (E49-24): a wait of minutes is not silent (e2e49 had 9 minutes with no line)
+                said = self.mono()
+                self.out(f"Project {self.p.id}: still waiting for the checks of pull request #{number}, {int(said - begun)} s so far, "
+                         f"at most {int(max(0, stop - CI_WAIT_MARGIN_S - said))} s more.")
         self.out(f"Project {self.p.id}: the checks of pull request #{number} still run after {int(self.mono() - begun)} s.")
         return True
 
@@ -3983,7 +4005,7 @@ class Driver:
         `keep` every few minutes with nothing else to do. A pull request GitHub cannot be asked about is not held back
         here: the step after it reads it again and says what is wrong."""
         try:
-            if (running or shadow.ci_running)(str(self.root), number) is True and self.wait_for_checks(number, running):
+            if (running or self.pr_batch().ci_running)(str(self.root), number) is True and self.wait_for_checks(number, running):
                 self.out(f"Project {self.p.id}: the checks of pull request #{number} still run. It is passed over for now "
                          "and looked at again after the next slice; other work goes on."
                          + (" The panel merges it when the checks pass." if __import__("umwayi.panelbackup", fromlist=["x"]).shadow_on(self.root) else ""))  # G-0687c (R3-19)
@@ -4037,10 +4059,9 @@ class Driver:
         Q-0506: the head of a pull request is read once per pull request and pass; a pull request asked about
         MAX_MERGE_ASKS_PER_DAY times today is left until tomorrow, however its head moves; one pull request the step
         cannot even look at is said with its type and the next one is still looked at."""
-        told = {e["pr"] for e in mergewatch.take(self.home)}  # G-0717x: the watcher's green pull requests with two accepts, once for each finding
         if not getattr(self.p, "panel_merges", False) or len(self.p.panel) < shadow.panel.MIN_PANEL or self.stop_asked() or not self.panel_ok():
-            return 0
-        prio = told
+            return 0  # H-06: a guard that ends the pass leaves the watcher's finding in its file
+        prio = {e["pr"] for e in mergewatch.take(self.home)}  # G-0717x: the watcher's green pull requests with two accepts, once for each finding
         try:
             from deploy import panelstep
             from umwayi import goalstate as gs, panel
@@ -4056,7 +4077,9 @@ class Driver:
             file = self.home / SHADOW_FILE
             seen = {r.get("pr") for r in shadow.read_rows(file)}
             state = rootstate.read(self.root, self.today())
-            pulls = self.loop_pulls(state)
+            handled = 0  # H-06: the pull requests the step refused in this pass, with no judge ask spent
+            self.__dict__["_closed_said"] = set()  # one line for each closed pull request and pass
+            pulls = self.loop_pulls(state, say=True)  # H-06: a closed pull request is passed over, one line for each
             asked, waits = self._merge_asked(), self._merge_waits()
             for (goal, task), number in sorted(pulls.items(), key=lambda kv: (kv[1] not in prio, kv[1])):
                 try:
@@ -4081,7 +4104,7 @@ class Driver:
                         self.skip_say("pull", number, "author_unknown")
                         continue
                     sent_back = self.kept_not_accepted(number, head_of=head_of)  # read while the checks ran
-                    if not sent_back and number not in prio and (number not in seen or self.checks_still_run(number, running)):
+                    if not sent_back and number not in prio and number not in seen:
                         continue
                     head = head_of(str(self.root), number)
                     day_left = not self.over_cap()  # Q-0479: a silent vote is asked again only while the budget lasts
@@ -4092,6 +4115,8 @@ class Driver:
                         self.out(f"Project {self.p.id}: pull request #{number} was asked about "
                                  f"{MAX_MERGE_ASKS_PER_DAY} times today. It is left until tomorrow.")
                         continue
+                    if not sent_back and number not in prio and self.checks_still_run(number, running):
+                        continue  # H-06: after the refusal and the cap, so a refused pull request costs no wait
                     kw = {} if self.post is None else {"post": self.post}
                     # Q-0478: said at this head: the step stays silent this pass.
                     said = self._checks_said()
@@ -4103,6 +4128,7 @@ class Driver:
 
                     step_out = _held_out if quiet else self.out
                     wait = waits.pop(str(number), None)
+                    spent = False
                     if wait is not None and head is not None and wait["head"] == head:
                         if self.now() < wait["at"]:
                             continue  # inside the veto window: no vote, no merge, other work goes on
@@ -4119,9 +4145,14 @@ class Driver:
                                                                 votes_file=self.home / shadow.VOTES, day_left=day_left,
                                                                 **kw, **({"run": jl.run} if merge is None else {}))
                         jl.summary(f"pull request #{number}")
-                        self._note_ask(number)  # a judging ask counts toward the day's cap; a veto finish does not
+                        spent = getattr(jl, "asks", 0) > 0  # H-06: a judge was asked in this pass
+                        if not (isinstance(result, tuple) and result[1:2] == (panelstep.CLOSED,)):
+                            self._note_ask(number)  # a judging ask counts toward the day's cap; a veto finish does not; a closed pull request asked nothing
                     word = result[0] if isinstance(result, tuple) and result else None
                     why = result[1] if isinstance(result, tuple) and len(result) > 1 else None
+                    if why == panelstep.CLOSED:
+                        self._write_json(MERGE_WAITS, waits)  # H-06: nothing else is remembered for a closed pull request
+                        continue  # the next one is looked at in this pass
                     if why == panelstep.CHECKS_RUNNING and head is not None:
                         # the checks still run and none has failed: nothing was asked, so nothing is recorded.
                         # The wait was said once for this head; the next pull request is looked at in the same pass.
@@ -4157,20 +4188,42 @@ class Driver:
                     if word != panelstep.WAITING and (word == panelstep.MERGED or head is not None):
                         self._write_json(MERGE_ASKED, asked)
                     if word == panelstep.MERGED:
+                        self.pr_batch().drop()  # audit of e50: the batch still said OPEN for the merged pull request for up to 5 s
                         self.release_after_merge(number)  # G-0721b: the task is recorded as merged, so its files are free at once
                         self.publish_after_merge(number)  # G-0721a: the next waiting task is published at once
+                    if word == panelstep.REFUSED and not spent:
+                        handled += 1
+                        continue  # H-06: a refusal that cost no judge ask holds nothing back: the next pull request is looked at in this pass
                     return 1
                 except Exception as e:  # noqa: BLE001
                     # Q-0506: the type and the pull request are said, never a traceback; the next one is still asked
                     self.out(f"Project {self.p.id}: the panel's work on pull request #{number} met "
                              f"{type(e).__name__}. The next pull request is looked at in this same pass.")
                     continue
-            return self.merge_outside(merge=merge, finish=finish, green=green, running=running)
+            return handled or self.merge_outside(merge=merge, finish=finish, green=green, running=running)
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel's merge step could not be asked.")
         return 0
 
     # ---- G-0714d (E40-13): umwayi merges its own pull request
+
+    def say_quiet_summary(self) -> None:
+        """Q-1826 (E49-20): one line for the repeated lines that `_read` left out in the loop that just ended. Never raises."""
+        try:
+            quiet = self.__dict__.get("_quiet")
+            text = quiet.summary() if quiet is not None else ""
+            if text:
+                self.out(text)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def pr_batch(self):
+        """Q-1798 (Sweep-02): the one reader of the checks of every open pull request. One `gh pr list` answers all of them for a few seconds
+        (`deploy/ghbatch.py`), so a poll of N pull requests is one call, not N."""
+        got = self.__dict__.get("_pr_batch")
+        if got is None:
+            got = self.__dict__["_pr_batch"] = ghbatch.PrBatch(clock=self.mono)
+        return got
 
     def own_numbers(self) -> list:
         """The open pull requests of the loop's own tasks and goals, oldest first. Read only; empty on any fault."""
@@ -4197,7 +4250,7 @@ class Driver:
                 if number in seen:
                     passed.pop(number, None)
                     continue
-                if shadow.ci_running(str(self.root), number) is False:
+                if self.pr_batch().ci_running(str(self.root), number) is False:
                     passed.pop(number, None)
                     self.out(f"Project {self.p.id}: the checks of pull request #{number} ended. The panel reads it now, before the next queue row.")
                     return True
@@ -4218,7 +4271,7 @@ class Driver:
                 return []
             votes = self.home / shadow.VOTES
             voted = {r["pr"] for r in shadow._vote_rows(votes)}
-            read = facts_of or shadow.own_pr_facts
+            read = facts_of or self.pr_batch().own_pr_facts
             head_at = head_of or panelstep._gh_head
             waits = self._merge_waits()
             cands = []
@@ -4241,8 +4294,17 @@ class Driver:
                 said.add((f["pr"], f["head"], on, f["pr"] in ended))
                 line = mergewatch.LINE_WINDOW if f["pr"] in ended else mergewatch.LINE_NOW
                 self.out(line.format(n=f["pr"], head=f["head"]) if on else mergewatch.LINE_OFF.format(n=f["pr"]))
-            if on and fresh:
-                mergewatch.write(self.home, fresh, self.now())
+            again = self.__dict__.setdefault("_watch_again", set())
+            stale = []  # H-06: a head still ready and unmerged one pass later (the file was taken, nothing merged it) is written once more
+            if on:
+                refused = self._merge_asked()
+                for f in found:
+                    key = (f["pr"], f["head"])
+                    if f not in fresh and key not in again and refused.get(str(f["pr"])) != f["head"] and not mergewatch.read(self.home):
+                        again.add(key)
+                        stale.append(f)
+            if on and (fresh or stale):
+                mergewatch.write(self.home, fresh + stale, self.now())
             return found
         except Exception:  # noqa: BLE001  a watcher never stops a slice
             return []
@@ -4365,7 +4427,7 @@ class Driver:
         if not getattr(self.p, "panel_merges", False) or self.stop_asked():
             return 0
         try:
-            read = facts_of or shadow.own_pr_facts
+            read = facts_of or self.pr_batch().own_pr_facts
             begun = self.mono()
             stop = begun + (OWN_PR_WAIT_S if wait_s is None else wait_s)
             left = self.deadline_left()
@@ -4384,6 +4446,7 @@ class Driver:
                     self._passed_over = {}  # the checks ended: the panel reads each pull request again, not passes it over
                     judged = self.judge_new()
                     merged = self.merge_judged()
+                    self.pr_batch().drop()  # Q-1798: a judge turn or a merge changed GitHub: the next read is fresh
                     asked += judged + merged
                     still = [n for n in ready if shadow.own_pr_word(read(str(self.root), n))[0] == "ready"]
                     if still and (judged or merged) and self.vote_before_deadline():
@@ -4524,13 +4587,36 @@ class Driver:
         pulls.update(self.failed_pulls(state, number_of))
         return pulls
 
-    def loop_pulls(self, state, number_of=None) -> dict:
+    def live_pulls(self, state, number_of=None, say=False) -> dict:
+        """H-06 (e2e50: CLOSED draft #595 of a task that needs the owner sat first in the list and held back green #597 for 40 minutes):
+        `merge_pulls` without the pull requests GitHub says are CLOSED or MERGED. Judging, waiting and ordering read this list; `record_merged`
+        and `merge_outside` read `merge_pulls`, so a merged pull request is still recorded and a closed own one never looks outside. When GitHub
+        cannot be asked the pull request stays (fail open). With `say`, one line for each closed pull request, once for each pass. Read only."""
+        pulls = self.merge_pulls(state, number_of)
+        gone: dict = {}
+        try:
+            batch = self.pr_batch()
+            for number in sorted(set(pulls.values())):
+                got = batch.state(str(self.root), number)
+                if got in ("CLOSED", "MERGED"):
+                    gone[number] = got
+        except Exception:  # noqa: BLE001  GitHub cannot be asked: nothing is dropped
+            return pulls
+        if say:
+            said = self.__dict__.setdefault("_closed_said", set())
+            for number, got in sorted(gone.items()):
+                if got == "CLOSED" and number not in said:
+                    said.add(number)
+                    self.out(f"Panel: pull request #{number} is closed, so it is passed over; its task waits for the loop.")
+        return {k: v for k, v in pulls.items() if v not in gone}
+
+    def loop_pulls(self, state, number_of=None, say=False) -> dict:
         """Muse try 6, step 18: the loop's own pull requests with a goal pull request as the loop's own everywhere.
         A combined goal whose tasks share one number is one entry with no single task, `{(goal, None): number}`;
-        every other pull request stays `(goal, task)`. Read only."""
+        every other pull request stays `(goal, task)`. H-06: a pull request that is not open on GitHub is left out (`live_pulls`). Read only."""
         from umwayi import goalcombine as _gc
 
-        return _gc.loop_goal_pulls(str(self.root), self.merge_pulls(state, number_of))
+        return _gc.loop_goal_pulls(str(self.root), self.live_pulls(state, number_of, say))
 
     def record_merged(self, view=None, record=None, number_of=None, only=None, take=None) -> int:
         """At every slice start, after the root took the main of origin (Q-0238, the owner, 2026-12-12): each task in
@@ -4633,7 +4719,7 @@ class Driver:
                 if not self.author_ok(builder):
                     self.skip_say("pull", number, "author_unknown")
                     continue
-                if (running or shadow.ci_running)(str(self.root), number) is not True:
+                if (running or self.pr_batch().ci_running)(str(self.root), number) is not True:
                     continue  # the checks have ended (or cannot be read): the usual steps take it
                 if early is None:
                     read = shadow.judge_early(str(self.root), number, builder, self.judge_names(),
@@ -4701,7 +4787,8 @@ class Driver:
             from umwayi import goalstate as gs
             file = self.home / SHADOW_FILE
             seen = {r.get("pr") for r in shadow.read_rows(file)}
-            pulls = self.merge_pulls(rootstate.read(self.root, self.today()))
+            pulls = self.live_pulls(rootstate.read(self.root, self.today()))  # H-06: a pull request that is not open is not judged
+            batch = []
             for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
                 if number in seen or done >= MAX_JUDGED or self.checks_still_run(number, running):
                     continue
@@ -4713,14 +4800,24 @@ class Driver:
                              "in the panel. Not judged.")
                     self.skip_say("pull", number, "author_unknown")
                     continue
-                kw = {} if self.post is None else {"post": self.post}
+                batch.append((number, builder))
+                done += 1
+            kw = {} if self.post is None else {"post": self.post}
+            names = self.judge_names()
+
+            def one(number, builder, out):  # Q-1799 (Sweep-03): a pull request is judged by this job, beside the next one
                 if judge is None:
-                    shadow.judge(str(self.root), number, builder, self.judge_names(), file, out=self.out,
+                    shadow.judge(str(self.root), number, builder, names, file, out=out,
                                  environ=self.environ, votes_file=self.home / shadow.VOTES, day_left=day_left, **kw)
                 else:
-                    judge(str(self.root), number, builder, self.judge_names(), file, out=self.out,
+                    judge(str(self.root), number, builder, names, file, out=out,
                           environ=self.environ, votes_file=self.home / shadow.VOTES, **kw)
-                done += 1
+            faults = []
+            ran = votepool.run([(lambda o, n=n, b=b: one(n, b, o)) for n, b in batch], votepool.workers(self.environ), self.out,
+                               ok=self.vote_time_ok, faults=faults)
+            done = sum(1 for r in ran if r is not votepool.SKIPPED and r is not votepool.FAULT)
+            if faults:
+                raise faults[0]  # the catch below says the one line, as for a fault in the serial loop
             if done < MAX_JUDGED:  # Q-0463: the loop's own first, then at most one outside pull request per pass
                 done += self.judge_outside(judge=judge, running=running, seen=seen, day_left=day_left)
         except Exception:  # noqa: BLE001  shadow mode is a measurement: it never ends a slice badly

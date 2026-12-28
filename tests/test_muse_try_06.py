@@ -593,8 +593,7 @@ class Q0582Tests(unittest.TestCase):
                 return d.merge_judged(merge=lambda root, number, *a, **kw: asked.append(number)
                                       or (panelstep.REFUSED, "guard_list"))
 
-        self.assertEqual((go(), asked), (1, [7]))   # 7 is refused at this head: the next one is asked
-        self.assertEqual((go(), asked), (1, [7, 8]))  # the needs-owner task is asked too, at its green head
+        self.assertEqual((go(), asked), (2, [7, 8]))  # H-06: 7 is refused, the needs-owner task is asked too, at its green head, in the same pass
         self.assertEqual((go(), asked), (0, [7, 8]))  # both refused or merged at their heads: nobody is asked again
 
     def test_the_merge_step_asks_about_a_failed_task_with_a_green_head(self):
@@ -2139,11 +2138,11 @@ class Q0506Tests(unittest.TestCase):
         self.keep_accepts(8, "a" * 40)
         asked = []
         merge = lambda root, number, *a, **kw: asked.append(number) or (panelstep.REFUSED, "guard_list")
-        self.assertEqual(self.go(merge), 1)  # one pull request asked per pass: 7
-        self.assertEqual((asked, self.calls), ([7], [7]))
-        del self.calls[:]
-        self.assertEqual(self.go(merge), 1)  # 7 refused at h1: 8 is asked
+        self.assertEqual(self.go(merge), 2)  # H-06: a refusal goes on: 7 is refused, then 8 is asked in the same pass
         self.assertEqual((asked, self.calls), ([7, 8], [7, 8]))
+        del self.calls[:]
+        self.assertEqual(self.go(merge), 0)  # both refused at their heads: nobody is asked
+        self.assertEqual(asked, [7, 8])
 
     def test_a_failed_write_of_a_merge_ask_is_said_with_its_reason(self):
         self.write_rows([_row(7)])

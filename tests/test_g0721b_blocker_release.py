@@ -94,9 +94,9 @@ class FixReady(budget_base.Case):
                 mock.patch.object(goalfix, "read_measure", lambda root: ([], set(aside))):
             return d.fix_ready_count()
 
-    def test_a_stopped_task_with_no_pull_request_is_not_a_fix_try_ready(self):  # old code: counted, the loop takes only failed tasks or ones that hold work
+    def test_a_stopped_task_is_not_a_fix_try_ready(self):  # old code: counted, the loop takes only failed tasks or queued ones that hold work (G-0725a: not even with a pull request)
         self.assertEqual(self.count({("G-1", "T"): "stopped"}), 0)
-        self.assertEqual(self.count({("G-1", "T"): "stopped"}, pulls={("G-1", "T"): 5}), 1)
+        self.assertEqual(self.count({("G-1", "T"): "stopped"}, pulls={("G-1", "T"): 5}), 0)
 
     def test_a_task_the_loop_set_aside_is_not_counted(self):  # old code: 10 ready, none started
         tasks = {("G-1", "T"): "failed", ("G-2", "T"): "failed"}

@@ -40,6 +40,7 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 - `UMWAYI_PRUNE_PATCH_DAYS`: age in days of an outside patch that is removed (default 14). G-0714e.
 - `UMWAYI_PRUNE_CRASH_DAYS`: age in days of a saved crash file in `.umwayi/crashes` that is removed (default 30). G-0720a.
 - `UMWAYI_VOTE_PARALLEL`: how many asks of one panel pass are voted at the same time (1 to 4, default 2; `1` is the old one after the other). G-0696b, `deploy/votepool.py`.
+- `UMWAYI_ROOTSTATE_SNAPSHOT`: `0` makes every `rootstate.read` parse the goal, task and logbook files again. Default on: a read is kept while no file it reads has changed (stat data, files changed in the last 2 s never trusted). Q-1800, `deploy/rootstate.py`.
 - `UMWAYI_JUDGE_PRIMER`: `0` turns the judge primer off. The owner or a test sets it. Default on.
 
 ### Set by the container for the driver child
@@ -85,9 +86,11 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 - `UMWAYI_MAX_READY_PLANS`: a whole number of 1 or more changes how many plans the plan lane keeps ready. The owner or a test sets it. Default 3.
 - `UMWAYI_SCRIBE`: `0` turns off the note a builder's task writes of the files it changed. Default on.
 - `UMWAYI_SNAPSHOT_EVERY_MIN`: minutes between the snapshots of a running slice (`deploy/container.py`, G-0724e). A fraction is allowed; not a number or not above zero gives the default. The owner sets it. Default 10.
+- `UMWAYI_RESTARTED`: `1` in the driver's environment when the container before this slice was stopped inside its slice (a preemption; `deploy/container.py`, H04). Set by the container, never by the owner. The ask clock line then says that a restart redid the slice.
 - `UMWAYI_SESSIONS`: `0` turns every helper session off. Tests use it. Default on.
 - `UMWAYI_REVIEW_BESIDE`: `0` runs the guide's check after the tester, not beside it. The owner sets it. Default beside.
 - `UMWAYI_ORIENT`: `0` adds nothing to any helper prompt. Tests use it. Default on.
+- `UMWAYI_TASK_SLICE_CAP`: characters of the code map slice (purpose, imports, imported_by of the files a task names) in a builder prompt (G-0416, `umwayi/orient.py`). `0` turns the slice off. Default 3000.
 - `UMWAYI_PRIOR_ART`: `0` turns off the plan check of prior art. Tests use it. Default on.
 - `UMWAYI_STANDIN_FLOW`: `0` turns off the driver's shadow flow (the stand-in main goal talk and the grow pass in a thread; G-0672q). Default on, for a project that names a panel of three and a guide.
 - `UMWAYI_NEARBY_TESTS`: `0` turns off the nearby test run after the builder step (G-0714a, `umwayi/nearby.py`). Default on.

@@ -689,6 +689,7 @@ def _gh(root: str, number: int) -> dict | None:
     diff = subprocess.run(["gh", "pr", "diff", str(number)], cwd=root, capture_output=True, text=True, errors="replace",
                           timeout=120, check=False)
     return {"paths": [f.get("path") for f in d.get("files") or []], "merged": bool(d.get("mergedAt")),
+            "state": d.get("state") if isinstance(d.get("state"), str) else None,  # H-06: the merge step refuses a CLOSED pull request first
             "mergeable": d.get("mergeable") == "MERGEABLE" or bool(d.get("mergedAt")),
             "ci_green": checks_green(checks) and d.get("isDraft") is not True,  # the tests of a draft have not run
             "checks": checks,  # the raw list, so the merge step can tell pending checks from failed ones (Q-0478)
@@ -782,16 +783,19 @@ def ci_running(root: str, number: int) -> bool | None:
     CI that is still to come counts as running too (pull request 385, 2026-12-13: the panel voted on a draft, five
     minutes after it was opened and before one test had run). A draft starts no test job, and for a moment after it is
     marked ready the list still holds only the skipped jobs of the draft: both are waited for, like a run in progress."""
-    p = subprocess.run(["gh", "pr", "view", str(number), "--json", "statusCheckRollup,isDraft"], cwd=root, capture_output=True,
-                       text=True, timeout=120, check=False)
+    p = subprocess.run(["gh", "pr", "view", str(number), "--json", "statusCheckRollup,isDraft,state"], cwd=root,
+                       capture_output=True, text=True, timeout=120, check=False)
     if p.returncode != 0:
         return None
     try:
         d = json.loads(p.stdout)
         checks = d.get("statusCheckRollup") or []
         draft = d.get("isDraft") is True
+        gone = isinstance(d.get("state"), str) and d["state"] != "OPEN"  # H-06: a closed or merged pull request runs no checks
     except (ValueError, AttributeError):
         return None
+    if gone:
+        return False
     return draft or checks_running(checks) or checks_not_started(checks)
 
 
@@ -2085,6 +2089,8 @@ def judge_early(root: str, number: int, builder: str, names, votes_file, run=_co
 
 UNCLEAR_NOTE = ("Your last reply to this pull request had no verdict line. Read the description, the task checks and the check "
                 "results below, then answer with the one verdict line the prompt asks for.")  # G-0724b (Q-1809)
+UNCLEAR_NOTE_QUEUE = ("Your last reply to this queue decision had no verdict line. Read the row and the recommendation, then answer with the "
+                      "one verdict line the prompt asks for.")  # G-0724b (Q-1812)
 LINE_UNCLEAR_PR = ("Panel: judge %s gave an unclear reply on pull request #%s (reply %d characters, read as %s, ended: %s); "
                    "it counts as a reject with the code unclear.")  # G-0724b (Q-1812)
 LINE_UNCLEAR_AGAIN = "Panel: judge %s was unclear on pull request #%s; it is asked once more with the description and the checks."

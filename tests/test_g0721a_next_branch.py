@@ -42,6 +42,10 @@ class WindowEnded(Fixture):
                          [f"Merge watcher: the veto window of pull request #7 ended at head {HEAD}, the merge step runs now"])
         mergewatch.take(self.home)
         d.merge_watch()
+        self.assertEqual([e["pr"] for e in mergewatch.read(self.home)], [7])  # H-06: written once more, said no more
+        self.assertEqual([x for x in self.said if "Merge watcher" in x][1:], [])
+        mergewatch.take(self.home)
+        d.merge_watch()
         self.assertEqual(mergewatch.read(self.home), [])  # said once for this window
 
     def test_the_lane_ends_its_queue_step_once_when_a_window_has_ended(self):  # old code: the merge waited for the next full pass
