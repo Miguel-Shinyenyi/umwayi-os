@@ -42,4 +42,6 @@ outbox/
 .umwayi/provenance/
 # G-0631: the panel's backups of what it changed, kept 30 days (umwayi/panelbackup.py)
 .umwayi/panel-backups/
+# E47-03: crash reports of an unexpected error (frames only, mode 0600), a diagnostic and not code
+.umwayi/crashes/
 root/

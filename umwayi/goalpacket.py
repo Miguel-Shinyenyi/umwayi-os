@@ -75,6 +75,8 @@ CAUSES = {
     "agent_exit_2": ("failed", "builder"),
     # G-0711b (E38-20): the helper ended with exit 2 because umwayi's own logbook could not be written (`refusalnote.exit_word` says `log_fault`): not the builder's fault
     "log_fault": ("failed", "builder"),
+    # G-0719e (E47-01): a check's own output says the machine had no usable temporary directory: the environment, not the work (a free restart)
+    "check_env_tmp": ("failed", "tests"),
     # F2 of G-0012: a tester or check that exits with a code that is not 0 is named, not reported as the builder
     "tester_exit_2": ("failed", "tester"),
     "tester_exit_nonzero": ("failed", "tester"),

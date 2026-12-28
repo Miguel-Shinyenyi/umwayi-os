@@ -93,7 +93,7 @@ def snapshot(root: Path) -> dict:
         for f in fn:
             full = Path(dp) / f
             rel = full.relative_to(root).as_posix()
-            if rel not in LOCKS and "__pycache__" not in rel:
+            if rel not in LOCKS and "__pycache__" not in rel and not rel.startswith(".umwayi/crashes/"):  # Q-1784: a crash report is not state
                 out[rel] = full.read_bytes()
     return out
 

@@ -128,6 +128,36 @@ class TrackedPersonalFileTests(unittest.TestCase):
             self.assertIn("__prefix:", before[i])
         self.assertIn("      note__prefix: /Users/example/other", after)  # another key with a foreign path stays: not guessed
 
+    def test_the_owner_copy_is_never_written_and_only_the_prefix_keys_of_a_worktree_root_change(self):
+        """G-0719b (guide note 3): the rewrite touches the placed copy only; the source file passed to the seed stays byte for byte."""
+        mac = self.home.parent / "mac"
+        extra = (RULES + f"      cwd__prefix: {MAC.replace('-worktrees', '')}/plain\n"  # a prefix key whose value is no worktree root: not touched
+                 "      tool: [Bash]\n      input_command__prefix: /Users/example/proj-worktrees\n")  # another key with a worktree path: not touched
+        src = put(mac, "rules.yaml", extra)
+        put(mac, "queue.md", "| Q-0001 |\n")
+        before = src.read_bytes()
+        mtime = src.stat().st_mtime_ns
+        seed.plan(mac, "queue.md")  # the upload reads the owner copy
+        put(self.store, "seed/rules.yaml", extra)  # what the upload put in the store (a copy)
+        stored = (self.store / "seed" / "rules.yaml").read_bytes()
+        self.run_seed(git=Fake())
+        self.assertEqual(src.read_bytes(), before)
+        self.assertEqual(src.stat().st_mtime_ns, mtime)
+        self.assertEqual(sorted(p.name for p in mac.iterdir()), ["queue.md", "rules.yaml"])  # no temp file beside it
+        self.assertEqual((self.store / "seed" / "rules.yaml").read_bytes(), stored)  # the store copy is the owner copy too
+        wt = str(self.root.resolve()) + "-worktrees"
+        old, new = extra.splitlines(), self.text("rules.yaml").splitlines()
+        self.assertEqual(len(old), len(new))
+        keys = ("cwd__prefix", "path__prefix", "input_path__prefix", "input_filePath__prefix")
+        for a, b in zip(old, new):
+            if a == b:
+                continue
+            self.assertTrue(any(a.strip().lstrip("- ").startswith(k + ":") for k in keys), a)
+            self.assertIn(MAC, a)
+            self.assertIn(wt, b)
+        self.assertIn("      input_command__prefix: /Users/example/proj-worktrees", new)
+        self.assertIn(f"      cwd__prefix: {MAC.replace('-worktrees', '')}/plain", new)
+
     def test_a_value_that_already_names_this_worktree_root_is_left_alone(self):
         wt = str(self.root.resolve()) + "-worktrees"
         put(self.store, "seed/rules.yaml", f"rules:\n  - cwd__prefix: {wt}\n")

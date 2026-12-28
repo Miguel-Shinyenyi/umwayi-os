@@ -2390,9 +2390,8 @@ def _scrub_words(words: str) -> str:
 
 
 def _claim_ok(ctx, by):
-    """G-0489 (guide G-0367 point 1): umwayi never merges its own pull requests. Every pull request a goal opens says
-    `Owner stop: yes`, and the task record does not keep that line, so the code cannot ask it per pull request. The claim is
-    therefore tied to the caller: `--by panel` only on the panel path (`ctx.panel == panel_merged`, no terminal, the rules
+    """G-0489 (guide G-0367 point 1): the words of a merge claim are tied to the caller (the body line `Owner stop: yes` is not read
+    any more, owner order 2026-12-27; the claim is checked here instead): `--by panel` only on the panel path (`ctx.panel == panel_merged`, no terminal, the rules
     Yes already checked), and `--by owner` only at a terminal. The words are a claim, not a proof."""
     if by is None:
         return
