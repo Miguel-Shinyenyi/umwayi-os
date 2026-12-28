@@ -2178,6 +2178,20 @@ class Driver:
         except Exception:  # noqa: BLE001
             return set()
 
+    def queue_time_gate(self):
+        """G-0721c: the `time_ok` of the queue step, with `why()` naming the condition that failed last: `vote_time` (the share of the slice) or `pull_first`
+        (a pull request or a finished check waits in the review lane). The skip line of each row then says which."""
+        def ok() -> bool:
+            if not self.vote_time_ok():
+                self._queue_why = "vote_time"
+                return False
+            if self.pull_waits_in_lane():
+                self._queue_why = "pull_first"
+                return False
+            return True
+        ok.why = lambda: getattr(self, "_queue_why", "vote_time")
+        return ok
+
     def pull_waits_in_lane(self) -> bool:
         """G-0711a (E38-46, e2e38: PR 576 waited 27 minutes behind 35 queue votes; E38-33: plans waited behind queue rows): True in the review lane
         when a pull request or a plan appeared after this round began and has no vote row. The queue step ends then, and the next round reads it
@@ -3232,7 +3246,7 @@ class Driver:
                 queue_why = "queue_later"
             if do_rest and queue_why is None:  # G-0441: the open decision rows of the queue, at most 3 per tick
                 jl = judgelog.JudgeLog(self.out)
-                kwq = {"time_ok": lambda: self.vote_time_ok() and not self.pull_waits_in_lane(), "hard_ok": self.vote_before_deadline,
+                kwq = {"time_ok": self.queue_time_gate(), "hard_ok": self.vote_before_deadline,
                        "skipped": lambda row_id, word: self.skip_say("queue", row_id, word)}
                 panelstep.queue_decisions(str(self.root), author, self.judge_names(), when=None, out=self.out, environ=self.environ,
                                           auto=auto, run=jl.run, **kwq)
