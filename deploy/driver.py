@@ -1192,6 +1192,33 @@ class Driver:
             while proc.poll() is None and self.mono() < end:
                 self.sleep(1)
 
+    def _end_all(self, procs):
+        """Q-1873 (e2e51: the cut ended two loops one after the other, 30 s each, and a loop that did not answer made the slice end 2): SIGTERM
+        goes to every loop that still runs at the same moment, then one shared TERM_GRACE_S, then SIGKILL to those that are left (Kubernetes
+        sends SIGTERM to all containers of a pod together and waits one grace period)."""
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            live = [p for p in procs if p.poll() is None]
+            if not live:
+                return
+            for p in live:
+                try:
+                    os.killpg(p.pid, sig)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            end = self.mono() + TERM_GRACE_S
+            while any(p.poll() is None for p in live) and self.mono() < end:
+                self.sleep(1)
+
+    def _say_unended(self, kids):
+        """Q-1873: at the cut, one line for each loop that has not ended, with the last line it printed. Never raises."""
+        try:
+            for i, (proc, tail, _reader) in enumerate(kids, 1):
+                if proc.poll() is None:
+                    last = tail[-1] if tail else "(no line)"
+                    self.out(f"Project {self.p.id}: loop {i} of {len(kids)} did not end; its last line: {str(last)[:300]}")
+        except Exception:  # noqa: BLE001
+            pass
+
     def _collect_research(self) -> None:
         """G-0657: the research step for the project's main goal text, before the loops start (a plan and a build carry the
         stored research). It never stops a slice; with UMWAYI_RESEARCH=0 it does nothing."""
@@ -1327,8 +1354,8 @@ class Driver:
                              f"(review pass {self._review_starts} of this slice).")
                 if self.mono() >= deadline:
                     why = "cut"
-                    for proc, _tail, _reader in kids:
-                        self._end(proc)
+                    self._say_unended(kids)  # Q-1873: the last line of each loop that did not end, so the cause shows
+                    self._end_all([proc for proc, _tail, _reader in kids])  # Q-1873: all at once, not one after the other
                     break
                 for i, (proc, tail, reader) in enumerate(kids):  # a loop that asked to be started again
                     if why is None and proc.poll() == 3 and any(RESTART_MARK in line for line in tail):
@@ -1358,9 +1385,8 @@ class Driver:
                     except (ProcessLookupError, PermissionError):
                         pass
         finally:
+            self._end_all([proc for proc, _tail, _reader in kids])
             for proc, _tail, reader in kids:
-                if proc.poll() is None:
-                    self._end(proc)
                 reader.join(5)
                 codes.append(proc.returncode)
         worst = 2 if any(c not in (0, 3) for c in codes) else (3 if 3 in codes else 0)
@@ -1432,7 +1458,9 @@ class Driver:
         (`goalfix.MEASURE_FILE`), never above the slice length less `goalfix.END_MARGIN_S`. BUILD_MIN_S on any fault."""
         try:
             from umwayi import goalfix
-            return goalfix.end_floor(BUILD_MIN_S, goalfix.read_measure(self.root)[0], max(BUILD_MIN_S, int(self.slice_s) - goalfix.END_MARGIN_S))
+            cap = max(BUILD_MIN_S, int(self.slice_s) - goalfix.END_MARGIN_S)
+            flat = goalfix.history_floor(self.root, None, BUILD_MIN_S, cap)  # Q-1887: the p90 of past runs (3 or more), 420 to 1500 s; BUILD_MIN_S with fewer
+            return goalfix.end_floor(flat, goalfix.read_measure(self.root)[0], cap)
         except Exception:  # noqa: BLE001
             return BUILD_MIN_S
 

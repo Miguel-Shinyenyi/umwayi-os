@@ -432,13 +432,18 @@ END_MARGIN_S = 60
 MEASURE_FILE = ".umwayi/loop-measure.json"  # G-0721b: the loop's run seconds and the tasks it set aside, for the driver (a separate process)
 
 
+UPPER_P90_RUNS = 8
+
+
 def upper_run(runs, min_runs=ADAPT_MIN_RUNS):
     """G-0721b: the upper quartile of the run seconds, or None with fewer than `min_runs`. Slurm backfill needs a time limit that fits the gap,
     not an average. Pure."""
     runs = sorted(r for r in (runs or ()) if isinstance(r, (int, float)) and not isinstance(r, bool))
     if len(runs) < min_runs:
         return None
-    return int(runs[min(len(runs) - 1, (len(runs) * 3) // 4)])
+    if len(runs) < UPPER_P90_RUNS:  # Q-1887 (e2e51: runs 95, 142, 202, 416, 862 gave 416, a fix try began with 566 s left and ran to the cut): few runs, the longest
+        return int(runs[-1])
+    return int(runs[min(len(runs) - 1, -(-len(runs) * 9 // 10) - 1)])
 
 
 def end_floor(flat, runs, cap=None, min_runs=ADAPT_MIN_RUNS):
@@ -448,6 +453,57 @@ def end_floor(flat, runs, cap=None, min_runs=ADAPT_MIN_RUNS):
     long_run = upper_run(runs, min_runs)
     floor = flat if long_run is None else max(flat, long_run)
     return floor if cap is None else max(flat, min(floor, int(cap)))  # the cap holds back only the raised part: a short loop keeps the flat floor
+
+
+HISTORY_FILE = ".umwayi/run-history.jsonl"  # Q-1887: one line per ended builder run, kept across slices: {"k": "build" or "fix", "s": seconds}
+HISTORY_MIN_RUNS, HISTORY_KEEP = 3, 30
+HISTORY_MIN_S, HISTORY_MAX_S = 420, 1500  # the history floor is the p90 of past runs, never below the flat floor, never above this
+
+
+def note_history(root, kind, seconds):
+    """Q-1887 (e2e51: a fix try began with 566 s left and ran 544 s): add one ended run to the history file, one short line appended in one
+    write (atomic for a line this size, so lanes may write at once). Never raises."""
+    try:
+        if not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or seconds < 0 or kind not in ("build", "fix"):
+            return
+        path = Path(root) / HISTORY_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o644)
+        try:
+            os.write(fd, (json.dumps({"k": kind, "s": int(seconds)}, sort_keys=True) + "\n").encode("ascii"))
+        finally:
+            os.close(fd)
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def read_history(root, kind=None):
+    """Q-1887: the seconds of the last HISTORY_KEEP runs of `kind` (any kind when None), oldest first. A bad line is skipped; a fault says none."""
+    out = []
+    try:
+        lines = (Path(root) / HISTORY_FILE).read_text(encoding="utf-8").splitlines()[-400:]
+    except (OSError, ValueError):
+        return out
+    for line in lines:
+        try:
+            d = json.loads(line)
+            if (kind is None or d.get("k") == kind) and isinstance(d.get("s"), int) and not isinstance(d.get("s"), bool) and d["s"] >= 0:
+                out.append(d["s"])
+        except (ValueError, AttributeError):
+            continue
+    return out[-HISTORY_KEEP:]
+
+
+def history_floor(root, kind=None, flat=HISTORY_MIN_S, cap=None):
+    """Q-1887 (the Envoy adaptive concurrency filter and Netflix concurrency-limits size from sampled p90 latency): with at least HISTORY_MIN_RUNS
+    past runs of the kind, the p90 of them, held between `flat` and HISTORY_MAX_S (and the raised part not above `cap` when one is known);
+    with fewer, `flat`. Pure read."""
+    runs = sorted(read_history(root, kind))
+    if len(runs) < HISTORY_MIN_RUNS:
+        return flat
+    p90 = runs[min(len(runs) - 1, -(-len(runs) * 9 // 10) - 1)]
+    got = max(flat, min(p90, HISTORY_MAX_S))
+    return got if cap is None else max(flat, min(got, int(cap)))
 
 
 _LANE_WORD = re.compile(r"[a-z]{2,8}-[0-9]{1,2}")

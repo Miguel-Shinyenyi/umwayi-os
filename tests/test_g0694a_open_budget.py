@@ -145,11 +145,11 @@ class StartFloor(tw.WaitingCase):
         self.assertEqual(goalloop.start_floor(), 420)
         goalloop._RUNS[:] = [51, 61, 65, 124, 125, 153, 230, 403]  # the e2e35 runs
         self.assertEqual(goalloop.median_run_s(), 124)
-        self.assertEqual(goalloop.start_floor(), 124)
+        self.assertEqual(goalloop.start_floor(), 403)  # n04 (Q-1887): the p90 of 8 runs; was the median 124
         goalloop._RUNS[:] = [10, 20, 30]
         self.assertEqual(goalloop.start_floor(), goalloop.ADAPT_FLOOR_S)  # never below 120 s
         goalloop._RUNS[:] = [700, 800, 900]
-        self.assertEqual(goalloop.start_floor(), 800)
+        self.assertEqual(goalloop.start_floor(), 900)  # n04: the longest of fewer than 8 runs; was the median 800
 
     def test_a_short_task_uses_the_lower_of_its_floor_and_the_measured_one(self):
         self.assertEqual(goalloop.build_floor({"docs/a.md"}), goalloop.SHORT_BUILD_START_S)
