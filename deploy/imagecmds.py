@@ -34,6 +34,9 @@ checksum, a moved download, a program that will not start) removes what it insta
 """
 from __future__ import annotations
 
+import re
+import shlex
+
 NODE_VERSION = "24.24.0"
 NODE_FILE = f"node-v{NODE_VERSION}-linux-x64.tar.xz"
 NODE_URL = f"https://nodejs.org/dist/v{NODE_VERSION}/{NODE_FILE}"
@@ -223,3 +226,55 @@ _AIDER_CHAIN = (f"python3 -c 'import sys; sys.exit(0 if sys.version_info[:2] == 
                 f"{AIDER_DIR}/venv/bin/aider --version > /dev/null && ln -sf {AIDER_DIR}/venv/bin/aider /usr/local/bin/aider && test -x /usr/local/bin/aider")
 AIDER_CLEANUP = f"rm -rf {AIDER_DIR}/venv; rm -f /usr/local/bin/aider"
 AIDER_COMMANDS = (guarded("aider", _AIDER_CHAIN, AIDER_CLEANUP),)
+
+
+# G-M0171: a checker for the pin rule at the top of this file. Like `pip install --require-hashes`, it refuses an install that names no
+# exact version and no hash. A test runs it on every `*_COMMANDS` tuple above.
+_SPLIT = re.compile(r"&&|\|\||;|\||\n")
+_NPM_VERBS = ("install", "i", "add")
+_PIP_VALUE_FLAGS = ("-i", "--index-url", "--extra-index-url", "-t", "--target", "--prefix", "-c", "--constraint", "--root", "-f", "--find-links")
+_NPM_EXACT = re.compile(r"^(@[A-Za-z0-9._~-]+/)?[A-Za-z0-9._~-]+@\d+\.\d+\.\d+([-+][0-9A-Za-z.+-]+)?$")
+_PIP_EXACT = re.compile(r"^[A-Za-z0-9._-]+(\[[A-Za-z0-9,._-]+\])?==\d[0-9A-Za-z.+!_-]*$")
+
+
+def _words(part: str) -> list[str]:
+    try:
+        return shlex.split(part)
+    except ValueError:
+        return part.split()
+
+
+def bare_installs(line: str) -> list[str]:
+    """The `npm install` and `pip install` parts of one shell line that name no exact version and no hash. An empty list means none."""
+    found: list[str] = []
+    for part in _SPLIT.split(line):
+        words = _words(part)
+        for i, word in enumerate(words):
+            base = word.rsplit("/", 1)[-1]
+            if base == "npm" and i + 1 < len(words) and words[i + 1] in _NPM_VERBS:
+                args = [w for w in words[i + 2:] if not w.startswith("-")]
+                bad = [a for a in args if not _NPM_EXACT.match(a)] or ([] if args else ["(no package named)"])
+                found.extend(f"npm install {b}" for b in bad)
+            elif base in ("pip", "pip3") and i + 1 < len(words) and words[i + 1] == "install" or (
+                    word == "pip" and i > 0 and words[i - 1] == "-m" and i + 1 < len(words) and words[i + 1] == "install"):
+                rest = words[i + 2:]
+                if "--require-hashes" in rest:
+                    continue
+                skip = False
+                for w in rest:
+                    if skip:
+                        skip = False
+                    elif w in ("-r", "--requirement", "-e", "--editable") or w in _PIP_VALUE_FLAGS:
+                        skip = True
+                        if w in ("-r", "--requirement", "-e", "--editable"):
+                            found.append(f"pip install {w} (no --require-hashes)")
+                    elif not w.startswith("-") and not _PIP_EXACT.match(w):
+                        found.append(f"pip install {w}")
+                if not [w for w in rest if not w.startswith("-")] and not any(f.startswith("pip install -") for f in found):
+                    found.append("pip install (no package named)")
+    return found
+
+
+def all_image_commands() -> dict[str, tuple[str, ...]]:
+    """Every module level `*_COMMANDS` tuple of this file, by name."""
+    return {k: v for k, v in sorted(globals().items()) if k.endswith("_COMMANDS") and isinstance(v, tuple) and all(isinstance(x, str) for x in v)}
