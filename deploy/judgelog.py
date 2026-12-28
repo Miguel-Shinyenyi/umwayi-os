@@ -141,6 +141,20 @@ REASON_REMINDER = ("Your last reply rejected with no reason. Reply again with th
 LINE_REASON_ASK = "Panel judge %s: reject (%s) without a reason, asking once more for the reason."
 LINE_NEVER_ACCEPT = "Panel judge %s: no verdict line, its words are never read as an accept."  # G-0715j (E41-13)
 LINE_NO_REASON = "Panel judge %s: reject without a reason, counted as unclear, another helper is asked in its place"
+_NO_REASON_WORDS = ("other", "no_reason")
+
+
+def carried_reason(v) -> str:
+    """Q-1881: the reason of a verdict: its `reason` text, else its short `line` when that sentence names one of the fixed reason words
+    (`verdictwhy.REASON_WORDS`, not `other`). "" when it gives none. The first reason is kept; no second ask replaces it."""
+    if v is None:
+        return ""
+    if v.reason:
+        return v.reason
+    line = v.line if isinstance(v.line, str) else ""
+    return line if verdictwhy.reason_word(line) not in _NO_REASON_WORDS else ""
+
+
 ONE_WORD = "Answer with exactly one word: accept or reject, then a reason word."
 GAVE_NOTHING = "Judge gave nothing usable."  # `panel.parse_lenient` reads it as a reject with the code unclear
 _NONCE = re.compile(r"^Nonce: ([0-9a-f]+)\s*$", re.MULTILINE)
@@ -406,9 +420,11 @@ class JudgeLog:
         return self._repair(root, agent, prompt, text, args, kw)
 
     def _no_reason(self, text, nonce) -> bool:
-        """G-0702d: the reply holds a well formed reject with a code of REASON_CODES and no reason."""
+        """G-0702d: the reply holds a well formed reject with a code of REASON_CODES and no reason. Q-1881 (e2e51 lines 264, 266: a reply whose own verdict
+        line already named a reason word was asked again, and the second reply had none): the short sentence of the verdict line counts as the reason
+        when it names a fixed reason word (`carried_reason`), so a judge is never asked for what it said."""
         v = panel.parse_verdict(text, nonce) if isinstance(text, str) else None
-        return v is not None and v.verdict == panel.REJECT and not v.reason and any(c in REASON_CODES for c in v.codes)
+        return v is not None and v.verdict == panel.REJECT and not carried_reason(v) and any(c in REASON_CODES for c in v.codes)
 
     def _reason_gate(self, root, agent, prompt, text, args, kw):
         """G-0702d (E36-02, Q-1412): a reject that gives no reason is asked once more for it. Still none: an abstention (unclear), so one
@@ -558,7 +574,7 @@ class JudgeLog:
                 on = _subject_of(prompt)  # G-0640 (c): what the verdict is on
                 said_why = ""
                 if v.verdict == "reject":  # G-0686d (R3-12, e2e 34: rejects with `unsafe` and no reason in the log): the reject says whether the judge gave a reason (the text stays in the private note)
-                    said_why = (" It gave no reason." if not v.reason else f" Reason word: {verdictwhy.reason_word(v.reason)} (the text is kept in the private note).")  # G-0687e (R3-12): one fixed word, never the text
+                    said_why = (" It gave no reason." if not carried_reason(v) else f" Reason word: {verdictwhy.reason_word(carried_reason(v))} (the text is kept in the private note).")  # G-0687e (R3-12): one fixed word, never the text
                 self.out(f"Panel judge {agent}: answered with a verdict ({v.verdict}{', ' + codes if codes else ''})" + (f" on {on}." if on else ".") + said_why)
                 return
             limit_text = shadow.limit_in(text)

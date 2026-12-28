@@ -1158,6 +1158,53 @@ def stale_forget(root, keep) -> None:
         pass
 
 
+# Q-1877 (e2e51 lines 299, 304, 435, 450): a row parked `gap_goal_halted` stayed closed after its goal had a task running again, while the
+# failed task of it waited for a gap row that was never fed. Method of a dead letter queue (SQS redrive, Kubernetes job requeue): a parked item
+# goes back to the queue once its cause is gone, and only once, so a row cannot flap. The park word is kept here, because queue.md keeps no reason.
+PARKED_FILE = ".umwayi/gap-parked.json"
+RELEASE_WORD = "gap_goal_halted"
+LINE_RELEASED = "Gap row %s released: its goal %s is no longer failed but task %s still is, so the row is open again (one release for each row)."
+
+
+def _parked_read(root) -> dict:
+    try:
+        data = json.loads(fsutil.read_regular(Path(root) / PARKED_FILE, MAX_FILE + 1).decode("utf-8"))
+    except (OSError, UmwayiError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def parked_note(root, row_id, word) -> None:
+    """Q-1877: remember the word a gap row was parked with (kept once released rows too, so each row is released once). Never raises."""
+    try:
+        data = _parked_read(root)
+        data[row_id] = {"word": word, "released": False}
+        path = Path(root) / PARKED_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fsutil.atomic_write(path, (json.dumps(data, sort_keys=True) + "\n").encode("utf-8"), mode=0o600)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def parked_releasable(root) -> list:
+    """Q-1877: ids of rows parked with RELEASE_WORD that were not released yet. Never raises."""
+    try:
+        return sorted(k for k, v in _parked_read(root).items() if isinstance(v, dict) and v.get("word") == RELEASE_WORD and not v.get("released"))
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def parked_released(root, row_id) -> None:
+    """Q-1877: mark a row as released: it is never released again. Never raises."""
+    try:
+        data = _parked_read(root)
+        if isinstance(data.get(row_id), dict):
+            data[row_id]["released"] = True
+            fsutil.atomic_write(Path(root) / PARKED_FILE, (json.dumps(data, sort_keys=True) + "\n").encode("utf-8"), mode=0o600)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def tip_of(root, goal, task, reason) -> str:
     """The main tip of the last retry the panel made for this wait, or an empty text."""
     return waits(root).get(_key(goal, task, reason), {}).get("tip", "")
