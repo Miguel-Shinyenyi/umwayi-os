@@ -1613,6 +1613,19 @@ def unclear_first_word(token) -> str:
 
 
 TESTER_NO_CHECKS_LINE = "the tester answered with no checks to run, so nothing was checked: the try failed (tester_no_checks)"  # G-0690i
+ENV_TMP_CAUSE = "check_env_tmp"  # G-0719e (E47-01, e2e47 G-M0162 T-01: two failed tries said `tempfile could not find a usable directory`)
+# The tester's own words for the fault, and CPython's (`tempfile._get_default_tempdir`: "No usable temporary directory found in [...]"). Lower case.
+ENV_TMP_PHRASES = ("tempfile could not find a usable directory", "no usable temporary directory found")
+ENV_TMP_LINE = ("the check's output says the machine had no usable temporary directory, so this is an environment fault and not a failed "
+                "check (check_env_tmp); the try is not counted, up to 3 in a row")
+
+
+def env_tmp_fault(evidence):
+    """G-0719e: True when every failing check's evidence names the missing temporary directory (so no check failed on its own merits)."""
+    texts = [str(e).lower() for e in evidence]
+    return bool(texts) and all(any(p in t for p in ENV_TMP_PHRASES) for t in texts)
+
+
 PARSE_WORDS = ("missing", "doubled", "nonce", "json", "shape", "size")  # G-0524: the words of `goalpacket.parse_result_line`
 
 
@@ -6977,6 +6990,11 @@ class _Run:
         self.check_cited()  # G-0689b: a research id the builder cited must be in the store
         if "fail" in words:
             self.fail_note = fail_note(self.packet.checks, [(n, e) for n, v, e in parsed.value if v == "fail"])  # G-0537
+            if env_tmp_fault([e for _n, v, e in parsed.value if v == "fail"]):  # G-0719e (E47-01): the machine's fault, not a failed check
+                line = f"Goal {self.goal} task {self.task}: {ENV_TMP_LINE}."
+                self.say(line)
+                self.keep_why([line])
+                self.finish(ENV_TMP_CAUSE)
             self.end_on_proxy_body("builder")  # G-0711d (Q1 edge): a builder that exited 0 with its last call refused left work that cannot pass: the cause is the size of the request
             self.finish("check_failed")
         if "unclear" in words:
@@ -7939,6 +7957,12 @@ class _FixRun(_Run):
             return super().move("failed", self.origin[1], facts=[("cause", {"word": "already_done"})])
         b = kw.get("blocked") if isinstance(kw.get("blocked"), dict) else None  # the live block of this try, if any
         said = next((d.get("word") for name, d in kw.get("facts") or () if name == "cause"), None)
+        if (self.fix_started and new == "failed" and said == ENV_TMP_CAUSE and not self.try_done
+                and self.origin[0] == "failed" and self.origin[1] in gp.REASONS["failed"]):
+            # G-0719e (E47-01, e2e47 G-M0162 T-01: no usable temporary directory in the check, two tries counted, the task hit fix_cap): the machine's
+            # fault. No `fix_try` event; `run_fix_try` bounds the restarts with FREE_RESTARTS, then the try counts as any other.
+            self.try_done = True
+            return super().move("failed", self.origin[1], facts=[("cause", {"word": ENV_TMP_CAUSE})])
         if (self.fix_started and new == "failed" and said == "log_fault" and not self.try_done
                 and self.origin[0] == "failed" and self.origin[1] in gp.REASONS["failed"]):
             # G-0711b (E38-20, e2e38 G-M0129 T-01: the logbook lock failed a 60 s run and the try counted as the third `agent_exit_2`, so the task went to
