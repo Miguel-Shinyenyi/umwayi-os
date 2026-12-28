@@ -3537,6 +3537,11 @@
    "seconds": 6.1,
    "shard": 6
   },
+  "tests/test_g0724d_pin_checker.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 2
+  },
   "tests/test_g0724d_task_retries.py": {
    "estimated": true,
    "seconds": 6.1,

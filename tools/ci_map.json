@@ -880,6 +880,7 @@
   "tests/test_g0724a_merge_record.py": ["umwayi.json"],
   "tests/test_g0724b_judges.py": ["umwayi.json"],
   "tests/test_g0724c_seats.py": [],
+  "tests/test_g0724d_pin_checker.py": [],
   "tests/test_g0724d_task_retries.py": [],
   "tests/test_g0724e_snapshot.py": [],
   "tests/test_g0725a_pipeline_end.py": ["umwayi.json"],

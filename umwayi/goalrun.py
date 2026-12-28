@@ -6454,6 +6454,7 @@ class _Run:
             found = goalcommit.reverted_main_work(self.root, self.worktree, self.base, GIT.head(self.root, self.worktree))
         except Exception:  # noqa: BLE001  a doubt does not block
             return
+        found = [(p, why) for p, why in found or [] if not gp.declared_removed(getattr(self, "packet", None), p)]  # G-0724d (Q-1834): the plan names this delete
         if found:
             shown = ", ".join(f"{p} (main: {why})" for p, why in found[:3])
             line = f"Goal {self.goal} task {self.task}: the branch reverts work that was merged into main after its base: {shown}. It is not published."
@@ -7018,7 +7019,7 @@ class _Run:
         if res is None or self.check_again(res):
             self.say(f"Goal {self.goal} task {self.task}: the guide's check is run again, after the tester.")
             return self.check_run()
-        value = self.check_read(res, box["nonce"], box["before"])
+        value = self.check_read(res, box["nonce"], box["before"], again=lambda: self.check_ask(None))
         if value[0] == "accept":
             # The owner, 2026-12-13: the guide sees the tester's evidence at the end. Its accept was given without it,
             # so it reads the verdicts and the evidence now and gives its final answer, which replaces the first. A
@@ -7042,15 +7043,16 @@ class _Run:
         except Exception:  # noqa: BLE001  a tester then runs as before
             return False
 
-    def reread_wanted(self, word):
+    def reread_wanted(self, word, who="tester"):
         """G-0724d (Q-1819, e2e49 G-M0170 T-01: two builder runs of 268 s and 173 s ended result_unparsed): the tester's answer cannot be read, but
         the worktree holds the builder's commit, clean, inside the task's files. That work is not thrown away: one more read, once per run, says
         one line. True when the tester is to be asked again."""
-        if getattr(self, "_reread_done", False) or not self.worktree_outcome_ok():
+        flag = "_reread_done" if who == "tester" else f"_reread_done_{who}"  # G-0724d (Q-1833): the guide's check has its own one re-read
+        if getattr(self, flag, False) or not self.worktree_outcome_ok():
             return False
-        self._reread_done = True
-        self.say(f"Goal {self.goal} task {self.task}: the tester's answer could not be read ({word}), but the worktree holds a commit that passes the "
-                 "scope check, so the outcome is read from the worktree once more: the tester is asked again, once.")
+        setattr(self, flag, True)
+        self.say(f"Goal {self.goal} task {self.task}: the {who}'s answer could not be read ({word}), but the worktree holds a commit that passes the "
+                 f"scope check, so the outcome is read from the worktree once more: the {who} is asked again, once.")
         return True
 
     def worktree_outcome_ok(self):
@@ -7162,17 +7164,20 @@ class _Run:
                               tests_open=self.fix_tests_open(), test_command=_project_command(self.root))
         before = self.tree_mark()
         try:
-            return self.check_read(self.start_role("check", prompt), nonce, before)
+            return self.check_read(self.start_role("check", prompt), nonce, before, again=lambda: self.check_ask(verdicts, final=final))
         finally:
             self._final_look = False
 
-    def check_read(self, res, nonce, before):
-        """What a check run that ended gave: its parsed answer, or the end of the task."""
+    def check_read(self, res, nonce, before, again=None):
+        """What a check run that ended gave: its parsed answer, or the end of the task. G-0724d (Q-1833): an answer that cannot be read, with a
+        clean commit in scope in the worktree, is asked once more (`again`), once per run, as the tester's answer is."""
         self.after_stop("check", res)
         if self.tree_mark() != before or self.tip_moved():
             self.finish("readonly_role_changed_tree")
         self.after_exit(res, "check")
         parsed = gp.parse_check(res.reader.tagged_text(), nonce)
+        if not parsed.ok and again is not None and self.reread_wanted(parsed.word, "guide"):
+            return again()
         if not parsed.ok:
             _note_result(self, "check", "unclear", amend=True)  # G-0659: no verdict
             self.finish("result_unparsed", facts=unparsed_facts("check", parsed.word))

@@ -827,6 +827,23 @@ def _guide_task(t, i, file_size, is_private, allow=(), trimmed=None):
     return Packet(f"T-{i:02d}", goal, tuple(context), tuple(checks), {}, size, "", "", tuple(files), None)
 
 
+_REMOVE_WORD = re.compile(r"\b(delet\w*|remov\w*)", re.I)
+
+
+def declared_removed(packet, path):
+    """G-0724d (Q-1834): True only when `path` is one of the task's files and a plan line of the task (a context or a check line) names that exact
+    path and says delete or remove. The pre-publish revert gate waives exactly such a path and no other. Pure. Never raises."""
+    try:
+        if path not in packet.files:
+            return False
+        for line in (*packet.context, *packet.checks):
+            if isinstance(line, str) and re.search(r"(?<![\w./-])" + re.escape(path) + r"(?![\w/-])", line) and _REMOVE_WORD.search(line):
+                return True
+    except (AttributeError, TypeError):
+        pass
+    return False
+
+
 def fill_packet(packet, goal, model, effort, budget_uu, per_day):
     """The owner's fields (model, effort, budget) and the outcome, at approval. A bad value is a ValueError."""
     status, limits = own_files(goal, packet.id)
