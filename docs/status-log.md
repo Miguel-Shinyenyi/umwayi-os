@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-29 | 606 | An already_done fix try is not a counted try. Files on main close free; a branch that holds the work goes to review and is published. A yes that said not added yet now adds the allowance at the next start. Files `umwayi/goalrun.py`, `umwayi/goal.py`. | `tests/test_n12_already_done_allowance.py`, `tests/goal/test_already_done.py`, `tests/test_g0710a_already_done.py`, `tests/test_g0703d_allowance_once.py`. |
 | 2026-12-28 | 603 | Audit row names each failed task cause or recorded reason without a stray comma | python3 -m unittest tests.test_g0687h_auditor |
 | 2026-12-28 | 602 | Code map says more. Defs without a docstring say what they call, ticket tags are dropped, defs past 200 are listed by name, non Python files get a purpose, and flow has edges between folders. Files `umwayi/codegraph.py`, `umwayi/codemap.py`. | `tests/test_g0722b_code_map_v2.py` plus the code map readers, one module at a time. |
 | 2026-12-28 | 602 | n05: the review lane no longer waits for the checks of a pull request while an answer or a plan waits (Q-1874, e2e51 waited 616 s); the pull request is read again when its checks end. The wait line says "at most N s of waiting for the checks" (Q-1872). | tests/test_n05_ci_wait.py: two tests fail on the old code, two pin the unchanged wait and the re-read. |

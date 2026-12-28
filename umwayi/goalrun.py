@@ -6324,6 +6324,31 @@ class _Run:
         except Exception:  # noqa: BLE001  a doubt keeps the old path
             return False
 
+    def publish_kept_satisfied(self, git, path, root):
+        """Q-1858, Q-1900 (e2e50 G-M0175, e2e53 G-M0191: a fix try that found the task satisfied counted as a failed try and the goal halted at the
+        cap). This fix try changed nothing, the tree is clean and every check umwayi can run passes (the caller proved both). When every listed
+        file is on main the task is closed by the loop (`goal.close_satisfied`), so False here. When they are not on main but the task branch holds
+        commits past the task's base (an earlier try's work), the try does not end: it goes on with that work as `take_kept_work` does, so the
+        tester and the guide's check judge it and the task reaches `in review`, where the loop publishes the branch as a pull request. One fixed
+        line says so. False (the old end, free only inside its bounds) for a first build, an untrusted claim, a missing own part, or any doubt."""
+        try:
+            if not getattr(self, "fix_started", False) or self.claim_untrusted() or self.satisfied_on_main():
+                return False
+            base = (self.t.get("base") or "") if isinstance(getattr(self, "t", None), dict) else ""
+            if not base or git.count_ahead(root, path, base) < 1 or git.status(root, path):
+                return False
+            if any(not os.path.lexists(os.path.join(str(path), f)) for f in self.own):
+                return False  # the own parts are part of the work: with one missing the old end stands
+            changed = [p for _code, p in git.changed(root, path, base)]
+            self.tip = git.head(root, path)
+            self.nfiles = len(changed)
+            self.own_diff = (base, self.tip, tuple(changed))
+            self.say(f"Goal {self.goal} task {self.task}: the task is already satisfied and its branch holds the work ({len(changed)} files past its base) that "
+                     "main does not hold yet. This fix try does not end as already_done: the checks run on the branch and it goes to review, where it is published as a pull request.")
+            return True
+        except Exception:  # noqa: BLE001  a doubt keeps the old end
+            return False
+
     def note_fast_no_commit(self, git, path, root):
         """G-0517: a builder that ended in under FAST_S seconds with no commit gets one fixed line (name, seconds, exit code, exit class,
         usage limit words; never the model's text) in the log and the owner's why file. When it also left no change at all, the helper
@@ -6558,6 +6583,8 @@ class _Run:
                          "there and every check of the task that umwayi can run passes, so the task is already satisfied. The builder stays in the draw.")
                 _note_result(self, "builder", agentresults.OK, amend=True)
                 self.satisfied_swap = True  # G-0687c (R1-05): a fix try that ends this way is not a failed try (`_FixRun.move`)
+                if self.publish_kept_satisfied(git, path, root):  # Q-1900, Q-1858: the files are not on main, the branch holds the work: no counted try, the branch goes to review
+                    return
                 self.finish("already_done")
             self.note_fast_no_commit(git, path, root)
             self.note_helper_denied()  # G-0659: a denial records itself and ends the task
@@ -6593,6 +6620,9 @@ class _Run:
             self.finish("nothing_built")
         if already_done(changed, self.packet.files, self.own, path):
             self.keep_why([f"outcome: {gp.ALREADY_DONE_SENTENCE}"])
+            on_main = getattr(self, "satisfied_on_main", None)
+            if on_main is not None and on_main():  # Q-1858 (e2e50 G-M0175): the builder only touched the task's own parts and every listed file is in main: free, the loop closes it
+                self.satisfied_swap = True
             self.finish("already_done")
         name = f"{self.goal}-{self.task}.md"
         if not self.own:
