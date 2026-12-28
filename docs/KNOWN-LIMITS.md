@@ -3702,7 +3702,7 @@ touch nothing on GitHub then.
 
 ### 527. The deploy pipeline and the helper sign-in in a container (G-0304 PR 4)
 
-A merge to main deploys to Modal only after the tests of that merge pass, through `.github/workflows/deploy.yml`. Nothing in it ran for real: no image was built, no `modal deploy` was run, and the workflow has never run on GitHub. It deploys nothing until the owner sets the GitHub secrets `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`, and the accounts web app only when the variable `DEPLOY_ACCOUNTS` is `true`.
+Main deploys to Modal at midnight UTC (or by hand), and a scheduled run deploys only a commit whose tests passed, through `.github/workflows/deploy.yml` (owner order 2026-12-28; a push no longer deploys). Nothing in it ran for real: no image was built, no `modal deploy` was run, and the workflow has never run on GitHub. It deploys nothing until the owner sets the GitHub secrets `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`, and the accounts web app only when the variable `DEPLOY_ACCOUNTS` is `true`.
 
 - No API key is used anywhere. The Secret `umwayi-helper` and the key variables `ANTHROPIC_API_KEY` and `OPENCODE_API_KEY` are gone from the container. The Secret `umwayi-cli-signin` replaces it and must exist before a deploy, because Modal has no optional Secret.
 - Only Claude Code can be signed in by a variable (`CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`). Codex, Muse Code, OpenCode and the route CLIs keep login files: those live on one private Modal Volume, `umwayi-cli-logins`, in a folder per user id, never in a snapshot (the owner decided 2026-12-17; a snapshot holding a sign-in is not an option any more).
@@ -3749,7 +3749,7 @@ The self project was enabled in `deploy/projects.json` by the owner on 2026-12-1
 - The Claude token variable is dropped by `deploy/container.py` for a project whose owner is not the admin named in `UMWAYI_ADMIN_OWNER`. Modal Secrets cannot be set per project from this file, so the variable is still in the process environment of every container until the container code drops it. The owner adds the id to the Secret `umwayi-cli-signin`; with it unset, no project gets the token.
 - A snapshot restore no longer unpacks symbolic links. A link a project made (a `node_modules/.bin` entry, say) is not restored; the home is rebuilt by the project when it needs it.
 - Both sign in gates read the helpers' status commands. The check before the copy of login files only skips the restore when no file could change the answer; a file that is present but whose status fails is refused after the copy.
-- The deploy workflow, with no Modal tokens, writes one NOTICE line to the run summary and ends green. It is a text change in `.github/workflows/deploy.yml`; it was read by a test and not run on GitHub.
+- The deploy workflow, with no Modal tokens, writes one NOTICE line to the run summary and ends green. It is a text change in `.github/workflows/deploy.yml`; it was read by a test and not run on GitHub. The scheduled midnight run (G-0722c) was not tried either: it reads as text only.
 - The test of the install rule fails on an unpinned install line. Its run is in the report of this change.
 
 ### 557. A run nobody marked is treated as carrying a user's text, and a probe is not counted by the budget governor (G-0320)

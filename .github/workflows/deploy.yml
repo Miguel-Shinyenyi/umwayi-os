@@ -1,9 +1,14 @@
 name: deploy
 
-# G-0304 PR 4 (the owner, 2026-12-17): a merge to main deploys to Modal, once the tests of that merge have passed.
-#   - It runs after the `tests` workflow completed with success on a push to main, never on a pull request, so no code
-#     from a pull request ever meets the Modal tokens.
-#   - It runs by hand with a commit of main in `ref`. That is the rollback: give an earlier commit.
+# G-0304 PR 4 (the owner, 2026-12-17), changed by the owner on 2026-12-28 ("only at midnight or manually when triggered"):
+# a push to main no longer deploys. Main goes to Modal at midnight, or when someone runs this workflow by hand.
+#   - Midnight: `schedule` below. GitHub cron is UTC, so `0 0 * * *` is 00:00 UTC, which is 03:00 for the owner. Change the hour
+#     in that one line. GitHub runs a schedule only on the default branch, so no code from a pull request ever meets the Modal
+#     tokens, and this file never runs on a pull request.
+#   - A scheduled run deploys the tip of main (github.sha) only when the `tests` workflow succeeded for that exact commit. The
+#     first step asks GitHub. When the tests did not pass, or never ran, the run says "Deploy skipped", names the commit and ends
+#     red, because a deploy that did not happen is not a green run (G-0442).
+#   - By hand (workflow_dispatch) with a commit of main in `ref`. That is the rollback: give an earlier commit. No tests check.
 #   - One deploy at a time. A deploy that has started is never cancelled halfway.
 #   - Until the owner sets the GitHub secrets MODAL_TOKEN_ID and MODAL_TOKEN_SECRET, it deploys nothing, exits green, and
 #     says so in the log and in one visible NOTICE line of the run summary (G-0310 point 4).
@@ -11,10 +16,8 @@ name: deploy
 #     Secret (umwayi-accounts) are the owner's to make first.
 # The tokens appear in one step only (the deploy step) and are never printed. Details: docs/modal-deploy.md.
 on:
-  workflow_run:
-    workflows: [tests]
-    types: [completed]
-    branches: [main]
+  schedule:
+    - cron: "0 0 * * *"
   workflow_dispatch:
     inputs:
       ref:
@@ -31,13 +34,33 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Read access to the workflow runs, for the tests check below. No write scope is added.
+    permissions:
+      contents: read
+      actions: read
     steps:
+      - name: The tests passed for this commit
+        if: github.event_name == 'schedule'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          ok="$(gh run list --workflow tests --commit "$COMMIT" --event push --json conclusion,status --limit 5 --jq '[.[] | select(.status == "completed" and .conclusion == "success")] | length')"
+          if [ "${ok:-0}" -ge 1 ]; then
+            echo "The tests workflow succeeded for ${COMMIT:0:7}. Deploying it."
+            exit 0
+          fi
+          line="Deploy skipped: the tests workflow has no successful run on main for ${COMMIT:0:7} (it failed, was cancelled, is still running or never ran). Nothing was deployed."
+          echo "$line" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::error::$line"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || inputs.ref }}
+          ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: The commit is on main
@@ -95,27 +118,3 @@ jobs:
           test -n "$slice"
           echo "container time limit of one slice: $((slice + 1800)) s (a slice works for $slice s)" | tee -a "$GITHUB_STEP_SUMMARY"
           python3 -c 'import json; [print("enabled project " + p["id"] + ": schedule " + p["schedule"] + ", daily cap " + str(p["daily_cap_uu"]) + " units") for p in json.load(open("deploy/projects.json"))["projects"] if p["enabled"]]' | tee -a "$GITHUB_STEP_SUMMARY"
-
-  # G-0311: a deploy job that is skipped shows as a grey dot and can be mistaken for a deploy that was done. When the tests run
-  # on main was not green (or was not a push), this second job says so in the run summary. It has no secrets, no checkout and
-  # no permissions; the three values come from the event through the environment, never into the script text.
-  skipped:
-    if: github.event_name == 'workflow_run' && !(github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - name: Say that nothing was deployed
-        shell: bash
-        env:
-          TESTS_SHA: ${{ github.event.workflow_run.head_sha }}
-          TESTS_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
-          TESTS_EVENT: ${{ github.event.workflow_run.event }}
-        run: |
-          echo "Deploy skipped: the tests run on main for ${TESTS_SHA:0:7} ended ${TESTS_CONCLUSION} (event ${TESTS_EVENT}). Nothing was deployed." | tee -a "$GITHUB_STEP_SUMMARY"
-          # G-0442 (Q-1200, the owner's order 2026-12-22): a deploy that did not happen is not a green run. Only a cancelled tests
-          # run (a newer push replaced it) stays green: the newer push has its own tests run and its own deploy.
-          if [ "$TESTS_CONCLUSION" != "cancelled" ]; then
-            echo "::error::Deploy skipped: the tests run on main for ${TESTS_SHA:0:7} ended ${TESTS_CONCLUSION}. Nothing was deployed."
-            exit 1
-          fi

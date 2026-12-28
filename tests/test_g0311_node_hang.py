@@ -10,48 +10,33 @@ DEPLOY_CODE = "\n".join(line for line in DEPLOY.splitlines() if not line.lstrip(
 BROWSER = (REPO / "ui" / "tools" / "browser.mjs").read_text(encoding="utf-8")
 
 
-def skipped_job():
-    return DEPLOY_CODE.split("\n  skipped:\n")[1]
+def check_step():
+    """The step that says Deploy skipped (G-0722c moved it from the old second job into the deploy job)."""
+    return DEPLOY_CODE.split("- name: The tests passed for this commit")[1].split("- uses:")[0]
 
 
 class SkippedDeployLineTests(unittest.TestCase):
-    def test_a_second_job_runs_exactly_when_the_deploy_job_is_skipped_for_a_tests_run(self):
-        job = skipped_job()
-        self.assertIn("github.event_name == 'workflow_run'", job.split("runs-on")[0])
-        self.assertIn("!(github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')",
-                      job.split("runs-on")[0])
-        # the deploy job's own condition is the opposite for a workflow_run
-        self.assertIn("github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'",
-                      DEPLOY_CODE.split("\n  deploy:\n")[1].split("\n  skipped:")[0])
+    def test_there_is_no_second_job_any_more(self):
+        self.assertNotIn("\n  skipped:\n", DEPLOY_CODE)
 
     def test_the_line_is_one_visible_sentence_in_the_run_summary_and_says_nothing_was_deployed(self):
-        job = skipped_job()
-        self.assertIn('"$GITHUB_STEP_SUMMARY"', job)
-        self.assertIn("Deploy skipped: the tests run on main for ${TESTS_SHA:0:7} ended ${TESTS_CONCLUSION}", job)
-        self.assertIn("Nothing was deployed.", job)
+        step = check_step()
+        self.assertIn('"$GITHUB_STEP_SUMMARY"', step)
+        self.assertIn("Deploy skipped: the tests workflow has no successful run on main for ${COMMIT:0:7}", step)
+        self.assertIn("Nothing was deployed.", step)
 
-    def test_a_skipped_deploy_ends_red_except_after_a_cancelled_tests_run(self):
-        run = skipped_job().split("run: |")[1]
-        self.assertIn('if [ "$TESTS_CONCLUSION" != "cancelled" ]; then', run)
-        self.assertIn("::error::Deploy skipped", run)
-        self.assertIn("exit 1", run)
-
-    def test_the_job_has_no_secret_no_checkout_no_token_and_no_permission(self):
-        job = skipped_job()
-        self.assertNotIn("secrets.", job)
-        self.assertNotIn("MODAL_TOKEN", job)
-        self.assertNotIn("checkout", job)
-        self.assertNotIn("uses:", job)
-        self.assertIn("permissions: {}", job)
-        self.assertIn("timeout-minutes: 5", job)
+    def test_a_skipped_deploy_ends_red(self):
+        step = check_step()
+        self.assertIn("::error::$line", step)
+        self.assertIn("exit 1", step)
+        self.assertNotIn("cancelled\" ]", step)
 
     def test_the_event_values_reach_the_script_only_through_the_environment(self):
-        run = skipped_job().split("run: |")[1]
+        run = check_step().split("run: |")[1]
         self.assertNotIn("${{", run, "an expression inside the script text would be a shell injection point")
-        self.assertEqual(len(re.findall(r"\$\{\{ github\.event\.workflow_run\.\w+ \}\}", skipped_job().split("run: |")[0])), 3)
 
-    def test_the_old_rules_still_hold_a_manual_run_never_reaches_the_notice(self):
-        self.assertNotIn("workflow_dispatch", skipped_job().split("runs-on")[0])
+    def test_a_manual_run_never_reaches_the_check(self):
+        self.assertIn("if: github.event_name == 'schedule'", check_step())
 
 
 class BrowserLaunchSourceTests(unittest.TestCase):

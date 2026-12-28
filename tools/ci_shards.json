@@ -3492,6 +3492,11 @@
    "seconds": 6.1,
    "shard": 8
   },
+  "tests/test_g0722c_deploy_midnight.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 9
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 3

@@ -2,7 +2,7 @@ section: Modal
 title: The deploy pipeline and the helper sign-in in a container (G-0304 PR 4)
 number: 527
 
-A merge to main deploys to Modal only after the tests of that merge pass, through `.github/workflows/deploy.yml`. Nothing in it ran for real: no image was built, no `modal deploy` was run, and the workflow has never run on GitHub. It deploys nothing until the owner sets the GitHub secrets `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`, and the accounts web app only when the variable `DEPLOY_ACCOUNTS` is `true`.
+Main deploys to Modal at midnight UTC (or by hand), and a scheduled run deploys only a commit whose tests passed, through `.github/workflows/deploy.yml` (owner order 2026-12-28; a push no longer deploys). Nothing in it ran for real: no image was built, no `modal deploy` was run, and the workflow has never run on GitHub. It deploys nothing until the owner sets the GitHub secrets `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`, and the accounts web app only when the variable `DEPLOY_ACCOUNTS` is `true`.
 
 - No API key is used anywhere. The Secret `umwayi-helper` and the key variables `ANTHROPIC_API_KEY` and `OPENCODE_API_KEY` are gone from the container. The Secret `umwayi-cli-signin` replaces it and must exist before a deploy, because Modal has no optional Secret.
 - Only Claude Code can be signed in by a variable (`CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`). Codex, Muse Code, OpenCode and the route CLIs keep login files: those live on one private Modal Volume, `umwayi-cli-logins`, in a folder per user id, never in a snapshot (the owner decided 2026-12-17; a snapshot holding a sign-in is not an option any more).

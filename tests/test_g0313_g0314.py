@@ -355,7 +355,7 @@ class ScheduleLimitTests(unittest.TestCase):
         # G-0315 point 2: the step reads SLICE_S from deploy/modal_projects.py (the limit is that plus 1800 s) and each
         # enabled project's schedule and daily_cap_uu from deploy/projects.json, and writes them to the run summary.
         step = DEPLOY_YML[DEPLOY_YML.index("- name: The cost stops"):]
-        step = step[: step.index("\n\n")]
+        step = step.split("\n\n")[0]  # the last step of the file: no blank line follows it
         self.assertIn("SLICE_S", step)
         self.assertIn("container time limit of one slice", step)
         self.assertIn("$((slice + 1800))", step)  # the same sum as TIMEOUT_S = SLICE_S + 1800
