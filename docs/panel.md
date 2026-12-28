@@ -212,7 +212,7 @@ A rule in `rules.yaml` or a named guard of the code (`umwayi/amend.py`, registry
 - 2026-12-25 (owner yes; G-0665): the research step searches with the free `ddgs` tool first and asks a helper only when the tool finds nothing. See Free web search.
 - 2026-12-25 (G-0673t): the research behind G-0672 p, r and o is in [research-g0672.md](research-g0672.md): all confirmed, one rule without a source.
 - 2026-12-25 (G-0674a): the research behind the judge, session, outcome and log-order fixes is in [research-g0674a.md](research-g0674a.md).
-- 2026-12-25 (G-0677q): the research behind the no commit line, fix rotation after no_commit, goal lock wait, leftover branch parking, agy run cap and patch reuse is in [research-g0677q.md](research-g0677q.md).
+- 2026-12-25 (G-0677q): the research behind the no commit line, fix rotation after no_commit, goal lock wait, leftover branch parking, agy run cap and patch reuse is in [research-g0677q.md](research-g0677q.md). The code map slice in the builder prompt (G-0416) and the serial places of the code are in [research-h05.md](research-h05.md).
 - 2026-12-26 (G-0686b): the research behind parking gap rows by passes, the once per change lines, the shadow fix cap bound and the 6 h panel grace is in [research-g0686b.md](research-g0686b.md).
 - 2026-12-25 (G-0682d): the research behind the one pull request per goal default and the red main watch is in [research-g0682d.md](research-g0682d.md).
 - 2026-12-26 (G-0687h, Q-1378): the standing auditor (`umwayi/auditor.py`, once per loop run) grades open work done, partial, idle or blocked with cause and queues one `Shadow: audit:` gap row per partial or idle item; research in [research-g0687h.md](research-g0687h.md).

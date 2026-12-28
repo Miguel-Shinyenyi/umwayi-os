@@ -90,6 +90,7 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 - `UMWAYI_SESSIONS`: `0` turns every helper session off. Tests use it. Default on.
 - `UMWAYI_REVIEW_BESIDE`: `0` runs the guide's check after the tester, not beside it. The owner sets it. Default beside.
 - `UMWAYI_ORIENT`: `0` adds nothing to any helper prompt. Tests use it. Default on.
+- `UMWAYI_TASK_SLICE_CAP`: characters of the code map slice (purpose, imports, imported_by of the files a task names) in a builder prompt (G-0416, `umwayi/orient.py`). `0` turns the slice off. Default 3000.
 - `UMWAYI_PRIOR_ART`: `0` turns off the plan check of prior art. Tests use it. Default on.
 - `UMWAYI_STANDIN_FLOW`: `0` turns off the driver's shadow flow (the stand-in main goal talk and the grow pass in a thread; G-0672q). Default on, for a project that names a panel of three and a guide.
 - `UMWAYI_NEARBY_TESTS`: `0` turns off the nearby test run after the builder step (G-0714a, `umwayi/nearby.py`). Default on.

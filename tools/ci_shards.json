@@ -1620,6 +1620,11 @@
    "seconds": 0.3,
    "shard": 10
   },
+  "tests/test_g0416_task_slice.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 2
+  },
   "tests/test_g0417_judge_probe.py": {
    "seconds": 0.2,
    "shard": 5
