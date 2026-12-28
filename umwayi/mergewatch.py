@@ -20,6 +20,7 @@ MAX_ENTRIES = 20
 _HEAD = re.compile(r"[0-9a-f]{40,64}")
 
 LINE_NOW = "Merge watcher: pull request #{n} is green and accepted at head {head}, the merge step runs now"
+LINE_WINDOW = "Merge watcher: the veto window of pull request #{n} ended at head {head}, the merge step runs now"
 LINE_OFF = ("Merge watcher: pull request #{n} is green and accepted but panel_merges is off for this project; "
             "the owner decides")
 

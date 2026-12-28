@@ -383,6 +383,9 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     when = shadow.log_today(root, when)
 
     def stop(word, tell=False):
+        if word == "already_merged":  # G-0721a: a pull request that is merged is a note, not a refusal
+            out(f"Panel: pull request #{number} is already merged. Nothing to do.")
+            return REFUSED, word
         out(f"Panel: pull request #{number} was not merged ({word}).")
         if tell:
             _tell_pr(root, number, word, f"{number}:{word}", f"Panel: pull request #{number} goes to you ({word}). Nothing was merged.", environ, post, out)
@@ -557,6 +560,9 @@ def finish(root, number: int, head: str, *, gh=shadow._gh, head_of=_gh_head, do_
     root = str(root)
 
     def stop(word, tell=False):
+        if word == "already_merged":  # G-0721a: a pull request that is merged is a note, not a refusal
+            out(f"Panel: pull request #{number} is already merged. Nothing to do.")
+            return REFUSED, word
         out(f"Panel: pull request #{number} was not merged ({word}).")
         if tell:
             _tell_pr(root, number, word, f"{number}:{word}", f"Panel: pull request #{number} goes to you ({word}). Nothing was merged.", environ, post, out)
