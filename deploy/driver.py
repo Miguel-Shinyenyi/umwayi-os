@@ -136,6 +136,7 @@ OWN_PR_WAIT_S = 600  # G-0714d (E40-13): the longest the one `pull requests` pas
 CI_SAY_S = 120  # Q-1830 (E49-24): the wait for checks says one progress line this often
 CI_POLL_S = 30  # G-0686c (R3-07): the wait between two looks at the checks of a pull request the panel waits for
 CI_WAIT_MAX_S = 600  # G-0686c: the longest the panel waits for the checks of one pull request in one look
+CI_LOOK_S = 5  # N-07 (Q-1874): inside a wait for checks, the look for an answer or a plan that waits, this often (the checks are polled every CI_POLL_S)
 CI_WAIT_MARGIN_S = 60  # G-0686c: the panel stops waiting for checks this long before the slice ends, so the merge step still has time
 BUILD_MIN_S = 420  # G-0615: the loop's MIN_BUILD_START_S (umwayi/goalloop.py): fewer seconds left and no build starts. G-0694a: 900 before; the loop measures its own runs from here
 LEFT_ENV = "UMWAYI_LOOP_LEFT_S"  # G-0501: umwayi/goalloop.py reads it: the seconds left before the loop's deadline when the loop starts
@@ -342,6 +343,42 @@ def _seat_say(fn):
             _SEAT_SAY["depth"] -= 1
             if _SEAT_SAY["depth"] == 0:
                 shadow.SAY = _SEAT_SAY["base"]
+
+
+
+class CiWatch:
+    """N-07 (Q-1885, Q-1863; GitHub merge queue and Zuul gating: the checks run beside the queue and the change lands when they pass). One
+    watch polls the checks of one pull request, every `poll_s`, in a side thread. `ended` is set when no check runs any more (or GitHub cannot
+    say). The review lane reads the event; it never waits in series on GitHub. `step` is one poll (used with no thread, as the tests do)."""
+
+    def __init__(self, check, root, number, sleep=time.sleep, mono=time.monotonic, poll_s=CI_POLL_S):
+        self.check, self.root, self.number, self.sleep, self.mono, self.poll_s = check, root, number, sleep, mono, poll_s
+        self.ended, self._quit, self._last, self.thread = threading.Event(), threading.Event(), mono(), None  # the caller looked just now: the first poll is due after `poll_s`
+
+    def step(self) -> bool:
+        """One poll when it is due. True once the checks ended."""
+        if self.ended.is_set():
+            return True
+        now = self.mono()
+        if now - self._last < self.poll_s:
+            return False
+        self._last = now
+        try:
+            if self.check(str(self.root), self.number) is not True:
+                self.ended.set()
+        except Exception:  # noqa: BLE001  a look that fails is a look that said nothing: the next one asks again
+            pass
+        return self.ended.is_set()
+
+    def start(self) -> None:
+        def run():
+            while not self._quit.is_set() and not self.step():
+                self.sleep(min(CI_LOOK_S, self.poll_s) or 0.01)
+        self.thread = threading.Thread(target=run, name=f"ci-watch-{self.number}", daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        self._quit.set()
 
 
 class Driver:
@@ -2377,6 +2414,7 @@ class Driver:
         except Exception:  # noqa: BLE001  the review lane never ends a slice
             self.out(f"Project {self.p.id}: the review lane met an error. Nothing more was done in it.")
         finally:
+            self.close_ci_watches()  # N-07: the side threads end with the pass
             self._lane_wall_s = int(self.mono() - lane_from) if "lane_from" in locals() else 0
             self.save_review_phases()
 
@@ -3999,34 +4037,75 @@ class Driver:
             if t0 is not None:
                 self._vote_t0 = t0 + max(0.0, self.mono() - begun)
 
+    def ci_watch(self, number, check) -> CiWatch:
+        """N-07: the one watch of a pull request. It polls in a side thread when the clock is the real one; with a fake clock the wait loop
+        polls it (`step`). A watch that ended is kept until the wait or `own_ci_done` reads it."""
+        watches = self.__dict__.setdefault("_ci_watches", {})
+        watch = watches.get(number)
+        if watch is not None and watch.ended.is_set():
+            watch = None  # a watch that ended is old: the checks run again (a new head), so a new watch
+        if watch is None:
+            watch = watches[number] = CiWatch(check, self.root, number, sleep=self.sleep, mono=self.mono)
+            if getattr(self, "_ci_threaded", self.mono is time.monotonic):
+                watch.start()
+        return watch
+
+    def close_ci_watches(self) -> None:
+        for watch in list(self.__dict__.get("_ci_watches", {}).values()):
+            watch.stop()
+        self.__dict__.get("_ci_watches", {}).clear()
+
+    def _ci_other_work_can_start(self, number) -> bool:
+        """N-07 (Q-1898): True when something other than the pull request in hand could be done now: an answer or a plan waits, or another
+        pull request has no vote row. While False, waiting for the checks costs no other work, so the cap does not end the wait."""
+        return self._something_waits() or bool(self.open_pull_numbers() - {f"pr:{number}"})
+
     def _wait_for_checks(self, number, running=None) -> bool:
         """G-0686c (R3-07, e2e34 lines 672-790): a pull request whose checks still run ended the slice open, and its merge waited a whole
         slice, with 589 s left. While the slice has time left (its deadline is known and more than CI_WAIT_MARGIN_S remain) the panel
-        polls the checks every CI_POLL_S, as a merge queue waits for its required checks, and the caller goes on to the merge step when
-        they end. One line says what is waited for and one line says how long it took. True when the checks still run at the end (or
-        no deadline is known), so the caller passes the pull request over as before."""
+        waits for the checks, as a merge queue waits for its required checks, and the caller goes on to the merge step when they end. One line
+        says what is waited for and one line says how long it took. True when the checks still run at the end (or no deadline is known), so the
+        caller passes the pull request over as before.
+
+        N-07: the checks are polled by a `CiWatch` in a side thread (Q-1885). The wait itself looks every CI_LOOK_S: (1) in the review lane an
+        answer or a plan that starts to wait ends the wait at once (Q-1874) and the watch goes on; (2) the checks that end end the wait
+        (Q-1898); (3) CI_WAIT_MAX_S ends it only while other work can start. With no other work the wait goes on to the slice end less
+        CI_WAIT_MARGIN_S, since a pull request left open then waits a whole slice."""
         stop = min((t for t in (getattr(self, "_slice_deadline", None), getattr(self, "_step_until", None)) if t is not None), default=None)
         if stop is None or self.mono() >= stop - CI_WAIT_MARGIN_S:
             return True
-        if getattr(self, "_in_review_lane", False) and self._something_waits():  # Q-1874 (e2e51: 616 s of waiting, 6 answers 24 minutes late)
+        lane = getattr(self, "_in_review_lane", False)
+        if lane and self._something_waits():  # Q-1874 (e2e51: 616 s of waiting, 6 answers 24 minutes late)
             self.out(f"Project {self.p.id}: not waiting for the checks of pull request #{number} (pending): an answer or a plan waits for the panel. "
                      "It is read again when the checks end.")
+            Driver.ci_watch(self, number, running or self.pr_batch().ci_running)  # the watch goes on beside the vote pass
             return True
         begun = self.mono()
-        stop = min(stop, begun + CI_WAIT_MAX_S + CI_WAIT_MARGIN_S)  # one pull request never takes the whole slice
         self.out(f"Project {self.p.id}: waiting for the checks of pull request #{number} (pending); the panel merges it when they pass, "
-                 f"at most {int(stop - CI_WAIT_MARGIN_S - begun)} s of waiting for the checks.")  # Q-1872: the cap, not the slice
-        check = running or self.pr_batch().ci_running
+                 f"at most {CI_WAIT_MAX_S} s of waiting for the checks while other work can start, and with none up to the slice end "
+                 f"less {CI_WAIT_MARGIN_S} s.")  # Q-1872: the cap, not the slice
+        watch = Driver.ci_watch(self, number, running or self.pr_batch().ci_running)
         said = begun
         while self.mono() < stop - CI_WAIT_MARGIN_S:
-            self.sleep(CI_POLL_S)
-            if check(str(self.root), number) is not True:
+            self.sleep(CI_LOOK_S)
+            if not getattr(watch, "thread", None):
+                watch.step()
+            if watch.ended.is_set():
+                self.__dict__.get("_ci_watches", {}).pop(number, None)
                 self.out(f"Project {self.p.id}: the checks of pull request #{number} ended after {int(self.mono() - begun)} s.")
                 return False
+            if lane and self._something_waits():  # Q-1874: an answer or a plan arrived during the wait
+                self.out(f"Project {self.p.id}: an answer or a plan arrived while the checks of pull request #{number} run ({int(self.mono() - begun)} s). "
+                         "The panel serves it now; the pull request is read again when the checks end.")
+                return True
+            if self.mono() - begun >= CI_WAIT_MAX_S and Driver._ci_other_work_can_start(self, number):
+                self.out(f"Project {self.p.id}: the cap of {CI_WAIT_MAX_S} s for the checks of pull request #{number} is reached and other work can start. "
+                         "The pull request is passed over and read again when the checks end.")
+                return True
             if self.mono() - said >= CI_SAY_S:  # Q-1830 (E49-24): a wait of minutes is not silent (e2e49 had 9 minutes with no line)
                 said = self.mono()
                 self.out(f"Project {self.p.id}: still waiting for the checks of pull request #{number}, {int(said - begun)} s so far, "
-                         f"at most {int(max(0, stop - CI_WAIT_MARGIN_S - said))} s more.")
+                         f"up to {int(max(0, stop - CI_WAIT_MARGIN_S - said))} s more.")
         self.out(f"Project {self.p.id}: the checks of pull request #{number} still run after {int(self.mono() - begun)} s.")
         return True
 
@@ -4279,7 +4358,7 @@ class Driver:
         if not passed:
             return False
         now = self.mono()
-        if now - getattr(self, "_own_ci_look", -CI_POLL_S) < CI_POLL_S:
+        if now - getattr(self, "_own_ci_look", -CI_POLL_S) < min(CI_POLL_S, CI_LOOK_S if self.__dict__.get("_ci_watches") else CI_POLL_S):
             return False
         self._own_ci_look = now
         try:
@@ -4288,7 +4367,12 @@ class Driver:
                 if number in seen:
                     passed.pop(number, None)
                     continue
-                if self.pr_batch().ci_running(str(self.root), number) is False:
+                watch = self.__dict__.get("_ci_watches", {}).get(number)
+                ended = watch is not None and watch.ended.is_set()
+                if watch is not None and not ended and watch.thread:
+                    continue  # N-07: the side thread looks at GitHub; no second look here
+                if ended or self.pr_batch().ci_running(str(self.root), number) is False:
+                    self.__dict__.get("_ci_watches", {}).pop(number, None)
                     passed.pop(number, None)
                     self.out(f"Project {self.p.id}: the checks of pull request #{number} ended. The panel reads it now, before the next queue row.")
                     return True
