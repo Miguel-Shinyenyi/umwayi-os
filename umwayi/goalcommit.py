@@ -226,6 +226,65 @@ def _drop_added(directory: str, rel: str) -> bool:
     return True
 
 
+def main_tip(directory: str):
+    """G-0724d: the sha of the newest main this repo knows (`refs/remotes/origin/main`, else `refs/heads/main`), or None. Reads only."""
+    for ref in ("refs/remotes/origin/main", "refs/heads/main"):
+        code, out = _in(directory, "rev-parse", "--verify", "--quiet", ref + "^{commit}")
+        if code == 0 and _SHA.fullmatch(out.decode("ascii", "replace").strip()):
+            return out.decode("ascii").strip()
+    return None
+
+
+def _blob(directory: str, rev: str, path: str):
+    """The blob name of `path` at `rev`, or None when the path is not there (or git did not answer)."""
+    code, out = _in(directory, "rev-parse", "--verify", "--quiet", f"{rev}:{path}")
+    return out.decode("ascii", "replace").strip() if code == 0 else None
+
+
+def main_owned(root, worktree: str, base: str, tip: str, paths) -> set:
+    """G-0724d (Q-1817, e2e49: the scope check read the five files PR 590 had merged into main as the builder's, and the take-out sent them back to
+    the base): the paths of `paths` that main changed since `base` and that the branch at `tip` holds exactly as main now has them. Such a path
+    is main's work, merged into the branch, not the builder's. A path the builder changed on top of main's is not in the set. Never raises."""
+    try:
+        directory = gg.check_path(root, worktree, must_exist=True)
+        main = main_tip(directory)
+        if not main or not base:
+            return set()
+        owned = set()
+        for p in paths:
+            if safe_relative(p):
+                m = _blob(directory, main, p)
+                if _blob(directory, base, p) != m and _blob(directory, tip, p) == m:
+                    owned.add(p)
+        return owned
+    except (gg.GitError, gg.PathRefused, ValueError, OSError):
+        return set()
+
+
+def reverted_main_work(root, worktree: str, base: str, tip: str) -> list:
+    """G-0724d (Q-1817, pre-publish gate): [(path, short commit and subject of main's change)] of the files that main changed since `base`, that the
+    branch at `tip` (which already holds main) deletes or holds as they were at the base. [] when main is not in the branch yet, when nothing was
+    reverted, or on any doubt. Never raises."""
+    try:
+        directory = gg.check_path(root, worktree, must_exist=True)
+        main = main_tip(directory)
+        if not main or not base or _in(directory, "merge-base", "--is-ancestor", main, tip)[0] != 0:
+            return []
+        names = _in(directory, "diff", "--name-only", "-z", "--no-renames", base, main)[1].split(b"\0")
+        found = []
+        for raw in names[:2000]:
+            p = raw.decode("utf-8", "replace")
+            if not safe_relative(p):
+                continue
+            m, t, b = _blob(directory, main, p), _blob(directory, tip, p), _blob(directory, base, p)
+            if m is not None and t != m and (t is None or t == b):
+                why = _in(directory, "log", "-1", "--format=%h %s", f"{base}..{main}", "--", p)[1].decode("utf-8", "replace").strip()
+                found.append((p, why[:80]))
+        return found
+    except (gg.GitError, gg.PathRefused, ValueError, OSError):
+        return []
+
+
 def revert_paths(root, worktree: str, branch: str, before: str, entries) -> bool:
     """Take `entries` ((name-status code, path) pairs, the paths a failed try changed outside its scope) back to their state at the commit
     `before`, in a clean worktree at the branch tip, and commit that on the branch. True only when the commit was made. A path with code
@@ -238,11 +297,27 @@ def revert_paths(root, worktree: str, branch: str, before: str, entries) -> bool
         directory = gg.check_path(root, worktree, must_exist=True)
         added = [p for c, p in entries if c == "A"]
         kept = [p for c, p in entries if c != "A"]
+        # G-0724d (Q-1817): a path that main changed since `before` goes back to main's content, never to the old base: the take-out must not
+        # revert work that was merged into main. A path main has deleted is deleted.
+        main = main_tip(directory)
+        from_main = []
+        if main and _in(directory, "rev-parse", "--verify", "--quiet", before + "^{commit}")[0] == 0:
+            for p in [*added, *kept]:
+                m = _blob(directory, main, p)
+                if m != _blob(directory, before, p):
+                    from_main.append(p)
+            added = [p for p in added if p not in from_main]
+            kept = [p for p in kept if p not in from_main]
+            gone = [p for p in from_main if _blob(directory, main, p) is None]
+            added += gone
+            from_main = [p for p in from_main if p not in gone]
         if _in(directory, "status", "--porcelain", "--untracked-files=all")[1].strip():
             return False
         ok = True
         if kept:
             ok = _git(restore_argv(directory, before, kept))[0] == 0
+        if ok and from_main:
+            ok = _git(restore_argv(directory, main, from_main))[0] == 0
         ok = ok and all(_drop_added(directory, p) for p in added)
         if ok and commit_worktree(root, worktree, branch):
             return True

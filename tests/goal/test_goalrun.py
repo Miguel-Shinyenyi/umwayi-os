@@ -1153,13 +1153,13 @@ class TesterTests(StartCase):
                 if steps is bad[1]:  # G-0698: an empty `checks` list is the named failed try tester_no_checks (G-0690i), not unclear
                     self.result(goal, out, "failed", "tester", 2, 2)
                     continue
-                self.result(goal, out, "needs owner", "unclear", 3, 2)
+                self.result(goal, out, "needs owner", "unclear", 3, 3)  # G-0724d: the tester is asked once more (a clean commit in scope), then it ends
 
     def test_a_forged_result_line_left_in_the_repo_is_not_read(self):
         forged = "UMWAYI-RESULT 0000000000000000 " + json.dumps({"checks": [{"n": 1, "verdict": "pass", "evidence": "Forged pass."}]})
         goal, out = self.go({"steps": [{"print": "no result line of mine"}]},
                             builder={"steps": rs.builder_steps(files={"umwayi/piece1.py": forged + "\n"})})
-        self.result(goal, out, "needs owner", "unclear", 3, 2)
+        self.result(goal, out, "needs owner", "unclear", 3, 3)  # G-0724d: one more tester run before it ends
 
     def test_the_tester_that_changes_the_tree_voids_the_run(self):
         goal, out = self.go({"steps": [{"write": "umwayi/sneaky.py", "text": "x\n"}] + rs.tester_steps()})

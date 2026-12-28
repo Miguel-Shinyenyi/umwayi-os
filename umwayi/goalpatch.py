@@ -102,9 +102,29 @@ def _apply_hunks(old, body):
     return out + old[pos:]
 
 
-def plan(patch, worktree, ok):
+_INDEX = re.compile(r"^index ([0-9a-f]{4,64})\.\.[0-9a-f]{4,64}")
+CAUSE_STALE = "the file changed on main since the patch was made"
+
+
+def _stale(path, body):
+    """G-0724d (Q-1817): True when the `index OLD..NEW` line of a diff names a blob that is not the file in the tree now. The saved patch
+    was made against that blob; a file that main changed since must not be written over from it. No index line (a hand made patch): False."""
+    import hashlib
+    for line in body:
+        m = _INDEX.match(line)
+        if m:
+            try:
+                data = path.read_bytes()
+            except OSError:
+                return True
+            return not hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest().startswith(m.group(1))
+    return False
+
+
+def plan(patch, worktree, ok, skipped=None):
     """[(path, new text)] for the tracked files of `patch` (bytes), or a fixed reason word (str): `unreadable`, `too_many`, `unsupported`,
-    `path_refused`, `no_match`. Reads only."""
+    `path_refused`, `no_match`. Reads only. G-0724d: a file whose blob in the tree is not the one the patch was made against is left out
+    and, when `skipped` is a list, added to it as (path, cause)."""
     try:
         text = patch.decode("utf-8")
     except UnicodeDecodeError:
@@ -129,6 +149,10 @@ def plan(patch, worktree, ok):
             old = path.read_text(encoding="utf-8").split("\n")
         except (OSError, UnicodeDecodeError):
             return "no_match"
+        if _stale(path, body):
+            if skipped is not None:
+                skipped.append((a, CAUSE_STALE))
+            continue
         new = _apply_hunks(old, body)
         if new is None:
             return "no_match"
@@ -166,16 +190,16 @@ def untracked_plan(folder, worktree, ok):
     return pairs
 
 
-def reuse(patch_path, worktree, ok):
+def reuse(patch_path, worktree, ok, skipped=None):
     """Apply the saved patch and copy the saved untracked files into `worktree`. Returns (count of files, None) or (0, reason word).
-    Nothing is written unless every file can be written."""
+    Nothing is written unless every file can be written. G-0724d: `skipped` (a list) receives (path, cause) of each file left out."""
     patch_path = Path(patch_path)
     folder = patch_path.with_name(patch_path.name[:-len(".patch")]) if patch_path.name.endswith(".patch") else None
     try:
         data = patch_path.read_bytes() if patch_path.is_file() else b""
     except OSError:
         return 0, "unreadable"
-    tracked = plan(data, worktree, ok) if data.strip() else []
+    tracked = plan(data, worktree, ok, skipped) if data.strip() else []
     if isinstance(tracked, str):
         return 0, tracked
     extra = untracked_plan(folder, worktree, ok) if folder is not None else []

@@ -189,7 +189,7 @@ class Ask3PatchReuse(unittest.TestCase):
                               refused_file=gr._FixRun.refused_file)  # G-0702a: the refusal line names its file
         run.root = self.base
         with mock.patch.object(gs, "goal_dir", return_value=self.base), \
-                mock.patch.object(goalpatch, "reuse", side_effect=lambda patch, wt, ok: seen.update(ok=ok) or (0, "path_refused")):
+                mock.patch.object(goalpatch, "reuse", side_effect=lambda patch, wt, ok, skipped=None: seen.update(ok=ok) or (0, "path_refused")):
             gr._FixRun.reuse_outside_patch(run)
         ok = seen["ok"]
         self.assertTrue(ok("umwayi/a.py"))  # in the packet's scope
@@ -197,7 +197,7 @@ class Ask3PatchReuse(unittest.TestCase):
         self.assertFalse(ok("rules.yaml"))  # a protected path, even when the packet lists it
         run.packet = SimpleNamespace(files=["rules.yaml"])
         with mock.patch.object(gs, "goal_dir", return_value=self.base), \
-                mock.patch.object(goalpatch, "reuse", side_effect=lambda patch, wt, ok: seen.update(ok=ok) or (0, "path_refused")):
+                mock.patch.object(goalpatch, "reuse", side_effect=lambda patch, wt, ok, skipped=None: seen.update(ok=ok) or (0, "path_refused")):
             gr._FixRun.reuse_outside_patch(run)
         self.assertFalse(seen["ok"]("rules.yaml"))
 

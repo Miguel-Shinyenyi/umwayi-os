@@ -1722,6 +1722,18 @@ def _fix_claim(root, goal, task):
         os.close(fd)  # closing the descriptor drops the flock
 
 
+@contextlib.contextmanager
+def _start_gate(ctx, st, goal, task):
+    """G-0724d (Q-1828, e2e49: `goal G-M0175 task T-01 did not start: blocked by lock (held by another run of the same task)` one second after
+    its start): two lanes picked the task before either took the task lock. The claim of `_fix_claim` is taken BEFORE the run starts and held to
+    its end, so the lane that loses starts nothing and says the one line, once. A claim that cannot be made yields True (the task lock still holds)."""
+    with _fix_claim(ctx.root, goal, task) as got:
+        if not got:
+            st.idle = True
+            st.note_once(ctx, ("start_gate", goal, task), f"Loop: goal {goal} task {task} did not start: blocked by: lock (held by another run of goal {goal} task {task}).")
+        yield got
+
+
 def _fix_running_now(root, goal, task) -> bool:
     """G-0714e (E39-20): True only while some lane holds the fix claim of this task right now. `st.running_fix` remembers a claim that was held in an
     EARLIER pass; the try may have ended since, and then the halt line must not say `after the running fix try`. Asks the same flock `_fix_claim` takes
@@ -1859,6 +1871,9 @@ def _retry_failed_claimed(ctx, goal, st, claims):
                     continue
                 failed = goalfix.failed_tries(gl._events(ctx, g, t["id"])[0])
                 key = ("retry", g, t["id"], failed)
+                if t["state"] == "failed" and key not in st.held and gs.task_free(ctx.root, g, t["id"]) and gl.close_satisfied(ctx, g, t["id"]):
+                    st.held.add(key)  # G-0724d (Q-1818): already satisfied on main: closed here, before a repeat hold or the cap can fail or restart it
+                    continue
                 same = t["state"] == "failed" and gapfeed.repeat_hold(ctx.root, g, t["id"])  # G-0714c (E40-04): two runs ended on one cause: held, one gap row
                 if same:
                     st.held.add(key)
@@ -4470,7 +4485,10 @@ def _pass_steps(ctx, goal, st):
     spend_mark = loopspend.mark()  # G-0698b (Q-1408): the runs counted from here on are this task run's
     ids_before = goalbudget_ids(ctx.root)  # G-0681f: the runs the ledger already held, so the end line can name the new ones
     try:
-        o = gl._run_one(dataclasses.replace(ctx, out=_out_after_start_line), picked_goal, task if task != gr.next_queued(ctx.root, picked_goal) else None)  # G-0563: the task the pick named, when it is not the one the supervisor takes first
+        with _start_gate(ctx, st, picked_goal, task) as got:  # G-0724d (Q-1828): one start gate for each task
+            if not got:
+                return None
+            o = gl._run_one(dataclasses.replace(ctx, out=_out_after_start_line), picked_goal, task if task != gr.next_queued(ctx.root, picked_goal) else None)  # G-0563: the task the pick named, when it is not the one the supervisor takes first
     except gl.AskFirst:
         st.idle = st.soon = True
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
