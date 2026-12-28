@@ -84,13 +84,18 @@ def ran_now(root, start, now):
     return now - paused_s(root, start, now)
 
 
-def line(stop) -> str:
-    """The log line for a stop returned by `mark`."""
+RESTART_LINE = ("Ask clock: a restart redid the slice (the container was stopped inside it and the snapshot restored holds its older marks), so the marks of the lost "
+                "slice are missing; the waits of the asks are held for %s h %s min (%s to %s), which includes the time the lost slice ran.")  # H04 (Q-1832, E49-26)
+RESTART_ENV = "UMWAYI_RESTARTED"  # "1" when the container before this slice was stopped inside its slice (`deploy/container.py`)
+
+
+def line(stop, restarted=False) -> str:
+    """The log line for a stop returned by `mark`. With `restarted` (a restart after a preemption redid the slice) it says that, and not `no slice ran`."""
     from datetime import datetime, timezone
     a, b = stop
     secs = b - a
     f = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d %H:%M")  # noqa: E731
-    return LINE % (secs // 3600, secs % 3600 // 60, f(a), f(b))
+    return (RESTART_LINE if restarted else LINE) % (secs // 3600, secs % 3600 // 60, f(a), f(b))
 
 
 def _words(secs: int) -> str:

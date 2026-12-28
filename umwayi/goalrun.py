@@ -3323,7 +3323,7 @@ def proxy_400(reader):
     try:
         lines = [str(x).strip() for x in (list(getattr(reader, "out", None) or []) + list(getattr(reader, "tail", None) or [])
                                           + list(getattr(reader, "err_tail", None) or []))]
-        hits = [t for t in lines[-20:] if _PROXY_400.search(t)]  # the last lines only: an older 400 that the helper got past is not the cause of the end
+        hits = [t for t in lines[-20:] if _PROXY_400.search(t) or aiderbedrock._AIDER_SIZE.search(t)]  # H04 (Q-1827): Aider's own size error line counts too; the last lines only: an older 400 that the helper got past is not the cause of the end
         if not hits:
             return None
         text = next((t for t in reversed(hits) if "upstream error 400" in t), hits[-1])
@@ -6313,11 +6313,28 @@ class _Run:
                 from umwayi import roleseats
                 roleseats.mark_out(root, name, until=int(time.time()) + HARD_FAULT_S)
                 self.no_change_swap = True  # R2-02: a fix try that ends this way is not counted; the next one draws another builder
+                word = _Run.aider_no_change(self, res) if code == 0 else None  # H04 (Q-1827, E49-21): an Aider run that exited 0 gets a cause word, not `printed no change`
                 self.say(f"Goal {self.goal} task {self.task}: builder {name} made no change at all, so it is out as a builder for the "
-                         f"next {HARD_FAULT_S // 3600} hours. Cause: the run ended with exit code {code if code is not None else 'none'} after {int(seconds)} s and "
-                         f"{'printed no line of its own' if not _helper_last_words(res.reader) else 'printed no change'}; a session line of umwayi is not the cause.")  # G-0716p (E42-35)
+                         f"next {HARD_FAULT_S // 3600} hours. Cause: " + (f"{word[0]}: {word[1]}" if word else
+                         f"the run ended with exit code {code if code is not None else 'none'} after {int(seconds)} s and "
+                         f"{'printed no line of its own' if not _helper_last_words(res.reader) else 'printed no change'}") + "; a session line of umwayi is not the cause.")  # G-0716p (E42-35)
+                if word:
+                    self.keep_why([f"no change cause {word[0]}: {word[1]}"])
         except Exception:  # noqa: BLE001  a note never changes a run
             pass
+
+    def aider_no_change(self, res):
+        """H04 (Q-1827): `(cause word, sentence)` of an Aider builder run that exited 0 and changed nothing (`aiderbedrock.no_change_cause`), or None when the builder is
+        not on the Aider route or the output cannot be read. Never raises."""
+        try:
+            a = agents.find(agents.load(self.root), self.builder_now())
+            if getattr(a, "platform", None) != "bedrock-aider":
+                return None
+            r = res.reader
+            text = "\n".join(str(x) for x in list(getattr(r, "out", None) or []) + list(getattr(r, "tail", None) or []) + list(getattr(r, "err_tail", None) or []))
+            return aiderbedrock.no_change_cause(text)
+        except Exception:  # noqa: BLE001
+            return None
 
     def bench_denied_builder(self):
         """G-0679c (RC12): a builder that ended `helper_denied` is out for HARD_FAULT_S (4 hours, as a builder that changed nothing) through the readiness mark (`roleseats.mark_out`), so the next fix try draws another builder. One fixed line. The allow flag stays the owner's decision, and
