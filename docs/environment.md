@@ -82,6 +82,7 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 - `UMWAYI_SUPERVISED_RUN`: `ID:ROOT`, the run id the goal supervisor gives the `agent run` it starts, for its budget reservation. An id for another root is not used.
 - `UMWAYI_MAX_READY_PLANS`: a whole number of 1 or more changes how many plans the plan lane keeps ready. The owner or a test sets it. Default 3.
 - `UMWAYI_SCRIBE`: `0` turns off the note a builder's task writes of the files it changed. Default on.
+- `UMWAYI_SNAPSHOT_EVERY_MIN`: minutes between the snapshots of a running slice (`deploy/container.py`, G-0724e). A fraction is allowed; not a number or not above zero gives the default. The owner sets it. Default 10.
 - `UMWAYI_SESSIONS`: `0` turns every helper session off. Tests use it. Default on.
 - `UMWAYI_REVIEW_BESIDE`: `0` runs the guide's check after the tester, not beside it. The owner sets it. Default beside.
 - `UMWAYI_ORIENT`: `0` adds nothing to any helper prompt. Tests use it. Default on.

@@ -12,7 +12,7 @@ place that already sees the home while the driver runs), on the half hour and at
 Caps: a database 20 MB, a folder unit 50 MB, the whole store 400 MB (the oldest unit goes first). Never a login: nothing under
 `snapshot.LOGIN_PATHS` that is not a session path is copied, and an OpenCode database with a `credential` or `account` table that has a
 row is refused (the table names and a row count are read, never a value). Files are 0600, folders 0700. Fixed lines:
-`Session store: restored N agents (X KB).` and `Session store: saved N changed, M unchanged, K KB.`"""
+`Session store: restored N agents (X KB).` and `Session store: N unit(s) changed, M unchanged and skipped, K KB.`"""
 from __future__ import annotations
 
 import os
@@ -37,7 +37,7 @@ LINE_BIG = "Session store: %s is %d KB, more than the %d MB one pass takes; a un
 LINE_CAP_CLEARED = "Session store: the %d unit(s) that waited are saved now."  # G-0686e (R3-16)
 LINE_RESTORED = "Session store: restored %d agents (%d KB)."
 LINE_SAVED = "Session store: saved %s (%d KB)."  # kept for the record; a pass now prints LINE_SUMMARY
-LINE_SUMMARY = "Session store: saved %d changed, %d unchanged, %d KB."  # G-0613: one line per pass (Buildkite style fold of repeated lines)
+LINE_SUMMARY = "Session store: %d unit(s) changed, %d unchanged and skipped, %d KB."  # G-0724e (E49-18)  # G-0613: one line per pass (Buildkite style fold of repeated lines)
 BIG_UNIT = 1024 * 1024  # G-0613: a unit over 1 MB is copied at most once in BIG_EVERY_S unless the slice ends
 BIG_EVERY_S = 300
 QUIET_GROWTH = 2 * 1024 * 1024  # G-0681f (e2e33: u-opencode, 16 MB, re-saved every 3 to 5 minutes for about 100 KB of change): a big unit that grew or shrank by less than this waits QUIET_EVERY_S

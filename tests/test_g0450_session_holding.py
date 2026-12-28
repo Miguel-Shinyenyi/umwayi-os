@@ -98,7 +98,7 @@ class StoreTests(Base):
         self.assertGreaterEqual(sessionstore.save_changed(self.store, self.home, seen, self.lines.append), 2)
         saved = [x for x in self.lines if x.startswith("Session store")]
         self.assertEqual(len(saved), 1, saved)  # G-0613: one summary line per pass; only the KB depends on the file size
-        self.assertRegex(saved[0], r"^Session store: saved 2 changed, 0 unchanged, \d+ KB\.$")
+        self.assertRegex(saved[0], r"^Session store: 2 unit\(s\) changed, 0 unchanged and skipped, \d+ KB\.$")
         self.assertEqual(sessionstore.save_changed(self.store, self.home, seen, self.lines.append), 0, "nothing changed, nothing copied")
         db_con = sqlite3.connect(db)
         db_con.execute("INSERT INTO session VALUES ('after the second run')")
