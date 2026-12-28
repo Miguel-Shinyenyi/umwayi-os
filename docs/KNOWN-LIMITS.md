@@ -4996,3 +4996,9 @@ twelve letters is still accepted, because that open shape was kept so old entrie
 ### 576. The one read-only retry covers only No blocks of action type tool_bash or tool_shell
 
 The one fix try with the allowed form (the Read and Grep tools) applies when a No rule refused a read-only shell call of action type tool_bash or tool_shell, not a chain rule. A No block of another shell type, such as Kiro's tool_execute_bash, still parks the task as needs owner (ask) exactly as before, because the allowed form of goalfix.block_form names the Read and Grep tools only for tool_bash and tool_shell. A second refusal parks the task only when it is the same call, the same fixed words; a different refused call keeps the ordinary counted fix-try path.
+
+## auditor-row-title
+
+### 577. Audit rows show one cause or reason for each failed task
+
+The audit row shows one value per failed task: its cause when one is recorded, otherwise its recorded reason. It does not print both values when both are present, and it lists at most four failed tasks per goal before the rest are left out of the title.
