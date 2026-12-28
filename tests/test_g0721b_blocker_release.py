@@ -53,6 +53,23 @@ class Merge(unittest.TestCase):
         self.assertEqual([x for x in self.said if "pull request #7 merged and recorded" in x],
                          ["Loop: pull request #7 merged and recorded; files released from goal G-M0154 task T-01, so goals that waited on them can start"])
 
+    def test_the_release_runs_after_the_slice_end_was_asked(self):  # e2e48: the end ask came 12 s before #590 merged; old code returned 0
+        d = self.make()
+        recorded, views = [], [{("G-M0154", "T-01")}, set()]
+        d.stop_asked = lambda: True
+        freed = d.release_after_merge(7, view=lambda root, n: "c" * 40,
+                                      record=lambda root, g, t, sha, out: recorded.append((g, t, sha)) or True,
+                                      busy=lambda root, goal: [("f.py", g, t) for g, t in views.pop(0)])
+        self.assertEqual(recorded, [("G-0001", "T-01", "c" * 40)])
+        self.assertEqual(freed, [("G-M0154", "T-01")])
+
+    def test_the_slice_start_record_still_waits_for_no_end_ask(self):
+        d = self.make()
+        d.stop_asked = lambda: True
+        seen = []
+        self.assertEqual(d.record_merged(view=lambda root, n: seen.append(n) or "c" * 40, record=lambda *a: True), 0)
+        self.assertEqual(seen, [])
+
     def test_the_release_asks_only_the_merged_pull_request(self):
         self.pulls[("G-0002", "T-01")] = 8
         d = self.make()

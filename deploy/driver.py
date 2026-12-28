@@ -4319,8 +4319,9 @@ class Driver:
         review whose pull request GitHub says is merged is recorded as merged, with the merge commit. `goal merged` itself
         asks the owner's rules (`panel_merged`) and refuses a commit that is not on the local main; with no Yes rule the
         task waits for the owner as before. G-0721b: `only` names one pull request number; the others are not looked at. A failure here never stops the
-        slice. Returns how many were recorded."""
-        if self.stop_asked():
+        slice. After a merge by the panel (`only` is set) the one pull request is looked at even when the slice end was asked: the end
+        ask came 12 s before #590 merged in e2e48 and the files stayed held. Returns how many were recorded."""
+        if only is None and self.stop_asked():
             return 0
         done = 0
         try:
