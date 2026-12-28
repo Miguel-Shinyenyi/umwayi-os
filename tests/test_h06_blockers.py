@@ -36,6 +36,9 @@ class FakeBatch:
     def __init__(self, states, running=None, facts=None):
         self.states, self.running, self.facts, self.looked = states, running or {}, facts, []
 
+    def drop(self):
+        self.dropped = getattr(self, "dropped", 0) + 1  # audit of e50: a merge forgets what the batch read
+
     def state(self, root, number):
         self.looked.append(number)
         return self.states.get(number)
@@ -155,6 +158,7 @@ class Item2Refusal(Lane):
         got = d.merge_judged(merge=self.merge_fn(asked, {597: ("merged", "agree")}), running=lambda r, n: False)
         self.assertEqual(got, 1)
         self.assertEqual(asked, [597])  # old code: 595 asked first, its refusal ended the pass
+        self.assertEqual(self.batch.dropped, 1)  # audit of e50: a merge makes the batch read again, so the merged pull request is not kept as OPEN
         self.assertTrue(any("#595 is closed" in x for x in self.said), self.said)
 
     def test_a_refusal_goes_on_to_the_next_pull_request_and_a_merge_ends_the_pass(self):
@@ -266,6 +270,29 @@ class Item6Watcher(Lane):
         self.refuse(597, H597)
         d.merge_watch(facts_of=lambda r, n: dict(READY), head_of=lambda r, n: H597)
         self.assertEqual(mergewatch.read(self.home), [])
+
+
+class PrBatchStateReal(unittest.TestCase):
+    """Audit of e50: `PrBatch.state` run with the real readers: a number the open list does not hold is asked once with `gh pr view`."""
+
+    def test_a_number_missing_from_the_open_list_is_read_once_and_is_closed(self):
+        calls = []
+
+        def run(argv, cwd):
+            calls.append(argv[:3])
+            if argv[2] == "list":
+                return 0, json.dumps([{"number": 9, "state": "OPEN", "isDraft": False, "mergeStateStatus": "CLEAN", "statusCheckRollup": []}])
+            return 0, json.dumps({"number": 7, "state": "CLOSED", "isDraft": True, "mergeStateStatus": "DIRTY", "statusCheckRollup": []})
+
+        b = ghbatch.PrBatch(clock=lambda: 0.0, run=run)
+        self.assertEqual(b.state("/r", 9), "OPEN")
+        self.assertEqual(b.state("/r", 7), "CLOSED")
+        self.assertEqual(b.state("/r", 7), "CLOSED")
+        self.assertEqual([c[2] for c in calls], ["list", "view"])  # one list read, one single read for the number the list lacks
+
+    def test_github_not_answering_keeps_nothing_known(self):
+        b = ghbatch.PrBatch(clock=lambda: 0.0, run=lambda argv, cwd: (1, ""))
+        self.assertIsNone(b.state("/r", 7))
 
 
 if __name__ == "__main__":

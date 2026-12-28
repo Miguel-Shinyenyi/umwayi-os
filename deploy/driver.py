@@ -1421,7 +1421,7 @@ class Driver:
 
     def fix_ready_count(self) -> int:
         """G-0702f (E36-53): how many tasks have a fix try the loop could start. G-0721b (e2e 48: `slice end held: 10 fix try(s) ready` when the loop
-        started none): the count asks the loop's own test (`goalfix.fix_try_ready`): a failed task, or a stopped one that holds a pull request,
+        started none): the count asks the loop's own test (`goalfix.fix_try_ready`): a failed task,
         with fewer than `goalfix.MAX_TRIES` failed tries, and not among the tasks the loop set aside (`goalfix.read_measure`). Never raises: 0.
         G-0725a: a queued task that holds a kept branch or pull request counts, as in the loop (see `fix_ready_keys`)."""
         return len(self.fix_ready_keys())
@@ -4188,6 +4188,7 @@ class Driver:
                     if word != panelstep.WAITING and (word == panelstep.MERGED or head is not None):
                         self._write_json(MERGE_ASKED, asked)
                     if word == panelstep.MERGED:
+                        self.pr_batch().drop()  # audit of e50: the batch still said OPEN for the merged pull request for up to 5 s
                         self.release_after_merge(number)  # G-0721b: the task is recorded as merged, so its files are free at once
                         self.publish_after_merge(number)  # G-0721a: the next waiting task is published at once
                     if word == panelstep.REFUSED and not spent:
