@@ -129,15 +129,14 @@ class FixFloorTests(unittest.TestCase):
     def test_a_slow_slice_does_not_raise_the_floor_of_a_fix_try_above_the_drivers_hold(self):
         with mock.patch.object(goalloop, "_RUNS", [700, 720, 740]):
             self.assertEqual(goalloop.start_floor(), 720)
-            self.assertEqual(goalloop.fix_floor(), driver.BUILD_MIN_S)  # old code: no fix floor, the build floor 720 refused the try
+            self.assertEqual(goalloop.fix_floor(), 740)  # G-0721b: the one end floor of the driver and the loop (upper quartile of the runs), not the flat 420
         with mock.patch.object(goalloop, "_RUNS", [50, 60, 70]):
-            self.assertEqual(goalloop.fix_floor(), goalloop.start_floor())  # a fast slice keeps its lower floor
+            self.assertEqual(goalloop.fix_floor(), driver.BUILD_MIN_S)  # a fast slice keeps the flat floor
 
     def test_the_loop_starts_a_fix_try_with_the_drivers_hold_still_on(self):
         said = []
-        left = driver.BUILD_MIN_S + 30  # the driver holds the drain while more than BUILD_MIN_S are left
+        left = 740 + 30  # G-0721b: the driver holds the drain while more than the measured end floor is left
         with mock.patch.object(goalloop, "_RUNS", [700, 720, 740]), mock.patch.object(goalloop, "_build_left", return_value=left):
-            self.assertFalse(goalloop.build_may_start(said.append, "fix try"), said)  # the build floor refused it (old behaviour of the call)
             self.assertTrue(goalloop.build_may_start(said.append, "fix try", floor=goalloop.fix_floor()), said)
 
 
@@ -167,11 +166,11 @@ class RetryFailedTests(unittest.TestCase):
         return fix, notes
 
     def test_a_ready_fix_try_starts_while_the_driver_holds_the_drain(self):  # Q-1442
-        fix, notes = self.run_retry([700, 720, 740], driver.BUILD_MIN_S + 30)
+        fix, notes = self.run_retry([700, 720, 740], 740 + 30)
         fix.assert_called_once()  # old code: "no fix try starts, 450 s left, a build needs at least 720 s"
 
     def test_a_fix_try_does_not_start_below_the_drivers_hold(self):
-        fix, notes = self.run_retry([700, 720, 740], driver.BUILD_MIN_S - 30)
+        fix, notes = self.run_retry([700, 720, 740], 740 - 30)
         fix.assert_not_called()
         self.assertTrue(any("no fix try starts" in n for n in notes), notes)
 

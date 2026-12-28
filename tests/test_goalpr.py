@@ -26,6 +26,7 @@ class TextTests(unittest.TestCase):
         parts = [body.index(h) for h in ("## Story", "## How it was built (said plainly)", "## Record")]
         self.assertEqual(parts, sorted(parts))
         self.assertIn("Owner stop: yes.", body)
+        self.assertIn("no merge step reads it", body)  # G-0720a: the line is labelled so it is not taken for a gate
         self.assertTrue(body.rstrip().endswith("Built-by: umwayi-os goal G-0012 task T-01"))
         self.assertIn("2 of 2 pass", body)
         self.assertIn("Spent: 170 of 300 UU", body)

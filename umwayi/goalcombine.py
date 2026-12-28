@@ -322,8 +322,7 @@ def combine_text(root, goal: str, tasks) -> tuple:
             "", f"Tasks: {', '.join(tasks)}. Spend in total: {total} UU.",
             "", "Checks (the union of the tasks' checks):",
             *["", *[f"- Check {i}: {c}" for i, c in enumerate(checks, 1)]],
-            "", say(mark["name"], "Owner stop: yes. umwayi-os opened this pull request itself. The owner merges it, or the panel under "
-            "the owner's rule for merges; the goal loop never does.")]
+            "", say(mark["name"], "Owner stop: yes. umwayi-os opened this pull request itself. Note for the guide: only the story check in CI reads the Owner stop line; no merge step reads it, and the merge follows the panel rules in docs/panel.md.")]
     return f"{goal}: {title}"[:200], "\n".join(head) + "\n\n" + "\n\n".join(parts)
 
 
