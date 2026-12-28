@@ -314,6 +314,7 @@ class _State:
         self.busy = {}  # scan 7: a fix retry that met a busy lock -> (the pass it is asked for again, how often so far)
         self.passes = 0
         self.plan_passes = 0  # passes since that call
+        self.ready_at_plan = None  # G-0721c: `_ready_total` when the last plan attempt began; a lower count later ends the wait at once
         self.plan_misses = 0  # calls in a row that left no plan
         self.plan_fail_hist = []  # (guide, way) of consecutive planning failures since the last plan that was made
         self.plan_fail_seeded = False  # the refused goals on record were read into the history once
@@ -2531,9 +2532,13 @@ def _queued_count(ctx):
     """The approved tasks that wait to be built and may start. Each queued task of an approved goal that is not
     stopped counts, except one that waits behind a task of its own goal that the owner stopped or that needs the
     owner (`gr.start_past`, the halting rule of step 2; a task whose turn comes behind queued or running siblings
-    still counts). A goal over budget builds nothing and counts none, as before."""
+    still counts). A goal over budget builds nothing and counts none, as before. G-0721c (e2e48: `3 of at most 3 ready ... held by queued
+    tasks`): a goal that waits on files (`_file_stuck`, the predicate `_runnable_goal_count` uses) counts none either, so the two counts agree."""
     n = 0
+    stuck = _file_stuck(ctx)
     for goal in gs.list_goals(ctx.root):
+        if goal in stuck:
+            continue
         kept = _tasks_of_open_goal(ctx, goal)
         if kept is None:
             continue
@@ -3441,6 +3446,8 @@ def _keep_ready(ctx, goal, st):
     if _plan_give_up(ctx, st):  # muse try 6, fix 3 (Q-0656): a guide that always fails made a goal every pass
         st.note(ctx, _plan_give_up_line(ctx, st))
         return "stopped"
+    if st.planned and _backoff_over(ctx, st):
+        st.planned, st.plan_passes = False, 0
     if st.planned:
         # Scan 11 (Q-0377): it was once in a loop run, so a busy plan lock or one refusal ended planning until the loop
         # was started again. The need is looked at again (level triggered, as a reconcile loop), after a wait that
@@ -3456,7 +3463,18 @@ def _keep_ready(ctx, goal, st):
         st.note(ctx, "Loop: no plan was made, a record could not be read.")
         return "nothing"
     st.planned, st.plan_passes = True, 0
+    st.ready_at_plan = _ready_total(ctx)
     return _plan_once(ctx, goal, g, st)
+
+
+def _backoff_over(ctx, st) -> bool:
+    """G-0721c (e2e48: the wait between plan attempts, 10 passes and doubling, outlasted a slot that a merge freed): True when the ready count is
+    lower than at the last plan attempt, so a slot is free and the back-off ends at once. A scheduler requeues a held item on the event that
+    can free it (the queueing hints of the Kubernetes scheduler), it does not wait out a timer. Never raises: a fault keeps the wait."""
+    try:
+        return st.ready_at_plan is not None and _ready_total(ctx) < st.ready_at_plan
+    except Exception:  # noqa: BLE001  a help
+        return False
 
 
 def _fill_ready(ctx, goal, st, prior):

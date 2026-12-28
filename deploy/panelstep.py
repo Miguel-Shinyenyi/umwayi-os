@@ -3069,7 +3069,12 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                 if skipped is not None:
                     skipped(r.id, word)
         if timed and n >= queuedecide.MIN_ROWS_PER_SLICE and not time_ok():  # G-0453: the vote time of the slice is used up, the rest waits
-            left("vote_time")
+            why = getattr(time_ok, "why", None)  # G-0721c: the gate says which condition failed: `pull_first` or `vote_time`
+            word = why() if callable(why) else "vote_time"
+            left(word)
+            if word == "pull_first" and panelbackup.shadow_on(root) is True:  # a row passed over for a pull request is asked first in the next round
+                for r in rows[n:]:
+                    shadow.defer_vote(root, r.id, "pull_first")
             break
         if timed and hard_ok is not None and not hard_ok():  # G-0455: never past the slice's own end
             left("slice_end")
