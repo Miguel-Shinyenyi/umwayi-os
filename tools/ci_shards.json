@@ -653,6 +653,11 @@
    "seconds": 4.8,
    "shard": 8
   },
+  "tests/goal/test_loop_wake_and_ids.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 2
+  },
   "tests/goal/test_merge_all_goals.py": {
    "seconds": 0.3,
    "shard": 4
