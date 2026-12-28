@@ -392,6 +392,9 @@ def limit_hit(cli, text) -> bool:
     route = routetable.get(cli)
     if route is None or not isinstance(text, str):
         return False
+    from umwayi import failcause
+    if failcause.APPROVAL_WORDS.search(text[:clisession.MAX_TEXT]):
+        return False  # Q-1875: a run set to ask a person for approval is a setting, not a usage limit
     for pattern in route.limit_patterns:
         try:
             if re.search(pattern, text[:clisession.MAX_TEXT]):

@@ -95,6 +95,7 @@ LINE_BUSY_AGAIN = "Panel judge %s: logbook_busy, the run ended but its end recor
 LINE_LOGBOOK_BUSY = "Panel judge %s: logbook_busy, the run ended but its end record met the logbook lock after %s s (no fault of the judge, nobody is benched)."  # G-0686d (R2-14)
 LINE_LOGBOOK_HOLDER = "Panel judge %s: logbook_busy, the run ended but its end record met the logbook lock after %s s, held by %s (no fault of the judge, nobody is benched)."  # E37-11 (E36-34)
 LINE_INTERRUPTED = "Panel judge %s: its run was interrupted (an owner stop or a signal), so it is not counted as a bad run and the judge is not benched."  # G-0716q (E42-56)
+LINE_APPROVAL = "Panel judge %s: its run is set to ask a person for approval and nobody can answer (cause approval_policy). It is not a usage limit: no mark is written and the judge is not benched for the slice."  # Q-1875
 LINE_REFUSED = "Panel judge %s: its run was refused by agent run (%s)."  # G-0472: a fixed word of `verdictwhy.REFUSAL_WORDS`, never the sentence
 
 
@@ -130,7 +131,8 @@ def unasked_lines(root) -> list:
         return []
 LINE_LOCK_BUSY = "Panel judge %s: the run lock was busy twice (%s s), so it was not asked. This is no verdict and no fault, and no mark is written."  # G-0677p
 WORD_CAUSE = {"rules": "rule_refused", "session_corrupt": "session_corrupt", "interrupted": "interrupted", "gate": "refused", "kill_switch": "refused",
-              "run_lock": "refused", "stopped": "refused", "not_started": "refused"}  # G-0716s (E42-60): a refusal of agent run that is no sign in is told as `refused`, never `sign_in`;  # G-0716q: refusal word of `verdictwhy.refusal` -> cause word of the results table
+              "run_lock": "refused", "stopped": "refused", "not_started": "refused",
+              "approval_policy": "approval_policy"}  # Q-1875: a run set to ask a person for approval is its own cause, not a usage limit  # G-0716s (E42-60): a refusal of agent run that is no sign in is told as `refused`, never `sign_in`;  # G-0716q: refusal word of `verdictwhy.refusal` -> cause word of the results table
 UNAVAILABLE = ("usage_limit", "refused", "catalog_not_ready", "no_login", "no_model", "bad_args", "timed_out")
 # G-0702d (E36-02: u-codex rejected queue decisions with `unsafe` and no reason, one split vote after another): a reject with one of these codes needs a reason.
 REASON_CODES = ("unsafe", "not_the_goal", "unclear")  # G-0715j (E41-11, E41-37): a reject that says only `unclear` and gives no reason is no decision either
@@ -559,7 +561,7 @@ class JudgeLog:
                     said_why = (" It gave no reason." if not v.reason else f" Reason word: {verdictwhy.reason_word(v.reason)} (the text is kept in the private note).")  # G-0687e (R3-12): one fixed word, never the text
                 self.out(f"Panel judge {agent}: answered with a verdict ({v.verdict}{', ' + codes if codes else ''})" + (f" on {on}." if on else ".") + said_why)
                 return
-            limit_text = isinstance(text, str) and any(w in text.lower() for w in shadow.LIMIT_WORDS)
+            limit_text = shadow.limit_in(text)
             if how == "unclear" and v is not None and not limit_text and not (self.retry and bool(found) and agent not in self.one_word and agent not in self.unavailable):
                 self.out(f"Panel judge {agent}: " + LINE_UNCLEAR + self._on())  # G-0681d: the last ask gave no verdict line: an abstention, not a reject
                 self._abstain(agent)
@@ -608,7 +610,7 @@ class JudgeLog:
             self.last[agent] = None
             note = shadow.last_outcome()
             reply = text if isinstance(text, str) else ""
-            limit = bool(note.get("limit")) or any(w in reply.lower() for w in shadow.LIMIT_WORDS)
+            limit = bool(note.get("limit")) or shadow.limit_in(reply)
             code = note.get("exit")
             why = note.get("why") or "none"
             word = verdictwhy.why_not(reply, found[-1], fault) if found else None  # G-0415: a fixed word, never reply text
@@ -664,6 +666,11 @@ class JudgeLog:
                 self.unavailable.add(agent)
                 self._again = None
                 self.out(LINE_INTERRUPTED % agent)
+            elif self.why_word.get(agent) == "approval_policy":  # Q-1875: the run is set to ask a person for approval: not a usage limit, no bad run, no mark; out for this vote only
+                self.bad.pop(agent, None)
+                self.unavailable.add(agent)
+                self._again = None
+                self.out(LINE_APPROVAL % agent)
             elif klass == "refused" and code in (2, 3) and note.get("words") and not fault:
                 self.bad[agent] = True  # G-0472: `agent run` itself refused the run, and the same ask is refused again: the first one ends the judge for the slice
                 self.hard.add(agent)

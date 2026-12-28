@@ -39,7 +39,7 @@ class EventTests(unittest.TestCase):
         self.assertEqual(self.kinds(old, new), [("owner", "needs owner:G-0001/T-01"), ("owner", "failed:G-0001/T-02")])
         self.assertEqual(self.kinds(old, state(tasks={T1: "stopped", T2: "running"})), [("owner", "stopped:G-0001/T-01")])
         self.assertEqual(self.kinds(old, state(plans=("G-0002",))), [("owner", "plans:G-0002")])
-        self.assertEqual(self.kinds(old, state(tasks={T1: "in review"}, pulls={T1: 12})), [("done", "pull:12")])
+        self.assertEqual(self.kinds(old, state(tasks={T1: "in review"}, pulls={T1: 12})), [("note", "pull:12")])  # Q-1899: an open pull request is a note, not Done
         self.assertEqual(self.kinds(old, state(tasks={T1: "merged", T2: "merged"})), [("done", f"merged:2:{DAY}")])
 
     def test_a_task_that_was_already_in_that_state_is_not_news(self):
