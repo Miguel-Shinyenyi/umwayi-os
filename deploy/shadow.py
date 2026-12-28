@@ -1770,7 +1770,7 @@ def reseated_fallback(root, builder, names, roles: panel.Roles, silent: list, su
 
 
 DEFERRED_FILE = ".umwayi/votes-deferred.json"  # G-0705k: key (a queue row id) -> the cause word of a vote no seat could finish
-DEFERRED_CAUSES = ("no_seat", "judge_at_limit", "logbook_failed")  # G-0707a: logbook_failed is a vote that could not be written to the logbook
+DEFERRED_CAUSES = ("no_seat", "judge_at_limit", "logbook_failed", "pull_first")  # G-0707a: logbook_failed is a vote that could not be written to the logbook; G-0721c: pull_first is a row passed over for a pull request
 MAX_DEFERRED = 200
 _KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 

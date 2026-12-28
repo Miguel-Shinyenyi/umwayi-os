@@ -69,7 +69,11 @@ def grade(views):
         if all(t.state == "merged" for _tid, t in tasks):
             done.append(goal)
         elif all(t.state in _SETTLED for _tid, t in tasks):
-            bad = ["%s %s" % (tid, t.state) for tid, t in tasks if t.state != "merged"]
+            bad = []
+            for tid, t in tasks:
+                if t.state != "merged":
+                    why = ", %s" % t.cause if t.cause else ""
+                    bad.append("%s %s%s" % (tid, t.state, why))
             partial["goal %s" % goal] = "%s goal %s is not done (%s): plan the missing work" % (PREFIX, goal, ", ".join(bad[:4]))
     return done, partial, blocked
 

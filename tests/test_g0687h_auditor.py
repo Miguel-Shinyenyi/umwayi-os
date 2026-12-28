@@ -54,6 +54,28 @@ class GradeTests(Base):
         self.assertIn("partial 1 (G-0001)", self.said[-1])
         self.assertIn("blocked with cause 1", self.said[-1])
 
+    def test_a_failed_task_with_a_cause_names_the_cause_after_its_state(self):
+        views = {"G-0001": goal(task("merged", "observed"), task("failed", "fix_cap", "fix_cap"))}
+        self.go(views)
+        self.assertEqual(len(self.go(views)), 1)
+        self.assertIn("T-02 failed, fix_cap", self.rows()[0].title)
+
+    def test_a_task_with_no_recorded_cause_shows_only_its_state(self):
+        views = {"G-0001": goal(task("merged", "observed"), task("failed", "scope", None))}
+        self.go(views)
+        self.assertEqual(len(self.go(views)), 1)
+        title = self.rows()[0].title
+        self.assertIn("T-02 failed", title)
+        self.assertNotIn("T-02 failed,", title)
+
+    def test_the_partial_title_keeps_its_prefix_and_ending(self):
+        views = {"G-0001": goal(task("failed", "fix_cap", "fix_cap"))}
+        self.go(views)
+        self.assertEqual(len(self.go(views)), 1)
+        title = self.rows()[0].title
+        self.assertTrue(title.startswith("Shadow: audit: goal"), title)
+        self.assertTrue(title.endswith("plan the missing work"), title)
+
     def test_a_task_in_review_with_no_check_record_is_partial(self):
         views = {"G-0001": goal(task("in review", "published"), task("queued", "approved"))}
         self.go(views)

@@ -3467,6 +3467,41 @@
    "seconds": 6.1,
    "shard": 1
   },
+  "tests/test_g0720_image_pins.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 5
+  },
+  "tests/test_g0720b_env_proof.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 3
+  },
+  "tests/test_g0720c_panel_ci_packet.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 4
+  },
+  "tests/test_g0721a_next_branch.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 7
+  },
+  "tests/test_g0721b_blocker_release.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 6
+  },
+  "tests/test_g0721c_plan_count.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 8
+  },
+  "tests/test_g0728_blocked_aged.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 9
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 3

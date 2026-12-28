@@ -171,7 +171,7 @@ def reject_lines(first, second) -> list:
 
 
 def fix_after_reject(root, goal: str, task: str, head: str, out=print, run_fix=None, *, number=None, codes=(), rejects=2,
-                     lines=()) -> str:
+                     lines=(), ci_of=None) -> str:
     """A reject of the panel: one fix try of the task on its own branch, started as the goal loop starts a CI fix try
     (the run lock, the repair lock looked at, the tamper check, the task still in review). Returns the state the try
     left, `not_started`, or `blocked` for a try that did not pass and left the task in review. The cap of three failed
@@ -181,8 +181,13 @@ def fix_after_reject(root, goal: str, task: str, head: str, out=print, run_fix=N
     the pull request, the head, the judges' reject words and how many rejected. The fix packet reads the words from
     there, so the builder is told why in fixed sentences. With `lines` (Q-0529) each rejecting judge's own line is
     kept too, with its codes, so the fix try fixes what the judge named. A later call with no codes (a try that could
-    not start before) uses the event that is already there."""
+    not start before) uses the event that is already there.
+
+    G-0720c (Q-1783, E47-02): with a `number`, the failed CI of the same head is read first (`ci_of`, default
+    `goalci.panel_ci_failure`) and written as the one CI fix of that head, so the packet holds the failing tests and the judges'
+    words together and the CI step starts no second try. A try that does not start gives that CI fix back."""
     from umwayi import goal as gl
+    from umwayi import goalci
     from umwayi import goallog
     from umwayi import goalrun as gr
     from umwayi import goalstate as gs
@@ -208,7 +213,14 @@ def fix_after_reject(root, goal: str, task: str, head: str, out=print, run_fix=N
                 t = gs.read_task(ctx.root, goal, task)
             if t["state"] != "in review" or gs.read_goal(ctx.root, goal)["stopped"] or kill.stopped(kill.state(ctx.root)):
                 return "not_started"
+            found = None
+            if isinstance(number, int):
+                found = (ci_of or goalci.panel_ci_failure)(ctx, goal, task, number, head)
+                if found is not None and not goalci.note_panel_fix(ctx, goal, task, number, head, found):
+                    found = None
             o = (run_fix or gr.run_fix_try)(ctx.env(), goal, task, ci_head=head)
+            if found is not None and gs.read_task(ctx.root, goal, task)["seq"] == t["seq"]:
+                goalci.note_panel_unstarted(ctx, goal, task, number, head, found)
             if o.state == "in review" and o.exit != 0:
                 return BLOCKED
             return o.state or "not_started"
@@ -383,6 +395,9 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     when = shadow.log_today(root, when)
 
     def stop(word, tell=False):
+        if word == "already_merged":  # G-0721a: a pull request that is merged is a note, not a refusal
+            out(f"Panel: pull request #{number} is already merged. Nothing to do.")
+            return REFUSED, word
         out(f"Panel: pull request #{number} was not merged ({word}).")
         if tell:
             _tell_pr(root, number, word, f"{number}:{word}", f"Panel: pull request #{number} goes to you ({word}). Nothing was merged.", environ, post, out)
@@ -557,6 +572,9 @@ def finish(root, number: int, head: str, *, gh=shadow._gh, head_of=_gh_head, do_
     root = str(root)
 
     def stop(word, tell=False):
+        if word == "already_merged":  # G-0721a: a pull request that is merged is a note, not a refusal
+            out(f"Panel: pull request #{number} is already merged. Nothing to do.")
+            return REFUSED, word
         out(f"Panel: pull request #{number} was not merged ({word}).")
         if tell:
             _tell_pr(root, number, word, f"{number}:{word}", f"Panel: pull request #{number} goes to you ({word}). Nothing was merged.", environ, post, out)
@@ -3051,7 +3069,12 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                 if skipped is not None:
                     skipped(r.id, word)
         if timed and n >= queuedecide.MIN_ROWS_PER_SLICE and not time_ok():  # G-0453: the vote time of the slice is used up, the rest waits
-            left("vote_time")
+            why = getattr(time_ok, "why", None)  # G-0721c: the gate says which condition failed: `pull_first` or `vote_time`
+            word = why() if callable(why) else "vote_time"
+            left(word)
+            if word == "pull_first" and panelbackup.shadow_on(root) is True:  # a row passed over for a pull request is asked first in the next round
+                for r in rows[n:]:
+                    shadow.defer_vote(root, r.id, "pull_first")
             break
         if timed and hard_ok is not None and not hard_ok():  # G-0455: never past the slice's own end
             left("slice_end")
