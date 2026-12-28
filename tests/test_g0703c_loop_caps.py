@@ -161,7 +161,8 @@ class RetryFailedTests(unittest.TestCase):
                 mock.patch.object(lp, "_rules_refuse", return_value=None), mock.patch.object(lp, "_check_module_missing", return_value=None), \
                 mock.patch.object(lp.gs, "task_free", return_value=True), mock.patch.object(lp.gl, "_events", return_value=([], None)), \
                 mock.patch.object(lp.gl, "fix_run") as fix, mock.patch.object(lp.gr, "worktrees_full", return_value=False), \
-                mock.patch.object(lp, "_RUNS", runs), mock.patch.object(lp, "_build_left", return_value=left), mock.patch.object(lp, "_loop_name", return_value=""):
+                mock.patch.object(lp, "_RUNS", runs), mock.patch.object(lp, "_build_left", return_value=left), mock.patch.object(lp, "_loop_name", return_value=""), \
+                mock.patch.object(lp.goalfix, "note_history"):  # Q-1887: the fake root "r" must not get a history file in the working directory
             lp._retry_failed(ctx, "G-0001", st)
         return fix, notes
 
