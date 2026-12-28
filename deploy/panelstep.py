@@ -142,6 +142,7 @@ def _plan_wait(root, goal, why, sentence, when, out, environ, post) -> str:
     return "approve"
 
 
+WAITS_UNCLEAR = "waits"  # G-0724b (Q-1809): the word of a vote that only says unclear while every check passed: no fix try, the vote is kept
 FIX_WAITS = "fix_waits:"  # the word of a merge step whose fix try after two rejects could not start yet
 
 
@@ -474,7 +475,8 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     roles, first, second, round_n, _seed, kept = shadow.vote_at(root, number, builder, names, diff, at, votes_file, run,
                                                                 seed, draw=draw, day_left=day_left,
                                                                 diff_paths=facts.get("paths"),
-                                                                plan_files=scope)
+                                                                plan_files=scope,
+                                                                pr_info=shadow.pr_info_text(root, facts, goal, task if goal_tasks is None else None))  # G-0724b (Q-1811)
     if kept:
         out(f"Panel: the vote on pull request #{number} was kept for this head. No judge was asked again.")
     conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
@@ -484,6 +486,10 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     codes, rejects = reject_codes(first, second)
     split = result == panel.OWNER and rejects == 1 and round_n == 2 and first is not None and second is not None
     split_task = task if goal_tasks is None else goal_tasks[-1]
+    if (result == panel.FIX or (split and start_fix)) and facts.get("ci_green") is True and codes and set(codes) <= {"unclear"}:
+        # G-0724b (Q-1809, e2e49: `fix:unclear` made a fix try with no failing check): a vote that only says unclear is no reason to build.
+        # The vote is kept; the next head, or the next pass with a judge that answers, decides.
+        return stop(WAITS_UNCLEAR)
     if result == panel.FIX or (split and start_fix and split_may_fix(root, goal, split_task)):
         said = "both judges reject" if result == panel.FIX else "the judges split on"
         if start_fix:  # back to the builder as a fix try; not the owner's problem yet
@@ -1696,6 +1702,28 @@ def _revote_seats(root, builder, names, roles, first, second, round_n, what, out
     return new, first, second, round_n
 
 
+LINE_FLIPPED = ("Panel: judge %s gave a different code (%s, before %s) on the same input of %s, so the next ask goes to %s, not to the same judge "
+                "again.")  # G-0724b (Q-1815)
+
+
+def _seat_out_flippers(root, builder, names, roles, first, second, prior_codes, what_goal, out):
+    """G-0724b (Q-1815): a judge whose codes on this same input differ from its codes one recheck ago is not asked again; its seat goes to the
+    next reserve judge (`shadow._reseated`). When no reserve is free the seat stays. Returns the roles. Never raises."""
+    try:
+        flipped = [j for j, v in zip(roles.judges, (first, second))
+                   if isinstance(v, panel.Verdict) and j in prior_codes and set(v.codes) != prior_codes[j]]
+        if not flipped:
+            return roles
+        new = shadow._reseated(root, builder, names, roles, flipped)
+        for old, seat in zip(roles.judges, new.judges):
+            if old != seat:
+                got = dict(zip(roles.judges, (first, second)))[old]
+                out(LINE_FLIPPED % (old, ",".join(got.codes), ",".join(sorted(prior_codes[old])), what_goal, seat))
+        return new
+    except Exception:  # noqa: BLE001  the same judges are asked, as before
+        return roles
+
+
 def _split_rechecks(root, goal, task, builder, names, roles, first, second, round_n, what, out, ask, environ, auto, recheck_ok=None,
                     files=()):
     """G-0446 (the owner, 2026-12-22: a split must not go to the owner at once): a vote whose judges split (one accept against a real
@@ -1727,6 +1755,7 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
         out((needsyou.LINE_SPLIT_PLAN % (goal, word, n, needsyou.MAX_PLAN_SPLIT_RECHECKS)) if task is None
             else (needsyou.LINE_SPLIT_ANSWER % (goal, task, word, n, needsyou.MAX_RECHECKS)))
         note = needsyou.split_note(first, second, files)
+        prior_codes = {j: set(v.codes) for j, v in zip(roles.judges, (first, second)) if isinstance(v, panel.Verdict)}  # G-0724b (Q-1815)
         before, mark, asked_mark = (_verdict_words(first), _verdict_words(second)), judgecache.reused(), (judgecache.asked(), judgecache.replayed(), judgecache.kept())
         first, second, round_n = ask(roles, note)
         try:
@@ -1736,6 +1765,8 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
         except Waits:  # G-0481
             return roles, first, second, round_n, DEFERRED
         what = panel.decide_plan(first, second, round_n)
+        if what == "owner":  # G-0724b (Q-1815, e2e49: u-bedrock-opencode-gptoss120b flipped unclear/scope on one input over 5 asks)
+            roles = _seat_out_flippers(root, builder, names, roles, first, second, prior_codes, what_goal, out)
         silent = judgecache.kept() - asked_mark[2]  # E44-34: asks of this recheck that came back silent (the earlier verdict was kept)
         if (what == "owner" and silent and before == (_verdict_words(first), _verdict_words(second))
                 and judgecache.take_asked(asked_mark[0]) == silent and judgecache.replayed() + silent > asked_mark[1]):

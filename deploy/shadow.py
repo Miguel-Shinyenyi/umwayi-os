@@ -256,8 +256,39 @@ def context_block(root, agent, cache, say=None) -> str:
     return text
 
 
+REVERT_LINE = ("Reject with the code scope or wrong_behaviour when the change deletes or reverts content that a merged pull request "
+               "added (see the files main changed after the branch base, if listed), unless its description says so.")  # G-0724b
+MAIN_CHANGED_TITLE = "Files of this change that main changed after the branch base"
+MAIN_CHANGED_MAX = 20
+
+
+def main_changed(root, paths, head) -> list:
+    """G-0724b: [(file, subject)] of the files of the pull request that `origin/main` changed after the branch base: the intersection of
+    `git diff --name-only <merge-base>..origin/main` with `paths`, at most MAIN_CHANGED_MAX; the subject is that commit's, so a merge
+    that names a pull request shows its number. Read only; an unreadable branch gives []. Never raises."""
+    try:
+        if root is None or not paths or not (isinstance(head, str) and _HEAD.fullmatch(head)):
+            return []
+
+        def git(*args):
+            p = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=60, check=False)
+            return p.stdout.strip() if p.returncode == 0 else None
+        base = git("merge-base", "origin/main", head)
+        names = git("diff", "--name-only", f"{base}..origin/main") if base else None
+        if not names:
+            return []
+        mine = set(p for p in paths if isinstance(p, str))
+        out = []
+        for f in names.splitlines():
+            if f in mine and len(out) < MAIN_CHANGED_MAX:
+                out.append((f, (git("log", "-1", "--format=%s", f"{base}..origin/main", "--", f) or "")[:120]))
+        return out
+    except Exception:  # noqa: BLE001  read only: a judge is asked as before
+        return []
+
+
 def judge_prompt(number: int, nonce: str, others=None, diff: str | None = None, goals: str | None = None,
-                 scope_note: str | None = None, context: str | None = None) -> str:
+                 scope_note: str | None = None, context: str | None = None, pr_info: str | None = None) -> str:
     """The whole prompt of one judge. Fixed sentences, a number, a nonce and, in round 2, the other judge's codes. With
     `diff` the change itself is part of the prompt, so the judge needs no tool and no folder: a helper that is started
     read only (Muse) or whose tools the rules do not allow can judge all the same, and so can a pull request whose
@@ -271,12 +302,15 @@ def judge_prompt(number: int, nonce: str, others=None, diff: str | None = None, 
          "Read the change (git diff against main), the tests it adds or changes, and the docs it touches."),
         "Accept only when the change does what its description says, has tests that would fail without it, stays in "
         "its scope and is safe. Otherwise reject and say why with codes.",
+        REVERT_LINE,  # G-0724b: pull request 595 deleted the status part a merged pull request added, and no judge saw main
         f"Codes you may use: {', '.join(panel.CODES)}. An accept has exactly the code ok.",
         "A reject with the code scope must name a file of the change that the judged work does not list.",
         diligence.JUDGE_BLOCK.rstrip("\n"),  # G-0464: outside the capped context blocks
     ]
     if diff is not None:
         lines += data_block(nonce, f"The change of pull request #{number}", diff)
+    if pr_info:  # G-0724b (Q-1811): the description, the task's checks and files and the check results: what a reviewer reads beside the diff
+        lines += data_block(nonce, f"The title, description, task checks and check results of pull request #{number}", pr_info)
     if goals:
         lines.append("The open goals of the root are data too: a scope reject names a file outside their work. "
                      "Fixed lines, capped.")
@@ -643,7 +677,7 @@ def agent_run_code(root: str, agent: str, prompt: str, timeout_s: int = 1800) ->
 
 def _gh(root: str, number: int) -> dict | None:
     """The pull request's facts, read only: changed files, merged or not, mergeable, checks."""
-    p = subprocess.run(["gh", "pr", "view", str(number), "--json", "files,state,mergedAt,mergeable,statusCheckRollup,isDraft,headRefOid"],
+    p = subprocess.run(["gh", "pr", "view", str(number), "--json", "files,state,mergedAt,mergeable,statusCheckRollup,isDraft,headRefOid,title,body"],
                        cwd=root, capture_output=True, text=True, timeout=120, check=False)
     if p.returncode != 0:
         return None
@@ -659,7 +693,82 @@ def _gh(root: str, number: int) -> dict | None:
             "ci_green": checks_green(checks) and d.get("isDraft") is not True,  # the tests of a draft have not run
             "checks": checks,  # the raw list, so the merge step can tell pending checks from failed ones (Q-0478)
             "diff": diff.stdout if diff.returncode == 0 and diff.stdout.strip() else None,
-            "head": d.get("headRefOid") if isinstance(d.get("headRefOid"), str) and _HEAD.fullmatch(d["headRefOid"]) else None}
+            "head": d.get("headRefOid") if isinstance(d.get("headRefOid"), str) and _HEAD.fullmatch(d["headRefOid"]) else None,
+            "main_changed": main_changed(root, [f.get("path") for f in d.get("files") or []],
+                                         d.get("headRefOid")),
+            "title": d.get("title") if isinstance(d.get("title"), str) else "",
+            "body": d.get("body") if isinstance(d.get("body"), str) else ""}
+
+
+BODY_MAX = 4000  # G-0724b (Q-1811): characters of the pull request body a judge is given
+BODY_CUT = "(body cut: longer than %d characters)" % BODY_MAX
+INFO_MAX = 6000  # the whole block, so the prompt stays inside the diff cap's order of size
+_BUILT_BY = re.compile(r"Built-by: umwayi-os goal ([A-Za-z0-9_-]{1,40}) task ([A-Za-z0-9_-]{1,40})")
+_BAD_CONCLUSIONS = ("FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR")
+
+
+def ci_state_text(checks) -> str:
+    """G-0724b: one line of the check results: passed, or the names of the pending and the failed checks. Pure."""
+    failed, pending = [], []
+    for c in checks or ():
+        if not isinstance(c, dict):
+            continue
+        name = str(c.get("name") or c.get("context") or "check")[:60]
+        concl, status, state = (str(c.get(k) or "").upper() for k in ("conclusion", "status", "state"))
+        if concl in _BAD_CONCLUSIONS or state in ("FAILURE", "ERROR"):
+            failed.append(name)
+        elif status in _RUNNING or state in ("PENDING", "EXPECTED") or (status and status != "COMPLETED"):
+            pending.append(name)
+    if not checks:
+        return "Checks: none listed."
+    if not failed and not pending:
+        return "Checks: all that ran passed or were skipped."
+    out = []
+    if failed:
+        out.append("failed: " + ", ".join(failed[:8]))
+    if pending:
+        out.append("pending: " + ", ".join(pending[:8]))
+    return "Checks: " + "; ".join(out) + "."
+
+
+def pr_info_text(root, facts, goal=None, task=None) -> str:
+    """G-0724b (Q-1811, e2e49: a judge was told to accept only when the change does what its description says, and was given no
+    description): the title, the body (cut at BODY_MAX with a fixed marker), the task's checks and files when the pull request closes
+    a task (from the `Built-by:` line of the body, or `goal` and `task`), and the check results. All of it is public text of the pull
+    request. A pull request with no task gets the title and the body only (and the check line). Never raises."""
+    try:
+        facts = facts if isinstance(facts, dict) else {}
+        body = facts.get("body") if isinstance(facts.get("body"), str) else ""
+        lines = []
+        if facts.get("title"):
+            lines.append("Title: " + str(facts["title"])[:200])
+        if facts.get("checks") is not None:
+            lines.append(ci_state_text(facts.get("checks")))
+        if body.strip():
+            lines += ["Description:", body[:BODY_MAX] + ("\n" + BODY_CUT if len(body) > BODY_MAX else "")]
+        if goal is None or task is None:
+            m = _BUILT_BY.search(body)
+            goal, task = (m.group(1), m.group(2)) if m else (None, None)
+        if goal and task and root is not None:
+            try:
+                from umwayi import goalstate as gs
+                packet = gs.read_task(Path(root), goal, task).get("packet") or {}
+                checks = [c for c in packet.get("checks") or () if isinstance(c, str)][:12]
+                files = [f for f in packet.get("files") or () if isinstance(f, str)][:20]
+                if checks:
+                    lines += ["Checks of the task:"] + [f"- {c[:300]}" for c in checks]
+                if files:
+                    lines.append("Files the task lists: " + ", ".join(files))
+            except Exception:  # noqa: BLE001  a task that cannot be read adds nothing
+                pass
+        changed = [x for x in facts.get("main_changed") or () if isinstance(x, (tuple, list)) and len(x) == 2]
+        if changed:
+            lines.append(MAIN_CHANGED_TITLE + ":")
+            lines += [f"- {f} (main: {sub})" for f, sub in changed[:MAIN_CHANGED_MAX]]
+        text = "\n".join(lines)
+        return text[:INFO_MAX]
+    except Exception:  # noqa: BLE001  closed: a judge is asked as before
+        return ""
 
 
 _RUNNING = ("QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED", "EXPECTED")
@@ -1861,20 +1970,22 @@ def _kept_from_today(file, number, head, root="."):
 
 
 def _vote_retry(root, number, votes_file, head, roles, seed, silent, run, diff, builder, names, diff_paths=None,
-                plan_files=None, ci_pending=False):
+                plan_files=None, ci_pending=False, pr_info=None):
     """One more ask after a silent vote (Q-0479): with the same judges after one silence, with each silent seat
     reseated to the next judge of another platform after two. The vote is kept like any other. (..., False)."""
     if len(_head_rows_today(votes_file, number, head)) >= 2:
         roles = _reseated(root, builder, names, roles, silent)
     first, second, round_n = vote(root, number, roles, run, diff=diff, diff_paths=diff_paths, plan_files=plan_files,
-                                  ci_pending=ci_pending)
+                                  ci_pending=ci_pending, pr_info=pr_info)
+    roles, first, second = settle_unclear(root, number, builder, names, roles, first, second, round_n, run, diff, diff_paths,
+                                          ci_pending, pr_info)  # G-0724b
     if votes_file is not None and head:
         keep_vote(votes_file, number, head, seed, roles, first, second, round_n)
     return roles, first, second, round_n, seed, False
 
 
 def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, votes_file=None, run=_code_run, seed=None,
-            draw=None, day_left=None, diff_paths=None, plan_files=None, ci_pending=False):
+            draw=None, day_left=None, diff_paths=None, plan_files=None, ci_pending=False, pr_info=None):
     """(roles, first, second, round, seed, kept): the vote on this pull request at this head. With a votes file and a
     head, a vote kept at that head is read and no judge runs (`kept` is True); else both judges are asked and what they
     said is kept. PanelError as `judges_for` (`draw` for a pull request opened from outside). With `day_left` (Q-0479)
@@ -1892,7 +2003,7 @@ def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, v
             silent = [roles.judges[pos] for pos, v in enumerate((first, second))
                       if not isinstance(v, panel.Verdict)]
             return _vote_retry(root, number, votes_file, head, roles, seed, silent, run, diff, builder, names,
-                               diff_paths, plan_files, ci_pending)
+                               diff_paths, plan_files, ci_pending, pr_info)
         return (*got, True)
     if votes_file is not None and head:
         if retry_due(votes_file, number, head, day_left):
@@ -1900,7 +2011,7 @@ def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, v
             if r is not None:
                 roles = _same_voice(root, panel.Roles(r["builder"], tuple(r["judges"]), bool(r.get("same_helper"))))  # G-0711d
                 return _vote_retry(root, number, votes_file, head, roles, r["seed"], row_silent(r), run, diff,
-                                   builder, names, diff_paths, plan_files, ci_pending)
+                                   builder, names, diff_paths, plan_files, ci_pending, pr_info)
         rows = _head_rows_today(votes_file, number, head)
         if rows and _sound_row(rows[-1]) and row_silent(rows[-1]):
             # the silence stands: no budget left, or no asks left today. No judge runs again.
@@ -1910,7 +2021,7 @@ def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, v
     seed = seed or secrets.token_hex(16)
     roles = draw(builder, names, seed, f"pr {number}", root=root)
     first, second, round_n = vote(root, number, roles, run, diff=diff, diff_paths=diff_paths, plan_files=plan_files,
-                                  ci_pending=ci_pending)
+                                  ci_pending=ci_pending, pr_info=pr_info)
     answered = [isinstance(v, panel.Verdict) for v in (first, second)]
     if root is not None and answered.count(False) == 1:  # one judge is silent: its stand-in is asked, once
         seat = answered.index(False)
@@ -1920,7 +2031,9 @@ def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, v
             import dataclasses
             roles = _same_voice(root, dataclasses.replace(roles, judges=judges))  # G-0711d: reserve, repeats and flags stay
             first, second, round_n = vote(root, number, roles, run, diff=diff, diff_paths=diff_paths,
-                                          plan_files=plan_files, ci_pending=ci_pending)
+                                          plan_files=plan_files, ci_pending=ci_pending, pr_info=pr_info)
+    roles, first, second = settle_unclear(root, number, builder, names, roles, first, second, round_n, run, diff, diff_paths,
+                                          ci_pending, pr_info)  # G-0724b
     if votes_file is not None and head:
         keep_vote(votes_file, number, head, seed, roles, first, second, round_n)
     return roles, first, second, round_n, seed, False
@@ -1946,7 +2059,7 @@ def judge_early(root: str, number: int, builder: str, names, votes_file, run=_co
                                                                run, day_left=day_left,
                                                                diff_paths=(facts or {}).get("paths"),
                                                                plan_files=[] if plan_files is None else plan_files,
-                                                               ci_pending=True)  # G-0694c: the checks still run
+                                                               ci_pending=True, pr_info=pr_info_text(root, facts))  # G-0694c: the checks still run
     except panel.PanelError:
         return None
     if not (isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict)):
@@ -1968,12 +2081,58 @@ def judge_early(root: str, number: int, builder: str, names, votes_file, run=_co
     return what
 
 
+UNCLEAR_NOTE = ("Your last reply to this pull request had no verdict line. Read the description, the task checks and the check "
+                "results below, then answer with the one verdict line the prompt asks for.")  # G-0724b (Q-1809)
+LINE_UNCLEAR_PR = ("Panel: judge %s gave an unclear reply on pull request #%s (reply %d characters, read as %s, ended: %s); "
+                   "it counts as a reject with the code unclear.")  # G-0724b (Q-1812)
+LINE_UNCLEAR_AGAIN = "Panel: judge %s was unclear on pull request #%s; it is asked once more with the description and the checks."
+LINE_UNCLEAR_RESERVE = "Panel: judge %s was unclear again on pull request #%s; its reserve %s is asked once."
+LINE_UNCLEAR_STAYS = "Panel: pull request #%s: judge %s stays unclear after the asks; no fix try starts for that alone."
+
+
+def unclear_only(v) -> bool:
+    """G-0724b (Q-1809): True for the verdict `parse_lenient` makes of a reply with no verdict line: a reject whose only code is unclear."""
+    return (isinstance(v, panel.Verdict) and v.verdict == panel.REJECT and tuple(v.codes) == ("unclear",)
+            and v.line == panel.UNCLEAR_LINE)
+
+
+def _ask_judge(root, number, agent, run, diff, goals, ctx_cache, nonce, pr_info=None, others=None, scope_note=None,
+               diff_paths=None, ci_pending=False):
+    """One ask of one judge of a pull request: the verdict, or None when the judge is silent (G-0724b: the body of the old closure of
+    `vote`). A reply that reads as `unclear` names the judge, the reply length, how it was read and what ended the run (Q-1812)."""
+    n = nonce()
+    context = context_block(root, agent, ctx_cache, print) if root is not None else ""
+    # G-0441: a reply with text and no verdict line is a real reject `unclear`; only no text is silent (`parse_lenient`)
+    extra = " ".join(x for x in (DOCS_NOTE if docs_only(diff_paths) else "", CI_PENDING_NOTE if ci_pending else "",
+                                 scope_note or "") if x)  # G-0694c
+    info = pr_info
+    if info and root is not None:
+        try:
+            info = judgeprime.cap_data(info, platforms_of(root, [agent])[0])
+        except Exception:  # noqa: BLE001  a platform that cannot be read leaves the block whole
+            pass
+    reply = run(root, agent, judge_prompt(number, n, others, diff, goals, extra or None, context, info or None))
+    v, how = panel.parse_lenient(reply, n)
+    if panel.read_accept(v, how):  # G-0715j (E41-13): a word read as an accept is never an accept: the judge is silent
+        return None
+    if how == "unclear" and any(w in reply.lower() for w in LIMIT_WORDS):
+        return None  # a reply with limit words and no verdict is a limit: the judge is silent, not a reject
+    if how == "unclear":
+        try:
+            ended = (last_outcome() or {}).get("why") or "unknown"
+        except Exception:  # noqa: BLE001
+            ended = "unknown"
+        print(LINE_UNCLEAR_PR % (agent, number, len(reply or ""), how, ended))
+    return v
+
+
 def vote(root: str, number: int, roles: panel.Roles, run=_code_run, nonce=lambda: secrets.token_hex(8), diff=None,
-         goals=None, diff_paths=None, plan_files=None, ci_pending=False) -> tuple:
+         goals=None, diff_paths=None, plan_files=None, ci_pending=False, pr_info=None) -> tuple:
     """Both judges once, each before it could see the other's answer; on a split, one more round with the other's codes.
     (first, second, round). With `goals` (fixed lines of the root's open goals, read here when None) the judges see the
     open goals. With `diff_paths` and `plan_files` (Q-0511) a reject with the code `scope` that names no file of the
-    change outside the plan is asked once more and, still nameless, recorded as `unclear`."""
+    change outside the plan is asked once more and, still nameless, recorded as `unclear`. With `pr_info` (G-0724b) the
+    judges also get the title, description, task checks and check results as one data block."""
     if goals is None and root is not None:
         try:
             goals = open_goals_block(root)
@@ -1983,18 +2142,8 @@ def vote(root: str, number: int, roles: panel.Roles, run=_code_run, nonce=lambda
     ctx_cache = {}
 
     def ask(agent, others=None, scope_note=None):
-        n = nonce()
-        context = context_block(root, agent, ctx_cache, print) if root is not None else ""
-        # G-0441: a reply with text and no verdict line is a real reject `unclear`; only no text is silent (`parse_lenient`)
-        extra = " ".join(x for x in (DOCS_NOTE if docs_only(diff_paths) else "", CI_PENDING_NOTE if ci_pending else "",
-                                     scope_note or "") if x)  # G-0694c
-        reply = run(root, agent, judge_prompt(number, n, others, diff, goals, extra or None, context))
-        v, how = panel.parse_lenient(reply, n)
-        if panel.read_accept(v, how):  # G-0715j (E41-13): a word read as an accept is never an accept: the judge is silent
-            return None
-        if how == "unclear" and any(w in reply.lower() for w in LIMIT_WORDS):
-            return None  # a reply with limit words and no verdict is a limit: the judge is silent, not a reject
-        return v
+        return _ask_judge(root, number, agent, run, diff, goals, ctx_cache, nonce, pr_info, others, scope_note,
+                          diff_paths, ci_pending)
 
     def ask_again(name):
         return ask(name, None, SCOPE_NOTE)
@@ -2017,6 +2166,56 @@ def vote(root: str, number: int, roles: panel.Roles, run=_code_run, nonce=lambda
     return again_first, again_second, 2
 
 
+def settle_unclear(root, number, builder, names, roles, first, second, round_n, run, diff, diff_paths=None, ci_pending=False,
+                   pr_info=None, nonce=lambda: secrets.token_hex(8)):
+    """G-0724b (Q-1809, e2e49: `fix:unclear` made a fix try with no failing check): a judge whose reply had no verdict line is asked once
+    more with the description and the checks; still unclear, the next reserve judge is asked once in its seat. Nothing more: a seat that
+    stays unclear stays a reject with the code unclear, and the merge step never starts a fix try for that alone. Returns roles, first,
+    second. A vote with no unclear seat comes back as it was."""
+    if root is None or not any(unclear_only(v) for v in (first, second)):
+        return roles, first, second
+    try:
+        goals = open_goals_block(root)
+    except Exception:  # noqa: BLE001
+        goals = None
+    cache = {}
+    verdicts, judges = [first, second], list(roles.judges)
+
+    def once(agent, note):
+        v = _ask_judge(root, number, agent, run, diff, goals, cache, nonce, pr_info, None, note, diff_paths, ci_pending)
+        pair = [v]
+        if docs_only(diff_paths):
+            pair = void_codes(pair, "tests_missing")
+        if ci_pending:
+            pair = void_codes(pair, "tests_fail")
+        return pair[0]
+
+    for pos in (0, 1):
+        if not unclear_only(verdicts[pos]):
+            continue
+        print(LINE_UNCLEAR_AGAIN % (judges[pos], number))
+        got = once(judges[pos], UNCLEAR_NOTE)
+        if isinstance(got, panel.Verdict) and not unclear_only(got):
+            verdicts[pos] = got
+            continue
+        try:
+            moved = _reseated(root, builder, names, panel.Roles(roles.builder, tuple(judges), False, roles.reserve), [judges[pos]])
+            seat = moved.judges[pos]
+        except Exception:  # noqa: BLE001  no reserve: the seat stays as it was
+            seat = judges[pos]
+        if seat != judges[pos]:
+            print(LINE_UNCLEAR_RESERVE % (judges[pos], number, seat))
+            got = once(seat, UNCLEAR_NOTE)
+            if isinstance(got, panel.Verdict) and not unclear_only(got):
+                verdicts[pos], judges[pos] = got, seat
+                continue
+        print(LINE_UNCLEAR_STAYS % (number, judges[pos]))
+    if tuple(judges) != tuple(roles.judges):
+        import dataclasses
+        roles = _same_voice(root, dataclasses.replace(roles, judges=tuple(judges)))
+    return roles, verdicts[0], verdicts[1]
+
+
 def judge(root: str, number: int, builder: str, names, file=RESULTS, seed=None, run=_code_run, gh=_gh, out=print,
           environ=None, post=None, votes_file=None, day_left=None) -> dict | None:
     facts = gh(root, number)
@@ -2034,7 +2233,8 @@ def judge(root: str, number: int, builder: str, names, file=RESULTS, seed=None, 
     else:
         roles, first, second, round_n, seed, kept = vote_at(root, number, builder, names, diff, facts.get("head"),
                                                               votes_file, run, seed, day_left=day_left,
-                                                              diff_paths=facts.get("paths"), plan_files=[])
+                                                              diff_paths=facts.get("paths"), plan_files=[],
+                                                              pr_info=pr_info_text(root, facts))
         if kept:
             out(f"Shadow: the vote on pull request #{number} was kept for this head. No judge was asked again.")
         conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
@@ -2168,7 +2368,7 @@ def judge_outside(root, number: int, names, file=RESULTS, seed=None, run=_code_r
         roles, first, second, round_n, seed, kept = vote_at(root, number, builder, names, diff, facts.get("head"),
                                                            votes_file, run, seed, draw=judges_for_outside,
                                                            day_left=day_left, diff_paths=facts.get("paths"),
-                                                           plan_files=[])
+                                                           plan_files=[], pr_info=pr_info_text(root, facts))
         if kept:
             out(f"Shadow: the vote on pull request #{number} was kept for this head. No judge was asked again.")
         conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],

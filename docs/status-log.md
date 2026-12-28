@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-28 | 596 | G-0724b, e2e49. A pull request judge is given the title, body, the task's checks and files and the check results (Q-1811). An unclear reply is logged with judge, reply length, how it was read and what ended the run (Q-1812). An unclear vote on green checks starts no fix try and gives `waits` (Q-1809). A judge that flips its code in a recheck gives its seat to the reserve (Q-1815). Live lines: `gave an unclear reply on pull request #N (reply L characters, read as unclear, ended: W)`, `was unclear on pull request #N; it is asked once more`, `was unclear again ... its reserve R is asked once`, `was not merged (waits)`, `gave a different code (... ) on the same input of ..., so the next ask goes to R`. | tests/test_g0724b_judges.py (10) fail on main; shadow, panelstep and judge test modules run one at a time. |
 | 2026-12-28 | 594 | Dead code scan ignores docs lines that call a missing path dropped or not built. | tests.test_g0505_scan_dead (20) |
 | 2026-12-28 | 593 | The audit row title for an unfinished goal now shows the stop cause of each unmerged task right after its state | python3 -m unittest tests.test_g0687h_auditor passes (20 tests) |
 | 2026-12-28 | 592 | The aged-row sweep closes a gap_rows_blocked row whose named task is merged or dropped. | tests.test_g0728_blocked_aged (4 tests) |
