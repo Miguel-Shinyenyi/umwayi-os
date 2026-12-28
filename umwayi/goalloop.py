@@ -199,10 +199,27 @@ def median_run_s():
     return runs[mid] if len(runs) % 2 else (runs[mid - 1] + runs[mid]) // 2
 
 
+_HIST_ROOT = [None]  # Q-1887: the root whose run history (`goalfix.HISTORY_FILE`) raises the floors; set when a loop starts
+
+
+def history_floor_s(kind):
+    """Q-1887 (e2e51: a fix try began with 566 s left, ran 544 s and was cut): with at least HISTORY_MIN_RUNS past runs of this kind in the history
+    file, the p90 of them (420 to 1500 s, never above the loop's time at its start less a margin) when that is above MIN_BUILD_START_S, else 0.
+    It only raises a floor; fewer samples keep the old floor. Pure read."""
+    root = _HIST_ROOT[0]
+    if root is None or len(goalfix.read_history(root, kind)) < goalfix.HISTORY_MIN_RUNS:
+        return 0
+    cap = None if _BEGUN[0] is None else _BEGUN[0] - goalfix.END_MARGIN_S
+    got = goalfix.history_floor(root, kind, MIN_BUILD_START_S, cap)
+    return got if got > MIN_BUILD_START_S else 0
+
+
 def start_floor():
-    """G-0694a: the seconds a build needs to start now: the median run of this slice (never below ADAPT_FLOOR_S) once enough runs ended, else MIN_BUILD_START_S."""
+    """G-0694a: the seconds a build needs to start now: the median run of this slice (never below ADAPT_FLOOR_S) once enough runs ended, else MIN_BUILD_START_S.
+    Q-1887: raised to the p90 of the past build runs in the history file when there are at least 3 of them."""
     med = median_run_s()
-    return MIN_BUILD_START_S if med is None else max(ADAPT_FLOOR_S, med)
+    base = MIN_BUILD_START_S if med is None else max(ADAPT_FLOOR_S, med, upper_run_s() or 0)  # Q-1887: the longest of few runs, not only the middle one
+    return max(base, history_floor_s("build"))
 
 
 IDLE_WORDS = ("waiting", "all_merged", "worktree_cap_wait")  # G-0703c: a run that began nothing waits; `worktree_cap_wait` (G-0703b) parked its task queued, so the pick must not take it again at once
@@ -220,17 +237,14 @@ def end_floor_s():
     end ask and this loop's fix floor (`goalfix.end_floor`): the flat MIN_BUILD_START_S raised to the upper quartile of this slice's runs, never
     above the loop's time at its start less a margin. The driver reads the same runs from `goalfix.MEASURE_FILE`."""
     cap = None if _BEGUN[0] is None else _BEGUN[0] - goalfix.END_MARGIN_S
-    return goalfix.end_floor(MIN_BUILD_START_S, _RUNS, cap, ADAPT_MIN_RUNS)
+    return goalfix.end_floor(max(MIN_BUILD_START_S, history_floor_s("fix")), _RUNS, cap, ADAPT_MIN_RUNS)  # Q-1887: the flat part follows the past fix tries
 
 
 def upper_run_s():
     """G-0716p (E42-10, Q-1703, e2e42: build-3 began G-M0142 with about 570 s left and ran 599 s, 190 s past the end ask): the
     upper quartile of the seconds of the runs that ended in this slice, or None when fewer than ADAPT_MIN_RUNS ended. A build needs the time that
     a long run of this slice took, not the middle one; Slurm backfill starts a job only when its time limit fits the gap, not its average. Pure read."""
-    runs = sorted(_RUNS)
-    if len(runs) < ADAPT_MIN_RUNS:
-        return None
-    return runs[min(len(runs) - 1, (len(runs) * 3) // 4)]
+    return goalfix.upper_run(_RUNS, ADAPT_MIN_RUNS)  # Q-1887: the longest run with fewer than 8, else the p90 (the same number as the driver's)
 
 
 def build_start_floor(files):
@@ -1988,6 +2002,7 @@ def _retry_failed_claimed(ctx, goal, st, claims):
                     ran = gl.fix_run(ctx, g, t["id"])
                     _release_uncounted(ctx, st, key, g, t["id"], tries_before, ran)
                     _BUSY[0] += int(max(0, _mono() - fix_began))
+                    goalfix.note_history(ctx.root, "fix", _mono() - fix_began)  # Q-1887: the history the next slice's floor reads
                     spent = loopspend.runs_text(loopspend.runs_since(fix_mark))
                     ctx.say(f"Loop: fix try {failed + 1} of goal {g} task {t['id']} ended after {int(max(0, _mono() - fix_began))} s.{spent}" + _loop_name())
                     lane_ended = _lane_text(g, t["id"], _mono() - fix_began)
@@ -4527,6 +4542,7 @@ def _pass_steps(ctx, goal, st):
         state_word = "waits for the panel" if o.state == "needs owner" and gl._shadow_run(ctx) else (o.state or "no state")  # G-0686e (R3-18): no owner in shadow mode
         _RUNS.append(int(max(0, _mono() - began)))  # G-0694a: the measure the start floor follows
         _BUSY[0] += _RUNS[-1]
+        goalfix.note_history(ctx.root, "build", _RUNS[-1])  # Q-1887
         _publish_measure(ctx, st)  # G-0721b: the driver's end ask reads these runs
         ctx.say(f"Loop: goal {picked_goal} task {task} run ended after {int(max(0, _mono() - began))} s: {state_word}"
                 + (f" ({o.reason})" if o.reason else "") + "." + loopspend.runs_text(loopspend.runs_since(spend_mark)) + _loop_name())  # G-0698b (Q-1408)
@@ -5159,6 +5175,10 @@ def run_loop(ctx, goal, wait_s=DEFAULT_WAIT_S, max_passes=None, sleep=None):
     gr.END_ASK.clear()
     _BEGUN[0], _BEGUN[1] = _left_from_env(), _mono()
     _BUSY[0] = 0
+    _HIST_ROOT[0] = getattr(ctx, "root", None)  # Q-1887
+    # Q-1873 (e2e51: build-3 sat in one builder run past the end ask and the cut): once the end is asked, a builder that is still going is
+    # stopped END_STOP_MARGIN_S before the loop's deadline, so it ends and keeps its work before the driver's grace (TERM_GRACE_S) runs out.
+    gr.END_CUT[0] = None if _BEGUN[0] is None else _BEGUN[1] + _BEGUN[0] - gr.END_STOP_MARGIN_S
     del _RUNS[:]  # G-0694a: the run times of an earlier loop in this process say nothing about this slice
     with _drain_signal():
         return _run_loop(ctx, goal, wait_s, max_passes, sleep)
