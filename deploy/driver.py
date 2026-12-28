@@ -3980,10 +3980,14 @@ class Driver:
         stop = min((t for t in (getattr(self, "_slice_deadline", None), getattr(self, "_step_until", None)) if t is not None), default=None)
         if stop is None or self.mono() >= stop - CI_WAIT_MARGIN_S:
             return True
+        if getattr(self, "_in_review_lane", False) and self._something_waits():  # Q-1874 (e2e51: 616 s of waiting, 6 answers 24 minutes late)
+            self.out(f"Project {self.p.id}: not waiting for the checks of pull request #{number} (pending): an answer or a plan waits for the panel. "
+                     "It is read again when the checks end.")
+            return True
         begun = self.mono()
         stop = min(stop, begun + CI_WAIT_MAX_S + CI_WAIT_MARGIN_S)  # one pull request never takes the whole slice
         self.out(f"Project {self.p.id}: waiting for the checks of pull request #{number} (pending); the panel merges it when they pass, "
-                 f"{int(stop - begun)} s of the slice are left.")
+                 f"at most {int(stop - CI_WAIT_MARGIN_S - begun)} s of waiting for the checks.")  # Q-1872: the cap, not the slice
         check = running or self.pr_batch().ci_running
         said = begun
         while self.mono() < stop - CI_WAIT_MARGIN_S:
