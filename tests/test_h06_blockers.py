@@ -275,6 +275,12 @@ class Item6Watcher(Lane):
 class PrBatchStateReal(unittest.TestCase):
     """Audit of e50: `PrBatch.state` run with the real readers: a number the open list does not hold is asked once with `gh pr view`."""
 
+    def setUp(self):
+        # an earlier test of the same process may have left a fake on `shadow`: `PrBatch.state` then (rightly) knows nothing, so the real reader is put back
+        patch = mock.patch.object(shadow, "ci_running", ghbatch._ORIG_CI_RUNNING)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_a_number_missing_from_the_open_list_is_read_once_and_is_closed(self):
         calls = []
 
