@@ -2085,6 +2085,8 @@ def judge_early(root: str, number: int, builder: str, names, votes_file, run=_co
 
 UNCLEAR_NOTE = ("Your last reply to this pull request had no verdict line. Read the description, the task checks and the check "
                 "results below, then answer with the one verdict line the prompt asks for.")  # G-0724b (Q-1809)
+UNCLEAR_NOTE_QUEUE = ("Your last reply to this queue decision had no verdict line. Read the row and the recommendation, then answer with the "
+                      "one verdict line the prompt asks for.")  # G-0724b (Q-1812)
 LINE_UNCLEAR_PR = ("Panel: judge %s gave an unclear reply on pull request #%s (reply %d characters, read as %s, ended: %s); "
                    "it counts as a reject with the code unclear.")  # G-0724b (Q-1812)
 LINE_UNCLEAR_AGAIN = "Panel: judge %s was unclear on pull request #%s; it is asked once more with the description and the checks."

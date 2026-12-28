@@ -785,6 +785,24 @@ def _task_plan_files(root, goal: str, task: str) -> list | None:
     return [f for f in files if isinstance(f, str) and f]
 
 
+def _sources_rule(root, topic, today) -> str:
+    """E49-15 (Q-1821, e2e49: about 9 accepts a slice had no `Sources:` line and were asked again, 49 judge runs for 23 asks): the rule and an example line
+    with a real stored id, in the first prompt. The check of the reply (`research.check_reply`) is unchanged: an accept with no valid line is still refused.
+    Empty when research is off, the vote has no topic, or nothing is stored and nothing was said to be impossible. Never raises."""
+    try:
+        if topic is None or not research.enabled(os.environ):
+            return ""
+        ids = [i["id"] for i in research.matching(root, topic, today)[-research.MAX_BLOCK_ITEMS:]]
+        if ids:
+            return (f"Rule for an accept: put one line `Sources: {ids[-1]}` just above the verdict line (ids from the research block above; the ids you "
+                    f"used). An accept with no such line is refused and you are asked a second time.")
+        if research.impossible_reason(root, topic, today):
+            return "Rule for an accept: put one line `Sources: none possible, because REASON` just above the verdict line."
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
 LINE_REASK_SOURCES = "Panel: judge %s is asked once more: its accept named no usable research (%s). This is the one re-ask for the Sources line."  # G-0713a (E39-17)
 LINE_UNCLEAR = "Panel: judge {agent} gave no verdict line, counted as an abstention (unclear), another helper is asked in its place."  # G-0681d (RC-09): never a reject
 LINE_READ = "Panel: judge {agent} gave no verdict line, read as {verdict} from its words."
@@ -1038,6 +1056,9 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
             lines.append(f"Another judge gave these codes: {', '.join(others)}. You may keep or change your verdict.")
         if scope_note:
             lines.append(scope_note)
+        src = _sources_rule(root, vtopic, vtoday)  # E49-15 (Q-1821): the Sources rule is in the FIRST prompt, with an example line
+        if src:
+            lines.append(src)
         lines += [f'End with exactly one line: {panel.TAG} {n} {{"verdict": "accept" or "reject", "codes": [...], "line": "one short sentence"}}',
                   panel.REASON_ASK, ALWAYS_VERDICT, f"Nonce: {n}"]  # G-0471
         return None, n, ck, "\n".join(lines)
@@ -2921,6 +2942,27 @@ LINE_TIEBREAK_PLAN = "Plan of goal %s: the judges split; reserve judge %s broke 
 LINE_TIEBREAK_NONE = "Plan of goal %s: the judges split and no reserve judge could break the tie."  # G-0715j (E41-20)
 
 
+LINE_QUEUE_UNCLEAR = "Panel: judge %s gave a reply with no verdict line on queue decision %s; it is asked once more. Still unclear, the seat counts as no verdict, never as a reject."
+
+
+def _queue_unclear(roles, first, second, rid, ask_one, out):
+    """G-0724b (Q-1809, Q-1812): `shadow.settle_unclear` repairs the seats of a pull request vote only. A queue decision whose reply had no verdict
+    line was read as a reject with the code unclear, and two such seats ANSWERED the row with `rejected`. Now such a seat is asked once more alone
+    (`ask_one`, with the note); a seat that stays unclear becomes None (no verdict), so the row waits and nothing is answered from it. Pure apart
+    from the asks. Returns (first, second)."""
+    seats = [first, second]
+    for pos, judge in enumerate(roles.judges):
+        if not shadow.unclear_only(seats[pos]):
+            continue
+        out(LINE_QUEUE_UNCLEAR % (judge, rid))
+        try:
+            got = ask_one(panel.Roles(roles.builder, (judge, judge), False, None))
+        except panel.PanelError:
+            got = None
+        seats[pos] = got if isinstance(got, panel.Verdict) and not shadow.unclear_only(got) else None
+    return seats[0], seats[1]
+
+
 def _tiebreak(roles, first, second, rid, ask_one, out, line=None):
     """G-0654 (read2 N8): two real verdicts that differ go to the reserve judge, the third seat of the draw, once. Two against one decides;
     this is a majority of three, as a quorum does, and not a recheck. With no reserve (or a silent one) nothing changes.
@@ -3131,6 +3173,9 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
             def ask(r, row=row, text=text, only=only):
                 return _vote_text(root, f"queue decision {row.id}", QUEUE_QUESTION, r, run, data=text, changed=None, planned=[], out=out,
                                   single=only)
+            def ask_note(r, row=row, text=text):
+                return _vote_text(root, f"queue decision {row.id}", QUEUE_QUESTION, r, run, data=text, changed=None, planned=[], out=out,
+                                  single=True, note=shadow.UNCLEAR_NOTE_QUEUE)[0]
             mark = judgecache.reused()
             first, second, round_n = ask(roles)
             if not only:
@@ -3141,6 +3186,7 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                 except Waits:  # G-0481: the slice time ran out between rounds: this row and the rest wait for the next slice
                     left("vote_time")
                     break
+                first, second = _queue_unclear(roles, first, second, row.id, ask_note, out)  # G-0724b (Q-1809, Q-1812): a seat with no verdict line is asked once more, as for a pull request
                 if queuedecide.meaning(first, second) is None:  # G-0654: a split is broken by the reserve judge (the third seat), not by a re-ask
                     roles, first, second = _tiebreak(
                         roles, first, second, row.id,
