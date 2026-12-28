@@ -1,0 +1,4 @@
+date: 2026-12-28
+pr: 596
+what: G-0724b, e2e49. A pull request judge is given the title, body, the task's checks and files and the check results (Q-1811). An unclear reply is logged with judge, reply length, how it was read and what ended the run (Q-1812). An unclear vote on green checks starts no fix try and gives `waits` (Q-1809). A judge that flips its code in a recheck gives its seat to the reserve (Q-1815). Live lines: `gave an unclear reply on pull request #N (reply L characters, read as unclear, ended: W)`, `was unclear on pull request #N; it is asked once more`, `was unclear again ... its reserve R is asked once`, `was not merged (waits)`, `gave a different code (... ) on the same input of ..., so the next ask goes to R`.
+tests: tests/test_g0724b_judges.py (10) fail on main; shadow, panelstep and judge test modules run one at a time.
