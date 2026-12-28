@@ -980,7 +980,11 @@ _DT_RX = r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}"
 _STATE_RX = "|".join(re.escape(s) for s in gp.STATES)
 _REASON_RX = "|".join(sorted({re.escape(r) for rs in gp.REASONS.values() for r in rs}))
 _ROLE_RX = "|".join(ROLES)
-_WORD_RX = r"[a-z]{3,12}"
+# The word of a plan refusal. The plain shape stays, and the fixed words of goalpacket.SHAPE_RULES join it (G-M0189
+# T-01): they carry underscores (no_research, prior_art_missing, check_module_missing), and a plan refused by one of
+# them could not be written to its record before. The writer (plan_refused_entry) and the reader (the plan_bad fact
+# and the plan_refused shape) share this one pattern, so they agree, as _REASON_RX does for the state reasons.
+_WORD_RX = "|".join([r"[a-z]{3,12}"] + [re.escape(w) for w in sorted(gp.SHAPE_RULES)])
 _N = r"\d{1,9}"
 
 # name -> (template, {slot: regex}). A checked line is a sequence of these sentences and nothing else.

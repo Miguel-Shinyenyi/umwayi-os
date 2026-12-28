@@ -4978,3 +4978,15 @@ Review G-0363 of pull request 541 (G-0474 answers it). Where the 624 of 772 UU w
 ### 574. The wait cycle check reads only the wait record, so a goal whose waits were never recorded keeps its row
 
 A held gap row is closed with `gap_wait_cycle` only when the gap cap is full and every kept task of the goal the row names has a recorded wait for a free gap row (`gap-waits.json`) and is failed or needs the owner. A task that waits but was never taken by the panel has no record, so its row stays open until the older rules (rounds used, no progress, stopped goals) close it. A row whose goal is gone is also left to those rules.
+
+## Goal orchestration (W9), the logbook entries of umwayi goal
+
+### 575. A plan refusal word that is new and outside the shape-rule table still cannot be written to its record
+
+The word pattern of a plan refusal entry (`_WORD_RX` in umwayi/goalstate.py) is the plain shape of three to twelve
+lowercase letters plus the fixed words of goalpacket.SHAPE_RULES. That covers every word the plan checker and the
+planning run hand over today, including the underscore words no_research, prior_art_missing and check_module_missing.
+But a refusal word introduced later outside that table, for example a new underscore word named only in
+umwayi/goalrun.py, would again fail the entry write with the same error as before this change. The fix then is to put
+the word in the table it belongs to, not to widen the pattern again. As before, any invented plain word of three to
+twelve letters is still accepted, because that open shape was kept so old entries and tests keep reading.
