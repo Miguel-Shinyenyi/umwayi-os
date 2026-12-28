@@ -21,6 +21,16 @@ POLL = "import time\n\n\ndef wait_up(state):\n    while not state.ready:\n      
 SERIAL = "def fetch_all(items, ask):\n    out = []\n    for item in items:\n        out.append(ask(item))\n    return out\n"
 REREAD = ("from pathlib import Path\n\n\ndef count(root, items):\n    n = 0\n    for item in items:\n"
           "        n += len(Path(root, 'goal.md').read_text())\n    return n\n")
+TICK = "def _wait(ctx, wait_s, sleep):\n    for _ in range(wait_s):\n        sleep(1)\n        if ctx.halt:\n            return 1\n"
+SELFSLEEP = ("CI_POLL_S = 30\n\n\nclass D:\n    def wait(self, kids):\n        while any(k.poll() is None for k in kids):\n"
+             "            self.sleep(CI_POLL_S)\n")
+JUDGE = ("def judge_new(self, pulls, seen):\n    done = 0\n    for number in sorted(pulls):\n"
+         "        if self.checks_still_run(number):\n            continue\n        if not self.vote_time_ok():\n            break\n"
+         "        done += 1\n")
+ALIAS = ("def own(self, nums, facts_of=None):\n    read = facts_of or shadow.own_pr_facts\n    for number in nums:\n"
+         "        word = shadow.own_pr_word(read('r', number))\n")
+PASSES = ("PLAN_AGAIN_PASSES = 10\n\n\ndef keep(st):\n    st.plan_passes += 1\n"
+          "    if st.plan_passes < PLAN_AGAIN_PASSES * 2:\n        return 'skipped'\n    return 'go'\n")
 FLOOR = ("BUILD_MIN_S = 420\n\n\ndef can_start(stop, now):\n    if stop - now < BUILD_MIN_S:\n        return False\n"
          "    return True\n")
 
@@ -81,6 +91,58 @@ class RuleTests(IneffBase):
                                   "            fcntl.flock(fd, fcntl.LOCK_NB)\n            return\n        except OSError:\n"
                                   "            time.sleep(0.05)\n")
         self.assertEqual(self.found("I1"), [])
+
+    def test_i1_a_for_range_tick_that_sleeps_one_second_is_a_poll(self):
+        self.write("umwayi/a.py", TICK)
+        got = self.found("I1")
+        self.assertEqual([(f["file"], f["line"]) for f in got], [("umwayi/a.py", 3)])
+        self.assertIn("for range loop", got[0]["detail"])
+
+    def test_i1_a_for_range_retry_with_a_variable_or_a_retry_name_is_not_a_poll(self):
+        self.write("umwayi/a.py", TICK.replace("sleep(1)", "sleep(delay)"))
+        self.write("umwayi/b.py", TICK.replace("range(wait_s)", "range(USAGE_RETRIES)"))
+        self.write("umwayi/c.py", TICK.replace("sleep(1)", "sleep(USAGE_RETRY_S)"))
+        self.assertEqual(self.found("I1"), [])
+
+    def test_i1_self_sleep_with_a_constant_name_is_a_poll(self):
+        self.write("umwayi/a.py", SELFSLEEP)
+        got = self.found("I1")
+        self.assertEqual([(f["file"], f["line"]) for f in got], [("umwayi/a.py", 7)])
+        self.assertIn("sleep(CI_POLL_S)", got[0]["detail"])
+        self.write("umwayi/a.py", SELFSLEEP.replace("sleep(CI_POLL_S)", "sleep(delay)"))
+        self.assertEqual(self.found("I1"), [])
+        self.write("umwayi/a.py", SELFSLEEP.replace("self.sleep(CI_POLL_S)", "self.clock.sleep(1)"))
+        self.assertEqual(len(self.found("I1")), 1)
+
+    def test_i2_a_judge_or_check_call_in_a_loop_with_a_budget_break_is_serial(self):
+        self.write("umwayi/a.py", JUDGE)
+        got = self.found("I2")
+        self.assertEqual([(f["file"], f["line"]) for f in got], [("umwayi/a.py", 4)])
+        self.assertIn("checks_still_run()", got[0]["detail"])
+
+    def test_i2_a_call_through_a_slow_alias_is_found_and_a_pure_one_is_not(self):
+        self.write("umwayi/a.py", ALIAS)
+        got = self.found("I2")
+        self.assertEqual([(f["file"], f["line"]) for f in got], [("umwayi/a.py", 4)])
+        self.assertIn("read()", got[0]["detail"])
+        self.write("umwayi/a.py", "def f(nums):\n    for n in nums:\n        signincheck.judge(n)\n        shadow.own_pr_word(n)\n")
+        self.assertEqual(self.found("I2"), [])
+
+    def test_i2_a_local_git_call_is_not_slow(self):
+        self.write("umwayi/a.py", "def f(paths):\n    for p in paths:\n        _git(['cat-file', p])\n")
+        self.assertEqual(self.found("I2"), [])
+
+    def test_i5_a_pass_counter_under_a_passes_constant_that_skips_work(self):
+        self.write("umwayi/a.py", PASSES)
+        got = self.found("I5")
+        self.assertEqual([(f["file"], f["line"]) for f in got], [("umwayi/a.py", 6)])
+        self.assertIn("PLAN_AGAIN_PASSES", got[0]["detail"])
+
+    def test_i5_a_clean_counter_and_a_non_skipping_if_give_nothing(self):
+        self.write("umwayi/a.py", PASSES.replace("PLAN_AGAIN_PASSES * 2", "LIMIT").replace("plan_passes <", "plan_count <"))
+        self.assertEqual(self.found("I5"), [])
+        self.write("umwayi/a.py", PASSES.replace("return 'skipped'", "x = 1"))
+        self.assertEqual(self.found("I5"), [])
 
     def test_i2_a_for_loop_of_slow_calls_without_a_pool(self):
         self.write("umwayi/a.py", SERIAL)
@@ -143,7 +205,8 @@ class SilenceTests(IneffBase):
         self.assertNotIn("inefficient", self.scan_now()["counts"])
 
     def test_the_scan_ok_marker_silences_each_rule(self):
-        for text, line in ((POLL, 6), (SERIAL, 4), (REREAD, 7), (FLOOR, 5)):
+        for text, line in ((POLL, 6), (SERIAL, 4), (REREAD, 7), (FLOOR, 5), (TICK, 3), (SELFSLEEP, 7), (JUDGE, 4),
+                           (PASSES, 6)):
             rows = text.splitlines()
             rows[line - 1] += "  # scan: ok the wait is the design"
             self.write("umwayi/a.py", "\n".join(rows) + "\n")
@@ -187,7 +250,7 @@ class ReportTests(IneffBase):
         self.write("umwayi/b.py", FLOOR)
         self.scan_now()
         text = "\n".join(_scan.show_lines(self.root))
-        self.assertIn("Inefficient code: 2 candidates (I1 1, I2 0, I3 0, I4 1)", text)
+        self.assertIn("Inefficient code: 2 candidates (I1 1, I2 0, I3 0, I4 1, I5 0)", text)
         self.assertIn("Inefficient I1 umwayi/a.py:6", text)
         self.assertIn("Inefficient I4 umwayi/b.py:5", text)
 
@@ -196,7 +259,7 @@ class ReportTests(IneffBase):
         lines = []
         report = self.scan_now()
         lines.append(_scan.ineff_line(report))
-        self.assertIn("inefficient code: 1 candidates (I1 1, I2 0, I3 0, I4 0)", lines[0])
+        self.assertIn("inefficient code: 1 candidates (I1 1, I2 0, I3 0, I4 0, I5 0)", lines[0])
 
     def test_by_default_it_only_reports(self):
         self.plant()
@@ -237,7 +300,7 @@ class CliTests(IneffBase):
         self.write("umwayi/a.py", POLL)
         out = io.StringIO()
         cli._cmd_scan(type("A", (), {"root": str(self.root), "scan_command": "run", "date": self.TODAY})(), out)
-        self.assertIn("inefficient code: 1 candidates (I1 1, I2 0, I3 0, I4 0)", out.getvalue())
+        self.assertIn("inefficient code: 1 candidates (I1 1, I2 0, I3 0, I4 0, I5 0)", out.getvalue())
 
 
 if __name__ == "__main__":
