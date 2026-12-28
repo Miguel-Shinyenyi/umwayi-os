@@ -5,7 +5,10 @@ A part that cannot be read is left as None, and the caller treats None as "not k
 """
 from __future__ import annotations
 
+import copy
 import datetime
+import os
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -171,7 +174,7 @@ def _shadow(root) -> bool:
         return False
 
 
-def read(root, day: str) -> RootState:
+def _read_now(root, day: str) -> RootState:
     root = Path(root)
     try:
         killed = kill.stopped(kill.state(root))
@@ -213,3 +216,65 @@ def read(root, day: str) -> RootState:
                      task_reasons, plan_reasons, tuple(handled),
                      owner_pulls=tuple(sorted(n for n in set(pulls.values()) if goalpr.panel_gave_to_owner(root, n))),
                      shadow=_shadow(root))
+
+
+# Q-1800 (Sweep-04): a second read in the same pass costs a few `stat` calls, not 30 file parses and a logbook read per task in review.
+# Method copied from git's index: an entry is trusted while the file's stat data (mtime in ns, size, inode) is the same, and a file changed
+# within RACY_S of now may have changed again inside the same clock tick, so it is never trusted ("racy git").
+SNAPSHOT_ENV = "UMWAYI_ROOTSTATE_SNAPSHOT"  # 0 turns the snapshot off: every read parses the files again
+RACY_S = 2.0
+MAX_STATS = 5000  # a root with more files than this is read fresh each time
+_TOP = ("LOGBOOK.md", "queue.md", "main-goal.md", "units.yaml", "rules.yaml")
+_SKIP_DIRS = frozenset({"worktrees", ".git", "cache", "__pycache__"})
+_SNAP: dict = {}  # (root, day) -> (fingerprint, RootState)
+
+
+def _fingerprint(root: Path, now: float | None = None):
+    """A tuple of the stat data of the files `read` depends on, or None when it cannot be trusted (a file changed within RACY_S, too many
+    files, or a stat fault)."""
+    now = time.time() if now is None else now
+    seen, racy = [], False
+    try:
+        for name in _TOP:
+            try:
+                st = os.lstat(root / name)
+            except FileNotFoundError:
+                seen.append((name, None))
+                continue
+            seen.append((name, st.st_mtime_ns, st.st_size, st.st_ino))
+            racy = racy or now - st.st_mtime < RACY_S
+        base = root / ".umwayi"
+        for top, dirs, files in os.walk(base):
+            dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
+            for name in sorted(files):
+                st = os.lstat(os.path.join(top, name))
+                seen.append((os.path.join(top, name), st.st_mtime_ns, st.st_size, st.st_ino))
+                racy = racy or now - st.st_mtime < RACY_S
+            if len(seen) > MAX_STATS:
+                return None
+            st = os.lstat(top)
+            seen.append((top, st.st_mtime_ns))  # a file added or taken out
+            racy = racy or now - st.st_mtime < RACY_S
+    except OSError:
+        return None
+    return None if racy else tuple(seen)
+
+
+def read(root, day: str) -> RootState:
+    """What the root says now. The same answer as `_read_now`, kept while no file it reads has changed (`_fingerprint`)."""
+    if str(os.environ.get(SNAPSHOT_ENV, "1")).strip() in ("0", "false", "off", "no"):
+        return _read_now(root, day)
+    root = Path(root)
+    key = (str(root), day)
+    fp = _fingerprint(root)
+    got = _SNAP.get(key)
+    if fp is not None and got is not None and got[0] == fp:
+        return copy.deepcopy(got[1])
+    state = _read_now(root, day)
+    if fp is not None and _fingerprint(root) == fp:  # nothing changed while it was read
+        if len(_SNAP) >= 8:
+            _SNAP.clear()
+        _SNAP[key] = (fp, copy.deepcopy(state))
+    else:
+        _SNAP.pop(key, None)
+    return state

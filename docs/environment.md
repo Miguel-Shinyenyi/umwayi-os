@@ -40,6 +40,7 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 - `UMWAYI_PRUNE_PATCH_DAYS`: age in days of an outside patch that is removed (default 14). G-0714e.
 - `UMWAYI_PRUNE_CRASH_DAYS`: age in days of a saved crash file in `.umwayi/crashes` that is removed (default 30). G-0720a.
 - `UMWAYI_VOTE_PARALLEL`: how many asks of one panel pass are voted at the same time (1 to 4, default 2; `1` is the old one after the other). G-0696b, `deploy/votepool.py`.
+- `UMWAYI_ROOTSTATE_SNAPSHOT`: `0` makes every `rootstate.read` parse the goal, task and logbook files again. Default on: a read is kept while no file it reads has changed (stat data, files changed in the last 2 s never trusted). Q-1800, `deploy/rootstate.py`.
 - `UMWAYI_JUDGE_PRIMER`: `0` turns the judge primer off. The owner or a test sets it. Default on.
 
 ### Set by the container for the driver child

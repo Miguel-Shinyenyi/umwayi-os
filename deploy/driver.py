@@ -44,7 +44,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from deploy import judgelog, notify, projects as pj, prune, rootstate, safety, seed, shadow, testmode, votepool
+from deploy import ghbatch, judgelog, notify, projects as pj, prune, quietlog, rootstate, safety, seed, shadow, testmode, votepool
 from umwayi import amend, askclock, budget, finish, fsutil, headroom, logbook, mergewatch, rolerotation, trouble
 from umwayi.errors import UmwayiError
 
@@ -133,6 +133,7 @@ MIN_LOOP_RESTART_S = 120  # less loop time than this left in the slice: no resta
 MAX_LOOP_RESTARTS = 3  # restarts of the loop in one slice, so a loop that exits at once cannot spin
 AMEND_LANE_MAX_S = 300  # G-0714d (E40-10): the longest the amendment votes hold one review pass while a plan or an ask waits
 OWN_PR_WAIT_S = 600  # G-0714d (E40-13): the longest the one `pull requests` pass after the loop deadline re-polls the checks of the loop's own pull requests
+CI_SAY_S = 120  # Q-1830 (E49-24): the wait for checks says one progress line this often
 CI_POLL_S = 30  # G-0686c (R3-07): the wait between two looks at the checks of a pull request the panel waits for
 CI_WAIT_MAX_S = 600  # G-0686c: the longest the panel waits for the checks of one pull request in one look
 CI_WAIT_MARGIN_S = 60  # G-0686c: the panel stops waiting for checks this long before the slice ends, so the merge step still has time
@@ -1172,6 +1173,8 @@ class Driver:
                 self._behind_seen = True
                 if not self._said_once(("behind_line", line.split("(main_behind_origin)")[0][-60:])):
                     continue
+            if not self.__dict__.setdefault("_quiet", quietlog.Quiet()).show(line):  # Q-1826 (E49-20): a line that says the same again is counted, not printed
+                continue
             seat = SEAT_LINE.search(line)
             if seat and (seat.group(1) in self.seat_counts or len(self.seat_counts) < MAX_SEAT_LINES):
                 self.seat_counts[seat.group(1)] += 1
@@ -1990,6 +1993,7 @@ class Driver:
         loop_from = slice_from = self.mono()
         self._slice_from_mono, self._end_said = slice_from, False
         result = self.slice()
+        self.say_quiet_summary()
         loop_s = int(self.mono() - loop_from)
         self._loop_total += loop_s  # G-0705e: the loop time the lane lines are counted against
         panel_from = self.mono()
@@ -2008,6 +2012,7 @@ class Driver:
             loop_from = self.mono()
             self._queued_before = self.queued_tasks()  # G-0666a: the next restart is told from what was queued when this one began
             result = self.slice(until=self._reserve_start)
+            self.say_quiet_summary()
             loop_s = int(self.mono() - loop_from)
             self._loop_total += loop_s
             panel_from = self.mono()
@@ -3852,7 +3857,7 @@ class Driver:
                                                                                 "failed") \
                         or not self.author_ok(gs.builder_of(self.root, goal, task)):
                     continue
-                running = shadow.ci_running(str(self.root), number)
+                running = self.pr_batch().ci_running(str(self.root), number)
                 if running is True and shadow.kept_says(self.home / shadow.VOTES, number,
                                                         head_of(number)) is None:
                     seen_head = getattr(self, "_passed_over", {}).get(number, False)
@@ -3979,12 +3984,17 @@ class Driver:
         stop = min(stop, begun + CI_WAIT_MAX_S + CI_WAIT_MARGIN_S)  # one pull request never takes the whole slice
         self.out(f"Project {self.p.id}: waiting for the checks of pull request #{number} (pending); the panel merges it when they pass, "
                  f"{int(stop - begun)} s of the slice are left.")
-        check = running or shadow.ci_running
+        check = running or self.pr_batch().ci_running
+        said = begun
         while self.mono() < stop - CI_WAIT_MARGIN_S:
             self.sleep(CI_POLL_S)
             if check(str(self.root), number) is not True:
                 self.out(f"Project {self.p.id}: the checks of pull request #{number} ended after {int(self.mono() - begun)} s.")
                 return False
+            if self.mono() - said >= CI_SAY_S:  # Q-1830 (E49-24): a wait of minutes is not silent (e2e49 had 9 minutes with no line)
+                said = self.mono()
+                self.out(f"Project {self.p.id}: still waiting for the checks of pull request #{number}, {int(said - begun)} s so far, "
+                         f"at most {int(max(0, stop - CI_WAIT_MARGIN_S - said))} s more.")
         self.out(f"Project {self.p.id}: the checks of pull request #{number} still run after {int(self.mono() - begun)} s.")
         return True
 
@@ -3995,7 +4005,7 @@ class Driver:
         `keep` every few minutes with nothing else to do. A pull request GitHub cannot be asked about is not held back
         here: the step after it reads it again and says what is wrong."""
         try:
-            if (running or shadow.ci_running)(str(self.root), number) is True and self.wait_for_checks(number, running):
+            if (running or self.pr_batch().ci_running)(str(self.root), number) is True and self.wait_for_checks(number, running):
                 self.out(f"Project {self.p.id}: the checks of pull request #{number} still run. It is passed over for now "
                          "and looked at again after the next slice; other work goes on."
                          + (" The panel merges it when the checks pass." if __import__("umwayi.panelbackup", fromlist=["x"]).shadow_on(self.root) else ""))  # G-0687c (R3-19)
@@ -4184,6 +4194,24 @@ class Driver:
 
     # ---- G-0714d (E40-13): umwayi merges its own pull request
 
+    def say_quiet_summary(self) -> None:
+        """Q-1826 (E49-20): one line for the repeated lines that `_read` left out in the loop that just ended. Never raises."""
+        try:
+            quiet = self.__dict__.get("_quiet")
+            text = quiet.summary() if quiet is not None else ""
+            if text:
+                self.out(text)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def pr_batch(self):
+        """Q-1798 (Sweep-02): the one reader of the checks of every open pull request. One `gh pr list` answers all of them for a few seconds
+        (`deploy/ghbatch.py`), so a poll of N pull requests is one call, not N."""
+        got = self.__dict__.get("_pr_batch")
+        if got is None:
+            got = self.__dict__["_pr_batch"] = ghbatch.PrBatch(clock=self.mono)
+        return got
+
     def own_numbers(self) -> list:
         """The open pull requests of the loop's own tasks and goals, oldest first. Read only; empty on any fault."""
         try:
@@ -4209,7 +4237,7 @@ class Driver:
                 if number in seen:
                     passed.pop(number, None)
                     continue
-                if shadow.ci_running(str(self.root), number) is False:
+                if self.pr_batch().ci_running(str(self.root), number) is False:
                     passed.pop(number, None)
                     self.out(f"Project {self.p.id}: the checks of pull request #{number} ended. The panel reads it now, before the next queue row.")
                     return True
@@ -4230,7 +4258,7 @@ class Driver:
                 return []
             votes = self.home / shadow.VOTES
             voted = {r["pr"] for r in shadow._vote_rows(votes)}
-            read = facts_of or shadow.own_pr_facts
+            read = facts_of or self.pr_batch().own_pr_facts
             head_at = head_of or panelstep._gh_head
             waits = self._merge_waits()
             cands = []
@@ -4377,7 +4405,7 @@ class Driver:
         if not getattr(self.p, "panel_merges", False) or self.stop_asked():
             return 0
         try:
-            read = facts_of or shadow.own_pr_facts
+            read = facts_of or self.pr_batch().own_pr_facts
             begun = self.mono()
             stop = begun + (OWN_PR_WAIT_S if wait_s is None else wait_s)
             left = self.deadline_left()
@@ -4396,6 +4424,7 @@ class Driver:
                     self._passed_over = {}  # the checks ended: the panel reads each pull request again, not passes it over
                     judged = self.judge_new()
                     merged = self.merge_judged()
+                    self.pr_batch().drop()  # Q-1798: a judge turn or a merge changed GitHub: the next read is fresh
                     asked += judged + merged
                     still = [n for n in ready if shadow.own_pr_word(read(str(self.root), n))[0] == "ready"]
                     if still and (judged or merged) and self.vote_before_deadline():
@@ -4645,7 +4674,7 @@ class Driver:
                 if not self.author_ok(builder):
                     self.skip_say("pull", number, "author_unknown")
                     continue
-                if (running or shadow.ci_running)(str(self.root), number) is not True:
+                if (running or self.pr_batch().ci_running)(str(self.root), number) is not True:
                     continue  # the checks have ended (or cannot be read): the usual steps take it
                 if early is None:
                     read = shadow.judge_early(str(self.root), number, builder, self.judge_names(),
@@ -4714,6 +4743,7 @@ class Driver:
             file = self.home / SHADOW_FILE
             seen = {r.get("pr") for r in shadow.read_rows(file)}
             pulls = self.merge_pulls(rootstate.read(self.root, self.today()))
+            batch = []
             for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
                 if number in seen or done >= MAX_JUDGED or self.checks_still_run(number, running):
                     continue
@@ -4725,14 +4755,24 @@ class Driver:
                              "in the panel. Not judged.")
                     self.skip_say("pull", number, "author_unknown")
                     continue
-                kw = {} if self.post is None else {"post": self.post}
+                batch.append((number, builder))
+                done += 1
+            kw = {} if self.post is None else {"post": self.post}
+            names = self.judge_names()
+
+            def one(number, builder, out):  # Q-1799 (Sweep-03): a pull request is judged by this job, beside the next one
                 if judge is None:
-                    shadow.judge(str(self.root), number, builder, self.judge_names(), file, out=self.out,
+                    shadow.judge(str(self.root), number, builder, names, file, out=out,
                                  environ=self.environ, votes_file=self.home / shadow.VOTES, day_left=day_left, **kw)
                 else:
-                    judge(str(self.root), number, builder, self.judge_names(), file, out=self.out,
+                    judge(str(self.root), number, builder, names, file, out=out,
                           environ=self.environ, votes_file=self.home / shadow.VOTES, **kw)
-                done += 1
+            faults = []
+            ran = votepool.run([(lambda o, n=n, b=b: one(n, b, o)) for n, b in batch], votepool.workers(self.environ), self.out,
+                               ok=self.vote_time_ok, faults=faults)
+            done = sum(1 for r in ran if r is not votepool.SKIPPED and r is not votepool.FAULT)
+            if faults:
+                raise faults[0]  # the catch below says the one line, as for a fault in the serial loop
             if done < MAX_JUDGED:  # Q-0463: the loop's own first, then at most one outside pull request per pass
                 done += self.judge_outside(judge=judge, running=running, seen=seen, day_left=day_left)
         except Exception:  # noqa: BLE001  shadow mode is a measurement: it never ends a slice badly
