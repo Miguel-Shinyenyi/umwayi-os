@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-28 | 596 | G-0723a, owner order 2026-12-28. A second flag FINISH (beside STOP, STOP wins): no new work is taken in, everything in the pipeline runs to its end and is merged, an empty pipeline ends the run in order, a cap (UMWAYI_FINISH_MAX_HOURS, 6) falls back to STOP. Live lines: Finish: new work is not taken in; N item(s) in the pipeline; Finish: ... is finished; Finish: the pipeline is empty, nothing new was taken in. The run ends in order.; Finish: the cap of N hours was reached. | tests/test_g0723a_finish_mode.py fails on main (no umwayi/finish.py); test_deploy_driver, test_g0702f_driver_budget, test_loop_drain run one at a time. |
 | 2026-12-28 | 594 | Dead code scan ignores docs lines that call a missing path dropped or not built. | tests.test_g0505_scan_dead (20) |
 | 2026-12-28 | 593 | The audit row title for an unfinished goal now shows the stop cause of each unmerged task right after its state | python3 -m unittest tests.test_g0687h_auditor passes (20 tests) |
 | 2026-12-28 | 592 | The aged-row sweep closes a gap_rows_blocked row whose named task is merged or dropped. | tests.test_g0728_blocked_aged (4 tests) |

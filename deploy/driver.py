@@ -45,7 +45,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from deploy import judgelog, notify, projects as pj, prune, rootstate, safety, seed, shadow, testmode, votepool
-from umwayi import amend, askclock, budget, fsutil, headroom, logbook, mergewatch, rolerotation, trouble
+from umwayi import amend, askclock, budget, finish, fsutil, headroom, logbook, mergewatch, rolerotation, trouble
 from umwayi.errors import UmwayiError
 
 
@@ -60,6 +60,9 @@ def _shadow_on(root) -> bool:
 
 TOOL = str(Path(__file__).resolve().parent.parent)
 STOP_FLAG = "STOP"
+FINISH_FLAG = finish.FLAG  # G-0723a: the owner's second flag: no new work is taken in, the pipeline runs to its end
+FINISH_STATE = "finish-state.json"
+FINISH_LOOK_S = 15  # how often the pipeline is read while the loops run in finish mode
 STATE_FILE = "driver-state.json"
 SHADOW_FILE = "panel-shadow.jsonl"
 LINE_LANE_LEDGER = "Project %s: %s does not run this slice: the ledger cannot be read (%s), and every judge run needs a reservation in it."  # G-0716w (E43-05)
@@ -212,7 +215,7 @@ KEEP_PAUSE_S, MIN_KEEP_PAUSE_S, MAX_KEEP_PAUSE_S = 600, 60, 3600  # `keep`: the 
 KEEP_STEP_S = 15       # how often the stop flag is looked at during that wait
 MAX_KEEP_FAILS = 6     # rounds in a row that ended on a failed loop before `keep` gives up and says so
 LEDGER_UNREADABLE = "ledger_unreadable"  # G-0716w (E43-04): how a slice ends when the project root's ledger cannot be read (exit 3, nothing starts); like daily_cap it is not in ENDED
-GIVES_UP = ("not_enabled", "deadline_passed")  # only a person changes these: `keep` ends
+GIVES_UP = ("not_enabled", "deadline_passed", "finish_empty")  # only a person changes these: `keep` ends
 ENDED = ("loop_ended", "loop_asked", "loop_failed", "cut", "panel_work", "watchdog")  # how a slice ends when a further one may follow
 MAX_OLD_PLANS = 40  # old plans that were never approved, stopped in one slice
 OLD_PLAN_GRACE_DAYS = 1  # G-0681e (e2e33 A8): an old plan younger than this many days waits for the panel's vote at a lower priority instead of being stopped
@@ -374,7 +377,144 @@ class Driver:
     # ---- the gates
 
     def stop_asked(self) -> bool:
-        return (self.home / STOP_FLAG).exists()
+        return (self.home / STOP_FLAG).exists() or getattr(self, "_finish_capped", False)  # G-0723a: the cap of finish mode falls back to STOP
+
+    # ---- finish mode (G-0723a, owner order 2026-12-28)
+
+    def finish_mode(self) -> bool:
+        """True while the FINISH flag is in the home and STOP is not (STOP, or the cap, wins)."""
+        return (self.home / FINISH_FLAG).exists() and not self.stop_asked()
+
+    def finish_state(self) -> dict:
+        """The finish memory of the home: `since` (epoch of the first slice in finish mode), `capped`, `owner` (key -> epoch first seen waiting). Closed: {}."""
+        try:
+            data = json.loads((self.home / FINISH_STATE).read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def save_finish_state(self, data) -> None:
+        try:
+            self.home.mkdir(parents=True, exist_ok=True)
+            (self.home / FINISH_STATE).write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+        except OSError:
+            pass
+
+    def finish_start(self) -> bool:
+        """At the start of a slice: with no FINISH flag the memory is cleared and False comes back; with it the memory (first time, cap)
+        is kept across slices. A cap that was reached stays reached (the run stops as with STOP) until the flag is taken away."""
+        flag = (self.home / FINISH_FLAG).exists()
+        if not flag:
+            self._finish_capped = False
+            self._finish_seen = None
+            try:
+                (self.home / FINISH_STATE).unlink(missing_ok=True)
+            except OSError:
+                pass
+            return False
+        state = self.finish_state()
+        try:
+            stamp = (self.home / FINISH_FLAG).stat().st_mtime  # the time the owner set the flag (the container copies it); the cap counts from the earlier time
+        except OSError:
+            stamp = self.now()
+        if state.get("since") is None or stamp < state["since"]:
+            state["since"] = min(stamp, self.now())
+            self.save_finish_state(state)
+        self._finish_capped = bool(state.get("capped"))
+        return self.finish_mode()
+
+    def fix_ready_keys(self) -> set:
+        """The (goal, task) keys whose fix try the loop could start (see `fix_ready_count`). Never raises: the empty set."""
+        try:
+            from umwayi import gapfeed, goalfix
+            state = rootstate.read(self.root, self.today())
+            pulls = dict(state.pulls or {})
+            aside = goalfix.read_measure(self.root)[1]
+            keys = set()
+            for key, v in (state.tasks or {}).items():
+                if v not in ("failed", "stopped"):
+                    continue
+                tries = gapfeed.failed_tries(self.root, key[0], key[1])
+                if goalfix.fix_try_ready(v, key in pulls, 0 if tries is None else tries, key in aside):
+                    keys.add(key)
+            return keys
+        except Exception:  # noqa: BLE001
+            return set()
+
+    def finish_pipeline(self):
+        """The pipeline of the root now (`umwayi/finish.py`). None when the root cannot be read (never taken as empty)."""
+        try:
+            state = rootstate.read(self.root, self.today())
+            if state.tasks is None:
+                return None
+            data = self.finish_state()
+            seen = data.get("owner") if isinstance(data.get("owner"), dict) else {}
+            now, waited, fresh = self.now(), {}, {}
+            for key, v in state.tasks.items():
+                if v == "needs owner":
+                    name = f"{key[0]}/{key[1]}"
+                    fresh[name] = seen.get(name, now)
+                    waited[key] = now - fresh[name]
+            if fresh != seen:
+                data["owner"] = fresh
+                self.save_finish_state(data)
+            combined = [n for (g, t), n in self.loop_pulls(state).items() if t is None]
+            return finish.pipeline(state.tasks, fix_ready=self.fix_ready_keys(), open_prs=combined, owner_waited=waited), dict(state.tasks)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def finish_report(self, said_status=False):
+        """Print the status line once per slice, and a proof line for each item that left the pipeline since the last look. Returns the
+        pipeline (or None). Closed on any fault."""
+        got = self.finish_pipeline()
+        if got is None:
+            return None
+        pipe, tasks = got
+        now_ids = set(pipe.active)
+        before = getattr(self, "_finish_seen", None)
+        if not getattr(self, "_finish_said", False) and said_status:
+            self._finish_said = True
+            self.out(f"Project {self.p.id}: " + finish.LINE_STATUS.format(n=len(pipe.active), ids=finish.ids_text(pipe.active)))
+        if before is not None:
+            for ident in sorted(before - now_ids):
+                self.out(f"Project {self.p.id}: " + finish.LINE_DONE.format(id=ident, word=self._finish_word(ident, tasks)))
+        self._finish_seen = now_ids
+        return pipe
+
+    @staticmethod
+    def _finish_word(ident, tasks) -> str:
+        m = re.match(r"goal (\S+) task (\S+)$", ident)
+        return (tasks.get((m.group(1), m.group(2))) or "gone") if m else "closed or merged"
+
+    def finish_cap_check(self, pipe=None) -> bool:
+        """True (and the cap line, once, and STOP behaviour from now on) when finish mode ran for `max_hours` or more with items left."""
+        if getattr(self, "_finish_capped", False) or not (self.home / FINISH_FLAG).exists():
+            return False
+        hours = finish.max_hours(self.environ)
+        if not finish.cap_reached(self.finish_state().get("since"), self.now(), hours):
+            return False
+        pipe = pipe if pipe is not None else (self.finish_pipeline() or (None,))[0]
+        left = list(pipe.active) + list(pipe.left_over) if pipe is not None else []
+        if not left:
+            return False
+        self._finish_capped = True
+        data = self.finish_state()
+        data["capped"] = True
+        self.save_finish_state(data)
+        self.out(f"Project {self.p.id}: " + finish.LINE_CAP.format(hours=finish.hours_text(hours), k=len(left), ids=finish.ids_text(left)))
+        return True
+
+    def finish_end(self) -> bool:
+        """True (empty line said) when finish mode holds and the pipeline is empty. The left over items are named when there are some."""
+        if not self.finish_mode():
+            return False
+        pipe = self.finish_report()
+        if pipe is None or not pipe.empty:
+            return False
+        if pipe.left_over:
+            self.out(f"Project {self.p.id}: Finish: {len(pipe.left_over)} item(s) wait on an owner answer and were left: {finish.ids_text(pipe.left_over)}.")
+        self.out(f"Project {self.p.id}: " + finish.EMPTY_LINE)
+        return True
 
     def start_self_state(self):
         """Q-0806: when UMWAYI_SELF_STATE_DIR is set (the owner sets it on the self project's slice only), a thread
@@ -1084,6 +1224,7 @@ class Driver:
         env["UMWAYI_PROJECT_KIND"] = self.p.kind  # umwayi/blocklist.py: a hackathon project with no blocklist pushes nothing
         env["UMWAYI_CLAIM"] = "1"  # G-0352: umwayi/goalclaim.py claims a goal on the remote first (a word, never a value)
         env["UMWAYI_SLICE_SECONDS"] = str(int(self.slice_s))  # G-0711b (E38-53): umwayi/gapfeed.row_slice_seconds parks a gap row after 2 slices
+        env[finish.FILE_ENV] = str(self.home / FINISH_FLAG)  # G-0723a: the loops look at this file in every pass (finish mode)
         env["UMWAYI_QUEUE_SIDE"] = "M"  # G-0351: rows made on Modal read Q-M0969 (umwayi/taskqueue.py side_letter)
         env["UMWAYI_SEATS"] = "1"  # G-0332: umwayi/goalrun.py seats the builders (a word, never a value; docs/builder-seats.md)
         env.pop("UMWAYI_GUIDES", None)  # only the project's own list reaches the loop
@@ -1119,6 +1260,8 @@ class Driver:
                 if why is None:
                     if self.stop_asked():
                         why = "stop_flag"
+                    elif self.finish_mode() and tick % FINISH_LOOK_S == 0 and self.finish_tick():
+                        why = "finish_cap" if getattr(self, "_finish_capped", False) else "finish_empty"
                     elif self.mono() >= drain_at and not self.hold_drain(deadline):  # G-0702f (E36-53): not while a fix try is ready and can finish
                         why = "slice_end"
                     elif tick % 60 == 0 and self.over_cap():
@@ -1255,21 +1398,7 @@ class Driver:
         """G-0702f (E36-53): how many tasks have a fix try the loop could start. G-0721b (e2e 48: `slice end held: 10 fix try(s) ready` when the loop
         started none): the count asks the loop's own test (`goalfix.fix_try_ready`): a failed task, or a stopped one that holds a pull request,
         with fewer than `goalfix.MAX_TRIES` failed tries, and not among the tasks the loop set aside (`goalfix.read_measure`). Never raises: 0."""
-        try:
-            from umwayi import gapfeed, goalfix
-            state = rootstate.read(self.root, self.today())
-            pulls = dict(state.pulls or {})
-            aside = goalfix.read_measure(self.root)[1]
-            n = 0
-            for key, v in (state.tasks or {}).items():
-                if v not in ("failed", "stopped"):
-                    continue
-                tries = gapfeed.failed_tries(self.root, key[0], key[1])
-                if goalfix.fix_try_ready(v, key in pulls, 0 if tries is None else tries, key in aside):
-                    n += 1
-            return n
-        except Exception:  # noqa: BLE001
-            return 0
+        return len(self.fix_ready_keys())
 
     def end_floor(self) -> int:
         """G-0721b (e2e 48: the nearby tests of G-M0170 alone took 448 s, above the flat BUILD_MIN_S): the seconds the end ask leaves for a build or
@@ -1289,12 +1418,28 @@ class Driver:
         except Exception:  # noqa: BLE001
             pass
 
+    def finish_tick(self) -> bool:
+        """G-0723a: while the loops run in finish mode, every FINISH_LOOK_S: proof lines for items that ended, the cap, and True when the loops
+        may end (cap reached, or the pipeline is empty)."""
+        pipe = self.finish_report()
+        if self.finish_cap_check(pipe):
+            return True
+        return pipe is not None and pipe.empty
+
     def hold_drain(self, deadline) -> bool:
         """G-0702f (E36-53, e2e36: the loop was told to end at 1953 s of 2460 s with 6 fix tries ready, and the panel then ran 378 s with three lanes
         idle). The drain only keeps work from running past the loop deadline, and the loop starts nothing with fewer than `BUILD_MIN_S` left anyway.
         So while a fix try is ready and `BUILD_MIN_S` or more are left before the deadline, the drain is held and the lane may build the fix try
         (the Kubernetes Job deadline stops new starts, not the work in hand). True while held. The goal loop's own pick of a fix try is in
         `umwayi/goalloop.py`, a separate lane."""
+        if self.finish_mode():  # G-0723a: no drain cut at the slice deadline while pipeline work exists; the hard deadline (`cut`) still ends it
+            got = self.finish_pipeline()
+            if got is None or not got[0].empty:
+                if not getattr(self, "_hold_said", False):
+                    self._hold_said = True
+                    self.out(f"Loop: slice end held: finish mode, the pipeline is not empty; the loop ends at its hard deadline, {int(deadline - self.mono())} s left")
+                return True
+            return False
         now = self.mono()
         left = int(deadline - now)
         floor = self.end_floor()  # G-0721b: the measured floor, not the flat BUILD_MIN_S
@@ -1772,6 +1917,8 @@ class Driver:
             self.out(f"Ask me first: project {self.p.id} is not enabled in the projects file. Nothing was started. "
                      "The owner enables the project in deploy/projects.json (one setting) before a slice runs.")
             return Result(3, "not_enabled")
+        finishing = self.finish_start()  # G-0723a: the FINISH flag; a cap that was reached before is STOP from here on
+        self._finish_said = False
         if self.stop_asked():
             self.out(f"Project {self.p.id}: the stop flag is set. Nothing was started.")
             return Result(0, "stop_flag")
@@ -1792,15 +1939,22 @@ class Driver:
         self.care_root()
         self.record_merged()
         self.care_goals()
+        if finishing:  # G-0723a: a slice in finish mode with nothing in the pipeline ends here; the flag stays, so no later slice does more
+            if self.finish_end():
+                return Result(0, "finish_empty")
+            self.finish_report(said_status=True)
         self.stop_old_plans()
-        self.revet_plans()
-        main_word = self.push_seeded_main_goal()
-        self.push_seeded_queue(main_word=main_word)
+        if not finishing:  # G-0723a: finish mode takes in no new work: no plan vote, no main goal, no queue rows, no first goal, no grow pass
+            self.revet_plans()
+            main_word = self.push_seeded_main_goal()
+            self.push_seeded_queue(main_word=main_word)
         self.print_spent()
-        self.boot_first_goal()
-        self.ask_main_goal()
+        if not finishing:
+            self.boot_first_goal()
+            self.ask_main_goal()
         self.standin_line()  # G-0676w: the slice start line says whether the stand-in flow is on
-        self.shadow_flow()  # G-0672q: no user, so the panel agrees the main goal and its modules, and the grow pass turns them into goals
+        if not finishing:
+            self.shadow_flow()  # G-0672q: no user, so the panel agrees the main goal and its modules, and the grow pass turns them into goals
         self.log_helpers()
         self.print_role_candidates()  # G-0485
         self.pool_pass()  # G-0715l: the elastic agent pool, one pass a slice
@@ -1840,6 +1994,10 @@ class Driver:
             self.tell(before)  # G-0618: the same order after a restart; a message already sent is not sent again (its key is kept)
         self.slice_early_line(result)
         self.say_end_lines()  # G-0702f, G-0705e: once; G-0711a (E38-42) it may have been said earlier, before the late panel steps
+        if finishing and not self.stop_asked():  # G-0723a: after the panel steps (a merge was recorded), is anything left in the pipeline?
+            self.finish_cap_check(self.finish_report())
+            if not self.stop_asked() and self.finish_end():
+                return Result(0, "finish_empty")
         self.maybe_scan()  # muse try 6, step 15: at most one scan a day, in an idle pass only, code only
         self.maybe_scan_dead()  # G-0505: the daily dead code scan feeds queue rows to goal creation
         return result
@@ -2549,6 +2707,8 @@ class Driver:
         """Muse try 6, step 15: the scan runs at most once per day and project, in an idle pass (no task
         running, no pull request waiting on it), the way the driver runs its other daily work. Code only:
         the scan starts no helper and spends no UU. Never raises, never stops the slice."""
+        if self.finish_mode():  # G-0723a: a scan files new queue rows: new work
+            return False
         try:
             from umwayi import scan as _scan
             day = self.today()
@@ -2562,6 +2722,8 @@ class Driver:
         """G-0505 (owner, 2026-12-23): once per UTC day and project the read only dead code scan runs (`umwayi/scan_dead.py`):
         at most 3 new queue rows a day for goal creation to plan. The main goal text is read to drop what it names and goes
         nowhere else. Never raises, never stops the slice."""
+        if self.finish_mode():  # G-0723a
+            return False
         try:
             from deploy import maingoal
             from umwayi import scan_dead
@@ -3055,7 +3217,7 @@ class Driver:
             first_pass = phase != "late"
             self._answers_taken = phase == "answers"
             do_answers = first_pass and not taken
-            do_rest = first_pass and phase != "answers"
+            do_rest = first_pass and phase != "answers" and not self.finish_mode()  # G-0723a: finish mode votes no plan and no queue row
             self.step_until(STEP_ANSWERS if first_pass else None)  # G-0476: the needs you answers come first
 
             def more_of(guide, also=()):
@@ -3267,6 +3429,8 @@ class Driver:
                     continue
                 done += 1
                 if kind == "plan":
+                    if self.finish_mode():  # G-0723a: a plan that is not approved is new work
+                        continue
                     vote_plan(goal, who[0], self.vote_time_ok, who[1])
                 else:
                     vote_answer(goal, task, who, self.vote_time_ok)
@@ -4691,7 +4855,7 @@ class _Args(argparse.ArgumentParser):
 
 def main(argv=None, out=_print, **kw) -> int:
     ap = _Args(prog="python3 -m deploy.driver", add_help=False)
-    ap.add_argument("command", choices=("run", "keep", "stop", "go", "review"))
+    ap.add_argument("command", choices=("run", "keep", "stop", "go", "review", "finish", "unfinish"))
     ap.add_argument("project")
     ap.add_argument("--home")
     ap.add_argument("--slice-seconds", type=int, default=SLICE_S)
@@ -4702,7 +4866,7 @@ def main(argv=None, out=_print, **kw) -> int:
     try:
         a = ap.parse_args(sys.argv[1:] if argv is None else list(argv))
     except SystemExit:
-        out("usage: python3 -m deploy.driver run|keep|stop|go PROJECT [--home DIR] [--slice-seconds N] [--projects FILE] "
+        out("usage: python3 -m deploy.driver run|keep|stop|go|finish|unfinish PROJECT [--home DIR] [--slice-seconds N] [--projects FILE] "
             "[--slices N] [--pause-seconds N]")
         return 64
     if not MIN_KEEP_PAUSE_S <= a.pause_seconds <= MAX_KEEP_PAUSE_S:
@@ -4732,6 +4896,21 @@ def main(argv=None, out=_print, **kw) -> int:
                 out(f"Project {project.id}: the stop flag is gone. The next slice starts the loop.")
         except OSError:
             out(f"No: the stop flag of project {project.id} could not be changed.")
+            return 2
+        return 0
+    if a.command in ("finish", "unfinish"):  # G-0723a
+        flag = home / FINISH_FLAG
+        try:
+            if a.command == "finish":
+                home.mkdir(parents=True, exist_ok=True)
+                flag.touch()
+                out(f"Project {project.id}: the finish flag is set. No new work is taken in; the pipeline runs to its end and is merged.")
+            else:
+                flag.unlink(missing_ok=True)
+                (home / FINISH_STATE).unlink(missing_ok=True)
+                out(f"Project {project.id}: the finish flag is gone. New work is taken in again.")
+        except OSError:
+            out(f"No: the finish flag of project {project.id} could not be changed.")
             return 2
         return 0
     driver = Driver(project, home, a.slice_seconds, out, **kw)
