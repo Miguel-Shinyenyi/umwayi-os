@@ -189,8 +189,8 @@ class N5ClosedAsMergedNamesTheCommit(ft.FixCase):
 
     def test_the_line_and_the_record_carry_that_commit(self):
         goal = self.approved(n=1)
-        gs.change_state(self.root, goal, T1, "running", "start", when="2026-12-27", now=1)
-        gs.change_state(self.root, goal, T1, "failed", "empty", when="2026-12-27", now=2, facts=[("cause", {"word": "already_done"})])
+        gs.change_state(self.root, goal, T1, "running", "start", when=self.when, now=1)
+        gs.change_state(self.root, goal, T1, "failed", "empty", when=self.when, now=2, facts=[("cause", {"word": "already_done"})])
         said = []
         tip = rs.git(self.root, "rev-parse", "main").strip()
         files = list(gs.read_task(self.root, goal, T1)["packet"]["files"])

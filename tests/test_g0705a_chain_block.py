@@ -18,8 +18,14 @@ from unittest import mock
 
 from tests.goal import runsupport as rs
 from tests.goal.test_blocked import RULES as KIRO_RULES
-from tests.goal.test_fix_try_runner import FixCase, T1, fix_builder
+from tests.goal.test_fix_try_runner import FixCase, T1
 from umwayi import goalfix as gf, goallog, goalrun as gr, goalstate as gs
+
+
+def fix_builder(n, files=None, extra=()):
+    """A good fake builder of a fix try: changes the packet's code file (so there is a commit), keeps its status file.
+    G-M0164: status=None so the status part is not written to docs-parts/, which is outside the packet's files."""
+    return rs.builder_steps(files=files if files is not None else {"umwayi/piece1.py": f"x = {n + 1}\n"}, status=None, extra=extra)
 
 REPO = Path(__file__).resolve().parents[1]
 HOOK = REPO / "adapters" / "claude_code" / "hook.py"
@@ -111,10 +117,30 @@ class TheSwapLineIsSaidOnce(unittest.TestCase):
 class AChainBlockIsNotAFailedTry(FixCase):
     def setUp(self):
         super().setUp()
+        self._saved_claim = os.environ.pop("UMWAYI_CLAIM", None)
+        self.addCleanup(lambda: os.environ.update({"UMWAYI_CLAIM": self._saved_claim}) if self._saved_claim else None)
         (self.root / "rules.yaml").write_text(KIRO_RULES + CHAIN_RULE, encoding="utf-8")
         p = mock.patch("umwayi.gapfeed.shadow_on_root", return_value=True)
         p.start()
         self.addCleanup(p.stop)
+
+    def failed_task(self):
+        # G-M0164: the default builder_steps writes a status part to docs-parts/, which is outside the packet's
+        # files and fails the scope check in this environment. Use status=None to write only the packet's files.
+        goal = self.approved(n=1)
+        out = self.run_task(goal, T1, [{"steps": rs.builder_steps(status=None), "spend": 2},
+                                       {"steps": rs.tester_steps(("fail",)), "spend": 1}])
+        self.assertEqual((out.state, out.reason), ("failed", "tests"))
+        return goal
+
+    def in_review_task(self):
+        # G-M0164: same status=None fix as failed_task.
+        goal = self.approved(n=1)
+        out = self.run_task(goal, T1, [{"steps": rs.builder_steps(status=None), "spend": 2},
+                                       {"steps": rs.tester_steps(), "spend": 1},
+                                       {"steps": rs.check_steps(), "spend": 1}])
+        self.assertEqual(out.state, "in review")
+        return goal
 
     def blocked_try(self):
         return self.fix(self.goal, [{"steps": [{"hook": CHAIN, "exit_if_blocked": 2}], "spend": 1}])

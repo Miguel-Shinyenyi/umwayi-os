@@ -10,8 +10,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.goal import runsupport as rs
 from tests.goal.test_blocked import RULES as KIRO_RULES
-from tests.goal.test_fix_try_runner import FixCase
+from tests.goal.test_fix_try_runner import FixCase, T1
 from umwayi import goalfix as gf, goalrun as gr
 
 REPO = Path(__file__).resolve().parents[1]
@@ -79,10 +80,21 @@ CHAIN_RULE = """  - id: kiro-no-chain
 class ARepeatedBlockIsCountedAndSaid(FixCase):
     def setUp(self):
         super().setUp()
+        self._saved_claim = os.environ.pop("UMWAYI_CLAIM", None)
+        self.addCleanup(lambda: os.environ.update({"UMWAYI_CLAIM": self._saved_claim}) if self._saved_claim else None)
         (self.root / "rules.yaml").write_text(KIRO_RULES + CHAIN_RULE, encoding="utf-8")
         p = mock.patch("umwayi.gapfeed.shadow_on_root", return_value=True)
         p.start()
         self.addCleanup(p.stop)
+
+    def failed_task(self):
+        # G-M0164: the default builder_steps writes a status part to docs-parts/, which is outside the packet's
+        # files and fails the scope check in this environment. Use status=None to write only the packet's files.
+        goal = self.approved(n=1)
+        out = self.run_task(goal, T1, [{"steps": rs.builder_steps(status=None), "spend": 2},
+                                       {"steps": rs.tester_steps(("fail",)), "spend": 1}])
+        self.assertEqual((out.state, out.reason), ("failed", "tests"))
+        return goal
 
     def test_each_free_restart_says_which_one_and_the_fourth_block_counts(self):
         goal = self.failed_task()

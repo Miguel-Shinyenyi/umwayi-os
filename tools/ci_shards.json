@@ -3471,6 +3471,11 @@
    "seconds": 6.1,
    "shard": 4
   },
+  "tests/test_gm0406_read_only_block.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 10
+  },
   "tests/test_goal_auto_publish.py": {
    "seconds": 1.0,
    "shard": 6
