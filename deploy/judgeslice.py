@@ -162,6 +162,24 @@ def cause_of(root, name) -> str:
     return ""
 
 
+RULE_REFUSED_ID = "bedrock-agents-run"  # G-0717z: the id of the Yes rule for `agent_run` of the Bedrock agents in docs/bedrock.md (e); the owner's to give, no helper writes it
+
+
+def refused_rule_words(root) -> str:
+    """G-0717z (E44-13): the end of the `Refused judge starts` line: the agents a rule refused in this slice, the id of the rule that would start them
+    and the fact that only the owner's Yes gives it (rules.yaml is the owner's file). "" when no agent was refused. Never raises."""
+    try:
+        from umwayi import agentresults
+        names = agentresults.rule_refused_now(root)
+        if not names:
+            return ""
+        shown = ", ".join(names[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else "")
+        return (f" Refused: {shown}. The rule `{RULE_REFUSED_ID}` (docs/bedrock.md, e) gives them their start: it is the owner's Yes to give, no helper writes it; "
+                "until then they are not drawn first.")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 SILENT_FILE = ".umwayi/judges-silent.json"  # G-0681d: per judge, the votes in a row with no usable answer; it outlives a slice (the bench is an hour)
 SILENT_LIMIT = 3
 

@@ -15,6 +15,7 @@ from unittest import mock
 
 from deploy import judgelog, judgeslice
 from tests import test_g0705e_slice_end as se
+from tests import test_g0702f_driver_budget as db
 from tests import test_g0415_judge_why as jw
 from tests import test_g0716m_options as om
 from tests import test_g0716q_judge_gaps as jg
@@ -140,10 +141,10 @@ class N4FreeBlocksInTheSliceEnd(ft.FixCase):
         self.log_free_blocks(goal, T1, 3)
         self.assertEqual(gf.free_block_counts(self.root), {f"{goal} {T1}": 3})
         self.assertEqual(gf.free_blocks_line(self.root),
-                         f"Free blocks (Ask me first or No rule blocks that were no failed try, per task, most first): {goal} {T1} 3.")
+                         f"Free blocks (all time, not this slice only: Ask me first or No rule blocks that were no failed try, per task, most first): {goal} {T1} 3.")
 
 
-class N4DriverLine(se.SliceEndTests):
+class N4DriverLine(db.Case):  # a base with no inherited test: SliceEndTests would run its tests again here
     def test_the_slice_end_names_the_free_blocks_and_the_refused_judge_starts(self):
         d = self.make()
         with mock.patch.object(gf, "free_blocks_line", return_value="Free blocks (x): G-M0154 T-02 4."), \
@@ -159,7 +160,14 @@ class N4DriverLine(se.SliceEndTests):
         self.assertFalse([x for x in lines if x.startswith(("Free blocks", "Refused judge starts"))])
 
 
-class N7RefusedJudgeStartIsCounted(jg.RuleGap):
+class _RuleGapSetup:
+    """The set up of `jg.RuleGap` without its tests: a plain mixin is not collected, and no inherited test is nulled."""
+    setUp = jg.RuleGap.setUp
+    log = jg.RuleGap.log
+    results = jg.RuleGap.results
+
+
+class N7RefusedJudgeStartIsCounted(_RuleGapSetup, unittest.TestCase):
     def test_a_refused_start_adds_one_to_the_slice_tally_and_files_no_owner_row(self):
         self.assertFalse((Path(self.root) / "queue.md").exists())
         self.assertEqual(judgeslice.tallies(self.root).get("rule_refused", 0), 0)
@@ -181,8 +189,8 @@ class N5ClosedAsMergedNamesTheCommit(ft.FixCase):
 
     def test_the_line_and_the_record_carry_that_commit(self):
         goal = self.approved(n=1)
-        gs.change_state(self.root, goal, T1, "running", "start", when="2026-12-27", now=1)
-        gs.change_state(self.root, goal, T1, "failed", "empty", when="2026-12-27", now=2, facts=[("cause", {"word": "already_done"})])
+        gs.change_state(self.root, goal, T1, "running", "start", when=self.when, now=1)
+        gs.change_state(self.root, goal, T1, "failed", "empty", when=self.when, now=2, facts=[("cause", {"word": "already_done"})])
         said = []
         tip = rs.git(self.root, "rev-parse", "main").strip()
         files = list(gs.read_task(self.root, goal, T1)["packet"]["files"])
@@ -240,13 +248,6 @@ class N6GrantNeverReachesALogAPRBodyOrARow(om.Scratch):
                      "git-crypt", ".p12", ".pfx", ".netrc", ".npmrc", ".pypirc", "keychain", ".ssh", ".aws", ".env"):
             self.assertIn(word, doc, word)
         self.assertTrue(giveup.is_secret("a/.env") and giveup.is_secret("deploy/server.pem") and not giveup.is_secret("umwayi/goalrun.py"))
-
-
-for _cls in (N2NothingLeftStillFailsOutcome, N3ExitZeroCommitIsNarrow, N4FreeBlocksInTheSliceEnd, N4DriverLine, N7RefusedJudgeStartIsCounted,
-             N5ClosedAsMergedNamesTheCommit, N6GrantNeverReachesALogAPRBodyOrARow):  # the inherited tests are not run again here
-    for _name in dir(_cls):
-        if _name.startswith("test_") and _name not in _cls.__dict__:
-            setattr(_cls, _name, None)
 
 
 if __name__ == "__main__":

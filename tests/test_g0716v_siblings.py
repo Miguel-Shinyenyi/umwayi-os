@@ -1,5 +1,6 @@
 """G-0716v (owner order 2026-12-27, Q-1724, Q-1725): fewer CI rounds. PR 582 needed four rounds. These tests fail on a git archive of main (no
 `umwayi.siblings`, one process of 12 modules, no sibling lines in a CI fix packet) and pass with the change."""
+import re
 import unittest
 from unittest import mock
 
@@ -51,7 +52,7 @@ class Selection(unittest.TestCase):
         self.assertEqual(siblings.fix_lines([]), [])
 
     def test_the_report_line(self):
-        self.assertEqual(siblings.line(12, 380, 9), "Nearby tests: 12 of 380 candidate modules ran, 9 left out (cap)")
+        self.assertEqual(siblings.line(21, 12, 1), "Nearby tests: pinned 21, ran 12, left out 9, batches 1")  # G-0717y: pinned = ran + left out
 
     def test_the_cap_has_an_env_name_and_bounds(self):
         self.assertEqual(nearby.cap({}), 40)
@@ -96,7 +97,9 @@ class Live(unittest.TestCase):
         stub = run_step(root, base, FULL)
         line = [x for x in stub.said if "Nearby tests:" in x]
         self.assertEqual(len(line), 1, stub.said)
-        self.assertRegex(line[0], r"Nearby tests: \d+ of \d+ candidate modules ran, \d+ left out \(cap\)")
+        got = re.search(r"Nearby tests: pinned (\d+), ran (\d+), left out (\d+), batches (\d+) in (\d+) s", line[0])  # Q-1769: the seconds are printed
+        self.assertTrue(got, line[0])
+        self.assertEqual(int(got.group(1)), int(got.group(2)) + int(got.group(3)))  # G-0717y (E44-08): the numbers add up
 
     def test_a_ci_failure_runs_the_siblings_with_it(self):
         tmp, root, base = scratch(FILES)

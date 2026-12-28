@@ -86,6 +86,7 @@ def slow_refusal(root, agent, now=None):
         return None if len(free) >= MIN_JUDGES else KEPT_FEW
     except Exception:  # noqa: BLE001  closed: what cannot be counted is not marked
         return KEPT_FEW
+LINE_SLICE_OVER_CUT = "Panel judge %s: cut off by slice_over after %s s. It is no silence of the judge and it does not count."  # G-0717y (E44-12)
 LINE_SLICE_OVER = "Panel judge %s: no ask was run, the slice time is used up (this is not a timeout of the judge)."  # G-0481
 LINE_SLOW_PRIMER = "Panel judge %s: its primer took %s s and ended in a refusal, the judge is out for this slice."  # G-0507
 LINE_SLOW_PRIMER_LIMIT = "Panel judge %s: its primer took %s s and ended in a usage limit, the judge is out for this slice."  # G-0647 (e2e29)
@@ -203,6 +204,20 @@ class JudgeLog:
         self.bad = {}  # G-0453: judge -> True when its last call ended with a non-zero exit and no verdict, False when it answered
         self.timed = set()  # G-0666b: judges whose last run ended in a timeout (the error class or the exit class), the only runs the results table calls `timeout`
 
+    def _repair_session(self, root, agent) -> None:
+        """G-0717z (E44-17): a judge whose run ended on `session_corrupt` gets a new session: its record moves to the next generation and the damaged session folder
+        is renamed aside (`helpersession.repair_corrupt`). One line. Never raises, never deletes."""
+        try:
+            if self.why_word.get(agent) != "session_corrupt" or not (isinstance(root, (str, bytes)) or hasattr(root, "__fspath__")):
+                return
+            from umwayi import helpersession
+            plat = shadow.platforms_of(root, [agent])[0]
+            said = helpersession.repair_corrupt(root, agent, plat)
+            if said:
+                self.out(said)
+        except Exception:  # noqa: BLE001
+            pass
+
     def run(self, root, agent, prompt, *args, **kw):
         """G-0453: one judge run. A judge whose runs end with no verdict and a non-zero exit twice in a row is out for the slice
         (`deploy/judgeslice.py`); one that answered starts its count again."""
@@ -213,6 +228,7 @@ class JudgeLog:
         asks_before, began = self.per.get(agent, 0), time.monotonic()  # G-0659: not self.clock(): a test clock is a fixed list that a second read would run out
         text = self._run(root, agent, prompt, *args, **kw)
         self._record_result(root, agent, asks_before, began)
+        self._repair_session(root, agent)
         try:
             if isinstance(root, (str, bytes)) or hasattr(root, "__fspath__"):
                 if self.bad.get(agent) is True:
@@ -278,6 +294,10 @@ class JudgeLog:
             if self.per.get(agent, 0) <= asks_before or not (isinstance(root, (str, bytes)) or hasattr(root, "__fspath__")):
                 return
             from umwayi import agentresults
+            if self.why_word.get(agent) == "slice_over" and agent not in self.silent:  # G-0717y (E44-12, e2e44: told as `silent ask, cause unclear`): the slice time cut the ask; no silent mark, no results row
+                self.cause[agent] = "slice_over"
+                self.out(LINE_SLICE_OVER_CUT % (agent, round(time.monotonic() - began, 1)))
+                return
             if self.last.get(agent) is not None and self.bad.get(agent) is not True:
                 word = agentresults.OK
             elif agent in self.busy:
@@ -654,6 +674,7 @@ class JudgeLog:
                     if note.get("cut_h"):
                         self.out(LINE_RESET_CUT % (agent, note["cut_h"], limitwindows.MAX_WAIT_S // 3600))
             if why == "slice_over":  # G-0481: no ask started, or the slice deadline cut it: not a failure of the judge, it does not count
+                self.why_word[agent] = "slice_over"  # G-0717y (E44-12): the result line names it; it is not a silent ask
                 self.bad.pop(agent, None)
                 self.unavailable.add(agent)
                 self._again = None

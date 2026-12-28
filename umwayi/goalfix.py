@@ -209,6 +209,10 @@ ONE_COMMAND_FORM = ("Run one command per call: no `&&`, no `;`, no `|`, no redir
 EXECUTE_FORM = ("If the call was the `execute` tool (Code Mode): it is the execute tool that is refused here, not your idea. Do not use `execute`; "
                 "use the read and search tools, or one shell command per call.")
 CHAIN_RULE_WORD = "no-chain"
+# G-M0157: a refused read-only shell call (a No block of type tool_bash or tool_shell whose rule is not a chain rule)
+# gets an allowed form that names the Read and Grep tools, instead of an empty string.
+READ_ONLY_FORM = ("That call was refused by a rule. Use the Read tool to read a file and the Grep tool to search, "
+                  "and run one plain shell command per call for anything else.")
 # G-0716o (E42-02, E42-08): a call that asks (a rule says Ask me first, or no rule matches and the default asks) gets no answer while the run goes on,
 # so the call never ran. The builder is told what it may use instead; it is not told to ask again.
 ASK_FORM = ("That call would have to wait for an answer that nobody gives while you work, so it did not run. Do not ask a question and do not start "
@@ -222,11 +226,15 @@ def is_chain_block(b):
 
 
 def block_form(b):
-    """The allowed form that follows a block, a fixed sentence, or "" when the block is not a chain block.
-    G-0716o (E42-02, E42-08): an `Ask me first` block (a rule that asks, or no rule at all) nobody can answer in shadow mode gets ASK_FORM, the allowed alternative."""
+    """The allowed form that follows a block, a fixed sentence, or "" when the block is not a chain block and not a read-only
+    shell block.
+    G-0716o (E42-02, E42-08): an `Ask me first` block (a rule that asks, or no rule at all) nobody can answer in shadow mode gets ASK_FORM, the allowed alternative.
+    G-M0157: a No block of type tool_bash or tool_shell whose rule is not a chain rule gets READ_ONLY_FORM, naming the Read and Grep tools."""
     if isinstance(b, dict) and b.get("answer") == "Ask me first":
         return ASK_FORM
     if not is_chain_block(b):
+        if isinstance(b, dict) and b.get("answer") == "No" and b.get("type") in ("tool_bash", "tool_shell"):
+            return READ_ONLY_FORM
         return ""
     cmd = b.get("command")
     call = f"The call `{cmd}` was refused because it was chained, piped or redirected. " if isinstance(cmd, str) and cmd else ""
@@ -659,7 +667,7 @@ def _events_of(root, goal, task):
 
 
 FREE_BLOCKS_TOP = 5
-LINE_FREE_BLOCKS = "Free blocks (Ask me first or No rule blocks that were no failed try, per task, most first): %s."  # G-0716u (G-0410 note 4)
+LINE_FREE_BLOCKS = "Free blocks (all time, not this slice only: Ask me first or No rule blocks that were no failed try, per task, most first): %s."  # G-0716u (G-0410 note 4); Q-1770: all time until a block_free event carries a slice id
 
 
 def free_block_counts(root) -> dict:

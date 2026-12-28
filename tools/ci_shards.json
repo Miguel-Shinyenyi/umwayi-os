@@ -3427,9 +3427,64 @@
    "seconds": 6.1,
    "shard": 3
   },
+  "tests/test_g0717x_merge_path.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 7
+  },
+  "tests/test_g0717y_build_gaps.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 6
+  },
+  "tests/test_g0717z_judges_snapshot.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 8
+  },
+  "tests/test_g0718a_review585.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 10
+  },
+  "tests/test_g0718b.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 9
+  },
+  "tests/test_g0718c_ask_clock.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 5
+  },
+  "tests/test_g0719a_stops.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 2
+  },
+  "tests/test_g0719e_check_env_tmp.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 1
+  },
   "tests/test_generated_files.py": {
    "seconds": 0.0,
    "shard": 3
+  },
+  "tests/test_gm0259_wait_cycle.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 10
+  },
+  "tests/test_gm0260_blocked_free.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 4
+  },
+  "tests/test_gm0406_read_only_block.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 10
   },
   "tests/test_goal_auto_publish.py": {
    "seconds": 1.0,

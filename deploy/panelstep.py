@@ -359,6 +359,15 @@ def carry_vote(root, votes_file, number: int, head, builder: str, names, draw=No
     return False
 
 
+def rows_waived(facts, first, second) -> bool:
+    """G-0717x (owner order 2026-12-27: "remove the 20 matching raw rule, as long as the panel agrees"): True when the count of matching shadow
+    rows no longer holds a merge back: both judges accept the head and the checks are green and the change merges clean. Only the count is
+    waived. The never list and the checks come before this step (`panel.panel_result`), and the owner's Yes rule `goal_merge`, the veto window,
+    the backup and the kill switch still follow it. Pure."""
+    both = all(isinstance(v, panel.Verdict) and v.verdict == panel.ACCEPT for v in (first, second))
+    return bool(both and isinstance(facts, dict) and facts.get("ci_green") is True and facts.get("mergeable") is True)
+
+
 def merge(root, number: int, builder: str, names, goal: str, task: str, *, shadow_file=shadow.RESULTS, run=shadow._code_run,
           gh=shadow._gh, head_of=_gh_head, do_merge=_gh_merge, sleep=time.sleep, veto_s=panel.VETO_MINUTES * 60,
           when=None, out=print, environ=None, post=None, seed=None, start_fix=False, run_fix=None, goal_fix=None,
@@ -385,11 +394,13 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     head = head_of(root, number)
     if facts is None or head is None:
         return stop("unreadable", tell=True)
+    if isinstance(facts.get("head"), str) and facts["head"] != head:
+        return stop("head_moved")  # G-0718a: a push between the facts and the head read; the diff is not the head, so nothing is judged or kept
     goal_tasks = None
     if task is None:
         # point 6 (muse try 6, step 18): the goal's pull request, on the goal branch `umwayi/g-NNNN`, with no
-        # single task. The panel votes once on it; Owner stop: yes on its body is handled as for a task pull
-        # request of the loop (it is the loop's own pull request, not an outside one).
+        # single task. The panel votes once on it; the body line Owner stop: yes is not read (owner order
+        # 2026-12-27).
         from umwayi import goalcombine as _gc
 
         goal_tasks = _gc.goal_pull_tasks(root, goal, number)
@@ -494,7 +505,7 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
         return stop(word if result == panel.OWNER else "split", tell=True)
     cls = panel.classify(facts["paths"])
     latest = {r.get("pr"): r for r in shadow.read_rows(shadow_file)}
-    if not panel.shadow_gate_open(list(latest.values()), cls, needed, panelbackup.shadow_on(root)):
+    if not rows_waived(facts, first, second) and not panel.shadow_gate_open(list(latest.values()), cls, needed, panelbackup.shadow_on(root)):
         return stop("shadow_not_enough")
     try:
         answer, logged, why_gate = panel.ask_merge_full(root, goal, task, number, cls, when)
@@ -797,6 +808,8 @@ LINE_REUSED = ("Panel: judge %s is not asked again on %s: the same input got a v
 LINE_KEPT = "Panel: judge %s gave no answer this time on %s, so its earlier verdict on the same input stands (%s), and no reserve takes its seat."  # G-0716q (E42-13)
 LINE_UNINFORMED = ("Panel: judge %s is not given the main goal, so its reject (%s) on %s does not count; the verdict of judge %s stands for both. "
                    "The data rule is not loosened.")
+LINE_CANNOT_DIFFER = ("Panel: the recheck of %s cannot differ: same prompt, same judges, no new facts (a silent judge keeps its earlier verdict), "
+                      "so no more rechecks are asked.")  # E44-34
 LINE_SAME_RECHECK = "Panel: the recheck of %s gave the same verdicts for the same input, so no more rechecks are asked."
 
 
@@ -923,6 +936,7 @@ def _vote_text(root, subject: str, question: str, roles, run, nonce=lambda: secr
             prior = None
         if prior is None:
             return got
+        judgecache.note_kept()  # E44-34: a recheck whose only asks were silent cannot differ
         out(LINE_KEPT % (agent, subject, prior.verdict + (", " + ", ".join(prior.codes) if prior.codes else "")))
         return prior
 
@@ -1695,7 +1709,7 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
         out((needsyou.LINE_SPLIT_PLAN % (goal, word, n, needsyou.MAX_PLAN_SPLIT_RECHECKS)) if task is None
             else (needsyou.LINE_SPLIT_ANSWER % (goal, task, word, n, needsyou.MAX_RECHECKS)))
         note = needsyou.split_note(first, second, files)
-        before, mark, asked_mark = (_verdict_words(first), _verdict_words(second)), judgecache.reused(), (judgecache.asked(), judgecache.replayed())
+        before, mark, asked_mark = (_verdict_words(first), _verdict_words(second)), judgecache.reused(), (judgecache.asked(), judgecache.replayed(), judgecache.kept())
         first, second, round_n = ask(roles, note)
         try:
             roles, first, second, round_n = _revote(root, builder, names, roles, first, second, round_n, kind, out,
@@ -1704,6 +1718,11 @@ def _split_rechecks(root, goal, task, builder, names, roles, first, second, roun
         except Waits:  # G-0481
             return roles, first, second, round_n, DEFERRED
         what = panel.decide_plan(first, second, round_n)
+        silent = judgecache.kept() - asked_mark[2]  # E44-34: asks of this recheck that came back silent (the earlier verdict was kept)
+        if (what == "owner" and silent and before == (_verdict_words(first), _verdict_words(second))
+                and judgecache.take_asked(asked_mark[0]) == silent and judgecache.replayed() + silent > asked_mark[1]):
+            out(LINE_CANNOT_DIFFER % what_goal)  # every ask was silent or replayed and the words are the same: another recheck is the same prompt again
+            break
         if what == "owner" and (judgecache.take_reused(mark) >= 2 or (judgecache.replayed() > asked_mark[1] and judgecache.take_asked(asked_mark[0]) == 0)) and before == (_verdict_words(first), _verdict_words(second)):  # G-0716q (E42-52): also when answers were replayed from stored verdicts (the accepted plan key, the cap of asks on one input: no counted reuse) and no judge was really asked
             # G-0640 (a): both judges gave back the verdict they gave to the same input: another recheck would only repeat it (early stop of
             # an ensemble vote once the outcome cannot change); the split goes on as an exhausted split, with the rechecks used so far
@@ -2357,11 +2376,17 @@ def _settle_gap(root, goal: str, task: str, reason: str, when, out, give=_answer
         if left is None:
             gapfeed.drop(r, goal, task, reason)
             return "handed"
-        if left == gapfeed.FULL and n >= gapfeed.MAX_FULL_PASSES and gl.expire_gap_row(r, shadow.log_today(root, when), out) is not None:
-            left = _hand_to_goal_creation(root, goal, task, reason, when, out)
-            if left is None:
-                gapfeed.drop(r, goal, task, reason)
-                return "handed"
+        if left == gapfeed.FULL and n >= gapfeed.MAX_FULL_PASSES:
+            if gl.free_stalled_row(r, shadow.log_today(root, when), out) is not None:  # G-M0138: a stalled row whose goals are all stopped is freed
+                left = _hand_to_goal_creation(root, goal, task, reason, when, out)
+                if left is None:
+                    gapfeed.drop(r, goal, task, reason)
+                    return "handed"
+            if left == gapfeed.FULL and gl.expire_gap_row(r, shadow.log_today(root, when), out) is not None:
+                left = _hand_to_goal_creation(root, goal, task, reason, when, out)
+                if left is None:
+                    gapfeed.drop(r, goal, task, reason)
+                    return "handed"
         if left == gapfeed.FULL:
             if n >= gapfeed.MAX_FULL_PASSES:  # G-0616: the dead letter found no row to close: say plainly who holds the slots
                 clause = gapfeed.wait_clause(r, goal, task, reason)  # G-0706c (E37-02): the true cause, never `held by none` beside a refusal
@@ -2829,6 +2854,16 @@ def _queue_allowed(root, when):
 
 
 LINE_SILENT_WAITS = "Queue decision %s: a judge gave no verdict, so no recheck is counted; the row waits for the next slice."  # G-0679a
+LINE_GUARD_OWNER = "Queue decision %s: both judges rejected it for a guard file (reason guard_file), so it goes to the owner at once; no recheck is asked."  # G-0717z (E44-18, E44-32)
+
+
+def both_guard_file(first, second) -> bool:
+    """G-0717z (E44-18, E44-32, e2e44: queue rows that touch guard files cost 20 to 51 judge runs before `owner decides`): True when both judges rejected and the
+    reason of each, as `verdictwhy.reason_word` reads it, is `guard_file`. Such a row is the owner's whatever a recheck would say. Pure; a missing verdict is False."""
+    from umwayi import verdictwhy
+    return all(isinstance(v, panel.Verdict) and v.verdict == panel.REJECT and verdictwhy.reason_word(v.reason) == "guard_file" for v in (first, second))
+
+
 LINE_SAME_INPUT = "Queue decision %s: the judges split and the input is the same as in the first vote of this slice, so no recheck is counted; it waits for a change."
 LINE_TIEBREAK = "Queue decision %s: the judges split; reserve judge %s broke the tie with judge %s."
 
@@ -3086,6 +3121,10 @@ def queue_decisions(root, builder: str, names, *, run=shadow._agent_run, when=No
                     done.append("waits")
                     continue
                 out(queuedecide.LINE_OWNER % (row.id, "the vote could not be written to the logbook"))
+                done.append("owner")
+                continue
+            if both_guard_file(first, second):  # G-0717z (E44-18, E44-32): two judges agree it is a guard file row: the owner's, at once, with no recheck
+                out(LINE_GUARD_OWNER % row.id)
                 done.append("owner")
                 continue
             done.append(queuedecide.settle(root, row, first, second, roles.judges, shadow.log_today(root, when), out, allowed,

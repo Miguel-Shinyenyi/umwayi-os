@@ -751,6 +751,24 @@ def _row_words(ctx, goals):
 
 
 REPLAN_WORDS = ("refused", "stopped", "parked", "ghost")
+CYCLE_WORD = "gap_wait_cycle"
+LINE_CYCLE = "Gap row %s closed by the panel (%s): every task of its own goal waits for a free gap row, so it could never free one."
+
+
+def _wait_cycle(root, row) -> bool:
+    """G-M0137 (wait-for cycle, as a database deadlock detector finds one): True when the row holds a slot of a full gap cap and every kept task
+    of the goal the row names is recorded as waiting for a free gap row (`gapfeed.FULL`) and is not running. There must be at least one kept
+    task. Anything unreadable is False. Never raises."""
+    try:
+        if not gapfeed.is_full(root) or row.id not in [r.id for r in gapfeed.held_rows(root)]:
+            return False
+        origin = row.title.partition(" ")[0]
+        waiting = {tuple(k.split(" ", 2)[:2]) for k, v in gapfeed.waits(root).items() if v.get("word") == gapfeed.FULL}
+        kept = [(t, gs.read_task(root, origin, t)) for t in gs.list_tasks(root, origin)]
+        kept = [(t, rec) for t, rec in kept if not rec["dropped"]]
+        return bool(kept) and all((origin, t) in waiting and rec["state"] in ("needs owner", "failed") for t, rec in kept)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def expire_gap_row(root, when, say=None):
@@ -764,6 +782,11 @@ def expire_gap_row(root, when, say=None):
             if gapfeed.MARK not in row.title:
                 continue
             goals = planned.get(row.id, [])
+            if _wait_cycle(root, row):  # G-M0137: its own goal waits for a free row, which only this row could free
+                taskqueue.close(root, row.id, when, reason=CYCLE_WORD)
+                if say is not None:
+                    say(LINE_CYCLE % (row.id, CYCLE_WORD))
+                return row.id
             if any(w not in REPLAN_WORDS for w in _row_words(ctx, goals)):
                 continue
             counted = len(_counted_goals(ctx, goals))
@@ -772,6 +795,36 @@ def expire_gap_row(root, when, say=None):
             taskqueue.close(root, row.id, when, reason=EXPIRED_WORD)
             if say is not None:
                 say(LINE_EXPIRED % (row.id, EXPIRED_WORD, roundloop.ROUNDS))
+            return row.id
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+STALLED_WORD = "gap_goals_stopped"
+LINE_STALLED = "Gap row %s closed by the panel (%s): no goal of it still works on it. A waiting task may take its place."
+
+
+def free_stalled_row(root, when, say=None):
+    """G-M0138: close the OLDEST open gap row that has at least one goal planned from it and whose goals are all refused,
+    stopped, parked, ghost or halted (no goal of it still works on it), with the fixed word `gap_goals_stopped`, so a full
+    cap cannot hold the waiting tasks for ever. A row whose goal still plans, runs or has merged is never closed. A row with
+    no goal at all is left alone. Returns the row id, or None. Never raises."""
+    try:
+        ctx = types.SimpleNamespace(root=root)
+        planned = _row_goals(ctx)
+        for row in taskqueue.open_tasks(root):
+            if gapfeed.MARK not in row.title:
+                continue
+            goals = planned.get(row.id, [])
+            if not goals:
+                continue  # a row with no goal at all is left alone
+            words = _row_words(ctx, goals)
+            if any(w not in REPLAN_WORDS and not _goal_halted(ctx, name) for (name, g), w in zip(goals, words)):
+                continue
+            taskqueue.close(root, row.id, when, reason=STALLED_WORD)
+            if say is not None:
+                say(LINE_STALLED % (row.id, STALLED_WORD))
             return row.id
     except Exception:  # noqa: BLE001
         pass
@@ -1603,7 +1656,7 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
         g = gs.read_goal(ctx.root, goal)
         if g["plan"] is None or g["approved"] or g["stopped"]:
             raise Refused(f"Goal {goal} has no plan that waits for approval. Nothing changed.")
-        if ctx.now >= g["plan"]["deadline"]:
+        if gs.plan_now(ctx.root, g, ctx.now) >= g["plan"]["deadline"]:
             raise Refused("This approval timed out and was denied. Nothing changed.")
         guide = g["guide"]
         b, t, model, effort = _pair_checked(ctx, guide, builder, tester, model, effort, tester_model, tester_effort)
@@ -2337,9 +2390,8 @@ def _scrub_words(words: str) -> str:
 
 
 def _claim_ok(ctx, by):
-    """G-0489 (guide G-0367 point 1): umwayi never merges its own pull requests. Every pull request a goal opens says
-    `Owner stop: yes`, and the task record does not keep that line, so the code cannot ask it per pull request. The claim is
-    therefore tied to the caller: `--by panel` only on the panel path (`ctx.panel == panel_merged`, no terminal, the rules
+    """G-0489 (guide G-0367 point 1): the words of a merge claim are tied to the caller (the body line `Owner stop: yes` is not read
+    any more, owner order 2026-12-27; the claim is checked here instead): `--by panel` only on the panel path (`ctx.panel == panel_merged`, no terminal, the rules
     Yes already checked), and `--by owner` only at a terminal. The words are a claim, not a proof."""
     if by is None:
         return
@@ -2604,7 +2656,7 @@ def status_lines(ctx, only=None):
         g = gs.read_goal(ctx.root, goal)
         if g["plan"] and g["plan"]["answer"] is None and not g["approved"] and not g["stopped"]:
             a = gw.Approval("plan", goal, "", g["plan"]["asked"], g["plan"]["deadline"])
-            if ctx.now >= g["plan"]["deadline"]:  # B3: an expired plan is not shown as waiting (G-0010 expired unseen)
+            if gs.plan_now(ctx.root, g, ctx.now) >= g["plan"]["deadline"]:  # B3: an expired plan is not shown as waiting (G-0010 expired unseen)
                 waiting += [f"  Goal {goal} has a plan that EXPIRED unanswered at {_minute_utc(g['plan']['deadline'])}. It can no "
                             f"longer be approved: plan the goal again with umwayi goal start."]
             elif _panel_decides_plan(ctx, goal):  # G-0635: one wording for the panel's state; no approve command for a plan the panel decides

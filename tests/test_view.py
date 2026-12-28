@@ -240,6 +240,8 @@ class World:
         out = {}
         for p in sorted(self.root.rglob("*")):
             rel = p.relative_to(self.root).as_posix()
+            if rel == ".umwayi/crashes" or rel.startswith(".umwayi/crashes/"):  # Q-1784: a crash report is not state
+                continue
             st = os.lstat(p)
             if stat.S_ISLNK(st.st_mode):
                 out[rel] = ("link", os.readlink(p))

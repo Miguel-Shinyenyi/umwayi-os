@@ -29,6 +29,7 @@ RULES = (
     f"      cwd__prefix: {MAC}\n"
     f"      path__prefix: '{MAC}/'  # kept comment\n"
     f"      input_path__prefix: \"{MAC}/sub\"\n"
+    f"      input_filePath__prefix: {MAC}/\n"  # G-0718d (E46-02): OpenCode 2.3.0 names the path field filePath
     "      note__prefix: /Users/example/other\n"
 )
 GENERIC = "version: 1\nrules: []\n"
@@ -109,10 +110,11 @@ class TrackedPersonalFileTests(unittest.TestCase):
         got = self.run_seed(git=Fake())
         wt = str(self.root.resolve()) + "-worktrees"
         out = self.text("rules.yaml")
-        self.assertEqual(got["prefixes"], 3)
+        self.assertEqual(got["prefixes"], 4)
         self.assertIn(f"      cwd__prefix: {wt}\n", out)
         self.assertIn(f"      path__prefix: '{wt}/'  # kept comment\n", out)
         self.assertIn(f'      input_path__prefix: "{wt}/sub"\n', out)
+        self.assertIn(f"      input_filePath__prefix: {wt}/\n", out)  # G-0718d (E46-02)
         self.assertNotIn(MAC, out)
 
     def test_only_the_three_worktree_keys_change(self):
@@ -121,10 +123,40 @@ class TrackedPersonalFileTests(unittest.TestCase):
         before, after = RULES.splitlines(), self.text("rules.yaml").splitlines()
         self.assertEqual(len(before), len(after))
         changed = [i for i, (a, b) in enumerate(zip(before, after)) if a != b]
-        self.assertEqual(len(changed), 3)
+        self.assertEqual(len(changed), 4)
         for i in changed:
             self.assertIn("__prefix:", before[i])
         self.assertIn("      note__prefix: /Users/example/other", after)  # another key with a foreign path stays: not guessed
+
+    def test_the_owner_copy_is_never_written_and_only_the_prefix_keys_of_a_worktree_root_change(self):
+        """G-0719b (guide note 3): the rewrite touches the placed copy only; the source file passed to the seed stays byte for byte."""
+        mac = self.home.parent / "mac"
+        extra = (RULES + f"      cwd__prefix: {MAC.replace('-worktrees', '')}/plain\n"  # a prefix key whose value is no worktree root: not touched
+                 "      tool: [Bash]\n      input_command__prefix: /Users/example/proj-worktrees\n")  # another key with a worktree path: not touched
+        src = put(mac, "rules.yaml", extra)
+        put(mac, "queue.md", "| Q-0001 |\n")
+        before = src.read_bytes()
+        mtime = src.stat().st_mtime_ns
+        seed.plan(mac, "queue.md")  # the upload reads the owner copy
+        put(self.store, "seed/rules.yaml", extra)  # what the upload put in the store (a copy)
+        stored = (self.store / "seed" / "rules.yaml").read_bytes()
+        self.run_seed(git=Fake())
+        self.assertEqual(src.read_bytes(), before)
+        self.assertEqual(src.stat().st_mtime_ns, mtime)
+        self.assertEqual(sorted(p.name for p in mac.iterdir()), ["queue.md", "rules.yaml"])  # no temp file beside it
+        self.assertEqual((self.store / "seed" / "rules.yaml").read_bytes(), stored)  # the store copy is the owner copy too
+        wt = str(self.root.resolve()) + "-worktrees"
+        old, new = extra.splitlines(), self.text("rules.yaml").splitlines()
+        self.assertEqual(len(old), len(new))
+        keys = ("cwd__prefix", "path__prefix", "input_path__prefix", "input_filePath__prefix")
+        for a, b in zip(old, new):
+            if a == b:
+                continue
+            self.assertTrue(any(a.strip().lstrip("- ").startswith(k + ":") for k in keys), a)
+            self.assertIn(MAC, a)
+            self.assertIn(wt, b)
+        self.assertIn("      input_command__prefix: /Users/example/proj-worktrees", new)
+        self.assertIn(f"      cwd__prefix: {MAC.replace('-worktrees', '')}/plain", new)
 
     def test_a_value_that_already_names_this_worktree_root_is_left_alone(self):
         wt = str(self.root.resolve()) + "-worktrees"
@@ -142,7 +174,7 @@ class TrackedPersonalFileTests(unittest.TestCase):
                                              ("update-index", "--skip-worktree", "units.yaml")])
         self.assertEqual(got["hidden"], 2)
         self.assertIn("hidden from git 2", self.lines[-1])
-        self.assertIn("rule paths rewritten 3", self.lines[-1])
+        self.assertIn("rule paths rewritten 4", self.lines[-1])
 
     def test_an_untracked_seed_file_is_not_hidden(self):
         put(self.store, "seed/agents.yaml", "agents: []\n")

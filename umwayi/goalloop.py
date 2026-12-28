@@ -1705,7 +1705,9 @@ def _free_note(ctx, goal, task) -> str:
             r = _RECORD_RESTARTS[key] = _RECORD_RESTARTS.get(key, 0) + 1
             return f" (restart {r} after a record fault or an uncounted end, not counted; it is not one of the {gr.FREE_RESTARTS} free restarts)"
         _RECORD_RESTARTS.pop(key, None)
-        return f" (free restart {min(n, gr.FREE_RESTARTS)} of {gr.FREE_RESTARTS}, not counted)" if n else ""
+        if n >= gr.FREE_RESTARTS:  # G-0717y (E44-14): the free restarts are all used, so the same uncounted end of this try counts (`bound_free_restart`): one rule, one count
+            return f" (the {gr.FREE_RESTARTS} free restarts are used, so this try is counted if it ends the same way)"
+        return f" (free restart {n} of {gr.FREE_RESTARTS}, not counted)" if n else ""
     except Exception:  # noqa: BLE001  a line never stops the loop
         return ""
 
@@ -2023,6 +2025,29 @@ def _mark_ready(ctx, st):
                  "look at it yourself.")
 
 
+EMPTY_CAUSE_WORDS = {
+    "nothing_built": "the builder changed no file of the task and a file the task has to make is not there (no file)",
+    "already_done": "the builder changed no file of the task and every file it lists was already there (no change)",
+}  # E44-36: the task reason `empty` has these two causes
+
+
+def empty_cause(ctx, goal, t) -> str:
+    """E44-36 (e2e44 G-M0143 T-01: `failed (empty)` and nothing else): a sentence that names what was empty, read from the cause the failed
+    try kept (`tries.json`). Empty text for a reason that is not `empty`. Never raises."""
+    try:
+        if t.get("reason") != "empty":
+            return ""
+        from umwayi import handover
+        rows = handover.read_tries(ctx.root, f"{goal}-{t['id']}")
+        word = rows[-1].get("cause") if rows else None
+        said = EMPTY_CAUSE_WORDS.get(word)
+        if said:
+            return f"Empty means: {said}."
+        return "Empty means: no output, no change or no file; the try kept no cause word, so read the goal report for the exit code."
+    except Exception:  # noqa: BLE001  a line never stops the loop
+        return ""
+
+
 def _halt_why(ctx, goal, kept):
     """Muse try 6, step 2 (Q-0553): why a goal with a failed or stopped task stays halted. Names the owner stop, or the
     first queued task and the blocker that holds it (a shared plan file, an unreadable plan, or an earlier task that
@@ -2101,7 +2126,7 @@ def _hand_to_panel(ctx, st):
         for goal, task in gs.with_panel(ctx.root, ctx.now):
             st.note_once(ctx, ("to_panel", goal, task),
                          f"Loop: goal {goal} task {task} waited {gs.SHADOW_WAIT_HOURS} h for an answer (shadow mode, no user). It is not stopped: it goes to the panel "
-                         f"for {gs.PANEL_GRACE_S // 3600} h more (about {gs.PANEL_GRACE_S // 2400} slices), then it is denied as before. "
+                         f"for {gs.PANEL_GRACE_S // 3600} h more (about {gs.PANEL_GRACE_S // 2400} slices). {gs.ASK_RULE_WORDS} "
                          "While its gap row is open or the panel works on it, it is not denied.")
     except Exception:  # noqa: BLE001
         pass
@@ -2148,7 +2173,7 @@ def _end(ctx, goal):
             if any(u["state"] == "queued" and gr.start_past(ctx.root, goal, u["id"])[0] for u in kept):
                 return None  # Muse try 6, step 2 (Q-0553): a later queued task starts past it
             _feed_stuck(ctx, goal, t)
-            return NO, (f"No: goal {goal} task {t['id']} is {t['state']} ({t['reason']}). {_halt_why(ctx, goal, kept)} "
+            return NO, (f"No: goal {goal} task {t['id']} is {t['state']} ({t['reason']}). {empty_cause(ctx, goal, t) + ' ' if t['reason'] == 'empty' else ''}{_halt_why(ctx, goal, kept)} "
                         f"The goal loop ends and starts nothing more. Read it with: umwayi goal report {goal}")
     if kept and all(t["state"] == "merged" for t in kept):
         goalclaim.release(ctx.root, goal)  # G-0352: the claim ends with the goal (a failed delete is ignored)
@@ -2204,7 +2229,7 @@ def _end_all(ctx, st):
             tail = f"Nothing more of goal {goal} starts; the other goals go on. "  # G-0658: it said the same twice and read as a stop of every goal
         st.note_once(ctx, ("halted", goal, t["id"], t["state"], t["reason"]),  # G-0646 (R12): once per slice, not each pass
                      f"Loop: goal {goal} task {t['id']} is {t['state']} ({t['reason']}), so goal {goal} is halted. "
-                     f"{_halt_why(ctx, goal, kept)} {tail}"
+                     f"{empty_cause(ctx, goal, t) + ' ' if t['reason'] == 'empty' else ''}{_halt_why(ctx, goal, kept)} {tail}"
                      f"Read it with: umwayi goal report {goal}")
     _close_stale(ctx, st, set(halted))
     if remains:

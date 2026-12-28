@@ -690,9 +690,9 @@ def own_pr_facts(root: str, number: int) -> dict | None:
     """G-0714d (E40-13, e2e40: umwayi's own pull request 579 was green and clean for 8 minutes and the guide merged it, not the panel): what the panel
     needs to say whether a pull request of the loop is ready to merge, from one read only `gh pr view`: `state` (OPEN, MERGED, CLOSED), `draft`,
     `pending` (how many checks still run or wait), `failed` (how many ended badly), `merge_state` (GitHub's mergeStateStatus, CLEAN when nothing
-    blocks the merge) and `owner_stop` (the first body line says `Owner stop: yes`). None when GitHub could not be asked."""
+    blocks the merge). The body line `Owner stop: yes` is not read (owner order 2026-12-27). None when GitHub could not be asked."""
     try:
-        p = subprocess.run(["gh", "pr", "view", str(number), "--json", "state,isDraft,mergeStateStatus,statusCheckRollup,body"], cwd=root,
+        p = subprocess.run(["gh", "pr", "view", str(number), "--json", "state,isDraft,mergeStateStatus,statusCheckRollup"], cwd=root,
                            capture_output=True, text=True, timeout=120, check=False)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -710,20 +710,17 @@ def own_pr_facts(root: str, number: int) -> dict | None:
     if not pending and checks_not_started(checks):
         pending = len([c for c in checks if c.get("workflowName")])
     return {"state": d.get("state"), "draft": d.get("isDraft") is True, "pending": pending, "failed": failed,
-            "green": checks_green(checks) and d.get("isDraft") is not True, "merge_state": d.get("mergeStateStatus"),
-            "owner_stop": owner_stop_first_line(d.get("body"))}
+            "green": checks_green(checks) and d.get("isDraft") is not True, "merge_state": d.get("mergeStateStatus")}
 
 
 def own_pr_word(facts) -> tuple:
     """G-0714d (E40-13): (`ready`, ``) when a pull request of the loop is open, not a draft, green and clean; (`done`, ``) when it is merged or
-    closed; (`stay`, why) when its first body line says `Owner stop: yes`; else (`wait`, the one phrase why). Pure. The phrase is what the log says
+    closed; else (`wait`, the one phrase why). Pure. The phrase is what the log says
     after `Own PR #N waits: `."""
     if not isinstance(facts, dict):
         return "wait", "GitHub could not be asked"
     if facts.get("state") in ("MERGED", "CLOSED"):
         return "done", ""
-    if facts.get("owner_stop"):
-        return "stay", "its first body line says Owner stop: yes, so it stays for the owner or the guide"
     if facts.get("draft"):
         return "wait", "it is still a draft, not marked ready"
     if facts.get("failed"):
@@ -1021,6 +1018,16 @@ def slow_rank(root, names) -> dict:
         return {}
 
 
+def refused_rank(root, names) -> set:
+    """G-0717z (E44-13): the names of `names` whose judge run was refused by a rule (`rule_refused`) in an earlier slice. Never raises."""
+    try:
+        from umwayi import agentresults
+        before = agentresults.rule_refused_before(root)
+        return {n for n in names if n in before}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 def read_only_names(root, names) -> set:
     """G-0716r: the names of `names` whose agents.yaml row is `read_only: true` (a reader that cannot change the tree). Never raises."""
     try:
@@ -1039,14 +1046,17 @@ def rank_judges(root, members, agent_used) -> tuple:
     try:
         names = [n for n, _p in members]
         slow = slow_rank(root, names)
-        if not slow:
+        refused = refused_rank(root, names)  # G-0717z (E44-13): an agent that a rule refused in an earlier slice sits after every other
+        if not slow and not refused:
             return members, agent_used
         ro = read_only_names(root, names)
-        order = sorted(members, key=lambda m: (slow.get(m[0], 0), m[0] not in ro))
+        order = sorted(members, key=lambda m: (m[0] in refused, slow.get(m[0], 0), m[0] not in ro))
         used = dict(agent_used or {})
         top = max([v for v in used.values() if isinstance(v, int)] or [0])
         for n, c in slow.items():
             used[n] = top + c
+        for n in refused:
+            used[n] = top + 1000 + slow.get(n, 0)
         return order, used
     except Exception:  # noqa: BLE001
         return members, agent_used
@@ -2087,36 +2097,26 @@ def open_prs(root, _run=None) -> list:
     return sorted(out)
 
 
-def owner_stop_first_line(body) -> bool:
-    """True when the first line of a pull request body is `Owner stop: yes`, with an optional sentence after it (the
-    loop's own template writes `Owner stop: yes. ...`). Anything else, including an empty body, is False."""
-    first = (body if isinstance(body, str) else "").splitlines()
-    line = first[0].strip() if first else ""
-    return line == "Owner stop: yes" or line.startswith(("Owner stop: yes ", "Owner stop: yes."))
-
-
-def pr_author_and_stop(root, number: int, _run=None) -> tuple:
-    """(the author login or None, True when the first body line is `Owner stop: yes`). Read only (`gh pr view`).
-    Anything unreadable is (None, False): a pull request is voted on, never sent to the owner on a guess."""
+def pr_author(root, number: int, _run=None):
+    """The author login of a pull request, or None. Read only (`gh pr view`). Anything unreadable is None: a pull request
+    is voted on with the outside builder name, never skipped on a guess. The body is not read (owner order 2026-12-27)."""
     try:
         if _run is None:
-            p = subprocess.run(["gh", "pr", "view", str(number), "--json", "author,body"],
+            p = subprocess.run(["gh", "pr", "view", str(number), "--json", "author"],
                                cwd=root, capture_output=True, text=True, timeout=120, check=False)
         else:
             p = _run(root, number)
     except Exception:  # noqa: BLE001  read only: anything unreadable is voted on, never sent on a guess
-        return None, False
+        return None
     if p.returncode != 0:
-        return None, False
+        return None
     try:
         d = json.loads(p.stdout)
     except ValueError:
-        return None, False
-    if not isinstance(d, dict):
-        return None, False
-    author = d.get("author")
+        return None
+    author = d.get("author") if isinstance(d, dict) else None
     login = author.get("login") if isinstance(author, dict) else None
-    return (login if isinstance(login, str) and login else None, owner_stop_first_line(d.get("body")))
+    return login if isinstance(login, str) and login else None
 
 
 def judges_for_outside(author, names, seed: str, key: str, root) -> panel.Roles:
@@ -2142,7 +2142,7 @@ def judge_outside(root, number: int, names, file=RESULTS, seed=None, run=_code_r
                   environ=None, post=None, votes_file=None, who=None, day_left=None) -> dict | None:
     """One shadow vote on a pull request that is not of a task. The vote and the `would merge` line go to the shadow
     file; nothing is merged here, ever (merging one is the driver's merge lane, behind the owner's switch). A pull
-    request whose body starts with `Owner stop: yes` is never voted on here: the driver sends it to the owner."""
+    request body line `Owner stop: yes` is not read (owner order 2026-12-27: no owner stop in shadow mode)."""
     facts = gh(root, number)
     if facts is None:
         out(f"No: pull request #{number} could not be read. Nothing was judged.")
@@ -2151,7 +2151,7 @@ def judge_outside(root, number: int, names, file=RESULTS, seed=None, run=_code_r
         out(f"Shadow: pull request #{number} is already merged. Nothing was judged.")
         return None
     seed = seed or secrets.token_hex(16)
-    author, _stop = (who or pr_author_and_stop)(root, number)
+    author = (who or pr_author)(root, number)
     builder = author if author else OUTSIDE_BUILDER
     try:
         roles = judges_for_outside(builder, names, seed, f"pr {number}", root)

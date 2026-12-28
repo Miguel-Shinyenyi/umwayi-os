@@ -679,8 +679,8 @@ class Q0582Tests(unittest.TestCase):
 
 class Q0463Tests(unittest.TestCase):
     """Step 5 only: the panel votes on every open pull request, not only the loop's. An outside pull request gets a
-    shadow vote and a `would merge` line, never a merge without the owner's switch; `Owner stop: yes` goes to the
-    owner; one outside pull request per pass after the loop's own, within the day budget."""
+    shadow vote and a `would merge` line, never a merge without the owner's switch; `Owner stop: yes` is not read;
+    one outside pull request per pass after the loop's own, within the day budget."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -768,18 +768,13 @@ class Q0463Tests(unittest.TestCase):
         with self.assertRaises(_panel.PanelError):
             _sh.judges_for_outside("someone", ["a"], "3" * 16, "pr 9", root="root")
 
-    def test_owner_stop_first_line_matches(self):
+    def test_pr_author_reads_only_the_login(self):
         from deploy import shadow as _sh
-        self.assertTrue(_sh.owner_stop_first_line("Owner stop: yes"))
-        self.assertTrue(_sh.owner_stop_first_line("Owner stop: yes. umwayi-os opened this itself."))
-        self.assertFalse(_sh.owner_stop_first_line("Owner stop: no"))
-        self.assertFalse(_sh.owner_stop_first_line(""))
-        self.assertFalse(_sh.owner_stop_first_line("Note.\nOwner stop: yes"))
         import types as _types
         payload = json.dumps({"author": {"login": "me"}, "body": "Owner stop: yes\ntext"})
-        self.assertEqual(_sh.pr_author_and_stop("r", 9, _run=lambda r, n: _types.SimpleNamespace(
-            returncode=0, stdout=payload)), ("me", True))
-        self.assertEqual(_sh.pr_author_and_stop("r", 9, _run=lambda r, n: 1 / 0), (None, False))
+        self.assertEqual(_sh.pr_author("r", 9, _run=lambda r, n: _types.SimpleNamespace(returncode=0, stdout=payload)), "me")
+        self.assertIsNone(_sh.pr_author("r", 9, _run=lambda r, n: 1 / 0))
+        self.assertFalse(hasattr(_sh, "owner_stop_first_line") or hasattr(_sh, "pr_author_and_stop"))
 
     def test_an_outside_pull_request_gets_a_shadow_vote_and_a_would_merge_line(self):
         from deploy import shadow as _sh
@@ -791,12 +786,12 @@ class Q0463Tests(unittest.TestCase):
             return _sh.judge_outside(root, number, names, file,
                                      gh=lambda root, n: dict(facts),
                                      run=self.votes("accept"),
-                                     who=lambda root, n: ("someone", False),
+                                     who=lambda root, n: "someone",
                                      out=self.out.append, environ={})
 
         with mock.patch.object(rootstate, "read", return_value=self.state({}, {})):
             self.assertEqual(self.driver().judge_outside(judge=fake_judge, open_prs=lambda root: [9],
-                                                         who=lambda root, n: ("someone", False),
+                                                         who=lambda root, n: "someone",
                                                          head_of=lambda root, n: "a" * 40,
                                                          running=lambda root, n: False), 1)
         self.assertEqual(voted, [9])
@@ -815,12 +810,12 @@ class Q0463Tests(unittest.TestCase):
             return _sh.judge_outside(root, number, names, file,
                                      gh=lambda root, n: dict(facts),
                                      run=self.votes("reject"),
-                                     who=lambda root, n: ("someone", False),
+                                     who=lambda root, n: "someone",
                                      out=self.out.append, environ={})
 
         with mock.patch.object(rootstate, "read", return_value=self.state({}, {})):
             self.assertEqual(self.driver().judge_outside(judge=fake_judge, open_prs=lambda root: [9],
-                                                         who=lambda root, n: ("someone", False),
+                                                         who=lambda root, n: "someone",
                                                          head_of=lambda root, n: "a" * 40,
                                                          running=lambda root, n: False), 1)
         rows = [json.loads(line) for line in (self.home / driver.SHADOW_FILE).read_text(encoding="utf-8").splitlines()]
@@ -839,7 +834,7 @@ class Q0463Tests(unittest.TestCase):
         d = self.driver()
         with mock.patch.object(rootstate, "read", return_value=state), \
                 mock.patch.object(_sh, "open_prs", lambda root: [8]), \
-                mock.patch.object(_sh, "pr_author_and_stop", lambda root, n: ("someone", False)):
+                mock.patch.object(_sh, "pr_author", lambda root, n: "someone"):
             got = d.judge_new(judge=fake_judge)
         self.assertEqual((got, order), (2, [7, 8]))
 
@@ -856,34 +851,27 @@ class Q0463Tests(unittest.TestCase):
 
         state = self.state({}, {})
         d = self.driver()
-        kw = dict(judge=fake_judge, open_prs=lambda root: [8, 9], who=lambda root, n: ("someone", False),
+        kw = dict(judge=fake_judge, open_prs=lambda root: [8, 9], who=lambda root, n: "someone",
                   head_of=lambda root, n: "h1", running=lambda root, n: False)
         with mock.patch.object(rootstate, "read", return_value=state):
             self.assertEqual((d.judge_outside(**kw), handled), (1, [8]))
             self.assertEqual((d.judge_outside(**kw), handled), (1, [8, 9]))
             self.assertEqual((d.judge_outside(**kw), handled), (0, [8, 9]))
 
-    def test_owner_stop_goes_to_the_owner_once_per_head(self):
+    def test_owner_stop_line_is_not_read_and_the_pull_request_is_judged(self):  # G-0718a (owner order 2026-12-27); old code: sent to the owner, nothing judged
         from deploy import notify as _nt
         self.seagoing()
-        sent = []
+        sent, judged = [], []
         state = self.state({}, {})
         d = self.driver()
-        kw = dict(judge=lambda *a, **kw: {"pr": a[1]}, open_prs=lambda root: [8],
-                  who=lambda root, n: ("someone", True), head_of=lambda root, n: self.heads.get(8, "h1"),
+        kw = dict(judge=lambda *a, **kw: judged.append(a[1]) or {"pr": a[1]}, open_prs=lambda root: [8],
+                  who=lambda root, n: "someone", head_of=lambda root, n: self.heads.get(8, "h1"),
                   running=lambda root, n: False)
         with mock.patch.object(rootstate, "read", return_value=state), \
                 mock.patch.object(_nt, "send", lambda m, env, **kw: sent.append(m)):
             self.assertEqual(d.judge_outside(**kw), 1)
-            self.assertEqual(d.judge_outside(**kw), 0)  # told at this head: nothing more
-            self.assertEqual(len(sent), 1)
-            self.heads[8] = "h2"  # a push: the new head goes to the owner again
-            self.assertEqual(d.judge_outside(**kw), 1)
-            self.assertEqual(len(sent), 2)
-        rows = (self.home / driver.SHADOW_FILE).read_text(encoding="utf-8") if \
-            (self.home / driver.SHADOW_FILE).exists() else ""
-        self.assertNotIn("would_merge", rows)  # no vote was taken, nothing was judged
-        self.assertTrue(any("goes to the owner" in line for line in self.out))
+        self.assertEqual((judged, sent), ([8], []))
+        self.assertFalse(any("Owner stop" in line for line in self.out))
 
     def test_over_cap_judges_nothing_and_lists_nothing(self):
         listed = []
@@ -1489,7 +1477,7 @@ class Q0469Tests(unittest.TestCase):
                               shadow_file=str(shadow_file), votes_file=self.votes, seed="a" * 16,
                               draw=lambda builder, names, seed, key, root=None: roles)
         self.assertEqual(asked, ["j1", "j2"])  # the gate passed: the vote was spent
-        self.assertEqual(got, (panelstep.REFUSED, "shadow_not_enough"))
+        self.assertEqual(got, (panelstep.REFUSED, "gate_asks"))  # G-0717x: no rows are needed after two accepts; the owner's Yes rule is
 
     def test_the_finish_refuses_when_main_moved_inside_the_veto_window(self):
         def boom(*args, **kwargs):

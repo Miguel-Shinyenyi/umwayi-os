@@ -75,6 +75,8 @@ CAUSES = {
     "agent_exit_2": ("failed", "builder"),
     # G-0711b (E38-20): the helper ended with exit 2 because umwayi's own logbook could not be written (`refusalnote.exit_word` says `log_fault`): not the builder's fault
     "log_fault": ("failed", "builder"),
+    # G-0719e (E47-01): a check's own output says the machine had no usable temporary directory: the environment, not the work (a free restart)
+    "check_env_tmp": ("failed", "tests"),
     # F2 of G-0012: a tester or check that exits with a code that is not 0 is named, not reported as the builder
     "tester_exit_2": ("failed", "tester"),
     "tester_exit_nonzero": ("failed", "tester"),
@@ -179,6 +181,34 @@ CAUSES = {
 DENIAL_PHRASES = ("denied", "not permitted", "approval is not available", "approval isn't available", "approval is unavailable",
                   "interactive approval", "permission denied", "not allowed to")
 HELPER_DENIED_TEXT = "the CLI was not allowed to write: it needs an allow flag (owner decision)"
+
+
+# G-0717y (E44-09, e2e44: `the CLI was not allowed to write: it needs an allow flag` named no flag): the write words that `routeplatform.argv` gives each route CLI for a builder.
+# A platform in this table is already started with its flag, so the line says so and names the denial line that matched; a missing flag is then not the cause.
+WRITE_FLAGS = {"codex": "-s workspace-write", "copilot": "--allow-tool=write --allow-tool=shell", "droid": "--auto medium", "vibe": "--auto-approve",
+               "agy": "--mode auto", "antigravity": "--mode auto", "cursor": "--force", "gemini": "--approval-mode yolo", "grok": "--always-approve",
+               "hermes": "--yolo", "kimi": "--yolo"}
+
+
+def denial_line(lines):
+    """The first line of `lines` that holds a word of DENIAL_PHRASES, printable and cut at 160 characters, or None. Pure."""
+    for line in lines or ():
+        text = str(line).replace("\u2019", "'")
+        if any(p in text.lower() for p in DENIAL_PHRASES):
+            return "".join(c if c.isprintable() else " " for c in text.strip())[:160]
+    return None
+
+
+def denied_text(platform, matched=None) -> str:
+    """HELPER_DENIED_TEXT with the exact flag of the platform and the line that matched: `... (codex is started with `-s workspace-write`, so the flag is
+    given; the line that matched: ...)`. A platform with no entry says only the text. Pure."""
+    flag = WRITE_FLAGS.get(platform) if isinstance(platform, str) else None
+    out = HELPER_DENIED_TEXT
+    if flag:
+        out += f" (umwayi starts {platform} with `{flag}` for a builder, so that flag is given)"
+    if matched:
+        out += f"; the line that matched: {matched}"
+    return out
 
 
 def helper_denied(lines) -> bool:

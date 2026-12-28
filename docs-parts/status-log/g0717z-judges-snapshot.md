@@ -1,0 +1,4 @@
+date: 2026-12-27
+pr: 585
+what: G-0717z, seven fixes from e2e43 and e2e44. The half hour snapshot adds the logbook files under the logbook lock (Q-1745). An amendment vote names the codes and reads a reject word or a code off the list as a reject (E44-02). A judge that a rule refused in an earlier slice is drawn last and the end line names the rule and the owner's Yes (E44-13). A damaged session is renamed aside and the record starts a new generation (E44-17). Two guard file rejects send a queue row to the owner at once (E44-18, E44-32). A lease held by an owner shell says so (E44-01). The agent table joins the run ledger (E44-35). Research only: what starts a deployed app container when a run app stops (E44-33), in docs/research-g0717z.md.
+tests: tests/test_g0717z_judges_snapshot.py (16 tests, fixtures fail on main); nearby deploy, panel, session and agent result modules run one at a time.

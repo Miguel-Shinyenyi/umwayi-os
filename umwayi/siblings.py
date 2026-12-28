@@ -9,7 +9,7 @@ This module is pure: selection and words only. It starts no process, reads no ne
 - `groups(failing, tests, read)`: for each failing test module, the other test modules that share its helper module (a `tests/**` file that is not a
   test) or the quoted outcome words of its assertions. A cause group is one helper or one set of words.
 - `fix_lines(groups)`: the lines of the fix packet that tell the builder to fix every cause group before the single push.
-- `line(ran, total, left)`: the one report line of a nearby run."""
+- `line(pinned, ran, batches)`: the one report line of a nearby run."""
 
 from __future__ import annotations
 
@@ -27,7 +27,8 @@ _ASSERT = re.compile(r"assert\w*\(.*|self\.fail\(.*")
 _COMMON = frozenset("return import assert False True None self class which would should there their these those about after before string "
                     "number value values result results output because without within during where while print format".split())
 
-LINE_RAN = "Nearby tests: {n} of {m} candidate modules ran, {k} left out (cap)"
+LINE_RAN = "Nearby tests: pinned {m}, ran {n}, left out {k}, batches {b}"
+LINE_SECONDS = " in {s} s"  # Q-1769: the seconds the batches took, so a time cap that cut the run shows
 
 
 def words(diff, limit=MAX_WORDS) -> list:
@@ -168,9 +169,13 @@ def fix_lines(grouped) -> list:
     return lines
 
 
-def line(ran, total, left) -> str:
-    """`Nearby tests: N of M candidate modules ran, K left out (cap)`."""
-    return LINE_RAN.format(n=int(ran), m=int(total), k=max(0, int(left)))
+def line(pinned, ran, batches, seconds=None) -> str:
+    """G-0717y (E44-06, E44-08): `Nearby tests: pinned M, ran N, left out K, batches B`. M is the modules the run selected, N the modules of the
+    batches that finished, K is M minus N (left out by the cap or by the time), B the batches that finished. The numbers add up: M = N + K.
+    Q-1769: with `seconds` the line ends `in S s` (whole seconds the batches took), so a run cut by the time cap shows."""
+    pinned, ran = max(0, int(pinned)), max(0, int(ran))
+    out = LINE_RAN.format(m=pinned, n=min(ran, pinned), k=max(0, pinned - ran), b=max(0, int(batches)))
+    return out + (LINE_SECONDS.format(s=max(0, int(round(float(seconds))))) if seconds is not None else "")
 
 
 def batches(modules, size) -> list:

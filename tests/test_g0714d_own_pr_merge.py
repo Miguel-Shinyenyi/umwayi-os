@@ -35,10 +35,8 @@ class OwnPrWord(unittest.TestCase):
         self.assertEqual(shadow.own_pr_word(facts(state="MERGED"))[0], "done")
         self.assertEqual(shadow.own_pr_word(None)[0], "wait")
 
-    def test_owner_stop_on_the_first_body_line_stays_for_the_owner(self):
-        word, why = shadow.own_pr_word(facts(owner_stop=True))
-        self.assertEqual(word, "stay")
-        self.assertIn("Owner stop: yes", why)
+    def test_owner_stop_on_the_first_body_line_is_not_read(self):  # G-0718a (owner order 2026-12-27): old code: `stay`
+        self.assertEqual(shadow.own_pr_word(facts(owner_stop=True)), ("ready", ""))
 
 
 class OwnPrPass(base.Case):
@@ -77,11 +75,11 @@ class OwnPrPass(base.Case):
         self.assertLessEqual(self.clock, 90.0)
         self.assertTrue(any("Own PR #579 waits: CI pending 2 check(s)" in x for x in self.out), self.out)
 
-    def test_an_owner_stop_pull_request_is_left_with_one_line(self):
+    def test_an_owner_stop_line_does_not_hold_the_pull_request_back(self):  # G-0718a: old code: left with one line, nothing asked
         d, read = self.lane([facts(owner_stop=True)])
         d.own_pr_pass(facts_of=read)
-        self.assertEqual(self.asked, [])
-        self.assertTrue(any("Own PR #579 waits" in x and "Owner stop: yes" in x for x in self.out), self.out)
+        self.assertEqual(self.asked[:2], ["judge", "merge"], self.asked)
+        self.assertFalse(any("Owner stop" in x for x in self.out), self.out)
 
     def test_the_review_lane_reads_a_passed_over_pull_request_when_its_checks_end(self):
         d = self.driver(slice_s=3600)

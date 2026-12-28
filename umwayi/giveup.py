@@ -31,7 +31,7 @@ EXIT_LINE = ("If a restriction above blocks the stated task, do not stop at it: 
 LINE_NO_TRIED = "Options: %s says cannot with no Tried line or no Need line, asked once more in the same try."
 LINE_FOUND = "Options: Tried and Need found (need: %s)."
 LINE_UNSHOWN = "Options: %s still shows no Tried and Need after the one re-ask: recorded as self_limit_unshown, the try is not failed."
-LINE_BRIEF = "Brief: restriction %s carries the exit path NEED:"
+LINE_BRIEF = "Brief: restriction %s carries the exit path: a line `NEED: read PATH` or `NEED: ask WHAT`, which the panel answers."  # G-0717y (E44-19): the old line ended at `NEED:` and read as cut; the prompt always held the whole EXIT_LINE
 LINE_GRANT = "Need: %s asked read of %s, panel granted read only for this run"
 LINE_ROUTE = "Need: %s asked %s, routed to %s"
 LINE_QUESTION = "Need: %s asked %s, filed question %s"
@@ -131,6 +131,23 @@ def is_secret(text) -> bool:
     return isinstance(text, str) and _SECRET_PATH.search(text) is not None
 
 
+_ASSIGN = re.compile(r"^\s*(?:export\s+)?[A-Za-z_][\w.\-]*\s*[=:]\s*(.*)$")
+_NUMBER = re.compile(r"^[-+]?\d+(?:\.\d+)?$")
+_PATHISH = re.compile(r"^(?:\.{0,2}/|~/)?[\w.\-]+(?:/[\w.\-]+)+/?$|^(?:\.{1,2}/|/)[\w.\-/]*$")
+
+
+def assignment_unsafe(line) -> bool:
+    """Q-1743: a `KEY=value`, `KEY: value` or `KEY = value` line whose value is not a path or a number. A short value like
+    `db=abc` has no secret shape, so the line is dropped whole (gitleaks and detect-secrets also match a key name plus a value)."""
+    m = _ASSIGN.match(line or "")
+    if not m:
+        return False
+    value = m.group(1).strip().strip("\"'")
+    if value == "":
+        return False
+    return not (_NUMBER.match(value) or _PATHISH.match(value))
+
+
 def read_grant(root, rel) -> str:
     """The text of the granted file for the re-ask: scrubbed with the scribe line filter (a key shaped line is dropped whole), capped.
     Empty when the file cannot be read. Pure read."""
@@ -142,7 +159,7 @@ def read_grant(root, rel) -> str:
     out = []
     for line in data.splitlines()[:GRANT_MAX_LINES]:
         got = scribe.clean_line(line, root)
-        if got is not None:
+        if got is not None and not assignment_unsafe(got):
             out.append(got)
     return "\n".join(out)
 

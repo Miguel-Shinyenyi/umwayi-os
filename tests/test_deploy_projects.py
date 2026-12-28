@@ -61,7 +61,8 @@ class FileTests(unittest.TestCase):
         self.assertTrue(pj.find(pj.parse(text(SELF, dict(GOOD, panel=["a", "b", "c"], panel_approves=True))), "toy").panel_approves)
         with self.assertRaises(pj.ProjectsError):
             pj.parse(text(SELF, dict(GOOD, panel_approves=True)))
-        self.assertFalse(any(p.panel_merges for p in pj.load()))  # the real file never lets the panel merge
+        self.assertTrue(pj.find(pj.load(), "self").panel_merges)  # the owner, 2026-12-27: the self project lets the panel merge (rules gate and veto window still apply)
+        self.assertFalse(any(p.panel_merges for p in pj.load() if p.id != "self"))  # no other project does
         mine = pj.find(pj.load(), "self")  # the owner, 2026-12-20 (G-0369): the self project seats a panel that approves plans
         self.assertTrue(mine.panel_approves and len(mine.panel) >= 2)
         five = pj.find(pj.parse(text(SELF, dict(GOOD, panel=["a", "b", "c", "d", "e"]))), "toy")  # more than one agent of a helper

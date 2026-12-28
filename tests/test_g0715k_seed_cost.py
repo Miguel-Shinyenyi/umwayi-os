@@ -238,7 +238,7 @@ class TopCost(unittest.TestCase):
 
     def test_the_top_cost_is_its_own_line_after_the_spend_line(self):
         said = []
-        fake = NS(p=NS(id="p"), out=said.append, mono=lambda: 10, _slice_from_mono=0, _end_said=False)
+        fake = NS(p=NS(id="p"), out=said.append, mono=lambda: 10, _slice_from_mono=0, _end_said=False, ask_clock_mark=lambda *a, **k: None)
         fake.spent_line = lambda minutes: "Slice spent: 1 runs."
         fake.top_cost_line = lambda: "Top 1 cost (settled, measured first, then declared): x."
         fake.run_table_lines = lambda: []

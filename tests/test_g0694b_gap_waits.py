@@ -2,6 +2,7 @@
 waiter merged into one row Q-M0204 that goal creation never planned; 11 gap rows parked after 8 passes before goal creation reached them; the same
 lines said again every pass). Real code in planted roots (the Deadlock fixture); only the clock, the task read of a waiter and the judges are stood in.
 Each test fails on the code before G-0694b."""
+import os
 from unittest import mock
 
 from tests.test_g0641_gap_deadlock import Deadlock
@@ -11,7 +12,16 @@ from umwayi import gapfeed, goal as gl, taskqueue
 T0 = 1_800_000_000
 
 
-class Jam(Deadlock):
+class DeadlockFixed(Deadlock):
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ)  # the driver sets UMWAYI_CLAIM=1, and a claim needs a remote
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("UMWAYI_CLAIM", None)
+
+
+class Jam(DeadlockFixed):
     def old_waiter(self, goal="G-M0111", reason="failed_builder", passes=1):
         """A waiter older than every other, recorded as waiting for a free row."""
         with mock.patch.object(gapfeed.time, "time", return_value=1000):
@@ -41,7 +51,7 @@ class Jam(Deadlock):
             self.assertIsNotNone(gapfeed.feed_failed(self.root, "G-M0111", "T-01", "builder", False, self.when))
 
 
-class Merged(Deadlock):
+class Merged(DeadlockFixed):
     def test_the_merged_blocked_row_is_a_row_of_every_module_and_comes_first(self):  # S3-02: Q-M0204 never moved
         fill(self.root, self.when, 1)
         row, _ = taskqueue.add_row(self.root, "task", "G-M0127 T-01 %s: free a held gap row, or plan the wait as a task, so this task no longer waits"
@@ -60,7 +70,7 @@ class Merged(Deadlock):
         self.assertEqual(len([x for x in said if "already asks" in x]), 1, said)
 
 
-class Aging(Deadlock):
+class Aging(DeadlockFixed):
     def sweep(self, now):
         said = []
         gl.park_stale_rows(gl.make_ctx(self.root, out=said.append, now=now))

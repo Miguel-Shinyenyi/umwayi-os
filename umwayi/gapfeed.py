@@ -483,6 +483,8 @@ def feed(root, goal, task, reason, facts, when):
         text = title(goal, task, word)
         if closed_gap(root, text):
             return None  # G-0503: this gap went round goal creation and the row is closed (done or discarded): it is not fed again
+        if word in RULE_BLOCK_WORDS and rule_block_row_exists(root, goal, task, word):
+            return None  # G-0717y (E44-15): the other producer of the row of a refused call has fed it already
         if (is_full(root) or older_waiter(root, goal, task, word)) and taskqueue.find_open(root, "task", text) is None:
             return None
         row, added = taskqueue.add_row(root, "task", text, gate_detail(root, goal, task) if cause == "agent_cannot_be_gated" else stuck_detail(root, goal, task, word), when, True)
@@ -744,6 +746,24 @@ def feed_self_limit(root, goal, task, when, tried, need, existed):
 
 
 RULE_BLOCK_WORD = "rule_blocks_tool"
+RULE_BLOCK_WORDS = ("tool_blocked_by_rule", RULE_BLOCK_WORD)  # G-0717y (E44-15): the two producers of the gap row of one refused call; one of them is enough
+
+
+def rule_block_row_exists(root, goal, task, own_word) -> bool:
+    """G-0717y (E44-15, e2e44: one refusal of G-M0119 T-01 filed Q-M0454 (`tool_blocked_by_rule`, the free restart path) and 2.5 minutes later Q-M0455
+    (`rule_blocks_tool`, the wait path)): True when the other producer already has a row (open or closed) for this goal and task. One row per refused call.
+    Reads only; an unreadable queue says False (the old behaviour: the row is fed). Never raises."""
+    try:
+        for word in RULE_BLOCK_WORDS:
+            if word == own_word:
+                continue
+            text = ("%s %s %s: plan how this task gets the tool a rule blocks, without changing the rule" % (goal, task, RULE_BLOCK_WORD)
+                    if word == RULE_BLOCK_WORD else title(goal, task, word))
+            if taskqueue.find_open(root, "task", text) is not None or closed_gap(root, text):
+                return True
+    except Exception:  # noqa: BLE001
+        return False
+    return False
 
 
 def feed_rule_block(root, goal, task, when):
@@ -755,7 +775,7 @@ def feed_rule_block(root, goal, task, when):
         if not (isinstance(goal, str) and _ID[0].match(goal) and isinstance(task, str) and _ID[1].match(task)):
             return None
         text = "%s %s %s: plan how this task gets the tool a rule blocks, without changing the rule" % (goal, task, RULE_BLOCK_WORD)
-        if len(text) > taskqueue.MAX_TITLE or "|" in text or MARK in text or closed_gap(root, text):
+        if len(text) > taskqueue.MAX_TITLE or "|" in text or MARK in text or closed_gap(root, text) or rule_block_row_exists(root, goal, task, RULE_BLOCK_WORD):
             return None
         row, added = taskqueue.add_row(root, "task", text, "Plan this gap as a task. Answering this queue item starts nothing.", when, True)
         if added:
@@ -994,7 +1014,7 @@ STALE_FILE = ".umwayi/gap-stale.json"
 ROUNDS_BEFORE_PARK = 3
 ROUND_S = 600  # the same number as `roundloop.ROUND_WAIT_S` (a test pins it); this module imports no roundloop
 OLD_ROW_S = 86400  # G-0677r (e2e32): a row first seen a day ago that still shows no work is parked at once, not after three rounds of this slice
-PARK_WORDS = ("gap_goal_missing", "gap_goal_halted", "gap_no_progress")
+PARK_WORDS = ("gap_goal_missing", "gap_goal_halted", "gap_no_progress", "gap_wait_cycle")  # G-M0137: gap_wait_cycle closes a row whose own goal waits for a free row
 LINE_PARKED = "Gap row %s parked (%s): no progress for %d min over %d passes, so its slot is free. The row stays listed as closed and is not fed again."
 # G-0686b (e2e34 R1-15, R1-17, R3-03: five rows held every slot for 19 passes, because `LEASE_S` of 3600 s is longer than a slice of about 2500 s and a
 # plan made anywhere reset the rounds): a pass is counted too. A pass is at least PASS_S s after the last counted one (the sweep runs once for each

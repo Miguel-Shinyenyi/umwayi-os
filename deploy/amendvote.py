@@ -11,11 +11,12 @@ Refusals exit 2 with the fixed sentence; usage errors exit 64. Nothing is writte
 """
 from __future__ import annotations
 
+import json
 import secrets as _secrets
 import sys
 from pathlib import Path
 
-from deploy import judgelog, judgeslice, notify, shadow
+from deploy import judgelog, judgeprime, judgeslice, notify, shadow
 from umwayi import amend, needsyou, panel, panelbackup
 from umwayi.errors import UmwayiError
 
@@ -34,6 +35,51 @@ def breaker_open(root) -> bool:
         return judgeslice.was_said(root, BREAKER_KEY)
     except Exception:  # noqa: BLE001
         return False
+
+
+LINE_READ = "Amendment {aid}: judge {agent} gave no well formed verdict line, read as reject ({how})."
+LINE_PROMPT = ("Codes you may use: " + ", ".join(panel.CODES) + ". An accept has exactly the code ok. A reject uses only these codes. "
+               "Always end with one verdict line, even when unsure.")  # G-0717z (E44-02): the old prompt named no codes, so a judge that wrote its own code gave a line the parser threw away
+
+
+def prompt_for(record: dict, nonce: str) -> str:
+    """G-0717z (E44-02, e2e44: A-0015, A-0016, A-0017 had no verdict from any judge that ran 25 to 48 s): the amendment prompt is the one of `amend._judge_prompt`
+    (kept: its last line holds the nonce) behind the same top lines the queue and plan votes carry: the verdict line is asked for at the top and the codes it may use are named."""
+    return "\n".join([judgeprime.TOP_LINE, LINE_PROMPT, amend._judge_prompt(record, nonce)])
+
+
+def salvage(text, nonce: str, agent: str = "", aid: str = "", out=None):
+    """G-0717z (E44-02): a reply with no well formed verdict line, read the way the queue vote reads it (`panel.parse_lenient`). Returns the text to count:
+    the reply itself when it has a verdict line, a made verdict line of a REJECT when the line names reject with a code that is not on the list, or when a
+    reject word stands at the start or the end of the reply, and the reply unchanged (no verdict, so the judge is silent and a seat sits in) when it only
+    reads as an accept or reads as neither: a word is never an accept (`panel.read_accept`). Never raises."""
+    try:
+        if panel.parse_verdict(text, nonce) is not None or not isinstance(text, str):
+            return text
+        how, codes, line = "", [], ""
+        for _n, body in panel.tag_lines(text, nonce)[0][:1]:
+            try:
+                data = json.loads(body)
+            except ValueError:
+                data = None
+            if isinstance(data, dict) and data.get("verdict") == panel.REJECT:
+                named = [c for c in (data.get("codes") or []) if isinstance(c, str) and c in panel.CODES and c != "ok"]
+                how, codes = "its own code", named[:5] or ["unclear"]
+                line = data.get("line") if isinstance(data.get("line"), str) and data.get("line").strip() else "reject, code not on the list"
+        if not how:
+            v, got = panel.parse_lenient(text, nonce)
+            if got == "read" and v.verdict == panel.REJECT:
+                how, codes, line = "its words", list(v.codes), v.line
+        if not how:
+            return text
+        made = f"{panel.TAG} {nonce} " + json.dumps({"verdict": panel.REJECT, "codes": codes, "line": " ".join(line.split())[:panel.MAX_LINE]})
+        if panel.parse_verdict(made, nonce) is None:
+            return text
+        if out is not None:
+            out(LINE_READ.format(aid=aid, agent=agent, how=how))
+        return made
+    except Exception:  # noqa: BLE001
+        return text
 
 
 USAGE = ("usage: python3 -m deploy.amendvote ROOT AID --author NAME --panel A B C [--seed HEX] "
@@ -97,9 +143,13 @@ def _collect(root, aid, author, names, roles, ask, shadow_mode, out) -> tuple:
     stops on the circuit breaker (`SILENT_ROUNDS_STOP`) when whole rounds bring no verdict."""
     subject = f"amend {aid}"
     nonce = _secrets.token_hex(8)
-    prompt = amend._judge_prompt(amend.show(root, aid), nonce)
+    prompt = prompt_for(amend.show(root, aid), nonce)
     judges = list(roles.judges)
-    texts = [ask(str(root), name, prompt) for name in judges]
+
+    def asked(name):
+        return salvage(ask(str(root), name, prompt), nonce, name, aid, out)
+
+    texts = [asked(name) for name in judges]
     if shadow_mode:
         seen, twice, empty = set(judges), False, 0
         for _round in range(needsyou.MAX_RESEATS + 1):  # G-0706b: a silent seat is replaced by another model of the roster, as the other panel votes do
@@ -120,7 +170,7 @@ def _collect(root, aid, author, names, roles, ask, shadow_mode, out) -> tuple:
             twice = twice or any(n in seen for n in new if n not in judges)  # G-0716w (E43-24, Q-1735): one agent seated twice in one vote
             seen.update(new)
             judges = new
-            texts = [ask(str(root), name, prompt) for name in judges]
+            texts = [asked(name) for name in judges]
         if twice:
             try:
                 judgeslice.tally(root, "twice")

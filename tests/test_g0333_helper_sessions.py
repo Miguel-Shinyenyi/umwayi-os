@@ -498,6 +498,14 @@ class RunAgentBusyTests(Base):
         self.assertEqual(result.code, 0)
         self.assertEqual(result.lines[0], "Session: helper c is busy with another role, so helper d took this run.")
 
+    def test_a_helper_whose_cli_is_switched_off_is_never_the_redirect_target(self):  # G-0717y (E44-05)
+        with hs.use(self.root, "c", "claude-code", environ=self.env, home=self.home):
+            with self.m.patch.object(hs, "project_key", lambda root, environ=None: "proj-a"), \
+                    self.m.patch.dict(os.environ, {"UMWAYI_CLI_MUSE": "0"}):
+                result = self.run_c(["d"])
+        self.assertNotIn("d", [n for n, _ in self.started])  # d is a Muse agent: nothing started under its name, so the ledger never names it
+        self.assertEqual(result.code, 2)
+
     def test_a_busy_helper_with_no_other_free_is_not_started_with_the_fixed_line_and_exit_2(self):
         with hs.use(self.root, "c", "claude-code", environ=self.env, home=self.home):
             result = self.run_c([])

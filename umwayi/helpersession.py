@@ -252,6 +252,74 @@ def is_stale(root, agent_name: str, platform=None) -> bool:
         return False
 
 
+CORRUPT_FOLDERS = {"copilot": ".copilot/session-state"}  # G-0717z: where a helper CLI keeps one folder per session id (names only; a platform not listed has no folder to move)
+LINE_REPAIRED = "Session: %s was damaged (session_corrupt), moved aside as %s; the next run starts a new session."
+LINE_REPAIR_NONE = "Session: %s was damaged (session_corrupt); no record of it was found, so the next run starts a new session."
+
+
+def _inside_session_folder(base: Path, folder: str, name: str) -> bool:
+    """G-0718a: True when `base/folder/name` is a real folder (no link) whose parent is the platform's own session directory, itself no link, and
+    that directory lies under `base`. `name` is one plain name: no separator, no `..`, no leading dot. Nothing outside the session directory can be
+    renamed. Pure reads."""
+    try:
+        if not isinstance(name, str) or not name or name in (".", "..") or name.startswith(".") or "/" in name or "\\" in name or "\0" in name:
+            return False
+        parent = base / folder
+        for part in [parent, *[p for p in parent.parents if p != p.parent and base in p.parents]]:
+            if part.is_symlink():
+                return False  # a link anywhere between the home and the session directory
+        src = parent / name
+        if src.is_symlink() or not src.is_dir():
+            return False
+        return src.resolve().parent == parent.resolve() and base.resolve() in parent.resolve().parents
+    except (OSError, ValueError):
+        return False
+
+
+def _aside(path: Path, today: str) -> Path | None:
+    """Rename `path` to `NAME.aside-DATE` (then `-2`, `-3`) beside it. Never overwrites, never deletes. None when it cannot be moved."""
+    for n in range(1, 50):
+        target = path.with_name(f"{path.name}.aside-{today}" + ("" if n == 1 else f"-{n}"))
+        if target.exists() or target.is_symlink():
+            continue
+        try:
+            os.rename(path, target)
+            return target
+        except OSError:
+            return None
+    return None
+
+
+def repair_corrupt(root, agent_name: str, platform=None, home=None, today=None) -> str:
+    """G-0717z (E44-17, repeat of E42-12 and E42-56: u-copilot `Session ... was found but could not be loaded`, never mended): after a run that ended on
+    `session_corrupt`, the session is not tried again. The helper's record moves to the next generation (a new id, no resume, count 0), and the
+    session folder the old id names under the CLI's own folder (`CORRUPT_FOLDERS`) is renamed to `ID.aside-DATE` beside it. Nothing is deleted. Returns
+    the one line to print, "" when the platform has no session here. Never raises."""
+    try:
+        key = session_name(agent_name, platform)
+        record = read_record(root, key)
+        day = today or time.strftime("%Y-%m-%d", time.gmtime())
+        if record is None:
+            return LINE_REPAIR_NONE % key
+        generation = record["generation"]
+        old = record.get("cli_id") if isinstance(record.get("cli_id"), str) and _UUID_RE.fullmatch(record.get("cli_id") or "") \
+            else helper_session_id(record["project"], key, generation)
+        moved = ""
+        folder = CORRUPT_FOLDERS.get(str(platform or record.get("platform")))
+        base = Path(home) if home is not None else Path(os.environ.get("HOME") or Path.home())
+        if folder and _inside_session_folder(base, folder, old):  # G-0718a (guide G-0412 note 5): one folder, in the named platform's session directory only
+            src = base / folder / old
+            target = _aside(src, day)
+            moved = f"{target.name} (the old name was {old})" if target else ""
+        fresh = {k: record[k] for k in _KEYS if k in record}
+        fresh["generation"], fresh["count"] = generation + 1, 0
+        if not _write_record(root, key, fresh):
+            return LINE_REPAIR_NONE % key
+        return LINE_REPAIRED % (key, moved or "the record only; the CLI's folder was not found")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def set_oriented(root, agent_name: str, size: int, platform=None, given=None) -> bool:
     """Write `oriented` (the date and the size, nothing else) into the record and clear the stale marker. False when there is no
     record to write into or it could not be written."""
