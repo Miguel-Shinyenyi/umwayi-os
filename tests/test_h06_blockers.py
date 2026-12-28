@@ -185,8 +185,8 @@ class Item3Checks(unittest.TestCase):
         for state, want in (("CLOSED", False), ("MERGED", False), ("OPEN", True)):
             d = {"number": 5, "state": state, "isDraft": True, "mergeStateStatus": "CLEAN", "statusCheckRollup": rollup}
             out = subprocess.CompletedProcess([], 0, json.dumps(d), "")
-            with mock.patch.object(subprocess, "run", return_value=out) as run:
-                one = shadow.ci_running("/r", 5)
+            with mock.patch.object(shadow, "ci_running", ghbatch._ORIG_CI_RUNNING), mock.patch.object(subprocess, "run", return_value=out) as run:
+                one = shadow.ci_running("/r", 5)  # the real reader, whatever an earlier test of the same process left on `shadow`
             self.assertIn("state", run.call_args[0][0][-1])  # the field is asked for
             self.assertEqual(one, want, state)  # old code: True for a closed draft
             self.assertEqual(ghbatch.ci_running_from(d), one, state)  # the batch and the single read stay equal

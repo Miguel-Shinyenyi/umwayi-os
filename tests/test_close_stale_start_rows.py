@@ -20,13 +20,13 @@ class CloseStaleStartRowsTests(cs.CmdCase):
     def seed(self, text, kind="decision"):
         return taskqueue.add(self.root, kind, text, "Read it.", self.when).id
 
-    def run_start(self, spawn=None, scripts=None):
+    def run_start(self, spawn=None, scripts=None, budget=20):
         """`goal start` with a good plan by default; `spawn` wraps the fake agent's spawn. Returns the exit code."""
         del self.out[:]
         c = self.ctx([{"steps": [cs.plan_line()], "spend": 5}] if scripts is None else scripts)
         if spawn is not None:
             c.env_kw["spawn"] = spawn(self.children.spawn)
-        return cs.gl.dispatch(c, cs.ARGS["start"](cs.GOAL_TEXT, "claude-guide", 20))
+        return cs.gl.dispatch(c, cs.ARGS["start"](cs.GOAL_TEXT, "claude-guide", budget))  # Q-1822: the same text, guide and budget after a refused run is the same goal
 
     def next_goal(self):
         """Make goal G-0001 so that rows of an earlier goal can be seeded and the next run is G-0002."""
@@ -71,7 +71,7 @@ class CloseStaleStartRowsTests(cs.CmdCase):
         row = taskqueue.list_rows(self.root, status="open")[0]
         self.assertEqual(row.title, title("G-0001"))
         (self.root / "rules.yaml").write_text(good, encoding="utf-8")
-        self.assertEqual(self.run_start(), 0, self.err)
+        self.assertEqual(self.run_start(budget=21), 0, self.err)  # another budget: a later goal, not the retry of G-0001 (Q-1822)
         self.assertEqual(self.status_of(row.id), "open")
 
     def test_other_rows_stay_byte_for_byte(self):
@@ -136,7 +136,7 @@ class CloseStaleStartRowsTests(cs.CmdCase):
                 row = self.seed(title(f"G-{number:04d}", "seeded"))  # a row of the goal this run makes
                 before = self.line_of(row)
                 refuse()
-                self.assertEqual(self.run_start(), 3, self.err)
+                self.assertEqual(self.run_start(budget=18 + number), 3, self.err)  # a budget of its own, so each refused run is a new goal (Q-1822 reuses one for the same budget)
                 self.assertEqual(gs.list_goals(self.root)[-1], f"G-{number:04d}")
                 self.assertEqual(self.children.started(), 0)
                 self.assertEqual(self.line_of(row), before)

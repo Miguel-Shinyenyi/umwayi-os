@@ -1188,11 +1188,12 @@ class TesterTests(StartCase):
         self.result(goal, out, "failed", "rejected", 2, 3)
 
     def test_the_guide_is_unclear_or_prints_nothing(self):
-        for steps in (rs.check_steps("unclear"), [{"print": "hmm"}]):
+        # Q-1833: an answer that cannot be read is asked once more (4 runs: builder, tester, guide, guide again); a plain unclear verdict is read, so it is not
+        for steps, started in ((rs.check_steps("unclear"), 3), ([{"print": "hmm"}], 4)):
             with self.subTest(steps=str(steps)[:40]):
                 self.setUp()
                 goal, out = self.go({"steps": rs.tester_steps()}, {"steps": steps})
-                self.result(goal, out, "needs owner", "unclear", 3, 3)
+                self.result(goal, out, "needs owner", "unclear", 3, started)
 
     def test_the_guide_cannot_accept_what_the_supervisor_refused(self):
         goal, out = self.go({"steps": rs.tester_steps()}, {"steps": rs.check_steps()},
