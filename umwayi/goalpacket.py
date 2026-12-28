@@ -410,6 +410,15 @@ CHECK_MODULE = "check_module_missing"
 _CHECK_MODULE = re.compile(r"python3?\s+-m\s+unittest\s+(?:-\w+\s+)*(tests?(?:\.\w+)+)")
 
 
+def check_modules(text):
+    """G-0720b: the test modules (`tests.x.y`) that one check sentence runs with `python3 -m unittest`, in order, once each. Pure."""
+    out = []
+    for m in _CHECK_MODULE.finditer(text if isinstance(text, str) else ""):
+        if m.group(1) not in out:
+            out.append(m.group(1))
+    return out
+
+
 def check_module_problem(checks, files, earlier, file_size):
     """None, or the first module (`tests.x.y`) that a check of `checks` runs with `python3 -m unittest` and that is not
     found: `tests/x/y.py` (or a package `tests/x/y/__init__.py`) is not a regular file of the repo (`file_size(path)` is

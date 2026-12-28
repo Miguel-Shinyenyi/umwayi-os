@@ -356,6 +356,18 @@ class PruneHome(Scratch):
         self.assertFalse(old.exists() or (self.goal() / "T-01.outside").exists())
         self.assertTrue(keep.exists() and task.exists())
 
+    def test_crash_files_older_than_thirty_days_go_and_a_new_one_stays(self):  # G-0720a, guide note 6
+        crashes = self.root / ".umwayi" / "crashes"
+        old = self.make(crashes / "20261001T101010Z-123.txt", 400, 40)
+        new = self.make(crashes / "20261220T101010Z-124.txt", 400, 2)
+        other = self.make(crashes / "notes.md", 400, 90)  # not a crash file name: never touched
+        total = prune.run_home(self.root, self.home, self.out.append, now=self.now, environ={"MODAL_IS_REMOTE": "1"})
+        self.assertEqual(total, 400)
+        self.assertEqual(self.out, ["Prune: removed 1 files 0.0 MB (400 bytes) of kind crashes"])
+        self.assertFalse(old.exists())
+        self.assertTrue(new.exists() and other.exists())
+        self.assertEqual(len(prune.plan_crashes(self.root, self.now, {"UMWAYI_PRUNE_CRASH_DAYS": "1"})), 1)
+
     def test_docker_is_skipped_in_the_modal_container_and_where_there_is_none(self):
         calls = []
         self.assertEqual(prune.run_docker(self.out.append, {"MODAL_IS_REMOTE": "1"}, runner=calls.append), 0)

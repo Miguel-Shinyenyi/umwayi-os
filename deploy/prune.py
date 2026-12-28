@@ -6,6 +6,8 @@ Kinds (the only ones):
              so a file this old belongs to a helper session nobody resumed. Emulates a log rotation: age is the rule, not size.
   snapshots  snapshot files of `<store>` beyond the newest KEEP (3), with their checksum files, and leftover `.tmp` files older than a day.
   outside    `T-NN.outside*.patch` files (and the folder of the same name) of `<root>/.umwayi/goals/G-*` older than UMWAYI_PRUNE_PATCH_DAYS days (14).
+  crashes    `*.txt` files of `<root>/.umwayi/crashes` (the frames `umwayi/cli.py` saves, mode 0600) older than UMWAYI_PRUNE_CRASH_DAYS days (30,
+             like the panel backups).
   docker     `docker image prune -f` (dangling images) and `docker builder prune -f --filter until=168h` (build cache older than a week), only on a
              host that has docker and is not the Modal container (`MODAL_IS_REMOTE`); skipped silently otherwise. The only subprocess here.
 Never touched: a login (anything under `snapshot.LOGIN_PATHS` that is not a session path, any name with auth, credential, token or secret in it), a
@@ -26,8 +28,10 @@ from pathlib import Path
 ENV = "UMWAYI_PRUNE"
 SESSION_DAYS_ENV = "UMWAYI_PRUNE_SESSION_DAYS"
 PATCH_DAYS_ENV = "UMWAYI_PRUNE_PATCH_DAYS"
+CRASH_DAYS_ENV = "UMWAYI_PRUNE_CRASH_DAYS"
 SESSION_DAYS = 30
 PATCH_DAYS = 14
+CRASH_DAYS = 30
 KEEP_SNAPSHOTS = 3
 TMP_DAYS = 1
 MAX_REMOVE = 5000  # files in one pass of one kind: the step is bounded, the rest waits for the next slice
@@ -38,6 +42,7 @@ LINE_TOTAL = "Pruned: %s MB"
 _SNAP = re.compile(r"snap-(\d{8})\.tar(?:\.sha256)?")
 _SECRET = re.compile(r"(?i)auth|credential|token|secret|password|\.pem$|\.key$")
 _PATCH = re.compile(r"T-\d{2,3}\.outside(?:-\d+)?\.patch")
+_CRASH = re.compile(r"\d{8}T\d{6}Z-\d+\.txt")
 _GOAL = re.compile(r"G-[A-Za-z0-9]{3,12}")
 
 
@@ -156,6 +161,28 @@ def plan_outside(root, now=None, environ=None) -> list:
     return out[:MAX_REMOVE]
 
 
+def plan_crashes(root, now=None, environ=None) -> list:
+    """The crash files (`<UTC>-<pid>.txt`) of `<root>/.umwayi/crashes` older than the crash days (G-0720a, guide note 6)."""
+    top = Path(root) / ".umwayi" / "crashes"
+    cutoff = (time.time() if now is None else now) - _days(environ, CRASH_DAYS_ENV, CRASH_DAYS) * 86400
+    out = []
+    if not top.is_dir() or top.is_symlink():
+        return out
+    try:
+        names = sorted(os.listdir(top))
+    except OSError:
+        return out
+    for name in names:
+        path = top / name
+        try:
+            st = os.lstat(path)
+        except OSError:
+            continue
+        if _CRASH.fullmatch(name) and os.path.isfile(path) and not os.path.islink(path) and st.st_mtime < cutoff:
+            out.append((str(path), st.st_size))
+    return out[:MAX_REMOVE]
+
+
 def _remove(items) -> tuple:
     """Remove each `(path, bytes)`; `(files, bytes)` of what was removed. A fault on one path leaves it and goes on."""
     files = total = 0
@@ -270,6 +297,7 @@ def run_home(root, home, out, now=None, environ=None) -> int:
     total = 0
     try:
         total += run_kind("outside", plan_outside(root, now, environ), out)
+        total += run_kind("crashes", plan_crashes(root, now, environ), out)
         total += run_docker(out, environ)
     except Exception:  # noqa: BLE001
         pass

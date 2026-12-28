@@ -2,6 +2,8 @@
 (`check_env_tmp`), not a failed try. Real code in planted roots, as tests/test_g0711b_t2.py."""
 from __future__ import annotations
 
+from unittest import mock
+
 from tests.goal import runsupport as rs
 from tests.goal.test_fix_try_runner import FixCase, fix_builder
 from umwayi import goalfix as gf, goallog, goalpacket as gp, goalrun as gr
@@ -25,7 +27,16 @@ class Words(FixCase):
         self.assertEqual(gp.reason_for("check_env_tmp"), ("failed", "tests"))
 
 
+PROVEN = (True, "check_env_tmp proven: the rerun with a fresh TMPDIR failed again with the same phrase (exit 1).")  # G-0720b: the rerun is stubbed
+
+
 class FreeRestart(FixCase):
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(gr, "env_tmp_proof", return_value=PROVEN)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def env_try(self, goal, n):
         return self.fix(goal, [{"steps": fix_builder(n), "spend": 1}, {"steps": env_steps(), "spend": 1}])
 

@@ -347,8 +347,7 @@ def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int,
                   else "Video: none, videos are off in units.yaml." if not video
                   else "Video: none, the builder wrote no usable story to make it from." if told is None
                   else "Video: none, a word on screen is not allowed in a video.")
-    body = [anyproject.header_for(project, header), "", say(project, "Owner stop: yes. umwayi-os opened this pull request itself. The owner merges it, or the panel under the "
-            "owner's rule for merges; the goal loop never does."),
+    body = [anyproject.header_for(project, header), "", say(project, "Owner stop: yes. umwayi-os opened this pull request itself. Note for the guide: only the story check in CI reads the Owner stop line; no merge step reads it, and the merge follows the panel rules in docs/panel.md."),
             video_line,
             *([closes] if closes else []),
             "Limits and honesty: the tester and the guide are AI helpers; their pass is not a proof. Cooperative today.", "",
