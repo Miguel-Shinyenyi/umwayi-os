@@ -467,7 +467,10 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0720c_panel_ci_packet.py` | `umwayi.json` |
 | `tests/test_g0721a_next_branch.py` | `umwayi.json` |
 | `tests/test_g0721b_blocker_release.py` | `umwayi.json` |
+| `tests/test_g0722c_deploy_midnight.py` | `.github` |
 | `tests/test_g0723a_finish_mode.py` | `umwayi.json` |
+| `tests/test_g0724a_merge_record.py` | `umwayi.json` |
+| `tests/test_g0724b_judges.py` | `umwayi.json` |
 | `tests/test_g0728_blocked_aged.py` | `umwayi.json` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_gm0259_wait_cycle.py` | `umwayi.json` |

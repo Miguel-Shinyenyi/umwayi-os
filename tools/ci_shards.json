@@ -3492,10 +3492,50 @@
    "seconds": 6.1,
    "shard": 8
   },
+  "tests/test_g0722a_scan_inefficient.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 2
+  },
+  "tests/test_g0722b_code_map_v2.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 1
+  },
+  "tests/test_g0722c_deploy_midnight.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 3
+  },
   "tests/test_g0723a_finish_mode.py": {
    "estimated": true,
    "seconds": 6.1,
    "shard": 5
+  },
+  "tests/test_g0724a_merge_record.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 4
+  },
+  "tests/test_g0724b_judges.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 7
+  },
+  "tests/test_g0724c_seats.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 6
+  },
+  "tests/test_g0724d_task_retries.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 8
+  },
+  "tests/test_g0724e_snapshot.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 9
   },
   "tests/test_g0728_blocked_aged.py": {
    "estimated": true,
