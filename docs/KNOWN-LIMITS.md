@@ -4990,3 +4990,9 @@ But a refusal word introduced later outside that table, for example a new unders
 umwayi/goalrun.py, would again fail the entry write with the same error as before this change. The fix then is to put
 the word in the table it belongs to, not to widen the pattern again. As before, any invented plain word of three to
 twelve letters is still accepted, because that open shape was kept so old entries and tests keep reading.
+
+## auditor-row-title
+
+### 576. Audit rows show one cause or reason for each failed task
+
+The audit row shows one value per failed task: its cause when one is recorded, otherwise its recorded reason. It does not print both values when both are present, and it lists at most four failed tasks per goal before the rest are left out of the title.
