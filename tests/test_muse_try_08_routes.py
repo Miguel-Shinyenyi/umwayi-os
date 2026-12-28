@@ -99,6 +99,14 @@ def make_ctx(testcase, admin_emails=ADMIN_EMAILS, static=None):
     return ctx, store, admin, user, other
 
 
+def alter_middle(token):
+    """Q-1835: a token with one character of the middle of its signature changed. A middle character carries 6 bits of the mac, so the
+    decoded bytes always differ (the last character carries only 4)."""
+    head, mac = token.rsplit(".", 1)
+    at = len(mac) // 2
+    return head + "." + mac[:at] + ("B" if mac[at] != "B" else "C") + mac[at + 1:]
+
+
 def cookie_for(uid, now=NOW):
     return "session=" + accountauth.make_session(uid, KEY, now)
 
@@ -299,10 +307,22 @@ class RefusalTests(unittest.TestCase):
         status, _, _, parsed = call(ctx, "GET", "/api/me", headers={"cookie": "session=" + old})
         self.assertEqual(status, 401)
         good = accountauth.make_session(user["id"], KEY, NOW)
-        bad = good[:-2] + ("aa" if not good.endswith("aa") else "bb")
+        bad = alter_middle(good)
         status, _, _, parsed = call(ctx, "GET", "/api/me", headers={"cookie": "session=" + bad})
         self.assertEqual(status, 401)
         self.assertEqual(parsed, {"error": accountauth.AUTH_REFUSED})
+
+    def test_changing_the_last_two_characters_can_leave_the_signature_unchanged(self):
+        # Q-1835: the last character of a 43 character base64 signature carries 4 bits of the 32 byte mac and 2 padding bits, so some
+        # swaps of the last two characters decode to the same bytes and the old test read 200 for them (about 3 in 4096 tokens).
+        # This id is one such case; `alter_middle` never decodes to the same bytes.
+        token = accountauth.make_session("0000000000000019", KEY, NOW)
+        self.assertTrue(token.endswith("aY"))
+        same = token[:-2] + "aa"
+        self.assertNotEqual(same, token)
+        self.assertEqual(accountauth.read_session(same, KEY, NOW), "0000000000000019")
+        with self.assertRaises(accountauth.AuthRefused):
+            accountauth.read_session(alter_middle(token), KEY, NOW)
 
     def test_signin_with_a_bad_token_is_401(self):
         ctx, store, admin, user, other = make_ctx(self)
