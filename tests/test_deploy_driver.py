@@ -783,6 +783,28 @@ class ShadowTests(Case):
         self.assertEqual((go(), asked), (1, [7, 9, 7]))
         self.assertEqual(d._merge_asked()["9"], self.heads.get(9, d._merge_asked()["9"]))  # the other refusal stands
 
+    def test_a_refusal_for_another_reason_does_not_read_github_for_its_checks(self):
+        # n02 (guide note 1): PR 598 changed a test that pinned "9 was refused for another reason: GitHub is not read"; this keeps that pin
+        from deploy import panelstep
+        from umwayi import goalstate as gs
+        project = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True)
+        self.run_shadow(project)
+        asked, reads = [], []
+        words = {7: (panelstep.REFUSED, "ci_not_green"), 9: (panelstep.REFUSED, "guard_list")}
+        d = self.driver(project)
+
+        def is_green(root, number):
+            reads.append(number)
+            return False
+
+        def go():
+            with mock.patch.object(rootstate, "read", return_value=self.panel_state()), \
+                    mock.patch.object(gs, "read_goal", return_value={"builder": "b", "guide": "a"}):
+                return d.merge_judged(merge=lambda root, number, *a, **kw: asked.append(number) or words[number], green=is_green)
+
+        self.assertEqual((go(), asked), (2, [7, 9]))
+        self.assertEqual((go(), asked, reads), (0, [7, 9], [7]))  # only the red checks of 7 are read again; 9 was refused for another reason
+
     def test_a_refusal_for_red_checks_that_turned_green_is_work_for_the_panel(self):
         d = self.driver(dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_merges=True))
         for why, green, stands in (("ci_not_green", False, True), ("ci_not_green", True, False), ("ci_not_green", None, True),

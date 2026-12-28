@@ -4200,7 +4200,13 @@ class Driver:
                     self.out(f"Project {self.p.id}: the panel's work on pull request #{number} met "
                              f"{type(e).__name__}. The next pull request is looked at in this same pass.")
                     continue
-            return handled or self.merge_outside(merge=merge, finish=finish, green=green, running=running)
+            # Q-1870: a pass that only refused still looks at the outside pull requests; a fault there keeps `handled`
+            try:
+                outside = self.merge_outside(merge=merge, finish=finish, green=green, running=running)
+            except Exception as e:  # noqa: BLE001
+                self.out(f"Project {self.p.id}: the outside pull request step met {type(e).__name__}.")
+                outside = 0
+            return handled or outside
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel's merge step could not be asked.")
         return 0

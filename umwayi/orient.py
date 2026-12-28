@@ -261,6 +261,33 @@ def _slice_files(root):
     return _SLICE_CACHE[stamp]
 
 
+_MAP_BUILT = set()
+
+
+def ensure_map(root, say=None, environ=None, build=None) -> bool:
+    """Q-1839: the slice reads only a recorded map, and on Modal nobody ran `umwayi map build`, so the slice had nothing. The first time a
+    run asks for a slice in this process, the map of the root is built (the same `codemap.build` and file as `umwayi map build`, from
+    the tracked files, no network) and written. One line says it. A fault is said as one line with its type and changes nothing. True
+    when a map was written."""
+    key = str(root)
+    if key in _MAP_BUILT or _slice_cap(environ) == 0 or (environ if environ is not None else os.environ).get(ENV_OFF) == "0":
+        return False
+    _MAP_BUILT.add(key)
+    try:
+        from umwayi.fsutil import atomic_write
+        record = (build or codemap.build)(root)
+        path = codemap.record_path(root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(path, codemap.dumps(record).encode("utf-8"))
+        if say:
+            say("Code map: built %d files for the task slice." % sum(len(a.get("files", [])) for a in record["areas"]))
+        return True
+    except Exception as e:  # noqa: BLE001
+        if say:
+            say("Code map: could not be built for the task slice (%s)." % type(e).__name__)
+        return False
+
+
 def task_slice(root, files, environ=None) -> str:
     """G-0416 (owner, 2026-12-28: the code map says what files do and how they interact, and a loop gets it): for the files a task
     names (a name that ends with / is a folder: its files in the map), the purpose line, `imports` and `imported_by` at depth 1, from
