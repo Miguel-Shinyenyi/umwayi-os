@@ -1716,8 +1716,12 @@ class Driver:
         wait for that time. Never raises."""
         try:
             stop = askclock.mark(self.root, self.now())
+            if start:
+                self._ask_stop = stop
             if start and stop:
                 self.out(f"Project {self.p.id}: {askclock.line(stop)}")
+                if askclock.cap_line(stop):  # G-0719b
+                    self.out(f"Project {self.p.id}: {askclock.cap_line(stop)}")
         except Exception:  # noqa: BLE001  a clock file never stops a slice
             pass
 
@@ -1821,6 +1825,9 @@ class Driver:
             return
         self._end_said = True
         self.ask_clock_mark()
+        asked = askclock.end_line(getattr(self, "_ask_stop", None))  # G-0719b: the paused time in the end lines
+        if asked:
+            self.out(f"Project {self.p.id}: {asked}")
         line = self.spent_line(self.mono() - getattr(self, "_slice_from_mono", self.mono()))  # G-0702f (E36-52): one spend line at the end of the slice
         down = "" if line else self.ledger_down_words()  # G-0716w (E43-20, Q-1734): an unreadable ledger is said, never an empty place
         if line:

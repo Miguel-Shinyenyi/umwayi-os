@@ -19,6 +19,9 @@ FILE = "ask-clock.json"
 GAP_MIN_S = 3600  # a stretch longer than the longest `keep` pause (3600 s) with no mark is a stop, not a pause between two rounds
 KEEP_S = 8 * 24 * 3600  # a stop older than this can no longer lie inside an ask window; it is dropped
 MAX_GAPS = 64
+MAX_PAUSE_S = 24 * 3600  # G-0719b: ONE stop holds an ask for at most this long; a dead run cannot keep an ask open for days (see docs/research-g0719b.md)
+CAP_LINE = "Ask clock: the stop of %s h is counted for %s h only (cap of one pause), so the asks wait no longer for it."
+END_LINE = "Ask clock: paused %s at the start of this slice, held for the asks."
 LINE = "Ask clock: no slice ran for %s h %s min (%s to %s), so the waits of the asks are held for that time."
 
 
@@ -71,7 +74,7 @@ def paused_s(root, start, until) -> int:
         spans = list(st["gaps"])
         if st["last"] is not None and until - st["last"] > GAP_MIN_S:
             spans.append([st["last"], until])  # the open stop: no slice has started since
-        return sum(max(0, min(b, until) - max(a, start)) for a, b in spans)
+        return sum(max(0, min(b, until, a + MAX_PAUSE_S) - max(a, start)) for a, b in spans)  # a stop counts for its first MAX_PAUSE_S only
     except Exception:  # noqa: BLE001
         return 0
 
@@ -88,3 +91,20 @@ def line(stop) -> str:
     secs = b - a
     f = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d %H:%M")  # noqa: E731
     return LINE % (secs // 3600, secs % 3600 // 60, f(a), f(b))
+
+
+def _words(secs: int) -> str:
+    return f"{secs // 3600} h" if secs >= 3600 else f"{secs // 60} min"
+
+
+def cap_line(stop):
+    """G-0719b: a line when the stop was longer than the cap (the cap bites), else ''."""
+    secs = stop[1] - stop[0]
+    return CAP_LINE % (secs // 3600, MAX_PAUSE_S // 3600) if secs > MAX_PAUSE_S else ""
+
+
+def end_line(stop) -> str:
+    """G-0719b: the slice END line: the paused time of the stop found at the start of this slice (minutes under an hour; capped), else ''."""
+    if not stop:
+        return ""
+    return END_LINE % _words(min(stop[1] - stop[0], MAX_PAUSE_S))
