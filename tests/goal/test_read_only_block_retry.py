@@ -9,7 +9,9 @@ command word of the call.
 """
 
 import json
+import os
 import unittest
+from unittest import mock
 
 from tests.goal import cmdsupport as cs
 from tests.goal import runsupport as rs
@@ -64,9 +66,19 @@ class ReadOnlyBlockWordsTests(unittest.TestCase):
         self.assertFalse(gf.read_only_repeated([{"kind": "state", "data": {}}], BLOCK_LS))
 
 
+def no_claim(case):
+    """The driver sets UMWAYI_CLAIM=1 in its own environment; these tests run their own fake world, with no remote."""
+    patcher = mock.patch.dict(os.environ)
+    patcher.start()
+    case.addCleanup(patcher.stop)
+    os.environ.pop("UMWAYI_CLAIM", None)
+    os.environ.pop("UMWAYI_QUEUE_SIDE", None)
+
+
 class ReadOnlyRetryTests(rs.RunCase):
     def setUp(self):
         super().setUp()
+        no_claim(self)
         (self.root / "rules.yaml").write_text(RULES, encoding="utf-8")
 
     def ctx(self):
@@ -186,6 +198,7 @@ class ReadOnlyRetryTests(rs.RunCase):
 class LoopStartsTheFixTryTests(cs.CmdCase):
     def setUp(self):
         super().setUp()
+        no_claim(self)
         (self.root / "rules.yaml").write_text(RULES, encoding="utf-8")
 
     def test_the_loop_starts_one_fix_try_by_itself_after_a_read_only_block(self):
