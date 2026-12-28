@@ -931,11 +931,48 @@ def park_stale_rows(ctx) -> list:
             except (UmwayiError, OSError):
                 continue
             parked.append(row.id)
+            gapfeed.parked_note(ctx.root, row.id, state[0])  # Q-1877: queue.md keeps no reason, so the word is kept for the release
             ctx.say(gapfeed.LINE_PARKED % (row.id, state[0], minutes, passes))
         gapfeed.stale_forget(ctx.root, {r.id for r in taskqueue.open_tasks(ctx.root)})
     except Exception:  # noqa: BLE001  the sweep is a help
         pass
     return parked
+
+
+def release_parked_rows(ctx) -> list:
+    """Q-1877 (e2e51: gap rows parked `gap_goal_halted` stayed closed after their goal had a task running again, while the failed task of
+    the row waited for a gap row that was never fed). A row parked with `gap_goal_halted` goes back to open, once, when the goal it names
+    is no longer failed (approved, not stopped, not all tasks ended badly) and the task it names still waits (failed or needs owner). A dead letter queue does
+    the same on redrive: the item returns when its cause is gone. Returns the ids released. Never raises."""
+    released = []
+    try:
+        ids = gapfeed.parked_releasable(ctx.root)
+        if not ids or len(taskqueue.open_tasks(ctx.root)) >= gapfeed.MAX_OPEN:
+            return released
+        for row in taskqueue.list_rows(ctx.root, "closed", "task"):
+            if row.id not in ids or gapfeed.MARK not in row.title or row.answer:
+                continue
+            if len(taskqueue.open_tasks(ctx.root)) + len(released) >= gapfeed.MAX_OPEN:
+                break
+            pair = _row_task(row)
+            if pair is None:
+                continue
+            origin, task = pair
+            try:
+                if _goal_halted(ctx, origin) or gs.read_task(ctx.root, origin, task)["state"] not in ("failed", "needs owner"):
+                    continue
+                g = gs.read_goal(ctx.root, origin)
+                if not g["approved"] or g["stopped"]:
+                    continue
+                taskqueue.reopen(ctx.root, row.id, ctx.when, reason="goal no longer failed")
+            except (UmwayiError, OSError, KeyError, TypeError, ValueError):
+                continue
+            gapfeed.parked_released(ctx.root, row.id)
+            released.append(row.id)
+            ctx.say(gapfeed.LINE_RELEASED % (row.id, origin, task))
+    except Exception:  # noqa: BLE001  the sweep is a help
+        pass
+    return released
 
 
 def _row_task(row):
@@ -1241,6 +1278,7 @@ def free_held_rows(ctx) -> None:
         _next_row(ctx, sweep=True)
     except Exception:  # noqa: BLE001  the sweep is a help; planning goes on as before
         pass
+    release_parked_rows(ctx)  # Q-1877: a row parked while its goal was halted comes back when the goal is no longer failed
     park_stale_rows(ctx)  # G-0666d: a row with no change for ROUNDS_BEFORE_PARK rounds frees its slot (dead letter)
     park_aged_rows(ctx)  # G-0711b (E38-53): and a row that waited ROW_SLICES slices, or whose task merged
 

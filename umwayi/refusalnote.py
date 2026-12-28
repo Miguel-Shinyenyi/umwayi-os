@@ -82,6 +82,42 @@ def exit_word(code, tail, usage=False) -> str:
     return "unknown_exit_2"
 
 
+# Q-1879 (e2e51 lines 391 to 393, 402, 415: exit 2 after 695 s of vibe-build, the line listed three guessed causes and an own `Session:` line as the helper's last
+# line): once `exit_word` has a word, the fixed words below say that real cause, not the list of guesses in EXIT_WORDS. Fixed words only.
+WHY_WORDS = {
+    "broker_lost": "the broker ended before the run did",
+    "guard_stop": "a guard file changed during the run",
+    "check_gap": "tool calls ran without a check entry",
+    "timeout": "the run was stopped after its timeout",
+    "budget_stop": "the run passed its budget or met the credit stop",
+    "payment_required": "the helper asked for a payment method",
+    "usage_limit": "a usage limit of the helper",
+    "sign_in": "the helper is not signed in",
+    "hook_not_confirmed": "the layer 9 hook was not confirmed",
+    "log_fault": "umwayi could not write its own logbook",
+    "not_started": "the helper was not started",
+    "unknown_exit_2": "no line of umwayi or of the helper names the cause",
+}
+OWN_LINE_PREFIXES = ("Budget:", "Session:")  # umwayi's own lines in the helper's output: a budget footer and an orientation note, never a cause
+
+
+def own_line(text) -> bool:
+    """Q-1879: True for a line that umwayi itself printed into the helper's output (`Budget: ...`, `Session: ...`)."""
+    return isinstance(text, str) and text.lstrip().startswith(OWN_LINE_PREFIXES)
+
+
+def why_words(why) -> str | None:
+    """Q-1879: the fixed words of one exit cause word (`exit_word`), or None. `helper_exit_N` and `helper_signal_N` say the helper's own code."""
+    if not isinstance(why, str):
+        return None
+    if why in WHY_WORDS:
+        return WHY_WORDS[why]
+    m = re.fullmatch(r"helper_(exit|signal)_(\d{1,3})", why)
+    if m:
+        return f"the helper itself ended with {'exit code' if m.group(1) == 'exit' else 'signal'} {m.group(2)}"
+    return None
+
+
 EXIT_CAUSE_LINE = "%s helper exit cause %s"  # the private why file line; `goal report` reads it back by this form
 _CAUSE_RX = re.compile(r"^\S+ (?:builder|tester|check) helper exit cause ([a-z0-9_]{1,40})$")
 
@@ -99,6 +135,8 @@ def describe(agent, platform, word, exit_code=None, last=None, detail=None, why=
     cause = [f"{word}: {detail}" if detail else str(word)]
     if isinstance(exit_code, int) and not isinstance(exit_code, bool):
         said = exit_words(plat, exit_code)
+        if exit_code == 2 and why_words(why):
+            said = why_words(why)  # Q-1879: the real cause, not the list of guesses of EXIT_WORDS
         cause.append(f"exit code {exit_code}" + (f" ({said})" if said else ""))
     if isinstance(why, str) and re.fullmatch(r"[a-z0-9_]{1,40}", why):
         cause.append(f"exit cause: {why}")

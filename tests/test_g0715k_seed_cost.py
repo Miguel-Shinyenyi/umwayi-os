@@ -118,7 +118,8 @@ class RunFake(Scratch):
 
     def fake_run(self, lines):
         said, events = [], []
-        fake = NS(root=str(self.root), goal="G-1", task="T-01", said=said, events=events)
+        fake = NS(root=str(self.root), goal="G-1", task="T-01", said=said, events=events,
+                  fix_started=True, try_done=False, origin=("failed", "builder"))  # Q-1876: a fix try of a failed task keeps its state, so the line says not counted
         fake.say = said.append
         fake.keep_why = lambda x: said.extend(x)
         fake.agent_of = lambda role: "u-bedrock-aider-qwen-next"
