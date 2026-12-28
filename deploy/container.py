@@ -3041,7 +3041,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
             out(f"project {project.id}: model rows step failed, the slice goes on.")
         if judge_on:  # G-0417: after the rows, in the share the slice kept for it
             try:
-                judge_probe_phase(project, on_volume, which, out, slice_s, now, begun, counts, turn, seen, cwd, rows_phase, sessions_on, cwd_root=cwd)
+                judge_probe_phase(project, on_volume, which, out, slice_s, now, begun, counts, turn, seen, cwd, rows_phase, sessions_on, cwd_root=cwd, root=root)
             except Exception:  # noqa: BLE001
                 out(f"project {project.id}: judge probe step failed, the slice goes on.")
         if only and switches_acp_on(environ):  # G-0423: after the judge probe: can OpenCode take a session back with session/load?
@@ -3068,7 +3068,7 @@ def judgeprobe_share() -> int:
     return judgeprobe.SHARE
 
 
-def judge_probe_phase(project, on_volume, which, out, slice_s, now, begun, counts, turn, seen, cwd, rows_phase, sessions_on, cwd_root=None) -> dict:
+def judge_probe_phase(project, on_volume, which, out, slice_s, now, begun, counts, turn, seen, cwd, rows_phase, sessions_on, cwd_root=None, root=None) -> dict:
     """G-0417: the judge probe of an only-this run (`deploy/judgeprobe.py`). One fresh turn per helper that can judge, as the project user,
     through the session probe's own `turn` (a plain turn: exit 0 answers). The helper's kept session is never read or written: no
     `helpersession` is used here. A helper whose session probe did not work is named and not asked. Requests are counted apart in
@@ -3095,7 +3095,11 @@ def judge_probe_phase(project, on_volume, which, out, slice_s, now, begun, count
     rows_phase[0] = True  # the turn cap of the session probe is for the session turns only; this probe has its own
     try:
         left = max(judgeprobe.TURN_S, slice_s - int(now() - begun) - 30)
-        got = judgeprobe.step(out, present, found_of, argv_of, ask, now, left, prompt, unfit=unfit)
+        record = None
+        if root is not None:  # G-0724c: the outcome per helper is kept for the slice, the draw of a read only seat reads it
+            from umwayi import roleseats
+            record = lambda cli, kind, word: roleseats.probe_note(root, cli, kind, word)  # noqa: E731
+        got = judgeprobe.step(out, present, found_of, argv_of, ask, now, left, prompt, unfit=unfit, record=record)
     finally:
         counts["judge_turns"] = counts["turns"] - before
         counts["turns"] = before

@@ -170,6 +170,8 @@ class InSliceTests(Base):
             for base, _dirs, files in os.walk(root):
                 for name in files:
                     path = os.path.join(base, name)
+                    if name == "judge-probe.json":  # G-0724c: the probe's own record of its outcomes; only the kept sessions must stay as they were
+                        continue
                     with open(path, "rb") as fh:
                         into[path] = fh.read()
         real = container.judge_probe_phase
