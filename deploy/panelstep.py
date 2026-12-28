@@ -479,7 +479,8 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
                                                                 seed, draw=draw, day_left=day_left,
                                                                 diff_paths=facts.get("paths"),
                                                                 plan_files=scope,
-                                                                pr_info=shadow.pr_info_text(root, facts, goal, task if goal_tasks is None else None))  # G-0724b (Q-1811)
+                                                                pr_info=shadow.pr_info_text(root, facts, goal, task if goal_tasks is None else None),
+                                                                out=out)  # G-0724b (Q-1811); Q-1888 says the one re-ask
     if kept:
         out(f"Panel: the vote on pull request #{number} was kept for this head. No judge was asked again.")
     conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],

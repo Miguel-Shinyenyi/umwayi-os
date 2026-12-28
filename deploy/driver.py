@@ -4611,7 +4611,7 @@ class Driver:
         if say:
             said = self.__dict__.setdefault("_closed_said", set())
             for number, got in sorted(gone.items()):
-                if got == "CLOSED" and number not in said:
+                if got == "CLOSED" and number not in said and self._said_once(("closed", number)):  # Note 7: also once for each slice, not each pass
                     said.add(number)
                     self.out(f"Panel: pull request #{number} is closed, so it is passed over; its task waits for the loop.")
         return {k: v for k, v in pulls.items() if v not in gone}
