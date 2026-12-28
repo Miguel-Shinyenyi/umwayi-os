@@ -31,6 +31,9 @@ reported or queued again. Never a finding: the never amendable list of step 1, o
 Unused is a guess: the scan only reports it until the owner turns scan_fixes on, and every unused finding
 says the guess is a guess.
 
+Inefficient code (G-0722a, owner order 2026-12-28): five fixed rules, I1 poll, I2 serial slow calls, I3 repeated
+read, I4 flat floor, I5 pass count wait. Each finding is a candidate, and a line with the comment `scan: ok` silences it.
+
 Standard library only. No helper output is kept: every line of the report is counted or read by code.
 """
 
@@ -787,6 +790,443 @@ def find_uncalled(root, budget: Budget, today: str, out=None) -> list:
     return out_findings
 
 
+# --------------------------------------------------------------------------------------------- inefficient
+
+# G-0722a (owner order 2026-12-28): the inefficiency sweep. Fixed code rules only: no helper, no network, no
+# subprocess. Each finding is a candidate for a person to judge, like unused code. A line that carries the
+# comment `scan: ok` is silenced (as a lint `noqa`), on the flagged line or on the header line of its loop.
+OK_MARKER = "scan: ok"
+INEFF_NOTE = ("Inefficient is a candidate, not a verdict: a fixed code rule found the shape and a person judges it. "
+              "A line that carries the comment `scan: ok` is never reported.")
+INEFF_RULES = ("I1", "I2", "I3", "I4", "I5")
+# I2: the slow calls of this repo, read from its code on 2026-12-28 (grep, not memory): the judge and helper asks
+# (`_ask`, `ask`), the vote calls (`vote`, `vote_at`, `vote_node`), the gh and git wrappers (`_gh`, `_git`) and
+# `urlopen`. A loop that makes one of them one after the other, with no pool in its function, is a candidate.
+SLOW_CALLS = ("urlopen", "_gh", "_ask", "ask", "vote", "vote_at", "vote_node", "judge", "checks_still_run",
+              "ci_running", "own_pr_facts")
+# (`_git` is not in the table: a local git call takes milliseconds. `judge` counts only as a bare name, a judge
+# callable that is passed in, or as `shadow.judge`: `signincheck.judge` and its likes are pure code.)
+# (`own_pr_word` is pure code over the facts: it is not slow. The slow read in `own_pr_word(read(...))` is reached
+# through the alias `read = ... own_pr_facts`, which `_slow_aliases` follows.)
+POOL_WORDS = ("ThreadPoolExecutor", "ProcessPoolExecutor", "concurrent", "futures", "votepool", "threading", "Thread")
+# I4: a flat time floor that gates the start of work: BUILD_MIN_S, MIN_BUILD_START_S, *_FLOOR, *_FLOOR_S, *_MIN_S.
+FLOOR_RX = re.compile(r"^(?:BUILD_MIN_S|MIN_BUILD_START_S|[A-Z][A-Z0-9_]*_FLOOR(?:_S)?|[A-Z][A-Z0-9_]*_MIN_S)$")
+CHANGER_WORDS = ("sleep", "wait", "run", "sweep", "spawn", "popen", "system", "exec", "call", "check_", "start", "poll")
+RETRY_RX = re.compile(r"RETR|TRIES|ATTEMPT|READS|BACKOFF|INTERVAL", re.IGNORECASE)
+LEFT_RX = re.compile(r"left|remain|deadline|stop|share|budget", re.IGNORECASE)
+DOUBLE_PREFIXES = ("fake", "_fake", "stub", "_stub", "mock", "_mock", "test", "_test", "dummy")
+DOUBLE_CLASSES = ("Fake", "_Fake", "Stub", "Mock", "Dummy", "Test")
+
+
+def _is_double_file(rel: str) -> bool:
+    name = Path(rel).name
+    return (_is_test_rel(rel) or name == "conftest.py" or "fake" in name.lower() or "/tests/" in "/" + rel)
+
+
+def _own_nodes(nodes):
+    """Every node under `nodes` in order, without entering a nested def, class or lambda (they are scopes of
+    their own)."""
+    stack = [n for n in reversed(list(nodes))
+             if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))]
+    while stack:
+        node = stack.pop()
+        yield node
+        for child in reversed(list(ast.iter_child_nodes(node))):
+            if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                stack.append(child)
+
+
+def _scopes(tree):
+    """[(qualified name, body nodes, pooled, node)] of the module and every def below it, skipping the test
+    doubles: a def named fake*, stub*, mock*, test* and a class named Fake*, Stub*, Mock*, Dummy*, Test*. `pooled`
+    is True when the def or an enclosing def names a pool or a thread."""
+    out = [("<module>", list(tree.body), False, tree)]
+
+    def pooled_in(node) -> bool:
+        for n in ast.walk(node):
+            ident = n.id if isinstance(n, ast.Name) else n.attr if isinstance(n, ast.Attribute) else None
+            if ident in POOL_WORDS:
+                return True
+        return False
+
+    def visit(body, prefix: str, pooled: bool):
+        for node in body:
+            if isinstance(node, ast.ClassDef):
+                if node.name.startswith(DOUBLE_CLASSES):
+                    continue
+                visit(node.body, f"{prefix}{node.name}.", pooled)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if node.name.lower().startswith(DOUBLE_PREFIXES):
+                    continue
+                here = pooled or pooled_in(node)
+                out.append((f"{prefix}{node.name}", list(node.body), here, node))
+                visit(node.body, f"{prefix}{node.name}.", here)
+            else:
+                for sub in ast.iter_child_nodes(node):
+                    if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                        visit([sub], prefix, pooled)
+
+    visit(tree.body, "", False)
+    return out
+
+
+def _call_name(call) -> str | None:
+    fn = call.func
+    if isinstance(fn, ast.Name):
+        return fn.id
+    if isinstance(fn, ast.Attribute):
+        return fn.attr
+    return None
+
+
+def _const_arg(node) -> str | None:
+    """The text of a constant argument (a number, or an UPPER_CASE name), else None. A lower case variable is a
+    backoff or a retry delay, never a constant."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+        return repr(node.value)
+    ident = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else None
+    if ident and ident.isupper():
+        return ident
+    return None
+
+
+def _wait_arg(call):
+    """The first positional argument or the `timeout` keyword of a call, or None."""
+    if call.args:
+        return call.args[0]
+    for kw in call.keywords:
+        if kw.arg in ("timeout", "secs", "seconds"):
+            return kw.value
+    return None
+
+
+def _sleep_base_ok(base) -> bool:
+    """`time.sleep`, `self.sleep` and `self.<x>.sleep`: the sleep of the clock module or of the object itself."""
+    while isinstance(base, ast.Attribute):
+        base = base.value
+    return isinstance(base, ast.Name) and base.id in ("time", "_time", "self")
+
+
+def _sleeps_of(body) -> list:
+    """[(call, const text)] of the `time.sleep(CONST)` calls and the `.wait(CONST)` calls whose answer is thrown
+    away (a wait whose answer is used, such as `proc.wait(timeout=T)` in a try, already wakes on its event)."""
+    out = []
+    bare = {id(n.value) for n in _own_nodes(body) if isinstance(n, ast.Expr)}
+    for n in _own_nodes(body):
+        if not isinstance(n, ast.Call):
+            continue
+        name = _call_name(n)
+        if name == "wait" and id(n) not in bare:
+            continue
+        if name not in ("sleep", "wait"):
+            continue
+        if name == "sleep" and isinstance(n.func, ast.Attribute) and not _sleep_base_ok(n.func.value):
+            continue
+        arg = _wait_arg(n)
+        const = _const_arg(arg) if arg is not None else None
+        if const is not None:
+            out.append((n, const))
+    return out
+
+
+def _has_exit(body) -> bool:
+    return any(isinstance(n, (ast.Break, ast.Return)) for n in _own_nodes(body))
+
+
+def _ineff_poll(rel, qual, body, comments) -> list:
+    """I1: a `while` loop whose body sleeps or waits a constant time to look at some state again."""
+    out = []
+    if "lock" in qual.lower() or "held" in qual.lower():
+        return out  # a lock try with a deadline: the file lock of the OS has no timed wait
+    for loop in _own_nodes(body):
+        counted = (isinstance(loop, (ast.For, ast.AsyncFor)) and isinstance(loop.iter, ast.Call)
+                   and _call_name(loop.iter) == "range")  # a one second tick that looks at state each pass is a poll
+        if not (isinstance(loop, ast.While) or counted):
+            continue
+        if any(isinstance(n, ast.Call) and _call_name(n) in ("flock", "lockf") for n in _own_nodes(loop.body)):
+            continue  # a try lock with a deadline, as above
+        if counted and (any(isinstance(n, (ast.Try, ast.ExceptHandler)) for n in _own_nodes(loop.body))
+                        or RETRY_RX.search(ast.unparse(loop.iter))):
+            continue  # a counted retry with a delay is a backoff, not a poll
+        for call, const in _sleeps_of(loop.body):
+            if RETRY_RX.search(const):
+                continue  # a retry delay, a backoff or a periodic tick is no poll of state
+            if _silenced(comments, loop.lineno, call.lineno):
+                continue
+            name = _call_name(call)
+            out.append(_ineff(rel, "I1", qual, f"{name}-{const}", call.lineno,
+                              f"I1 poll: a {'while' if isinstance(loop, ast.While) else 'for range'} loop (line {loop.lineno}) calls {name}({const}) at line {call.lineno} to "
+                              f"look at state again; an event could wake it at once (threading.Event, a pipe, a "
+                              f"condition)."))
+    return out
+
+
+def _slow_aliases(body) -> set:
+    """Local names set from a slow call name (`read = facts_of or shadow.own_pr_facts`): a call of them is slow."""
+    out = set()
+    for n in _own_nodes(body):
+        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+            for sub in ast.walk(n.value):
+                ident = sub.id if isinstance(sub, ast.Name) else sub.attr if isinstance(sub, ast.Attribute) else None
+                if ident in SLOW_CALLS:
+                    out.add(n.targets[0].id)
+    return out
+
+
+def _contains(node, other_nodes) -> bool:
+    return any(sub is o for sub in ast.walk(node) for o in other_nodes)
+
+
+def _chain(loop, call) -> bool:
+    """True when the loop stops on the answer of this call: it assigns the answer to a name and an `if` on that
+    name (or on the call) breaks or returns, or the call is in a `return`. A break for a budget is no chain."""
+    names = set()
+    for n in _own_nodes(loop.body):
+        if isinstance(n, ast.Assign) and _contains(n.value, [call]):
+            for t in n.targets:
+                names |= {x.id for x in ast.walk(t) if isinstance(x, ast.Name)}
+        if isinstance(n, ast.Return) and n.value is not None and _contains(n.value, [call]):
+            return True
+    for n in _own_nodes(loop.body):
+        if isinstance(n, ast.If) and (_contains(n.test, [call]) or any(
+                isinstance(x, ast.Name) and x.id in names for x in ast.walk(n.test))):
+            if any(isinstance(x, (ast.Break, ast.Return)) for x in _own_nodes(n.body + n.orelse)):
+                return True
+    return False
+
+
+def _ineff_serial(rel, qual, body, pooled, comments) -> list:
+    """I2: a `for` loop that makes a slow call one item after the other, in a def with no pool or thread."""
+    if pooled:
+        return []
+    out = []
+    aliases = _slow_aliases(body)
+    for loop in _own_nodes(body):
+        if not isinstance(loop, (ast.For, ast.AsyncFor)):
+            continue
+        it = loop.iter
+        if isinstance(it, (ast.Tuple, ast.List, ast.Set)):
+            continue  # a literal list of steps, in order: not data to fan out
+        slow = SLOW_CALLS + tuple(aliases)
+        for call in _own_nodes(loop.body):
+            if not isinstance(call, ast.Call) or _call_name(call) not in slow:
+                continue
+            if _call_name(call) == "judge" and isinstance(call.func, ast.Attribute) and not (
+                    isinstance(call.func.value, ast.Name) and call.func.value.id == "shadow"):
+                continue
+            if _chain(loop, call):
+                continue  # a fallback chain: it stops at the first answer
+            if _silenced(comments, loop.lineno, call.lineno):
+                continue
+            name = _call_name(call)
+            out.append(_ineff(rel, "I2", qual, name, call.lineno,
+                              f"I2 serial slow call: the for loop at line {loop.lineno} calls {name}() at line "
+                              f"{call.lineno} one item after the other, with no pool in {qual}; a pool would run them "
+                              f"together."))
+            break
+    return out
+
+
+def _invariant(node, changed: set) -> bool:
+    """True when an expression cannot change from one pass of a loop to the next: constants, names the loop never
+    assigns, and path building from those."""
+    if isinstance(node, ast.Constant):
+        return True
+    if isinstance(node, ast.Name):
+        return node.id not in changed
+    if isinstance(node, ast.Attribute):
+        return _invariant(node.value, changed)
+    if isinstance(node, ast.BinOp):
+        return _invariant(node.left, changed) and _invariant(node.right, changed)
+    if isinstance(node, ast.JoinedStr):
+        return all(_invariant(v.value, changed) for v in node.values if isinstance(v, ast.FormattedValue))
+    if isinstance(node, ast.Call) and _call_name(node) in ("Path", "join", "fspath", "str"):
+        return all(_invariant(a, changed) for a in node.args) and not node.keywords
+    return False
+
+
+def _read_path(call):
+    """The path expression of a read call (`P.read_text()`, `P.read_bytes()`, `open(P)`, `read_regular(P)`), or None."""
+    name = _call_name(call)
+    if name in ("read_text", "read_bytes") and isinstance(call.func, ast.Attribute):
+        return call.func.value
+    if name in ("open", "read_regular") and call.args:
+        if name == "open":
+            mode = call.args[1] if len(call.args) > 1 else next((k.value for k in call.keywords if k.arg == "mode"), None)
+            if isinstance(mode, ast.Constant) and isinstance(mode.value, str) and set(mode.value) & set("wax+"):
+                return None
+        return call.args[0]
+    return None
+
+
+def _writes_in(body) -> bool:
+    for n in _own_nodes(body):
+        if not isinstance(n, ast.Call):
+            continue
+        name = _call_name(n)
+        if name in ("write_text", "write_bytes", "atomic_write", "write", "replace", "rename", "unlink", "remove"):
+            return True
+        if name == "open" and len(n.args) > 1 and isinstance(n.args[1], ast.Constant) and isinstance(n.args[1].value, str) \
+                and set(n.args[1].value) & set("wax+"):
+            return True
+    return False
+
+
+def _changed_names(loop) -> set:
+    names = set()
+    targets = [loop.target] if isinstance(loop, (ast.For, ast.AsyncFor)) else []
+    for n in _own_nodes(loop.body):
+        if isinstance(n, ast.Assign):
+            targets += n.targets
+        elif isinstance(n, (ast.AugAssign, ast.AnnAssign)):
+            targets.append(n.target)
+        elif isinstance(n, (ast.For, ast.AsyncFor, ast.comprehension)):
+            targets.append(n.target)
+        elif isinstance(n, ast.NamedExpr):
+            targets.append(n.target)
+        elif isinstance(n, ast.With):
+            targets += [i.optional_vars for i in n.items if i.optional_vars is not None]
+    for t in targets:
+        for sub in ast.walk(t):
+            if isinstance(sub, ast.Name):
+                names.add(sub.id)
+    return names
+
+
+def _ineff_reread(rel, qual, body, comments) -> list:
+    """I3: a read of a path that is the same on every pass of a loop, inside the loop, with no write and no wait in
+    the loop (a loop that waits or writes reads the file again on purpose)."""
+    out = []
+    for loop in _own_nodes(body):
+        if not isinstance(loop, (ast.For, ast.AsyncFor, ast.While)):
+            continue
+        if _writes_in(loop.body) or any(
+                isinstance(n, ast.Call) and (_call_name(n) or "").lower().startswith(CHANGER_WORDS)
+                for n in _own_nodes(loop.body)):
+            continue  # it writes, waits, or runs something that can change the file: a re-read is on purpose
+        if any(isinstance(n, (ast.Try, ast.ExceptHandler)) for n in _own_nodes(loop.body)):
+            continue  # a retry: the second read is the point
+        changed = _changed_names(loop)
+        for call in _own_nodes(loop.body):
+            if not isinstance(call, ast.Call):
+                continue
+            path = _read_path(call)
+            if path is None or not _invariant(path, changed):
+                continue
+            if _silenced(comments, loop.lineno, call.lineno):
+                continue
+            text = ast.unparse(path)[:60]
+            out.append(_ineff(rel, "I3", qual, _call_name(call) + "-" + re.sub(r"[^A-Za-z0-9_.]", "_", text)[:40],
+                              call.lineno,
+                              f"I3 repeated read: the loop at line {loop.lineno} reads {text} at line {call.lineno} on "
+                              f"every pass and nothing in the loop changes it; read it once before the loop."))
+            break
+    return out
+
+
+def _floor_name(node) -> str | None:
+    ident = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else None
+    return ident if ident and FLOOR_RX.match(ident) else None
+
+
+def _ineff_floor(rel, qual, body, comments) -> list:
+    """I4: a comparison of a time against a flat floor constant, in the test of an `if`, `while` or conditional
+    expression, or in the value a def returns (a ready check): the fixed hold that ends or refuses work by a flat constant (the class of fault of E48-04)."""
+    out = []
+    seen = set()
+    for stmt in _own_nodes(body):
+        if not isinstance(stmt, (ast.If, ast.While, ast.IfExp, ast.Return)):
+            continue
+        test = stmt.value if isinstance(stmt, ast.Return) else stmt.test
+        if test is None:
+            continue
+        for cmp_ in ast.walk(test):
+            if not isinstance(cmp_, ast.Compare):
+                continue
+            sides = [cmp_.left, *cmp_.comparators]
+            for side in sides:
+                name = _floor_name(side)
+                if name is None or (name, cmp_.lineno) in seen:
+                    continue
+                other = " ".join(ast.unparse(x) for x in sides if x is not side)
+                if not LEFT_RX.search(other):
+                    continue  # not a time left: an age or a gap check does not gate the start of work
+                seen.add((name, cmp_.lineno))
+                if _silenced(comments, cmp_.lineno, stmt.lineno):
+                    continue
+                out.append(_ineff(rel, "I4", qual, name, cmp_.lineno,
+                                  f"I4 flat floor: {qual} compares a time with {name} at line {cmp_.lineno} and holds or "
+                                  f"ends work by that one number; a measured floor (as the loop measures its runs) "
+                                  f"fits a slow slice."))
+    return out
+
+
+PASS_CONST_RX = re.compile(r"^[A-Z][A-Z0-9_]*(?:_PASSES|_AGAIN_[A-Z0-9_]+)$")
+
+
+def _ineff_passes(rel, qual, body, comments) -> list:
+    """I5 pass count wait: an `if` that returns or skips work while a counter of passes is under a constant named
+    `*_PASSES` or `*_AGAIN_*`: idle by a counter, not by an event."""
+    out = []
+    for stmt in _own_nodes(body):
+        if not isinstance(stmt, ast.If) or not any(
+                isinstance(x, (ast.Return, ast.Continue)) for x in _own_nodes(stmt.body)):
+            continue
+        for cmp_ in ast.walk(stmt.test):
+            if not isinstance(cmp_, ast.Compare):
+                continue
+            idents = [(x.id if isinstance(x, ast.Name) else x.attr) for x in ast.walk(cmp_)
+                      if isinstance(x, (ast.Name, ast.Attribute))]
+            consts = sorted((i for i in idents if PASS_CONST_RX.match(i)), key=lambda i: (not i.endswith("_PASSES"), i))
+            if not consts or not any("passes" in i.lower() and not PASS_CONST_RX.match(i) for i in idents):
+                continue
+            if _silenced(comments, cmp_.lineno, stmt.lineno):
+                continue
+            out.append(_ineff(rel, "I5", qual, consts[0], cmp_.lineno,
+                              f"I5 pass count wait: {qual} returns or skips work at line {cmp_.lineno} until a pass counter "
+                              f"passes {consts[0]}; it waits by a count of passes, not for an event."))
+            break
+    return out
+
+
+def _silenced(comments: dict, *lines) -> bool:
+    return any(OK_MARKER in comments.get(n, "") for n in lines)
+
+
+def _ineff(rel: str, rule: str, qual: str, what: str, line: int, detail: str) -> dict:
+    key = f"inefficient:{rule}:{rel}:{qual}:{what}"
+    key = re.sub(r"[^A-Za-z0-9_.:/-]", "_", key)[:199]
+    return {"key": key, "kind": "inefficient", "file": rel, "name": f"{rule} {qual}", "rule": rule, "named_in": 1,
+            "line": line, "detail": f"{rel}:{line} {detail} {INEFF_NOTE}"[:2000]}
+
+
+def find_inefficient(root: Path, budget: Budget) -> list:
+    """The inefficiency sweep (G-0722a), five fixed rules over the Python files of SCAN_MODULE_DIRS, read once
+    through the shared cache. I1 poll, I2 serial slow calls, I3 repeated read of a loop invariant path, I4 flat
+    floor. Test doubles and test files are skipped. A line with the comment `scan: ok` is silenced. Each
+    finding holds file, line, rule and one line of why. Code only: no helper, no network, no subprocess."""
+    out = []
+    seen = set()
+    for rel in _walk_py(root, SCAN_MODULE_DIRS, budget):
+        if _is_double_file(rel) or rel in DEPRECATED_SKIP:
+            continue
+        text = _read_text(root, rel, budget)
+        if text is None:
+            continue
+        tree = _parse(text)
+        if tree is None:
+            continue
+        comments = _comment_lines(text)
+        for qual, body, pooled, _node in _scopes(tree):
+            for f in (_ineff_poll(rel, qual, body, comments) + _ineff_serial(rel, qual, body, pooled, comments)
+                      + _ineff_reread(rel, qual, body, comments) + _ineff_floor(rel, qual, body, comments)
+                      + _ineff_passes(rel, qual, body, comments)):
+                if f["key"] not in seen:
+                    seen.add(f["key"])
+                    out.append(f)
+    return out
+
+
 # --------------------------------------------------------------------------------------------- harm
 
 
@@ -1041,6 +1481,8 @@ def _row_title(finding: dict) -> str:
         action = f"put test {finding['file']} in a CI shard"
     elif kind == "uncalled":
         action = f"wire up or remove uncalled {name} from {finding['file']}"
+    elif kind == "inefficient":
+        action = f"review inefficient code {finding['file']}:{finding.get('line', 0)} ({name})"
     elif kind in ("rule-harm", "guard-harm"):
         action = f"review harmful {finding['file'] or name} ({finding['detail'].split(';')[0]})"
     elif kind == "check-harm":
@@ -1056,6 +1498,11 @@ def _row_recommendation(sid: str, finding: dict) -> str:
     kept under the queue's 500 character recommendation limit."""
     key = finding["key"]
     where = finding["file"] or "the code"
+    if finding["kind"] == "inefficient":
+        return (f"inefficient code finding {key} (rule {finding['rule']}) at {where}:{finding.get('line', 0)}: judge it "
+                f"first, it is a candidate; if it is real, fix that one place and change nothing else, or mark the line "
+                f"`scan: ok` with the reason. Prove: umwayi scan run no longer reports {key} (scan {sid}), and the "
+                f"tests of the code around it pass.")[:500]
     return (f"{finding['kind']} finding {key} (rule {finding['rule']}): review {where} and remove what is "
             f"truly dead; change nothing else. Prove: umwayi scan run no longer reports {key} (scan {sid}), "
             f"and the tests of the code around it pass.")
@@ -1216,7 +1663,8 @@ def propose_harm_amendment(root, sid: str, finding: dict, today: str, out=None) 
 
 def _harm_order(finding: dict) -> tuple:
     order = {"rule-harm": 0, "guard-harm": 1, "check-harm": 2, "fix-cause-harm": 3, "deprecated": 4,
-             "unused-def": 5, "unused-module": 6, "unset-switch": 7, "unsharded-test": 8, "uncalled": 9}
+             "unused-def": 5, "unused-module": 6, "unset-switch": 7, "unsharded-test": 8, "uncalled": 9,
+             "inefficient": 10}
     return (order.get(finding["kind"], 10), finding["key"])
 
 
@@ -1259,6 +1707,8 @@ def run(root, today: str | None = None, deadline_s: float = SCAN_S, max_files: i
         return True
 
     findings: list = []
+    if budget.take_phase("inefficient code"):  # first: it reads only the code folders, so the file cap cannot starve it
+        findings += [f for f in find_inefficient(root, budget) if live(f)]
     if budget.take_phase("unused modules"):
         mods, _refs = find_unused_modules(root, budget)
         findings += [f for f in mods if live(f)]
@@ -1340,7 +1790,7 @@ def run(root, today: str | None = None, deadline_s: float = SCAN_S, max_files: i
               "closed": closed, "said": list(state.get("said", [])), "no_third": list(state.get("no_third", [])),
               "kept_skipped": sorted({f["key"] for f in harm_findings + findings if f["key"] in keep} | {
                   k for k in keep if k not in {f["key"] for f in findings}}),
-              "limits": [GUESS_NOTE, shadow_line,
+              "limits": [GUESS_NOTE, INEFF_NOTE, shadow_line,
                          f"Time limit {SCAN_S} seconds, file cap {MAX_SCAN_FILES}; "
                          f"this scan read {budget.files_read} files."],
               "missed": list(budget.missed),
@@ -1410,10 +1860,19 @@ def show_lines(root, sid: str | None = None) -> list:
     lines = [first]
     for kind in sorted(report.get("counts", {})):
         lines.append(f"{kind}: {report['counts'][kind]}.")
-    for f in report.get("findings", [])[:10]:
+    others = [f for f in report.get("findings", []) if f.get("kind") != "inefficient"]
+    for f in others[:10]:
         lines.append(f"Finding {f['key']}: {f['detail']}")
-    if len(report.get("findings", [])) > 10:
-        lines.append(f"{len(report['findings']) - 10} more findings are in the report file.")
+    if len(others) > 10:
+        lines.append(f"{len(others) - 10} more findings are in the report file.")
+    ineff = [f for f in report.get("findings", []) if f.get("kind") == "inefficient"]
+    if ineff:
+        per = ", ".join(f"{r} {sum(1 for f in ineff if f.get('rule') == r)}" for r in INEFF_RULES)
+        lines.append(f"Inefficient code: {len(ineff)} candidates ({per}). {INEFF_NOTE}")
+        for f in ineff[:10]:
+            lines.append(f"Inefficient {f.get('rule')} {f['file']}:{f.get('line', 0)}: {f['detail']}")
+        if len(ineff) > 10:
+            lines.append(f"{len(ineff) - 10} more inefficient candidates are in the report file.")
     for qid in report.get("rows_added", []):
         lines.append(f"Queue row {qid} waits to be planned like any other row.")
     for aid in report.get("amendments", []):
@@ -1486,6 +1945,13 @@ def idle_now(root, read_state=None) -> bool | None:
     return True
 
 
+def ineff_line(report: dict) -> str:
+    """The one driver line for the inefficiency sweep: the proof line of a live run. Counts only."""
+    ineff = [f for f in report.get("findings", []) if f.get("kind") == "inefficient"]
+    per = ", ".join(f"{r} {sum(1 for f in ineff if f.get('rule') == r)}" for r in INEFF_RULES)
+    return f"Project scan {report.get('id')} inefficient code: {len(ineff)} candidates ({per}); report only, a candidate is not a verdict."
+
+
 def maybe_scan(root, home, today: str, out=print, is_idle=None) -> bool:
     """Run one scan at most once per day and project, in an idle pass. Returns True when a scan ran. Never
     raises: a scan that cannot run waits for a later pass and never stops the slice.
@@ -1522,6 +1988,7 @@ def maybe_scan(root, home, today: str, out=print, is_idle=None) -> bool:
         rest = (f" The other {found - added} have no new row: a row exists already, the finding is not a queue row, or "
                 f"at most {SCAN_ROWS_MAX} rows are made a scan.") if found > added else ""  # G-0655: say why most findings have no row
         out(f"Project scan {report['id']}: {found} findings, {added} new rows.{rest}")
+        out(ineff_line(report))
         return True
     except Exception as e:  # noqa: BLE001  a failed scan never stops the slice
         try:
