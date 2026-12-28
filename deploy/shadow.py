@@ -2254,8 +2254,11 @@ def judge(root: str, number: int, builder: str, names, file=RESULTS, seed=None, 
     with open(file, "a", encoding="utf-8") as f:
         f.write(json.dumps(row, sort_keys=True) + "\n")
     log_vote(root, f"pull request #{number}", roles, first, second, round_n, result)
-    out(f"Shadow: pull request #{number} ({row['class']}): the panel says {result} ({word}); the owner "
-        f"{'merged it' if facts['merged'] else 'has not merged it'}. {'Match' if row['match'] else 'NO match'}. Nothing was merged.")
+    if panelbackup.shadow_on(root):  # Q-1852, Q-1793: in shadow mode the panel stands in for the owner; the owner's merge gates nothing, so no compare line
+        out(f"Shadow: pull request #{number} ({row['class']}): the panel says {result} ({word}).")
+    else:
+        out(f"Shadow: pull request #{number} ({row['class']}): the panel says {result} ({word}); the owner "
+            f"{'merged it' if facts['merged'] else 'has not merged it'}. {'Match' if row['match'] else 'NO match'}. Nothing was merged.")
     if result == panel.OWNER and word not in panel.CODES:
         m = notify.Message(f"panel:{number}:{word}", "owner", f"Panel: pull request #{number} goes to you ({word}).")
         notify.send(m, environ, **({} if post is None else {"post": post}))

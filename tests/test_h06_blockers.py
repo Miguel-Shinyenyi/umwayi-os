@@ -169,6 +169,26 @@ class Item2Refusal(Lane):
         self.assertEqual(d.merge_judged(merge=self.merge_fn(asked, answers), running=lambda r, n: False), 1)
         self.assertEqual(asked, [595, 596, 597])  # old code: [595]
 
+    def test_a_pass_that_only_refused_still_looks_outside(self):
+        # Q-1870: `handled or merge_outside(...)` skipped the outside step after a refusal-only pass
+        self.batch.states[595] = "OPEN"
+        answers = {595: ("not_merged", "gate_asks"), 596: ("not_merged", "gate_asks"), 597: ("not_merged", "gate_asks")}
+        calls = []
+        d = self.make()
+        with mock.patch.object(driver.Driver, "merge_outside", side_effect=lambda **kw: calls.append(kw) or 0):
+            got = d.merge_judged(merge=self.merge_fn([], answers), running=lambda r, n: False)
+        self.assertEqual(len(calls), 1)  # old code: 0 calls
+        self.assertEqual(got, 3)
+
+    def test_a_fault_in_the_outside_step_keeps_what_a_refusal_only_pass_handled(self):
+        self.batch.states[595] = "OPEN"
+        answers = {595: ("not_merged", "gate_asks"), 596: ("not_merged", "gate_asks"), 597: ("not_merged", "gate_asks")}
+        d = self.make()
+        with mock.patch.object(driver.Driver, "merge_outside", side_effect=RuntimeError("x")):
+            got = d.merge_judged(merge=self.merge_fn([], answers), running=lambda r, n: False)
+        self.assertEqual(got, 3)  # a fault in the outside step keeps what the pass handled
+        self.assertTrue(any("RuntimeError" in x for x in self.said), self.said)
+
     def test_a_waiting_veto_window_ends_the_pass(self):
         self.batch.states[595] = "OPEN"
         d = self.make()
