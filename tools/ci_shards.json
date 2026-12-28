@@ -787,6 +787,11 @@
    "seconds": 4.6,
    "shard": 9
   },
+  "tests/goal/test_read_only_block_retry.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 8
+  },
   "tests/goal/test_rejects_reach_builder.py": {
    "seconds": 11.4,
    "shard": 2
@@ -4113,6 +4118,21 @@
    "estimated": true,
    "seconds": 6.1,
    "shard": 6
+  },
+  "tests/test_n03_reask.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 8
+  },
+  "tests/test_n04_end_signal.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 9
+  },
+  "tests/test_n05_ci_wait.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 10
   },
   "tests/test_no_root_reports.py": {
    "seconds": 0.0,

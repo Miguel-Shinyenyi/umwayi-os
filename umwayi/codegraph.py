@@ -13,7 +13,7 @@ Fields added to a Python file entry of the map:
   tested_by    tracked test files that import this file, sorted
   entry        true when the file has an `if __name__ == "__main__"` block or is a `__main__.py`
 Top level of the record: log_index [[fixed_prefix, "path:line"], ...] for fixed log lines (see LOG_CALLS and LINE_), and flow
-{folder: {"core": [...], "leaf": [...], "leaf_total": n}} for each top level folder that holds non test Python files (the hubs by
+{folder: {"core": [...], "leaf": [...], "leaf_total": n}, "edges": {folder: {other_folder: count}}} for each top level folder that holds non test Python files (the hubs by
 imported_by count, and files nothing imports). The project's own files say which folders.
 """
 
@@ -23,7 +23,8 @@ import ast
 import hashlib
 import re
 
-MAX_DEFS = 200
+MAX_DEFS = 200  # defs with a summary
+MAX_NAMES = 800  # defs kept by name only beyond MAX_DEFS
 PURPOSE_CAP = 160
 SUMMARY_CAP = 120
 PREFIX_MIN = 12
@@ -35,7 +36,8 @@ LOG_NAMES = ("out", "say")  # a bare call
 LOG_CALLS = (("ctx", "say"), ("ctx", "warn"), ("ctx", "note"), ("st", "note"), ("self", "out"))  # object.method calls
 LINE_PREFIX = "LINE_"
 
-_TAG = re.compile(r"^\s*G-\d{4}[a-z]?(?:\s*\((?:[^()]|\([^)]*\))*\))?\s*[:,.\-]?\s*")
+_TAG = re.compile(r"^\s*(?:E2E\s+\d+|[A-Z]{1,3}-?\d+(?:\.\d+)?[a-z]?\d?)(?:\s+step\s+\d+)?(?=[\s:(,.\-]|$)(?:\s*\((?:[^()]|\([^)]*\))*\))?\s*[:,.\-]?\s*")
+_MARKS = ("#", "//", "<!--", "/*", "--")
 _SENTENCE = re.compile(r"(?<=[.!?])\s")
 _CACHE: dict = {}
 _CACHE_MAX = 6000
@@ -46,7 +48,8 @@ def _sentence(doc, cap) -> str:
     if not isinstance(doc, str):
         return ""
     text = doc.strip()
-    text = _TAG.sub("", text, count=1) if _TAG.match(text) else text
+    for _ in range(2):  # a ticket tag (G-0001, Q-1448, E49, W9.13) is not a summary
+        text = _TAG.sub("", text, count=1)
     para = []
     for line in text.splitlines():
         if not line.strip():
@@ -56,7 +59,51 @@ def _sentence(doc, cap) -> str:
         para.append(line.strip())
     flat = " ".join(para)
     flat = _SENTENCE.split(flat, maxsplit=1)[0].strip()
-    return flat[:cap].rstrip()
+    return _cut(flat, cap)
+
+
+def _cut(text, cap) -> str:
+    """text cut at a word boundary under cap."""
+    if len(text) <= cap:
+        return text
+    head = text[:cap]
+    if text[cap] != " " and " " in head:
+        head = head.rsplit(" ", 1)[0]
+    return head.rstrip(" ,;:-")
+
+
+def _called(node, count=3) -> str:
+    """'calls a, b, c' from the first called names of a def with no docstring, in source order, or ''."""
+    seen = []
+    for sub in sorted((n for n in ast.walk(node) if isinstance(n, ast.Call)), key=lambda n: (n.lineno, n.col_offset)):
+        fn = sub.func
+        name = fn.id if isinstance(fn, ast.Name) else fn.attr if isinstance(fn, ast.Attribute) else ""
+        if name and name not in seen:
+            seen.append(name)
+        if len(seen) == count:
+            break
+    return "calls " + ", ".join(seen) if seen else ""
+
+
+def _summary(node) -> str:
+    """The docstring sentence of a def or class, else what it calls."""
+    return _sentence(ast.get_docstring(node, clean=True), SUMMARY_CAP) or _cut(_called(node), SUMMARY_CAP)
+
+
+def text_purpose(text) -> str:
+    """The purpose of a file that is not parsed as Python: its first markdown heading, else the first comment line (a shebang
+    and an encoding line are skipped), at most PURPOSE_CAP chars, or ''. Reads only the first 60 lines."""
+    for line in text.splitlines()[:60]:
+        low = line.strip()
+        if low.startswith("#!") or (low.startswith("#") and "coding" in low[:20]):
+            continue
+        mark = next((m for m in _MARKS if low.startswith(m)), None)
+        if mark is None:
+            continue
+        low = _TAG.sub("", low[len(mark):].strip(" #*/-!>"), count=1).strip()
+        if low:
+            return _cut(low, PURPOSE_CAP)
+    return ""
 
 
 def _prefix(node):
@@ -100,14 +147,14 @@ def _defs(tree) -> list:
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             kind = "async" if isinstance(node, ast.AsyncFunctionDef) else "def"
-            out.append([kind, node.name, node.lineno, _sentence(ast.get_docstring(node, clean=True), SUMMARY_CAP)])
+            out.append([kind, node.name, node.lineno, _summary(node)])
         elif isinstance(node, ast.ClassDef):
-            out.append(["class", node.name, node.lineno, _sentence(ast.get_docstring(node, clean=True), SUMMARY_CAP)])
+            out.append(["class", node.name, node.lineno, _summary(node)])
             for sub in node.body:
                 if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     kind = "async" if isinstance(sub, ast.AsyncFunctionDef) else "def"
                     out.append([kind, node.name + "." + sub.name, sub.lineno,
-                                _sentence(ast.get_docstring(sub, clean=True), SUMMARY_CAP)])
+                                _summary(sub)])
     return out
 
 
@@ -177,7 +224,7 @@ def _parse(text: str) -> dict:
                     said = _prefix(node.value)
                     if said:
                         logs.append((said, node.lineno))
-        return {"purpose": purpose, "defs": defs[:MAX_DEFS], "defs_total": len(defs), "imports_raw": raw,
+        return {"purpose": purpose, "defs": defs[:MAX_DEFS] + [d[:3] + [""] for d in defs[MAX_DEFS:MAX_NAMES]], "defs_total": len(defs), "imports_raw": raw,
                 "logs": logs, "entry": any(_is_main_guard(n) for n in tree.body)}
     except (ValueError, RecursionError, MemoryError):
         return _empty()
@@ -252,7 +299,8 @@ def log_index(analysed: dict) -> list:
 
 def flow(files: dict, tests: set) -> dict:
     """For each top level folder with non test Python files: the CORE_COUNT files with the most importers (core) and the files that
-    nothing imports and that are not entry points (leaf, at most LEAF_CAP, with leaf_total). `files` is {rel: entry}, `tests`
+    nothing imports and that are not entry points (leaf, at most LEAF_CAP, with leaf_total). The key "edges" holds the dependency
+    flow between folders: {folder: {other_folder: number of import links}}, non test files, root files left out. `files` is {rel: entry}, `tests`
     the test paths. A file in the root has no folder and is left out."""
     folders: dict = {}
     for rel, entry in files.items():
@@ -265,6 +313,15 @@ def flow(files: dict, tests: set) -> dict:
         core = [r for r in ranked if files[r]["imported_by"]][:CORE_COUNT]
         leaf = [r for r in mine if not files[r]["imported_by"] and not files[r].get("entry")]
         out[folder] = {"core": core, "leaf": leaf[:LEAF_CAP], "leaf_total": len(leaf)}
+    edges: dict = {}
+    for rel in sorted(r for mine in folders.values() for r in mine):
+        src = rel.split("/", 1)[0]
+        for dep in files[rel].get("imports") or []:
+            dst = dep.split("/", 1)[0]
+            if "/" in dep and dst != src:
+                row = edges.setdefault(src, {})
+                row[dst] = row.get(dst, 0) + 1
+    out["edges"] = {k: dict(sorted(v.items())) for k, v in sorted(edges.items())}
     return out
 
 

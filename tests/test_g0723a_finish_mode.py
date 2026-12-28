@@ -97,7 +97,8 @@ class Case(base.Case):
         d.spawn = lambda argv, env: proc
         with mock.patch.object(d, "fix_ready_count", lambda: 0), mock.patch.object(d, "over_cap", lambda: False), \
                 mock.patch.object(d, "stuck", lambda watch: False), mock.patch.object(d, "_collect_research", lambda: None), \
-                mock.patch.object(d, "_end", lambda p: p.terminate()):
+                mock.patch.object(d, "_end", lambda p: p.terminate()), \
+                mock.patch.object(d, "_end_all", lambda procs: [p.terminate() for p in procs]):  # Q-1873: the end of all loops at once
             result = d.once(deadline, drain_at)
         return result, [t for sig, t in proc.signals if sig == signal.SIGUSR1]
 

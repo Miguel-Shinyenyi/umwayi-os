@@ -7,7 +7,9 @@ which rule answered. The command of the blocked call is never recorded.
 """
 
 import json
+import os
 import unittest
+from unittest import mock
 
 from tests.goal import runsupport as rs
 from umwayi import goal as gl
@@ -76,6 +78,11 @@ class BlockWordsTests(unittest.TestCase):
 class BlockedBuilderTests(rs.RunCase):
     def setUp(self):
         super().setUp()
+        patcher = mock.patch.dict(os.environ)  # the driver sets UMWAYI_CLAIM=1; this test runs its own fake world
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("UMWAYI_CLAIM", None)
+        os.environ.pop("UMWAYI_QUEUE_SIDE", None)  # a side word makes goal ids G-M0001, and the fake builder writes G-0001 files
         (self.root / "rules.yaml").write_text(RULES, encoding="utf-8")
 
     def run_builder(self, steps, rest=None):
@@ -146,7 +153,7 @@ class BlockedBuilderTests(rs.RunCase):
     def test_a_builder_that_worked_around_a_block_and_committed_goes_on(self):
         steps = [{"hook": SHELL}] + rs.builder_steps()
         goal, out = self.run_builder(steps, [{"steps": rs.tester_steps()}, {"steps": rs.check_steps()}])
-        self.assertEqual((out.exit, out.state), (0, "in review"), out)
+        self.assertEqual((out.exit, out.state), (0, "in review"), (out, self.out))
         self.assertNotIn(gs.BLOCKED_KEY, gs.read_task(self.root, goal, "T-01"))
 
     def test_without_a_block_a_failing_builder_still_fails(self):

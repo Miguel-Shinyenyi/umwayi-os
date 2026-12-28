@@ -173,6 +173,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_propose.py` | `umwayi.json` |
 | `tests/goal/test_q0767_shadow_hook.py` | `umwayi.json` |
 | `tests/goal/test_queue_gap.py` | `umwayi.json` |
+| `tests/goal/test_read_only_block_retry.py` | `umwayi.json` |
 | `tests/goal/test_rejects_reach_builder.py` | `umwayi.json` |
 | `tests/goal/test_repair_cause.py` | `umwayi.json` |
 | `tests/goal/test_report.py` | `umwayi.json` |
@@ -529,6 +530,8 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_muse_try_08_panel.py` | `docs` |
 | `tests/test_muse_try_08_routes.py` | `docs` |
 | `tests/test_n02_review.py` | `umwayi.json` |
+| `tests/test_n03_reask.py` | `umwayi.json` |
+| `tests/test_n04_end_signal.py` | `umwayi.json` |
 | `tests/test_no_root_reports.py` | `*` |
 | `tests/test_open_mode_full_cap.py` | `umwayi.json` |
 | `tests/test_owner_stop.py` | `adapters`, `rules.yaml` |
