@@ -1064,7 +1064,7 @@ def _writes_in(body) -> bool:
         if not isinstance(n, ast.Call):
             continue
         name = _call_name(n)
-        if name in ("write_text", "write_bytes", "atomic_write", "write", "replace", "rename", "unlink", "remove"):
+        if name.startswith("write") or name in ("atomic_write", "replace", "rename", "unlink", "remove"):  # any write call
             return True
         if name == "open" and len(n.args) > 1 and isinstance(n.args[1], ast.Constant) and isinstance(n.args[1].value, str) \
                 and set(n.args[1].value) & set("wax+"):

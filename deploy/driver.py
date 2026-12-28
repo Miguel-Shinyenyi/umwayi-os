@@ -383,7 +383,8 @@ class Driver:
 
     def finish_mode(self) -> bool:
         """True while the FINISH flag is in the home and STOP is not (STOP, or the cap, wins)."""
-        return (self.home / FINISH_FLAG).exists() and not self.stop_asked()
+        home = Path(self.home)  # a stand-in driver in a test may hold the home as a string
+        return (home / FINISH_FLAG).exists() and not (home / STOP_FLAG).exists() and not getattr(self, "_finish_capped", False)
 
     def finish_state(self) -> dict:
         """The finish memory of the home: `since` (epoch of the first slice in finish mode), `capped`, `owner` (key -> epoch first seen waiting). Closed: {}."""

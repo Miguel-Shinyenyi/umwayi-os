@@ -329,8 +329,28 @@
             "map",
             "show"
           ],
-          "help": "print the areas of .umwayi/code-map.json, or one area (changes nothing)",
-          "line": "print the areas of .umwayi/code-map.json, or one area (changes nothing)",
+          "help": "print the areas of .umwayi/code-map.json, one area, or one file with its purpose, defs and imports (changes nothing)",
+          "line": "print the areas of .umwayi/code-map.json, one area, or one file with its purpose, defs and imports (changes nothing)",
+          "children": []
+        },
+        {
+          "name": "deps",
+          "path": [
+            "map",
+            "deps"
+          ],
+          "help": "print what one file imports and what imports it, from .umwayi/code-map.json (changes nothing)",
+          "line": "print what one file imports and what imports it, from .umwayi/code-map.json (changes nothing)",
+          "children": []
+        },
+        {
+          "name": "where",
+          "path": [
+            "map",
+            "where"
+          ],
+          "help": "print the file and line of fixed log lines that hold the text, from .umwayi/code-map.json (changes nothing)",
+          "line": "print the file and line of fixed log lines that hold the text, from .umwayi/code-map.json (changes nothing)",
           "children": []
         }
       ]

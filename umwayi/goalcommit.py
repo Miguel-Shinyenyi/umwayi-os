@@ -227,8 +227,8 @@ def _drop_added(directory: str, rel: str) -> bool:
 
 
 def main_tip(directory: str):
-    """G-0724d: the sha of the newest main this repo knows (`refs/remotes/origin/main`, else `refs/heads/main`), or None. Reads only."""
-    for ref in ("refs/remotes/origin/main", "refs/heads/main"):
+    """G-0724d: the sha of the newest main this repo knows (the remote ref `ORIGIN_MAIN`, else `refs/heads/main`), or None. Reads only."""
+    for ref in (ORIGIN_MAIN, "refs/heads/main"):
         code, out = _in(directory, "rev-parse", "--verify", "--quiet", ref + "^{commit}")
         if code == 0 and _SHA.fullmatch(out.decode("ascii", "replace").strip()):
             return out.decode("ascii").strip()

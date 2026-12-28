@@ -3362,6 +3362,18 @@ _SAID_REDRAW = set()  # G-0716p (E42-15): (goal, task, role, out agent, replacem
 _SAID_EMPTY_REMAKE = set()  # G-0716p (E42-36): (goal, task) pairs whose empty-branch remake line was said in this process
 
 
+def _scope_diff(run, git, root, path):
+    """The (code, path) pairs the scope check judges: the diff from the base to the tip, less what main changed since the base and the branch
+    holds exactly as main has it (G-0724d, Q-1817: main's own work, merged into the branch, is not the builder's and is never taken out)."""
+    diff = git.changed(root, path, run.base) if run.resume_tip is None else git.changed_between(root, run.base, run.resume_tip)
+    try:
+        from umwayi import goalcommit  # late
+        owned = goalcommit.main_owned(root, path, run.base, run.resume_tip or "HEAD", [p for _c, p in diff])
+    except Exception:  # noqa: BLE001  a doubt keeps the whole diff
+        owned = set()
+    return [(c, p) for c, p in diff if p not in owned]
+
+
 class _Run:
     """The state of one task through its runs: the builder, the scope check, the tester and the guide's check."""
     ENDS_AT_TASK_CAP = True  # G-0597: the runs of one task end with its cap in open mode; the fix, merge, plan and combined runs have their own budgets
@@ -6428,15 +6440,8 @@ class _Run:
         self.finish(UNDECLARED)
 
     def scope_diff(self, git, root, path):
-        """The (code, path) pairs the scope check judges: the diff from the base to the tip, less what main changed since the base and the branch
-        holds exactly as main has it (G-0724d, Q-1817: main's own work, merged into the branch, is not the builder's and is never taken out)."""
-        diff = git.changed(root, path, self.base) if self.resume_tip is None else git.changed_between(root, self.base, self.resume_tip)
-        try:
-            from umwayi import goalcommit  # late
-            owned = goalcommit.main_owned(root, path, self.base, self.resume_tip or "HEAD", [p for _c, p in diff])
-        except Exception:  # noqa: BLE001  a doubt keeps the whole diff
-            owned = set()
-        return [(c, p) for c, p in diff if p not in owned]
+        """See `_scope_diff` (a module function, so a plain stand-in run object works in `scope_check`)."""
+        return _scope_diff(self, git, root, path)
 
     def main_revert_gate(self):
         """G-0724d (Q-1817, e2e49: PR 595 deleted the status part PR 590 had merged): before the task goes to the tester and on to publish, the branch
@@ -6488,7 +6493,7 @@ class _Run:
         if git.status(root, path):
             self.finish("tree_not_clean")
         # G-0091: a resumed task is judged up to the builder's commit: later commits are a merge of main, not its work
-        diff = self.scope_diff(git, root, path)
+        diff = _scope_diff(self, git, root, path)
         changed = [p for _code, p in diff]
         if not changed:
             self.end_on_proxy_body("builder")  # G-0711d (Q1 edge): exit 0 after a commit that changed nothing, and the proxy's refusal is the last line it printed
@@ -6504,7 +6509,7 @@ class _Run:
             self.keep_why([f"scope: a changed file is outside the packet or protected: {b}" for b in bad[:20] if isinstance(b, str)])
             guarded = any(isinstance(b, str) and gp.is_protected(b) for b in bad)
             if self.drop_scope_files(bad, diff, guarded):  # G-0706e (NEW-A-09): the files are out of the branch, the checks go on
-                diff = self.scope_diff(git, root, path)
+                diff = _scope_diff(self, git, root, path)
                 changed = [p for _code, p in diff]
                 bad = []
         if bad:
