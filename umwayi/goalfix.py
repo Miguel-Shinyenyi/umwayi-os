@@ -444,10 +444,10 @@ def upper_run(runs, min_runs=ADAPT_MIN_RUNS):
 def end_floor(flat, runs, cap=None, min_runs=ADAPT_MIN_RUNS):
     """G-0721b (e2e 48: the nearby tests of G-M0170 alone took 448 s, above the flat 420 s of the end ask): the seconds a build or fix try
     needs before the slice end, one number for the driver's end ask and the loop's fix floor: the flat floor, raised to the upper quartile of
-    the runs measured in this slice, and never above `cap` (the slice length less END_MARGIN_S) when a cap is known. Pure."""
+    the runs measured in this slice, and the raised part never above `cap` (the slice length less END_MARGIN_S) when a cap is known; the flat floor never drops. Pure."""
     long_run = upper_run(runs, min_runs)
     floor = flat if long_run is None else max(flat, long_run)
-    return floor if cap is None else max(1, min(floor, int(cap)))
+    return floor if cap is None else max(flat, min(floor, int(cap)))  # the cap holds back only the raised part: a short loop keeps the flat floor
 
 
 def write_measure(root, runs, skip):

@@ -169,6 +169,11 @@ class Floor(budget_base.Case):
             (Path(root) / goalfix.MEASURE_FILE).write_text("{", encoding="utf-8")
             self.assertEqual(goalfix.read_measure(root), ([], set()))
 
+    def test_a_small_cap_never_lowers_the_flat_floor(self):  # CI of PR 591: a loop that began with 300 s left started a fix try (floor fell to 240)
+        self.assertEqual(goalfix.end_floor(420, [], 240), 420)
+        self.assertEqual(goalfix.end_floor(420, [700, 720, 740], 240), 420)
+        self.assertEqual(goalfix.end_floor(420, [700, 720, 740], 600), 600)
+
 
 class HoldDrain(budget_base.Case):
     """`hold_drain` had no direct test (G-0702f tested it through `once`)."""
