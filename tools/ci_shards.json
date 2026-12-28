@@ -4139,6 +4139,36 @@
    "seconds": 6.1,
    "shard": 5
   },
+  "tests/test_n08_q1876_proxy_free.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 1
+  },
+  "tests/test_n08_q1877_release.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 3
+  },
+  "tests/test_n08_q1879_exit_cause.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 4
+  },
+  "tests/test_n08_q1881_keep_reason.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 7
+  },
+  "tests/test_n09_quiet_checks.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 6
+  },
+  "tests/test_n10_code_map_flow.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 9
+  },
   "tests/test_no_root_reports.py": {
    "seconds": 0.0,
    "shard": 3
