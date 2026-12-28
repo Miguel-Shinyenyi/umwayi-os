@@ -3,9 +3,11 @@
 e2e44: the Modal app was stopped for hours; asks reached `deadline_passed` before the panel ran once."""
 import json
 import unittest
+from types import SimpleNamespace as NS
 
 from tests.goal.goalsupport import GoalCase
 from tests.test_g0644_unanswered_ask import SHADOW
+from deploy import driver
 from umwayi import askclock, goalstate as gs
 from umwayi import taskqueue
 
@@ -168,3 +170,52 @@ class DriverMarksTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PauseCapTests(GoalCase):
+    """G-0719b (guide G-0413 note 2): one pause is capped, and the paused time is said in the slice end line."""
+
+    def test_one_stop_holds_an_ask_for_at_most_the_cap(self):
+        askclock.mark(self.root, 1000)
+        askclock.mark(self.root, 1000 + 70 * H)  # a dead run: 70 h
+        self.assertEqual(askclock.paused_s(self.root, 0, 1000 + 70 * H), askclock.MAX_PAUSE_S)
+        self.assertEqual(askclock.ran_now(self.root, 0, 1000 + 70 * H), 1000 + 70 * H - 24 * H)
+
+    def test_an_open_stop_is_capped_too(self):
+        askclock.mark(self.root, 1000)
+        self.assertEqual(askclock.paused_s(self.root, 1000, 1000 + 90 * H), 24 * H)
+
+    def test_a_stop_inside_the_cap_counts_whole(self):
+        askclock.mark(self.root, 1000)
+        askclock.mark(self.root, 1000 + 23 * H)
+        self.assertEqual(askclock.paused_s(self.root, 0, 1000 + 23 * H), 23 * H)
+
+    def test_a_line_when_the_cap_bites_and_none_below_it(self):
+        self.assertIn("counted for 24 h only", askclock.cap_line((0, 70 * H)))
+        self.assertEqual(askclock.cap_line((0, 8 * H)), "")
+
+    def test_the_end_line_says_hours_or_minutes_and_the_cap(self):
+        self.assertEqual(askclock.end_line((0, 8 * H)), "Ask clock: paused 8 h at the start of this slice, held for the asks.")
+        self.assertIn("paused 58 min", askclock.end_line((0, 3500)))
+        self.assertIn("paused 24 h", askclock.end_line((0, 70 * H)))
+        self.assertEqual(askclock.end_line(None), "")
+
+    def fake(self):
+        said = []
+        d = NS(root=self.root, p=NS(id="p"), out=said.append, mono=lambda: 10, _slice_from_mono=0, _end_said=False,
+               now=lambda: 1000 + 70 * H)
+        d.ask_clock_mark = lambda start=False: driver.Driver.ask_clock_mark(d, start)
+        d.spent_line = lambda minutes: "Slice spent: 1 runs."
+        d.top_cost_line = lambda: ""
+        d.run_table_lines = lambda: []
+        d.slice_end_lines = lambda: []
+        d.pool_end_line = lambda: ""
+        return d, said
+
+    def test_the_driver_says_the_cap_at_the_start_and_the_paused_time_in_the_end_lines(self):
+        askclock.mark(self.root, 1000)
+        d, said = self.fake()
+        driver.Driver.ask_clock_mark(d, True)
+        self.assertTrue(any("counted for 24 h only" in x for x in said), said)
+        driver.Driver.say_end_lines(d)
+        self.assertTrue(any("Ask clock: paused 24 h at the start of this slice" in x for x in said), said)
