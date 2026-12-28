@@ -490,6 +490,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_goalpublish_tests.py` | `umwayi.json` |
 | `tests/test_goalpush_limit_number.py` | `umwayi.json` |
 | `tests/test_goalpush_stopped.py` | `umwayi.json` |
+| `tests/test_h06_blockers.py` | `umwayi.json` |
 | `tests/test_helpers.py` | `rules.yaml` |
 | `tests/test_honest.py` | `.kiro`, `adapters`, `docs`, `rules.yaml` |
 | `tests/test_lessons_as_checks.py` | `docs`, `docs-parts` |

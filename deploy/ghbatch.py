@@ -39,6 +39,9 @@ def ci_running_from(d) -> bool | None:
         draft = d.get("isDraft") is True
     except AttributeError:
         return None
+    state = d.get("state")
+    if isinstance(state, str) and state != "OPEN":
+        return False  # H-06: a closed or merged pull request runs no checks (as `shadow.ci_running`)
     return draft or shadow.checks_running(checks) or shadow.checks_not_started(checks)
 
 
@@ -104,6 +107,14 @@ class PrBatch:
         d = d if isinstance(d, dict) else None
         self._single[number] = (self.clock(), d)
         return d
+
+    def state(self, root, number) -> str | None:
+        """H-06: OPEN, CLOSED or MERGED for one pull request, from the same list read; None when GitHub could not be asked or a reader was replaced."""
+        if shadow.ci_running is not _ORIG_CI_RUNNING:
+            return None  # a replaced reader (a test, a fake) means no real GitHub: nothing is known, so nothing is dropped
+        d = self.view(root, number)
+        got = d.get("state") if isinstance(d, dict) else None
+        return got if got in ("OPEN", "CLOSED", "MERGED") else None
 
     def ci_running(self, root, number) -> bool | None:
         if shadow.ci_running is not _ORIG_CI_RUNNING:

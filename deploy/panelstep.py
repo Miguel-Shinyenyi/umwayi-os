@@ -50,6 +50,7 @@ from umwayi.errors import UmwayiError
 VETO_FILE = "STOP-MERGE"
 MERGED, REFUSED, WAITING = "merged", "not_merged", "waiting"
 CHECKS_RUNNING = "checks_running"  # the word of a merge step that waits for the checks: asked nothing, recorded nothing
+CLOSED = "closed"  # H-06: the pull request is CLOSED on GitHub: refused before any gate or judge; not counted against the day's asks
 
 
 def _gh_head(root: str, number: int) -> str | None:
@@ -410,6 +411,8 @@ def merge(root, number: int, builder: str, names, goal: str, task: str, *, shado
     head = head_of(root, number)
     if facts is None or head is None:
         return stop("unreadable", tell=True)
+    if facts.get("state") == "CLOSED":
+        return stop(CLOSED)  # H-06 (e2e50: closed #595 held back green #597): nothing is judged or merged for a closed pull request
     if isinstance(facts.get("head"), str) and facts["head"] != head:
         return stop("head_moved")  # G-0718a: a push between the facts and the head read; the diff is not the head, so nothing is judged or kept
     goal_tasks = None

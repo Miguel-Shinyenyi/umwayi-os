@@ -689,6 +689,7 @@ def _gh(root: str, number: int) -> dict | None:
     diff = subprocess.run(["gh", "pr", "diff", str(number)], cwd=root, capture_output=True, text=True, errors="replace",
                           timeout=120, check=False)
     return {"paths": [f.get("path") for f in d.get("files") or []], "merged": bool(d.get("mergedAt")),
+            "state": d.get("state") if isinstance(d.get("state"), str) else None,  # H-06: the merge step refuses a CLOSED pull request first
             "mergeable": d.get("mergeable") == "MERGEABLE" or bool(d.get("mergedAt")),
             "ci_green": checks_green(checks) and d.get("isDraft") is not True,  # the tests of a draft have not run
             "checks": checks,  # the raw list, so the merge step can tell pending checks from failed ones (Q-0478)
@@ -782,16 +783,19 @@ def ci_running(root: str, number: int) -> bool | None:
     CI that is still to come counts as running too (pull request 385, 2026-12-13: the panel voted on a draft, five
     minutes after it was opened and before one test had run). A draft starts no test job, and for a moment after it is
     marked ready the list still holds only the skipped jobs of the draft: both are waited for, like a run in progress."""
-    p = subprocess.run(["gh", "pr", "view", str(number), "--json", "statusCheckRollup,isDraft"], cwd=root, capture_output=True,
-                       text=True, timeout=120, check=False)
+    p = subprocess.run(["gh", "pr", "view", str(number), "--json", "statusCheckRollup,isDraft,state"], cwd=root,
+                       capture_output=True, text=True, timeout=120, check=False)
     if p.returncode != 0:
         return None
     try:
         d = json.loads(p.stdout)
         checks = d.get("statusCheckRollup") or []
         draft = d.get("isDraft") is True
+        gone = isinstance(d.get("state"), str) and d["state"] != "OPEN"  # H-06: a closed or merged pull request runs no checks
     except (ValueError, AttributeError):
         return None
+    if gone:
+        return False
     return draft or checks_running(checks) or checks_not_started(checks)
 
 

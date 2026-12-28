@@ -2359,7 +2359,7 @@ class Driver:
             rows = {r.get("pr") for r in shadow.read_rows(self.home / SHADOW_FILE)}
             ids = {r.get("id") for r in shadow.read_rows(self.home / SHADOW_FILE)}
             state = rootstate.read(self.root, self.today())
-            found = {f"pr:{n}" for n in self.merge_pulls(state).values() if n not in rows}
+            found = {f"pr:{n}" for n in self.live_pulls(state).values() if n not in rows}
             return found | {f"plan:{g}" for g in (state.plans or ()) if f"plan:{g}" not in ids}
         except Exception:  # noqa: BLE001
             return set()
@@ -4059,10 +4059,9 @@ class Driver:
         Q-0506: the head of a pull request is read once per pull request and pass; a pull request asked about
         MAX_MERGE_ASKS_PER_DAY times today is left until tomorrow, however its head moves; one pull request the step
         cannot even look at is said with its type and the next one is still looked at."""
-        told = {e["pr"] for e in mergewatch.take(self.home)}  # G-0717x: the watcher's green pull requests with two accepts, once for each finding
         if not getattr(self.p, "panel_merges", False) or len(self.p.panel) < shadow.panel.MIN_PANEL or self.stop_asked() or not self.panel_ok():
-            return 0
-        prio = told
+            return 0  # H-06: a guard that ends the pass leaves the watcher's finding in its file
+        prio = {e["pr"] for e in mergewatch.take(self.home)}  # G-0717x: the watcher's green pull requests with two accepts, once for each finding
         try:
             from deploy import panelstep
             from umwayi import goalstate as gs, panel
@@ -4078,7 +4077,9 @@ class Driver:
             file = self.home / SHADOW_FILE
             seen = {r.get("pr") for r in shadow.read_rows(file)}
             state = rootstate.read(self.root, self.today())
-            pulls = self.loop_pulls(state)
+            handled = 0  # H-06: the pull requests the step refused in this pass, with no judge ask spent
+            self.__dict__["_closed_said"] = set()  # one line for each closed pull request and pass
+            pulls = self.loop_pulls(state, say=True)  # H-06: a closed pull request is passed over, one line for each
             asked, waits = self._merge_asked(), self._merge_waits()
             for (goal, task), number in sorted(pulls.items(), key=lambda kv: (kv[1] not in prio, kv[1])):
                 try:
@@ -4103,7 +4104,7 @@ class Driver:
                         self.skip_say("pull", number, "author_unknown")
                         continue
                     sent_back = self.kept_not_accepted(number, head_of=head_of)  # read while the checks ran
-                    if not sent_back and number not in prio and (number not in seen or self.checks_still_run(number, running)):
+                    if not sent_back and number not in prio and number not in seen:
                         continue
                     head = head_of(str(self.root), number)
                     day_left = not self.over_cap()  # Q-0479: a silent vote is asked again only while the budget lasts
@@ -4114,6 +4115,8 @@ class Driver:
                         self.out(f"Project {self.p.id}: pull request #{number} was asked about "
                                  f"{MAX_MERGE_ASKS_PER_DAY} times today. It is left until tomorrow.")
                         continue
+                    if not sent_back and number not in prio and self.checks_still_run(number, running):
+                        continue  # H-06: after the refusal and the cap, so a refused pull request costs no wait
                     kw = {} if self.post is None else {"post": self.post}
                     # Q-0478: said at this head: the step stays silent this pass.
                     said = self._checks_said()
@@ -4125,6 +4128,7 @@ class Driver:
 
                     step_out = _held_out if quiet else self.out
                     wait = waits.pop(str(number), None)
+                    spent = False
                     if wait is not None and head is not None and wait["head"] == head:
                         if self.now() < wait["at"]:
                             continue  # inside the veto window: no vote, no merge, other work goes on
@@ -4141,9 +4145,14 @@ class Driver:
                                                                 votes_file=self.home / shadow.VOTES, day_left=day_left,
                                                                 **kw, **({"run": jl.run} if merge is None else {}))
                         jl.summary(f"pull request #{number}")
-                        self._note_ask(number)  # a judging ask counts toward the day's cap; a veto finish does not
+                        spent = getattr(jl, "asks", 0) > 0  # H-06: a judge was asked in this pass
+                        if not (isinstance(result, tuple) and result[1:2] == (panelstep.CLOSED,)):
+                            self._note_ask(number)  # a judging ask counts toward the day's cap; a veto finish does not; a closed pull request asked nothing
                     word = result[0] if isinstance(result, tuple) and result else None
                     why = result[1] if isinstance(result, tuple) and len(result) > 1 else None
+                    if why == panelstep.CLOSED:
+                        self._write_json(MERGE_WAITS, waits)  # H-06: nothing else is remembered for a closed pull request
+                        continue  # the next one is looked at in this pass
                     if why == panelstep.CHECKS_RUNNING and head is not None:
                         # the checks still run and none has failed: nothing was asked, so nothing is recorded.
                         # The wait was said once for this head; the next pull request is looked at in the same pass.
@@ -4181,13 +4190,16 @@ class Driver:
                     if word == panelstep.MERGED:
                         self.release_after_merge(number)  # G-0721b: the task is recorded as merged, so its files are free at once
                         self.publish_after_merge(number)  # G-0721a: the next waiting task is published at once
+                    if word == panelstep.REFUSED and not spent:
+                        handled += 1
+                        continue  # H-06: a refusal that cost no judge ask holds nothing back: the next pull request is looked at in this pass
                     return 1
                 except Exception as e:  # noqa: BLE001
                     # Q-0506: the type and the pull request are said, never a traceback; the next one is still asked
                     self.out(f"Project {self.p.id}: the panel's work on pull request #{number} met "
                              f"{type(e).__name__}. The next pull request is looked at in this same pass.")
                     continue
-            return self.merge_outside(merge=merge, finish=finish, green=green, running=running)
+            return handled or self.merge_outside(merge=merge, finish=finish, green=green, running=running)
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: the panel's merge step could not be asked.")
         return 0
@@ -4281,8 +4293,17 @@ class Driver:
                 said.add((f["pr"], f["head"], on, f["pr"] in ended))
                 line = mergewatch.LINE_WINDOW if f["pr"] in ended else mergewatch.LINE_NOW
                 self.out(line.format(n=f["pr"], head=f["head"]) if on else mergewatch.LINE_OFF.format(n=f["pr"]))
-            if on and fresh:
-                mergewatch.write(self.home, fresh, self.now())
+            again = self.__dict__.setdefault("_watch_again", set())
+            stale = []  # H-06: a head still ready and unmerged one pass later (the file was taken, nothing merged it) is written once more
+            if on:
+                refused = self._merge_asked()
+                for f in found:
+                    key = (f["pr"], f["head"])
+                    if f not in fresh and key not in again and refused.get(str(f["pr"])) != f["head"] and not mergewatch.read(self.home):
+                        again.add(key)
+                        stale.append(f)
+            if on and (fresh or stale):
+                mergewatch.write(self.home, fresh + stale, self.now())
             return found
         except Exception:  # noqa: BLE001  a watcher never stops a slice
             return []
@@ -4565,13 +4586,36 @@ class Driver:
         pulls.update(self.failed_pulls(state, number_of))
         return pulls
 
-    def loop_pulls(self, state, number_of=None) -> dict:
+    def live_pulls(self, state, number_of=None, say=False) -> dict:
+        """H-06 (e2e50: CLOSED draft #595 of a task that needs the owner sat first in the list and held back green #597 for 40 minutes):
+        `merge_pulls` without the pull requests GitHub says are CLOSED or MERGED. Judging, waiting and ordering read this list; `record_merged`
+        and `merge_outside` read `merge_pulls`, so a merged pull request is still recorded and a closed own one never looks outside. When GitHub
+        cannot be asked the pull request stays (fail open). With `say`, one line for each closed pull request, once for each pass. Read only."""
+        pulls = self.merge_pulls(state, number_of)
+        gone: dict = {}
+        try:
+            batch = self.pr_batch()
+            for number in sorted(set(pulls.values())):
+                got = batch.state(str(self.root), number)
+                if got in ("CLOSED", "MERGED"):
+                    gone[number] = got
+        except Exception:  # noqa: BLE001  GitHub cannot be asked: nothing is dropped
+            return pulls
+        if say:
+            said = self.__dict__.setdefault("_closed_said", set())
+            for number, got in sorted(gone.items()):
+                if got == "CLOSED" and number not in said:
+                    said.add(number)
+                    self.out(f"Panel: pull request #{number} is closed, so it is passed over; its task waits for the loop.")
+        return {k: v for k, v in pulls.items() if v not in gone}
+
+    def loop_pulls(self, state, number_of=None, say=False) -> dict:
         """Muse try 6, step 18: the loop's own pull requests with a goal pull request as the loop's own everywhere.
         A combined goal whose tasks share one number is one entry with no single task, `{(goal, None): number}`;
-        every other pull request stays `(goal, task)`. Read only."""
+        every other pull request stays `(goal, task)`. H-06: a pull request that is not open on GitHub is left out (`live_pulls`). Read only."""
         from umwayi import goalcombine as _gc
 
-        return _gc.loop_goal_pulls(str(self.root), self.merge_pulls(state, number_of))
+        return _gc.loop_goal_pulls(str(self.root), self.live_pulls(state, number_of, say))
 
     def record_merged(self, view=None, record=None, number_of=None, only=None, take=None) -> int:
         """At every slice start, after the root took the main of origin (Q-0238, the owner, 2026-12-12): each task in
@@ -4742,7 +4786,7 @@ class Driver:
             from umwayi import goalstate as gs
             file = self.home / SHADOW_FILE
             seen = {r.get("pr") for r in shadow.read_rows(file)}
-            pulls = self.merge_pulls(rootstate.read(self.root, self.today()))
+            pulls = self.live_pulls(rootstate.read(self.root, self.today()))  # H-06: a pull request that is not open is not judged
             batch = []
             for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
                 if number in seen or done >= MAX_JUDGED or self.checks_still_run(number, running):

@@ -141,7 +141,10 @@ class Watcher(unittest.TestCase):
         self.said.clear()
         d.merge_watch()
         self.assertEqual(self.said, [])  # one line for each head
-        self.assertEqual(mergewatch.read(self.home), [])
+        self.assertEqual([e["pr"] for e in mergewatch.read(self.home)], [7])  # H-06: a head still ready one pass later is written once more
+        mergewatch.take(self.home)
+        d.merge_watch()
+        self.assertEqual(mergewatch.read(self.home), [])  # and once only
 
     def test_a_new_head_is_told_again(self):
         d = self.make()
@@ -200,7 +203,9 @@ class Watcher(unittest.TestCase):
         self.assertEqual(d.merge_green_first(), 1)
         self.assertEqual(calls, ["merge"])
         self.said.clear()
-        self.assertEqual(d.merge_green_first(), 0)  # nothing new for this head
+        self.assertEqual(d.merge_green_first(), 1)  # H-06: a head still ready one pass later is written once more
+        self.said.clear()
+        self.assertEqual(d.merge_green_first(), 0)  # then nothing new for this head
 
     def test_the_panel_steps_start_with_the_green_pull_request_before_the_votes(self):
         d = self.make()

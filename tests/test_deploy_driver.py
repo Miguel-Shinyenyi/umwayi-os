@@ -744,8 +744,7 @@ class ShadowTests(Case):
                     mock.patch.object(gs, "read_goal", return_value={"builder": "b", "guide": "a"}):
                 return d.merge_judged(merge=lambda root, number, *a, **kw: asked.append(number) or answer[0])
 
-        self.assertEqual((go(), asked), (1, [7]))
-        self.assertEqual((go(), asked), (1, [7, 9]))     # 7 was refused at this head: the next one is asked
+        self.assertEqual((go(), asked), (2, [7, 9]))     # H-06: a refusal goes on to the next pull request in the same pass
         self.assertEqual((go(), asked), (0, [7, 9]))     # both refused at their heads: nobody is asked, nothing is spent
         self.heads[7] = "h2"                              # a fix was pushed
         self.assertEqual((go(), asked), (1, [7, 9, 7]))
@@ -773,11 +772,10 @@ class ShadowTests(Case):
                     mock.patch.object(gs, "read_goal", return_value={"builder": "b", "guide": "a"}):
                 return d.merge_judged(merge=lambda root, number, *a, **kw: asked.append(number) or answer[0], green=is_green)
 
-        self.assertEqual((go(), asked), (1, [7]))
+        self.assertEqual((go(), asked), (2, [7, 9]))        # H-06: both are refused in one pass
         self.assertEqual(d._merge_asked()["7:why"], "ci_not_green")
         answer[0] = (panelstep.REFUSED, "guard_list")
-        self.assertEqual((go(), asked), (1, [7, 9]))        # the checks of 7 are still red: it is not asked, 9 is
-        self.assertEqual((go(), asked, reads), (0, [7, 9], [7, 7]))  # 9 was refused for another reason: GitHub is not read
+        self.assertEqual((go(), asked, reads), (0, [7, 9], [7, 9]))  # the checks of both are still red: nobody is asked
         green[0] = None                                      # GitHub does not answer: still refused
         self.assertEqual((go(), asked), (0, [7, 9]))
         green[0] = True                                      # the rerun passed, the head did not move
