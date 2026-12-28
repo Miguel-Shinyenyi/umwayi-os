@@ -292,14 +292,40 @@ def settle(root, row, first, second, judges, when, out, allowed=lambda row_id: F
             out(LINE_CLOSED % (row.id, judges[0], judges[1], n))
             return "closed"
         taskqueue.answer(Path(root), row.id, answer_text(row, what), when, revisit_if="the owner disagrees with the panel")
-    except (UmwayiError, OSError):
-        out(LINE_OWNER % (row.id, "the row could not be answered"))
-        return "owner"
+    except (UmwayiError, OSError) as e:
+        return _write_failed(root, row, e, shadow, out)
     bump(root, row.id)
     out(LINE_ANSWERED % (row.id, ANSWER_ACCEPT if what == "accept" else ANSWER_REJECT, judges[0], judges[1], n))
     if bid is not None:
         out(shadowresolve.LINE_QUEUE_BY % (row.id, bid))
     return "answered"
+
+
+LINE_ALREADY = "Queue decision %s: nothing to answer, the row is already %s."
+LINE_WRITE_FAILED = "Queue decision %s: the answer could not be written (%s); in shadow mode the row is asked again, write try %d of %d."
+
+
+def _write_failed(root, row, err, shadow, out) -> str:
+    """E49-14 (Q-1820): the panel had two matching verdicts, but `taskqueue.answer` or `close` raised. The log said only `the row could not be
+    answered`, and the row went to the owner. Now the line carries the real cause. A row that is no longer open (answered or closed by an
+    earlier pass, or a queue restored from a snapshot) is settled with no owner step. In shadow mode (no user) a write that failed is a counted
+    try, like a split vote, and only the last try goes to the owner, with the cause."""
+    try:
+        now = next((r for r in taskqueue.list_rows(Path(root)) if r.id == row.id), None)
+    except (UmwayiError, OSError):
+        now = None
+    if now is not None and now.status != "open":
+        bump(root, row.id)
+        out(LINE_ALREADY % (row.id, now.status))
+        return "waits"
+    cause = " ".join(str(err).split())[:160] or type(err).__name__
+    if shadow is True:
+        used = bump(root, row.id)
+        if used is not None and used < MAX_RECHECKS:
+            out(LINE_WRITE_FAILED % (row.id, cause, used, MAX_RECHECKS))
+            return "recheck"
+    out(LINE_OWNER % (row.id, f"the row could not be answered: {cause}"))
+    return "owner"
 
 
 def close_allowed_starts(root, when, out) -> list:
