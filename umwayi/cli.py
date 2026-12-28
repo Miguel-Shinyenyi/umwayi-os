@@ -884,6 +884,7 @@ def _cmd_scan(args, out) -> int:
                           f"{len(report.get('would_queue', []))} rows and file "
                           f"{len(report.get('would_propose', []))} proposals once the owner turns scan_fixes "
                           "on.\n")
+            out.write(_scan.ineff_line(report) + "\n")
             for miss in report.get("missed", []):
                 out.write(f"The scan did not reach {miss}; the next scan tries again.\n")
             return 0
