@@ -1016,6 +1016,10 @@ class Driver:
             tail.append(line)
             self.tail.append(line)
             self.note_line(line)
+            if "did not start (main_behind_origin)" in line:  # G-0724a (E49-04): the tick looks at main once; the repeats of this line are said once
+                self._behind_seen = True
+                if not self._said_once(("behind_line", line.split("(main_behind_origin)")[0][-60:])):
+                    continue
             seat = SEAT_LINE.search(line)
             if seat and (seat.group(1) in self.seat_counts or len(self.seat_counts) < MAX_SEAT_LINES):
                 self.seat_counts[seat.group(1)] += 1
@@ -1103,6 +1107,8 @@ class Driver:
             envs.append(dict(env, **{LANE_ENV: "plan", LOOP_ENV: "plan-1"}))
         self._loop_deadline = deadline
         self._collect_research()  # G-0657: research is stored before a loop plans or builds
+        self.__dict__.pop("_catch_said", None)  # G-0724a: the lines about main are said once for each reason in a slice
+        self._behind_seen = False
         kids = [self._start(e) for e in envs]
         for e in envs:
             self.out(f"[{self.p.id}] Loop {e[LOOP_ENV]} started")
@@ -1116,6 +1122,10 @@ class Driver:
                 tick += 1
                 if tick % PANEL_LOOK_S == 0:
                     self.merge_watch()  # G-0717x: a green pull request with two accepts is told to the merge step at once
+                    self.watch_merged()  # G-0724a (E49-08): a merge made by anyone is recorded within this pass
+                    if getattr(self, "_behind_seen", False):  # G-0724a (E49-04): a plan lane refused for main_behind_origin: main follows origin once, the lane starts on it
+                        self._behind_seen = False
+                        self.catch_up_main("the planning run waits for main")
                 if why is None:
                     if self.stop_asked():
                         why = "stop_flag"
@@ -4088,7 +4098,50 @@ class Driver:
             return False
         return False
 
-    def release_after_merge(self, number, record=None, view=None, busy=None) -> list:
+    def main_has(self, sha) -> bool:
+        """G-0724a (E49-10): True when the root's local main holds the commit. False only when git answers that it does not (an unknown commit
+        counts: it is not fetched yet). A root git cannot be read in answers True, so the record asks as before. Never raises."""
+        try:
+            if self.git(str(self.root), "rev-parse", "--git-dir").returncode != 0:
+                return True
+            return self.git(str(self.root), "merge-base", "--is-ancestor", str(sha), "main").returncode == 0
+        except Exception:  # noqa: BLE001
+            return True
+
+    def _said_once(self, key) -> bool:
+        """True the first time a key is seen in this slice (`once` clears the set)."""
+        seen = self.__dict__.setdefault("_catch_said", set())
+        if key in seen:
+            return False
+        seen.add(key)
+        return True
+
+    def catch_up_main(self, why, take=None) -> bool:
+        """G-0724a (E49-10, E49-04): fetch origin and fast forward the root's local main, with the one function the loop uses
+        (`goalsync.take_main`: the run lock, a clean root, `merge --ff-only`). A merge queue always works on the latest base
+        (GitHub merge queue docs); the driver follows the merge the same way. Says `Loop: main was fast-forwarded to origin/main.` when
+        main moved. When main cannot be updated it says why, once for each reason in a slice, and the caller retries at its next pass.
+        True when main holds origin/main after the step. Never raises."""
+        try:
+            if take is None:
+                from umwayi import goalsync
+                take = goalsync.take_main
+            taken = take(str(self.root))
+            if taken.moved:
+                self.out("Loop: " + taken.line)
+                return True
+            if taken.current:
+                return True
+            reason = taken.line.partition(": ")[2].rstrip(".") or taken.line.rstrip(".")
+            if self._said_once(("catch_up", reason)):
+                self.out(f"Loop: main could not be updated now ({reason}), so {why}. The next pass tries again.")
+            return False
+        except Exception:  # noqa: BLE001
+            if self._said_once(("catch_up", "failed")):
+                self.out(f"Loop: main could not be updated now (git or the run lock failed), so {why}. The next pass tries again.")
+            return False
+
+    def release_after_merge(self, number, record=None, view=None, busy=None, take=None) -> list:
         """G-0721b (owner order 2026-12-28, e2e 48: G-M0166 T-01 `waits: its files overlap goal G-M0154 task T-01` after pull request 590 had merged at 04:34:34,
         and no pass came to record the merge): right after the panel merges an own pull request, its task is recorded as merged (`record_merged`) and
         the files it held are free at once (`goalfiles.busy_files` counts a task in review as busy until the merge is recorded). A scheduler
@@ -4098,7 +4151,7 @@ class Driver:
             from umwayi import goalfiles
             held = lambda: {(g, t) for _f, g, t in (busy or goalfiles.busy_files)(str(self.root), "")}  # noqa: E731
             before = held()
-            done = self.record_merged(view=view, record=record, only=number)
+            done = self.record_merged(view=view, record=record, only=number, take=take)
             freed = sorted(before - held()) if done else []
             if done:
                 self.out(f"Loop: pull request #{number} merged and recorded; files released from " + (", ".join(f"goal {g} task {t}" for g, t in freed) or "no task")
@@ -4314,7 +4367,7 @@ class Driver:
 
         return _gc.loop_goal_pulls(str(self.root), self.merge_pulls(state, number_of))
 
-    def record_merged(self, view=None, record=None, number_of=None, only=None) -> int:
+    def record_merged(self, view=None, record=None, number_of=None, only=None, take=None) -> int:
         """At every slice start, after the root took the main of origin (Q-0238, the owner, 2026-12-12): each task in
         review whose pull request GitHub says is merged is recorded as merged, with the merge commit. `goal merged` itself
         asks the owner's rules (`panel_merged`) and refuses a commit that is not on the local main; with no Yes rule the
@@ -4338,16 +4391,33 @@ class Driver:
                 sha = (view or panelstep.merge_commit)(str(self.root), number)
                 if not sha:
                     continue
+                if not self.main_has(sha) and not self.catch_up_main(f"pull request #{number} (goal {goal} task {task}) is recorded as merged later", take=take):
+                    continue  # G-0724a (E49-10): `goal merged` refuses a commit that is not on the local main; the line said why, the next pass retries
                 if (record or panelstep.record_merged)(str(self.root), goal, task, sha, self.out):
                     self.out(f"Project {self.p.id}: pull request #{number} is merged on GitHub; goal {goal} task {task} is recorded as merged.")
                     done += 1
-                else:
+                elif self._said_once(("unrecorded", number, sha)):  # G-0724a: said once for a merge in a slice; the watcher looks again each minute
                     self.out(f"Project {self.p.id}: pull request #{number} is merged on GitHub, but goal {goal} task {task} could not be "
                              "recorded as merged (no Yes rule for panel_merged, or the commit is not on the local main). "
                              + (panelstep.WAIT_SHADOW if _shadow_on(self.root) else panelstep.WAIT_OWNER))  # G-0713e (E39-43)
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: merged pull requests could not be looked for.")
         return done
+
+    def watch_merged(self, view=None, record=None, take=None) -> int:
+        """G-0724a (E49-08): every minute of a slice each task in review whose pull request GitHub says is merged is recorded, whoever merged
+        it (a person merged 592 and 593 in e2e49 and the record came 28 minutes later, at the next slice start, after the task was built
+        again). The same record path as after a panel merge (`record_merged`), so a main behind the merge commit is fast forwarded first.
+        Returns how many were recorded. Never raises."""
+        try:
+            if getattr(self.p, "panel_merges", False) is not True:
+                return 0
+            done = self.record_merged(view=view, record=record, take=take)
+            if done:
+                self.out(f"Loop: {done} merged pull request{'s' if done != 1 else ''} recorded in this pass, so the files are free.")
+            return done
+        except Exception:  # noqa: BLE001
+            return 0
 
     def kept_not_accepted(self, number, head_of=None) -> bool:
         """True when a vote is kept for this pull request at the head it has now and it is not two accepts. Such a pull

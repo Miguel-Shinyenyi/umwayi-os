@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-28 | 596 | G-0724a, e2e49 E49-10, E49-08, E49-04. The driver fast forwards main before it records a merge, records a merge made by anyone within one minute, and moves main once for a plan lane refused as main_behind_origin. Live lines: `Loop: main was fast-forwarded to origin/main.`, `Loop: N merged pull request recorded in this pass, so the files are free.`, `Loop: main could not be updated now (a goal run is going), so ...`. | tests/test_g0724a_merge_record.py (17) fail on main; g0721a, g0721b, g0717x, deploy_driver, g0713e run one at a time. |
 | 2026-12-28 | 594 | Dead code scan ignores docs lines that call a missing path dropped or not built. | tests.test_g0505_scan_dead (20) |
 | 2026-12-28 | 593 | The audit row title for an unfinished goal now shows the stop cause of each unmerged task right after its state | python3 -m unittest tests.test_g0687h_auditor passes (20 tests) |
 | 2026-12-28 | 592 | The aged-row sweep closes a gap_rows_blocked row whose named task is merged or dropped. | tests.test_g0728_blocked_aged (4 tests) |
