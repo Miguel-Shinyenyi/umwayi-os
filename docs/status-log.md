@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-28 | 592 | The aged-row sweep closes a gap_rows_blocked row whose named task is merged or dropped. | tests.test_g0728_blocked_aged (4 tests) |
 | 2026-12-28 | 591 | G-0721c lane C. A file-stuck goal counts no queued task. The plan wait ends when the ready count drops. A queue row skipped for a pull request says pull_first and is asked first next round. | tests/test_g0721c_plan_count.py (9) fails on main; lane, loop caps, plan_lane_held, loop_one_waiting, plan_skip, merge_path, driver run one at a time. |
 | 2026-12-28 | 591 | G-0721b, e2e48. A panel merge records the task at once so its files are free. The end hold counts fix tries with the loop's test and uses the measured build floor. | tests/test_g0721b_blocker_release.py (21, 17 fail on old code); g0702f, g0703c, g0711a, g0717x, g0721a, g0707b, g0702c, g0703d run one at a time. |
 | 2026-12-28 | 591 | G-0721a, e2e48 pull request 590. The merge runs when the veto window ends: the watcher tells an ended window again and the review lane ends its queue step for it. A merged pull request is a note. After a merge by the panel the oldest ready task is published at once (Publish next line). | tests/test_g0721a_next_branch.py (10) fail on main; g0717x, panelstep, limit_number_clash, muse_try_06 run one at a time. |

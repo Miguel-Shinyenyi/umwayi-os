@@ -944,17 +944,10 @@ def park_aged_rows(ctx) -> list:
     try:
         planned = _row_goals(ctx)
         limit = gapfeed.ROW_SLICES * gapfeed.row_slice_seconds()
-        for row in [r for r in taskqueue.open_tasks(ctx.root) if gapfeed.MARK in r.title]:
+        for row in [r for r in taskqueue.open_tasks(ctx.root) if gapfeed.MARK in r.title or gapfeed.BLOCKED_WORD in r.title]:
             age = gapfeed.row_age(ctx.root, row.id, ctx.now)
-            named = _row_task(row)
-            word = None
-            if named is not None:
-                try:
-                    if gs.read_task(ctx.root, *named)["state"] == "merged":
-                        word = gapfeed.MERGED_WORD
-                except (UmwayiError, OSError, KeyError):
-                    pass
-            if word is None and age >= limit and not _row_building(ctx, planned.get(row.id, [])):
+            word = gapfeed.MERGED_WORD if _gap_task_done(ctx, row) else None  # G-M0170: merged or dropped, parked-as row or `gap_rows_blocked` row
+            if word is None and gapfeed.MARK in row.title and age >= limit and not _row_building(ctx, planned.get(row.id, [])):
                 word = gapfeed.AGED_WORD
             if word is None:
                 continue
