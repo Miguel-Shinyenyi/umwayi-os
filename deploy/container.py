@@ -1684,18 +1684,22 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     out(f"project {project.id}: helper versions: {result['helpers']}; pin: {pin or 'none'}.")
     if note:
         out(f"Heads up: project {project.id}: {PIN_TEXT[note]} ({note}). The slice goes on.")
+    restarted = snapshot.was_cut(store, int(now()))  # H04 (Q-1832): read before the lease is taken
     if not snapshot.take_lease(store, int(now()), slice_s + 2 * MARGIN_S):
         out(f"project {project.id}: another container holds the lease{lease_words(store, now())}. Nothing was done.")
         return dict(result, exit=0, why="lease_held")
+    snapshot.clear_cut(store)
     commit()
     started = now()
     done = threading.Event()
+    live = None  # H04: the snapshots of the running slice, made once the driver is about to start
+    TERM_SEEN.clear()
     previous = _on_term()
     try:
         if not os.path.isdir(os.path.join(project.home, "root")):
             result["restored"] = snapshot.restore(store, project.home)
             if result["restored"]:  # G-0724e: said once; after a preemption it tells what the restart took up
-                out(restored_line(store, result["restored"]))
+                out(restored_line(store, result["restored"], restarted))
         if not ensure_user(project, run, exists):
             return dict(result, exit=2, why="user_not_made")
         # G-0450: the helper session stores come back from the Volume AFTER the snapshot, so an old snapshot never rolls a session back
@@ -1760,6 +1764,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         if test_mode is True:  # G-0534: only the manual run (`once --test-mode`); the schedule never passes it
             from deploy import testmode
             env[testmode.ENV] = "1"
+        if restarted:
+            env[RESTARTED_ENV] = "1"  # the driver's ask clock line says a restart redid the slice
         env[VERSIONS_ENV], env[PIN_ENV] = result["helpers"], pin or "none"  # the driver writes them into the logbook
         for key, value in GIT_IDENTITY:
             run(as_user(project, ["git", "config", "--global", key, value]), env=env)
@@ -1892,6 +1898,18 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         return result
     finally:
         done.set()
+        if TERM_SEEN.is_set() and live is not None:  # H04 (Q-1831): a SIGTERM (Modal preemption): the changed files go to the Volume first, inside the 30 s of grace
+            try:
+                got = live.on_term()
+                snapshot.mark_cut(store)
+                snapshot.release(store)  # the lease goes back before anything slow: a restart that finds it held would do nothing
+                if got is not None:
+                    out(TERM_SAVED_LINE % (project.id, got, int(TERM_BUDGET_S)))
+                else:
+                    out(TERM_NOT_SAVED_LINE % project.id)
+                commit()
+            except Exception:  # noqa: BLE001  the end steps below still run
+                pass
         if mode_prev:
             if mode_prev[0] is None:
                 os.environ.pop("UMWAYI_SHARED_SESSIONS", None)
@@ -2058,10 +2076,18 @@ def _end_logins(project, base, save, commit, out) -> int:
     return refused if isinstance(refused, int) else 0
 
 
+RESTARTED_ENV = "UMWAYI_RESTARTED"  # H04: "1" for the driver of a slice that follows a container that was stopped inside its slice (`askclock.RESTART_ENV` is the same name)
+TERM_SEEN = threading.Event()  # H04: set by the SIGTERM handler, read by the end steps of `run_slice`
+TERM_BUDGET_S = snapshot.DELTA_BUDGET_S
+TERM_SAVED_LINE = "project %s: SIGTERM: the files changed since snapshot %d were saved in the %d s of grace; a restart unpacks them on top of it."
+TERM_NOT_SAVED_LINE = "project %s: SIGTERM: no changed files could be saved (no snapshot yet, or the Volume refused)."
+
+
 def _on_term():
     """Turn a SIGTERM into SystemExit so the `finally` of the slice runs and the sign in copies are deleted. Only the
     main thread may set a handler; anywhere else nothing changes."""
     def handler(signum, frame):
+        TERM_SEEN.set()
         raise SystemExit(128 + signum)
     try:
         return signal.signal(signal.SIGTERM, handler)
@@ -3527,11 +3553,16 @@ def snapshot_every_s(environ) -> float:
     return (minutes if minutes > 0 else SNAPSHOT_EVERY_MIN) * 60.0
 
 
-def restored_line(store, n) -> str:
+def restored_line(store, n, restarted=False) -> str:
     """G-0724e: `Snapshot N restored; the slice before it was saved at <UTC time>.`"""
     at = snapshot.saved_at(store, n)
     when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at)) if at else "a time that is not known"
-    return f"Snapshot {n} restored; the slice before it was saved at {when}."
+    line = f"Snapshot {n} restored; the slice before it was saved at {when}."
+    if snapshot.valid_delta(store, n):  # H04: the files saved at the SIGTERM of the container that was preempted
+        line += " The files changed after it, saved when the container was stopped, were unpacked on top."
+    if restarted:  # H04 (Q-1832): the container before this one was stopped inside its slice; this slice does that work again
+        line += " The container before it was stopped inside its slice, so this restart redid that slice."
+    return line
 
 
 class SliceSnapshots:
@@ -3553,6 +3584,11 @@ class SliceSnapshots:
             if n is not None:
                 self.last = self.clock()
             return n
+
+    def on_term(self):
+        """H04 (Q-1831): the delta of the files changed since the newest snapshot, bounded by TERM_BUDGET_S (Modal's grace period is 30 s; the full save took 96 s).
+        No lock: the delta writes its own files and never touches the snapshot an interval save is writing. The number of its base, or None."""
+        return timed("snapshot delta", snapshot.save_delta, self.home, self.store, TERM_BUDGET_S)
 
     def before_end(self):
         """Save before the end steps unless one was written less than SNAPSHOT_MIN_GAP_S ago."""

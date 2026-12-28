@@ -340,12 +340,12 @@ def _take_logbook_lock(folder: Path, wait_s: float = LOGBOOK_LOCK_WAIT_S, sleep=
             sleep(0.05)
 
 
-def _add_logbooks(t, home, roots) -> int:
+def _add_logbooks(t, home, roots, wait_s: float = LOGBOOK_LOCK_WAIT_S) -> int:
     """Add the logbook files of each folder in `roots`, all of one folder while its logbook lock is held. Returns the files added."""
     added = 0
     for root in sorted(roots):
         folder = Path(home) / root if root else Path(home)
-        fd = _take_logbook_lock(folder)
+        fd = _take_logbook_lock(folder, wait_s)
         try:
             for rel in [f"{LOGBOOK_STATE}/{n}" for n in LOGBOOK_STATE_FILES] + [LOGBOOK_FILE]:
                 full = folder / rel
@@ -404,7 +404,13 @@ def save(home, store, keep: int = KEEP) -> int | None:
                 pass
         return None
     for old in numbers(store)[:-keep] if keep >= 1 else []:
-        for path in _paths(store, old):
+        for path in _paths(store, old) + _delta_paths(store, old):
+            try:
+                path.unlink()
+            except OSError:
+                pass
+    for older in [m for m in numbers(store) if m != n]:  # H04: a delta belongs to the snapshot it was taken after; a newer snapshot makes it stale
+        for path in _delta_paths(store, older):
             try:
                 path.unlink()
             except OSError:
@@ -444,29 +450,116 @@ def restore(store, home) -> int | None:
             continue
         try:
             home.mkdir(parents=True, exist_ok=True)
-            with tarfile.open(_paths(store, n)[0], mode="r") as t:
-                members = t.getmembers()
-                if not all(_inside(m) for m in members):
-                    continue
-                # a snapshot written before the sign ins moved off it may hold one: it is not unpacked
-                # (G-0364: the plain folder entry above a session path, `.claude`, is kept; what else is in it is not)
-                # G-0382: the `.codex` entry is kept only with a state file inside it (an empty one is a sign in folder)
-                state_dirs = {_rel(m.name).rsplit("/", 1)[0] for m in members if _rel(m.name) in STATE_FILES}
-                members = [m for m in members if not is_store_only(m.name)]
-                members = [m for m in members if (not is_login_path(m.name) or (m.isdir() and _rel(m.name) in session_parents()
-                                                  and (_rel(m.name) in state_dirs or _rel(m.name) not in STATE_PARENTS)))
-                           and not (m.islnk() and is_login_path(m.linkname))]
-                # G-0310 point 6: no symbolic link is unpacked. A link in a snapshot could point out of the home, and a
-                # later member could then be written through it. Hard links are refused by `_inside` when they leave the
-                # home. The cost: a link a project made (a `node_modules/.bin` entry, say) is not restored.
-                members = [m for m in members if not m.issym()]
-                kw = {"filter": "tar"} if hasattr(tarfile, "tar_filter") else {}  # newer Pythons check once more
-                t.extractall(home, members=members, numeric_owner=True, **kw)  # noqa: S202  every member was checked above
+            if not _unpack(_paths(store, n)[0], home):
+                continue
+            if valid_delta(store, n):  # H04 (Q-1831): what the container saved in its grace period after SIGTERM goes on top of its base
+                _unpack(_delta_paths(store, n)[0], home)
             clear_git_locks(home)
             return n
         except (OSError, tarfile.TarError):
             continue
     return None
+
+
+def _unpack(tar_path, home) -> bool:
+    """Unpack the members of `tar_path` that may be restored into `home`. False (nothing unpacked) when a member would leave the folder."""
+    with tarfile.open(tar_path, mode="r") as t:
+        members = t.getmembers()
+        if not all(_inside(m) for m in members):
+            return False
+        # a snapshot written before the sign ins moved off it may hold one: it is not unpacked
+        # (G-0364: the plain folder entry above a session path, `.claude`, is kept; what else is in it is not)
+        # G-0382: the `.codex` entry is kept only with a state file inside it (an empty one is a sign in folder)
+        state_dirs = {_rel(m.name).rsplit("/", 1)[0] for m in members if _rel(m.name) in STATE_FILES}
+        members = [m for m in members if not is_store_only(m.name)]
+        members = [m for m in members if (not is_login_path(m.name) or (m.isdir() and _rel(m.name) in session_parents()
+                                          and (_rel(m.name) in state_dirs or _rel(m.name) not in STATE_PARENTS)))
+                   and not (m.islnk() and is_login_path(m.linkname))]
+        # G-0310 point 6: no symbolic link is unpacked. A link in a snapshot could point out of the home, and a
+        # later member could then be written through it. Hard links are refused by `_inside` when they leave the
+        # home. The cost: a link a project made (a `node_modules/.bin` entry, say) is not restored.
+        members = [m for m in members if not m.issym()]
+        kw = {"filter": "tar"} if hasattr(tarfile, "tar_filter") else {}  # newer Pythons check once more
+        t.extractall(home, members=members, numeric_owner=True, **kw)  # noqa: S202  every member was checked above
+    return True
+
+
+# H04 (Q-1831, E49-25): Modal gives a preempted container 30 s (the exit handler "is given a grace period of 30 seconds", modal.com/docs/guide/lifecycle-functions),
+# and the full save took 96 s. A delta holds only the files that changed after the base snapshot was written, in the time that is left. It sits beside its base as
+# `snap-NNNNNNNN.delta.tar` (+ `.sha256`); `restore` unpacks the base, then the delta of the same number when its checksum matches.
+DELTA_BUDGET_S = 15.0  # of the 30 s: the rest is for the Volume commit, the lease and the sign in copies that the end steps remove
+DELTA_WALK_BACK_S = 300  # a full save walks for minutes: a file changed in that walk may be missing from the base, so the delta starts this long before the base's time
+
+
+def _delta_paths(store, n: int) -> tuple:
+    tar = Path(store) / f"snap-{n:08d}.delta.tar"
+    return tar, Path(str(tar) + ".sha256")
+
+
+def valid_delta(store, n: int) -> bool:
+    tar, sums = _delta_paths(store, n)
+    try:
+        return sums.read_text(encoding="ascii").strip() == _sha256(tar)
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def save_delta(home, store, budget_s: float = DELTA_BUDGET_S, clock=time.monotonic) -> int | None:
+    """Write `snap-N.delta.tar` for the newest good snapshot N: the plain files of `home` changed since N was written (less DELTA_WALK_BACK_S), with the logins and
+    store only paths left out as in `save`, and stop adding files when `budget_s` seconds have passed. A file deleted since N stays in the restored home. Returns N, or
+    None when there is no good base or nothing could be written (a delta that does not exist changes nothing)."""
+    home, store = Path(home), Path(store)
+    base = next((n for n in reversed(numbers(store)) if valid(store, n)), None)
+    if base is None or not home.is_dir():
+        return None
+    since = (saved_at(store, base) or 0) - DELTA_WALK_BACK_S
+    end = clock() + budget_s
+    tar, sums = _delta_paths(store, base)
+    tmp = Path(str(tar) + ".tmp")
+    try:
+        with open(tmp, "wb") as f:
+            roots = set()
+            with tarfile.open(fileobj=f, mode="w", format=tarfile.PAX_FORMAT) as t:
+                for folder, dirs, names in os.walk(str(home)):
+                    dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(folder, d))]
+                    for name in names:
+                        if clock() >= end:
+                            break
+                        full = os.path.join(folder, name)
+                        try:
+                            st = os.lstat(full)
+                            if not stat.S_ISREG(st.st_mode) or st.st_mtime < since:
+                                continue
+                            info = t.gettarinfo(full, arcname="./" + os.path.relpath(full, str(home)))
+                            if _without_logins(info) is None or info.size > SESSION_MAX_FILE:
+                                continue
+                            if _logbook_root(info.name) is not None:
+                                roots.add(_logbook_root(info.name))
+                                continue
+                            with open(full, "rb") as src:
+                                t.addfile(info, src)
+                        except OSError:
+                            continue
+                    if clock() >= end:
+                        break
+                _add_logbooks(t, home, roots, wait_s=2.0)
+            f.flush()
+            os.fsync(f.fileno())
+        digest = _sha256(tmp)
+        with open(str(sums) + ".tmp", "w", encoding="ascii") as f:
+            f.write(digest + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(str(sums) + ".tmp", sums)
+        os.replace(tmp, tar)
+    except (OSError, tarfile.TarError):
+        for leftover in (tmp, Path(str(sums) + ".tmp")):
+            try:
+                leftover.unlink()
+            except OSError:
+                pass
+        return None
+    return base
 
 
 def clear_git_locks(home) -> int:
@@ -516,6 +609,38 @@ def take_lease(store, now: int, ttl_s: int) -> bool:
         return True
     except OSError:
         return False
+
+
+CUT = "CUT"  # H04 (Q-1832): written when a container got SIGTERM (a Modal preemption); the next container reads it once and removes it
+
+
+def mark_cut(store) -> bool:
+    """H04: this container was told to stop while its slice ran. False when the mark could not be written."""
+    try:
+        Path(store).mkdir(parents=True, exist_ok=True)
+        (Path(store) / CUT).write_text("cut\n", encoding="ascii")
+        return True
+    except OSError:
+        return False
+
+
+def was_cut(store, now: int) -> bool:
+    """H04: True when the container before this one did not end its slice: the CUT mark is there, or a lease file is there that has run out (a container killed
+    with no time to give it back). Read it BEFORE `take_lease`. Never raises."""
+    try:
+        if (Path(store) / CUT).is_file():
+            return True
+        end = lease_end(store)
+        return end is not None and end <= now
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def clear_cut(store) -> None:
+    try:
+        (Path(store) / CUT).unlink()
+    except OSError:
+        pass
 
 
 def mark_shell(store) -> bool:

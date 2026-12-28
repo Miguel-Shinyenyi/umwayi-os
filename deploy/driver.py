@@ -1915,7 +1915,7 @@ class Driver:
             if start:
                 self._ask_stop = stop
             if start and stop:
-                self.out(f"Project {self.p.id}: {askclock.line(stop)}")
+                self.out(f"Project {self.p.id}: {askclock.line(stop, os.environ.get(askclock.RESTART_ENV) == '1')}")  # H04 (Q-1832)
                 if askclock.cap_line(stop):  # G-0719b
                     self.out(f"Project {self.p.id}: {askclock.cap_line(stop)}")
         except Exception:  # noqa: BLE001  a clock file never stops a slice

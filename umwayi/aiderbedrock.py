@@ -216,7 +216,9 @@ def learned_value(root, model, limit, body=None):
     if limit < cap:
         return limit
     if isinstance(body, int) and not isinstance(body, bool) and body > limit:
-        new = limit - (body - limit) - LEARN_MARGIN
+        # H04 (Q-1805, E49-01: body 1058531 against a limit of 1048576 with the cap already learned as 1029712: `limit - overshoot - margin` was 1030429,
+        # above the cap, so the cap stayed): the overshoot comes off the smaller of the limit and the cap that was in force.
+        new = min(limit, cap) - (body - limit) - LEARN_MARGIN
         if 65536 <= new < cap:
             return new
     return None
@@ -575,6 +577,32 @@ def tokens(text):
 
 
 _EDIT = re.compile(r"^(?:Applied edit to|Creating empty file) (.+?)\s*$", re.M)
+_AIDER_SIZE = re.compile(r"(?:Input Tokens Exceeded|input is too long|(?:BadRequestError|ValidationException)[^\n]{0,400}?(?:too long|exceed|too large|too many tokens))", re.I)
+_AIDER_ERROR = re.compile(r"(?:litellm\.[A-Za-z]*Error|APIError|APIConnectionError|RateLimitError|ServiceUnavailable|AuthenticationError|Traceback \(most recent)")
+NO_CHANGE_WORDS = {
+    "input_too_long": "the model route refused the request as too long (Aider printed the size error)",
+    "aider_error": "Aider printed an error of its own or of the model route and stopped without an edit",
+    "no_edit_block": "the model answered (Aider counted its tokens) but gave no edit block that Aider could apply, so no file changed",
+    "no_model_reply": "Aider printed no token count and no edit, so no model call came back",
+}
+
+
+def no_change_cause(text):
+    """H04 (Q-1827, E49-21: `aider-minimax` ended exit 0 after 28 s and `aider-nova-lite` after 77 s with the cause `printed no change`): `(word, sentence)` for an
+    Aider run that exited 0 and changed nothing, read from what Aider printed. Words: `input_too_long`, `aider_error`, `no_edit_block`, `no_model_reply`. A run
+    that printed `Applied edit to` is not a no change run and gets None. Reads text only."""
+    text = text if isinstance(text, str) else ""
+    if _EDIT.search(text):
+        return None
+    if _AIDER_SIZE.search(text):
+        word = "input_too_long"
+    elif _AIDER_ERROR.search(text):
+        word = "aider_error"
+    elif _TOKENS.search(text):
+        word = "no_edit_block"
+    else:
+        word = "no_model_reply"
+    return word, NO_CHANGE_WORDS[word]
 
 
 def outside_edits(text, worktree) -> list:
