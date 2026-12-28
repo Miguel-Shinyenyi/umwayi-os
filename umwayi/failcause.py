@@ -24,7 +24,8 @@ import re
 
 SIGNED_IN_OK, NOT_SIGNED_IN, OUT_OF_USAGE, RATE_LIMITED, TIMEOUT = "signed_in_ok", "not_signed_in", "out_of_usage", "rate_limited", "timeout"
 MODEL_UNAVAILABLE, NETWORK, CRASHED, NOT_INSTALLED, UNKNOWN = "model_unavailable", "network", "crashed", "not_installed", "unknown"
-CAUSES = (SIGNED_IN_OK, NOT_SIGNED_IN, OUT_OF_USAGE, RATE_LIMITED, TIMEOUT, MODEL_UNAVAILABLE, NETWORK, CRASHED, NOT_INSTALLED, UNKNOWN)
+APPROVAL_POLICY = "approval_policy"  # Q-1875: the run is set to ask a person for approval and nobody can answer: a setting, not a usage limit
+CAUSES = (SIGNED_IN_OK, NOT_SIGNED_IN, OUT_OF_USAGE, RATE_LIMITED, TIMEOUT, MODEL_UNAVAILABLE, NETWORK, CRASHED, NOT_INSTALLED, UNKNOWN, APPROVAL_POLICY)
 DETAIL_MAX = 120
 TEXT_MAX = 16 * 1024
 
@@ -33,6 +34,7 @@ SIGNIN_WORDS = re.compile(r"(?i)not\s+(?:logged|signed)\s*in|log ?in (?:again|re
                           r"please\s+authenticate|authenticate\s+first|not connected to any ai provider")  # G-0707c: `Please authenticate first`, hermes with no provider
 USAGE_WORDS = re.compile(r"(?i)\b402\b|free usage|payment required|add a payment method|usage limit|hit your (?:\w+ )?limit|out of credits|run out of credits|"
                          r"spending[- ]limit|quota\s+(?:reached|exceeded|exhausted|limit|used)|(?:exceeded|exhausted|out of|reached)\s+(?:your\s+|the\s+)?quota|quota\w*exceeded|resource_exhausted|insufficient[_ ](?:credits|quota)|credit balance")
+APPROVAL_WORDS = re.compile(r"(?i)(?:ask|asks|asking|asked) (?:a human|a person|the user|you) for approval|human for approval|approval[_ ]policy|requires? (?:human |manual |your )?approval")  # Q-1875: codex exec `configured to ask a human for approval`
 MODEL_WORDS = re.compile(r"(?i)model unavailable|model[^.\n]{0,40}(?:not available|not found|does not exist|is not supported)|unknown model|invalid model")
 RATE_WORDS = re.compile(r"(?i)rate[-_ ]?limit|too many requests|\b429\b|overloaded|\b529\b")
 NETWORK_WORDS = re.compile(r"(?i)network error|econnrefused|econnreset|enotfound|etimedout|getaddrinfo|network is unreachable|connection (?:refused|reset|closed)|"
@@ -80,6 +82,8 @@ def classify(cli, code, text, timed_out=False):
         return NOT_INSTALLED, "could not be started"
     if code == 127 or (code != 0 and NOT_FOUND_WORDS.search(text)):
         return NOT_INSTALLED, "program not found"
+    if code != 0 and APPROVAL_WORDS.search(text):
+        return APPROVAL_POLICY, "set to ask for approval, and nobody can answer"  # Q-1875: before the usage words, so a limit word beside it never benches the helper
     if code != 0 and SIGNIN_WORDS.search(text):
         return NOT_SIGNED_IN, redact(text)
     if code != 0 and USAGE_WORDS.search(text):
@@ -117,6 +121,8 @@ def line(cli, cause, detail="", seconds=None) -> str:
         return f"{cli}: crashed, {detail}" if detail else f"{cli}: crashed"
     if cause == NOT_INSTALLED:
         return f"{cli}: not installed here ({detail or 'program not found'})"
+    if cause == APPROVAL_POLICY:
+        return f"{cli}: its approval setting asks a person, and no one can answer in a run. Signed in: no sign in is needed, and it is not out of usage."
     if cause == SIGNED_IN_OK:
         return f"{cli}: signed in"
     return f"{cli}: {detail or 'failed, cause not known'}"

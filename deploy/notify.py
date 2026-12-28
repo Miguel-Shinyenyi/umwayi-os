@@ -183,11 +183,19 @@ def events(project: str, day: str, old, new, cap_uu: int, open_mode: bool = Fals
             out.append(Message(key, "owner",
                                with_lines(head + ".", [line for goal in sorted(group) for line in plan_lines(goal)])))
     owned = set(getattr(new, "owner_pulls", ()) or ())  # G-0639: the panel told the owner; "is open" would follow the "goes to you" notice
+    waiting = set(getattr(new, "waiting_pulls", ()) or ()) - owned
     for (goal, task), number in sorted((k, v) for k, v in new.pulls.items()
                                        if isinstance(k, tuple) and len(k) == 2 and pair_ok(*k) and type(v) is int
-                                       and v not in owned):
-        out.append(Message(f"pull:{number}", "done", f"{p}: pull request #{number} is open for {goal} {task}."
-                           + (" Its checks run and the panel merges it when they pass." if shadow else "")))  # G-0687c (R3-19): in shadow mode the notice names the checks and who merges
+                                       and v not in owned and v not in waiting):
+        out.append(Message(f"pull:{number}", "note", f"{p}: pull request #{number} is open for {goal} {task}."
+                           + (" Its checks run and the panel merges it when they pass." if shadow else " It is not merged yet.")))  # G-0687c (R3-19): in shadow mode the notice names the checks and who merges; Q-1899: an open pull request is no `Done`, so it is a note, and it says it is not merged
+    for (goal, task), number in sorted((k, v) for k, v in new.pulls.items()
+                                       if isinstance(k, tuple) and len(k) == 2 and pair_ok(*k) and type(v) is int and v in waiting):
+        out.append(Message(f"pullwait:{number}", "note", f"{p}: pull request #{number} for {goal} {task} is accepted and waits for the veto window to end. Then it is merged."))  # Q-1899
+    for (goal, task), number in sorted((k, v) for k, v in (old.pulls.items() if old is not None else ())
+                                       if isinstance(k, tuple) and len(k) == 2 and pair_ok(*k) and type(v) is int):
+        if (tasks.get((goal, task)) == "merged" and was.get((goal, task)) != "merged"):
+            out.append(Message(f"pullmerged:{number}", "done", f"{p}: pull request #{number} is merged for {goal} {task}."))  # Q-1899: the word Done is for a merge
     if tasks and all(s == "merged" for s in tasks.values()) and not all(s == "merged" for s in was.values() or ("",)):
         out.append(Message(f"merged:{len(tasks)}:{day}", "done", f"{p}: every task is merged ({len(tasks)})."))
     left = percent_left(new.spent_uu, cap_uu)

@@ -1024,6 +1024,7 @@
   "tests/test_n03_reask.py": ["umwayi.json"],
   "tests/test_n04_end_signal.py": ["umwayi.json"],
   "tests/test_n05_ci_wait.py": [],
+  "tests/test_n09_quiet_checks.py": [],
   "tests/test_no_root_reports.py": ["*"],
   "tests/test_one_pull_request_at_a_time.py": [],
   "tests/test_open_mode_full_cap.py": ["umwayi.json"],
