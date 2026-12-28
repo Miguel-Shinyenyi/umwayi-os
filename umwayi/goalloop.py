@@ -1777,6 +1777,16 @@ def _free_note(ctx, goal, task) -> str:
         return ""
 
 
+def fix_holds(ctx, goal, t) -> bool:
+    """G-0725a (guide review G-0415, note 2): the `holds_work` input of `goalfix.fix_try_ready`, for the loop's count (`_ready_fix_tries`) and the
+    driver's end hold (`Driver.fix_ready_keys`) alike: True for a task that holds a pull request or a kept branch (`_holds_pull_request`,
+    `_holds_branch`). Only a task answered with yes can hold work (`goalfix.holds_work`), so a failed or stopped task is False here. Never raises."""
+    try:
+        return bool(_holds_pull_request(ctx, goal, t) or _holds_branch(ctx, goal, t))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _ready_fix_tries(ctx, goal, st):
     """Q-1442 (G-0705f): how many fix tries could start now: a failed task (or one that holds a branch or pull request) with tries left,
     not asked for at this count yet and not waiting for a lock. Reads only; any fault says 0."""
@@ -1785,13 +1795,14 @@ def _ready_fix_tries(ctx, goal, st):
     try:
         for g in ([goal] if goal != ALL else list(gs.list_goals(ctx.root))):
             for t in _tasks_of_open_goal(ctx, g) or ():
-                if t["state"] != "failed" and not _holds_pull_request(ctx, g, t) and not _holds_branch(ctx, g, t):
+                holds = fix_holds(ctx, g, t)
+                if t["state"] != "failed" and not holds:
                     continue
                 failed = goalfix.failed_tries(gl._events(ctx, g, t["id"])[0])
                 key = ("retry", g, t["id"], failed)
                 busy = st.busy.get(key)
                 aside = key in st.held or (g, t["id"]) in st.nostart or (busy is not None and st.passes < busy[0])
-                if goalfix.fix_try_ready(t["state"], True, failed, aside):  # G-0721b: the one test the driver's end hold uses too
+                if goalfix.fix_try_ready(t["state"], holds, failed, aside):  # G-0721b: the one test the driver's end hold uses too, with the same `holds` (`fix_holds`)
                     n += 1
     except Exception:  # noqa: BLE001  a count that cannot be read is 0: the loop ends as before
         return 0

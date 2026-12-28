@@ -425,18 +425,29 @@ class Driver:
         return self.finish_mode()
 
     def fix_ready_keys(self) -> set:
-        """The (goal, task) keys whose fix try the loop could start (see `fix_ready_count`). Never raises: the empty set."""
+        """The (goal, task) keys whose fix try the loop could start (see `fix_ready_count`). Never raises: the empty set.
+        G-0725a (guide review G-0415, note 2): the input is the loop's. A failed task is ready with tries left. A queued task answered with yes
+        that holds a kept branch (no pull request yet) or a pull request is ready too (`goalloop.fix_holds`, the call `_ready_fix_tries` makes).
+        Old code counted only failed tasks, so a branch only task was ready for the loop and not for the end hold. A stopped task is never
+        ready: the loop passes it over (`goalfix.holds_work` needs a queued task)."""
         try:
-            from umwayi import gapfeed, goalfix
+            from umwayi import gapfeed, goal as gl, goalfix, goalloop, goalstate as gs
             state = rootstate.read(self.root, self.today())
-            pulls = dict(state.pulls or {})
             aside = goalfix.read_measure(self.root)[1]
+            ctx = None
             keys = set()
             for key, v in (state.tasks or {}).items():
-                if v not in ("failed", "stopped"):
+                holds = False
+                if v == "queued":
+                    try:
+                        ctx = ctx or gl.make_ctx(self.root, out=lambda s: None, err=lambda s: None)
+                        holds = goalloop.fix_holds(ctx, key[0], gs.read_task(self.root, key[0], key[1]))
+                    except Exception:  # noqa: BLE001
+                        holds = False
+                if v != "failed" and not holds:
                     continue
                 tries = gapfeed.failed_tries(self.root, key[0], key[1])
-                if goalfix.fix_try_ready(v, key in pulls, 0 if tries is None else tries, key in aside):
+                if goalfix.fix_try_ready(v, holds, 0 if tries is None else tries, key in aside):
                     keys.add(key)
             return keys
         except Exception:  # noqa: BLE001
@@ -1408,7 +1419,8 @@ class Driver:
     def fix_ready_count(self) -> int:
         """G-0702f (E36-53): how many tasks have a fix try the loop could start. G-0721b (e2e 48: `slice end held: 10 fix try(s) ready` when the loop
         started none): the count asks the loop's own test (`goalfix.fix_try_ready`): a failed task, or a stopped one that holds a pull request,
-        with fewer than `goalfix.MAX_TRIES` failed tries, and not among the tasks the loop set aside (`goalfix.read_measure`). Never raises: 0."""
+        with fewer than `goalfix.MAX_TRIES` failed tries, and not among the tasks the loop set aside (`goalfix.read_measure`). Never raises: 0.
+        G-0725a: a queued task that holds a kept branch or pull request counts, as in the loop (see `fix_ready_keys`)."""
         return len(self.fix_ready_keys())
 
     def end_floor(self) -> int:

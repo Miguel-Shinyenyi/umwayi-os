@@ -471,6 +471,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_g0723a_finish_mode.py` | `umwayi.json` |
 | `tests/test_g0724a_merge_record.py` | `umwayi.json` |
 | `tests/test_g0724b_judges.py` | `umwayi.json` |
+| `tests/test_g0725a_pipeline_end.py` | `umwayi.json` |
 | `tests/test_g0728_blocked_aged.py` | `umwayi.json` |
 | `tests/test_generated_files.py` | `docs`, `tools` |
 | `tests/test_gm0259_wait_cycle.py` | `umwayi.json` |

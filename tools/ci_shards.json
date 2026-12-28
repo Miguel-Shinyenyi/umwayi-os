@@ -3542,6 +3542,11 @@
    "seconds": 6.1,
    "shard": 9
   },
+  "tests/test_g0725a_pipeline_end.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 2
+  },
   "tests/test_g0728_blocked_aged.py": {
    "estimated": true,
    "seconds": 6.1,
