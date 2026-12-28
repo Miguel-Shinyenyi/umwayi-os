@@ -8,9 +8,11 @@ project at root and returns one record (a plain dict, written as JSON).
 The record:
   {"version": 2, "made": "YYYY-MM-DD", "rules_as": name or null,
    "areas": [...], "skipped": [...], "rules_file": true|false,
-   "log_index": [...], "flow": {...}}
+   "log_index": [...], "flow": {...}, "callgraph": {...}, "data_files": {...}}
 Version 2 (G-0722b) keeps every version 1 field and adds, for each Python file, purpose, defs, imports, imported_by,
 tested_by and entry, and the two top level keys above. the codegraph module holds the fields and says what each means.
+The N10 keys: flow["phases"] (the ordered run phases and their def), callgraph (callers by name, capped) and data_files (the
+state files written and read); a map without them still reads.
 A reader accepts version 1 and 2: a version 1 file has none of the new fields.
 An area is one folder that directly holds tracked files ("." for the root).
 Areas and files are sorted. Every tracked file appears exactly once, in areas
@@ -417,14 +419,14 @@ def _cap(tests: list, limit=MAX_TESTS) -> tuple:
     return ordered[:limit], len(ordered)
 
 
-def build(root, test_map=None, max_tests=MAX_TESTS) -> dict:
+def build(root, test_map=None, max_tests=MAX_TESTS, phases=None) -> dict:
     """Walk the files git tracks in the project at root and return one record.
 
     test_map is a path to a JSON file inside the project that maps source
     files to test files. max_tests caps the tests list of each file; None
     holds the full sorted list. Every tracked file appears exactly once, in
     areas or in skipped. The same tree gives the same record on every run
-    apart from "made".
+    apart from "made". `phases` is the ordered phases table (default: orient.PHASES).
     """
     base = Path(os.path.abspath(root))
     rels = _tracked(base)
@@ -566,8 +568,21 @@ def build(root, test_map=None, max_tests=MAX_TESTS) -> dict:
         "skipped": skipped,
         "rules_file": has_rules,
         "log_index": codegraph.log_index(analysed),
-        "flow": codegraph.flow({r: files[r] for r in analysed}, is_test),
+        "flow": {**codegraph.flow({r: files[r] for r in analysed}, is_test), "phases": codegraph.phases(analysed, _phase_table(phases))},
+        "callgraph": codegraph.callgraph(analysed, is_test),
+        "data_files": codegraph.data_files(analysed, is_test),
     }
+
+
+def _phase_table(given):
+    """The ordered run phases table: the one given, else the one the orientation module holds (a project's own flow). () on a fault."""
+    if given is not None:
+        return given
+    try:
+        from umwayi import orient
+        return orient.PHASES
+    except Exception:
+        return ()
 
 
 def _never_rel(rel: str) -> bool:
@@ -674,3 +689,11 @@ def where_lines(root, text) -> list:
     if not isinstance(index, list):
         raise CodemapError("refused: the map holds no log index (a version 1 map). Run the build command again.")
     return codegraph.where_lines(index, text)
+
+
+def callers_lines(root, name) -> list:
+    """The callers and callees of the def `name` (or `file:Def`) from the written record's call graph. Reads the record, builds nothing."""
+    graph = _load(root).get("callgraph")
+    if not isinstance(graph, dict):
+        raise CodemapError("refused: the map holds no call graph. Run the build command again.")
+    return codegraph.callers_lines(graph, name)

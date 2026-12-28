@@ -490,21 +490,66 @@ HISTORY_MIN_RUNS, HISTORY_KEEP = 3, 30
 HISTORY_MIN_S, HISTORY_MAX_S = 420, 1500  # the history floor is the p90 of past runs, never below the flat floor, never above this
 
 
+HISTORY_TRIM_AT, HISTORY_TRIM_TO = 800, 400  # N10: past this many lines the file is cut to the last HISTORY_TRIM_TO lines
+
+
+def _history_lock(path):
+    """An exclusive flock on a sibling lock file for the history file, or None where flock is not there. The appender and the
+    trimmer take the same lock, so a trim never drops a line another lane is adding."""
+    try:
+        import fcntl
+        fd = os.open(str(path) + ".lock", os.O_WRONLY | os.O_CREAT, 0o644)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return fd
+    except (ImportError, OSError):
+        return None
+
+
+def _history_unlock(fd):
+    if fd is not None:
+        try:
+            os.close(fd)  # closing drops the lock
+        except OSError:
+            pass
+
+
+def trim_history(path, at=HISTORY_TRIM_AT, keep=HISTORY_TRIM_TO) -> bool:
+    """N10 (the file was never trimmed): when the history holds more than `at` lines, write the last `keep` lines to a temp file and
+    rename it over the history (atomic). The caller holds the lock. True when it trimmed. Never raises."""
+    try:
+        if os.path.getsize(path) < at * 8:  # a line is at least 8 bytes: a smaller file cannot hold `at` lines
+            return False
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+        if len(lines) <= at:
+            return False
+        tmp = str(path) + ".tmp"
+        Path(tmp).write_text("\n".join(lines[-keep:]) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def note_history(root, kind, seconds):
     """Q-1887 (e2e51: a fix try began with 566 s left and ran 544 s): add one ended run to the history file, one short line appended in one
-    write (atomic for a line this size, so lanes may write at once). Never raises."""
+    write, under a lock shared with the trim (N10: past HISTORY_TRIM_AT lines the file is cut to the last HISTORY_TRIM_TO). Never raises."""
+    lock = None
     try:
         if not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or seconds < 0 or kind not in ("build", "fix"):
             return
         path = Path(root) / HISTORY_FILE
         path.parent.mkdir(parents=True, exist_ok=True)
+        lock = _history_lock(path)
         fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o644)
         try:
             os.write(fd, (json.dumps({"k": kind, "s": int(seconds)}, sort_keys=True) + "\n").encode("ascii"))
         finally:
             os.close(fd)
+        trim_history(path)
     except (OSError, ValueError, TypeError):
         pass
+    finally:
+        _history_unlock(lock)
 
 
 def read_history(root, kind=None):

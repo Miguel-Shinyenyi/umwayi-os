@@ -187,6 +187,11 @@ def _map_text(root, build_map, limit):
     lines = ["## The code map",
              "rules file: %s. Each area: files and lines. Under it the biggest files, with how many tests were found."
              % ("yes" if data.get("rules_file") else "no")]
+    flow = data.get("flow")
+    rows = flow.get("phases") if isinstance(flow, dict) else None
+    if isinstance(rows, list) and rows:
+        lines.append("Run phases in order (file, def):")
+        lines.extend("  " + t for t in codemap.codegraph.phase_lines(rows))
     for area in areas[:MAX_AREAS]:
         files = [f for f in area["files"] if isinstance(f, dict)]
         lines.append("%s | %d files | %d lines" % (area.get("area"), len(files), sum(_num(f.get("lines")) for f in files)))
@@ -240,39 +245,107 @@ def _slice_cap(environ):
 
 def _slice_files(root):
     """{path: entry} of the recorded map, read again only when the file changed. {} for no map or one that cannot be read."""
+    return _slice_record(root)[0]
+
+
+def _slice_record(root):
+    """(files, callgraph, phases) of the recorded map, read again only when the file changed. ({}, {}, []) for no map."""
     path = codemap.record_path(root)
     try:
         info = path.stat()
         stamp = (str(path), info.st_mtime_ns, info.st_size)
     except OSError:
-        return {}
+        return {}, {}, []
     if stamp not in _SLICE_CACHE:
         _SLICE_CACHE.clear()
-        out = {}
+        out, graph, phases = {}, {}, []
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             for area in data["areas"]:
                 for entry in area.get("files", []):
                     if isinstance(entry, dict) and isinstance(entry.get("path"), str):
                         out[entry["path"]] = entry
+            if isinstance(data.get("callgraph"), dict):
+                graph = data["callgraph"]
+            if isinstance(data.get("flow"), dict) and isinstance(data["flow"].get("phases"), list):
+                phases = data["flow"]["phases"]
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            out = {}
-        _SLICE_CACHE[stamp] = out
+            out, graph, phases = {}, {}, []
+        _SLICE_CACHE[stamp] = (out, graph, phases)
     return _SLICE_CACHE[stamp]
 
 
+DRIVER = "deploy/driver.py"
+# The ordered phases of one slice. (phase, file, qualified def, what it does). A phase whose def is not in the project is left out of the record.
+PHASES = (
+    ("process start", DRIVER, "main", "parse the command and start the driver of one project"),
+    ("slice start", DRIVER, "Driver.run", "one slice: seat the helpers, start the loops, panel steps and the review lane"),
+    ("orient", "umwayi/orient.py", "ensure_map", "build the code map once per head so each task prompt gets its slice"),
+    ("loops", "umwayi/goalloop.py", "run_loop", "the plan and build loops: pick a task, build it, fix it, pass"),
+    ("task build", "umwayi/goalrun.py", "run_task", "one task of a goal: build, test, commit"),
+    ("panel steps", DRIVER, "Driver.panel_steps", "the panel judges plans and asks between the loops"),
+    ("review lane", DRIVER, "Driver.review_steps", "review the open pull requests beside the loops"),
+    ("checks wait", DRIVER, "Driver._wait_for_checks", "wait for the checks of a pull request"),
+    ("merge", DRIVER, "Driver.merge_judged", "merge a pull request the panel accepted"),
+    ("publish", "umwayi/goal.py", "publish", "push a goal branch and open its pull request"),
+    ("publish after merge", DRIVER, "Driver.publish_after_merge", "publish the next goal once a merge lands"),
+    ("slice end", DRIVER, "Driver._end_all", "stop the loops and end the slice"),
+)
+
 _MAP_BUILT = set()
+_MAP_SIG = {}  # root -> the head signature the map of this process was built at
+
+
+def head_signature(root) -> str:
+    """A cheap stamp of where the project's head is, read with pathlib only (no git process): the text of `.git/HEAD`, and the text
+    and mtime of the ref file it names (loose, else the packed-refs line). A linked worktree (`.git` is a file) reads its own
+    gitdir and the common dir. A change of head, such as a merge that lands in the same process, changes the stamp. A project that
+    is not a git folder, or a fault, gives the mtime and entry count of the root folder, so the stamp still moves when files do."""
+    base = Path(root)
+    try:
+        git = base / ".git"
+        if git.is_file():
+            text = git.read_text(encoding="utf-8").strip()
+            git = (base / text[len("gitdir:"):].strip()) if text.startswith("gitdir:") else git
+        head = (git / "HEAD").read_text(encoding="utf-8").strip()
+        common = git
+        if (git / "commondir").is_file():
+            common = (git / (git / "commondir").read_text(encoding="utf-8").strip()).resolve()
+        if head.startswith("ref:"):
+            ref = head[4:].strip()
+            for folder in (git, common):
+                one = folder / ref
+                if one.is_file():
+                    return "%s|%s|%d" % (head, one.read_text(encoding="utf-8").strip(), one.stat().st_mtime_ns)
+            packed = common / "packed-refs"
+            if packed.is_file():
+                for line in packed.read_text(encoding="utf-8").splitlines():
+                    if line.endswith(" " + ref):
+                        return "%s|%s" % (head, line.split(" ", 1)[0])
+        return head
+    except (OSError, ValueError):
+        pass
+    try:
+        with os.scandir(base) as it:
+            names = sorted(e.name for e in it)
+        return "dir|%d|%d" % (len(names), base.stat().st_mtime_ns)
+    except OSError:
+        return ""
 
 
 def ensure_map(root, say=None, environ=None, build=None) -> bool:
     """Q-1839: the slice reads only a recorded map, and on Modal nobody ran `umwayi map build`, so the slice had nothing. The first time a
     run asks for a slice in this process, the map of the root is built (the same `codemap.build` and file as `umwayi map build`, from
-    the tracked files, no network) and written. One line says it. A fault is said as one line with its type and changes nothing. True
+    the tracked files, no network) and written. One line says it. N10: the build repeats when the head of the project moves (`head_signature`). A fault is said as one line with its type and changes nothing. True
     when a map was written."""
     key = str(root)
-    if key in _MAP_BUILT or _slice_cap(environ) == 0 or (environ if environ is not None else os.environ).get(ENV_OFF) == "0":
+    if _slice_cap(environ) == 0 or (environ if environ is not None else os.environ).get(ENV_OFF) == "0":
         return False
+    sig = head_signature(root)
+    if key in _MAP_BUILT and _MAP_SIG.get(key) == sig:
+        return False  # N10: built at this head already; a merge that moved the head builds the map again
     _MAP_BUILT.add(key)
+    _MAP_SIG[key] = sig
     try:
         from umwayi.fsutil import atomic_write
         record = (build or codemap.build)(root)
@@ -298,16 +371,18 @@ def task_slice(root, files, environ=None) -> str:
     try:
         cap = _slice_cap(environ)
         off = (environ if environ is not None else os.environ).get(ENV_OFF) == "0"
-        known = _slice_files(root) if cap and files and not off else {}
+        known, graph, phases = _slice_record(root) if cap and files and not off else ({}, {}, [])
         if not known:
             return ""
         lines = [SLICE_HEAD]
+        shown = []
         for name in files:
             if not isinstance(name, str) or not name:
                 continue
             hits = ([p for p in sorted(known) if p.startswith(name)] if name.endswith("/") else [name])[:12]
             for rel in hits:
                 entry = known.get(rel)
+                shown.append(rel)
                 if entry is None:
                     lines.append("%s: %s" % (rel, LINE_NEW))
                     continue
@@ -320,9 +395,48 @@ def task_slice(root, files, environ=None) -> str:
                     vals = entry.get(key) or []
                     more = " and %d more" % (len(vals) - 15) if len(vals) > 15 else ""
                     lines.append("  %s: %s" % (key, (", ".join(vals[:15]) + more) if vals else "none"))
-        return _fit(_clean(lines, root), cap) if len(lines) > 1 else ""
+        if len(lines) == 1:
+            return ""
+        head = _clean(lines, root)
+        base = _fit(head, cap)
+        if base.endswith(LINE_CUT):
+            return base  # the files alone filled the cap: nothing more is added
+        extra = _clean(_caller_lines(graph, phases, shown), root)
+        while extra:  # N10: who calls the functions of these files and the run phase they sit in, as many lines as the cap still holds
+            both = _fit(head + extra, cap)
+            if not both.endswith(LINE_CUT):
+                return both
+            extra = extra[:-1]
+        return base
     except Exception:  # noqa: BLE001  a slice that cannot be made gives nothing, never a stop
         return ""
+
+
+SLICE_CALLER_DEFS, SLICE_CALLERS = 4, 3  # per file: defs with callers shown, callers shown per def
+
+
+def _caller_lines(graph, phases, rels) -> list:
+    """N10: for the files a task names, the phase lines of the run flow they own and `callers of Def: file:Def, ...` for the defs
+    that code outside the file calls, the most called first. [] for a map with no call graph."""
+    out = []
+    callers = graph.get("callers") if isinstance(graph, dict) else None
+    mine = set(rels)
+    for row in phases if isinstance(phases, list) else []:
+        if isinstance(row, dict) and row.get("file") in mine:
+            out.append("phase %s: %s in %s" % (row.get("phase"), row.get("function"), row.get("file")))
+    if not isinstance(callers, dict):
+        return out
+    for rel in rels:
+        rows = []
+        for key, who in callers.items():
+            if key.startswith(rel + ":") and isinstance(who, list):
+                outside = [w for w in who if not w.startswith(rel + ":")]
+                if outside:
+                    rows.append((-len(outside), key, outside))
+        for _, key, outside in sorted(rows)[:SLICE_CALLER_DEFS]:
+            more = " and %d more" % (len(outside) - SLICE_CALLERS) if len(outside) > SLICE_CALLERS else ""
+            out.append("callers of %s: %s%s" % (key.split(":", 1)[1], ", ".join(outside[:SLICE_CALLERS]), more))
+    return out
 
 
 REPLAN_GOAL_CAP, REPLAN_CONTEXT_CAP, REPLAN_MAP_CAP = 4 * 1024, 4 * 1024, 6 * 1024
