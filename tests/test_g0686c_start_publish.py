@@ -81,6 +81,7 @@ class WaitForChecksTests(unittest.TestCase):
         d = types.SimpleNamespace(root="r", out=said.append, p=types.SimpleNamespace(id="self"), mono=lambda: clock[0],
                                   _slice_deadline=None if left_s is None else 1000.0 + left_s)
         d.sleep = lambda s: clock.__setitem__(0, clock[0] + s)
+        d.ci_wait_cap = lambda: driver.CI_WAIT_MAX_S  # N-11: the stand-in has no CI history, so the flat cap
         return d, said
 
     def test_r3_07_the_panel_waits_while_slice_time_is_left_and_goes_on_when_the_checks_end(self):

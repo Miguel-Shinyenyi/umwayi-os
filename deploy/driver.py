@@ -44,7 +44,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from deploy import ghbatch, judgelog, notify, projects as pj, prune, quietlog, rootstate, safety, seed, shadow, testmode, votepool
+from deploy import ghbatch, judgelog, notify, projects as pj, prune, quietlog, rootstate, safety, seed, shadow, slicehold, testmode, votepool
 from umwayi import amend, askclock, budget, finish, fsutil, headroom, logbook, mergewatch, rolerotation, trouble
 from umwayi.errors import UmwayiError
 
@@ -1509,6 +1509,31 @@ class Driver:
             self.out(self.LINE_DRAIN_HELD.format(n=last[1], left=left, when=floor))
         return True
 
+    def ci_wait_cap(self) -> int:
+        """N-11 (Q-1898, e2e52: the checks of PR 601 ended 616 s after they began, past the flat 600 s): the longest wait for the checks of one pull
+        request, the p90 of the last 10 (`slicehold.ci_cap`), never below CI_WAIT_MAX_S. CI_WAIT_MAX_S on any fault."""
+        try:
+            return slicehold.ci_cap(self.root, CI_WAIT_MAX_S)
+        except Exception:  # noqa: BLE001
+            return CI_WAIT_MAX_S
+
+    def note_ci(self, number) -> None:
+        """N-11: keep the seconds the checks of a pull request took (from the dates the batch read already). Never raises."""
+        try:
+            secs = slicehold.ci_seconds_from(self.pr_batch().view(str(self.root), number))
+            if secs is not None:
+                slicehold.note_ci(self.root, number, secs)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def veto_hold(self) -> int:
+        """N-11 (Q-1898): at the end of the slice, while a pull request is accepted and inside its veto window, the end is held (at most
+        `slicehold.HOLD_CAP_S`) and the merge step finishes it. The STOP flag, the kill switch and the owner's veto file win. Never raises."""
+        try:
+            return slicehold.hold_for_veto(self)
+        except Exception:  # noqa: BLE001
+            return 0
+
     def flow_counts(self) -> str:
         """G-0681e (ledger RB-23): one line per slice, the steps of the owner flow as task counts: done (merged), waiting (queued, running, in review,
         needs owner), failed (failed or stopped), and the plans that wait for approval. Numbers only. Returns the line; never raises."""
@@ -2048,6 +2073,7 @@ class Driver:
             self._timed("review wait", self.review_wait)
             self.panel_steps(loop_s, panel_from, again)
             self.tell(before)  # G-0618: the same order after a restart; a message already sent is not sent again (its key is kept)
+        self.veto_hold()  # N-11 (Q-1898): the slice end waits for a veto window that is open, at most 15 minutes
         self.slice_early_line(result)
         self.say_end_lines()  # G-0702f, G-0705e: once; G-0711a (E38-42) it may have been said earlier, before the late panel steps
         if finishing and not self.stop_asked():  # G-0723a: after the panel steps (a merge was recorded), is anything left in the pipeline?
@@ -4013,7 +4039,7 @@ class Driver:
                      "It is read again when the checks end.")
             return True
         begun = self.mono()
-        stop = min(stop, begun + CI_WAIT_MAX_S + CI_WAIT_MARGIN_S)  # one pull request never takes the whole slice
+        stop = min(stop, begun + self.ci_wait_cap() + CI_WAIT_MARGIN_S)  # one pull request never takes the whole slice; N-11: the cap follows the history of CI times
         self.out(f"Project {self.p.id}: waiting for the checks of pull request #{number} (pending); the panel merges it when they pass, "
                  f"at most {int(stop - CI_WAIT_MARGIN_S - begun)} s of waiting for the checks.")  # Q-1872: the cap, not the slice
         check = running or self.pr_batch().ci_running
@@ -4022,6 +4048,8 @@ class Driver:
             self.sleep(CI_POLL_S)
             if check(str(self.root), number) is not True:
                 self.out(f"Project {self.p.id}: the checks of pull request #{number} ended after {int(self.mono() - begun)} s.")
+                if running is None:
+                    self.note_ci(number)  # N-11: the CI time goes into the history the cap is read from
                 return False
             if self.mono() - said >= CI_SAY_S:  # Q-1830 (E49-24): a wait of minutes is not silent (e2e49 had 9 minutes with no line)
                 said = self.mono()
@@ -4467,7 +4495,7 @@ class Driver:
         try:
             read = facts_of or self.pr_batch().own_pr_facts
             begun = self.mono()
-            stop = begun + (OWN_PR_WAIT_S if wait_s is None else wait_s)
+            stop = begun + (max(OWN_PR_WAIT_S, self.ci_wait_cap()) if wait_s is None else wait_s)
             left = self.deadline_left()
             if left is not None:
                 stop = min(stop, self.mono() + left - CI_WAIT_MARGIN_S)
@@ -4481,6 +4509,8 @@ class Driver:
                     elif word == "wait":
                         waiting[number] = why
                 if ready:
+                    for number in ready if facts_of is None else ():
+                        self.note_ci(number)  # N-11: the history of CI times
                     self._passed_over = {}  # the checks ended: the panel reads each pull request again, not passes it over
                     judged = self.judge_new()
                     merged = self.merge_judged()
