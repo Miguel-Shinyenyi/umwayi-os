@@ -787,6 +787,11 @@
    "seconds": 4.6,
    "shard": 9
   },
+  "tests/goal/test_read_only_block_retry.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 8
+  },
   "tests/goal/test_rejects_reach_builder.py": {
    "seconds": 11.4,
    "shard": 2
