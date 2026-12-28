@@ -100,7 +100,7 @@ import threading
 import time
 
 from umwayi import budget, fsutil, goal as gl, goalci, goalclaim, goalcombine, goalconflict, goaldraw, goalfiles, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, logwrite, loopspend, rowpass, treedraw, treesync
-from umwayi import needsyou, refusalnote, saidmemo
+from umwayi import finish, needsyou, refusalnote, saidmemo
 from umwayi import goalbranch, goalfix, goalsync, guidance, kill, rolerotation, roleseats, rules, taskqueue, trouble, units, goalwindow
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
@@ -600,6 +600,8 @@ def _guarded_pick(ctx, st, first, avoid):
     except UmwayiError:
         busy = None
     skip = set(avoid)
+    if finish.asked():  # G-0723a: a goal that started no task is new work: it is passed over, the started goals go on
+        skip |= _finish_unstarted(ctx, st)
     while True:
         pick = gl._next_runnable(ctx, first, st.skipped, tuple(sorted(skip)))
         if pick is None:
@@ -610,6 +612,18 @@ def _guarded_pick(ctx, st, first, avoid):
             _note_parallel(ctx, st, goal, task)
             return pick
         skip.add(goal)
+
+
+def _finish_unstarted(ctx, st) -> set:
+    """G-0723a: the goals with tasks, none of which started (every task queued). Said once per goal. Closed: unreadable is the empty set."""
+    try:
+        tasks = {(g, t): gs.read_task(ctx.root, g, t)["state"] for g in gs.list_goals(ctx.root) for t in gs.list_tasks(ctx.root, g)}
+    except (UmwayiError, OSError, KeyError, TypeError):
+        return set()
+    out = {g for g, _t in tasks} - finish.started_goals(tasks)
+    for g in sorted(out):
+        st.note_once(ctx, ("finish", "goal", g), finish.LINE_LOOP.format(what=f"goal {g} started no task"))
+    return out
 
 
 def _unpublished(ctx):
@@ -3443,6 +3457,9 @@ def _keep_ready(ctx, goal, st):
     `skipped` (this lane, or the wait between attempts, plans nothing now). Muse try 6, step 3 (Q-0554) starts
     more goals after it (`_fill_ready`)."""
     st.plan_held = []
+    if finish.asked():  # G-0723a: finish mode takes in no new plan and no queue row
+        st.note_once(ctx, ("finish", "plan"), finish.LINE_LOOP.format(what="no plan is asked for"))
+        return "skipped"
     gap = False
     if lane() == BUILD_LANE:  # a build lane never plans: the plan lane of its project does, unless a gap row waits (G-0652)
         gap = _gap_row_next(ctx)
@@ -3507,6 +3524,8 @@ def _fill_ready(ctx, goal, st, prior):
     the recorded plan budget through the same `goal next` as the first: no budget number changes, and only rows of
     the module the root's `main-goal.md` names when it names one."""
     if lane() == BUILD_LANE:  # a build lane never plans: the plan lane of its project does
+        return
+    if finish.asked():  # G-0723a: no goal is started from a queue row in finish mode
         return
     module = gl._main_module(ctx.root)
     hold = _fill_hold(ctx, goal, st, prior)  # G-0702c (E36-15): the reason no goal is planned in this pass, or None; the pass line says "took" only when a plan can follow
@@ -4259,6 +4278,10 @@ def _plan_pass(ctx, goal, st):
     queue is low and no plan waits for the panel (`_wants_plan`, also while a task is being built), then waits. A
     plan that waits for the owner neither counts nor stops the planning."""
     st.note(ctx, "Loop: this is the plan lane. It keeps a plan ready and builds nothing.")
+    if finish.asked():  # G-0723a: finish mode: the plan lane takes in nothing new
+        st.note_once(ctx, ("finish", "planlane"), finish.LINE_LOOP.format(what="the plan lane plans nothing"))
+        st.idle = True
+        return None
     # each pass may plan: `_wants_plan` says no while a plan waits or enough tasks are queued. G-0716n (Q-1687): once the guide refused a plan
     # (`plan_fail_hist` is not empty; a pass with no row is no refusal) AND a plan already waits (the lane has what it keeps ready), the next
     # passes back off as `_keep_ready` does for a loop run (10 passes, doubling, at most PLAN_AGAIN_MAX), so a guide that refuses is not asked in

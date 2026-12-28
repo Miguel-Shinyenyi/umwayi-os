@@ -127,6 +127,7 @@ SESSION_MAX_FILE = 50 * 1024 * 1024  # a session file over this is left out, so 
 LEASE = "LEASE"
 SHELL_MARK = "LEASE.shell"  # G-0717z (E44-01): written by the owner's shell after it took the lease, so a slice that finds the lease held can say who holds it; a new holder takes it away
 SESSION_PROBE_ONLY = "SESSION_PROBE_ONLY"  # next to the snapshots: the next slice runs the session probe and ends (G-0370)
+FINISH = "FINISH"  # G-0723a: the owner's finish flag, copied into the home like STOP (no new work, the pipeline runs to its end)
 STOP = "STOP"  # next to the snapshots: the owner's stop flag for the project, copied into its home before a slice
 _NAME = re.compile(r"snap-([0-9]{8})\.tar")
 CHUNK = 1 << 20
@@ -545,6 +546,10 @@ def release(store) -> None:
 
 def stop_asked(store) -> bool:
     return (Path(store) / STOP).exists()
+
+
+def finish_asked(store) -> bool:
+    return (Path(store) / FINISH).exists()
 
 
 def session_probe_only_asked(store) -> bool:

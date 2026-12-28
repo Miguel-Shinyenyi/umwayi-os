@@ -1595,6 +1595,13 @@ def mirror_flag(project, store) -> None:
             open(flag, "a").close()
         elif os.path.exists(flag):
             os.unlink(flag)
+        finish = os.path.join(project.home, driver.FINISH_FLAG)  # G-0723a: the same for the finish flag
+        if snapshot.finish_asked(store):
+            open(finish, "a").close()
+            stamp = os.stat(os.path.join(store, snapshot.FINISH)).st_mtime  # the time the owner set the flag: the cap of finish mode counts from it, in every container
+            os.utime(finish, (stamp, stamp))
+        elif os.path.exists(finish):
+            os.unlink(finish)
     except OSError:
         pass
 
