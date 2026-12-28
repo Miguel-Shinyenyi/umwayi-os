@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import tempfile
+import re
 import unittest
 from pathlib import Path
 
@@ -155,7 +156,10 @@ class StepTests(Base):
 class WiringTests(unittest.TestCase):
     def test_the_driver_pushes_before_boot(self):
         text = (Path(__file__).resolve().parents[1] / "deploy" / "driver.py").read_text()
-        self.assertLess(text.index("self.push_seeded_main_goal()"), text.index("self.boot_first_goal()\n        self.ask_main_goal()"))
+        # G-0723a: in finish mode the two calls sit under `if not finishing:`, so the indent is not pinned
+        boot = re.search(r"self\.boot_first_goal\(\)\n\s+self\.ask_main_goal\(\)", text)
+        self.assertIsNotNone(boot)
+        self.assertLess(text.index("self.push_seeded_main_goal()"), boot.start())
 
     def test_the_seed_marks_instead_of_saying_the_helpers_are_not_warmed(self):
         text = (Path(__file__).resolve().parents[1] / "deploy" / "seed.py").read_text()

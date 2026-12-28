@@ -64,7 +64,7 @@ class StoreQuietTests(unittest.TestCase):
         self.assertEqual(self.run_pass(force=True), 1)
         self.assertEqual(len(self.lines), 3, self.lines)
         self.assertRegex(self.lines[1], r"^Session store: 3 small pass\(es\) before this one saved 3 changed, \d+ KB in total\.$")
-        self.assertRegex(self.lines[2], r"^Session store: saved 1 changed, 0 unchanged, \d+ KB\.$")
+        self.assertRegex(self.lines[2], r"^Session store: 1 unit\(s\) changed, 0 unchanged and skipped, \d+ KB\.$")
 
 
 class ProbeTests(unittest.TestCase):

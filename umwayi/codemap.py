@@ -6,8 +6,12 @@ map with fixed code and no helper: `build` walks the files git tracks in the
 project at root and returns one record (a plain dict, written as JSON).
 
 The record:
-  {"version": 1, "made": "YYYY-MM-DD", "rules_as": name or null,
-   "areas": [...], "skipped": [...], "rules_file": true|false}
+  {"version": 2, "made": "YYYY-MM-DD", "rules_as": name or null,
+   "areas": [...], "skipped": [...], "rules_file": true|false,
+   "log_index": [...], "flow": {...}}
+Version 2 (G-0722b) keeps every version 1 field and adds, for each Python file, purpose, defs, imports, imported_by,
+tested_by and entry, and the two top level keys above. the codegraph module holds the fields and says what each means.
+A reader accepts version 1 and 2: a version 1 file has none of the new fields.
 An area is one folder that directly holds tracked files ("." for the root).
 Areas and files are sorted. Every tracked file appears exactly once, in areas
 or in skipped. The same tree gives the same bytes on every run apart from
@@ -87,14 +91,15 @@ import re
 from datetime import date as _date
 from pathlib import Path
 
-from umwayi import fsutil
+from umwayi import codegraph, fsutil
 from umwayi import goalgit as _git
 from umwayi import goalpacket as _packet
 from umwayi import goalrefuse as _refuse
 from umwayi import rules as _rules
 from umwayi.errors import UmwayiError
 
-VERSION = 1
+VERSION = 2
+READ_VERSIONS = (1, 2)
 MAX_BYTES = 1_000_000
 MAX_TESTS = 12
 OUT_DIR = "." + "umwayi"
@@ -225,6 +230,17 @@ def _from_imports(text: str) -> dict:
             if word and _NAME_RE.match(word[0]):
                 names.add(word[0])
     return out
+
+
+def _test_names(src_base: str) -> set:
+    """Every test file name that `_base_matches` accepts for the source base name."""
+    names = {"test_" + src_base}
+    if "." in src_base:
+        stem, ending = src_base.rsplit(".", 1)
+        names.update(stem + mark + "." + ending for mark in _NAME_MARKS)
+    else:
+        names.update(src_base + mark for mark in _NAME_MARKS)
+    return names
 
 
 def _base_matches(test_base: str, src_base: str) -> bool:
@@ -425,6 +441,7 @@ def build(root, test_map=None, max_tests=MAX_TESTS) -> dict:
     files: dict = {}
     skipped: list = []
     texts: dict = {}
+    analysed: dict = {}
     for rel in rels:
         path = base / rel
         try:
@@ -448,6 +465,8 @@ def build(root, test_map=None, max_tests=MAX_TESTS) -> dict:
         if _is_test(rel):
             texts[rel] = text
         answer = _rules_answer(loaded, has_rules, builder, platform, base, rel)
+        if _lang(rel) == "py" and answer != "no" and not _never_rel(rel):
+            analysed[rel] = codegraph.analyze(rel, text, light=_is_test(rel))
         files[rel] = {
             "path": rel,
             "lang": _lang(rel),
@@ -464,6 +483,7 @@ def build(root, test_map=None, max_tests=MAX_TESTS) -> dict:
     targets = {t: _import_targets(texts[t], folders[t]) for t in test_rels}
     bases = {t: t.rsplit("/", 1)[-1] for t in test_rels}
     froms = {t: _from_imports(texts[t]) for t in test_rels if _lang(t) == "py"}
+    t_langs = {t: _lang(t) for t in test_rels}
     for rel in files:
         if rel in is_test:
             continue
@@ -480,8 +500,9 @@ def build(root, test_map=None, max_tests=MAX_TESTS) -> dict:
         package = rel.rpartition("/")[0].replace("/", ".") if lang == "py" and "/" in rel else ""
         module = base.rsplit(".", 1)[0] if lang == "py" and "." in base else ""
         plain = {rel, _noext(rel)}
+        accepted = _test_names(base)
         for t in test_rels:
-            if _base_matches(bases[t], base):
+            if bases[t] in accepted:
                 found.add(t)
                 continue
             text = texts.get(t)
@@ -490,7 +511,7 @@ def build(root, test_map=None, max_tests=MAX_TESTS) -> dict:
             if rel in text:
                 found.add(t)
                 continue
-            t_lang = _lang(t)
+            t_lang = t_langs[t]
             if dotted is not None and t_lang == "py":
                 if dotted in text:
                     found.add(t)
@@ -513,6 +534,14 @@ def build(root, test_map=None, max_tests=MAX_TESTS) -> dict:
             files[rel]["tests"] = capped
             files[rel]["tests_total"] = total
             files[rel]["tests_how"] = HOW_FOLDER
+    linked = codegraph.link(analysed, is_test)
+    for rel, res in analysed.items():
+        files[rel].update({"purpose": res["purpose"], "defs": res["defs"], "defs_total": res["defs_total"],
+                           "entry": res["entry"], **linked[rel]})
+    for rel in files:
+        if _lang(rel) == "py" and rel not in analysed:
+            files[rel].update({"purpose": None, "defs": [], "defs_total": 0, "entry": False, "imports": [],
+                               "imported_by": [], "tested_by": []})
     areas = [{"area": area, "files": [files[rel] for rel in sorted(rels)]} for area, rels in sorted(_by_area(files).items())]
     skipped.sort(key=lambda e: e["path"])
     return {
@@ -522,7 +551,18 @@ def build(root, test_map=None, max_tests=MAX_TESTS) -> dict:
         "areas": areas,
         "skipped": skipped,
         "rules_file": has_rules,
+        "log_index": codegraph.log_index(analysed),
+        "flow": codegraph.flow({r: files[r] for r in analysed}, is_test),
     }
+
+
+def _never_rel(rel: str) -> bool:
+    """True for a file the scan never reads: owner files, guard lists, the journal, secret names (the scan's own lists)."""
+    try:
+        from umwayi import scan
+        return bool(scan._skip_rel(rel))
+    except Exception:
+        return False
 
 
 def _by_area(files: dict) -> dict:
@@ -532,25 +572,60 @@ def _by_area(files: dict) -> dict:
     return by_area
 
 
+def dumps(record: dict) -> str:
+    """The record as JSON text for the file: one line per file entry, sorted keys, so the file stays small and a diff reads.
+    Same record, same bytes."""
+    def one(value) -> str:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    head = {k: v for k, v in record.items() if k != "areas"}
+    areas = []
+    for area in record.get("areas", []):
+        rest = {k: v for k, v in area.items() if k != "files"}
+        rows = ",\n".join("    " + one(f) for f in area.get("files", []))
+        areas.append("  {" + one(rest)[1:-1] + ',"files":[\n' + rows + "\n  ]}")
+    tail = ",\n".join("\"%s\":%s" % (k, one(head[k])) for k in sorted(head))
+    return '{\n"areas":[\n' + ",\n".join(areas) + "\n],\n" + tail + "\n}\n"
+
+
 def record_path(root) -> Path:
     """Where the build command writes the record. Built from parts, so no path
     of any one project is written here."""
     return Path(root) / OUT_DIR / OUT_NAME
 
 
-def show_lines(root, folder=None) -> list:
-    """Plain lines for the areas of the written record, or of one area."""
+def _load(root) -> dict:
+    """The written record, read. Version 1 and 2 are accepted; anything else is refused with a fixed sentence."""
     try:
         data = json.loads(record_path(root).read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise CodemapError("refused: no code map was built here yet. Run the build command first.") from e
     if not isinstance(data, dict) or not isinstance(data.get("areas"), list):
         raise CodemapError("refused: the code map cannot be read. Run the build command again.")
+    if data.get("version", 1) not in READ_VERSIONS:
+        raise CodemapError("refused: the code map has a version this reader does not know. Run the build command again.")
+    return data
+
+
+def _all_files(data: dict) -> dict:
+    out = {}
+    for area in data["areas"]:
+        for entry in area.get("files", []) if isinstance(area, dict) else []:
+            if isinstance(entry, dict) and isinstance(entry.get("path"), str):
+                out[entry["path"]] = entry
+    return out
+
+
+def show_lines(root, folder=None) -> list:
+    """Plain lines for the areas of the written record, or of one area, or (a file path) one file: purpose, defs, imports."""
+    data = _load(root)
     areas = data["areas"]
     if folder is not None:
+        one = _all_files(data).get(folder)
+        if one is not None:
+            return codegraph.file_lines(one)
         areas = [a for a in areas if isinstance(a, dict) and a.get("area") == folder]
         if not areas:
-            raise CodemapError("refused: the map has no such area. Nothing was printed.")
+            raise CodemapError("refused: the map has no such area or file. Nothing was printed.")
     lines = []
     for area in areas:
         members = area.get("files", [])
@@ -566,3 +641,22 @@ def show_lines(root, folder=None) -> list:
         count = len(data["skipped"])
         lines.append(f"skipped: {count} {'file' if count == 1 else 'files'}")
     return lines
+
+
+def deps_lines(root, rel, depth=1) -> list:
+    """The imports and importers of one file, depth levels out (1 to 3). Reads the written record, builds nothing."""
+    files = _all_files(_load(root))
+    if rel not in files:
+        raise CodemapError("refused: the map has no such file. Nothing was printed.")
+    if "imports" not in files[rel]:
+        raise CodemapError("refused: the map holds no dependencies for this file (not Python, or a version 1 map).")
+    return codegraph.deps_lines(files, rel, depth)
+
+
+def where_lines(root, text) -> list:
+    """The fixed log lines whose text holds `text` (any case), as `path:line prefix`. Reads the written record."""
+    data = _load(root)
+    index = data.get("log_index")
+    if not isinstance(index, list):
+        raise CodemapError("refused: the map holds no log index (a version 1 map). Run the build command again.")
+    return codegraph.where_lines(index, text)

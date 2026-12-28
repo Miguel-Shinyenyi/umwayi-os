@@ -54,7 +54,10 @@ UNCHECKED = "sign_in_unchecked"
 HELPER_MISSING, NO_SIGN_IN = "helper_missing", "no_sign_in_variable"
 MARGIN_S = 600  # after the slice: the driver's own end, then the snapshot
 FLAG_EVERY_S = 60
-LIVE_SNAPSHOT_S = 1800  # while a slice runs: a container that dies loses at most this much work
+SNAPSHOT_EVERY_ENV = "UMWAYI_SNAPSHOT_EVERY_MIN"  # G-0724e (E49-02): minutes between the snapshots of a running slice
+SNAPSHOT_EVERY_MIN = 10  # a container that dies loses at most this much work (it was 30 minutes; Modal preempted twice in e2e49)
+SNAPSHOT_MIN_GAP_S = 60  # no snapshot before the end steps when one was written less than this ago (Flink's minimum pause between checkpoints)
+_mono = time.monotonic
 GIT_IDENTITY = (("user.name", "umwayi-os"), ("user.email", "umwayi-os@users.noreply.github.com"), ("init.defaultBranch", "main"))
 
 
@@ -1595,6 +1598,13 @@ def mirror_flag(project, store) -> None:
             open(flag, "a").close()
         elif os.path.exists(flag):
             os.unlink(flag)
+        finish = os.path.join(project.home, driver.FINISH_FLAG)  # G-0723a: the same for the finish flag
+        if snapshot.finish_asked(store):
+            open(finish, "a").close()
+            stamp = os.stat(os.path.join(store, snapshot.FINISH)).st_mtime  # the time the owner set the flag: the cap of finish mode counts from it, in every container
+            os.utime(finish, (stamp, stamp))
+        elif os.path.exists(finish):
+            os.unlink(finish)
     except OSError:
         pass
 
@@ -1684,6 +1694,8 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     try:
         if not os.path.isdir(os.path.join(project.home, "root")):
             result["restored"] = snapshot.restore(store, project.home)
+            if result["restored"]:  # G-0724e: said once; after a preemption it tells what the restart took up
+                out(restored_line(store, result["restored"]))
         if not ensure_user(project, run, exists):
             return dict(result, exit=2, why="user_not_made")
         # G-0450: the helper session stores come back from the Volume AFTER the snapshot, so an old snapshot never rolls a session back
@@ -1826,8 +1838,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
                               owner=(owner_of or _owner_of)(project), probe=probe)
             driver_s = max(60, slice_s - int(used))  # the driver gets the slice that is left
 
+        live = SliceSnapshots(project.home, store, snapshot_every_s(environ))
+
         def keep_flag():
-            waited = 0
             while not done.wait(FLAG_EVERY_S):
                 try:
                     if reload is not None:
@@ -1840,11 +1853,9 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
                         commit()
                 except Exception:  # noqa: BLE001
                     pass
-                waited += FLAG_EVERY_S
-                if waited >= LIVE_SNAPSHOT_S and not done.is_set():
-                    waited = 0
+                if live.due() and not done.is_set():
                     try:  # a snapshot of the running slice; one that cannot be written leaves the earlier ones whole
-                        if timed("snapshot", snapshot.save, project.home, store) is not None:
+                        if live.save() is not None:
                             commit()
                     except Exception:  # noqa: BLE001
                         pass
@@ -1858,6 +1869,11 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         except subprocess.TimeoutExpired:
             result["exit"], result["why"] = 2, "driver_timeout"
         done.set()
+        try:  # G-0724e (E49-02): a snapshot BEFORE the long end steps, so a preemption inside them loses nothing of the slice
+            if live.before_end() is not None:
+                commit()
+        except Exception:  # noqa: BLE001
+            pass
         try:  # G-0450: the last copy of the session stores, whatever the snapshot does
             if timed("session store save", sessionstore.save_changed, store, project.home, kept_stores, out, force=True, tag=project.id):
                 commit()
@@ -3034,7 +3050,7 @@ def session_probe_step(project, on_volume, which, environ, out, slice_s, now=tim
             out(f"project {project.id}: model rows step failed, the slice goes on.")
         if judge_on:  # G-0417: after the rows, in the share the slice kept for it
             try:
-                judge_probe_phase(project, on_volume, which, out, slice_s, now, begun, counts, turn, seen, cwd, rows_phase, sessions_on, cwd_root=cwd)
+                judge_probe_phase(project, on_volume, which, out, slice_s, now, begun, counts, turn, seen, cwd, rows_phase, sessions_on, cwd_root=cwd, root=root)
             except Exception:  # noqa: BLE001
                 out(f"project {project.id}: judge probe step failed, the slice goes on.")
         if only and switches_acp_on(environ):  # G-0423: after the judge probe: can OpenCode take a session back with session/load?
@@ -3061,7 +3077,7 @@ def judgeprobe_share() -> int:
     return judgeprobe.SHARE
 
 
-def judge_probe_phase(project, on_volume, which, out, slice_s, now, begun, counts, turn, seen, cwd, rows_phase, sessions_on, cwd_root=None) -> dict:
+def judge_probe_phase(project, on_volume, which, out, slice_s, now, begun, counts, turn, seen, cwd, rows_phase, sessions_on, cwd_root=None, root=None) -> dict:
     """G-0417: the judge probe of an only-this run (`deploy/judgeprobe.py`). One fresh turn per helper that can judge, as the project user,
     through the session probe's own `turn` (a plain turn: exit 0 answers). The helper's kept session is never read or written: no
     `helpersession` is used here. A helper whose session probe did not work is named and not asked. Requests are counted apart in
@@ -3088,7 +3104,11 @@ def judge_probe_phase(project, on_volume, which, out, slice_s, now, begun, count
     rows_phase[0] = True  # the turn cap of the session probe is for the session turns only; this probe has its own
     try:
         left = max(judgeprobe.TURN_S, slice_s - int(now() - begun) - 30)
-        got = judgeprobe.step(out, present, found_of, argv_of, ask, now, left, prompt, unfit=unfit)
+        record = None
+        if root is not None:  # G-0724c: the outcome per helper is kept for the slice, the draw of a read only seat reads it
+            from umwayi import roleseats
+            record = lambda cli, kind, word: roleseats.probe_note(root, cli, kind, word)  # noqa: E731
+        got = judgeprobe.step(out, present, found_of, argv_of, ask, now, left, prompt, unfit=unfit, record=record)
     finally:
         counts["judge_turns"] = counts["turns"] - before
         counts["turns"] = before
@@ -3496,6 +3516,49 @@ def timed(name, fn, *args, **kw):
             row = SLICE_TIMES.setdefault(name, [0.0, 0])
             row[0] += time.monotonic() - began
             row[1] += 1
+
+
+def snapshot_every_s(environ) -> float:
+    """G-0724e: seconds between the snapshots of a running slice, from UMWAYI_SNAPSHOT_EVERY_MIN (minutes, may be a fraction). Unset, not a number or not above zero: the default."""
+    try:
+        minutes = float(str((environ or {}).get(SNAPSHOT_EVERY_ENV, "")).strip() or SNAPSHOT_EVERY_MIN)
+    except ValueError:
+        minutes = SNAPSHOT_EVERY_MIN
+    return (minutes if minutes > 0 else SNAPSHOT_EVERY_MIN) * 60.0
+
+
+def restored_line(store, n) -> str:
+    """G-0724e: `Snapshot N restored; the slice before it was saved at <UTC time>.`"""
+    at = snapshot.saved_at(store, n)
+    when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at)) if at else "a time that is not known"
+    return f"Snapshot {n} restored; the slice before it was saved at {when}."
+
+
+class SliceSnapshots:
+    """G-0724e (Q-1806, E49-02): the snapshots of one running slice, by a clock (not a count of waits), under one lock so the interval save and the
+    save before the end steps never write at once. It calls `snapshot.save`; there is no second saver."""
+
+    def __init__(self, home, store, every_s, clock=None):
+        self.home, self.store, self.every_s = home, store, every_s
+        self.clock = clock or (lambda: _mono())
+        self.last = self.clock()
+        self.lock = threading.Lock()
+
+    def due(self) -> bool:
+        return self.clock() - self.last >= self.every_s
+
+    def save(self):
+        with self.lock:
+            n = timed("snapshot", snapshot.save, self.home, self.store)
+            if n is not None:
+                self.last = self.clock()
+            return n
+
+    def before_end(self):
+        """Save before the end steps unless one was written less than SNAPSHOT_MIN_GAP_S ago."""
+        if self.clock() - self.last < SNAPSHOT_MIN_GAP_S:
+            return None
+        return self.save()
 
 
 def times_line(project_id, times) -> str:

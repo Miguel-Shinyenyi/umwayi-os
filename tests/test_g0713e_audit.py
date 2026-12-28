@@ -136,7 +136,8 @@ class ShadowWordsTests(unittest.TestCase):
             said = []
             state = NS(pulls={("G-1", "T-01"): 7}, tasks={("G-1", "T-01"): "in review"})
             stub = NS(root=Path("/x"), p=NS(id="p"), out=said.append, stop_asked=lambda: False, today=lambda: "2026-12-27",
-                      waiting_pulls=lambda s, n: {}, failed_pulls=lambda s, n: {})
+                      waiting_pulls=lambda s, n: {}, failed_pulls=lambda s, n: {},
+                      main_has=lambda sha: True, _said_once=lambda key: True)  # G-0724a: the two helpers record_merged now asks
             with mock.patch.object(driver, "_shadow_on", return_value=shadow), mock.patch("deploy.rootstate.read", return_value=state):
                 driver.Driver.record_merged(stub, view=lambda r, n: "abc", record=lambda *a: False)
             self.assertTrue(any("could not be recorded as merged" in s and s.endswith(word) for s in said), said)

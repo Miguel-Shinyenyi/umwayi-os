@@ -3362,6 +3362,18 @@ _SAID_REDRAW = set()  # G-0716p (E42-15): (goal, task, role, out agent, replacem
 _SAID_EMPTY_REMAKE = set()  # G-0716p (E42-36): (goal, task) pairs whose empty-branch remake line was said in this process
 
 
+def _scope_diff(run, git, root, path):
+    """The (code, path) pairs the scope check judges: the diff from the base to the tip, less what main changed since the base and the branch
+    holds exactly as main has it (G-0724d, Q-1817: main's own work, merged into the branch, is not the builder's and is never taken out)."""
+    diff = git.changed(root, path, run.base) if run.resume_tip is None else git.changed_between(root, run.base, run.resume_tip)
+    try:
+        from umwayi import goalcommit  # late
+        owned = goalcommit.main_owned(root, path, run.base, run.resume_tip or "HEAD", [p for _c, p in diff])
+    except Exception:  # noqa: BLE001  a doubt keeps the whole diff
+        owned = set()
+    return [(c, p) for c, p in diff if p not in owned]
+
+
 class _Run:
     """The state of one task through its runs: the builder, the scope check, the tester and the guide's check."""
     ENDS_AT_TASK_CAP = True  # G-0597: the runs of one task end with its cap in open mode; the fix, merge, plan and combined runs have their own budgets
@@ -4680,6 +4692,8 @@ class _Run:
         for line in roleseats.skip_lines(self.root, [a.name for a in loaded], now=now):  # G-0585: a switched off CLI is said once per draw (and never drawn: `eligible`)
             if roleseats.LINE_OFF_WHY in line:  # G-0686d: the words now carry who switched it off after them
                 self.say(line)
+        for line in roleseats.probe_skip_lines(self.root, "guide" if role in ("guide", "check") else role, [a.name for a in loaded], loaded):  # G-0724c: a seat whose judge probe did not pass is said once per slice
+            self.say(line)
         for name in roleseats.eligible(self.root, "guide" if role in ("guide", "check") else role, now=now):  # G-0710c: the env clock, as the marks were written
             other = agents.find(loaded, name)
             if name == agent or name in keep:
@@ -6118,6 +6132,7 @@ class _Run:
                 else:
                     self.build()
         self.merge_main()
+        self.main_revert_gate()  # G-0724d
         self.review()
         if self.tip_moved():
             self.finish("tip_moved")
@@ -6424,6 +6439,28 @@ class _Run:
             self.say(f"Task {self.task} of goal {self.goal} could not keep its branch aside, so the next start stops as leftover.")
         self.finish(UNDECLARED)
 
+    def scope_diff(self, git, root, path):
+        """See `_scope_diff` (a module function, so a plain stand-in run object works in `scope_check`)."""
+        return _scope_diff(self, git, root, path)
+
+    def main_revert_gate(self):
+        """G-0724d (Q-1817, e2e49: PR 595 deleted the status part PR 590 had merged): before the task goes to the tester and on to publish, the branch
+        that holds main must not delete or revert a file main changed after the base. One fixed line names the first files and the commit; the task ends
+        as `file_outside_packet`, never as a pull request."""
+        if getattr(self, "ci_head", None) or not getattr(self, "worktree", None) or not getattr(self, "base", None):
+            return
+        try:
+            from umwayi import goalcommit  # late
+            found = goalcommit.reverted_main_work(self.root, self.worktree, self.base, GIT.head(self.root, self.worktree))
+        except Exception:  # noqa: BLE001  a doubt does not block
+            return
+        if found:
+            shown = ", ".join(f"{p} (main: {why})" for p, why in found[:3])
+            line = f"Goal {self.goal} task {self.task}: the branch reverts work that was merged into main after its base: {shown}. It is not published."
+            self.say(line)
+            self.keep_why([line])
+            self.finish("file_outside_packet")
+
     def scope_check(self):
         """After the builder exits 0, by umwayi alone (W9.R8.3): a commit, a clean tree, only allowed paths, a status file
         that parses, a limits file that parses if there is one. A failure ends the task and the tester is not started."""
@@ -6456,8 +6493,7 @@ class _Run:
         if git.status(root, path):
             self.finish("tree_not_clean")
         # G-0091: a resumed task is judged up to the builder's commit: later commits are a merge of main, not its work
-        diff = git.changed(root, path, self.base) if self.resume_tip is None \
-            else git.changed_between(root, self.base, self.resume_tip)
+        diff = _scope_diff(self, git, root, path)
         changed = [p for _code, p in diff]
         if not changed:
             self.end_on_proxy_body("builder")  # G-0711d (Q1 edge): exit 0 after a commit that changed nothing, and the proxy's refusal is the last line it printed
@@ -6473,7 +6509,7 @@ class _Run:
             self.keep_why([f"scope: a changed file is outside the packet or protected: {b}" for b in bad[:20] if isinstance(b, str)])
             guarded = any(isinstance(b, str) and gp.is_protected(b) for b in bad)
             if self.drop_scope_files(bad, diff, guarded):  # G-0706e (NEW-A-09): the files are out of the branch, the checks go on
-                diff = git.changed(root, path, self.base) if self.resume_tip is None else git.changed_between(root, self.base, self.resume_tip)
+                diff = _scope_diff(self, git, root, path)
                 changed = [p for _code, p in diff]
                 bad = []
         if bad:
@@ -7006,6 +7042,29 @@ class _Run:
         except Exception:  # noqa: BLE001  a tester then runs as before
             return False
 
+    def reread_wanted(self, word):
+        """G-0724d (Q-1819, e2e49 G-M0170 T-01: two builder runs of 268 s and 173 s ended result_unparsed): the tester's answer cannot be read, but
+        the worktree holds the builder's commit, clean, inside the task's files. That work is not thrown away: one more read, once per run, says
+        one line. True when the tester is to be asked again."""
+        if getattr(self, "_reread_done", False) or not self.worktree_outcome_ok():
+            return False
+        self._reread_done = True
+        self.say(f"Goal {self.goal} task {self.task}: the tester's answer could not be read ({word}), but the worktree holds a commit that passes the "
+                 "scope check, so the outcome is read from the worktree once more: the tester is asked again, once.")
+        return True
+
+    def worktree_outcome_ok(self):
+        """G-0724d (Q-1819): True when the task's worktree holds at least one commit past the base, no uncommitted change, and every changed file
+        passes the scope check. Reads git only. Never raises."""
+        try:
+            git, path = GIT, self.worktree
+            if git.count_ahead(self.root, path, self.base) < 1 or git.status(self.root, path):
+                return False
+            changed = [p for _code, p in git.changed(self.root, path, self.base)]
+            return bool(changed) and not gp.scope_violations(changed, _scope_of(self), own=self.own)
+        except Exception:  # noqa: BLE001  a doubt keeps the failure
+            return False
+
     def tester_run(self):
         nonce = self.env.nonce()
         prompt = tester_prompt(self.packet, self.branch, self.tip, nonce,
@@ -7029,6 +7088,8 @@ class _Run:
             self.fail_note = TESTER_NO_CHECKS_LINE
             _note_result(self, "tester", "unclear", amend=True)
             self.finish("tester_no_checks")
+        if not parsed.ok and self.reread_wanted(parsed.word):
+            return self.tester_run()
         if not parsed.ok:
             _note_result(self, "tester", "unclear", amend=True)  # G-0659: no verdict
             self.finish("result_unparsed", facts=unparsed_facts("tester", parsed.word))
@@ -8241,10 +8302,14 @@ class _FixRun(_Run):
         try:
             from umwayi import goalpatch
             files, own = _scope_of(self), tuple(self.own or ())
+            left_out = []  # G-0724d (Q-1817): (path, cause) of each file the saved changes did not put back
             n, why = goalpatch.reuse(gs.goal_dir(self.root, self.goal) / name, self.worktree,
-                                     lambda rel: not gp.scope_violations([rel], files, own=own) and not gp.is_protected(rel))
+                                     lambda rel: not gp.scope_violations([rel], files, own=own) and not gp.is_protected(rel), left_out)
         except Exception:  # noqa: BLE001  a reuse never changes a run
             return
+        if left_out:
+            shown = ", ".join(f"{p} ({c})" for p, c in left_out[:5] if isinstance(p, str) and p.isprintable())
+            self.say(f"Goal {self.goal} task {self.task}: not restored from {name}: {shown}.")
         line = (f"Goal {self.goal} task {self.task}: {n} file(s) of the saved changes {name} were put into the tree, so this try starts from them."
                 if why is None else
                 f"Goal {self.goal} task {self.task}: the saved changes {name} were not put into the tree ({why}{self.refused_file(why)}); this try starts from the branch.")
@@ -8343,7 +8408,7 @@ class _FixRun(_Run):
         event and one fixed line each, then a doubling wait by the caller). The next one is a failed try with the same cause word, so the
         cap of fix tries ends the loop. Returns the Outcome to give back."""
         n, word = self.free_restart_streak(), o.word
-        if word == "already_done" and n >= FREE_RESTARTS and self.satisfied_on_main():  # G-0716r (E42-04): the loop closes it; no counted try
+        if word == "already_done" and self.satisfied_on_main():  # G-0716r (E42-04), G-0724d (Q-1818): files on main and checks passed: closed at once, not after three restarts; the loop closes it, no counted try
             self.say(f"Goal {self.goal} task {self.task}: the task is already satisfied on main and its checks pass, so it is closed, not counted (already_done).")
             return o
         if n < FREE_RESTARTS:

@@ -100,7 +100,7 @@ import threading
 import time
 
 from umwayi import budget, fsutil, goal as gl, goalci, goalclaim, goalcombine, goalconflict, goaldraw, goalfiles, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, logwrite, loopspend, rowpass, treedraw, treesync
-from umwayi import needsyou, refusalnote, saidmemo
+from umwayi import finish, needsyou, refusalnote, saidmemo
 from umwayi import goalbranch, goalfix, goalsync, guidance, kill, rolerotation, roleseats, rules, taskqueue, trouble, units, goalwindow
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
@@ -600,6 +600,8 @@ def _guarded_pick(ctx, st, first, avoid):
     except UmwayiError:
         busy = None
     skip = set(avoid)
+    if finish.asked():  # G-0723a: a goal that started no task is new work: it is passed over, the started goals go on
+        skip |= _finish_unstarted(ctx, st)
     while True:
         pick = gl._next_runnable(ctx, first, st.skipped, tuple(sorted(skip)))
         if pick is None:
@@ -610,6 +612,18 @@ def _guarded_pick(ctx, st, first, avoid):
             _note_parallel(ctx, st, goal, task)
             return pick
         skip.add(goal)
+
+
+def _finish_unstarted(ctx, st) -> set:
+    """G-0723a: the goals with tasks, none of which started (every task queued). Said once per goal. Closed: unreadable is the empty set."""
+    try:
+        tasks = {(g, t): gs.read_task(ctx.root, g, t)["state"] for g in gs.list_goals(ctx.root) for t in gs.list_tasks(ctx.root, g)}
+    except (UmwayiError, OSError, KeyError, TypeError):
+        return set()
+    out = {g for g, _t in tasks} - finish.started_goals(tasks)
+    for g in sorted(out):
+        st.note_once(ctx, ("finish", "goal", g), finish.LINE_LOOP.format(what=f"goal {g} started no task"))
+    return out
 
 
 def _unpublished(ctx):
@@ -1708,6 +1722,18 @@ def _fix_claim(root, goal, task):
         os.close(fd)  # closing the descriptor drops the flock
 
 
+@contextlib.contextmanager
+def _start_gate(ctx, st, goal, task):
+    """G-0724d (Q-1828, e2e49: `goal G-M0175 task T-01 did not start: blocked by lock (held by another run of the same task)` one second after
+    its start): two lanes picked the task before either took the task lock. The claim of `_fix_claim` is taken BEFORE the run starts and held to
+    its end, so the lane that loses starts nothing and says the one line, once. A claim that cannot be made yields True (the task lock still holds)."""
+    with _fix_claim(ctx.root, goal, task) as got:
+        if not got:
+            st.idle = True
+            st.note_once(ctx, ("start_gate", goal, task), f"Loop: goal {goal} task {task} did not start: blocked by: lock (held by another run of goal {goal} task {task}).")
+        yield got
+
+
 def _fix_running_now(root, goal, task) -> bool:
     """G-0714e (E39-20): True only while some lane holds the fix claim of this task right now. `st.running_fix` remembers a claim that was held in an
     EARLIER pass; the try may have ended since, and then the halt line must not say `after the running fix try`. Asks the same flock `_fix_claim` takes
@@ -1845,6 +1871,9 @@ def _retry_failed_claimed(ctx, goal, st, claims):
                     continue
                 failed = goalfix.failed_tries(gl._events(ctx, g, t["id"])[0])
                 key = ("retry", g, t["id"], failed)
+                if t["state"] == "failed" and key not in st.held and gs.task_free(ctx.root, g, t["id"]) and gl.close_satisfied(ctx, g, t["id"]):
+                    st.held.add(key)  # G-0724d (Q-1818): already satisfied on main: closed here, before a repeat hold or the cap can fail or restart it
+                    continue
                 same = t["state"] == "failed" and gapfeed.repeat_hold(ctx.root, g, t["id"])  # G-0714c (E40-04): two runs ended on one cause: held, one gap row
                 if same:
                     st.held.add(key)
@@ -2849,6 +2878,8 @@ def _guide_turn(ctx, g, environ=None):
             last, last_words = sg["guide"], (sg.get("guide_model") or "", sg.get("guide_effort") or "")
         for line in roleseats.skip_lines(ctx.root, names, environ=environ):  # G-0575: the readiness record, said once per draw
             ctx.say(line)
+        for line in roleseats.probe_skip_lines(ctx.root, "guide", names):  # G-0724c: a guide whose judge probe did not pass in this slice
+            ctx.say(line)
         none = roleseats.none_line(ctx.root, "guide", names)
         if none:
             ctx.say(none)
@@ -3443,6 +3474,9 @@ def _keep_ready(ctx, goal, st):
     `skipped` (this lane, or the wait between attempts, plans nothing now). Muse try 6, step 3 (Q-0554) starts
     more goals after it (`_fill_ready`)."""
     st.plan_held = []
+    if finish.asked():  # G-0723a: finish mode takes in no new plan and no queue row
+        st.note_once(ctx, ("finish", "plan"), finish.LINE_LOOP.format(what="no plan is asked for"))
+        return "skipped"
     gap = False
     if lane() == BUILD_LANE:  # a build lane never plans: the plan lane of its project does, unless a gap row waits (G-0652)
         gap = _gap_row_next(ctx)
@@ -3507,6 +3541,8 @@ def _fill_ready(ctx, goal, st, prior):
     the recorded plan budget through the same `goal next` as the first: no budget number changes, and only rows of
     the module the root's `main-goal.md` names when it names one."""
     if lane() == BUILD_LANE:  # a build lane never plans: the plan lane of its project does
+        return
+    if finish.asked():  # G-0723a: no goal is started from a queue row in finish mode
         return
     module = gl._main_module(ctx.root)
     hold = _fill_hold(ctx, goal, st, prior)  # G-0702c (E36-15): the reason no goal is planned in this pass, or None; the pass line says "took" only when a plan can follow
@@ -4259,6 +4295,10 @@ def _plan_pass(ctx, goal, st):
     queue is low and no plan waits for the panel (`_wants_plan`, also while a task is being built), then waits. A
     plan that waits for the owner neither counts nor stops the planning."""
     st.note(ctx, "Loop: this is the plan lane. It keeps a plan ready and builds nothing.")
+    if finish.asked():  # G-0723a: finish mode: the plan lane takes in nothing new
+        st.note_once(ctx, ("finish", "planlane"), finish.LINE_LOOP.format(what="the plan lane plans nothing"))
+        st.idle = True
+        return None
     # each pass may plan: `_wants_plan` says no while a plan waits or enough tasks are queued. G-0716n (Q-1687): once the guide refused a plan
     # (`plan_fail_hist` is not empty; a pass with no row is no refusal) AND a plan already waits (the lane has what it keeps ready), the next
     # passes back off as `_keep_ready` does for a loop run (10 passes, doubling, at most PLAN_AGAIN_MAX), so a guide that refuses is not asked in
@@ -4445,7 +4485,10 @@ def _pass_steps(ctx, goal, st):
     spend_mark = loopspend.mark()  # G-0698b (Q-1408): the runs counted from here on are this task run's
     ids_before = goalbudget_ids(ctx.root)  # G-0681f: the runs the ledger already held, so the end line can name the new ones
     try:
-        o = gl._run_one(dataclasses.replace(ctx, out=_out_after_start_line), picked_goal, task if task != gr.next_queued(ctx.root, picked_goal) else None)  # G-0563: the task the pick named, when it is not the one the supervisor takes first
+        with _start_gate(ctx, st, picked_goal, task) as got:  # G-0724d (Q-1828): one start gate for each task
+            if not got:
+                return None
+            o = gl._run_one(dataclasses.replace(ctx, out=_out_after_start_line), picked_goal, task if task != gr.next_queued(ctx.root, picked_goal) else None)  # G-0563: the task the pick named, when it is not the one the supervisor takes first
     except gl.AskFirst:
         st.idle = st.soon = True
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")

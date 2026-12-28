@@ -19,6 +19,8 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 - `UMWAYI_SESSION_PROBE`: `1` lets the slice ask each helper for a session probe; `0` or no word is off. The container sets it from the owner's switch.
 - `UMWAYI_MODEL_ROWS`: `1` lets the slice spend requests on the model rows check; no word is off. The container sets it from the owner's switch.
 - `UMWAYI_SEED_GOAL`: `1` lets the driver place a seeded main goal; no word is off. The container sets it from the owner's switch.
+- `UMWAYI_FINISH_MAX_HOURS`: the cap of finish mode in hours (G-0723a, docs/research-g0723a.md). A positive number; no word, zero or a bad value keeps 6. At the cap with items left the run prints the cap line and stops as with STOP.
+- `UMWAYI_FINISH_FILE`: set by the driver for each loop: the path of the FINISH flag file in the project home. The loop takes in no new work while the file exists. Not for the owner to set.
 - `UMWAYI_SEED_QUEUE`: `1` lets the driver place a seeded queue; no word is off. The container sets it from the owner's switch.
 - `UMWAYI_SHARED_SESSIONS`: `1` gives one session per CLI shared by every agent name of it; no word keeps one session for each agent name. The owner sets the switch, the container passes it on.
 - `UMWAYI_JUDGE_PROBE`: `1` runs the judge probe in a normal slice; an only-this run runs it without the word. The container sets it from the owner's switch flag.
@@ -82,6 +84,7 @@ Who sets a name: the **driver** (`deploy/driver.py`), the **container** (`deploy
 - `UMWAYI_SUPERVISED_RUN`: `ID:ROOT`, the run id the goal supervisor gives the `agent run` it starts, for its budget reservation. An id for another root is not used.
 - `UMWAYI_MAX_READY_PLANS`: a whole number of 1 or more changes how many plans the plan lane keeps ready. The owner or a test sets it. Default 3.
 - `UMWAYI_SCRIBE`: `0` turns off the note a builder's task writes of the files it changed. Default on.
+- `UMWAYI_SNAPSHOT_EVERY_MIN`: minutes between the snapshots of a running slice (`deploy/container.py`, G-0724e). A fraction is allowed; not a number or not above zero gives the default. The owner sets it. Default 10.
 - `UMWAYI_SESSIONS`: `0` turns every helper session off. Tests use it. Default on.
 - `UMWAYI_REVIEW_BESIDE`: `0` runs the guide's check after the tester, not beside it. The owner sets it. Default beside.
 - `UMWAYI_ORIENT`: `0` adds nothing to any helper prompt. Tests use it. Default on.

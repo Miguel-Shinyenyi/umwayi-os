@@ -83,7 +83,7 @@ class LineTests(Base):
     def test_lines_carry_the_time_and_the_tag(self):
         self.run_pass(tag="self")
         self.assertEqual(len(self.lines), 1)
-        self.assertRegex(self.lines[0], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \[self\] Session store: saved 2 changed, 0 unchanged, \d+ KB\.$")
+        self.assertRegex(self.lines[0], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \[self\] Session store: 2 unit\(s\) changed, 0 unchanged and skipped, \d+ KB\.$")
 
     def test_restore_line_is_stamped_too(self):
         self.run_pass()
@@ -93,7 +93,7 @@ class LineTests(Base):
 
     def test_no_tag_keeps_the_bare_line(self):
         self.run_pass()
-        self.assertTrue(re.match(r"^Session store: saved", self.lines[0]))
+        self.assertTrue(re.match(r"^Session store: \d+ unit\(s\) changed", self.lines[0]))
 
 
 if __name__ == "__main__":

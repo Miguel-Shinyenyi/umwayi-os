@@ -1108,7 +1108,7 @@ class GoalWholeSystemTests(unittest.TestCase):
         self.goal_cmd("run", goal, code=3)  # no tag: the result is not read, so the task waits for the owner
         self.assertEqual(w.state(goal), ("needs owner", "unclear"))
         self.assertEqual(len([e for e in w.opencode_events() if e.get("event") == "acp_in"
-                              and e["msg"].get("method") == "session/prompt"]), 1)  # and no second prompt, no retry
+                              and e["msg"].get("method") == "session/prompt"]), 2)  # G-0724d (Q-1819): the tester is asked once more, and no third time
         self.end_checks()
 
     def test_31_a_squash_merge_is_declared_with_its_commit_and_the_worktree_goes(self):
