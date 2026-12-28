@@ -751,6 +751,24 @@ def _row_words(ctx, goals):
 
 
 REPLAN_WORDS = ("refused", "stopped", "parked", "ghost")
+CYCLE_WORD = "gap_wait_cycle"
+LINE_CYCLE = "Gap row %s closed by the panel (%s): every task of its own goal waits for a free gap row, so it could never free one."
+
+
+def _wait_cycle(root, row) -> bool:
+    """G-M0137 (wait-for cycle, as a database deadlock detector finds one): True when the row holds a slot of a full gap cap and every kept task
+    of the goal the row names is recorded as waiting for a free gap row (`gapfeed.FULL`) and is not running. There must be at least one kept
+    task. Anything unreadable is False. Never raises."""
+    try:
+        if not gapfeed.is_full(root) or row.id not in [r.id for r in gapfeed.held_rows(root)]:
+            return False
+        origin = row.title.partition(" ")[0]
+        waiting = {tuple(k.split(" ", 2)[:2]) for k, v in gapfeed.waits(root).items() if v.get("word") == gapfeed.FULL}
+        kept = [(t, gs.read_task(root, origin, t)) for t in gs.list_tasks(root, origin)]
+        kept = [(t, rec) for t, rec in kept if not rec["dropped"]]
+        return bool(kept) and all((origin, t) in waiting and rec["state"] in ("needs owner", "failed") for t, rec in kept)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def expire_gap_row(root, when, say=None):
@@ -764,6 +782,11 @@ def expire_gap_row(root, when, say=None):
             if gapfeed.MARK not in row.title:
                 continue
             goals = planned.get(row.id, [])
+            if _wait_cycle(root, row):  # G-M0137: its own goal waits for a free row, which only this row could free
+                taskqueue.close(root, row.id, when, reason=CYCLE_WORD)
+                if say is not None:
+                    say(LINE_CYCLE % (row.id, CYCLE_WORD))
+                return row.id
             if any(w not in REPLAN_WORDS for w in _row_words(ctx, goals)):
                 continue
             counted = len(_counted_goals(ctx, goals))
@@ -1633,7 +1656,7 @@ def approve(ctx, goal, builder, tester, model, effort, task_budget_uu, goal_budg
         g = gs.read_goal(ctx.root, goal)
         if g["plan"] is None or g["approved"] or g["stopped"]:
             raise Refused(f"Goal {goal} has no plan that waits for approval. Nothing changed.")
-        if ctx.now >= g["plan"]["deadline"]:
+        if gs.plan_now(ctx.root, g, ctx.now) >= g["plan"]["deadline"]:
             raise Refused("This approval timed out and was denied. Nothing changed.")
         guide = g["guide"]
         b, t, model, effort = _pair_checked(ctx, guide, builder, tester, model, effort, tester_model, tester_effort)
@@ -2634,7 +2657,7 @@ def status_lines(ctx, only=None):
         g = gs.read_goal(ctx.root, goal)
         if g["plan"] and g["plan"]["answer"] is None and not g["approved"] and not g["stopped"]:
             a = gw.Approval("plan", goal, "", g["plan"]["asked"], g["plan"]["deadline"])
-            if ctx.now >= g["plan"]["deadline"]:  # B3: an expired plan is not shown as waiting (G-0010 expired unseen)
+            if gs.plan_now(ctx.root, g, ctx.now) >= g["plan"]["deadline"]:  # B3: an expired plan is not shown as waiting (G-0010 expired unseen)
                 waiting += [f"  Goal {goal} has a plan that EXPIRED unanswered at {_minute_utc(g['plan']['deadline'])}. It can no "
                             f"longer be approved: plan the goal again with umwayi goal start."]
             elif _panel_decides_plan(ctx, goal):  # G-0635: one wording for the panel's state; no approve command for a plan the panel decides

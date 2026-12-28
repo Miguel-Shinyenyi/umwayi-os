@@ -175,7 +175,7 @@ class QueueResearch(Base):
 
 class EndLines(unittest.TestCase):
     def fake(self, said):
-        d = SimpleNamespace(root=Path("/nonexistent"), p=SimpleNamespace(id="p"), out=said.append, mono=lambda: 10, _slice_from_mono=0, _end_said=False)
+        d = SimpleNamespace(root=Path("/nonexistent"), p=SimpleNamespace(id="p"), out=said.append, mono=lambda: 10, _slice_from_mono=0, _end_said=False, ask_clock_mark=lambda *a, **k: None)
         d.pool_end_line = lambda: "Pool: spun up 0, discarded 0, UU spent 0"
         d.spent_line = lambda minutes: "Slice spent: 3 runs, 12 UU."
         d.top_cost_line = lambda: "Top 3 cost: a 5 UU, b 4 UU, c 3 UU."

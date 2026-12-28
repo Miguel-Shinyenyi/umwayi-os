@@ -29,6 +29,7 @@ RULES = (
     f"      cwd__prefix: {MAC}\n"
     f"      path__prefix: '{MAC}/'  # kept comment\n"
     f"      input_path__prefix: \"{MAC}/sub\"\n"
+    f"      input_filePath__prefix: {MAC}/\n"  # G-0718d (E46-02): OpenCode 2.3.0 names the path field filePath
     "      note__prefix: /Users/example/other\n"
 )
 GENERIC = "version: 1\nrules: []\n"
@@ -109,10 +110,11 @@ class TrackedPersonalFileTests(unittest.TestCase):
         got = self.run_seed(git=Fake())
         wt = str(self.root.resolve()) + "-worktrees"
         out = self.text("rules.yaml")
-        self.assertEqual(got["prefixes"], 3)
+        self.assertEqual(got["prefixes"], 4)
         self.assertIn(f"      cwd__prefix: {wt}\n", out)
         self.assertIn(f"      path__prefix: '{wt}/'  # kept comment\n", out)
         self.assertIn(f'      input_path__prefix: "{wt}/sub"\n', out)
+        self.assertIn(f"      input_filePath__prefix: {wt}/\n", out)  # G-0718d (E46-02)
         self.assertNotIn(MAC, out)
 
     def test_only_the_three_worktree_keys_change(self):
@@ -121,7 +123,7 @@ class TrackedPersonalFileTests(unittest.TestCase):
         before, after = RULES.splitlines(), self.text("rules.yaml").splitlines()
         self.assertEqual(len(before), len(after))
         changed = [i for i, (a, b) in enumerate(zip(before, after)) if a != b]
-        self.assertEqual(len(changed), 3)
+        self.assertEqual(len(changed), 4)
         for i in changed:
             self.assertIn("__prefix:", before[i])
         self.assertIn("      note__prefix: /Users/example/other", after)  # another key with a foreign path stays: not guessed
@@ -142,7 +144,7 @@ class TrackedPersonalFileTests(unittest.TestCase):
                                              ("update-index", "--skip-worktree", "units.yaml")])
         self.assertEqual(got["hidden"], 2)
         self.assertIn("hidden from git 2", self.lines[-1])
-        self.assertIn("rule paths rewritten 3", self.lines[-1])
+        self.assertIn("rule paths rewritten 4", self.lines[-1])
 
     def test_an_untracked_seed_file_is_not_hidden(self):
         put(self.store, "seed/agents.yaml", "agents: []\n")

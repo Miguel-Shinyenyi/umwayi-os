@@ -667,7 +667,7 @@ def _events_of(root, goal, task):
 
 
 FREE_BLOCKS_TOP = 5
-LINE_FREE_BLOCKS = "Free blocks (Ask me first or No rule blocks that were no failed try, per task, most first): %s."  # G-0716u (G-0410 note 4)
+LINE_FREE_BLOCKS = "Free blocks (all time, not this slice only: Ask me first or No rule blocks that were no failed try, per task, most first): %s."  # G-0716u (G-0410 note 4); Q-1770: all time until a block_free event carries a slice id
 
 
 def free_block_counts(root) -> dict:

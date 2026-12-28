@@ -690,9 +690,9 @@ def own_pr_facts(root: str, number: int) -> dict | None:
     """G-0714d (E40-13, e2e40: umwayi's own pull request 579 was green and clean for 8 minutes and the guide merged it, not the panel): what the panel
     needs to say whether a pull request of the loop is ready to merge, from one read only `gh pr view`: `state` (OPEN, MERGED, CLOSED), `draft`,
     `pending` (how many checks still run or wait), `failed` (how many ended badly), `merge_state` (GitHub's mergeStateStatus, CLEAN when nothing
-    blocks the merge) and `owner_stop` (the first body line says `Owner stop: yes`). None when GitHub could not be asked."""
+    blocks the merge). The body line `Owner stop: yes` is not read (owner order 2026-12-27). None when GitHub could not be asked."""
     try:
-        p = subprocess.run(["gh", "pr", "view", str(number), "--json", "state,isDraft,mergeStateStatus,statusCheckRollup,body"], cwd=root,
+        p = subprocess.run(["gh", "pr", "view", str(number), "--json", "state,isDraft,mergeStateStatus,statusCheckRollup"], cwd=root,
                            capture_output=True, text=True, timeout=120, check=False)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -710,20 +710,17 @@ def own_pr_facts(root: str, number: int) -> dict | None:
     if not pending and checks_not_started(checks):
         pending = len([c for c in checks if c.get("workflowName")])
     return {"state": d.get("state"), "draft": d.get("isDraft") is True, "pending": pending, "failed": failed,
-            "green": checks_green(checks) and d.get("isDraft") is not True, "merge_state": d.get("mergeStateStatus"),
-            "owner_stop": owner_stop_first_line(d.get("body"))}
+            "green": checks_green(checks) and d.get("isDraft") is not True, "merge_state": d.get("mergeStateStatus")}
 
 
 def own_pr_word(facts) -> tuple:
     """G-0714d (E40-13): (`ready`, ``) when a pull request of the loop is open, not a draft, green and clean; (`done`, ``) when it is merged or
-    closed; (`stay`, why) when its first body line says `Owner stop: yes`; else (`wait`, the one phrase why). Pure. The phrase is what the log says
+    closed; else (`wait`, the one phrase why). Pure. The phrase is what the log says
     after `Own PR #N waits: `."""
     if not isinstance(facts, dict):
         return "wait", "GitHub could not be asked"
     if facts.get("state") in ("MERGED", "CLOSED"):
         return "done", ""
-    if facts.get("owner_stop"):
-        return "stay", "its first body line says Owner stop: yes, so it stays for the owner or the guide"
     if facts.get("draft"):
         return "wait", "it is still a draft, not marked ready"
     if facts.get("failed"):
@@ -2155,7 +2152,7 @@ def judge_outside(root, number: int, names, file=RESULTS, seed=None, run=_code_r
                   environ=None, post=None, votes_file=None, who=None, day_left=None) -> dict | None:
     """One shadow vote on a pull request that is not of a task. The vote and the `would merge` line go to the shadow
     file; nothing is merged here, ever (merging one is the driver's merge lane, behind the owner's switch). A pull
-    request whose body starts with `Owner stop: yes` is never voted on here: the driver sends it to the owner."""
+    request body line `Owner stop: yes` is not read (owner order 2026-12-27: no owner stop in shadow mode)."""
     facts = gh(root, number)
     if facts is None:
         out(f"No: pull request #{number} could not be read. Nothing was judged.")

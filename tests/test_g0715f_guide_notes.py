@@ -137,44 +137,17 @@ def git(root, *args):
                           text=True).stdout.strip()
 
 
-class OwnerStopFirst(unittest.TestCase):
-    BODY = "Made with umwayi.\n\nOwner stop: yes. umwayi-os opened this pull request itself.\n\n## Story\n\ntext\n"
+class NoOwnerStopLine(unittest.TestCase):
+    """G-0718a (owner order 2026-12-27: no owner stop pull requests in shadow mode): umwayi no longer writes `Owner stop: yes` as the first line
+    of its own pull request for a guard file, and nothing reads that line to hold a pull request back."""
 
-    def test_a_guard_file_puts_the_line_first_and_the_panel_keeps_the_pull_request(self):
-        for p in GUARDS:
-            body = goalpr.stop_first(self.BODY, ["docs/x.md", p])
-            self.assertTrue(shadow.owner_stop_first_line(body), p)
-            self.assertTrue(body.endswith(self.BODY))
-            facts = {"state": "OPEN", "draft": False, "green": True, "merge_state": "CLEAN", "owner_stop": shadow.owner_stop_first_line(body)}
-            self.assertEqual(shadow.own_pr_word(facts)[0], "stay", p)
+    def test_the_old_helpers_are_gone(self):  # old code: stop_first, guard_paths and changed_paths
+        for name in ("stop_first", "guard_paths", "changed_paths", "STOP_FIRST", "STOP_UNREAD"):
+            self.assertFalse(hasattr(goalpr, name), name)
 
-    def test_no_guard_file_leaves_the_body_and_a_green_clean_pull_request_is_ready(self):
-        body = goalpr.stop_first(self.BODY, ["docs/x.md", "tests/test_a.py", "tools/ci_map.json", "umwayi/other.py"])
-        self.assertEqual(body, self.BODY)
-        self.assertFalse(shadow.owner_stop_first_line(body))
-        facts = {"state": "OPEN", "draft": False, "green": True, "merge_state": "CLEAN", "owner_stop": shadow.owner_stop_first_line(body)}
+    def test_a_green_clean_pull_request_is_ready_whatever_its_body_says(self):
+        facts = {"state": "OPEN", "draft": False, "green": True, "merge_state": "CLEAN", "owner_stop": True}
         self.assertEqual(shadow.own_pr_word(facts), ("ready", ""))
-
-    def test_files_that_cannot_be_read_stay_for_the_owner(self):
-        self.assertTrue(shadow.owner_stop_first_line(goalpr.stop_first(self.BODY, None)))
-
-    def test_the_changed_paths_of_a_real_branch_decide(self):
-        tmp = tempfile.mkdtemp(prefix="g715f-git")
-        self.addCleanup(shutil.rmtree, tmp, True)
-        root = Path(tmp)
-        git(root, "init", "-q", "-b", "main")
-        (root / "a.txt").write_text("a\n", encoding="utf-8")
-        git(root, "add", "-A")
-        git(root, "commit", "-q", "-m", "base")
-        git(root, "checkout", "-q", "-b", "work")
-        (root / "rules.yaml").write_text("rules: []\n", encoding="utf-8")
-        git(root, "add", "-A")
-        git(root, "commit", "-q", "-m", "rules")
-        tip = git(root, "rev-parse", "HEAD")
-        got = goalpr.changed_paths(str(root), tip, "main")
-        self.assertEqual(got, ["rules.yaml"])
-        self.assertTrue(shadow.owner_stop_first_line(goalpr.stop_first(self.BODY, got)))
-        self.assertIsNone(goalpr.changed_paths(str(root), tip, "nobranch"))
 
 
 if __name__ == "__main__":

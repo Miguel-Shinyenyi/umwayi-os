@@ -257,6 +257,25 @@ LINE_REPAIRED = "Session: %s was damaged (session_corrupt), moved aside as %s; t
 LINE_REPAIR_NONE = "Session: %s was damaged (session_corrupt); no record of it was found, so the next run starts a new session."
 
 
+def _inside_session_folder(base: Path, folder: str, name: str) -> bool:
+    """G-0718a: True when `base/folder/name` is a real folder (no link) whose parent is the platform's own session directory, itself no link, and
+    that directory lies under `base`. `name` is one plain name: no separator, no `..`, no leading dot. Nothing outside the session directory can be
+    renamed. Pure reads."""
+    try:
+        if not isinstance(name, str) or not name or name in (".", "..") or name.startswith(".") or "/" in name or "\\" in name or "\0" in name:
+            return False
+        parent = base / folder
+        for part in [parent, *[p for p in parent.parents if p != p.parent and base in p.parents]]:
+            if part.is_symlink():
+                return False  # a link anywhere between the home and the session directory
+        src = parent / name
+        if src.is_symlink() or not src.is_dir():
+            return False
+        return src.resolve().parent == parent.resolve() and base.resolve() in parent.resolve().parents
+    except (OSError, ValueError):
+        return False
+
+
 def _aside(path: Path, today: str) -> Path | None:
     """Rename `path` to `NAME.aside-DATE` (then `-2`, `-3`) beside it. Never overwrites, never deletes. None when it cannot be moved."""
     for n in range(1, 50):
@@ -288,11 +307,10 @@ def repair_corrupt(root, agent_name: str, platform=None, home=None, today=None) 
         moved = ""
         folder = CORRUPT_FOLDERS.get(str(platform or record.get("platform")))
         base = Path(home) if home is not None else Path(os.environ.get("HOME") or Path.home())
-        if folder and not (base / folder).is_symlink():
+        if folder and _inside_session_folder(base, folder, old):  # G-0718a (guide G-0412 note 5): one folder, in the named platform's session directory only
             src = base / folder / old
-            if src.is_dir() and not src.is_symlink():
-                target = _aside(src, day)
-                moved = target.name if target else ""
+            target = _aside(src, day)
+            moved = f"{target.name} (the old name was {old})" if target else ""
         fresh = {k: record[k] for k in _KEYS if k in record}
         fresh["generation"], fresh["count"] = generation + 1, 0
         if not _write_record(root, key, fresh):

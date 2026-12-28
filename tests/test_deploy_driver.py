@@ -1006,9 +1006,9 @@ class GoesOnTests(Case):
 
     def test_keep_starts_the_next_round_by_itself_whatever_ended_the_last_one(self):
         # the owner, 2026-12-12: no slice is started or restarted by hand
-        result, ran, waited = self.keeping(["loop_ended", "daily_cap", "loop_asked", "repo_not_public", "loop_ended"],
-                                           pause_s=600, rounds=5)
-        self.assertEqual((ran, waited), ([driver.MAX_SLICES] * 5, 4 * 600))
+        result, ran, waited = self.keeping(["loop_ended", "daily_cap", "ledger_unreadable", "loop_asked", "repo_not_public", "loop_ended"],
+                                           pause_s=600, rounds=6)  # Q-1771: a torn ledger ends the slice, not `keep`: the next round reads it again
+        self.assertEqual((ran, waited), ([driver.MAX_SLICES] * 6, 5 * 600))
         self.assertTrue(any("The next one starts in 600 seconds" in line for line in self.out))
 
     def pausing(self, marks=None, work=None):
@@ -1176,7 +1176,7 @@ class GoesOnTests(Case):
     def test_no_further_slice_at_the_limit_on_a_gate_on_the_stop_flag_on_the_cap_or_with_an_unreadable_root(self):
         ended = driver.Result(0, "loop_ended", 0, 0)
         self.assertEqual(self.many([ended, ended, ended], ["a", "b", "c", "d"], slices=2)[1], 2)
-        for word in ("not_enabled", "stop_flag", "deadline_passed", "daily_cap", "repo_not_public", "kill"):
+        for word in ("not_enabled", "stop_flag", "deadline_passed", "daily_cap", "ledger_unreadable", "repo_not_public", "kill"):  # Q-1771: the ledger word too
             self.assertEqual(self.many([driver.Result(3, word), ended], ["a", "b"])[1], 1, word)
         self.assertEqual(self.many([ended, ended], ["a", "b"], stop=True)[1], 1)
         self.assertEqual(self.many([ended, ended], ["a", "b"], cap=True)[1], 1)

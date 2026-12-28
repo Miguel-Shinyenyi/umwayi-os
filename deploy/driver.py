@@ -45,7 +45,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from deploy import judgelog, notify, projects as pj, prune, rootstate, safety, seed, shadow, testmode, votepool
-from umwayi import amend, budget, fsutil, headroom, logbook, mergewatch, rolerotation, trouble
+from umwayi import amend, askclock, budget, fsutil, headroom, logbook, mergewatch, rolerotation, trouble
 from umwayi.errors import UmwayiError
 
 
@@ -89,7 +89,6 @@ MERGE_CHECKS_SAID = "merge-checks-said.json"  # pull request -> the head the loo
 MERGE_WAITS = "merge-wait.json"  # pull request -> the head the panel accepted and the time its veto window ends  # pull request number -> the head the merge step refused it at (see `merge_judged`)
 MERGE_ASK_COUNTS = "merge-ask-counts.json"  # Q-0506: pull request -> the day and how often the merge lane asked about it
 MAX_MERGE_ASKS_PER_DAY = 3  # Q-0506: at most this many judging asks per pull request and day, however its head moves
-OUTSIDE_ASKED = "outside-asked.json"  # Q-0463: outside pull request -> the head told to the owner (`Owner stop: yes`)
 SIGNIN_SAID_ENV = "UMWAYI_SIGNIN_SAID"  # G-0681e (e2e33 A3): `1` when the container's early sign-in pass said its lines, `0` when it waited for the seed step (a missing word means said)
 SIGNIN_ENV = "UMWAYI_SIGNIN_STATES"  # G-0605: set by the container: the early sign-in states (`claude=1,codex=0` or `-`); the driver marks and probes after the seed step
 WARM_ENV = "UMWAYI_WARM_OPENCODE"  # G-0468: "1" from the container: warm each OpenCode agent's database once the seed has placed agents.yaml
@@ -1712,7 +1711,18 @@ class Driver:
         except Exception:  # noqa: BLE001
             pass
 
+    def ask_clock_mark(self, start=False) -> None:
+        """G-0718c (E44-16): the slice ran now (`umwayi/askclock.py`). At a slice start, a stop since the last mark is said once: the asks keep their
+        wait for that time. Never raises."""
+        try:
+            stop = askclock.mark(self.root, self.now())
+            if start and stop:
+                self.out(f"Project {self.p.id}: {askclock.line(stop)}")
+        except Exception:  # noqa: BLE001  a clock file never stops a slice
+            pass
+
     def run(self) -> Result:
+        self.ask_clock_mark(start=True)
         self._slice_deadline, shadow.DEADLINE = None, None  # G-0453b: set again by `slice`
         self._reserve_start, self._reserve_s, self._step_until, self._later_pending, self._done_first = None, 0, None, [], 0
         self._passed_over = {}  # G-0501: pull request number -> head the panel passed over this slice while its checks ran
@@ -1810,6 +1820,7 @@ class Driver:
         if getattr(self, "_end_said", False):
             return
         self._end_said = True
+        self.ask_clock_mark()
         line = self.spent_line(self.mono() - getattr(self, "_slice_from_mono", self.mono()))  # G-0702f (E36-52): one spend line at the end of the slice
         down = "" if line else self.ledger_down_words()  # G-0716w (E43-20, Q-1734): an unreadable ledger is said, never an empty place
         if line:
@@ -4030,7 +4041,7 @@ class Driver:
         way (GitHub merge queue, Zuul gate, Bors: the change merges when the required checks pass), polled every CI_POLL_S for at most `wait_s`
         (default OWN_PR_WAIT_S) and never past the slice deadline less CI_WAIT_MARGIN_S; what is still pending then is said and the next slice
         takes it. One line says why a pull request cannot merge now (`Own PR #N waits: CI pending N check(s)`, `...: the merge step said
-        <word>`, `...: Owner stop: yes`). Returns how many pull requests were asked about. Never raises."""
+        <word>`). Returns how many pull requests were asked about. Never raises."""
         if not getattr(self.p, "panel_merges", False) or self.stop_asked():
             return 0
         try:
@@ -4047,8 +4058,6 @@ class Driver:
                     word, why = shadow.own_pr_word(read(str(self.root), number))
                     if word == "ready":
                         ready.append(number)
-                    elif word == "stay":
-                        self.own_pr_say(number, why)
                     elif word == "wait":
                         waiting[number] = why
                 if ready:
@@ -4298,19 +4307,12 @@ class Driver:
             self.out(f"Project {self.p.id}: a pull request could not be read while its checks run.")
         return done
 
-    def _outside_asked(self) -> dict:
-        try:
-            d = json.loads((self.home / OUTSIDE_ASKED).read_text(encoding="utf-8"))
-            return d if isinstance(d, dict) else {}
-        except (OSError, ValueError):
-            return {}
-
     def judge_outside(self, judge=None, open_prs=None, who=None, running=None, head_of=None, seen=None,
                       day_left=None) -> int:
         """Q-0463: the panel votes on one open pull request that is not of a task (at most one per call, after the
         loop's own in `judge_new`). A vote with two accepts is only a `would merge` line in the shadow file: nothing
-        is merged here, ever. A body whose first line is `Owner stop: yes` always goes to the owner instead, once per
-        head. Within the day budget of the judges (`over_cap` ends it). Returns 1 when one pull request was handled."""
+        is merged here, ever. A body line `Owner stop: yes` is not read (owner order 2026-12-27: no owner stop pull requests in shadow mode).
+        Within the day budget of the judges (`over_cap` ends it). Returns 1 when one pull request was handled."""
         if len(getattr(self.p, "panel", ())) < shadow.panel.MIN_PANEL or self.stop_asked() or self.over_cap() \
                 or not self.panel_ok():
             return 0
@@ -4322,26 +4324,12 @@ class Driver:
             own = set(self.merge_pulls(rootstate.read(self.root, self.today())).values())
             if seen is None:
                 seen = {r.get("pr") for r in shadow.read_rows(file)}
-            told = self._outside_asked()
             numbers = [n for n in (open_prs or shadow.open_prs)(str(self.root)) if n not in own and n not in seen]
             kw = {} if self.post is None else {"post": self.post}
             for number in numbers:
                 if self.checks_still_run(number, running):
                     continue
                 head = (head_of or panelstep._gh_head)(str(self.root), number)
-                author, stop = (who or shadow.pr_author_and_stop)(str(self.root), number)
-                if stop:
-                    if head is not None and told.get(str(number)) == head:
-                        continue  # told at this head already: the next outside pull request is looked at
-                    self.out(f"Project {self.p.id}: pull request #{number} says `Owner stop: yes` on its first line. "
-                             "It goes to the owner. Nothing was judged, nothing was merged.")
-                    from deploy import notify
-                    notify.send(notify.Message(f"outside:{number}:owner_stop", "owner",
-                                              f"Panel: pull request #{number} says `Owner stop: yes` on its first line. "
-                                              "It goes to you. Nothing was merged."), self.environ, **kw)
-                    told[str(number)] = head
-                    self._write_json(OUTSIDE_ASKED, told)
-                    return 1
                 if judge is None:
                     row = shadow.judge_outside(str(self.root), number, self.judge_names(), file, out=self.out,
                                                environ=self.environ, votes_file=self.home / shadow.VOTES,
