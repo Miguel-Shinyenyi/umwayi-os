@@ -46,6 +46,22 @@ class FindTests(Case):
     def test_rule_b_finds_a_missing_file_and_passes_examples_and_placeholders(self):
         self.assertEqual([f["key"] for f in sd.find_doc_refs(self.root)], ["doc:a.md:umwayi/gone.py"])
 
+    def test_rule_b_passes_paths_said_dropped_or_not_built(self):
+        put(self.root, "docs/a.md",
+            "The script `tools/pr_body.py` was dropped.\n"
+            "Maybe `tools/next.py` is not built.\n"
+            "The old `tools/old.py` was dropped, not built.\n")
+        self.assertEqual(sd.find_doc_refs(self.root), [])
+
+    def test_rule_b_still_finds_a_missing_umwayi_path_with_no_such_words(self):
+        put(self.root, "docs/a.md", "See `umwayi/missing.py` for the details.\n")
+        self.assertEqual([f["key"] for f in sd.find_doc_refs(self.root)], ["doc:a.md:umwayi/missing.py"])
+
+    def test_rule_b_real_design_doc_has_no_finding_naming_pr_body(self):
+        repo = Path(__file__).resolve().parents[1]
+        findings = sd.find_doc_refs(repo)
+        self.assertFalse(any("tools/pr_body.py" in f["key"] for f in findings))
+
     def test_rule_c_a_stale_goal(self):
         put(self.root, ".umwayi/goals/G-0001/goal.json", "{}")
         put(self.root, ".umwayi/goals/G-0001/T-01.json", '{"state": "queued"}')
