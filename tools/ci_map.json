@@ -866,6 +866,7 @@
   "tests/test_g0718c_ask_clock.py": ["umwayi.json"],
   "tests/test_g0719a_stops.py": ["docs"],
   "tests/test_g0719e_check_env_tmp.py": ["umwayi.json"],
+  "tests/test_g0720_image_pins.py": [],
   "tests/test_generated_files.py": ["docs", "tools"],
   "tests/test_gm0259_wait_cycle.py": ["umwayi.json"],
   "tests/test_gm0260_blocked_free.py": ["umwayi.json"],
