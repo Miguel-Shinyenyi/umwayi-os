@@ -28,6 +28,7 @@ _COMMON = frozenset("return import assert False True None self class which would
                     "number value values result results output because without within during where while print format".split())
 
 LINE_RAN = "Nearby tests: pinned {m}, ran {n}, left out {k}, batches {b}"
+LINE_SECONDS = " in {s} s"  # Q-1769: the seconds the batches took, so a time cap that cut the run shows
 
 
 def words(diff, limit=MAX_WORDS) -> list:
@@ -168,11 +169,13 @@ def fix_lines(grouped) -> list:
     return lines
 
 
-def line(pinned, ran, batches) -> str:
+def line(pinned, ran, batches, seconds=None) -> str:
     """G-0717y (E44-06, E44-08): `Nearby tests: pinned M, ran N, left out K, batches B`. M is the modules the run selected, N the modules of the
-    batches that finished, K is M minus N (left out by the cap or by the time), B the batches that finished. The numbers add up: M = N + K."""
+    batches that finished, K is M minus N (left out by the cap or by the time), B the batches that finished. The numbers add up: M = N + K.
+    Q-1769: with `seconds` the line ends `in S s` (whole seconds the batches took), so a run cut by the time cap shows."""
     pinned, ran = max(0, int(pinned)), max(0, int(ran))
-    return LINE_RAN.format(m=pinned, n=min(ran, pinned), k=max(0, pinned - ran), b=max(0, int(batches)))
+    out = LINE_RAN.format(m=pinned, n=min(ran, pinned), k=max(0, pinned - ran), b=max(0, int(batches)))
+    return out + (LINE_SECONDS.format(s=max(0, int(round(float(seconds))))) if seconds is not None else "")
 
 
 def batches(modules, size) -> list:

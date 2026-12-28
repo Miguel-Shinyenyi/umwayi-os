@@ -152,7 +152,7 @@ class PoolEndLine(unittest.TestCase):
         pool.write(self.root, {"agents": {}, "seq": {}, "slice": "s", "ups": 2, "downs": 1, "born": ["oc-judge1"]})
         led = _led({"a" * 16: ("oc-judge1", 9)})
         said = []
-        fake = NS(root=self.root, p=NS(id="p"), out=said.append, mono=lambda: 10, _slice_from_mono=0, _end_said=False, _pool_ups=2, _pool_downs=1,
+        fake = NS(root=self.root, p=NS(id="p"), out=said.append, mono=lambda: 10, _slice_from_mono=0, _end_said=False, _pool_ups=2, _pool_downs=1, ask_clock_mark=lambda *a, **k: None,
                   _ids_before=frozenset())
         fake.pool_end_line = lambda: driver.Driver.pool_end_line(fake)
         fake.spent_line = lambda minutes: "Slice spent: 1 runs."

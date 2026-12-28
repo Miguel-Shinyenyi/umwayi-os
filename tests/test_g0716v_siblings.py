@@ -97,7 +97,7 @@ class Live(unittest.TestCase):
         stub = run_step(root, base, FULL)
         line = [x for x in stub.said if "Nearby tests:" in x]
         self.assertEqual(len(line), 1, stub.said)
-        got = re.search(r"Nearby tests: pinned (\d+), ran (\d+), left out (\d+), batches (\d+)", line[0])
+        got = re.search(r"Nearby tests: pinned (\d+), ran (\d+), left out (\d+), batches (\d+) in (\d+) s", line[0])  # Q-1769: the seconds are printed
         self.assertTrue(got, line[0])
         self.assertEqual(int(got.group(1)), int(got.group(2)) + int(got.group(3)))  # G-0717y (E44-08): the numbers add up
 

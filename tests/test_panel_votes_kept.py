@@ -174,12 +174,13 @@ class MergeStepTests(KeptCase):
         self.assertNotEqual(self.merge()[0], panelstep.MERGED)
         self.assertEqual((len(self.asked), self.merges), (2, []))
 
-    def test_a_diff_read_at_another_head_than_the_one_to_merge_is_voted_on_again_and_not_kept(self):
+    def test_a_diff_read_at_another_head_than_the_one_to_merge_ends_head_moved_and_asks_no_judge(self):
         self.ready()
         self.keep(OK, OK)
         self.facts["head"] = OTHER  # the pull request moved between the two reads
-        self.merge()
-        self.assertEqual(len(self.asked), 2)
+        got = self.merge()
+        self.assertNotEqual(got[0], panelstep.MERGED)
+        self.assertEqual((len(self.asked), self.merges), (0, []))  # G-0718a: nothing is judged or merged
         self.assertIsNone(shadow.kept_says(self.votes, 7, OTHER))
 
     def test_the_merge_steps_own_vote_is_kept_for_the_next_look(self):

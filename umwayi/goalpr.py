@@ -42,7 +42,7 @@ import subprocess
 import tempfile
 from functools import partial
 
-from umwayi import anyproject, fsutil, ghwhy, guardask, goalfix as gf, goallog, goalpacket as gp, goalpublish, goalpush
+from umwayi import anyproject, fsutil, ghwhy, goalfix as gf, goallog, goalpacket as gp, goalpublish, goalpush
 from umwayi import goalstate as gs, kill, logbook
 from umwayi.errors import UmwayiError
 
@@ -282,49 +282,6 @@ def closes_line(g, t) -> str | None:
             if isinstance(x, str) and _QROW.fullmatch(x) and x not in found:
                 found.append(x)
     return "Closes queue rows: " + ", ".join(found) if found else None
-
-
-STOP_FIRST = "Owner stop: yes. This pull request changes a guard file (%s), so it stays for the owner or the guide."
-STOP_UNREAD = "Owner stop: yes. The changed files of this pull request could not be read, so it stays for the owner or the guide."
-
-
-def guard_paths(paths) -> list:
-    """G-0715f (guide G-0408 point 6): the paths of `paths` that are guard files: a path the panel never delegates (`panel.never_delegated`, which
-    holds the workflows, the owner files, `watched` and the panel's own code) or that names an owner path (`rules.names_owner_path`). Pure."""
-    from umwayi import panel, rules
-    out = []
-    for p in paths or ():
-        if not isinstance(p, str) or not p:
-            continue
-        if panel.never_delegated([p]) or rules.names_owner_path({"path": p}) or gp.is_protected(p) or p in guardask.OWN:
-            out.append(p)
-    return out
-
-
-def changed_paths(directory, tip, base="main"):
-    """The files a branch changes against the project's default branch (`git diff --name-only base...tip`), or None when git cannot say. Read only."""
-    if not (isinstance(tip, str) and tip):
-        return None
-    for ref in (f"origin/{base}", base):
-        try:
-            code, out = goalpush._git([*goalpush._PREFIX, directory, "diff", "--name-only", "--no-renames", "-z", f"{ref}...{tip}"])
-        except Exception:  # noqa: BLE001
-            return None
-        if code == 0:
-            return [x for x in out.decode("utf-8", "replace").split("\0") if x]
-    return None
-
-
-def stop_first(body: str, paths) -> str:
-    """G-0715f: `body` with `Owner stop: yes` as its FIRST line when `paths` holds a guard file (or is None: the files could not be read, so the
-    owner decides). The panel merges its own green pull request only when the first line does not say so (`shadow.own_pr_word`). Pure."""
-    if paths is None:
-        return STOP_UNREAD + "\n\n" + body
-    hit = guard_paths(paths)
-    if not hit:
-        return body
-    shown = ", ".join(hit[:3]) + (f" and {len(hit) - 3} more" if len(hit) > 3 else "")
-    return STOP_FIRST % shown + "\n\n" + body
 
 
 def pr_text(goal: str, task: str, t: dict, g: dict, verdicts: tuple, files: int, story=None, video=False,
@@ -1110,7 +1067,6 @@ def open_draft(root, goal: str, task: str, repo: str, *, when: str, verdicts=(),
                               project=mark["name"], header=mark["header"], branch=branch,
                               status_umwayi=status_by_umwayi(root, goal, task),
                               story_fallback=story_fallback_used(root, goal, task), source_note=source_note_used(root, goal, task))
-        body = stop_first(body, changed_paths(gg.real_root(root), getattr(tv, "tip", None), anyproject.default_branch(root)))  # G-0715f
     except (UmwayiError, KeyError, TypeError, ValueError):
         return "state", None
     told = builder_story(root, goal, task)
