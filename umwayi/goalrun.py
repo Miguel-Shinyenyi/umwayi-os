@@ -5732,6 +5732,7 @@ class _Run:
     def task_slice(self):
         """G-0416: the code map slice (purpose, imports, imported_by) of the files the packet names, for the builder prompt; "" when none."""
         try:
+            orient.ensure_map(self.root, say=self.say)  # Q-1839: a loop that starts with no recorded map builds it once
             return orient.task_slice(self.root, tuple(self.packet.files))
         except Exception:  # noqa: BLE001
             return ""

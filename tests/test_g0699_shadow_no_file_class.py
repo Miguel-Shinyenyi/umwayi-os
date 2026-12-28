@@ -43,6 +43,20 @@ class ShadowFileClassTests(unittest.TestCase):
         row = self.judge()
         self.assertEqual((row["panel"], row["word"]), ("owner", "budget"))
 
+    def test_in_shadow_mode_the_line_has_only_the_panel_decision(self):
+        # Q-1852, Q-1793: "the owner has not merged it. NO match." gated nothing in shadow mode
+        Path(self.tmp.name, "main-goal.md").write_text(SHADOW_GOAL, encoding="utf-8")
+        self.judge()
+        said = [x for x in self.said if x.startswith("Shadow: pull request #573")]
+        self.assertEqual(len(said), 1, self.said)
+        self.assertTrue(said[0].endswith("the panel says merge (agree)."), said)
+        self.assertNotIn("NO match", said[0])  # old code: ...; the owner has not merged it. NO match. Nothing was merged.
+
+    def test_outside_shadow_mode_the_compare_line_stays(self):
+        self.judge()
+        said = [x for x in self.said if x.startswith("Shadow: pull request #573")]
+        self.assertIn("the owner has not merged it", said[0])
+
     def test_a_guard_ask_for_a_budget_file_is_not_a_guard_in_shadow_mode(self):
         self.assertEqual(guardask.is_guarded(self.tmp.name, "umwayi/units.py"), "budget")
         Path(self.tmp.name, "main-goal.md").write_text(SHADOW_GOAL, encoding="utf-8")

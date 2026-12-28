@@ -81,5 +81,36 @@ class TaskSliceTest(unittest.TestCase):
         self.assertIn("pkg/user.py", text)
 
 
+class EnsureMapTest(unittest.TestCase):
+    """Q-1839: nothing built the map per slice, so on Modal the slice was empty."""
+
+    def setUp(self):
+        from unittest import mock
+        patch = mock.patch.dict(os.environ, {"UMWAYI_ORIENT": "1"})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_root_with_no_map_gets_a_slice_after_the_step(self):
+        import types
+        root = plant()
+        codemap.record_path(root).unlink()
+        self.assertEqual(orient.task_slice(root, ("pkg/core.py",), ENV), "")
+        said = []
+        orient._MAP_BUILT.discard(str(root))
+        fake = types.SimpleNamespace(root=root, packet=types.SimpleNamespace(files=("pkg/core.py",)), say=said.append)
+        text = goalrun._Run.task_slice(fake)  # old code: ""
+        self.assertIn("imported_by: pkg/user.py", text)
+        self.assertEqual(len([x for x in said if x.startswith("Code map: built")]), 1)
+        goalrun._Run.task_slice(fake)
+        self.assertEqual(len(said), 1)  # built once for the process
+
+    def test_a_fault_is_one_line_and_gives_no_slice(self):
+        said = []
+        root = tempfile.mkdtemp()
+        orient._MAP_BUILT.discard(root)
+        self.assertFalse(orient.ensure_map(root, say=said.append, build=lambda r: 1 / 0))
+        self.assertEqual(said, ["Code map: could not be built for the task slice (ZeroDivisionError)."])
+
+
 if __name__ == "__main__":
     unittest.main()

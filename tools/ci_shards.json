@@ -3788,6 +3788,11 @@
    "seconds": 5.2,
    "shard": 9
   },
+  "tests/test_m0306_idle_lane.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 7
+  },
   "tests/test_memory.py": {
    "seconds": 0.1,
    "shard": 10
@@ -4103,6 +4108,11 @@
   "tests/test_muse_try_08_tools.py": {
    "seconds": 0.1,
    "shard": 4
+  },
+  "tests/test_n02_review.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 6
   },
   "tests/test_no_root_reports.py": {
    "seconds": 0.0,

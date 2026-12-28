@@ -194,6 +194,50 @@ class GraceTests(unittest.TestCase):
         self.assertLess(snapshot.DELTA_BUDGET_S, 30)
 
 
+class TermSaveTests(unittest.TestCase):
+    """Q-1806, Q-1849: the SIGTERM save of run_slice (the finally block) with a fake SliceSnapshots."""
+
+    class FakeLive:
+        def __init__(self, got=2, error=None):
+            self.got, self.error, self.calls = got, error, 0
+
+        def on_term(self):
+            self.calls += 1
+            if self.error:
+                raise self.error
+            return self.got
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.store = Path(self.tmp.name) / "store"
+        self.said, self.commits = [], []
+        container.TERM_SEEN.set()
+        self.addCleanup(container.TERM_SEEN.clear)
+        self.project = type("P", (), {"id": "demo"})()
+
+    def run_it(self, live):
+        container._save_on_term(self.project, self.store, live, self.said.append, lambda: self.commits.append(1))
+
+    def test_the_delta_is_saved_the_cut_is_marked_and_the_line_is_said(self):
+        live = self.FakeLive(got=2)
+        self.run_it(live)
+        self.assertEqual(live.calls, 1)
+        self.assertTrue((self.store / snapshot.CUT).exists())
+        self.assertEqual(self.said, [container.TERM_SAVED_LINE % ("demo", 2, int(container.TERM_BUDGET_S))])
+        self.assertEqual(self.commits, [1])
+
+    def test_a_failing_save_says_one_line_with_the_type(self):
+        self.run_it(self.FakeLive(error=OSError("volume gone")))
+        self.assertEqual(self.said, [container.TERM_FAILED_LINE % ("demo", "OSError")])  # old code: [] (a bare pass)
+
+    def test_without_a_term_nothing_runs(self):
+        container.TERM_SEEN.clear()
+        live = self.FakeLive()
+        self.run_it(live)
+        self.assertEqual((live.calls, self.said), (0, []))
+
+
 class RestartTests(unittest.TestCase):
     def test_a_cut_container_is_known_by_its_mark_or_by_a_lease_that_ran_out(self):
         with tempfile.TemporaryDirectory() as d:

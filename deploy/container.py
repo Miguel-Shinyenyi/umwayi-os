@@ -1609,6 +1609,27 @@ def mirror_flag(project, store) -> None:
         pass
 
 
+def _save_on_term(project, store, live, out, commit) -> None:
+    """H04 (Q-1831): a SIGTERM (Modal preemption): the changed files go to the Volume first, inside the 30 s of grace. Q-1806, Q-1849: a failure
+    is said as one line with the type of the exception (it was passed over in silence); the end steps of the slice still run."""
+    if not (TERM_SEEN.is_set() and live is not None):
+        return
+    try:
+        got = live.on_term()
+        snapshot.mark_cut(store)
+        snapshot.release(store)  # the lease goes back before anything slow: a restart that finds it held would do nothing
+        if got is not None:
+            out(TERM_SAVED_LINE % (project.id, got, int(TERM_BUDGET_S)))
+        else:
+            out(TERM_NOT_SAVED_LINE % project.id)
+        commit()
+    except Exception as e:  # noqa: BLE001  the end steps of the slice still run
+        try:
+            out(TERM_FAILED_LINE % (project.id, type(e).__name__))
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, environ=None, commit=lambda: None,
               reload=None, now=time.time, out=print, which=None, pin="", version_of=_version_of, logins=None,
               save_logins=None, logins_commit=lambda: None, owner_of=None, chown=os.chown, capture=None,
@@ -1898,18 +1919,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         return result
     finally:
         done.set()
-        if TERM_SEEN.is_set() and live is not None:  # H04 (Q-1831): a SIGTERM (Modal preemption): the changed files go to the Volume first, inside the 30 s of grace
-            try:
-                got = live.on_term()
-                snapshot.mark_cut(store)
-                snapshot.release(store)  # the lease goes back before anything slow: a restart that finds it held would do nothing
-                if got is not None:
-                    out(TERM_SAVED_LINE % (project.id, got, int(TERM_BUDGET_S)))
-                else:
-                    out(TERM_NOT_SAVED_LINE % project.id)
-                commit()
-            except Exception:  # noqa: BLE001  the end steps below still run
-                pass
+        _save_on_term(project, store, live, out, commit)
         if mode_prev:
             if mode_prev[0] is None:
                 os.environ.pop("UMWAYI_SHARED_SESSIONS", None)
@@ -2081,6 +2091,7 @@ TERM_SEEN = threading.Event()  # H04: set by the SIGTERM handler, read by the en
 TERM_BUDGET_S = snapshot.DELTA_BUDGET_S
 TERM_SAVED_LINE = "project %s: SIGTERM: the files changed since snapshot %d were saved in the %d s of grace; a restart unpacks them on top of it."
 TERM_NOT_SAVED_LINE = "project %s: SIGTERM: no changed files could be saved (no snapshot yet, or the Volume refused)."
+TERM_FAILED_LINE = "project %s: SIGTERM: the save of the changed files stopped with %s."
 
 
 def _on_term():
