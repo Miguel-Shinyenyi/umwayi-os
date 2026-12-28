@@ -5406,8 +5406,48 @@ class _Run:
             if not bench_later:  # G-0706e (E37-09b): the move of a fix try to failed (`_FixRun.move`) says the full refused line itself: one line for one block
                 self.say_blocked_call(b)  # G-0702b (E36-01): the line names the call and the word of the rule that it held
             self.swap_on_rule_block(b)  # G-0703a (Q-1436): a rule block that no vote can resolve swaps the builder now
+        if type(self) is _Run and gf.read_only_block(b):
+            self.read_only_block_end(b)  # G-M0196: one fix try with the allowed form, or closed when already satisfied
         self.finish("tool_blocked_by_rule", facts=[gs.blocked_fact(b)], blocked=b,
                     recommendation=block_recommendation(self.goal, self.task, b, *self.builder_words()))
+
+    def read_only_satisfied(self):
+        """G-M0196: True when the task is already satisfied although its builder was blocked on a read-only call: the tree
+        is clean, every plain file the task lists is in the worktree and every check umwayi can run itself passes on the
+        tree as it is, and at least one ran. Anything unreadable is False. Never raises."""
+        try:
+            if self.worktree is None or GIT.status(self.root, self.worktree):
+                return False
+            if not already_done([], self.packet.files, self.own, self.worktree):
+                return False
+            got = self.recorded_checks()
+            return bool(got) and all(word == "pass" for _n, _c, word in got)
+        except Exception:  # noqa: BLE001
+            return False
+
+    def read_only_block_end(self, b):
+        """G-M0196: the end of a first build that a No rule refused a read-only shell call (`tool_bash` or `tool_shell`, not a
+        chain rule). The task is not parked as needs owner (ask). When it is already satisfied (`read_only_satisfied`) it is
+        closed as already_done instead of retried, and the loop's `close_satisfied` closes it when its files are on main.
+        Otherwise one `block_free` event keeps the refused call, so the next fix try's packet holds the allowed form that
+        names the Read and Grep tools (`goalfix.free_block_lines`), and the task ends failed: the loop starts exactly one
+        fix try. A second refusal of the same call parks the task as needs owner (`_FixRun.move`). Never returns."""
+        self.defer("finish", (BLOCKED_CAUSE,), {})
+        if self.read_only_satisfied():
+            self.say(f"Goal {self.goal} task {self.task}: every file the task lists is in the worktree and every check umwayi "
+                     "can run passes, so the task is already satisfied; the refused read-only call changes nothing. It is "
+                     "closed as already_done, not retried.")
+            self.finish("already_done", facts=[gs.blocked_fact(b), ("cause", {"word": "already_done"})])
+        self.record_event(goallog.BLOCK_FREE_KIND, {"try_n": 1, "blocked": dict(b)})
+        self.say(f"Goal {self.goal} task {self.task}: a rule refused a read-only shell call before the work was done, so the "
+                 "task gets one fix try with the allowed form (the Read and Grep tools) instead of waiting for you.")
+        _note_unrecorded(self, BLOCKED_CAUSE)
+        self.discard_unused_worktree()
+        self.wip_commit_failed_step()
+        kw = {"facts": [gs.blocked_fact(b), ("cause", {"word": BLOCKED_CAUSE})]}
+        self.keep_work(kw)
+        self.move("failed", "builder", **kw)
+        raise _Done(Outcome(EXIT_OF_STATE["failed"], "failed", "builder", BLOCKED_CAUSE))
 
     def after_exit(self, res, role="builder"):
         if res.code != 0:
@@ -8122,6 +8162,23 @@ class _FixRun(_Run):
             # `run_fix_try` bounds the restarts with FREE_RESTARTS. A second refusal with another builder counts as any other try.
             self.try_done = True
             return super().move("failed", self.origin[1], facts=[("cause", {"word": PROXY_BODY_CAUSE})])
+        if (self.fix_started and new == "needs owner" and said == BLOCKED_CAUSE and b is not None and not self.try_done
+                and gf.read_only_block(b) and gf.read_only_repeated(self.read_fix_events(), b)):
+            # G-M0196: the same read-only call was refused before (the first build's `block_free` event or an earlier failed
+            # try held the same fixed words): the one fix try with the allowed form has had its chance. The try is counted,
+            # the task parks as needs owner (ask), and no third try starts: the loop retries failed tasks only, and a task
+            # that needs the owner waits for an answer. The fixed words of the block stay on the task file.
+            self.try_done = True
+            self.record_event(gf.FIX_TRY_KIND, self.stamp_builder({"try_n": self.try_n, "result": "failed",
+                                                                    "cause": BLOCKED_CAUSE, "blocked": dict(b)}))
+            self.note_failed_try(BLOCKED_CAUSE)
+            kw = dict(kw)
+            kw["facts"] = [f for f in (kw.get("facts") or []) if f[0] != "blocked"] + [gs.blocked_fact(b)]
+            if not any(name == "cause" for name, _d in kw["facts"]):
+                kw["facts"].append(("cause", {"word": BLOCKED_CAUSE}))
+            kw["recommendation"] = (f"Goal {self.goal} task {self.task}: the same read-only call was refused twice, the build and one fix "
+                                    "try with the allowed form, so umwayi tries no more. Add a Yes rule for the call, or answer no. "
+                                    "Answering this queue item starts nothing.")
         if (self.fix_started and new == "needs owner" and said == BLOCKED_CAUSE and b is not None and not self.try_done
                 and self.origin[0] == "failed" and self.origin[1] in gp.REASONS["failed"] and self.unmatched_in_shadow(b)):
             # R1-03, R2-01, R3-04 (e2e34: `sed`, `unlink`, `git` of builders on platforms with no rules ended fix tries 1 to 3): no rule blocked

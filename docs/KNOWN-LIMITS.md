@@ -4990,3 +4990,9 @@ But a refusal word introduced later outside that table, for example a new unders
 umwayi/goalrun.py, would again fail the entry write with the same error as before this change. The fix then is to put
 the word in the table it belongs to, not to widen the pattern again. As before, any invented plain word of three to
 twelve letters is still accepted, because that open shape was kept so old entries and tests keep reading.
+
+## Shadow mode
+
+### 576. The one read-only retry covers only No blocks of action type tool_bash or tool_shell
+
+The one fix try with the allowed form (the Read and Grep tools) applies when a No rule refused a read-only shell call of action type tool_bash or tool_shell, not a chain rule. A No block of another shell type, such as Kiro's tool_execute_bash, still parks the task as needs owner (ask) exactly as before, because the allowed form of goalfix.block_form names the Read and Grep tools only for tool_bash and tool_shell. A second refusal parks the task only when it is the same call, the same fixed words; a different refused call keeps the ordinary counted fix-try path.
