@@ -153,6 +153,28 @@ class GraceTests(unittest.TestCase):
         self.assertEqual(snapshot.save(self.home, self.store), 2)
         self.assertFalse(snapshot._delta_paths(self.store, 1)[0].exists())
 
+    def test_q1849_a_delta_that_cannot_be_unpacked_keeps_the_good_base(self):
+        """Audit of e50: a delta with a good checksum whose tar fails to unpack must not send the restore to an older snapshot over a half restored home."""
+        import tarfile
+        from unittest import mock
+        self.work("a.txt", "v1")
+        self.assertEqual(snapshot.save(self.home, self.store), 1)
+        self.work("a.txt", "v2")
+        self.assertEqual(snapshot.save(self.home, self.store), 2)
+        self.work("a.txt", "v3")
+        self.assertEqual(snapshot.save_delta(self.home, self.store), 2)
+        real = snapshot._unpack
+        delta = str(snapshot._delta_paths(self.store, 2)[0])
+
+        def broken(tar_path, home):
+            if str(tar_path) == delta:
+                raise tarfile.TarError("unreadable delta")
+            return real(tar_path, home)
+
+        with mock.patch.object(snapshot, "_unpack", broken):
+            self.assertEqual(snapshot.restore(self.store, self.new), 2)
+        self.assertEqual((self.new / "root" / "a.txt").read_text(), "v2")
+
     def test_no_snapshot_no_delta(self):
         self.assertIsNone(snapshot.save_delta(self.home, self.store))
 

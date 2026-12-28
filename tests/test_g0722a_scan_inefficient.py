@@ -198,6 +198,15 @@ class RuleTests(IneffBase):
         self.assertEqual(len(self.found("I4")), 1)
 
 
+class UnnamedCallTests(unittest.TestCase):
+    def test_q1838_a_call_with_no_name_does_not_crash_the_write_check(self):
+        """Audit of e50: `f()()` has no call name; `_writes_in` called startswith on None and raised."""
+        import ast
+        body = ast.parse("f()()\nx = 1\nopen('a', 'w')").body
+        self.assertTrue(_scan._writes_in(body))
+        self.assertFalse(_scan._writes_in(ast.parse("f()()\nx = 1").body))
+
+
 class SilenceTests(IneffBase):
     def test_a_clean_tree_gives_no_finding(self):
         self.write("umwayi/a.py", "def add(a, b):\n    return a + b\n")

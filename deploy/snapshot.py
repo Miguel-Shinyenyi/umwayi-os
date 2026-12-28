@@ -453,7 +453,10 @@ def restore(store, home) -> int | None:
             if not _unpack(_paths(store, n)[0], home):
                 continue
             if valid_delta(store, n):  # H04 (Q-1831): what the container saved in its grace period after SIGTERM goes on top of its base
-                _unpack(_delta_paths(store, n)[0], home)
+                try:
+                    _unpack(_delta_paths(store, n)[0], home)
+                except (OSError, tarfile.TarError):  # Q-1849: a delta that cannot be read leaves the good base as it is, never an older snapshot over it
+                    pass
             clear_git_locks(home)
             return n
         except (OSError, tarfile.TarError):
