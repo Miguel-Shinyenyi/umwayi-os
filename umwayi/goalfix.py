@@ -4,7 +4,7 @@ A goal task that failed, needs the owner or is in review becomes a fix packet: t
 its goal sentence is the fixed fix sentence, and a fix part of fixed words and numbers. A task with no failed check
 (the builder or a run ended before the tester named one) keeps its own goal, checks and files, and its fix part has a
 `finish` line that tells the builder to finish the work on the task branch. Nothing here starts a helper,
-writes a file or touches git. `fix_packet` is pure. `read_fix` only reads the task file and the task's event log.
+writes a file or touches git (but for the small measure file of G-0721b, `write_measure`). `fix_packet` is pure. `read_fix` only reads the task file and the task's event log.
 
 A task in review can be fixed only when its record holds a valid branch and tip: the fix works on that branch. A task
 that needs the owner with the reason `fix_cap` gets no fix packet: the owner decides.
@@ -26,8 +26,10 @@ after publish merged main (G-0087). Never log text, a diff, evidence or helper o
 
 from __future__ import annotations
 
+import json
 import os
 import re
+from pathlib import Path
 
 from umwayi import fsutil, goallog, goalpacket as gp, goalstate as gs
 
@@ -413,6 +415,61 @@ def failed_tries(events):
 def try_count(events):
     """The try a task is on: its failed fix tries plus 1. A task with no fix try events is on try 1."""
     return failed_tries(events) + 1
+
+
+def fix_try_ready(state, holds_work, failed, skipped=False):
+    """G-0721b (owner order 2026-12-28, e2e 48: the driver held the slice end for 10 fix tries the loop would start none of): the ONE
+    test of whether a task has a fix try that could start. The goal loop's pick (`goalloop._ready_fix_tries`) and the driver's end hold
+    (`Driver.fix_ready_count`) both call it. A task is ready when it failed, or holds a pull request or a kept branch, has fewer than
+    MAX_TRIES failed tries, and the loop did not set it aside (`skipped`: held, no start, or waiting for a lock). Pure."""
+    if state != "failed" and not holds_work:
+        return False
+    return failed < MAX_TRIES and not skipped
+
+
+ADAPT_MIN_RUNS = 3
+END_MARGIN_S = 60
+MEASURE_FILE = ".umwayi/loop-measure.json"  # G-0721b: the loop's run seconds and the tasks it set aside, for the driver (a separate process)
+
+
+def upper_run(runs, min_runs=ADAPT_MIN_RUNS):
+    """G-0721b: the upper quartile of the run seconds, or None with fewer than `min_runs`. Slurm backfill needs a time limit that fits the gap,
+    not an average. Pure."""
+    runs = sorted(r for r in (runs or ()) if isinstance(r, (int, float)) and not isinstance(r, bool))
+    if len(runs) < min_runs:
+        return None
+    return int(runs[min(len(runs) - 1, (len(runs) * 3) // 4)])
+
+
+def end_floor(flat, runs, cap=None, min_runs=ADAPT_MIN_RUNS):
+    """G-0721b (e2e 48: the nearby tests of G-M0170 alone took 448 s, above the flat 420 s of the end ask): the seconds a build or fix try
+    needs before the slice end, one number for the driver's end ask and the loop's fix floor: the flat floor, raised to the upper quartile of
+    the runs measured in this slice, and never above `cap` (the slice length less END_MARGIN_S) when a cap is known. Pure."""
+    long_run = upper_run(runs, min_runs)
+    floor = flat if long_run is None else max(flat, long_run)
+    return floor if cap is None else max(1, min(floor, int(cap)))
+
+
+def write_measure(root, runs, skip):
+    """G-0721b: write the run seconds and the (goal, task) pairs the loop set aside, atomically, for the driver. Never raises."""
+    try:
+        path = Path(root) / MEASURE_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = {"runs": [int(r) for r in runs], "skip": sorted([g, t] for g, t in skip)}
+        fsutil.atomic_write(path, json.dumps(data, sort_keys=True).encode("utf-8"))
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def read_measure(root):
+    """G-0721b: `(runs, skip)` as `write_measure` wrote them, `([], set())` when the file is missing or bad. Pure read."""
+    try:
+        data = json.loads((Path(root) / MEASURE_FILE).read_text(encoding="utf-8"))
+        runs = [int(r) for r in data.get("runs", [])]
+        skip = {(str(g), str(t)) for g, t in data.get("skip", [])}
+        return runs, skip
+    except (OSError, ValueError, TypeError, AttributeError):
+        return [], set()
 
 
 def last_failure(events):

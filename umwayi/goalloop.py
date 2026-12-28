@@ -101,7 +101,7 @@ import time
 
 from umwayi import budget, fsutil, goal as gl, goalci, goalclaim, goalcombine, goalconflict, goaldraw, goalfiles, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, logwrite, loopspend, rowpass, treedraw, treesync
 from umwayi import needsyou, refusalnote, saidmemo
-from umwayi import goalbranch, goalsync, guidance, kill, rolerotation, roleseats, rules, taskqueue, trouble, units, goalwindow
+from umwayi import goalbranch, goalfix, goalsync, guidance, kill, rolerotation, roleseats, rules, taskqueue, trouble, units, goalwindow
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 OK, NO, ASK = gl.OK, gl.NO, gl.ASK
@@ -212,7 +212,15 @@ def fix_floor():
     """G-0703c (Q-1442): the seconds a fix try needs to start. A fix try goes on from the task's own branch, so it never needs more than the flat
     MIN_BUILD_START_S, which is the number the driver's drain hold uses (`deploy.driver.BUILD_MIN_S`). With the measured median of a slow slice
     (`start_floor`) above it, the driver held the slice end for a ready fix try and the loop refused to start it: the lane stood idle."""
-    return min(start_floor(), MIN_BUILD_START_S)
+    return end_floor_s()
+
+
+def end_floor_s():
+    """G-0721b (e2e 48: the nearby tests of one task took 448 s, above the flat 420 s the driver's end ask used): the one floor of the driver's
+    end ask and this loop's fix floor (`goalfix.end_floor`): the flat MIN_BUILD_START_S raised to the upper quartile of this slice's runs, never
+    above the loop's time at its start less a margin. The driver reads the same runs from `goalfix.MEASURE_FILE`."""
+    cap = None if _BEGUN[0] is None else _BEGUN[0] - goalfix.END_MARGIN_S
+    return goalfix.end_floor(MIN_BUILD_START_S, _RUNS, cap, ADAPT_MIN_RUNS)
 
 
 def upper_run_s():
@@ -1755,11 +1763,23 @@ def _ready_fix_tries(ctx, goal, st):
                 failed = goalfix.failed_tries(gl._events(ctx, g, t["id"])[0])
                 key = ("retry", g, t["id"], failed)
                 busy = st.busy.get(key)
-                if failed < goalfix.MAX_TRIES and key not in st.held and (g, t["id"]) not in st.nostart and not (busy is not None and st.passes < busy[0]):
+                aside = key in st.held or (g, t["id"]) in st.nostart or (busy is not None and st.passes < busy[0])
+                if goalfix.fix_try_ready(t["state"], True, failed, aside):  # G-0721b: the one test the driver's end hold uses too
                     n += 1
     except Exception:  # noqa: BLE001  a count that cannot be read is 0: the loop ends as before
         return 0
     return n
+
+
+def _publish_measure(ctx, st):
+    """G-0721b: write this slice's run seconds and the tasks the loop set aside (held, no start, or waiting for a lock) for the driver's end
+    hold (`goalfix.write_measure`). Never raises."""
+    try:
+        skip = {(k[1], k[2]) for k in st.held if isinstance(k, tuple) and len(k) > 2} | set(st.nostart)
+        skip |= {(k[1], k[2]) for k, b in st.busy.items() if st.passes < b[0]}
+        goalfix.write_measure(ctx.root, _RUNS, skip)
+    except Exception:  # noqa: BLE001  a note for the driver never stops the loop
+        pass
 
 
 def _drain_hold(ctx, goal, st):
@@ -4298,7 +4318,9 @@ def _pass_steps(ctx, goal, st):
             (ctx.say if halt[0] == OK else ctx.warn)(halt[1])
             return halt[0]
     _ready(ctx, st)
-    if _retry_failed(ctx, goal, st):  # G-0256: a failed task with tries left is worked again before anything ends the loop
+    retried = _retry_failed(ctx, goal, st)
+    _publish_measure(ctx, st)  # G-0721b: what this pass set aside is known to the driver's end hold
+    if retried:  # G-0256: a failed task with tries left is worked again before anything ends the loop
         return None  # the next pass looks again at once: another try, a publish, or the end check
     go_on, code, halted = _may_start(ctx, goal, st)
     if not go_on:
@@ -4423,6 +4445,7 @@ def _pass_steps(ctx, goal, st):
         state_word = "waits for the panel" if o.state == "needs owner" and gl._shadow_run(ctx) else (o.state or "no state")  # G-0686e (R3-18): no owner in shadow mode
         _RUNS.append(int(max(0, _mono() - began)))  # G-0694a: the measure the start floor follows
         _BUSY[0] += _RUNS[-1]
+        _publish_measure(ctx, st)  # G-0721b: the driver's end ask reads these runs
         ctx.say(f"Loop: goal {picked_goal} task {task} run ended after {int(max(0, _mono() - began))} s: {state_word}"
                 + (f" ({o.reason})" if o.reason else "") + "." + loopspend.runs_text(loopspend.runs_since(spend_mark)) + _loop_name())  # G-0698b (Q-1408)
         for note in settle_notes(ctx.root, ids_before, own=frozenset(run for _role, run, _uu in loopspend.runs_since(spend_mark))):  # G-0681f (e2e33: 0 settle notes in the log): the goal build's own result lines never reach this log

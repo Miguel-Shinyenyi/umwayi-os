@@ -1252,18 +1252,42 @@ class Driver:
                        "(a build needs {when} s)")  # G-0706d: the same first words as goalloop.LINE_SLICE_END_HELD
 
     def fix_ready_count(self) -> int:
-        """G-0702f (E36-53): how many failed or stopped tasks have a fix try left (`gapfeed.failed_tries` below `goalfix.MAX_TRIES`). Never raises: 0."""
+        """G-0702f (E36-53): how many tasks have a fix try the loop could start. G-0721b (e2e 48: `slice end held: 10 fix try(s) ready` when the loop
+        started none): the count asks the loop's own test (`goalfix.fix_try_ready`): a failed task, or a stopped one that holds a pull request,
+        with fewer than `goalfix.MAX_TRIES` failed tries, and not among the tasks the loop set aside (`goalfix.read_measure`). Never raises: 0."""
         try:
             from umwayi import gapfeed, goalfix
+            state = rootstate.read(self.root, self.today())
+            pulls = dict(state.pulls or {})
+            aside = goalfix.read_measure(self.root)[1]
             n = 0
-            for key, v in (rootstate.read(self.root, self.today()).tasks or {}).items():
-                if v in ("failed", "stopped"):
-                    tries = gapfeed.failed_tries(self.root, key[0], key[1])
-                    if tries is None or tries < goalfix.MAX_TRIES:
-                        n += 1
+            for key, v in (state.tasks or {}).items():
+                if v not in ("failed", "stopped"):
+                    continue
+                tries = gapfeed.failed_tries(self.root, key[0], key[1])
+                if goalfix.fix_try_ready(v, key in pulls, 0 if tries is None else tries, key in aside):
+                    n += 1
             return n
         except Exception:  # noqa: BLE001
             return 0
+
+    def end_floor(self) -> int:
+        """G-0721b (e2e 48: the nearby tests of G-M0170 alone took 448 s, above the flat BUILD_MIN_S): the seconds the end ask leaves for a build or
+        fix try. The loop's own number (`goalfix.end_floor`): BUILD_MIN_S raised to the upper quartile of the runs the loop measured in this slice
+        (`goalfix.MEASURE_FILE`), never above the slice length less `goalfix.END_MARGIN_S`. BUILD_MIN_S on any fault."""
+        try:
+            from umwayi import goalfix
+            return goalfix.end_floor(BUILD_MIN_S, goalfix.read_measure(self.root)[0], max(BUILD_MIN_S, int(self.slice_s) - goalfix.END_MARGIN_S))
+        except Exception:  # noqa: BLE001
+            return BUILD_MIN_S
+
+    def _clear_measure(self) -> None:
+        """G-0721b: remove the loop's measure file at the start of a slice (the loop writes it again as its runs end). Never raises."""
+        try:
+            from umwayi import goalfix
+            (Path(self.root) / goalfix.MEASURE_FILE).unlink(missing_ok=True)
+        except Exception:  # noqa: BLE001
+            pass
 
     def hold_drain(self, deadline) -> bool:
         """G-0702f (E36-53, e2e36: the loop was told to end at 1953 s of 2460 s with 6 fix tries ready, and the panel then ran 378 s with three lanes
@@ -1273,7 +1297,8 @@ class Driver:
         `umwayi/goalloop.py`, a separate lane."""
         now = self.mono()
         left = int(deadline - now)
-        if left <= BUILD_MIN_S:
+        floor = self.end_floor()  # G-0721b: the measured floor, not the flat BUILD_MIN_S
+        if left <= floor:
             return False
         last = getattr(self, "_hold_read", None)
         if last is None or now - last[0] >= self.HOLD_LOOK_S:
@@ -1282,7 +1307,7 @@ class Driver:
             return False
         if not getattr(self, "_hold_said", False):
             self._hold_said = True
-            self.out(self.LINE_DRAIN_HELD.format(n=last[1], left=left, when=BUILD_MIN_S))
+            self.out(self.LINE_DRAIN_HELD.format(n=last[1], left=left, when=floor))
         return True
 
     def flow_counts(self) -> str:
@@ -1731,6 +1756,7 @@ class Driver:
         self._reserve_start, self._reserve_s, self._step_until, self._later_pending, self._done_first = None, 0, None, [], 0
         self._passed_over = {}  # G-0501: pull request number -> head the panel passed over this slice while its checks ran
         self._answer_skips = []
+        self._clear_measure()  # G-0721b: the runs of the slice before say nothing about this one
         self._hold_said, self._hold_read, self._ids_before = False, None, self.ledger_ids()  # G-0702f: the drain hold line once a slice; the runs before the slice
         self._pool_ups, self._pool_downs = 0, 0  # G-0716n: the pool pass of this slice counts again
         self._merged_before = self.merged_keys()  # G-0706d (NEW-A-04): the tasks merged before this slice, so the slice end line counts only the new ones
@@ -3942,6 +3968,7 @@ class Driver:
                     if word != panelstep.WAITING and (word == panelstep.MERGED or head is not None):
                         self._write_json(MERGE_ASKED, asked)
                     if word == panelstep.MERGED:
+                        self.release_after_merge(number)  # G-0721b: the task is recorded as merged, so its files are free at once
                         self.publish_after_merge(number)  # G-0721a: the next waiting task is published at once
                     return 1
                 except Exception as e:  # noqa: BLE001
@@ -4046,6 +4073,25 @@ class Driver:
         except Exception:  # noqa: BLE001
             return False
         return False
+
+    def release_after_merge(self, number, record=None, view=None, busy=None) -> list:
+        """G-0721b (owner order 2026-12-28, e2e 48: G-M0166 T-01 `waits: its files overlap goal G-M0154 task T-01` after pull request 590 had merged at 04:34:34,
+        and no pass came to record the merge): right after the panel merges an own pull request, its task is recorded as merged (`record_merged`) and
+        the files it held are free at once (`goalfiles.busy_files` counts a task in review as busy until the merge is recorded). A scheduler
+        re-queues what a finished job blocked on that event (Slurm backfill pass on job completion, a Kubernetes queueing hint). Says one line naming
+        the pull request and the goal/task whose files were released. Returns those (goal, task) pairs; never raises."""
+        try:
+            from umwayi import goalfiles
+            held = lambda: {(g, t) for _f, g, t in (busy or goalfiles.busy_files)(str(self.root), "")}  # noqa: E731
+            before = held()
+            done = self.record_merged(view=view, record=record, only=number)
+            freed = sorted(before - held()) if done else []
+            if done:
+                self.out(f"Loop: pull request #{number} merged and recorded; files released from " + (", ".join(f"goal {g} task {t}" for g, t in freed) or "no task")
+                         + ", so goals that waited on them can start")
+            return freed
+        except Exception:  # noqa: BLE001
+            return []
 
     def publish_after_merge(self, number, publish=None) -> object:
         """G-0721a (owner order 2026-12-28, e2e 48: after the merge of 590 task T-01 of G-M0170 stayed in review for the 13 minutes left, because no
@@ -4254,11 +4300,12 @@ class Driver:
 
         return _gc.loop_goal_pulls(str(self.root), self.merge_pulls(state, number_of))
 
-    def record_merged(self, view=None, record=None, number_of=None) -> int:
+    def record_merged(self, view=None, record=None, number_of=None, only=None) -> int:
         """At every slice start, after the root took the main of origin (Q-0238, the owner, 2026-12-12): each task in
         review whose pull request GitHub says is merged is recorded as merged, with the merge commit. `goal merged` itself
         asks the owner's rules (`panel_merged`) and refuses a commit that is not on the local main; with no Yes rule the
-        task waits for the owner as before. A failure here never stops the slice. Returns how many were recorded."""
+        task waits for the owner as before. G-0721b: `only` names one pull request number; the others are not looked at. A failure here never stops the
+        slice. Returns how many were recorded."""
         if self.stop_asked():
             return 0
         done = 0
@@ -4269,6 +4316,8 @@ class Driver:
             pulls.update(self.waiting_pulls(state, number_of))
             pulls.update(self.failed_pulls(state, number_of))
             for (goal, task), number in sorted(pulls.items(), key=lambda kv: kv[1]):
+                if only is not None and str(number) != str(only):
+                    continue
                 if (state.tasks or {}).get((goal, task)) not in ("in review", "needs owner", "failed"):
                     continue
                 sha = (view or panelstep.merge_commit)(str(self.root), number)
