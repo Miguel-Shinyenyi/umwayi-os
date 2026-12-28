@@ -1626,6 +1626,56 @@ def env_tmp_fault(evidence):
     return bool(texts) and all(any(p in t for p in ENV_TMP_PHRASES) for t in texts)
 
 
+ENV_TMP_RERUN_S = 300.0  # G-0720b: the time the proof rerun may take
+
+
+def _env_tmp_rerun(worktree, modules):
+    """G-0720b: run `modules` once more with the real runner (`_run_test`, same worktree, same environment) and only TMPDIR changed to a new
+    empty folder (the system temp first, then beside the worktree). Returns `(code, text)`; the code is None when it could not start or timed out.
+    The folder is removed after. Raises OSError when no folder can be made."""
+    import shutil
+    import tempfile
+    made = None
+    for base in (None, os.path.dirname(os.path.abspath(str(worktree)))):
+        try:
+            made = tempfile.mkdtemp(prefix="umwayi-envtmp-", dir=base)
+            break
+        except OSError:
+            continue
+    if made is None:
+        raise OSError("no folder could be made for the rerun")
+    try:
+        environ = dict(tool_environ())
+        environ["TMPDIR"] = made
+        code, err = _run_test(modules, str(worktree), environ, ENV_TMP_RERUN_S)
+        return code, (err or b"").decode("utf-8", "replace")
+    finally:
+        shutil.rmtree(made, ignore_errors=True)
+
+
+def env_tmp_proof(worktree, checks, failing):
+    """G-0720b (guide review G-0414 note 2): `(proven, line)`. The phrase alone is not proof: a real code bug can print it. The failing checks'
+    test modules run once more in a fresh private TMPDIR. Proven only when that rerun fails again with the same phrase. Any other result (it
+    passes, other output, nothing to rerun, a fault in the rerun) is not proven, and the try counts. Never raises. `failing` is the check numbers."""
+    head = "check_env_tmp"
+    try:
+        modules = []
+        for n in failing:
+            text = checks[n - 1] if isinstance(n, int) and 1 <= n <= len(checks) else ""
+            modules += [m for m in gp.check_modules(text) if m not in modules]
+        if not modules:
+            return False, f"{head} not proven: the failing check names no test module that umwayi can rerun with a fresh TMPDIR, so the try counts."
+        code, text = _env_tmp_rerun(worktree, modules)
+        if code is None:
+            return False, f"{head} not proven: the rerun with a fresh TMPDIR did not finish (timeout or could not start), so the try counts."
+        if code != 0 and env_tmp_fault([text]):
+            return True, f"{head} proven: the rerun with a fresh TMPDIR failed again with the same phrase (exit {code})."
+        first = gs.last_line_words([text], 120) if text.strip() else "no output"
+        return False, f"{head} not proven: the rerun with a fresh TMPDIR {'passed' if code == 0 else f'failed with other output (exit {code}): {first}'}, so the try counts."
+    except Exception as exc:  # noqa: BLE001  a fault in the proof never ends the run: the try counts
+        return False, f"{head} not proven: the rerun with a fresh TMPDIR raised {type(exc).__name__}, so the try counts."
+
+
 PARSE_WORDS = ("missing", "doubled", "nonce", "json", "shape", "size")  # G-0524: the words of `goalpacket.parse_result_line`
 
 
@@ -6991,10 +7041,14 @@ class _Run:
         if "fail" in words:
             self.fail_note = fail_note(self.packet.checks, [(n, e) for n, v, e in parsed.value if v == "fail"])  # G-0537
             if env_tmp_fault([e for _n, v, e in parsed.value if v == "fail"]):  # G-0719e (E47-01): the machine's fault, not a failed check
-                line = f"Goal {self.goal} task {self.task}: {ENV_TMP_LINE}."
-                self.say(line)
-                self.keep_why([line])
-                self.finish(ENV_TMP_CAUSE)
+                proven, proof = env_tmp_proof(self.worktree, self.packet.checks, [n for n, v, _e in parsed.value if v == "fail"])  # G-0720b: only on proof
+                self.say(f"Goal {self.goal} task {self.task}: {proof}")
+                if proven:
+                    line = f"Goal {self.goal} task {self.task}: {ENV_TMP_LINE}."
+                    self.say(line)
+                    self.keep_why([line])
+                    self.finish(ENV_TMP_CAUSE)
+                self.keep_why([proof])
             self.end_on_proxy_body("builder")  # G-0711d (Q1 edge): a builder that exited 0 with its last call refused left work that cannot pass: the cause is the size of the request
             self.finish("check_failed")
         if "unclear" in words:

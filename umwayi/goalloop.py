@@ -101,7 +101,7 @@ import time
 
 from umwayi import budget, fsutil, goal as gl, goalci, goalclaim, goalcombine, goalconflict, goaldraw, goalfiles, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, logwrite, loopspend, rowpass, treedraw, treesync
 from umwayi import needsyou, refusalnote, saidmemo
-from umwayi import goalbranch, goalsync, guidance, kill, rolerotation, roleseats, rules, taskqueue, trouble, units, goalwindow
+from umwayi import goalbranch, goalfix, goalsync, guidance, kill, rolerotation, roleseats, rules, taskqueue, trouble, units, goalwindow
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
 OK, NO, ASK = gl.OK, gl.NO, gl.ASK
@@ -212,7 +212,15 @@ def fix_floor():
     """G-0703c (Q-1442): the seconds a fix try needs to start. A fix try goes on from the task's own branch, so it never needs more than the flat
     MIN_BUILD_START_S, which is the number the driver's drain hold uses (`deploy.driver.BUILD_MIN_S`). With the measured median of a slow slice
     (`start_floor`) above it, the driver held the slice end for a ready fix try and the loop refused to start it: the lane stood idle."""
-    return min(start_floor(), MIN_BUILD_START_S)
+    return end_floor_s()
+
+
+def end_floor_s():
+    """G-0721b (e2e 48: the nearby tests of one task took 448 s, above the flat 420 s the driver's end ask used): the one floor of the driver's
+    end ask and this loop's fix floor (`goalfix.end_floor`): the flat MIN_BUILD_START_S raised to the upper quartile of this slice's runs, never
+    above the loop's time at its start less a margin. The driver reads the same runs from `goalfix.MEASURE_FILE`."""
+    cap = None if _BEGUN[0] is None else _BEGUN[0] - goalfix.END_MARGIN_S
+    return goalfix.end_floor(MIN_BUILD_START_S, _RUNS, cap, ADAPT_MIN_RUNS)
 
 
 def upper_run_s():
@@ -314,6 +322,7 @@ class _State:
         self.busy = {}  # scan 7: a fix retry that met a busy lock -> (the pass it is asked for again, how often so far)
         self.passes = 0
         self.plan_passes = 0  # passes since that call
+        self.ready_at_plan = None  # G-0721c: `_ready_total` when the last plan attempt began; a lower count later ends the wait at once
         self.plan_misses = 0  # calls in a row that left no plan
         self.plan_fail_hist = []  # (guide, way) of consecutive planning failures since the last plan that was made
         self.plan_fail_seeded = False  # the refused goals on record were read into the history once
@@ -673,6 +682,36 @@ def _task_pending(ctx, pending):
             pass
         kept.append((goal, task))
     return kept
+
+
+LINE_NEXT = "Publish next: pull request #{merged} was merged. Goal {goal} task {task}, the oldest ready task, is published now."
+
+
+def publish_next(ctx, merged=None):
+    """G-0721a (owner order 2026-12-28, e2e 48: pull request 590 merged and task T-01 of G-M0170 waited in review for the 13 minutes left):
+    right after a merge, the oldest ready task that waited on the one-open-PR rule is published at once, with no loop pass and no build (a
+    merge queue starts the next queued change when the one before it lands: GitHub merge queue, Zuul). The kill switch holds it. The
+    same `_publish` runs, so the open list is read fresh and only one pull request opens. Says one line naming the merged number and the
+    task. Returns (goal, task) of the task that is now published, or None. Never raises."""
+    try:
+        if kill.stopped(kill.state(ctx.root)):
+            return None
+        pending = _unpublished(ctx)
+        pending = _task_pending(ctx, pending) if pending else []
+        if not pending:
+            return None
+        goalpr.memo_end()  # a merge just happened: the open list is read again
+        st = _State()
+        st.passes = 1
+        _publish(ctx, st, True)
+        after = set(_unpublished(ctx) or pending)
+        done = [p for p in pending if p not in after]
+        if not done:
+            return None
+        ctx.say(LINE_NEXT.format(merged=merged if merged is not None else "?", goal=done[0][0], task=done[0][1]))
+        return done[0]
+    except Exception:  # noqa: BLE001  a publish after a merge never ends a slice
+        return None
 
 
 def _publish(ctx, st, every=False):
@@ -1725,11 +1764,23 @@ def _ready_fix_tries(ctx, goal, st):
                 failed = goalfix.failed_tries(gl._events(ctx, g, t["id"])[0])
                 key = ("retry", g, t["id"], failed)
                 busy = st.busy.get(key)
-                if failed < goalfix.MAX_TRIES and key not in st.held and (g, t["id"]) not in st.nostart and not (busy is not None and st.passes < busy[0]):
+                aside = key in st.held or (g, t["id"]) in st.nostart or (busy is not None and st.passes < busy[0])
+                if goalfix.fix_try_ready(t["state"], True, failed, aside):  # G-0721b: the one test the driver's end hold uses too
                     n += 1
     except Exception:  # noqa: BLE001  a count that cannot be read is 0: the loop ends as before
         return 0
     return n
+
+
+def _publish_measure(ctx, st):
+    """G-0721b: write this slice's run seconds and the tasks the loop set aside (held, no start, or waiting for a lock) for the driver's end
+    hold (`goalfix.write_measure`). Never raises."""
+    try:
+        skip = {(k[1], k[2]) for k in st.held if isinstance(k, tuple) and len(k) > 2} | set(st.nostart)
+        skip |= {(k[1], k[2]) for k, b in st.busy.items() if st.passes < b[0]}
+        goalfix.write_measure(ctx.root, _RUNS, skip)
+    except Exception:  # noqa: BLE001  a note for the driver never stops the loop
+        pass
 
 
 def _drain_hold(ctx, goal, st):
@@ -2501,9 +2552,13 @@ def _queued_count(ctx):
     """The approved tasks that wait to be built and may start. Each queued task of an approved goal that is not
     stopped counts, except one that waits behind a task of its own goal that the owner stopped or that needs the
     owner (`gr.start_past`, the halting rule of step 2; a task whose turn comes behind queued or running siblings
-    still counts). A goal over budget builds nothing and counts none, as before."""
+    still counts). A goal over budget builds nothing and counts none, as before. G-0721c (e2e48: `3 of at most 3 ready ... held by queued
+    tasks`): a goal that waits on files (`_file_stuck`, the predicate `_runnable_goal_count` uses) counts none either, so the two counts agree."""
     n = 0
+    stuck = _file_stuck(ctx)
     for goal in gs.list_goals(ctx.root):
+        if goal in stuck:
+            continue
         kept = _tasks_of_open_goal(ctx, goal)
         if kept is None:
             continue
@@ -3411,6 +3466,8 @@ def _keep_ready(ctx, goal, st):
     if _plan_give_up(ctx, st):  # muse try 6, fix 3 (Q-0656): a guide that always fails made a goal every pass
         st.note(ctx, _plan_give_up_line(ctx, st))
         return "stopped"
+    if st.planned and _backoff_over(ctx, st):
+        st.planned, st.plan_passes = False, 0
     if st.planned:
         # Scan 11 (Q-0377): it was once in a loop run, so a busy plan lock or one refusal ended planning until the loop
         # was started again. The need is looked at again (level triggered, as a reconcile loop), after a wait that
@@ -3426,7 +3483,18 @@ def _keep_ready(ctx, goal, st):
         st.note(ctx, "Loop: no plan was made, a record could not be read.")
         return "nothing"
     st.planned, st.plan_passes = True, 0
+    st.ready_at_plan = _ready_total(ctx)
     return _plan_once(ctx, goal, g, st)
+
+
+def _backoff_over(ctx, st) -> bool:
+    """G-0721c (e2e48: the wait between plan attempts, 10 passes and doubling, outlasted a slot that a merge freed): True when the ready count is
+    lower than at the last plan attempt, so a slot is free and the back-off ends at once. A scheduler requeues a held item on the event that
+    can free it (the queueing hints of the Kubernetes scheduler), it does not wait out a timer. Never raises: a fault keeps the wait."""
+    try:
+        return st.ready_at_plan is not None and _ready_total(ctx) < st.ready_at_plan
+    except Exception:  # noqa: BLE001  a help
+        return False
 
 
 def _fill_ready(ctx, goal, st, prior):
@@ -4268,7 +4336,9 @@ def _pass_steps(ctx, goal, st):
             (ctx.say if halt[0] == OK else ctx.warn)(halt[1])
             return halt[0]
     _ready(ctx, st)
-    if _retry_failed(ctx, goal, st):  # G-0256: a failed task with tries left is worked again before anything ends the loop
+    retried = _retry_failed(ctx, goal, st)
+    _publish_measure(ctx, st)  # G-0721b: what this pass set aside is known to the driver's end hold
+    if retried:  # G-0256: a failed task with tries left is worked again before anything ends the loop
         return None  # the next pass looks again at once: another try, a publish, or the end check
     go_on, code, halted = _may_start(ctx, goal, st)
     if not go_on:
@@ -4393,6 +4463,7 @@ def _pass_steps(ctx, goal, st):
         state_word = "waits for the panel" if o.state == "needs owner" and gl._shadow_run(ctx) else (o.state or "no state")  # G-0686e (R3-18): no owner in shadow mode
         _RUNS.append(int(max(0, _mono() - began)))  # G-0694a: the measure the start floor follows
         _BUSY[0] += _RUNS[-1]
+        _publish_measure(ctx, st)  # G-0721b: the driver's end ask reads these runs
         ctx.say(f"Loop: goal {picked_goal} task {task} run ended after {int(max(0, _mono() - began))} s: {state_word}"
                 + (f" ({o.reason})" if o.reason else "") + "." + loopspend.runs_text(loopspend.runs_since(spend_mark)) + _loop_name())  # G-0698b (Q-1408)
         for note in settle_notes(ctx.root, ids_before, own=frozenset(run for _role, run, _uu in loopspend.runs_since(spend_mark))):  # G-0681f (e2e33: 0 settle notes in the log): the goal build's own result lines never reach this log

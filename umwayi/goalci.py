@@ -1072,6 +1072,60 @@ def _second_goal_failure(ctx, say, held, said, gh, repo, goal, task, number, bra
     return True
 
 
+def _had_fix(ctx, goal, task, head):
+    steps = [d["step"] for d in _done(ctx, goal, task, head) or ()]
+    return steps.count("fix") > steps.count("unstarted")
+
+
+def panel_ci_failure(ctx, goal, task, number, head):
+    """G-0720c (Q-1783, E47-02): the failed CI of `head` as one fix try needs it, read at the moment the panel starts that try.
+    A merge queue or a CI bot gives a rejected change the failed checks together with the reviewers' words (GitHub merge queue:
+    a failed required check removes the change from the queue; Zuul: the failure report names the failing jobs). Returns
+    {"names", "run", "attempt"} when every run of the head is finished, a test shard failed and the log names failing tests, and
+    this head has no CI fix try yet; else None. Reads only. Never raises."""
+    try:
+        gh = shutil.which("gh")
+        repo = goalpush.origin_repo(ctx.root)
+        if not gh or not gh.startswith("/") or not repo:
+            return None
+        runs = read_runs(gh, repo, head)
+        if not runs or any(r["status"] != "completed" for r in runs):
+            return None
+        if _had_fix(ctx, goal, task, head):
+            return None  # this head had its one CI fix try: the panel's try is told the judges' words only
+        for r in [r for r in runs if r.get("conclusion") == "failure"]:
+            jobs = failed_shards(gh, repo, r["databaseId"])
+            names = []
+            for job in jobs or ():
+                log = _ask(log_argv(gh, repo, job))
+                names += [n for n in test_names(log or b"") if n not in names]
+            if names:
+                return {"names": names[:goallog.MAX_CI_NAMES], "run": r["databaseId"], "attempt": r["attempt"]}
+        return None
+    except Exception:  # noqa: BLE001  a read for a packet never stops a fix try
+        return None
+
+
+def note_panel_fix(ctx, goal, task, number, head, found):
+    """G-0720c: record the panel's fix try as the one CI fix try of `head` (a `ci` fix event with the failing test ids), so
+    the packet carries them and `step` starts no second try for the same head. True when it was written."""
+    try:
+        if _had_fix(ctx, goal, task, head):
+            return False
+        _record(ctx, goal, task, "fix", number, head, found["run"], found["attempt"], found["names"])
+        return True
+    except (goallog.LogWriteFailed, OSError, UmwayiError, KeyError, ValueError):
+        return False
+
+
+def note_panel_unstarted(ctx, goal, task, number, head, found):
+    """G-0720c: the panel's try did not start, so the CI step may use the one fix try of this head (as `_second_failure` does)."""
+    try:
+        _record(ctx, goal, task, "unstarted", number, head, found["run"], found["attempt"])
+    except (goallog.LogWriteFailed, OSError, UmwayiError, KeyError, ValueError):
+        pass
+
+
 def _second_failure(ctx, say, held, said, gh, repo, goal, task, number, branch, head, run, jobs, repair_s):
     key = ("fix", goal, task, head)
     if key in held:
