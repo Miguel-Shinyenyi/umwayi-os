@@ -875,6 +875,7 @@
   "tests/test_g0722b_code_map_v2.py": [],
   "tests/test_g0722c_deploy_midnight.py": [".github"],
   "tests/test_g0723a_finish_mode.py": ["umwayi.json"],
+  "tests/test_g0723b_finish_flag_modal.py": [],
   "tests/test_g0724a_merge_record.py": ["umwayi.json"],
   "tests/test_g0724b_judges.py": ["umwayi.json"],
   "tests/test_g0724c_seats.py": [],

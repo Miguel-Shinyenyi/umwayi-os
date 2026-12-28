@@ -4,6 +4,7 @@
     modal run deploy/modal_projects.py::once --project self         one slice of one project, now
     modal run deploy/modal_projects.py::probe_routes                which model each signed in route CLI answers with, and whether Claude Code, Muse and OpenCode answer (the owner's logins, read only)
     modal run deploy/modal_projects.py::flag --project self         set the stop flag (--no-stop takes it away)
+    modal run deploy/modal_projects.py::flag --project self --kind finish   set the finish flag: no new work, finish and merge what is in hand (--no-stop takes it away)
     modal shell deploy/modal_projects.py::shell_project             a terminal in a container; then, inside it:
         python3 -m deploy.container shell self                      a shell as the project's user in its restored root
     modal deploy deploy/modal_projects.py                           the owner's step: each enabled project then runs on its schedule
@@ -167,19 +168,23 @@ def probe_container() -> dict:
 
 
 @app.function(timeout=300, volumes={f"{VOLUMES}/{p.id}": volumes[p.id] for p in PROJECTS})
-def set_flag(project_id: str, stop: bool) -> str:
+def set_flag(project_id: str, stop: bool, kind: str = "stop") -> str:
     """The owner's stop flag, next to the project's snapshots. A slice copies it into the project's home before it starts
-    the driver and once a minute while it runs."""
+    the driver and once a minute while it runs. G-0723a: `kind` `finish` sets or clears the FINISH flag instead: no new work is
+    taken in and the pipeline is finished and merged (a flag made inside the container is deleted again by the mirror, so it
+    is made here, on the Volume). `stop` is whether the flag is set or taken away."""
     import os
 
+    if kind not in ("stop", "finish"):
+        return f"No: the kind of flag is stop or finish, not {kind[:20]!r}."
     project = pj.find(PROJECTS, project_id)
-    path = f"{VOLUMES}/{project.id}/STOP"
+    path = f"{VOLUMES}/{project.id}/{kind.upper()}"
     if stop:
         open(path, "a").close()
     elif os.path.exists(path):
         os.unlink(path)
     volumes[project.id].commit()
-    return f"project {project.id}: stop flag {'set' if stop else 'gone'}"
+    return f"project {project.id}: {kind} flag {'set' if stop else 'gone'}"
 
 
 @app.function(timeout=4 * 3600, cpu=1.0, memory=2048, secrets=secrets,
@@ -272,5 +277,5 @@ def once(project: str, slice_seconds: int = 1800, test_mode: bool = False):
 
 
 @app.local_entrypoint()
-def flag(project: str, stop: bool = True):
-    print(set_flag.remote(pj.find(PROJECTS, project).id, stop))
+def flag(project: str, stop: bool = True, kind: str = "stop"):
+    print(set_flag.remote(pj.find(PROJECTS, project).id, stop, kind))
