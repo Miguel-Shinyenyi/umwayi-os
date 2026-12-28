@@ -3243,6 +3243,8 @@ _ROUTE_PAUSE = {"until": 0}  # one deadline for the whole process: a second task
 ROUTE_WORD = "bedrock_route"  # G-0706a (NEW-A-01, NEW-C-01): the redraw word of a builder whose Bedrock route is throttled: another platform takes the work on at once
 ROUTE_PAUSE_BASE_S, ROUTE_PAUSE_MAX_S = 60, 600  # G-0706a: the first shared wait is a minute and doubles for each pause with no answer 200 between (Kubernetes Job back-off, capped at ten minutes as the proxy caps its own wait)
 END_ASK = threading.Event()  # G-0706a (NEW-C-02): set by the loop's end ask (SIGUSR1, `goalloop._drain_signal`): a paused build is released at once
+END_CUT = [None]  # Q-1873 (e2e51 build-3): the monotonic time from which a builder still running is stopped once the end is asked (END_ASK); None: never
+END_STOP_MARGIN_S = 90  # the driver's grace after SIGTERM is 30 s; the builder's stop takes up to STOP_GRACE_S (10 s), then the commit and the exit
 _DRAIN_FIX = threading.local()  # G-0707b (NEW-C-02 with Q-1442): per lane (thread): `left` is the seconds-left function of the slice (`_build_left`) while `goalloop._drain_hold` runs this lane's fix try
 
 
@@ -3844,7 +3846,7 @@ class _Run:
         self.move(new, reason, **kw)
         raise _Done(Outcome(EXIT_OF_STATE[new], new, reason, cause))
 
-    def wip_commit_failed_step(self):
+    def wip_commit_failed_step(self, why="the builder step failed"):
         """G-0706e (E36-10b, Q-1494): a failed try whose builder ran leaves its files in the tree (e2e36: `not clean`, then `outside-2`,
         `outside-3`). The files in the task's scope that are not protected are committed as ONE WIP commit of the supervisor identity
         (`goalworktree.wip_commit`), so the next try starts clean. A file outside the scope or an owner file is never committed. One fixed
@@ -3856,7 +3858,7 @@ class _Run:
             done = goalworktree.wip_commit(self.root, self.goal, self.task, self.branch,
                                            lambda rel: not gp.scope_violations([rel], files, own=own) and not gp.is_protected(rel))
             if done:
-                self.say(f"Goal {self.goal} task {self.task}: the builder step failed, so {len(done)} file(s) of the task's scope were kept in "
+                self.say(f"Goal {self.goal} task {self.task}: {why}, so {len(done)} file(s) of the task's scope were kept in "
                          "one WIP commit of umwayi-os supervisor on the task branch. The next try starts from a clean tree.")
         except Exception:  # noqa: BLE001  a commit never changes how a try ends
             return
@@ -5093,6 +5095,8 @@ class _Run:
                     why = "owner"  # `umwayi goal stop` (W9.R16.3): the owner ended the goal while this child ran
                 elif _time_up():
                     why = "repair_time"  # G-0114
+                elif role == "builder" and END_ASK.is_set() and END_CUT[0] is not None and now >= END_CUT[0]:
+                    why = "end_ask"  # Q-1873: the end was asked and the loop's time is nearly used: the builder stops, its work is kept
                 elif self.sibling_ended():
                     why = "sibling"  # the tester ended the task, so the check beside it is not needed
                 else:
@@ -5163,6 +5167,9 @@ class _Run:
         if res.why == "kill":
             self.stop_running("kill_switch")
         if res.why == "signal":
+            self.stop_running("signal_received")
+        if res.why == "end_ask":  # Q-1873: the work of the builder is kept in one WIP commit, the task goes back to queued and the loop can end
+            self.wip_commit_failed_step("the loop was asked to end")
             self.stop_running("signal_received")
         if res.why == "log":
             self.stop_running("log_write_failed")

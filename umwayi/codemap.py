@@ -101,6 +101,7 @@ from umwayi.errors import UmwayiError
 VERSION = 2
 READ_VERSIONS = (1, 2)
 MAX_BYTES = 1_000_000
+TEXT_PURPOSE_MAX = 200_000  # a larger non Python file gets no purpose line
 MAX_TESTS = 12
 OUT_DIR = "." + "umwayi"
 OUT_NAME = "code-map.json"
@@ -442,6 +443,7 @@ def build(root, test_map=None, max_tests=MAX_TESTS) -> dict:
     skipped: list = []
     texts: dict = {}
     analysed: dict = {}
+    purposes: dict = {}
     for rel in rels:
         path = base / rel
         try:
@@ -464,9 +466,19 @@ def build(root, test_map=None, max_tests=MAX_TESTS) -> dict:
             continue
         if _is_test(rel):
             texts[rel] = text
+        elif _lang(rel) != "py" and size <= TEXT_PURPOSE_MAX:
+            said = codegraph.text_purpose(text)
+            if said:
+                purposes[rel] = said
         answer = _rules_answer(loaded, has_rules, builder, platform, base, rel)
         if _lang(rel) == "py" and answer != "no" and not _never_rel(rel):
             analysed[rel] = codegraph.analyze(rel, text, light=_is_test(rel))
+            if not analysed[rel]["purpose"] and not _is_test(rel) and size <= TEXT_PURPOSE_MAX:
+                analysed[rel]["purpose"] = codegraph.text_purpose(text) or None  # no docstring: the first comment line
+            if not analysed[rel]["purpose"] and not _is_test(rel) and analysed[rel]["defs"]:
+                analysed[rel]["purpose"] = "defines " + ", ".join(d[1] for d in analysed[rel]["defs"][:3])
+            if not analysed[rel]["purpose"] and not _is_test(rel) and analysed[rel]["defs"]:
+                analysed[rel]["purpose"] = "defines " + ", ".join(d[1] for d in analysed[rel]["defs"][:3])
         files[rel] = {
             "path": rel,
             "lang": _lang(rel),
@@ -542,6 +554,8 @@ def build(root, test_map=None, max_tests=MAX_TESTS) -> dict:
         if _lang(rel) == "py" and rel not in analysed:
             files[rel].update({"purpose": None, "defs": [], "defs_total": 0, "entry": False, "imports": [],
                                "imported_by": [], "tested_by": []})
+    for rel, said in purposes.items():
+        files[rel]["purpose"] = said
     areas = [{"area": area, "files": [files[rel] for rel in sorted(rels)]} for area, rels in sorted(_by_area(files).items())]
     skipped.sort(key=lambda e: e["path"])
     return {

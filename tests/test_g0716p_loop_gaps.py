@@ -273,9 +273,9 @@ class E4258SliceEnd(GoalLoopCase):
 class E4210BuildNeedsALongRunsTime(unittest.TestCase):
     def test_a_build_needs_the_upper_quartile_of_the_runs_of_the_slice(self):
         with mock.patch.object(goalloop, "_RUNS", [200, 220, 240, 599]):
-            self.assertEqual(goalloop.start_floor(), 230)
+            self.assertEqual(goalloop.start_floor(), 599)  # n04 (Q-1887): max(median, longest of fewer than 8 runs); was the median 230
             self.assertEqual(goalloop.build_start_floor(["umwayi/goalloop.py"]), 599)  # old code: 230, a build with 570 s left began and ran 599 s
-            self.assertEqual(goalloop.build_start_floor(["docs/x.md"]), 230)  # a short docs task keeps its shorter floor
+            self.assertEqual(goalloop.build_start_floor(["docs/x.md"]), 240)  # n04: min(SHORT_BUILD_START_S, start_floor()); was 230  # a short docs task keeps its shorter floor
         with mock.patch.object(goalloop, "_RUNS", [200, 220]):
             self.assertEqual(goalloop.build_start_floor(["umwayi/goalloop.py"]), goalloop.MIN_BUILD_START_S)  # fewer than three runs: the flat floor
 

@@ -95,7 +95,8 @@ class CodeMapV2Tests(unittest.TestCase):
     def test_defs_are_capped_and_the_total_says_so(self):
         text = "".join("def f%d():\n    pass\n" % i for i in range(codegraph.MAX_DEFS + 5))
         got = codegraph.analyze("x.py", text)
-        self.assertEqual(len(got["defs"]), codegraph.MAX_DEFS)
+        self.assertEqual(len(got["defs"]), codegraph.MAX_DEFS + 5)  # the rest are listed by name only
+        self.assertEqual([d[3] for d in got["defs"][codegraph.MAX_DEFS:]], [""] * 5)
         self.assertEqual(got["defs_total"], codegraph.MAX_DEFS + 5)
 
     def test_imports_resolve_the_three_forms_to_tracked_files(self):
@@ -121,6 +122,32 @@ class CodeMapV2Tests(unittest.TestCase):
         self.assertTrue(self.files["app.py"]["entry"])
         self.assertEqual(self.record["flow"]["pkg"]["core"], ["pkg/core.py", "pkg/util.py"])
         self.assertNotIn("tests", self.record["flow"])
+
+    def test_summary_drops_any_ticket_tag_and_cuts_at_a_word(self):
+        for doc, want in (("Q-1448: write the refusal.", "write the refusal."),
+                          ("G-0709p2 (G-0402 ask 3): the line.", "the line."),
+                          ("E2E 31 (F6, B14): the day's spend.", "the day's spend."),
+                          ("W9.13: one turn.", "one turn.")):
+            got = codegraph.analyze("x.py", 'def f():\n    """%s"""\n' % doc)["defs"][0][3]
+            self.assertEqual(got, want)
+        long = codegraph.analyze("x.py", 'def f():\n    """' + "wordy " * 40 + '"""\n')["defs"][0][3]
+        self.assertLessEqual(len(long), codegraph.SUMMARY_CAP)
+        self.assertTrue(long.endswith("wordy"))
+
+    def test_a_def_without_a_docstring_says_what_it_calls(self):
+        got = codegraph.analyze("x.py", "def f(a):\n    b = len(a)\n    a.split()\n    return max(b, 1)\n")["defs"][0][3]
+        self.assertEqual(got, "calls len, split, max")
+
+    def test_text_purpose_takes_a_heading_or_a_comment(self):
+        self.assertEqual(codegraph.text_purpose("# Title here\n\ntext"), "Title here")
+        self.assertEqual(codegraph.text_purpose("#!/bin/bash\n# Run the build.\nset -e\n"), "Run the build.")
+        self.assertEqual(codegraph.text_purpose("key: value\n"), "")
+
+    def test_flow_edges_count_imports_between_folders(self):
+        self.assertEqual(self.record["flow"]["edges"], {})  # the planted project has one package and a root file
+        files = {"a/x.py": {"imported_by": [], "imports": ["b/y.py", "b/z.py", "a/w.py"]},
+                 "b/y.py": {"imported_by": ["a/x.py"], "imports": []}}
+        self.assertEqual(codegraph.flow(files, set())["edges"], {"a": {"b": 2}})
 
     def test_syntax_error_and_secret_name_leave_empty_fields_and_do_not_fail(self):
         for rel in ("broken.py", "api_secret.py"):

@@ -1633,14 +1633,21 @@ def _stale_empty(r, today=None) -> bool:
     return r.get("day") != (today or _today())
 
 
-def keep_vote(file, number: int, head: str, seed: str, roles: panel.Roles, first, second, round_n: int, today=None) -> bool:
-    """Append one kept vote. A file that cannot be written loses nothing but time: the vote is taken again."""
+def keep_vote(file, number: int, head: str, seed: str, roles: panel.Roles, first, second, round_n: int, today=None,
+              ci_pending=False, reask=0) -> bool:
+    """Append one kept vote. A file that cannot be written loses nothing but time: the vote is taken again.
+    Q-1888: `ci_pending` records that the checks of the head still ran when the vote was taken; `reask` is 1 on the
+    row of the one vote taken again when the checks ended (`reask_due`)."""
     if not (isinstance(head, str) and _HEAD.fullmatch(head)) or round_n not in (1, 2):
         return False
     row = {"pr": number, "head": head, "seed": seed, "round": round_n, "builder": roles.builder, "day": today or _today(),
            "judges": list(roles.judges), "same_helper": bool(roles.same_helper), "votes": panel.votes_of(roles, first, second)}
     if roles.reserve:
         row["reserve"] = roles.reserve
+    if ci_pending:
+        row["ci_pending"] = True
+    if reask:
+        row["reask"] = 1
     silent = [agent for agent, v in zip(roles.judges, (first, second)) if not isinstance(v, panel.Verdict)]
     if silent:
         row["silent"] = silent  # Q-0479: the record says which judge was silent
@@ -1708,6 +1715,25 @@ def kept_vote(file, number: int, head, builder: str, names, root=None, draw=None
                             reserve if isinstance(reserve, str) and reserve in list(names) and reserve != builder else None)
         return roles, _kept_verdict(votes[0]), _kept_verdict(votes[1]), r["round"], seed
     return None
+
+
+LINE_REASK = ("Panel: the vote on pull request #%s was taken while its checks ran and was not an accept. The checks have ended, "
+              "so both judges are asked once more for this head, with the check results.")  # Q-1888
+
+
+def reask_due(file, number: int, head, first, second) -> bool:
+    """Q-1888 (e2e51, pull request 599: both judges voted at 15:48Z while the checks were pending, the vote was kept, and
+    at 16:11Z the merge step read it as a refusal with the checks green): True when the newest vote kept at this head was
+    taken while the checks ran (`ci_pending` in its row), it is a refusal or a split, and no vote of this head was
+    asked again yet (`reask`). An accept taken at pending stands. A row of an old shape has no flag, so it stands. Pure."""
+    if not (isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict)):
+        return False
+    if first.verdict == panel.ACCEPT and second.verdict == panel.ACCEPT:
+        return False
+    rows = [r for r in _vote_rows(file) if r["pr"] == number and r["head"] == head] if file is not None else []
+    if not rows or rows[-1].get("ci_pending") is not True:
+        return False
+    return not any(r.get("reask") for r in rows)
 
 
 def kept_says(file, number: int, head) -> str | None:
@@ -1986,12 +2012,12 @@ def _vote_retry(root, number, votes_file, head, roles, seed, silent, run, diff, 
     roles, first, second = settle_unclear(root, number, builder, names, roles, first, second, round_n, run, diff, diff_paths,
                                           ci_pending, pr_info)  # G-0724b
     if votes_file is not None and head:
-        keep_vote(votes_file, number, head, seed, roles, first, second, round_n)
+        keep_vote(votes_file, number, head, seed, roles, first, second, round_n, ci_pending=ci_pending)
     return roles, first, second, round_n, seed, False
 
 
 def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, votes_file=None, run=_code_run, seed=None,
-            draw=None, day_left=None, diff_paths=None, plan_files=None, ci_pending=False, pr_info=None):
+            draw=None, day_left=None, diff_paths=None, plan_files=None, ci_pending=False, pr_info=None, out=None):
     """(roles, first, second, round, seed, kept): the vote on this pull request at this head. With a votes file and a
     head, a vote kept at that head is read and no judge runs (`kept` is True); else both judges are asked and what they
     said is kept. PanelError as `judges_for` (`draw` for a pull request opened from outside). With `day_left` (Q-0479)
@@ -2001,6 +2027,11 @@ def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, v
     names no file of the change outside the plan is asked once more and, still nameless, recorded as `unclear`."""
     draw = draw or judges_for
     got = kept_vote(votes_file, number, head, builder, names, root, draw=draw)
+    reask = 0
+    if got is not None and not ci_pending and reask_due(votes_file, number, head, got[1], got[2]):
+        got, reask = None, 1  # Q-1888: a refusal taken while the checks ran is asked once more now that they ended
+        if out is not None:
+            out(LINE_REASK % number)
     if got is not None:
         roles, first, second, round_n, seed = got
         if isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict):
@@ -2041,7 +2072,7 @@ def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, v
     roles, first, second = settle_unclear(root, number, builder, names, roles, first, second, round_n, run, diff, diff_paths,
                                           ci_pending, pr_info)  # G-0724b
     if votes_file is not None and head:
-        keep_vote(votes_file, number, head, seed, roles, first, second, round_n)
+        keep_vote(votes_file, number, head, seed, roles, first, second, round_n, ci_pending=ci_pending, reask=reask)
     return roles, first, second, round_n, seed, False
 
 
