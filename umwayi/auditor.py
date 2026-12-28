@@ -106,10 +106,11 @@ def _save(root, d):
         pass
 
 
-def audit(root, when, say=gapfeed.say, views=None, runnable=0, plan_free=False, limit=None, planned=None):
+def audit(root, when, say=gapfeed.say, views=None, runnable=0, plan_free=False, limit=None, planned=None, runnable_goals=None):
     """One audit. Returns the finding keys it queued a row for. `runnable` is the loop's count of goals with a runnable task
     (`goalloop._runnable_goal_count`), `plan_free` says the plan lane has room, `limit(root, goal)` is the window of a goal (a build lane
-    each), `views` and `planned` stand in for the logbook view and the goal texts. Says one line. Never raises."""
+    each), `runnable_goals` (M0306, optional) names the goals that hold runnable work: the audit then reports idle only when one of them has a free
+    window of its own (without it, the summed lanes decide as before), `views` and `planned` stand in for the logbook view and the goal texts. Says one line. Never raises."""
     try:
         from pathlib import Path
         root = Path(str(root))
@@ -126,7 +127,14 @@ def audit(root, when, say=gapfeed.say, views=None, runnable=0, plan_free=False, 
         found = {}  # key -> (title, reads needed)
         for key, text in partial.items():
             found[key] = (text, PARTIAL_READS)
-        if runnable > 0 and running < lanes:
+        if runnable_goals is not None:
+            # M0306: a free lane of ANOTHER goal does not take work of a goal whose own window is full, so the lane must be the goal's own.
+            idle = any(
+                g in views and g in live and sum(1 for t in views[g].tasks.values() if t.state == "running") < max(0, int(limit(root, g)))
+                for g in runnable_goals)
+        else:
+            idle = runnable > 0 and running < lanes
+        if idle:
             found["idle goals"] = ("%s runnable work waits while a build lane is free: find why no lane takes it" % PREFIX, IDLE_READS)
         idle_goals = 1 if "idle goals" in found else 0
         if plan_free:

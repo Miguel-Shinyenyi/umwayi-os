@@ -2655,15 +2655,22 @@ def _waiting_plan_count(ctx):
 
 
 def _runnable_goal_count(ctx):
-    """Muse try 6, step 3 (Q-0554): how many approved goals that are not stopped hold a queued task that may start:
+    """Muse try 6, step 3 (Q-0554): how many approved goals that are not stopped hold a queued task that may start
+    (see `_runnable_goals`). Reads only."""
+    return len(_runnable_goals(ctx))
+
+
+def _runnable_goals(ctx):
+    """Muse try 6, step 3 (Q-0554), M0306: the ids of the approved goals that are not stopped and hold a queued task that may start:
     none of their tasks waits for the owner (that holds the whole goal), and the next queued task is free and within
     budget. A failed or stopped sibling does not disqualify the goal: step 2 lets a later task start past it, and the
-    repair (2026-12-15) counts the goal only when that start-past holds. Reads only."""
+    repair (2026-12-15) counts the goal only when that start-past holds. The audit asks which goals, to see whether a goal
+    holding work has a free window of its own. Reads only."""
     try:
         names = gs.list_goals(ctx.root)
     except UmwayiError:
-        return 0
-    n = 0
+        return []
+    found = []
     stuck = _file_stuck(ctx)
     other = _other_module_goals(ctx)  # G-0686c (R2-21, R1-20): goals of another module wait their turn and fill no slot of this module's lane
     for name in names:
@@ -2690,8 +2697,8 @@ def _runnable_goal_count(ctx):
                 continue  # G-0677t: waits on files of another goal, so it is no ready work (see `_file_stuck`)
         except UmwayiError:
             continue
-        n += 1
-    return n
+        found.append(name)
+    return found
 
 
 def _other_module_goals(ctx) -> set:
@@ -3426,6 +3433,9 @@ def _audit(ctx, st):
     try:
         from umwayi import auditor
         n = _runnable_goal_count(ctx)
+        runnable_goals = _runnable_goals(ctx)  # M0306: the audit asks whether a goal holding work has a free window of its own
+        if len(runnable_goals) != n:
+            runnable_goals = None  # the two reads disagree: the summed lanes decide, as before
         def say_once(text, *more):  # G-0692a (e2e35: two lanes at the same second printed the same Audit line): said once per run
             # G-0702c (E36-06, e2e36 lines 1095-1098: the Audit line three times in 3 seconds, only its `Gaps queued` tail changed): the head
             # (done, partial, idle, blocked) is gated on its own words; the tail is a line of its own, said only when gap ids are new
@@ -3445,7 +3455,7 @@ def _audit(ctx, st):
                 again = saidmemo.once(ctx.root, "audit_gaps", ids, getattr(ctx, "now", None))
                 if again is not None:
                     ctx.say(f"Audit: gaps queued: {tail}", *more)
-        auditor.audit(ctx.root, ctx.when, say=say_once, runnable=n, plan_free=n < _max_ready_plans())
+        auditor.audit(ctx.root, ctx.when, say=say_once, runnable=n, plan_free=n < _max_ready_plans(), runnable_goals=runnable_goals)
     except Exception:  # noqa: BLE001  an audit never fails the loop
         return
 
