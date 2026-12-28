@@ -450,10 +450,22 @@ def end_floor(flat, runs, cap=None, min_runs=ADAPT_MIN_RUNS):
     return floor if cap is None else max(flat, min(floor, int(cap)))  # the cap holds back only the raised part: a short loop keeps the flat floor
 
 
-def write_measure(root, runs, skip):
-    """G-0721b: write the run seconds and the (goal, task) pairs the loop set aside, atomically, for the driver. Never raises."""
+_LANE_WORD = re.compile(r"[a-z]{2,8}-[0-9]{1,2}")
+
+
+def _measure_path(root, lane=""):
+    """The file of one loop: MEASURE_FILE for a loop with no lane name, `.umwayi/loop-measure-NAME.json` for a lane (`build-1`)."""
+    if lane and _LANE_WORD.fullmatch(lane):
+        return Path(root) / MEASURE_FILE.replace(".json", f"-{lane}.json")
+    return Path(root) / MEASURE_FILE
+
+
+def write_measure(root, runs, skip, lane=""):
+    """G-0721b: write the run seconds and the (goal, task) pairs the loop set aside, atomically, for the driver. Never raises.
+    G-0726d (Q-1792, E48-04): each lane is its own process with its own runs, and one shared file kept only the last writer's runs, so a lane with
+    one run hid the 448 s runs of another and the driver's end floor fell back to the flat 420 s. A lane writes its own file; `read_measure` joins them."""
     try:
-        path = Path(root) / MEASURE_FILE
+        path = _measure_path(root, lane)
         path.parent.mkdir(parents=True, exist_ok=True)
         data = {"runs": [int(r) for r in runs], "skip": sorted([g, t] for g, t in skip)}
         fsutil.atomic_write(path, json.dumps(data, sort_keys=True).encode("utf-8"))
@@ -461,15 +473,36 @@ def write_measure(root, runs, skip):
         pass
 
 
-def read_measure(root):
-    """G-0721b: `(runs, skip)` as `write_measure` wrote them, `([], set())` when the file is missing or bad. Pure read."""
+def measure_files(root):
+    """G-0726d: every measure file of the root: the lane-less one and one for each lane. Sorted; a fault says none."""
     try:
-        data = json.loads((Path(root) / MEASURE_FILE).read_text(encoding="utf-8"))
-        runs = [int(r) for r in data.get("runs", [])]
-        skip = {(str(g), str(t)) for g, t in data.get("skip", [])}
-        return runs, skip
-    except (OSError, ValueError, TypeError, AttributeError):
-        return [], set()
+        base = Path(root) / MEASURE_FILE
+        return sorted(p for p in base.parent.glob(base.name.replace(".json", "*.json")) if p.name == base.name or _LANE_WORD.fullmatch(p.stem[len(base.stem) + 1:]))
+    except OSError:
+        return []
+
+
+def clear_measure(root):
+    """G-0726d: remove every measure file of the root (the driver does it at the start of a slice). Never raises."""
+    for path in measure_files(root):
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def read_measure(root):
+    """G-0721b: `(runs, skip)` as `write_measure` wrote them, `([], set())` when there is none or it is bad. G-0726d: the runs and the set aside tasks
+    of all lanes, joined. A bad file counts as empty and the others are still read. Pure read."""
+    runs, skip = [], set()
+    for path in measure_files(root):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            runs += [int(r) for r in data.get("runs", [])]
+            skip |= {(str(g), str(t)) for g, t in data.get("skip", [])}
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+    return runs, skip
 
 
 def last_failure(events):

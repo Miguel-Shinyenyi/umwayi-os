@@ -46,6 +46,7 @@ the system date and the newest logbook date), so a clock set back never revives 
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import sys
@@ -261,6 +262,26 @@ def plan_not_started_line(ctx, goal, word) -> str:
     return f"{rules.ASK}: the planning run of goal {goal} did not start ({word}). Nothing was planned."
 
 
+def _unstarted_goal(ctx, text, guide, plan_budget_uu, guide_model, guide_effort):
+    """G-0726c (Q-1822, E49-16, e2e49: the planning run of G-M0177 to G-M0184 `did not start (main_behind_origin)`, 8 goal ids for 4 rows):
+    the goal id of an earlier `start` with this very text whose planning run never began, or None. Such a goal has its goal.json and nothing
+    else (no plan, no refusal, no stop, no file of a run), the same guide, budget, model and effort. Its text is the row's, so a retry for
+    the row plans it again and takes no new id, as a CI system retries the same job. The caller holds the plan lock, so no planning run is
+    in flight. Reads only; an unreadable goal is not taken."""
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest() if isinstance(text, str) else None
+    for name in sorted(gs.list_goals(ctx.root), key=gs.goal_key):
+        try:
+            g = gs.read_goal(ctx.root, name)
+            files = {p.name for p in gs.goal_dir(ctx.root, name).iterdir()}
+        except (UmwayiError, OSError):
+            continue
+        if (g.get("text_sha256") == digest and g.get("plan") is None and not g.get("approved") and not g.get("stopped") and not g.get("refused")
+                and files <= {"goal.json"} and g.get("guide") == guide and g.get("plan_budget_uu") == plan_budget_uu
+                and g.get("guide_model", "") == guide_model and g.get("guide_effort", "") == guide_effort):
+            return name
+    return None
+
+
 def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
     """`goal start TEXT --guide NAME --plan-budget-uu N`: make the goal and run the guide once (W9.R5.1 to W9.R5.4)."""
     if guide_model and not re.fullmatch(r"[A-Za-z0-9._:/-]{1,64}", guide_model):
@@ -284,14 +305,20 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
         with gr.waited_goal_lock(ctx.root, env.sleep):  # let go before the guide starts
             _tamper_check(ctx)
             _housekeeping(ctx, holding=True)
+            goal = _unstarted_goal(ctx, text, guide, plan_budget_uu, guide_model, guide_effort)  # G-0726c (Q-1822): a goal whose planning run never began is tried again
+            again = goal is not None
             try:
-                goal = gs.start_goal(ctx.root, text, guide, plan_budget_uu, when=ctx.when, now=ctx.now,
-                                     guide_model=guide_model, guide_effort=guide_effort)
+                if not again:
+                    goal = gs.start_goal(ctx.root, text, guide, plan_budget_uu, when=ctx.when, now=ctx.now,
+                                         guide_model=guide_model, guide_effort=guide_effort)
             except gs.RecordFailed:
                 raise
             except gs.GoalError as e:
                 raise Refused(f"{str(e).rstrip('.')}. Nothing was made.") from None
-        ctx.say(f"Goal {goal} made. The guide {guide} plans it now.")
+        if again:
+            ctx.say(f"Goal {goal} is tried again: its planning run did not begin before, so no new goal id is used. The guide {guide} plans it now.")
+        else:
+            ctx.say(f"Goal {goal} made. The guide {guide} plans it now.")
         o = gr.run_plan(env, goal)
         if o.exit != OK and o.word == "record":
             # G-0713c (E39-32, e2e39 G-M0148: "planned" in 1 s, then `refused (record)`, the guide never asked, the goal id used): the logbook lock ended the plan

@@ -1804,7 +1804,7 @@ def _publish_measure(ctx, st):
     try:
         skip = {(k[1], k[2]) for k in st.held if isinstance(k, tuple) and len(k) > 2} | set(st.nostart)
         skip |= {(k[1], k[2]) for k, b in st.busy.items() if st.passes < b[0]}
-        goalfix.write_measure(ctx.root, _RUNS, skip)
+        goalfix.write_measure(ctx.root, _RUNS, skip, _loop_name().strip().strip("()").replace("loop ", ""))  # G-0726d: one file for each lane
     except Exception:  # noqa: BLE001  a note for the driver never stops the loop
         pass
 
@@ -5092,13 +5092,41 @@ def _slice_end(ctx, st):
         pass
 
 
-def _wait(ctx, goal, wait_s, sleep):
-    """Wait `wait_s` seconds in slices of one, looking for a stop after each. None, or the exit code that ends the loop."""
-    for _ in range(wait_s):
+WAKE_FLOOR_S = 5  # G-0726a (Q-1797): an event ends a wait no sooner than this many seconds after it began, so a noisy writer cannot make the loop poll each second
+
+
+def wake_mark(root):
+    """G-0726a (Q-1797, Q-1796): what a lane watches while it waits, one tuple of modification times: the goals folder, the folder of each
+    goal (a state file is written by an atomic rename, so a task that ends, fails, reaches review or merges changes its goal folder) and queue.md
+    (a queue row). A running task only appends to its event file, which changes none of them. Stat calls only; a fault says an empty mark.
+    As a Kubernetes watch carries a resource version, the wait compares the mark it took with the mark it sees."""
+    marks = []
+    try:
+        base = os.path.join(os.fspath(root), gs.GOALS_REL)
+        paths = [base, os.path.join(os.fspath(root), taskqueue.QUEUE_NAME)]
+        with os.scandir(base) as it:
+            paths += [e.path for e in it if e.is_dir(follow_symlinks=False)]
+        for path in sorted(paths):
+            try:
+                marks.append((path, os.stat(path).st_mtime_ns))
+            except OSError:
+                marks.append((path, None))
+    except OSError:
+        pass
+    return tuple(marks)
+
+
+def _wait(ctx, goal, wait_s, sleep, mark=None):
+    """Wait `wait_s` seconds in slices of one, looking for a stop after each. None, or the exit code that ends the loop.
+    G-0726a (Q-1797): `wait_s` is the ceiling. With a `mark` (from `wake_mark`), a change of the mark after `WAKE_FLOOR_S` seconds ends the wait:
+    a task that ended, failed, merged or was queued in another lane starts the next pass at once and not up to a minute later."""
+    for n in range(wait_s):
         sleep(1)
         halt = _halt(ctx, goal)
         if halt:
             return _say_halt(ctx, halt)
+        if mark is not None and n + 1 >= WAKE_FLOOR_S and wake_mark(ctx.root) != mark:
+            return None
     return None
 
 
@@ -5138,6 +5166,7 @@ def _run_loop(ctx, goal, wait_s, max_passes, sleep):
         while True:
             passes += 1
             pctx = dataclasses.replace(ctx, now=ctx.env().now())  # a fresh time for each pass
+            pass_began = _mono()
             code = _pass(pctx, goal, st)
             planning = lane() == PLAN_LANE  # the build lane takes a moved main and says what waits for the owner
             if code is None and st.idle and not planning and _restart_due(pctx, st):
@@ -5151,8 +5180,11 @@ def _run_loop(ctx, goal, wait_s, max_passes, sleep):
             if st.idle:
                 if not planning:
                     _say_waiting(pctx, st)
-                code = _wait(pctx, goal, _no_build_wait(wait_s, st) if st.no_build and not st.soon else
-                             soon_wait(wait_s) if st.soon else wait_s, sleep)
+                mark = wake_mark(pctx.root)  # after this pass's own writes: only a change by another lane or a person wakes the wait
+                pause = _no_build_wait(wait_s, st) if st.no_build and not st.soon else soon_wait(wait_s) if st.soon else wait_s
+                if pause == wait_s:  # G-0726a (Q-1796): a fixed rate, as cron and a controller resync: a pass that took long leaves a short wait, because what blocked a task may have ended meanwhile
+                    pause = max(WAKE_FLOOR_S if wait_s > WAKE_FLOOR_S else 1, wait_s - int(max(0, _mono() - pass_began)))
+                code = _wait(pctx, goal, pause, sleep, mark)
                 if code is not None:
                     _slice_end(pctx, st)  # G-0636: a drain that comes in a wait ends the loop here, and the line was never said
                     return code

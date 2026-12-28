@@ -1425,7 +1425,7 @@ class Driver:
         """G-0721b: remove the loop's measure file at the start of a slice (the loop writes it again as its runs end). Never raises."""
         try:
             from umwayi import goalfix
-            (Path(self.root) / goalfix.MEASURE_FILE).unlink(missing_ok=True)
+            goalfix.clear_measure(self.root)  # G-0726d: the file of every lane
         except Exception:  # noqa: BLE001
             pass
 
