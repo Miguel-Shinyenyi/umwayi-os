@@ -125,7 +125,7 @@ class BesideTests(BesideCase):
     def test_a_final_look_with_no_readable_answer_does_not_reach_review(self):
         goal = self.approved(1)
         self.make_env(self.scripts(), review_beside=True)
-        self.children.final_scripts = [{"steps": [{"print": "nothing"}], "spend": 1}]
+        self.children.final_scripts = [{"steps": [{"print": "nothing"}], "spend": 1}] * 2  # Q-1833: the one more ask is unreadable too
         out = gr.run_task(self.env, goal, "T-01")
         self.assertEqual(out.word, "result_unparsed", self.out)
         self.assertNotEqual(self.task_state(goal)[0], "in review")

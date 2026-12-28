@@ -44,7 +44,8 @@ class LongReasonTests(GuideCase):
         steps = [{"result": "UMWAYI-CHECK", "body": {"verdict": "accept", "reason": LONG}}]
         got = self.call("run", goal, scripts=[{"steps": rs.builder_steps("G-0001", "T-01"), "spend": 3},
                                               {"steps": rs.tester_steps(("pass",) * CHECKS), "spend": 2},
-                                              {"steps": steps, "spend": 1}])
+                                              {"steps": steps, "spend": 1},
+                                              {"steps": steps, "spend": 1}])  # Q-1833: the guide is asked once more, and answers the same
         self.assertEqual(got, 3, self.err)
         return goal
 
