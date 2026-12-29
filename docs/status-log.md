@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-29 | 610 | N41 (e2e56, e2e57). The rules are read in the first judge draw, slow judges are dropped when two others remain, one Judge supply line per slice names who can judge, the usage limit seat line has its return time. | test_n41_judge_supply (16): all fail on a git archive copy of HEAD, all pass now; judge, pool, panelstep and docs modules pass. |
 | 2026-12-29 | 610 | N40 (e2e50, PR 595). A task parked as pr_closed is closed as merged when main has its files, else handed to goal creation as a gap row, in shadow mode. One line per task. | test_n40_closed_pr_parked (7): 5 fail on a git archive copy of HEAD, all pass now; gap, owner and shadow modules pass. |
 | 2026-12-29 | 610 | N39 (third audit of e56). The judge hold counts only tasks with an open pull request (the N38 filter, shared) and ends after one slice; a restarted loop clears the drain flag; start cause `standby`; ten first docstring lines. | test_n39_audit_blockers (11 own): 8 fail on a git archive copy of HEAD, all pass now; n37, n38, n34, n32, n31, loop_drain, goal_loop pass. |
 | 2026-12-29 | 610 | N38 (e2e57). A task in review counts as a wait for gap rows only while a pull request of it is open now. No open pull request: the pass counts and one line says so. | test_n38_in_review_needs_pr (6): 2 fail on a git archive copy of HEAD, all pass now; the gap and wait modules pass. |

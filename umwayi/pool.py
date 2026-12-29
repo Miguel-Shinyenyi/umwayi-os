@@ -160,14 +160,9 @@ def have(role, names, by_name) -> int:
 
 
 def rule_yes(root, name) -> bool:
-    """Q-1932: True when the rules already say Yes to `agent_run` of `name` (read only; no log entry, no rule written). Closed: any fault is False."""
-    try:
-        from umwayi import agents as _agents, rules
-        a = _agents.find(_agents.load(Path(root)), name)
-        action = {"type": "agent_run", "agent": name, "platform": a.platform, "mode": _agents.RUN, "transport": a.transport}
-        return rules.check(json.dumps(action), Path(root) / "rules.yaml").answer == rules.YES
-    except Exception:  # noqa: BLE001
-        return False
+    """Q-1932: True when the rules already say Yes to `agent_run` of `name` (read only; no log entry, no rule written). Closed: any fault is False.
+    N41: the reading is `roleseats.rule_state`, the same one `roleseats.rule_open` uses (which fails open instead)."""
+    return roleseats.rule_state(root, name) is True
 
 
 def learner_names(root, rows=None, ruled=None) -> set:
