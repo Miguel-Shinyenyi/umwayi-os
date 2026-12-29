@@ -1,6 +1,7 @@
 """Q-1456 (G-0401 ask 5): every shipped rule with a `cwd` matcher, and what changed for it now that OpenCode actions carry `cwd` (PR 574).
 A differential test: the same OpenCode call with and without `cwd` through the rules. Read only: no rules file is written."""
 import unittest
+from datetime import date
 from pathlib import Path
 
 from adapters.common import umwayi_gate as gate
@@ -51,7 +52,7 @@ class TheDifferential(unittest.TestCase):
             self.assertEqual((with_cwd.answer, with_cwd.rule_id), (ASK, None), command)
 
     def test_the_voted_opencode_rm_rule_is_the_one_that_needs_the_cwd(self):
-        yes_id, ids, text = amend.new_rule_blocks("opencode", "tool_shell", "rm", "2026-12-26", root=Path("/tmp/umwayi-root"))
+        yes_id, ids, text = amend.new_rule_blocks("opencode", "tool_shell", "rm", date.today().isoformat(), root=Path("/tmp/umwayi-root"))
         rl = rules.parse_rules("rules:" + text)
         self.assertEqual([r.id for r in cwd_rules(rl)], [yes_id])
         before, after = rules.decide(rl, opencode("rm scratch.txt")), rules.decide(rl, opencode("rm scratch.txt", WT + "/g-0001-t-01"))

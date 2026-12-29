@@ -63,7 +63,7 @@ def make_goal(root, secret=False):
 class Case(RootCase):
     def setUp(self):
         super().setUp()
-        self.root = make_root(self.tmp / "root", rules=rules_text(), expires=EXPIRES)
+        self.root = make_root(self.tmp / "root", rules=rules_text(), expires=EXPIRES, created=TODAY)  # n22: a token lives at most 90 days (servetoken.MAX_DAYS)
         logbook.append(self.root, logbook.Entry(TODAY, "tests", "start", "start", "start"))
 
     def web(self):
