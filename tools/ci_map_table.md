@@ -195,6 +195,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/goal/test_task_card.py` | `umwayi.json` |
 | `tests/goal/test_task_counts.py` | `umwayi.json` |
 | `tests/goal/test_two_builds.py` | `umwayi.json` |
+| `tests/goal/test_unattended_scenario.py` | `umwayi.json` |
 | `tests/goal/test_unchecked_calls.py` | `umwayi.json` |
 | `tests/goal/test_unclear_reason.py` | `umwayi.json` |
 | `tests/goal/test_usage_pause.py` | `umwayi.json` |
