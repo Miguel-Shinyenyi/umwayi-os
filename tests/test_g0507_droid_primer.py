@@ -4,7 +4,7 @@
 2. An agent whose mark is in the future gets no primer and no ask (`precheck`).
 3. A primer that is refused reads its return time from its own text and marks it.
 4. A primer over PRIMER_SLOW_S that ends in a refusal ends the judge for the slice at once.
-5. A refusal with no return time, asked again after its first mark, holds the agent out for 6 hours, with the fixed line.
+5. A second refusal with no return time inside 24 hours holds the agent out for 6 hours, with the fixed line.
 """
 import subprocess
 import tempfile
@@ -95,19 +95,18 @@ class Run(unittest.TestCase):
         self.assertTrue(got.skipped)
         self.assertEqual(got.klass, "usage_limit")
 
-    def test_a_refusal_with_no_return_time_holds_the_agent_for_six_hours_after_its_first_mark(self):
-        root, lines = tempfile.mkdtemp(), []
+    def test_a_second_refusal_with_no_return_time_holds_the_agent_for_six_hours(self):
+        root, lines = tempfile.mkdtemp(), []  # N42 (E57-10): the note alone holds nobody; the second refusal does
         t0 = 1_800_000_000
-        self.assertTrue(judgeprime.note_refusal(root, "u-droid", now=t0))
+        self.assertTrue(judgeprime.note_refusal(root, "u-droid", now=t0, out=lines.append))
         roleseats.set_mark(root, roleseats.LIMIT_FILE, "names", "u-droid", until=t0 + 3600, now=t0)
-        self.assertEqual(judgeprime.precheck(root, ["u-droid"], lines.append, now=t0 + 60), t0 + 3600, "the first mark still stands: no hold yet")
-        self.assertEqual(lines, [])
+        self.assertEqual(judgeprime.precheck(root, ["u-droid"], lines.append, now=t0 + 60), t0 + 3600, "the first mark still stands")
         later = t0 + 3600 + 5
-        until = judgeprime.precheck(root, ["u-droid"], lines.append, now=later)
-        self.assertEqual(until, later + judgeprime.HOLD_S)
+        self.assertIsNone(judgeprime.precheck(root, ["u-droid"], lines.append, now=later), "the first mark ended: the next ask is the probe")
+        self.assertEqual(lines, [])
+        self.assertTrue(judgeprime.note_refusal(root, "u-droid", now=later, out=lines.append))
         self.assertEqual(lines, ["Panel judge u-droid: held out for 6 hours after a refusal without a return time"])
         self.assertEqual(roleseats.read_until(root, roleseats.LIMIT_FILE, "names")["u-droid"], later + judgeprime.HOLD_S)
-        # used up: after the six hours the next ask is the probe, with no second hold
         after = later + judgeprime.HOLD_S + 1
         self.assertIsNone(judgeprime.precheck(root, ["u-droid"], lines.append, now=after))
         self.assertEqual(len(lines), 1)

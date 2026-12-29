@@ -82,7 +82,8 @@ def _write_until(root, rel, marks, now) -> bool:
 
 def set_mark(root, rel, key, name, until=None, day=None, now=None, window=None) -> bool:
     """Mark `name` out until a time. `until` (epoch) wins; an old caller's `day` means the end of that day; a name that had a mark before
-    (a probe that failed again) waits `limitwindows.PROBE_S`; any other waits `window` seconds (default one hour)."""
+    (a probe that failed again) waits `limitwindows.PROBE_S`; any other waits `window` seconds (default one hour), at most `limitwindows.MAX_WAIT_S`:
+    N42 (E57-11, Copilot sat out to the end of the month on a guess while its boot probe showed no limit): a time that nobody stated is probed daily."""
     if not isinstance(name, str) or not _NAME.fullmatch(name):
         return False
     t = time.time() if now is None else now
@@ -93,7 +94,7 @@ def set_mark(root, rel, key, name, until=None, day=None, now=None, window=None) 
         elif name in marks:
             until = int(t) + limitwindows.PROBE_S
         else:
-            until = int(t) + int(window or limitwindows.DEFAULT_S)
+            until = int(t) + min(int(window or limitwindows.DEFAULT_S), limitwindows.MAX_WAIT_S)  # N42 (E57-11): a guessed return time is probed at least once a day
     marks[name] = max(int(until), marks.get(name, 0)) if marks.get(name, 0) > t else int(until)
     return _write_until(root, rel, marks, t)
 

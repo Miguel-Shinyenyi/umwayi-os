@@ -46,6 +46,7 @@ HOLD_S = 6 * 3600  # G-0507: an agent that refused with `used up` words and no r
 REFUSED_FILE = ".umwayi/judges-refused.json"  # G-0507: per agent, the epoch until which a refusal with no return time counts (24 hours)
 REFUSED_WINDOW_S = 24 * 3600
 LINE_HOLD = "Panel judge %s: held out for 6 hours after a refusal without a return time"  # G-0681d: the time and the tag come from the said line (`shadow.SAY`), not from the text
+LINE_AGAIN = "Panel judge %s: asked again after its mark ended (refusal note kept, a second refusal holds it 6 hours)"
 LINE_SKIP = "Panel judge %s: primer skipped, it is out until %s."
 
 
@@ -144,22 +145,49 @@ def session_state(root, helper):
 LINE_SESSION = "Session: %s %s (judge run)"
 
 
-def note_refusal(root, name, now=None) -> bool:
+def note_refusal(root, name, now=None, out=None) -> bool:
     """G-0507: `name` refused with `used up` words and no return time could be read. Kept for 24 hours as the epoch at which the note ends.
-    Names and times only. False when it cannot be written; never raises."""
+    N42 (E57-10): when a live note exists already, this is the SECOND such refusal inside 24 hours: the agent is held out for HOLD_S (a mark in
+    `judges-at-limit.json`), the note is used up and `out` (optional) says LINE_HOLD. The first refusal only writes the note; the first mark that
+    ends returns the agent to the rotation and its next ask is the probe. Names and times only. False when it cannot be written; never raises."""
     try:
         from umwayi import roleseats
         t = time.time() if now is None else now
+        notes = roleseats.read_until(root, REFUSED_FILE, "names")
+        if notes.get(name, 0) > t:
+            roleseats.set_mark(root, roleseats.LIMIT_FILE, "names", name, until=int(t) + HOLD_S, now=t)
+            notes[name] = int(t) - 1  # used up: the hold is given once per second refusal
+            ok = roleseats._write_until(root, REFUSED_FILE, notes, t)
+            if out is not None:
+                out(LINE_HOLD % name)
+            return ok
         return roleseats.set_mark(root, REFUSED_FILE, "names", name, until=int(t) + REFUSED_WINDOW_S, now=t)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def asked_again(root, names, out=print, now=None) -> bool:
+    """N42 (E57-10): says LINE_AGAIN for the first of `names` that has a live refusal note and no live mark (its first mark ended: it is asked
+    again, and a second refusal holds it). Reads only. Never raises."""
+    try:
+        from umwayi import roleseats
+        t = time.time() if now is None else now
+        marks = roleseats.read_until(root, roleseats.LIMIT_FILE, "names")
+        notes = roleseats.read_until(root, REFUSED_FILE, "names")
+        for n in names:
+            if isinstance(n, str) and notes.get(n, 0) > t and marks.get(n, 0) <= t:
+                out(LINE_AGAIN % n)
+                return True
+        return False
     except Exception:  # noqa: BLE001
         return False
 
 
 def precheck(root, names, out=print, now=None):
     """G-0507: before a primer runs. Returns the return epoch when one of `names` is out now (its mark in `.umwayi/judges-at-limit.json`
-    is in the future), so the primer and the ask are both skipped. Else, when one of them refused in the last 24 hours with no return time
-    and its first mark has ended, it is held out for HOLD_S: the mark is written, the note is used up, and the return epoch is returned.
-    None when the agent may go on. Never raises."""
+    is in the future), so the primer and the ask are both skipped. None when the agent may go on.
+    N42 (E57-10; it held u-codex out 6 hours in e2e57 with no ask): a refusal note alone holds nobody. The hold is written by `note_refusal`
+    when a second refusal arrives. Never raises."""
     try:
         from umwayi import roleseats
         t = time.time() if now is None else now
@@ -167,15 +195,6 @@ def precheck(root, names, out=print, now=None):
         for n in names:
             if isinstance(n, str) and marks.get(n, 0) > t:
                 return marks[n]
-        notes = roleseats.read_until(root, REFUSED_FILE, "names")
-        for n in names:
-            if isinstance(n, str) and notes.get(n, 0) > t:
-                until = int(t) + HOLD_S
-                roleseats.set_mark(root, roleseats.LIMIT_FILE, "names", n, until=until, now=t)
-                notes[n] = int(t) - 1  # used up: the hold is given once per refusal
-                roleseats._write_until(root, REFUSED_FILE, notes, t)
-                out(LINE_HOLD % n)
-                return until
         return None
     except Exception:  # noqa: BLE001  closed: the primer runs as before
         return None
@@ -212,6 +231,7 @@ def before_vote(root, name: str, helper: str, prompt: str, turn, resume_platform
             gone = Out(prompt)
             gone.klass, gone.skipped, gone.back = "usage_limit", True, back
             return gone
+        asked_again(root, [n for n in dict.fromkeys((helper, name))], out, now)  # N42 (E57-10)
         if key is None or platform not in resume_platforms:
             return with_shape(prompt)
         record = helpersession.read_record(root, key)
