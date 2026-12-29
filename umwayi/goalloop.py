@@ -1,4 +1,6 @@
-"""G-0052 T-03: `umwayi goal loop G-0007`, the goal loop.
+"""The goal loop: repeats passes that watch merges, publish a ready task and start the next task until it is stopped.
+
+G-0052 T-03: `umwayi goal loop G-0007`, the goal loop.
 
 The loop repeats passes until it is stopped. Each pass does these steps, in this order, and nothing else:
 

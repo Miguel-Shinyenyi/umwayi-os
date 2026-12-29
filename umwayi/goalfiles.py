@@ -1,4 +1,6 @@
-"""G-0564: which plan files are in use by tasks of OTHER goals, so a goal never starts a task that would write a file
+"""Finds the plan files that tasks of other goals use, so a goal never starts a task that writes the same file.
+
+G-0564: which plan files are in use by tasks of OTHER goals, so a goal never starts a task that would write a file
 that a running or finished (not yet merged) task of another goal also writes.
 
 Copied from Uber SubmitQueue (changes with disjoint package sets land on their own) and Bazel (an action sees only its

@@ -1,4 +1,6 @@
-"""G-0495 (owner, 2026-12-23): a task that parks as `needs owner` for a gap in umwayi or in the task becomes a queue task.
+"""Turns a task that parks as needs owner because of a gap into an open queue task.
+
+G-0495 (owner, 2026-12-23): a task that parks as `needs owner` for a gap in umwayi or in the task becomes a queue task.
 
 The owner's order: "any needs you task should be fed back into goal creation". A wait that is a gap (a leftover worktree, a check
 that is not decisive, a task that hit its fix cap) is work for main goal creation to plan, not only a question. This module adds

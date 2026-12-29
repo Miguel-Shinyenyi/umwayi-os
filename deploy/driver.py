@@ -1,4 +1,6 @@
-"""The starter outside the goal system (G-0256 T-03, T-06): runs one project's goal loop for one slice of time.
+"""Starter outside the goal system: runs one project's goal loop for one slice of time, restarts it and ends it in order.
+
+The starter outside the goal system (G-0256 T-03, T-06): runs one project's goal loop for one slice of time.
 
     python3 -m deploy.driver run PROJECT [--home DIR] [--slice-seconds N] [--projects FILE]
     python3 -m deploy.driver stop PROJECT [--home DIR]      set the stop flag: the loop ends after the work in hand

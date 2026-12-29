@@ -1,4 +1,6 @@
-"""Shadow mode of the panel (G-0256, plan part B, P-03 and P-04): the judges vote, nothing is merged.
+"""Shadow mode of the panel: judges vote on a pull request beside what the owner did, and nothing is merged.
+
+Shadow mode of the panel (G-0256, plan part B, P-03 and P-04): the judges vote, nothing is merged.
 
     python3 -m deploy.shadow judge ROOT NUMBER --builder NAME --panel A B C [D E F] [--file FILE] [--seed HEX]
     python3 -m deploy.shadow replay ROOT FIRST LAST --builder NAME --panel A B C [D E F] [--file FILE]
