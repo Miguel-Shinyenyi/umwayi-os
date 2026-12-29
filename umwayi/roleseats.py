@@ -395,6 +395,20 @@ def rules_closed(root, names) -> set:
     return {n for n in names if _state_with(root, n, loaded, agent_list) is False}
 
 
+def rules_yes(root, names) -> set:
+    """Q-1950: the names of `names` for which `rule_state` is True, with the rules and the agents file read ONCE for the whole list (`rule_state` reads
+    the agents file for each name). The same answers as `rule_state`. Never raises: no answer gives an empty set."""
+    loaded = _rules_of(root)
+    if loaded is None:
+        return set()
+    try:
+        from umwayi import agents as _agents
+        agent_list = _agents.load(Path(root))
+    except Exception:  # noqa: BLE001
+        return set()
+    return {n for n in names if _state_with(root, n, loaded, agent_list) is True}
+
+
 def out_today(root, day=None, now=None) -> set:
     """The agent names at their usage limit now: those in the judge record (`deploy/judgelimit.py`) whose return time has not passed, and every
     agent of a helper whose every free model is used up (G-0448) and that is not back. After the return time the agent is back in the

@@ -1933,7 +1933,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
                               owner=(owner_of or _owner_of)(project), probe=probe)
             driver_s = max(60, slice_s - int(used))  # the driver gets the slice that is left
 
-        live = SliceSnapshots(project.home, store, snapshot_every_s(environ), out=out)
+        live = SliceSnapshots(project.home, store, snapshot_every_s(environ), out=out, kept=kept_stores)
         idle_units = idle_store_paths(project)  # Q-1884: units of a helper that is benched or out of usage are not copied again while the store holds them
 
         def keep_flag():
@@ -1984,7 +1984,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         skipped = snapshot.sessions_over_cap(project.home)  # G-0344 point 1: a session file over the cap is left out, and said
         if skipped:
             out(snapshot.SESSION_CAP_LINE % skipped)
-        result["saved"] = timed("snapshot", snapshot.save, project.home, store, log=out)
+        result["saved"] = timed("snapshot", snapshot.save, project.home, store, log=out, skip_sessions=sessionstore.covered_paths(project.home, store, kept_stores))  # N50 (Q-1938)
         if result["saved"] is None:
             result["why"] = result["why"] or "snapshot_not_saved"
             result["exit"] = result["exit"] or 2
@@ -3654,8 +3654,9 @@ class SliceSnapshots:
     """G-0724e (Q-1806, E49-02): the snapshots of one running slice, by a clock (not a count of waits), under one lock so the interval save and the
     save before the end steps never write at once. It calls `snapshot.save`; there is no second saver."""
 
-    def __init__(self, home, store, every_s, clock=None, out=None):
+    def __init__(self, home, store, every_s, clock=None, out=None, kept=None):
         self.home, self.store, self.every_s, self.out = home, store, every_s, out
+        self.kept = kept  # N50 (Q-1938): the session store's `seen` dict; the session folders it holds are not tarred again
         self.clock = clock or (lambda: _mono())
         self.last = self.clock()
         self.lock = threading.Lock()
@@ -3665,7 +3666,8 @@ class SliceSnapshots:
 
     def save(self):
         with self.lock:
-            n = timed("snapshot", snapshot.save, self.home, self.store, log=self.out)
+            skip = sessionstore.covered_paths(self.home, self.store, self.kept) if self.kept is not None else ()
+            n = timed("snapshot", snapshot.save, self.home, self.store, log=self.out, skip_sessions=skip)
             if n is not None:
                 self.last = self.clock()
             return n
