@@ -536,6 +536,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_n08_q1877_release.py` | `umwayi.json` |
 | `tests/test_n11_end_cut_keeps_work.py` | `umwayi.json` |
 | `tests/test_n12_already_done_allowance.py` | `*`, `autonomy.example.yaml`, `docs`, `umwayi.json` |
+| `tests/test_n16_never_queued.py` | `*`, `autonomy.example.yaml`, `docs`, `umwayi.json` |
 | `tests/test_no_root_reports.py` | `*` |
 | `tests/test_open_mode_full_cap.py` | `umwayi.json` |
 | `tests/test_owner_stop.py` | `adapters`, `rules.yaml` |
