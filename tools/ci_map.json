@@ -1044,6 +1044,7 @@
   "tests/test_n20_guard_only_pr.py": [],
   "tests/test_n21_already_done_count.py": ["*", "autonomy.example.yaml", "docs", "umwayi.json"],
   "tests/test_n23_stale_hold_entry.py": [],
+  "tests/test_n25_gap_park_read_order.py": ["umwayi.json"],
   "tests/test_no_root_reports.py": ["*"],
   "tests/test_one_pull_request_at_a_time.py": [],
   "tests/test_open_mode_full_cap.py": ["umwayi.json"],
