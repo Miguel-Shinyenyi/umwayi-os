@@ -28,6 +28,7 @@ LINE_FIRST_UNCLEAR = "gave no verdict line on this ask, it is asked again before
 LINE_SLOW_START = "Panel judge %s: no output at all in %s s (slow_start), the run is cut."  # G-0486
 LINE_SLOW_OUT = "Panel judge %s: slow_start, marked out for one hour."  # G-0499
 LINE_SLOW_KEPT = "Panel judge %s: slow_start, not marked out (%s)"  # G-0499: the reason is one of the two fixed words below
+LINE_SLOW_TWICE = "Panel judge %s: slow_start %s times in this slice, the judge is out for this slice."  # N47 (Q-1961)
 KEPT_FEW = "fewer than two judges would be left"
 KEPT_MAX = "two helpers are out for slow_start already"
 SLOW_START_OUT_S = 3600  # G-0486: a judge cut for no output is out for the time of a limit, one hour, then the next ask is the probe
@@ -82,7 +83,7 @@ def slow_refusal(root, agent, now=None):
         slow = slow_marked(root, t)
         if agent not in slow and len(slow) >= MAX_SLOW_OUT:
             return KEPT_MAX
-        free = [n for n in roleseats.eligible(root, "tester") if n != agent]
+        free = [n for n in roleseats.eligible(root, "judge") if n != agent]  # N47: the seat that is counted is the judge seat, not the tester seat
         return None if len(free) >= MIN_JUDGES else KEPT_FEW
     except Exception:  # noqa: BLE001  closed: what cannot be counted is not marked
         return KEPT_FEW
@@ -691,6 +692,8 @@ class JudgeLog:
                 self.bad[agent] = True  # G-0472: `agent run` itself refused the run, and the same ask is refused again: the first one ends the judge for the slice
                 self.hard.add(agent)
                 self.out(LINE_REFUSED % (agent, note["words"]))
+                if note["words"] == "gate" and any("not signed in" in x.lower() for x in seen):
+                    self._not_ready(agent, "sign_in", reply)  # N47 (Q-1963: u-guide, `login: not signed in`, was drawn again): the gate said it, so no draw seats it until it signs in again
                 if note.get("words") == "limit" and note.get("until") and self.root is not None:
                     # G-0686d (R1-22): the refusal for a limit names its return time (`Resets in 135h42m22s` read as one hour before): the judge is out until then
                     self._mark_limit(agent, reply, note.get("until"))
@@ -726,9 +729,17 @@ class JudgeLog:
                 self._again = None
                 _bump(self.root, "slow_start")  # G-0499: counted for this vote even when no mark is written
                 self.out(LINE_SLOW_START % (agent, took))
-                if self.root is not None:
+                if self.root is not None and (agent in self.limited or agent in judgelimit.out_today(self.root)):
+                    pass  # N47: a run that shows usage words is a limit, not a slow start: it is not counted against the account
+                elif self.root is not None:
+                    n_slow = judgeslice.note_slow_start(self.root, agent) if isinstance(self.root, (str, bytes)) or hasattr(self.root, "__fspath__") else 0
                     why_not = slow_refusal(self.root, agent)  # G-0499: timing alone never leaves fewer than two judges
-                    if why_not:
+                    if n_slow >= judgeslice.SLOW_TWICE:
+                        # N47 (Q-1961, e2e58): the second cut in this slice is no timing accident: the judge is out for the slice at once, whatever the count of free judges
+                        judgeslice.note_cause(self.root, agent, "slow_start")
+                        judgeslice.fail(self.root, agent, immediate=True)
+                        self.out(LINE_SLOW_TWICE % (agent, n_slow))
+                    elif why_not:
                         self.out(LINE_SLOW_KEPT % (agent, why_not))
                     else:
                         until = int(time.time()) + SLOW_START_OUT_S

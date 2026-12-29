@@ -27,12 +27,19 @@ def _plural(n, word) -> str:
     return "" if n == 1 else "s"
 
 
-def reasons(root, names, builder, gone) -> tuple:
+MAX_LEFT_OUT = 60  # N47: roster left outs named on the line; the rest is counted
+
+
+def reasons(root, names, builder, gone, key="") -> tuple:
     """(free, out): `free` = [(name, platform)] that can judge now; `out` = {name: reason word} for the others (a writer is no state and is left out
-    of both). `gone` is the closed set the draw computed (usage limits, slice outs, holds, cooling, rule refusals, probes)."""
+    of both). `gone` is the closed set the draw computed (usage limits, slice outs, holds, cooling, rule refusals, probes).
+    N47: `key` is the subject of the vote (`plan G-M0223`): a judge silent on it is `silent_on KEY`, not `out`; the agents that authored the vote
+    are `author`; every agent of agents.yaml that the roster filters removed is named with `not_in_roster (WORD)` (`shadow.roster_left_out`)."""
     from deploy import judgeslice, judgelimit, shadow
     from umwayi import roleseats
     names = list(names)
+    silent = judgeslice.silent_on(root, key) if key else set()
+    authors = shadow.authors_now()
     plats = shadow.platforms_of(root, names)
     writers = shadow.writers_of(root, names)
     off = shadow.switched_off(root, names)
@@ -46,12 +53,16 @@ def reasons(root, names, builder, gone) -> tuple:
             continue
         if n == builder:
             out[n] = "author_helper"  # the author never judges its own plan (`panel.pick`)
+        elif n in authors:
+            out[n] = "author"  # N47: the guide of the goal record or another author of the vote
         elif n in refused:
             out[n] = "rule_refused"
         elif n in words:
             out[n] = WORDS.get(words[n], words[n])
         elif n in probed:
             out[n] = "not_probed"
+        elif n in silent:
+            out[n] = f"silent_on {key}"  # N47: out for this vote only; the next vote asks it again
         elif n in gone or n in off:
             out[n] = "switched_off" if n in off else "out"
         elif p is None or p not in pool:
@@ -63,6 +74,15 @@ def reasons(root, names, builder, gone) -> tuple:
         for n in sorted(elastic.learner_names(root)):
             if n not in out and n not in names:
                 out[n] = "learner"  # a spun up agent that has not passed its warm up and holds no Yes rule yet (`judge_roster` leaves it out)
+    except Exception:  # noqa: BLE001
+        pass
+    try:  # N47: the agents that no roster filter let in (e2e58: 15 u-bedrock-* rows were named nowhere)
+        learners = {n for n, w in out.items() if w == "learner"}
+        left = shadow.roster_left_out(root, names, learners)
+        for n in sorted(left)[:MAX_LEFT_OUT]:
+            out.setdefault(n, f"not_in_roster ({left[n]})")
+        if len(left) > MAX_LEFT_OUT:
+            out[f"and_{len(left) - MAX_LEFT_OUT}_more"] = "not_in_roster"
     except Exception:  # noqa: BLE001
         pass
     return free, out
@@ -87,12 +107,12 @@ def _said(root, n) -> bool:
         return False
 
 
-def lines(root, names, builder, gone, now=None) -> list:
+def lines(root, names, builder, gone, now=None, key="") -> list:
     """The one or two lines for this draw (no once per slice check). Never raises."""
     try:
         from umwayi import limitwindows, roleseats
         t = time.time() if now is None else now
-        free, out = reasons(root, names, builder, gone)
+        free, out = reasons(root, names, builder, gone, key)
         helpers = len({p for _n, p in free})
         backs = {}
         for n, w in out.items():
@@ -111,10 +131,10 @@ def lines(root, names, builder, gone, now=None) -> list:
         return []
 
 
-def say(root, names, builder, out, gone=()) -> None:
+def say(root, names, builder, out, gone=(), key="") -> None:
     """Say the lines once per slice, and again when the count of agents that can judge changes. `out` takes one line at a time. Never raises."""
     try:
-        got = lines(root, names, builder, gone)
+        got = lines(root, names, builder, gone, key=key)
         if not got:
             return
         count = int(got[0].split(" ")[2])

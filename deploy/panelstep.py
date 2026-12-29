@@ -1973,9 +1973,20 @@ PLAN_QUESTION = (
     "task.")
 
 
-def plan(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None, post=None,
-         seed=None, shadow_file=None, auto=False, approve=_approve_as_before, needed=panel.SHADOW_NEEDED,
-         builders=(), testers=(), recheck_ok=None, also=()) -> str:
+def plan(root, goal: str, builder: str, names, *, also=(), **kw) -> str:
+    """N47 (Q-1963, e2e58: u-guide, whose own plan it was, was drawn as a judge by the short case draw): the guide and every agent of `also` are the
+    authors of this vote. They are held in `shadow.AUTHORS` for the whole vote, so no draw (judges, fallback, reserve, reseat) seats one of them, even
+    when `sit_out` kept all names because no other panel was left. The vote itself is `plan_vote`."""
+    token = shadow.AUTHORS.set(frozenset(a for a in (builder, *tuple(also or ())) if isinstance(a, str)))
+    try:
+        return plan_vote(root, goal, builder, names, also=also, **kw)
+    finally:
+        shadow.AUTHORS.reset(token)
+
+
+def plan_vote(root, goal: str, builder: str, names, *, run=shadow._agent_run, when=None, out=print, environ=None, post=None,
+              seed=None, shadow_file=None, auto=False, approve=_approve_as_before, needed=panel.SHADOW_NEEDED,
+              builders=(), testers=(), recheck_ok=None, also=()) -> str:
     """The judges' vote on a goal's plan: `approve`, `refuse`, or `owner`. With `shadow_file` the vote is one pending
     shadow row. It approves nothing itself unless `auto`: then two accepts approve the plan with no terminal when the
     plan names no file of the never list, shadow mode has 20 matching plan rows, and the owner's rules answer Yes to
