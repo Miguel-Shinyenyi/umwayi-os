@@ -320,8 +320,8 @@ def exec_argv(cli, command_path, prompt, session_id=None, resume=False, write=Fa
         # G-0398 (Q-1164): `exec resume` has no sandbox word, but the Mac test of 2026-12-21 resumed a read only thread with none
         # (codex 0.178.0). Only a READER resumes: a builder thread has a write sandbox, so a builder starts a fresh thread each turn.
         if usable and not write:
-            return [command_path, "exec", "resume", "--skip-git-repo-check", "--json", session_id, prompt]
-        return [command_path, "exec"] + mwords + list(_CODEX_BASE) + ["-s", "workspace-write" if write else "read-only", prompt]
+            return [command_path, "exec", "resume", *clisession.CODEX_APPROVAL, "--skip-git-repo-check", "--json", session_id, prompt]
+        return [command_path, "exec"] + list(clisession.CODEX_APPROVAL) + mwords + list(_CODEX_BASE) + ["-s", "workspace-write" if write else "read-only", prompt]
     if cli == "droid":
         words = ["exec"] + mwords + ["-o", "json"] + (list(_DROID_WRITE) if write else [])
         if usable:

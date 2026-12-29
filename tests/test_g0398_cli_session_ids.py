@@ -128,7 +128,7 @@ class StartTests(unittest.TestCase):
 class CodexTests(unittest.TestCase):
     def test_a_codex_reader_resumes_with_the_thread_id_and_no_sandbox_word(self):
         argv = routeplatform.exec_argv("codex", "/x/codex", "P", UUID, True, write=False)
-        self.assertEqual(argv, ["/x/codex", "exec", "resume", "--skip-git-repo-check", "--json", UUID, "P"])
+        self.assertEqual(argv, ["/x/codex", "exec", "resume", "-c", 'approval_policy="never"', "--skip-git-repo-check", "--json", UUID, "P"])
 
     def test_a_codex_builder_always_starts_a_fresh_thread_with_the_write_sandbox(self):
         argv = routeplatform.exec_argv("codex", "/x/codex", "P", UUID, True, write=True)

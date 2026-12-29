@@ -367,6 +367,13 @@ def pre_argv(cli, found):
 MINIMAL = ("copilot", "vibe", "gemini")  # G-0374: CLIs whose session turn also carries optional flags; the retry drops them
 
 
+# Q-1875 (guide G-0421 note 8): a codex thread made by a non interactive run is saved with the policy "ask a person for approval", and
+# `codex exec resume` then ends with exit 2 ("This thread is configured to ask a human for approval"). The two words below are the fix
+# the helper prints itself (`--config 'approval_policy="never"'`); `codex exec -c` and `codex exec resume -c` accept them (codex 0.178.0,
+# `--help` of both). `-a` is a top level word of `codex` and is refused after `exec`. The sandbox word stays: never ask is no bypass.
+CODEX_APPROVAL = ("-c", 'approval_policy="never"')
+
+
 def turn_argv(cli, found, prompt, sid=None, resume=False, minimal=False):
     """One turn of `cli` in its session. `sid` is the id given (GIVEN) or the id read (READ); `resume` says to continue it.
     A READ CLI with no id yet gets a plain turn. The route words are the ones `umwayi/routetable.py` holds for the CLI."""
@@ -388,8 +395,8 @@ def turn_argv(cli, found, prompt, sid=None, resume=False, minimal=False):
         return [found, "chat", "--oneshot"] + (["--resume", sid] if resume and sid else []) + ["-q", prompt]
     if cli == "codex":
         if resume and sid:
-            return [found, "exec", "resume", "--skip-git-repo-check", "--json", sid, prompt]
-        return [found, "exec", "--skip-git-repo-check", "--json", prompt]
+            return [found, "exec", "resume", *CODEX_APPROVAL, "--skip-git-repo-check", "--json", sid, prompt]
+        return [found, "exec", *CODEX_APPROVAL, "--skip-git-repo-check", "--json", prompt]
     if cli == "droid":
         return [found, "exec", "-o", "json"] + (["-s", sid] if resume and sid else []) + [prompt]
     if cli == "amp":
