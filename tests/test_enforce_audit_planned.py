@@ -2,7 +2,8 @@
 
 docs/enforce-audit-design.md names tests/test_no_em_dash.py, which is not a file in the repo, and it already marks
 tests/test_stdlib_only.py the same way. This module reads the note and fails when a line names one of those two tests
-without the mark, so the note cannot drift from what is built. Standard library only; no network.
+without the mark, when the mark is only a partial word, or when the mark sits in another cell of the same line, so the
+note cannot drift from what is built. Standard library only; no network.
 """
 
 import re
@@ -47,14 +48,20 @@ def problems(text):
     return out
 
 
-def drop_mark(text, name, mark):
-    """A copy of `text` with the first `mark` of the first line naming `name` replaced by the word proposed."""
+def drop_mark(text, name, mark, replacement="proposed"):
+    """A copy of `text` with the first `mark` of the first line naming `name` replaced by `replacement`."""
     lines = text.split("\n")
     for i, line in enumerate(lines):
         if name in line and mark in line:
-            lines[i] = line.replace(mark, "proposed")
+            lines[i] = line.replace(mark, replacement, 1)
             return "\n".join(lines)
     raise AssertionError(f"no line names {name} with the mark {mark!r}")
+
+
+def mark_in_another_cell(name):
+    """One table row where the mark sits in a later cell of the same line instead of the cell that follows the
+    naming of `name`: the naming's own cell is blank, so the row must be reported."""
+    return f"| `{name}` | planned and not built | every file of git ls-files that decodes as UTF-8 | a failing test |\n"
 
 
 class NoteMarkTests(unittest.TestCase):
@@ -62,15 +69,24 @@ class NoteMarkTests(unittest.TestCase):
         self.assertEqual(problems(NOTE.read_text(encoding="utf-8")), [])
 
     def test_planted_fault_a_line_without_the_mark_is_found(self):
-        text = drop_mark(NOTE.read_text(encoding="utf-8"), EM_DASH_TEST, PLANNED)
-        found = problems(text)
+        text = NOTE.read_text(encoding="utf-8")
+        found = problems(drop_mark(text, EM_DASH_TEST, PLANNED))
         self.assertTrue(found, "a line naming the em dash test without the mark was not reported")
+        self.assertTrue(any(EM_DASH_TEST in p for p in found), found)
+        # a partial mark, only the word planned, is not the mark either
+        found = problems(drop_mark(text, EM_DASH_TEST, PLANNED, "planned"))
+        self.assertTrue(any(EM_DASH_TEST in p for p in found), found)
+        # a mark in a later cell of the same line does not mark the naming's own cell
+        found = problems(mark_in_another_cell(EM_DASH_TEST))
         self.assertTrue(any(EM_DASH_TEST in p for p in found), found)
 
     def test_planted_fault_the_stdlib_mark_dropped_is_found(self):
-        text = drop_mark(NOTE.read_text(encoding="utf-8"), STDLIB_TEST, PLANNED)
-        found = problems(text)
+        text = NOTE.read_text(encoding="utf-8")
+        found = problems(drop_mark(text, STDLIB_TEST, PLANNED))
         self.assertTrue(found, "a dropped stdlib mark was not reported")
+        self.assertTrue(any(STDLIB_TEST in p for p in found), found)
+        # a partial stdlib mark, only the word planned, is not the mark either
+        found = problems(drop_mark(text, STDLIB_TEST, PLANNED, "planned"))
         self.assertTrue(any(STDLIB_TEST in p for p in found), found)
 
     def test_planted_fault_a_note_that_never_names_the_test_is_found(self):
