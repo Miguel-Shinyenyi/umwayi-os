@@ -905,13 +905,42 @@ _WAIT_SAID: dict = {}  # (root) -> the in-review tasks last named; N25: the wait
 
 
 def _in_review(ctx) -> list:
-    """N25 (Q-1910 task A): [(goal, task)] of the tasks in review of goals that are not stopped: a pull request of the run is open, so the loop
-    waits for its checks and for the one pull request slot. Uses the logbook view the loop already reads; no network. Never raises."""
+    """N25 (Q-1910 task A): [(goal, task)] of the tasks in review of goals that are not stopped. N38 (e2e57: G-M0206 T-01 was in review from an
+    earlier run, no pull request was open, and the gap rows waited with no count up to the cap): a task counts only while a pull request of it is
+    open now. The list is one `goalpr.open_heads` read for the call. A task with no recorded number whose branch is not an open head, or whose
+    number is not open, is left out, and one line says so once for the task. A list that cannot be read, a repo that is not on GitHub or a
+    logbook that is busy keeps today's count, so the wait is never lost on an error. A Kubernetes Lease holder counts only while its renewTime
+    is fresh. Never raises."""
     try:
-        return [(g, t) for g, v in sorted(gs.view(ctx.root).items()) if not v.stopped
-                for t, tv in sorted(v.tasks.items()) if tv.state == "in review"]
+        found = [(g, t) for g, v in sorted(gs.view(ctx.root).items()) if not v.stopped
+                 for t, tv in sorted(v.tasks.items()) if tv.state == "in review"]
     except Exception:  # noqa: BLE001
         return []
+    if not found:
+        return []
+    try:
+        from umwayi import goalpr, goalpush
+        repo = goalpush.origin_repo(ctx.root)
+        heads = goalpr.open_heads(repo) if repo else None
+        if heads is None:
+            return found
+        numbers = {n for n, _h in heads}
+        kept = []
+        for g, t in found:
+            own, ok = goalpr.own_number_read(ctx.root, g, t)
+            if not ok or own in numbers or any(goalpr.goal_of_head(h) == (g.upper()) and goalpr.task_of_head(h) in (None, t) for _n, h in heads):
+                kept.append((g, t))
+                continue
+            key = (str(ctx.root), g, t)
+            if key not in _NOPR_SAID:
+                _NOPR_SAID[key] = True
+                ctx.say(gapfeed.LINE_NO_PR % (g, t))
+        return kept
+    except Exception:  # noqa: BLE001  a doubt keeps the count
+        return found
+
+
+_NOPR_SAID: dict = {}  # (root, goal, task) -> True; N38: the "no open pull request" line is said once for the task
 
 
 def park_stale_rows(ctx) -> list:

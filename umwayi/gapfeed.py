@@ -1137,6 +1137,7 @@ def stale_rounds(root, row_id, sig, now, psig=None) -> int:
 LEASE_S = 2 * ROUNDS_BEFORE_PARK * ROUND_S  # G-0681c: a row that shows no work for this long is parked whatever else changed (a lease: the holder must renew it)
 
 
+LINE_NO_PR = "In review with no open pull request: goal %s task %s is not waited for."  # N38
 LINE_WAITS = "Gap rows wait with no count: %s of %s is in review, so the loop waits for its checks or for the one pull request slot, not for a gap row. No pass is counted against the rows meanwhile."
 
 
