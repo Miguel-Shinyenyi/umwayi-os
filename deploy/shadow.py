@@ -1726,8 +1726,7 @@ def kept_vote(file, number: int, head, builder: str, names, root=None, draw=None
     return None
 
 
-LINE_REASK = ("Panel: the vote on pull request #%s was taken while its checks ran and was not an accept. The checks have ended, "
-              "so both judges are asked once more for this head, with the check results.")  # Q-1888
+LINE_REASK = "Panel: the checks of pull request #%s ended and the vote kept at pending checks is asked again (head %s)"  # Q-1888; e2e53 note 1: said in every path, once per head
 
 
 def reask_due(file, number: int, head, first, second) -> bool:
@@ -2040,7 +2039,7 @@ def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, v
     if got is not None and not ci_pending and reask_due(votes_file, number, head, got[1], got[2]):
         got, reask = None, 1  # Q-1888: a refusal taken while the checks ran is asked once more now that they ended
         if out is not None:
-            out(LINE_REASK % number)
+            out(LINE_REASK % (number, str(head)[:8]))
     if got is not None:
         roles, first, second, round_n, seed = got
         if isinstance(first, panel.Verdict) and isinstance(second, panel.Verdict):
@@ -2282,7 +2281,7 @@ def judge(root: str, number: int, builder: str, names, file=RESULTS, seed=None, 
         roles, first, second, round_n, seed, kept = vote_at(root, number, builder, names, diff, facts.get("head"),
                                                               votes_file, run, seed, day_left=day_left,
                                                               diff_paths=facts.get("paths"), plan_files=[],
-                                                              pr_info=pr_info_text(root, facts))
+                                                              pr_info=pr_info_text(root, facts), out=out)
         if kept:
             out(f"Shadow: the vote on pull request #{number} was kept for this head. No judge was asked again.")
         conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],
@@ -2419,7 +2418,7 @@ def judge_outside(root, number: int, names, file=RESULTS, seed=None, run=_code_r
         roles, first, second, round_n, seed, kept = vote_at(root, number, builder, names, diff, facts.get("head"),
                                                            votes_file, run, seed, draw=judges_for_outside,
                                                            day_left=day_left, diff_paths=facts.get("paths"),
-                                                           plan_files=[], pr_info=pr_info_text(root, facts))
+                                                           plan_files=[], pr_info=pr_info_text(root, facts), out=out)
         if kept:
             out(f"Shadow: the vote on pull request #{number} was kept for this head. No judge was asked again.")
         conditions = {"ci_green": facts["ci_green"], "mergeable": facts["mergeable"], "checks_passed": facts["ci_green"],

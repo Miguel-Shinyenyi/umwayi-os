@@ -4189,6 +4189,51 @@
    "seconds": 6.1,
    "shard": 1
   },
+  "tests/test_n14_runclock.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 3
+  },
+  "tests/test_n15_copilot_stale_token.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 4
+  },
+  "tests/test_n16_never_queued.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 7
+  },
+  "tests/test_n18_codex_approval.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 6
+  },
+  "tests/test_n19_plan_while_pr_open.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 8
+  },
+  "tests/test_n20_ask_timer.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 9
+  },
+  "tests/test_n20_guard_only_pr.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 5
+  },
+  "tests/test_n21_already_done_count.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 1
+  },
+  "tests/test_n23_stale_hold_entry.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 3
+  },
   "tests/test_no_root_reports.py": {
    "seconds": 0.0,
    "shard": 3

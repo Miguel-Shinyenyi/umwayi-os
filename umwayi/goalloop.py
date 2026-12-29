@@ -100,7 +100,7 @@ import threading
 import time
 
 from umwayi import budget, fsutil, goal as gl, goalci, goalclaim, goalcombine, goalconflict, goaldraw, goalfiles, goallog, goalpacket as gp, goalpr, goalpush, goalrun as gr, goalstate as gs, goaltree, logbook, logwrite, loopspend, rowpass, treedraw, treesync
-from umwayi import finish, needsyou, refusalnote, saidmemo
+from umwayi import finish, goalnever, needsyou, refusalnote, saidmemo
 from umwayi import goalbranch, goalfix, goalsync, guidance, kill, rolerotation, roleseats, rules, taskqueue, trouble, units, goalwindow
 from umwayi.errors import ConfigError, UmwayiError, UsageError
 
@@ -312,6 +312,7 @@ class _State:
 
     def __init__(self, shared=None):
         self.skipped = set()
+        self.never = {}  # N-16 (Q-1901): (goal, task) of a granted retry -> [reason word, passes in a row it was passed over] (`goalnever`)
         self.started = 0  # G-0615: task runs that really began in this loop (the slice end line)
         self.began = time.time()  # G-0691b: the wall clock the loop began at; the slice end line counts fallback events at or after it
         self.released = {}  # G-0715i (E41-31): retry key -> how often it was given back after a try that was not counted
@@ -616,16 +617,22 @@ def _guarded_pick(ctx, st, first, avoid):
     skip = set(avoid)
     if finish.asked():  # G-0723a: a goal that started no task is new work: it is passed over, the started goals go on
         skip |= _finish_unstarted(ctx, st)
-    while True:
-        pick = gl._next_runnable(ctx, first, st.skipped, tuple(sorted(skip)))
-        if pick is None:
-            return None
-        goal, task = pick
-        mine = [b for b in busy if b[1] != goal] if busy else busy
-        if _start_block(ctx, st, goal, task, mine) is None:
-            _note_parallel(ctx, st, goal, task)
-            return pick
-        skip.add(goal)
+    why = {}  # N-16: the queued tasks this pick passed over, with the reason word (`goalnever.track`)
+    try:
+        while True:
+            pick = gl._next_runnable(ctx, first, st.skipped, tuple(sorted(skip)), why)
+            if pick is None:
+                return None
+            goal, task = pick
+            mine = [b for b in busy if b[1] != goal] if busy else busy
+            block = _start_block(ctx, st, goal, task, mine)
+            if block is None:
+                _note_parallel(ctx, st, goal, task)
+                return pick
+            why[pick] = block
+            skip.add(goal)
+    finally:
+        goalnever.track(ctx, st, why, goalfix_max())  # a granted retry passed over for the same reason on that many passes in a row is said, then started or sent to the owner
 
 
 def _finish_unstarted(ctx, st) -> set:
@@ -3014,8 +3021,8 @@ def _waiting_plan_hold(ctx):
     try:
         if _ready_total(ctx) >= _max_ready_plans():
             return "enough plans ready"
-        if _pr_open(ctx) is not False:
-            return "a waiting plan"  # the fill's own rule (`_fill_hold`): while a pull request is open, or cannot be read, one plan is kept and no second one is made
+        if _pr_open(ctx) is None:
+            return "a waiting plan"  # the fill's own rule (`_fill_hold`): while the pull requests cannot be read, one plan is kept and no second one is made. Q-1864: an open pull request does not hold a plan
         row = _peek_row(ctx)
         if row is None:
             return None  # no row: the pass says `no row` itself
@@ -3607,6 +3614,16 @@ def _fill_ready(ctx, goal, st, prior):
         gl._BATCH_SKIP.pop(str(ctx.root), None)
 
 
+def _say_plan_while_pr(ctx, st):
+    """Q-1864 (owner decision 2026-12-29): one line per open pull request when goal creation goes on while it is open. A merge queue and Zuul test
+    ahead and serialize only the merge (docs/research-n19.md). Never raises."""
+    try:
+        for n in sorted(goalpr.open_numbers(goalpush.origin_repo(ctx.root)) or []):
+            st.note_once(ctx, ("plan_while_pr", n), f"Goal creation: planning goes on while pull request #{n} is open (planning writes no pull request).")
+    except Exception:  # noqa: BLE001  a help
+        pass
+
+
 def _fill_hold(ctx, goal, st, prior):
     """G-0702c (E36-15, e2e36: "Goal creation pass: took 5 row(s), 20 waiting" three times, 15 rows taken, no goal made, the backlog grew to 22):
     why `_fill_ready` plans nothing in this pass, as one fixed phrase, or None when it will plan. The same gates the fill used to check
@@ -3619,7 +3636,7 @@ def _fill_hold(ctx, goal, st, prior):
             return "a plan failed lately, so the guide is not asked again at once"
         opened = _pr_open(ctx)
         if opened:
-            return "a pull request is open"
+            _say_plan_while_pr(ctx, st)  # Q-1864: planning writes no pull request, so an open one does not hold the fill; publishing still waits
         if opened is None:
             return "the pull requests could not be read"
         cap = _fill_cap(ctx)
@@ -4530,6 +4547,8 @@ def _pass_steps(ctx, goal, st):
         st.note(ctx, "Another umwayi goal command holds the goal lock. The loop tries again.")
         return None
     st.started += 1 if o.word != "waiting" else 0
+    if o.word != "waiting":
+        goalnever.started(st, picked_goal, task)  # N-16: a run began, so the count of passes in a row ends
     if start_line and o.word != "waiting":
         ctx.say(start_line.pop())
         lane_started = _lane_text(picked_goal, task)
@@ -4558,6 +4577,7 @@ def _pass_steps(ctx, goal, st):
                 + (f"blocked by: {why}" if why else f"no run began ({o.state or 'no state'}"
                    + (f", {o.reason}" if o.reason else "") + ")")
                 + ".")
+        goalnever.waited(ctx, st, picked_goal, task, why, goalfix_max())  # N-16: the same task named and not begun on that many passes in a row goes to the owner with its cause
     if st.fail_open:
         trouble.report(ctx.root, "repair_first_fail_open", ctx.when, queue=False)
     end = _after(ctx, o, picked_goal if every else None, (picked_goal, task))

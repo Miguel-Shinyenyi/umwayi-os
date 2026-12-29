@@ -33,6 +33,12 @@ LINE_MERGE = "Slice end hold: the veto window of pull request #{n} ended, the me
 LINE_CAP = "Slice end released: the hold reached its cap of {cap} s with the veto window of pull request #{n} still open ({why})"
 LINE_STOP = "Slice end released: {why} while the veto window of pull request #{n} was open"
 LINE_DONE = "Slice end released: no pull request is inside its veto window any more (held {held} s)"
+LINE_VETO = ("Slice end released: veto, the veto window of pull request #{n} was withdrawn before its end (its entry left merge-wait.json; "
+             "held {held} s)")
+LINE_CLOSED = "Slice end released: pull request #{n} is {word}, so its veto window has nothing to finish (held {held} s)"
+LINE_STALE = "Slice end hold: pull request #{n} is already {word}, its entry leaves the merge wait"
+MERGE_WAITS_FILE = "merge-wait.json"  # the file `driver.MERGE_WAITS` names (the driver imports this module, so the name is repeated here)
+CLOSED_LOOK_S = 15  # how often the hold asks GitHub whether an accepted pull request is still open (one cached list read)
 
 
 # ---- the cap of the check wait
@@ -151,6 +157,23 @@ def due_windows(waits, now, tried) -> list:
     return sorted(out)
 
 
+def gone_windows(driver, opened) -> dict:
+    """number -> `closed` or `merged` for each open veto window whose pull request GitHub says is not open any more. A pull request that cannot be
+    read stays (fail open: the hold goes on as before). Read only."""
+    out = {}
+    try:
+        batch = driver.pr_batch()
+        for number, _left in opened:
+            got = batch.state(str(driver.root), number)
+            if got == "CLOSED":
+                out[number] = "closed"
+            elif got == "MERGED":
+                out[number] = "merged"
+    except Exception:  # noqa: BLE001
+        return {}
+    return out
+
+
 def stop_word(driver) -> str | None:
     """Why the hold must not go on: `STOP flag` (the home's STOP file, which the container copies from the Volume: the owner's stop, or the cap
     of finish mode), `kill switch`, or None. The STOP flag and the kill switch win over every hold."""
@@ -174,6 +197,7 @@ def hold_for_veto(driver, cap_s=HOLD_CAP_S, poll_s=HOLD_POLL_S, veto_file="STOP-
     container's own end less KILL_SLACK_S, or at once on a STOP flag, the kill switch or the owner's veto file. One line when the hold begins and one
     when it ends. Returns how many times the merge step was asked. Never raises."""
     asked, tried, began, said = 0, set(), driver.mono(), False
+    seen, gone, looked = {}, {}, None  # windows seen open (number -> end), pull requests found not open, the last look at GitHub
     try:
         end_at = began + cap_s
         deadline = getattr(driver, "_slice_deadline", None)
@@ -184,6 +208,14 @@ def hold_for_veto(driver, cap_s=HOLD_CAP_S, poll_s=HOLD_POLL_S, veto_file="STOP-
             waits = driver._merge_waits()
             why = stop_word(driver)
             opened = open_windows(waits, driver.now())
+            veto = [n for n, at in seen.items() if str(n) not in waits and at > driver.now()]  # the entry left the file before its end: withdrawn
+            for n in veto:
+                seen.pop(n)
+            seen.update({n: float(waits[str(n)]["at"]) for n, _left in opened})
+            if opened and (looked is None or driver.mono() - looked >= CLOSED_LOOK_S):
+                looked = driver.mono()
+                gone.update(gone_windows(driver, opened))
+            opened = [w for w in opened if w[0] not in gone]
             if opened:
                 pid = opened[0][0]
             if why is not None or (Path(driver.root) / veto_file).exists():
@@ -191,6 +223,15 @@ def hold_for_veto(driver, cap_s=HOLD_CAP_S, poll_s=HOLD_POLL_S, veto_file="STOP-
                     driver.out(LINE_STOP.format(why=why or "the veto file", n=pid))
                 return asked
             due = due_windows(waits, driver.now(), tried)
+            if due:  # Q-1906: a window that ended for a pull request that is merged or closed has nothing to finish: drop its entry, no merge ask
+                stale = gone_windows(driver, [(int(k[0]), 0) for k in due])
+                for n, word in sorted(stale.items()):
+                    tried.update(k for k in due if int(k[0]) == n)
+                    waits.pop(str(n), None)
+                    driver.out(LINE_STALE.format(n=n, word=word))
+                if stale:
+                    driver._write_json(MERGE_WAITS_FILE, waits)
+                    due = [k for k in due if int(k[0]) not in stale]
             if due:
                 tried.update(due)
                 pid = int(due[0][0])
@@ -199,8 +240,14 @@ def hold_for_veto(driver, cap_s=HOLD_CAP_S, poll_s=HOLD_POLL_S, veto_file="STOP-
                 asked += 1
                 continue
             if not opened:
-                if said:
-                    driver.out(LINE_DONE.format(held=int(driver.mono() - began)))
+                held = int(driver.mono() - began)
+                if gone:  # the pull request is closed (or merged by hand): the window has nothing left to finish
+                    n = sorted(gone)[0]
+                    driver.out(LINE_CLOSED.format(n=n, word=gone[n], held=held))
+                elif veto:
+                    driver.out(LINE_VETO.format(n=veto[0], held=held))
+                elif said:
+                    driver.out(LINE_DONE.format(held=held))
                 return asked
             if driver.mono() >= end_at:
                 driver.out(LINE_CAP.format(cap=int(driver.mono() - began), n=pid, why="the cap of 15 minutes" if cap_s >= HOLD_CAP_S and end_at == began + cap_s else "the container's own end is near"))

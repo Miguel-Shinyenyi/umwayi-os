@@ -142,12 +142,13 @@ class PlansNothingTests(ReadyCase):
         self.assertEqual(self.states(goal), ["in review", "in review", "queued", "queued"])
         self.assertEqual(self.calls, [])
 
-    def test_a_plan_that_waits_calls_nothing(self):
+    def test_a_plan_that_waits_does_not_stop_the_next_plan(self):
+        # n19 (Q-1864): planning goes on while a pull request is open, up to the cap of 3, so a waiting plan no longer holds the next one
         goal = self.g_ready(1)
         self.g_start(1)
         self.task_row()
         self.run_loop(goal)
-        self.assertEqual(self.calls, [])
+        self.assertEqual(self.calls, [("claude-guide", 20, "", "")])
 
     def test_the_kill_switch_starts_no_planning(self):
         goal = self.g_ready(1)

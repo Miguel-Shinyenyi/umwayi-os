@@ -6,6 +6,7 @@ repository is never written (its bytes are compared)."""
 import hashlib
 import os
 import unittest
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest import mock
@@ -17,7 +18,7 @@ from umwayi import amend, goalrun as gr, roleseats, rules
 from umwayi.rules import ASK, NO, YES
 
 REPO = Path(__file__).resolve().parents[1]
-TODAY = "2026-12-26"
+TODAY = date.today().isoformat()  # n22: a Yes rule lapses 60 days after its day (amend.AUTO_REVIEW_DAYS), so the test day is the real day
 A, B = "a" * 16, "b" * 16
 
 

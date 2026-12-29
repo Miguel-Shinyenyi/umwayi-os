@@ -4221,6 +4221,12 @@ class Driver:
             self.__dict__["_closed_said"] = set()  # one line for each closed pull request and pass
             pulls = self.loop_pulls(state, say=True)  # H-06: a closed pull request is passed over, one line for each
             asked, waits = self._merge_asked(), self._merge_waits()
+            if waits:  # Q-1906: an entry of a pull request that is merged or closed is dropped, so the file does not carry it across slices
+                dead = slicehold.gone_windows(self, [(int(n), 0) for n in waits if str(n).isdigit()])
+                if dead:
+                    for n in dead:
+                        waits.pop(str(n), None)
+                    self._write_json(MERGE_WAITS, waits)
             for (goal, task), number in sorted(pulls.items(), key=lambda kv: (kv[1] not in prio, kv[1])):
                 try:
                     if task is None:

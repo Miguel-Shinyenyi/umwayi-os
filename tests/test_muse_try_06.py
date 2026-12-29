@@ -2514,15 +2514,15 @@ class Q0554Step3Tests(loop_all.AllCase):
         open_ids = [r.id for r in taskqueue.open_tasks(self.root)]
         self.assertIn(ids[-1], open_ids)
 
-    def test_an_open_pull_request_stops_extra_plans_but_keeps_one(self):
+    def test_an_open_pull_request_does_not_stop_extra_plans_up_to_the_cap(self):  # Q-1864: planning writes no pull request
         goal = self.idle_goal()
         for i in range(3):
             self.add_row(f"Small piece of work number {i}", "in deploy/driver.py")
         self.open_prs = [7]
         self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(3), lane="plan"), 0, self.err)
         new = [g for g in gs.list_goals(self.root) if g != goal]
-        self.assertEqual(len(new), 1)
-        self.assertEqual(len(self.waiting_plans()), 1)
+        self.assertEqual(len(new), 3)
+        self.assertEqual(len(self.waiting_plans()), 3)
 
     def test_module_heading_scopes_the_rows(self):
         goal = self.idle_goal()
@@ -2707,7 +2707,7 @@ class Q0554RepairOwnerWaitTests(loop_all.AllCase):
         self.assertTrue(all(skipped not in t for t in texts), texts)
         self.assertIn(skipped, [r.id for r in taskqueue.open_tasks(self.root)])
 
-    def test_with_a_pull_request_open_the_keep_makes_one_plan_and_the_fill_stops(self):
+    def test_with_a_pull_request_open_the_keep_and_the_fill_go_on_planning(self):  # Q-1864
         goal = self.g_ready(1)
         waiting = self.g_start(1)
         self.send_to_owner(waiting)
@@ -2716,7 +2716,7 @@ class Q0554RepairOwnerWaitTests(loop_all.AllCase):
         self.open_prs = [7]
         self.assertEqual(self.run_plans(goalloop.ALL, 2, self.plan_scripts(3), lane="plan"), 0, self.err)
         new = [g for g in gs.list_goals(self.root) if g not in (goal, waiting)]
-        self.assertEqual(len(new), 1)
+        self.assertEqual(len(new), 2)  # one goal is runnable already: the cap of 3 leaves two
 
 
 from tests.goal import runsupport as rs13

@@ -46,9 +46,9 @@ class BuiltTableTests(unittest.TestCase):
 class ArgvTests(unittest.TestCase):
     def test_a_codex_reader_resumes_and_a_builder_starts_fresh_with_a_sandbox_word(self):  # G-0398 (Q-1164)
         reader = routeplatform.exec_argv("codex", "/x/codex", "P", UUID1, True, write=False)
-        self.assertEqual(reader, ["/x/codex", "exec", "resume", "--skip-git-repo-check", "--json", UUID1, "P"])
+        self.assertEqual(reader, ["/x/codex", "exec", "resume", "-c", 'approval_policy="never"', "--skip-git-repo-check", "--json", UUID1, "P"])
         first = routeplatform.exec_argv("codex", "/x/codex", "P", None, False, write=False)
-        self.assertEqual(first, ["/x/codex", "exec", "--skip-git-repo-check", "--json", "--color", "never", "-s", "read-only", "P"])
+        self.assertEqual(first, ["/x/codex", "exec", "-c", 'approval_policy="never"', "--skip-git-repo-check", "--json", "--color", "never", "-s", "read-only", "P"])
         builder = routeplatform.exec_argv("codex", "/x/codex", "P", UUID1, True, write=True)
         self.assertEqual(builder[-3:], ["-s", "workspace-write", "P"])
         self.assertNotIn("resume", builder)

@@ -8002,6 +8002,21 @@ class _FixRun(_Run):
         return sum(1 for e in self.read_fix_events() if isinstance(e, dict) and e.get("kind") == goallog.FREE_RESTART_KIND
                    and isinstance(e.get("data"), dict) and e["data"].get("cause") == "already_done")
 
+    def already_done_again_unproven(self):
+        """N-21 (Q-1904, e2e54 G-M0206 T-02: three free already_done tries, then three counted, six builder runs for a task whose files were never on
+        main): True when the task already ended once with already_done (one free restart of that cause is logged), its listed files are NOT on main
+        and its branch holds no commit past the task's base. The claim is then unproven twice, so this try counts at once. False when a fact cannot
+        be read (the bound of N-12 and G-0710a stays) or when the work is on main or on the branch. Never raises."""
+        try:
+            if self.already_done_free_runs() < 1 or self.satisfied_on_main():
+                return False
+            base = getattr(self, "base", None) or ((self.t.get("base") or "") if isinstance(getattr(self, "t", None), dict) else "")
+            if not base:
+                return False
+            return GIT.count_ahead(self.root, self.worktree, base) < 1
+        except Exception:  # noqa: BLE001  a doubt keeps the free bound
+            return False
+
     def satisfied_on_main(self):
         """G-0716r (E42-04, e2e42 G-M0139 T-01: the third already_done try counted and the task ended fix_cap, though every file was in main and every
         check passed): True when the claim of a satisfied task is proven for a close: every plain file the task lists is in the tip of main, no folder
@@ -8207,7 +8222,8 @@ class _FixRun(_Run):
         if (self.fix_started and new == "failed" and not self.try_done and getattr(self, "satisfied_swap", False)
                 and self.origin[0] == "failed" and self.origin[1] in gp.REASONS["failed"]
                 and next((d.get("word") for name, d in kw.get("facts") or () if name == "cause"), None) == "already_done"
-                and ((self.satisfied_runs() < SATISFIED_FREE and self.already_done_free_runs() < ALREADY_DONE_FREE)  # G-0710a: also bounded over the whole life
+                and ((self.satisfied_runs() < SATISFIED_FREE and self.already_done_free_runs() < ALREADY_DONE_FREE  # G-0710a: also bounded over the whole life
+                      and not self.already_done_again_unproven())  # N-21 (Q-1904): a second already_done, files off main, no work on the branch: counted
                      or self.satisfied_on_main())):  # G-0716r (E42-04): files on main and checks passed: no bound, the loop closes it (`goal.close_satisfied`)
             # G-0687c (R1-05): the builder found the task satisfied (its files are there and every check that umwayi can run passes). No
             # builder is at fault, so this try is not counted and the task keeps its state. Bounded: the failed outcomes of the task that

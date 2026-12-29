@@ -32,10 +32,10 @@ class PassLine(Base):
         self.assertNotIn("took", lines[0])
         wants.assert_not_called()
 
-    def test_an_open_pull_request_and_a_failed_plan_are_named(self):
+    def test_an_unreadable_pull_request_list_and_a_failed_plan_are_named(self):
         fill(self.root, self.when, 2)
-        lines, _w = self.run_fill(pr_open=True)
-        self.assertIn("a pull request is open", lines[0])
+        lines, _w = self.run_fill(pr_open=None)  # Q-1864: an open pull request no longer holds planning (tests/test_n19_plan_while_pr_open.py)
+        self.assertIn("the pull requests could not be read", lines[0])
         lines, _w = self.run_fill(plan_misses=2)
         self.assertIn("a plan failed lately", lines[0])
 

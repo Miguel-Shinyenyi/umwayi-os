@@ -9,6 +9,7 @@ import os
 import re
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
@@ -18,7 +19,7 @@ from umwayi import amend, rules
 from umwayi.rules import ASK, NO, YES
 
 REPO = Path(__file__).resolve().parents[1]
-TODAY = "2026-12-26"
+TODAY = date.today().isoformat()  # n22: a Yes rule lapses 60 days after its day (amend.AUTO_REVIEW_DAYS), so the test day is the real day
 ROOT_RULES = """rules:
   - id: oc-read
     title: OpenCode may read and search

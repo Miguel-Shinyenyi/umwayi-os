@@ -8,6 +8,7 @@ Fakes only: a fake clock, no real sleep, no network, no helper.
 """
 import json
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -32,6 +33,8 @@ class Case(unittest.TestCase):
         d._slice_deadline = deadline
         d.root.mkdir(parents=True, exist_ok=True)
         self.merges = []
+        self.states = {}  # N-17: pull request number -> OPEN, CLOSED or MERGED, as the GitHub list says (no real gh call)
+        d.__dict__["_pr_batch"] = types.SimpleNamespace(state=lambda root, n: self.states.get(n, "OPEN"))
         return d
 
     def history(self, d, *secs):
@@ -204,6 +207,58 @@ class HoldTests(Case):
         d.merge_judged = lambda *a, **k: calls.append(1) or 0  # the step refused and left the entry
         d.veto_hold()
         self.assertEqual(len(calls), 1)
+
+    def test_a_veto_that_withdraws_the_window_releases_the_hold_with_its_reason(self):
+        """N-17 (G-0421 note 2a): the panel or the owner takes the accepted pull request out of `merge-wait.json` before the window ends."""
+        d = self.make()
+        self.merge_step(d)
+        self.open_window(d, seconds=600)
+        real = d.sleep
+        d.sleep = lambda s: (real(s), d._write_json(driver.MERGE_WAITS, {}) if self.clock[0] >= 20 else None)[0]
+        self.assertEqual(d.veto_hold(), 0)
+        self.assertEqual(self.merges, [])
+        self.assertLess(self.clock[0], 40)
+        released = [l for l in self.said if l.startswith("Slice end released")]
+        self.assertEqual(len(released), 1, self.said)
+        self.assertIn("veto", released[0])
+        self.assertIn("#601", released[0])
+        self.assertNotIn("no pull request is inside its veto window any more", released[0])
+
+    def test_a_window_that_ends_and_is_finished_is_no_veto(self):
+        d = self.make()
+        self.merge_step(d)
+        self.open_window(d, seconds=30)
+        d.veto_hold()
+        self.assertEqual(len(self.merges), 1)
+        self.assertFalse(any("veto, the veto window" in l for l in self.said), self.said)
+
+    def test_a_pull_request_that_is_closed_in_the_window_releases_the_hold_with_its_reason(self):
+        """N-17 (G-0421 note 2b): the accepted pull request is closed while its window is open: nothing is left to merge."""
+        d = self.make()
+        self.merge_step(d)
+        self.open_window(d, seconds=600)
+        real = d.sleep
+
+        def sleep(s):
+            real(s)
+            if self.clock[0] >= 20:
+                self.states[601] = "CLOSED"
+        d.sleep = sleep
+        self.assertEqual(d.veto_hold(), 0)
+        self.assertEqual(self.merges, [])
+        self.assertLess(self.clock[0], 60)
+        released = [l for l in self.said if l.startswith("Slice end released")]
+        self.assertEqual(len(released), 1, self.said)
+        self.assertIn("pull request #601 is closed", released[0])
+
+    def test_a_pull_request_that_is_open_or_unreadable_keeps_the_hold(self):
+        d = self.make()
+        self.merge_step(d)
+        self.open_window(d, seconds=60)
+        self.states[601] = None  # GitHub could not be asked: fail open
+        d.veto_hold()
+        self.assertEqual(len(self.merges), 1)
+        self.assertGreaterEqual(self.merges[0][1], 60)
 
 
 class HistoryCeilingTests(unittest.TestCase):

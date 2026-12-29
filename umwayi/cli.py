@@ -792,6 +792,9 @@ def _cmd_check(args, out) -> int:
             pass
     if args.json:
         data = decision.to_dict()
+        if isinstance(data.get("reason"), str):  # N20 (Q-1623, Q-1492): the hook's deny text reaches the model through the OpenCode plugin; scrub it first
+            from umwayi import scribe
+            data["reason"] = scribe.scrub_message(data["reason"], limit=2000)
         data["logged"] = logged
         data["kill_switch"] = kill_state  # always there: off, on or unknown
         out.write(json.dumps(data, indent=2) + "\n")
