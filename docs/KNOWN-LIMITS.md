@@ -4997,6 +4997,10 @@ twelve letters is still accepted, because that open shape was kept so old entrie
 
 The one fix try with the allowed form (the Read and Grep tools) applies when a No rule refused a read-only shell call of action type tool_bash or tool_shell, not a chain rule. A No block of another shell type, such as Kiro's tool_execute_bash, still parks the task as needs owner (ask) exactly as before, because the allowed form of goalfix.block_form names the Read and Grep tools only for tool_bash and tool_shell. A second refusal parks the task only when it is the same call, the same fixed words; a different refused call keeps the ordinary counted fix-try path.
 
+### 578. The generated docs and the CI map stay stale until a separate regenerate commit runs
+
+This task adds tests/test_enforce_audit_planned.py and two docs-parts files, and none of the generated files. Until a separate regenerate commit runs, tests/test_ci_map.py fails because the new test file has no entry in tools/ci_map.json and is in no shard of tools/ci_shards.json, and the generated-docs check of tests/test_docs.py fails because docs/status-log.md and docs/KNOWN-LIMITS.md do not yet hold the new parts and the limits part has no number yet. The rebuild runs python -m tools.ci_map update, python -m tools.ci_shards assign-missing and the goal docs build, which also writes the number into the limits part. The builder may not change those files: tools/ is watched and the generated docs are protected in this task. The goal run's own merge step makes the regenerate commit, as it did for G-M0196.
+
 ## auditor-row-title
 
 ### 577. Audit rows show one cause or reason for each failed task
