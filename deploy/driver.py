@@ -2088,6 +2088,7 @@ class Driver:
         self._loop_total += loop_s  # G-0705e: the loop time the lane lines are counted against
         panel_from = self.mono()
         self._slice_why = result.reason  # G-0468: `queue_turn` reads how the loop ended
+        self.ready_at_slice_end()  # N29 (E56-12): a draft the last loop pass opened is marked ready here, before the panel waits on its checks
         self._timed("seats", self.seat_summary)  # G-0556: `_queued_before` (read before the loop, G-0666a) is what the restart is told from; Q-1441: timed
         self._timed("review wait", self.review_wait)  # the review lane of this slice ends before the steps after it: never two at once
         self._timed("clip", self.make_clip)
@@ -2107,6 +2108,7 @@ class Driver:
             self._loop_total += loop_s
             panel_from = self.mono()
             self._slice_why = result.reason
+            self.ready_at_slice_end()  # N29: the same after a loop that was started again
             self._timed("review wait", self.review_wait)
             self.panel_steps(loop_s, panel_from, again)
             self.tell(before)  # G-0618: the same order after a restart; a message already sent is not sent again (its key is kept)
@@ -4135,8 +4137,23 @@ class Driver:
                 said = self.mono()
                 self.out(f"Project {self.p.id}: still waiting for the checks of pull request #{number}, {int(said - begun)} s so far, "
                          f"up to {int(max(0, stop - CI_WAIT_MARGIN_S - said))} s more.")
-        self.out(f"Project {self.p.id}: the checks of pull request #{number} still run after {int(self.mono() - begun)} s.")
+        if self.pr_draft(number):  # N29 (E56-12): a draft runs no check
+            self.out(self.draft_line(number).split(" It is passed")[0] + f" ({int(self.mono() - begun)} s waited).")
+        else:
+            self.out(f"Project {self.p.id}: the checks of pull request #{number} still run after {int(self.mono() - begun)} s.")
         return True
+
+    def pr_draft(self, number) -> bool:
+        """N29 (E56-12): True when GitHub says the pull request is an open draft. False when not, or when it cannot be told."""
+        try:
+            return self.pr_batch().is_draft(str(self.root), number) is True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def draft_line(self, number) -> str:
+        """N29 (E56-12, e2e56 #608): a draft runs no check, so `the checks still run` was false. It is passed over like a pull request in CI."""
+        return (f"Project {self.p.id}: pull request #{number} is a draft, its checks are skipped until it is marked ready. It is passed over for now "
+                "and looked at again after the next slice; other work goes on.")
 
     def checks_still_run(self, number, running=None) -> bool:
         """The owner, 2026-12-12: CI takes long, and it is watched in the background while other tasks are built. True
@@ -4146,7 +4163,8 @@ class Driver:
         here: the step after it reads it again and says what is wrong."""
         try:
             if (running or self.pr_batch().ci_running)(str(self.root), number) is True and self.wait_for_checks(number, running):
-                self.out(f"Project {self.p.id}: the checks of pull request #{number} still run. It is passed over for now "
+                self.out(self.draft_line(number) if self.pr_draft(number) else
+                         f"Project {self.p.id}: the checks of pull request #{number} still run. It is passed over for now "
                          "and looked at again after the next slice; other work goes on."
                          + (" The panel merges it when the checks pass." if __import__("umwayi.panelbackup", fromlist=["x"]).shadow_on(self.root) else ""))  # G-0687c (R3-19)
                 try:  # G-0501: the loop is not interrupted again for this head in this slice
@@ -4543,6 +4561,26 @@ class Driver:
             return freed
         except Exception:  # noqa: BLE001
             return []
+
+    def ready_at_slice_end(self, ready=None) -> int:
+        """N29 (E56-12, Q-1926): after the loops ended, a draft pull request the run opened in the last pass is marked ready, once, so that CI
+        starts (`goalloop.ready_at_end`: it waits for the skipped draft runs, asks the `goal_publish` rule, says one line). Never raises; the
+        wait stops before the slice deadline. Returns how many were marked."""
+        try:
+            if self.stop_asked():
+                return 0
+            from umwayi import goalloop
+            wait_s = goalloop.READY_END_WAIT_S
+            left = self.deadline_left()
+            if left is not None:
+                wait_s = max(0, min(wait_s, left - CI_WAIT_MARGIN_S))
+            if ready is not None:
+                return ready(wait_s)
+            from umwayi import goal as gl
+            ctx = gl.make_ctx(self.root, out=self.out, err=self.out, now=int(self.now()))
+            return goalloop.ready_at_end(ctx, sleep=self.sleep, mono=self.mono, wait_s=wait_s)
+        except Exception:  # noqa: BLE001  the end steps of the slice still run
+            return 0
 
     def publish_after_merge(self, number, publish=None) -> object:
         """G-0721a (owner order 2026-12-28, e2e 48: after the merge of 590 task T-01 of G-M0170 stayed in review for the 13 minutes left, because no

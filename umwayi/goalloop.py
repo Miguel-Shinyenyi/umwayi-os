@@ -2197,6 +2197,66 @@ def _mark_ready(ctx, st):
                  "look at it yourself.")
 
 
+READY_END_WAIT_S = 240  # N29 (E56-12): the most the slice end waits for the skipped draft runs of a pull request to finish
+READY_END_LOOK_S = 10
+
+
+def ready_at_end(ctx, *, sleep=time.sleep, mono=time.monotonic, wait_s=READY_END_WAIT_S, look_s=READY_END_LOOK_S) -> int:
+    """N29 (E56-12, Q-1926): the end step that marks a draft ready when no loop pass is left to do it. e2e56 opened #608 in the last pass, every
+    loop was asked to end, and nothing ran `_mark_ready` again: the draft held the one slot for ever with every CI job skipped. As a merge queue
+    waits for its required checks before it acts, the step waits (at most `wait_s`) for the skipped draft runs to end, because a push and the
+    ready mark together get the real run cancelled by the skipped one. It asks `goalpr.mark_ready` (or `goalcombine.mark_goal_ready`), so
+    the `goal_publish` rule is asked as in a loop pass. Only the open pull requests the logbook says umwayi opened for a task in review, only
+    while they are drafts, once each (the logbook says `tried`). One line each. Returns how many were marked. Never merges."""
+    if kill.stopped(kill.state(ctx.root)):
+        return 0
+    repo = goalpush.origin_repo(ctx.root)
+    if not repo:
+        return 0
+    try:
+        mine = [m for m in goalci._published(ctx) if not goalpr.ready_tried(ctx.root, m[0], m[1], m[2])]
+        open_now = goalpr.open_numbers(repo)
+    except (UmwayiError, OSError):
+        return 0
+    todo = {}  # number -> (goal, task, is the goal pull request of a combined goal, branch)
+    for goal, task, number, branch in mine:
+        if number in (open_now or ()) and number not in todo:
+            whole = _is_goal_entry(ctx, (goal, task, number, branch))
+            todo[number] = (goal, task, whole, goalcombine.branch(goal) if whole else branch)
+    begun, marked = mono(), 0
+    while todo:
+        for number, (goal, task, whole, branch) in sorted(todo.items()):
+            if goalpr.is_draft(repo, number, branch) is not True:
+                todo.pop(number)  # ready already, closed, merged or not readable: not this step's
+                continue
+            try:
+                word = (goalcombine.mark_goal_ready(ctx.root, goal, number, repo, when=ctx.when) if whole
+                        else goalpr.mark_ready(ctx.root, goal, task, repo, number, when=ctx.when))
+            except (UmwayiError, OSError):
+                todo.pop(number)
+                ctx.warn(f"Ready at slice end: pull request #{number} stays a draft: a record could not be written or read.")
+                continue
+            if word == "waits":
+                continue
+            todo.pop(number)
+            if word == "marked":
+                marked += 1
+                ctx.say(f"Ready at slice end: pull request #{number} was marked ready after {int(mono() - begun)} s, when its skipped draft runs had "
+                        "ended and no loop pass was left, so that CI starts. " + gl._who_merges(ctx, "Only you merge it."))
+            elif word in ("no", "ask", "unlogged"):
+                ctx.warn(f"Ready at slice end: the goal_publish rule did not say Yes ({word}), so pull request #{number} stays a draft.")
+            elif word in ("failed", "unrecorded"):
+                ctx.warn(f"Ready at slice end: marking pull request #{number} ready was tried and not confirmed ({word}). It is not tried again; "
+                         "look at it yourself.")
+        if not todo or mono() - begun + look_s > wait_s:
+            break
+        sleep(look_s)
+    for number in sorted(todo):
+        ctx.warn(f"Ready at slice end: pull request #{number} is still a draft after {int(mono() - begun)} s: its draft runs did not end. "
+                 "It is looked at again at the next slice end.")
+    return marked
+
+
 EMPTY_CAUSE_WORDS = {
     "nothing_built": "the builder changed no file of the task and a file the task has to make is not there (no file)",
     "already_done": "the builder changed no file of the task and every file it lists was already there (no change)",
