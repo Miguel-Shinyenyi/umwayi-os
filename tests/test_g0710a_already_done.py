@@ -49,7 +49,8 @@ class Bound(Idle):
                     break
         kinds = self.kinds(goal)
         self.assertEqual(self.task_state(goal), ("needs owner", "fix_cap"), kinds)
-        self.assertEqual(kinds.count((goallog.FREE_RESTART_KIND, "already_done")), gr.ALREADY_DONE_FREE, kinds)
+        # N-21 (Q-1904): the files are not on main and the branch holds no work, so the second answer counts: one free restart, not ALREADY_DONE_FREE
+        self.assertEqual(kinds.count((goallog.FREE_RESTART_KIND, "already_done")), 1, kinds)
         self.assertEqual(gf.last_cause(self.events(goal)), "already_done", kinds)
 
     def test_e38_13_a_fix_try_event_does_not_reset_the_count(self):
@@ -58,10 +59,10 @@ class Bound(Idle):
             self.idle_try(goal)
             self.idle_try(goal)
             run = gr._FixRun(self.env, goal, T1)
-            self.assertEqual(run.already_done_free_runs(), 2)
+            self.assertEqual(run.already_done_free_runs(), 1)  # N-21: the second answer counted
             run.record_event(gf.FIX_TRY_KIND, {"try_n": 1, "result": "failed", "cause": "check_unclear"})
             self.assertEqual(run.free_restart_streak(), 0)
-            self.assertEqual(run.already_done_free_runs(), 2)
+            self.assertEqual(run.already_done_free_runs(), 1)
 
 
 class Untrusted(Idle):

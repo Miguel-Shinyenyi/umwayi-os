@@ -3639,6 +3639,13 @@ def publish(ctx, goal, task, repo, own_only=False):
         return _publish_checked(ctx, goal, task, repo, own_only)[0]
 
 
+_OUTSIDE_SAID = {}  # N-21 (Q-1902): (root, goal, task) -> (holder, the outside list) of the last wait line said, so one open pull request is said once
+
+
+def root_key(ctx):
+    return getattr(ctx, "root", "")
+
+
 def _publish_checked(ctx, goal, task, repo, own_only):
     """`publish` after its usage checks. Returns (code, the word of the push, or None when no push ran)."""
     from umwayi import goalpr, goalpush  # late: the other goal commands load nothing of the push
@@ -3660,10 +3667,15 @@ def _publish_checked(ctx, goal, task, repo, own_only):
         # own pull request is open already opens nothing new, so its fix is pushed whatever else is open
         outside = outside_open if own is None or own not in busy else ()
         free, holder, _why = goalpr.slot(ctx.root, repo, goal, own=() if own is None else (own,), busy=busy, outside=outside)
+        if free:
+            _OUTSIDE_SAID.pop((str(root_key(ctx)), goal, task), None)  # N-21 (Q-1902): the slot is free, so a later wait says its line again
         if not free and _why == "outside":
-            ctx.warn(f"{rules.ASK}: goal {goal} task {task} waits: pull request #{holder} from outside is open on {repo}, and "
-                     f"one pull request is open at a time, umwayi's and the outside builder's together. Nothing was pushed. "
-                     f"Publish again after it is merged or closed. {PUBLISH_NO_PR}")
+            seen = (holder, tuple(outside_open))  # N-21 (Q-1902: the same line five times in one slice): said once for the same open list; the publish is still tried each pass
+            if _OUTSIDE_SAID.get((str(root_key(ctx)), goal, task)) != seen:
+                _OUTSIDE_SAID[(str(root_key(ctx)), goal, task)] = seen
+                ctx.warn(f"{rules.ASK}: goal {goal} task {task} waits: pull request #{holder} from outside is open on {repo}, and "
+                         f"one pull request is open at a time, umwayi's and the outside builder's together. Nothing was pushed. "
+                         f"Publish again after it is merged or closed. {PUBLISH_NO_PR}")
             return ASK, None
         if not free:
             ctx.warn(f"{rules.ASK}: goal {goal} task {task} waits: pull request #{holder} is open on {repo}, and "
