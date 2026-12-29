@@ -47,6 +47,7 @@ the system date and the newest logbook date), so a clock set back never revives 
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import sys
@@ -2004,6 +2005,7 @@ def _next_runnable(ctx, first, skipped, halted=()):
                 # slice reads the same record, so none of them picks it: the task waits for the panel's allowance, as a failed unit waits for a reset.
                 which = "task"
             if which is None:
+                settle_pending_allowance(ctx, goal, task)  # Q-1901: a `not added yet` allowance is added at the start
                 return goal, task
             if (goal, task) not in skipped:
                 skipped.add((goal, task))
@@ -2149,13 +2151,21 @@ def _panel_renews(ctx) -> bool:
     return ctx.panel == "panel_answer" and budget.open_mode(ctx.root)
 
 
-def _cannot_start_now(ctx, goal, task):
+OWN_LEFTOVER_KINDS = ("folder", "registration", "task-branch")  # what the start of the task clears itself (`goalrun._Run.clear_own_leftover`, `park_leftover_branch`)
+
+
+def _cannot_start_now(ctx, goal, task, at_start=False):
     """G-0681f: a fixed word when the task would stop at once at its start (the worktree cap is met, or a worktree, branch or folder of it is left over and
-    there is no resume point), else None. Reads only; a read that fails says None, so the allowance is granted as before."""
+    there is no resume point), else None. Reads only; a read that fails says None, so the allowance is granted as before.
+    Q-1901 (e2e53 G-M0191 T-01: three yes answers, each `not added yet (leftover)`, and the task never built): `at_start` is True when the
+    loop is about to start the task. The start clears the task's own folder, registration and branch itself, so only another kind of leftover (or
+    the cap) still stops it then."""
     try:
         found = gg.leftover(ctx.root, goal, task)
         if any(kind == "cap" for kind, _text in found):
             return "worktree_cap"
+        if at_start:
+            found = [f for f in found if f[0] not in OWN_LEFTOVER_KINDS]
         if found and gr.resume_point(ctx.root, goal, task) is None:
             return "leftover"
     except Exception:  # noqa: BLE001
@@ -2167,13 +2177,14 @@ def _pending_path(ctx, goal, task):
     return gs.goal_dir(ctx.root, goal) / f"{gs._task_id(task)}.allowance-pending.json"
 
 
-def _pending_note(ctx, goal, task, on) -> bool:
+def _pending_note(ctx, goal, task, on, renew=False) -> bool:
     """Q-1446 (e2e36: `not added yet` was said and the later grant said nothing about it): a small file beside the task file marks the
-    `not added yet` line of this goal and task. `on` True writes it, False removes it and returns whether it was there. Never raises."""
+    `not added yet` line of this goal and task. `on` True writes it (Q-1901: with whether the panel's yes was a renewal, so the start that adds it later keeps that), False removes it and returns whether
+    it was there. Never raises."""
     try:
         path = _pending_path(ctx, goal, task)
         if on:
-            fsutil.atomic_write(path, b'{"pending": true}\n', 0o600)
+            fsutil.atomic_write(path, json.dumps({"pending": True, "renew": bool(renew)}).encode("utf-8") + b"\n", 0o600)
             return True
         found = path.exists()
         if found:
@@ -2186,7 +2197,7 @@ def _pending_note(ctx, goal, task, on) -> bool:
 LINE_ADDED_AFTER = "Allowance: goal %s task %s: the allowance that was not added yet is added now, because the task can start."
 
 
-def _grant_allowance(ctx, goal, task, prev_reason=None):
+def _grant_allowance(ctx, goal, task, prev_reason=None, renew=None, at_start=False):
     """Muse try 7, budget: the one allowance of a task answered yes with its budget spent.
 
     When spent is at or over the task budget and the task never got one, the task budget becomes spent plus the
@@ -2206,21 +2217,22 @@ def _grant_allowance(ctx, goal, task, prev_reason=None):
         return []
     if spent < budget:
         return []
-    if (gs.ALLOWANCE_UU_KEY in t or gs.ALLOWANCE_AT_KEY in t) and not _panel_renews(ctx):
+    renews = _panel_renews(ctx) if renew is None else renew
+    if (gs.ALLOWANCE_UU_KEY in t or gs.ALLOWANCE_AT_KEY in t) and not renews:
         day = t.get(gs.ALLOWANCE_AT_KEY, "")
         return [f"The task already got its one allowance on {day}. Raise its budget in the goal instead."]
     g = gs.read_goal(ctx.root, goal)
     if g.get("stopped") == "owner":
         return []
-    why = _cannot_start_now(ctx, goal, task)
+    why = _cannot_start_now(ctx, goal, task, at_start)
     if why:  # G-0681f (e2e33 C3: 120 UU added to tasks that then died at once as leftover): the allowance is one per task, so it waits for a start that can happen
-        _pending_note(ctx, goal, task, True)  # Q-1446: the grant that follows says so once
-        return [f"Allowance: goal {goal} task {task}: not added yet, the task cannot start now ({why}). It is added by the next yes, once the task can start."]
+        _pending_note(ctx, goal, task, True, renews)  # Q-1446: the grant that follows says so once; Q-1901: the next start adds it
+        return [f"Allowance: goal {goal} task {task}: not added yet, the task cannot start now ({why}). It is added at the next start, once the task can start."]
     goal_budget = g.get("goal_budget_uu")
     left = (goal_budget - _spent(ctx, goal)) if (isinstance(goal_budget, int) and not isinstance(goal_budget, bool)) else 0
     prior = t.get(gs.ALLOWANCE_UU_KEY)
     base = prior if isinstance(prior, int) and not isinstance(prior, bool) and prior >= 1 else budget  # G-0666a: a renewal is as large as the first allowance, not the raised budget
-    if left <= 0 and _panel_renews(ctx):
+    if left <= 0 and renews:
         left = base  # G-0666a: open mode does not hold a run to the goal budget either, so the panel's retry is not refused for it
     if left <= 0:
         return ["The goal budget is spent too."]
@@ -2245,6 +2257,38 @@ def _grant_allowance(ctx, goal, task, prev_reason=None):
     if added < budget:
         return [f"The goal budget has only {left} UU left, so the allowance is {left} UU.", grant_line]
     return [grant_line]
+
+
+def settle_pending_allowance(ctx, goal, task) -> bool:
+    """Q-1901 (e2e53 G-M0191 T-01 waited over 10 hours: the panel said yes three times, each yes said `not added yet (leftover)`, and the line promised
+    "the next yes" that nobody gives for a task that is queued): a start that finds the mark of a `not added yet` line (`T-NN.allowance-pending.json`)
+    adds the allowance now, once, when nothing but what the start clears itself still stops it (`_cannot_start_now` with `at_start`). Run by the
+    pick of the loop (`_next_runnable`) for the task it picked, under the goal lock as a yes is. The grant removes the mark, so a second start adds
+    nothing. A task with no mark, a task that is not queued, and any read or write that fails do nothing: the pick goes on as before. True when the
+    allowance was added."""
+    try:
+        path = _pending_path(ctx, goal, task)
+        if not path.exists():
+            return False
+        t = gs.read_task(ctx.root, goal, task)
+        if t.get("state") != "queued" or _cannot_start_now(ctx, goal, task, at_start=True):
+            return False
+        try:
+            renew = bool(json.loads(path.read_text(encoding="utf-8")).get("renew"))
+        except (OSError, ValueError, AttributeError):
+            renew = False
+        lock = gs.lock(ctx.root)
+        lock.__enter__()  # one try: a busy goal lock leaves the mark for the next pick, the pick never waits for it
+        try:
+            lines = _grant_allowance(ctx, goal, task, renew=renew, at_start=True)
+            _pending_note(ctx, goal, task, False)  # a grant that added nothing (no room, owner stop) must not be tried at every pick
+        finally:
+            lock.__exit__(None, None, None)
+        if lines:
+            ctx.say(*lines)
+        return any("UU added" in line for line in lines)
+    except Exception:  # noqa: BLE001  the pick never stops for a note about an allowance
+        return False
 
 
 LINE_NO_ROOM = ("Goal %s task %s: nothing is left of the task budget and no allowance was added, so a rerun would stop at once. "
