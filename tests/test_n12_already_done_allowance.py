@@ -53,6 +53,27 @@ class Q1901(cs.CmdCase):
             self.assertEqual(gs.read_task(self.root, self.goal, "T-01")["packet"]["budget_uu"], before)
             self.assertFalse(gl._pending_path(self.ctx(), self.goal, "T-01").exists())
 
+    def repeat_start(self, renew):
+        """N-17 (G-0421 note 4): a container cut after the grant but before the mark was removed starts again with the mark on the Volume."""
+        with self.own_branch_left():
+            self.assertIn("not added yet", self.panel_yes()[0])  # the real yes writes the mark
+            gs.change_state(self.root, self.goal, "T-01", "queued", "answered", when=self.when, now=self.clock())
+            self.assertTrue(gl.settle_pending_allowance(self.ctx(), self.goal, "T-01"))
+            once = gs.read_task(self.root, self.goal, "T-01")
+            grants = list(gs.read_goal(self.root, self.goal).get(gs.ALLOWANCES_KEY, []))
+            self.assertEqual(len(grants), 1)
+            gl._pending_note(self.ctx(), self.goal, "T-01", True, renew)  # the cut: the mark is back
+            self.assertFalse(gl.settle_pending_allowance(self.ctx(), self.goal, "T-01"), "the repeated start adds nothing")
+            self.assertEqual(gs.read_task(self.root, self.goal, "T-01")["packet"]["budget_uu"], once["packet"]["budget_uu"])
+            self.assertEqual(gs.read_goal(self.root, self.goal).get(gs.ALLOWANCES_KEY, []), grants)
+            self.assertFalse(gl._pending_path(self.ctx(), self.goal, "T-01").exists(), "the stale mark is removed")
+
+    def test_a_start_that_repeats_after_a_cut_adds_the_allowance_once(self):
+        self.repeat_start(False)
+
+    def test_a_renewal_start_that_repeats_after_a_cut_adds_the_allowance_once(self):
+        self.repeat_start(True)
+
     def test_another_kind_of_leftover_keeps_the_allowance_waiting(self):
         other = mock.patch.object(gl.gg, "leftover", lambda root, goal, task=None: [("unlisted", "/x/y")])
         with other:
@@ -128,6 +149,33 @@ class Q1858(unittest.TestCase):
         self.run.fix_started = True
         git(self.wt, "reset", "-q", "--hard", self.base)
         self.assertFalse(self.go())
+
+    def counted(self, swap, cause, reason, bounds_used):
+        """The real `_FixRun.move` for a fix try that ends `failed` with `cause`; True when it was counted (one `fix_try` event)."""
+        run = gr._FixRun.__new__(gr._FixRun)
+        run.__dict__.update(fix_started=True, try_done=False, origin=("failed", "empty"), blocked_failed=False, no_change_swap=False,
+                            satisfied_swap=swap, repair=False, capped=False, goal="G-0001", task="T-01", try_n=1)
+        events = [{"kind": "state", "data": {"from": "running", "to": "failed", "reason": "empty", "recovered": False}}] * bounds_used
+        run.read_fix_events = lambda: events
+        run.record_event, run.note_failed_try, run.say = mock.Mock(), mock.Mock(), mock.Mock()
+        run.stamp_builder = lambda d: d
+        run.queue_gap = run.close_failed_row = lambda *a: None
+        run.satisfied_on_main = lambda: False  # the files are NOT on main
+        with mock.patch.object(gr._Run, "move", return_value="moved"):
+            gr._FixRun.move(run, "failed", reason, facts=[("cause", {"word": cause})])
+        return run.record_event.call_count == 1
+
+    def test_work_off_main_with_an_already_done_answer_still_counts_when_it_is_a_real_failure(self):
+        """N-17 (G-0421 note 3). `_FixRun.move` is the one place a try is counted. The branch holds work that main does not hold."""
+        self.assertTrue(self.counted(True, "already_done", "empty", gr.SATISFIED_FREE), "the free bound is spent: the try counts")
+        self.assertTrue(self.counted(False, "already_done_untrusted", "outcome", 0), "an untrusted claim (a check failed last) counts")
+        self.assertTrue(self.counted(True, "tests", "tests", 0), "the swap flag left by the publish path frees only the cause already_done")
+        self.assertFalse(self.counted(True, "already_done", "empty", 0), "control: the free try the new path relies on is still free")
+
+    def test_a_claim_after_a_failed_check_is_not_published_though_the_branch_holds_work(self):
+        self.run.claim_untrusted = lambda: True
+        self.assertFalse(self.go())
+        self.assertEqual(self.said, [])
 
     def test_a_missing_own_part_keeps_the_old_end(self):
         self.run.own = ("docs-parts/status-log/x.md",)
