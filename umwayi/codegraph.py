@@ -12,7 +12,11 @@ Fields added to a Python file entry of the map:
   imported_by  tracked non test files that import this file, sorted
   tested_by    tracked test files that import this file, sorted
   entry        true when the file has an `if __name__ == "__main__"` block or is a `__main__.py`
-Top level of the record: log_index [[fixed_prefix, "path:line"], ...] for fixed log lines (see LOG_CALLS and LINE_), and flow
+A def with no docstring gets its name as words, then the first CALL_NAMES names it calls (a weak "calls x" alone is gone).
+Parse results also hold `calls` {qualified def: called names}, `where` {qualified def: line} and `data` [[path, mode, def]] for
+the string constants that name a .json, .jsonl or .md file (mode w, r, rw or ref); they feed the three top level keys below.
+Top level of the record: callgraph (`callgraph`: who calls which def, by name inside the repo, capped), data_files (`data_files`:
+the state files the code writes and reads), flow["phases"] (`phases`: the ordered run phases and the def that owns each), log_index [[fixed_prefix, "path:line"], ...] for fixed log lines (see LOG_CALLS and LINE_), and flow
 {folder: {"core": [...], "leaf": [...], "leaf_total": n}, "edges": {folder: {other_folder: count}}} for each top level folder that holds non test Python files (the hubs by
 imported_by count, and files nothing imports). The project's own files say which folders.
 """
@@ -35,6 +39,18 @@ SHOW_DEFS = 40
 LOG_NAMES = ("out", "say")  # a bare call
 LOG_CALLS = (("ctx", "say"), ("ctx", "warn"), ("ctx", "note"), ("st", "note"), ("self", "out"))  # object.method calls
 LINE_PREFIX = "LINE_"
+STATE_DIR = "." + "umwayi"  # the folder of a project's own state files, built from parts so no project path is written here
+STATE_PREFIX = STATE_DIR + "/"
+CALL_NAMES = 5  # names a def with no docstring says it calls
+CALLS_KEPT = 40  # called names kept per def for the call graph
+GRAPH_TARGETS = 4000  # defs that keep a callers list, the most called first
+GRAPH_CALLERS = 8  # callers kept per def
+GRAPH_AMBIGUOUS = 3  # a bare name that more than this many defs share is not followed (get, run, main)
+DATA_CAP = 300  # data files kept
+DATA_USERS = 6  # users kept per data file and mode
+_DATA = re.compile(r"[\w.\-/]{1,80}\.(?:json|jsonl|md)\Z")
+_WRITE_WORDS = ("write", "save", "dump", "atomic", "touch", "o_wronly", "o_append", "o_creat")
+_READ_WORDS = ("read", "load", "exists", "is_file", "stat", "o_rdonly")
 
 _TAG = re.compile(r"^\s*(?:E2E\s+\d+|[A-Z]{1,3}-?\d+(?:\.\d+)?[a-z]?\d?)(?:\s+step\s+\d+)?(?=[\s:(,.\-]|$)(?:\s*\((?:[^()]|\([^)]*\))*\))?\s*[:,.\-]?\s*")
 _MARKS = ("#", "//", "<!--", "/*", "--")
@@ -72,8 +88,8 @@ def _cut(text, cap) -> str:
     return head.rstrip(" ,;:-")
 
 
-def _called(node, count=3) -> str:
-    """'calls a, b, c' from the first called names of a def with no docstring, in source order, or ''."""
+def _call_names(node, count=CALLS_KEPT) -> list:
+    """The names a def calls, in source order, no repeats, at most count."""
     seen = []
     for sub in sorted((n for n in ast.walk(node) if isinstance(n, ast.Call)), key=lambda n: (n.lineno, n.col_offset)):
         fn = sub.func
@@ -82,12 +98,29 @@ def _called(node, count=3) -> str:
             seen.append(name)
         if len(seen) == count:
             break
+    return seen
+
+
+def _called(node, count=CALL_NAMES) -> str:
+    """'calls a, b, c, d, e' from the first called names of a def with no docstring, in source order, or ''."""
+    seen = _call_names(node, count)
     return "calls " + ", ".join(seen) if seen else ""
 
 
+def _words(name) -> str:
+    """A def name as words: `_wait_for_checks` -> `wait for checks`, `parseHTTPLine` -> `parse HTTP Line`."""
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name.rsplit(".", 1)[-1])
+    return " ".join(w for w in spaced.replace("__", "_").split("_") if w)
+
+
 def _summary(node) -> str:
-    """The docstring sentence of a def or class, else what it calls."""
-    return _sentence(ast.get_docstring(node, clean=True), SUMMARY_CAP) or _cut(_called(node), SUMMARY_CAP)
+    """The docstring sentence of a def or class, else its name as words and what it calls."""
+    said = _sentence(ast.get_docstring(node, clean=True), SUMMARY_CAP)
+    if said:
+        return said
+    words = _words(node.name)
+    called = _called(node)
+    return _cut((words + ": " + called) if called else words, SUMMARY_CAP)
 
 
 def text_purpose(text) -> str:
@@ -159,7 +192,8 @@ def _defs(tree) -> list:
 
 
 def _empty() -> dict:
-    return {"purpose": None, "defs": [], "defs_total": 0, "imports_raw": [], "logs": [], "entry": False}
+    return {"purpose": None, "defs": [], "defs_total": 0, "imports_raw": [], "logs": [], "entry": False, "calls": {}, "where": {},
+            "data": []}
 
 
 _IMPORT_LINE = re.compile(r"(?m)^[ \t]*import[ \t]+([\w.]+(?:[ \t]+as[ \t]+\w+)?(?:[ \t]*,[ \t]*[\w.]+(?:[ \t]+as[ \t]+\w+)?)*)")
@@ -178,7 +212,8 @@ def _light(text: str) -> dict:
     for match in _FROM_LINE.finditer(text.replace("\\\n", "")):
         names = tuple(w.split()[0] for w in match.group(3).strip("() \t\n").replace("\n", " ").split(",") if w.split())
         raw.append((len(match.group(1)), match.group(2), names))
-    return {"purpose": None, "defs": [], "defs_total": 0, "imports_raw": raw, "logs": [], "entry": False}
+    return {"purpose": None, "defs": [], "defs_total": 0, "imports_raw": raw, "logs": [], "entry": False, "calls": {}, "where": {},
+            "data": []}
 
 
 def analyze(rel: str, text: str, light: bool = False) -> dict:
@@ -195,7 +230,9 @@ def analyze(rel: str, text: str, light: bool = False) -> dict:
         _CACHE[key] = got
     return {"purpose": got["purpose"], "defs": [list(d) for d in got["defs"]], "defs_total": got["defs_total"],
             "imports_raw": list(got["imports_raw"]),
-            "logs": [[p, n] for p, n in got["logs"]], "entry": got["entry"]}
+            "logs": [[p, n] for p, n in got["logs"]], "entry": got["entry"],
+            "calls": {k: list(v) for k, v in got["calls"].items()}, "where": dict(got["where"]),
+            "data": [list(d) for d in got["data"]]}
 
 
 def _parse(text: str) -> dict:
@@ -224,10 +261,81 @@ def _parse(text: str) -> dict:
                     said = _prefix(node.value)
                     if said:
                         logs.append((said, node.lineno))
-        return {"purpose": purpose, "defs": defs[:MAX_DEFS] + [d[:3] + [""] for d in defs[MAX_DEFS:MAX_NAMES]], "defs_total": len(defs), "imports_raw": raw,
+        calls, where, data = _graph_parts(tree)
+        return {"purpose": purpose, "calls": calls, "where": where, "data": data, "defs": defs[:MAX_DEFS] + [d[:3] + [""] for d in defs[MAX_DEFS:MAX_NAMES]], "defs_total": len(defs), "imports_raw": raw,
                 "logs": logs, "entry": any(_is_main_guard(n) for n in tree.body)}
     except (ValueError, RecursionError, MemoryError):
         return _empty()
+
+
+def _def_nodes(tree):
+    """[(qualified name, node)] for each top level def and each method, the same names `_defs` lists."""
+    out = []
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            out.append((node.name, node))
+        elif isinstance(node, ast.ClassDef):
+            for sub in node.body:
+                if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    out.append((node.name + "." + sub.name, sub))
+    return out
+
+
+def _data_path(text) -> bool:
+    return isinstance(text, str) and bool(_DATA.match(text)) and " " not in text
+
+
+def _mode(names) -> str:
+    """w, r, rw or ref for the called names of a def that holds a data file name."""
+    low = [n.lower() for n in names]
+    write = any(w in n for n in low for w in _WRITE_WORDS)
+    read = any(w in n for n in low for w in _READ_WORDS)
+    return "rw" if write and read else "w" if write else "r" if read else "ref"
+
+
+def _graph_parts(tree) -> tuple:
+    """(calls, where, data) of one parsed file: called names per def, line per def, and [path, mode, def] for each data file
+    name a def holds (a string constant ending in .json, .jsonl or .md under .umwayi, or a module level NAME = "x.json")."""
+    consts = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            if isinstance(node.value, ast.Constant) and _data_path(node.value.value):
+                consts[node.targets[0].id] = node.value.value
+    calls, where, data, holders = {}, {}, [], {}
+    for qual, node in _def_nodes(tree):
+        where[qual] = node.lineno
+        names = _call_names(node)
+        if names:
+            calls[qual] = names
+        flags = [n.attr if isinstance(n, ast.Attribute) else n.id for n in ast.walk(node)
+                 if (isinstance(n, ast.Attribute) and n.attr.startswith("O_")) or (isinstance(n, ast.Name) and n.id.startswith("O_"))]
+        names = names + flags  # os.open(path, os.O_APPEND) writes, os.O_RDONLY reads
+        held = set()
+        under = False
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                if sub.value.strip("/") == STATE_DIR:
+                    under = True
+                elif _data_path(sub.value) and (STATE_PREFIX in sub.value or "/" not in sub.value):
+                    held.add((sub.value, "inline"))
+            elif isinstance(sub, ast.Name) and sub.id in consts:
+                held.add((consts[sub.id], "const"))
+        mode = _mode(names)
+        for path, how in sorted(held):
+            if how == "inline" and not (under or path.startswith(STATE_PREFIX)):
+                continue
+            if how == "inline" and under and "/" not in path:
+                path = STATE_PREFIX + path  # root / ".umwayi" / "name.json": the file under the state folder
+            data.append([path, mode, qual])
+            if mode == "ref":
+                holders.setdefault(qual.rsplit(".", 1)[-1], []).append(path)
+    for qual, node in _def_nodes(tree):  # one hop: a def of this file that calls a def holding the name inherits its own mode
+        for name in calls.get(qual, ()):
+            for path in holders.get(name, ()):
+                mode = _mode(calls[qual])
+                if mode != "ref" and [path, mode, qual] not in data:
+                    data.append([path, mode, qual])
+    return calls, where, data
 
 
 def _module_file(dotted: str, py: set):
@@ -323,6 +431,115 @@ def flow(files: dict, tests: set) -> dict:
                 row[dst] = row.get(dst, 0) + 1
     out["edges"] = {k: dict(sorted(v.items())) for k, v in sorted(edges.items())}
     return out
+
+
+def _node_key(rel, qual) -> str:
+    return "%s:%s" % (rel, qual)
+
+
+def callgraph(analysed: dict, tests: set) -> dict:
+    """Who calls which def, by bare name, inside the repo (non test files). {"callers": {"file:Def": ["file:Caller", ...]}, "defs": n,
+    "edges": n, "capped": bool}. A name that more than GRAPH_AMBIGUOUS defs share, a dunder name and a call to the def's own name
+    from itself are left out. Like a repo map that ranks by how often a symbol is referenced, the GRAPH_TARGETS most called defs are
+    kept, each with at most GRAPH_CALLERS callers, nearest to the callers in other files first. Pure."""
+    sites: dict = {}
+    for rel, res in analysed.items():
+        if rel in tests:
+            continue
+        for qual in res.get("where", {}):
+            bare = qual.rsplit(".", 1)[-1]
+            if not (bare.startswith("__") and bare.endswith("__")):
+                sites.setdefault(bare, []).append((rel, qual))
+    found: dict = {}
+    edges = 0
+    for rel in sorted(analysed):
+        if rel in tests:
+            continue
+        for qual, names in sorted(analysed[rel].get("calls", {}).items()):
+            me = _node_key(rel, qual)
+            for name in names:
+                at = sites.get(name)
+                if not at or len(at) > GRAPH_AMBIGUOUS:
+                    continue
+                for trel, tqual in at:
+                    key = _node_key(trel, tqual)
+                    if key != me:
+                        found.setdefault(key, set()).add(me)
+                        edges += 1
+    ranked = sorted(found, key=lambda k: (-len(found[k]), k))
+    out = {}
+    for key in sorted(ranked[:GRAPH_TARGETS]):
+        home = key.split(":", 1)[0]
+        callers = sorted(found[key], key=lambda c: (c.split(":", 1)[0] == home, c))
+        out[key] = callers[:GRAPH_CALLERS]
+    return {"callers": out, "defs": len(found), "edges": edges, "capped": len(ranked) > GRAPH_TARGETS}
+
+
+def callees_of(graph: dict, key: str) -> list:
+    """The defs that `key` ("file:Def") calls, read back from the callers lists of the call graph. Sorted."""
+    callers = graph.get("callers") if isinstance(graph, dict) else None
+    if not isinstance(callers, dict):
+        return []
+    return sorted(t for t, who in callers.items() if isinstance(who, list) and key in who)
+
+
+def callers_lines(graph: dict, name: str) -> list:
+    """Plain lines: for each graph def whose name is `name` (or `file:Def`), its callers and its callees."""
+    callers = graph.get("callers") if isinstance(graph, dict) else None
+    if not isinstance(callers, dict):
+        return []
+    out = []
+    for key in sorted(callers):
+        if name == key or key.rsplit(":", 1)[-1].rsplit(".", 1)[-1] == name:
+            out.append("%s called by: %s" % (key, ", ".join(callers[key]) or "none"))
+            out.append("%s calls: %s" % (key, ", ".join(callees_of(graph, key)) or "none"))
+    return out
+
+
+def data_files(analysed: dict, tests: set) -> dict:
+    """{path: {"written_by": [...], "read_by": [...], "named_by": [...]}} for the data files (.json, .jsonl, .md) the non test code
+    names, by `file:Def`. A bare file name joins the state folder path that ends with it. At most DATA_CAP paths, DATA_USERS users each."""
+    rows: dict = {}
+    for rel in sorted(analysed):
+        if rel in tests:
+            continue
+        for path, mode, qual in analysed[rel].get("data", []):
+            row = rows.setdefault(path, {"written_by": set(), "read_by": set(), "named_by": set()})
+            who = _node_key(rel, qual)
+            if "w" in mode:
+                row["written_by"].add(who)
+            if mode in ("r", "rw"):
+                row["read_by"].add(who)
+            if mode == "ref":
+                row["named_by"].add(who)
+    full = {p for p in rows if p.startswith(STATE_PREFIX)}
+    for path in sorted(rows):
+        if "/" not in path:
+            home = next((f for f in sorted(full) if f.endswith("/" + path)), None)
+            if home:
+                for key, val in rows.pop(path).items():
+                    rows[home][key] |= val
+    out = {}
+    for path in sorted(rows)[:DATA_CAP]:
+        out[path] = {k: sorted(v)[:DATA_USERS] for k, v in rows[path].items()}
+    return out
+
+
+def phases(analysed: dict, table=()) -> list:
+    """The rows of `table` ((phase, file, qualified def, what it does), in run order) whose file and def exist in the analysed
+    project: [{"n", "phase", "file", "function", "line", "does"}]. The table is data of the project that owns the flow (orient.PHASES)."""
+    out = []
+    for phase, rel, qual, does in table:
+        line = (analysed.get(rel) or {}).get("where", {}).get(qual)
+        if line:
+            out.append({"n": len(out) + 1, "phase": phase, "file": rel, "function": qual, "line": line, "does": does})
+    return out
+
+
+def phase_lines(rows) -> list:
+    """The phases as plain lines `n phase: file Def (line)` for a prompt."""
+    return ["%s. %s: %s %s" % (r.get("n"), r.get("phase"), r.get("file"), r.get("function"))
+            for r in rows or [] if isinstance(r, dict)]
 
 
 def _entry_line(e: dict) -> str:

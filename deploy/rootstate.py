@@ -29,6 +29,7 @@ class RootState:
     handled: tuple = ()  # G-0527: (goal, task) of a task that needs the owner whose gap row is open: nobody needs to tell the owner
     owner_pulls: tuple = ()  # G-0639: numbers of the pull requests of `pulls` that the panel handed to the owner: no `is open` notice for them
     shadow: bool = False  # G-0666b: shadow mode has no user: plans and queue decisions are the panel's, so no notice tells the owner to act on them
+    waiting_pulls: tuple = ()  # Q-1899: numbers of the pull requests of `pulls` that both judges accepted and that wait for the end of the veto window (`merge-wait.json` of the home)
 
 
 def spent_today_uu(root, day: str) -> int | None:
@@ -174,6 +175,21 @@ def _shadow(root) -> bool:
         return False
 
 
+MERGE_WAITS = "merge-wait.json"  # the driver's file (`deploy.driver.MERGE_WAITS`) in the project's home, the folder above the root
+
+
+def _waiting(root, numbers) -> tuple:
+    """Q-1899: the numbers of `numbers` that stand in the veto window file (`{number: {"head": ..., "at": epoch}}`). A file that cannot be read says none."""
+    try:
+        import json
+        data = json.loads((Path(root).parent / MERGE_WAITS).read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return ()
+        return tuple(sorted(n for n in set(numbers) if isinstance(data.get(str(n)), dict)))
+    except (OSError, ValueError):
+        return ()
+
+
 def _read_now(root, day: str) -> RootState:
     root = Path(root)
     try:
@@ -215,7 +231,7 @@ def _read_now(root, day: str) -> RootState:
     return RootState(killed, spent_today_uu(root, day), rows, tasks, None if plans is None else tuple(plans), pulls,
                      task_reasons, plan_reasons, tuple(handled),
                      owner_pulls=tuple(sorted(n for n in set(pulls.values()) if goalpr.panel_gave_to_owner(root, n))),
-                     shadow=_shadow(root))
+                     shadow=_shadow(root), waiting_pulls=_waiting(root, set(pulls.values())))
 
 
 # Q-1800 (Sweep-04): a second read in the same pass costs a few `stat` calls, not 30 file parses and a logbook read per task in review.
@@ -243,6 +259,12 @@ def _fingerprint(root: Path, now: float | None = None):
                 continue
             seen.append((name, st.st_mtime_ns, st.st_size, st.st_ino))
             racy = racy or now - st.st_mtime < RACY_S
+        try:  # Q-1899: the veto window file lies in the home, not in the root; a change of it changes the answer
+            st = os.lstat(root.parent / MERGE_WAITS)
+            seen.append((MERGE_WAITS, st.st_mtime_ns, st.st_size, st.st_ino))
+            racy = racy or now - st.st_mtime < RACY_S
+        except FileNotFoundError:
+            seen.append((MERGE_WAITS, None))
         base = root / ".umwayi"
         for top, dirs, files in os.walk(base):
             dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)

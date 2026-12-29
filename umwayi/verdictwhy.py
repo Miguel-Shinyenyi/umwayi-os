@@ -145,6 +145,8 @@ def exit_class(text) -> str:
         return "other"
     low = text.lower()
     cause = failcause.classify("", 1, text)[0]  # G-0707c: the one classifier of umwayi/failcause.py; the same text has the same cause everywhere
+    if cause == failcause.APPROVAL_POLICY:
+        return "refused"  # Q-1875: not a usage limit: the judge sits out this vote only and no limit mark is written
     for word, needles in _EXIT_WORDS:
         if any(_has(n, low) for n in needles) or (word == "no_login" and cause == failcause.NOT_SIGNED_IN) \
                 or (word == "usage_limit" and (cause == failcause.OUT_OF_USAGE or _HTTP_429.search(low))):
@@ -155,7 +157,7 @@ def exit_class(text) -> str:
 # G-0472: `umwayi agent run` ends with exit 2 when it REFUSES or stops a run, and says so in one sentence on its own output (umwayi/agents.py).
 # A judge wrapper reads that sentence here, as a supervisor reads the exit status of a service (systemd `status=2/INVALIDARGUMENT`, curl's
 # exit codes): the status says which class, the sentence only adds fixed words. Pure, total, never returns any part of the text.
-REFUSAL_WORDS = ("every_model_used_up", "gate", "limit", "rules", "kill_switch", "run_lock", "stopped", "not_started", "logbook_busy",
+REFUSAL_WORDS = ("every_model_used_up", "approval_policy", "gate", "limit", "rules", "kill_switch", "run_lock", "stopped", "not_started", "logbook_busy",
                  "session_corrupt", "interrupted")  # G-0716q (E42-12, E42-56): a damaged session file and an interrupted run are not limits and not rules  # G-0686d (R2-14): logbook_busy is no fault of the helper
 _USED_UP = re.compile(r"every model is used up until (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) UTC", re.I)
 LOGBOOK_BUSY_NEEDLES = ("holds the logbook lock", "end could not be logged")  # G-0686d (R2-14, e2e 34): a run that ended well but could not write its end record
@@ -187,6 +189,8 @@ def refusal(text) -> dict | None:
     low = text.lower()
     if "nothing was started" not in low and "(exit 2)" not in low:
         return None
+    if failcause.APPROVAL_WORDS.search(text):  # Q-1875: the run is set to ask a person; a word like `limit` or `unit` beside it is no usage limit
+        return {"klass": "refused", "words": "approval_policy", "until": None}
     for word, needles in _REFUSAL_KEYS:
         if any(n in low for n in needles):
             until = None

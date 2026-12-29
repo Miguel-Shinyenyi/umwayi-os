@@ -99,8 +99,9 @@ class WaitForChecksTests(unittest.TestCase):
 
     def test_r3_07_the_wait_has_a_limit_and_the_pull_request_is_passed_over_after_it(self):
         d, said = self.driver(5000)
+        d._something_waits, d.open_pull_numbers = (lambda: False), (lambda: {"pr:7"})  # N-07: the cap ends the wait only while other work can start
         self.assertTrue(driver.Driver.wait_for_checks(d, 569, lambda root, n: True))
-        self.assertIn("still run after", said[-1])
+        self.assertIn("cap of 600 s", said[-1])
 
 
 class StartLeftoverTests(unittest.TestCase):

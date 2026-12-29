@@ -60,8 +60,15 @@ class GradeTests(Base):
         self.assertEqual(len(self.go(views)), 1)
         self.assertIn("T-02 failed, fix_cap", self.rows()[0].title)
 
-    def test_a_task_with_no_recorded_cause_shows_only_its_state(self):
+    def test_a_failed_task_with_no_cause_falls_back_to_its_recorded_reason(self):
         views = {"G-0001": goal(task("merged", "observed"), task("failed", "scope", None))}
+        self.go(views)
+        self.assertEqual(len(self.go(views)), 1)
+        title = self.rows()[0].title
+        self.assertIn("T-02 failed, scope", title)
+
+    def test_a_failed_task_with_no_cause_and_no_reason_shows_only_its_state(self):
+        views = {"G-0001": goal(task("merged", "observed"), task("failed", None, None))}
         self.go(views)
         self.assertEqual(len(self.go(views)), 1)
         title = self.rows()[0].title

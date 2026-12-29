@@ -136,7 +136,7 @@ class CodeMapV2Tests(unittest.TestCase):
 
     def test_a_def_without_a_docstring_says_what_it_calls(self):
         got = codegraph.analyze("x.py", "def f(a):\n    b = len(a)\n    a.split()\n    return max(b, 1)\n")["defs"][0][3]
-        self.assertEqual(got, "calls len, split, max")
+        self.assertEqual(got, "f: calls len, split, max")  # N10: the name as words, then up to five calls
 
     def test_text_purpose_takes_a_heading_or_a_comment(self):
         self.assertEqual(codegraph.text_purpose("# Title here\n\ntext"), "Title here")

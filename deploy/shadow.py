@@ -371,6 +371,15 @@ SEAT_FAULT_LINE = "seats: the seat code failed, so a run that carries a user's t
 LIMIT_WORDS = ("usage limit", "limit reached", "rate limit", "quota", "out of free usage")  # G-0454: Droid's free pool used up;  the words of umwayi/acp.py `_LIMIT_WORDS`
 
 
+def limit_in(text) -> bool:
+    """True when `text` holds a limit word of LIMIT_WORDS. Q-1875: not when the same text says the run is set to ask a person for approval (a setting, not a
+    usage limit; the judge is not benched for the slice)."""
+    if not isinstance(text, str):
+        return False
+    from umwayi import failcause
+    return any(w in text.lower() for w in LIMIT_WORDS) and failcause.APPROVAL_WORDS.search(text) is None
+
+
 class _PerThread:
     """G-0697b: the fixed facts of the last run, kept for each thread. The votes of one pass run at the same time (deploy/votepool.py), and each
     judge reads the outcome of its own run right after it, so one shared dict let a judge read the outcome of another (wrong limit swap, retry,
@@ -562,7 +571,7 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
             both0 = (p0.stdout or "") + "\n" + (p0.stderr or "")
             found = verdictwhy.refusal(both0) if p0.returncode == 2 else None
             klass0 = found["klass"] if found else verdictwhy.run_class(both0)
-            if klass0 != "usage_limit" and any(w in both0.lower() for w in LIMIT_WORDS):
+            if klass0 != "usage_limit" and limit_in(both0):
                 klass0 = "usage_limit"
             primer["klass"] = klass0
             # G-0507: the return time of a refused primer is read from its own text (the sentence of `agent run`, else the limit message)
@@ -632,7 +641,7 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
         ready = found[0] if found else None
     except Exception:  # noqa: BLE001  a note never changes a run
         pass
-    _note("ran", p.returncode, any(w in both.lower() for w in LIMIT_WORDS), klass=klass, refusal=refusal, split=split, ready=ready)
+    _note("ran", p.returncode, limit_in(both), klass=klass, refusal=refusal, split=split, ready=ready)
     for held_s, held_step, held_who in HOLD_NOTE.findall(p.stderr or "")[:3]:  # E39-38: a child's hold line reaches the run log (its stderr is not in it)
         _say_hold(held_s, held_step, held_who)
     if (refusal or {}).get("words") == "logbook_busy":  # E37-11 (E36-34): the judge line names who held the logbook lock, from the refusal's own words
@@ -2154,7 +2163,7 @@ def _ask_judge(root, number, agent, run, diff, goals, ctx_cache, nonce, pr_info=
     v, how = panel.parse_lenient(reply, n)
     if panel.read_accept(v, how):  # G-0715j (E41-13): a word read as an accept is never an accept: the judge is silent
         return None
-    if how == "unclear" and any(w in reply.lower() for w in LIMIT_WORDS):
+    if how == "unclear" and limit_in(reply):
         return None  # a reply with limit words and no verdict is a limit: the judge is silent, not a reject
     if how == "unclear":
         try:

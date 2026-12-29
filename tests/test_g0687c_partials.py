@@ -489,7 +489,7 @@ class NoticeWordsTests(unittest.TestCase):
         shadow_text = [m.text for m in notify.events("toy", "2026-12-26", old, new_shadow, 100) if m.key == "pull:569"][0]
         owner_text = [m.text for m in notify.events("toy", "2026-12-26", old, new_owner, 100) if m.key == "pull:569"][0]
         self.assertIn("pull request #569 is open for G-0001 T-01. Its checks run and the panel merges it when they pass.", shadow_text)
-        self.assertEqual(owner_text.split(": ", 1)[1], "pull request #569 is open for G-0001 T-01.")
+        self.assertEqual(owner_text.split(": ", 1)[1], "pull request #569 is open for G-0001 T-01. It is not merged yet.")  # Q-1899
 
 
 # ---------------------------------------------------------------------------------------------------------------------- answer branch
