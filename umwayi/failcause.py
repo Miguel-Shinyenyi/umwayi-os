@@ -31,7 +31,7 @@ TEXT_MAX = 16 * 1024
 
 SIGNIN_WORDS = re.compile(r"(?i)not\s+(?:logged|signed)\s*in|log ?in (?:again|required)|login required|please\s+(?:log|sign)\s*in|unauthori[sz]ed|"
                           r"\b401\b|authentication failed|sign-?in has expired|sign in again|(?:session|token) (?:has )?expired|not\s+authenticated|unauthenticated|authentication\s+required|logged\s+out|invalid\s+(?:api\s+)?(?:key|token|credentials)|"
-                          r"please\s+authenticate|authenticate\s+first|not connected to any ai provider")  # G-0707c: `Please authenticate first`, hermes with no provider
+                          r"please\s+authenticate|authenticate\s+first|not connected to any ai provider|no authentication information")  # G-0707c: `Please authenticate first`, hermes with no provider
 USAGE_WORDS = re.compile(r"(?i)\b402\b|free usage|payment required|add a payment method|usage limit|hit your (?:\w+ )?limit|out of credits|run out of credits|"
                          r"spending[- ]limit|quota\s+(?:reached|exceeded|exhausted|limit|used)|(?:exceeded|exhausted|out of|reached)\s+(?:your\s+|the\s+)?quota|quota\w*exceeded|resource_exhausted|insufficient[_ ](?:credits|quota)|credit balance")
 APPROVAL_WORDS = re.compile(r"(?i)(?:ask|asks|asking|asked) (?:a human|a person|the user|you) for approval|human for approval|approval[_ ]policy|requires? (?:human |manual |your )?approval")  # Q-1875: codex exec `configured to ask a human for approval`

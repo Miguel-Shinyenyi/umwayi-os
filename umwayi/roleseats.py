@@ -473,7 +473,8 @@ READY_TABLE = {  # platform word -> its own anchored lines, tried before the gen
     "muse": (("payment_required", re.compile(_PRE + r"(?:[a-z ]{0,30})?requires a payment method", re.I)),
              ("usage_limit", re.compile(_PRE + r"(?:[a-z ]{0,30})?allowance unavailable", re.I))),
     "codex": (("sign_in", re.compile(_PRE + r"(?:please )?log ?in again|token (?:expired|revoked)", re.I)),),
-    "copilot": (("usage_limit", re.compile(_PRE + r"(?:you(?:'|’)?ve (?:reached|exceeded|used) (?:your )?(?:monthly )?(?:premium request|limit|quota)|monthly limit reached|premium requests? (?:limit|quota) (?:reached|exceeded))", re.I)),),
+    "copilot": (("sign_in", re.compile(_PRE + r"(?:authentication failed|no authentication information found|not authenticated)", re.I)),  # n15: GitHub "Authentication errors" page: a stale or revoked token, or none stored
+                ("usage_limit", re.compile(_PRE + r"(?:you(?:'|’)?ve (?:reached|exceeded|used) (?:your )?(?:monthly )?(?:premium request|limit|quota)|monthly limit reached|premium requests? (?:limit|quota) (?:reached|exceeded))", re.I)),),
     "claude-code": (("sign_in", re.compile(_PRE + r"(?:please run /login|invalid api key)", re.I)),),
     "opencode": (("usage_limit", re.compile(_PRE + r"free usage exceeded", re.I)),),
     "vibe": (("sign_in", re.compile(_PRE + r"missing mistral_api_key environment variable", re.I)),),  # G-0595: read on the Mac and in the Modal shell 2026-12-24 (a container has no keyring; `vibe --setup` kept nothing)
