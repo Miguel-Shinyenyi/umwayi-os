@@ -1623,7 +1623,7 @@ class Driver:
         "stale": "the loop queues the task again when the root is current",
         "config": "the panel takes it as a gap row; a key or a sign in stays with the user",
         "fix_cap": "the panel takes it as a gap row for a fresh builder",
-        "pr_closed": "the panel reopens or replaces the pull request",
+        "pr_closed": "the panel closes it as merged when main has its files, else a gap row plans the replacement",
     }
 
     def owner_causes_line(self, tasks, reasons) -> str:
@@ -4811,9 +4811,15 @@ class Driver:
             return pulls
         if say:
             said = self.__dict__.setdefault("_closed_said", set())
+            from deploy import panelstep
+            owners = {v: k for k, v in pulls.items()}
             for number, got in sorted(gone.items()):
                 if got == "CLOSED" and number not in said and self._said_once(("closed", number)):  # Note 7: also once for each slice, not each pass
                     said.add(number)
+                    gt = owners.get(number)
+                    if gt and panelstep.reason_of(str(self.root), *gt) == "pr_closed":  # N-40: its task is not waiting for the loop; the panel step handles it
+                        self.out(f"Panel: pull request #{number} is closed, so it is passed over; goal {gt[0]} task {gt[1]} is handled as a closed pull request.")
+                        continue
                     self.out(f"Panel: pull request #{number} is closed, so it is passed over; its task waits for the loop.")
         return {k: v for k, v in pulls.items() if v not in gone}
 

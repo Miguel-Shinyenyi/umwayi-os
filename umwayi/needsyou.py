@@ -47,8 +47,8 @@ LINE_RECHECKED = "Needs you: goal %s task %s cause %s went through %d rechecks, 
 OWNER, PANEL, MECHANICAL = "owner only", "panel vote", "loop"
 # G-0681b: in shadow mode (no user) these OWNER causes are a gap row, not a wait for a person: a config fault of a helper or a route (the gap row
 # allows nothing: no allow flag is set by it) and a worktree left over. The rest of OWNER stays: money, a key, a security control, a guard file,
-# a closed pull request. `gapfeed.SHADOW_CAUSES` is a subset (a test pins it).
-SHADOW_ROUTED = ("helper_denied", "agent_exit_64", "worktree_cap", "worktree_not_made", "agent_cannot_be_gated", "self_limit")  # G-0716m: self_limit; G-0702g (E36-19): a worktree the loop could not make is a gap, not a person's choice
+# a closed pull request outside shadow mode (N-40: in shadow mode `pull_request_closed` is routed too). `gapfeed.SHADOW_CAUSES` is a subset (a test pins it).
+SHADOW_ROUTED = ("helper_denied", "agent_exit_64", "worktree_cap", "worktree_not_made", "agent_cannot_be_gated", "self_limit", "pull_request_closed")  # N-40: a closed pull request is checked against main, else a gap row; G-0716m: self_limit; G-0702g (E36-19): a worktree the loop could not make is a gap, not a person's choice
 # cause word -> (who answers, what the answer is, why that who). Every cause that moves a task to `needs owner` has a row:
 # `test_g0437` pins that, so a new cause cannot wait on the owner without a decision here.
 TABLE = {
@@ -84,7 +84,7 @@ TABLE = {
     "worktree_not_made": (OWNER, "none", "a set up of the owner's; in shadow mode a gap row, `SHADOW_ROUTED` (G-0702g)"),
     "agent_exit_64": (OWNER, "none", "a set up of the owner's"),
     "helper_denied": (OWNER, "none", "an allow flag of a CLI is the owner's decision (G-0626); the denied builder is benched for 4 hours by itself (G-0679c)"),
-    "pull_request_closed": (OWNER, "none", "a closed pull request is a decision of the owner's"),
+    "pull_request_closed": (OWNER, "none", "a closed pull request is a decision of the owner's; in shadow mode the panel first checks main, else a gap row for goal creation, `SHADOW_ROUTED` (N-40)"),
 }
 
 

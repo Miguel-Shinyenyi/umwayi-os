@@ -20,9 +20,14 @@ class OwnerCauseTests(unittest.TestCase):
             self.assertEqual(needsyou.owner_cause("r", "G-1", "T-01", "config"), "helper_denied")  # outside shadow mode it is as before
 
     def test_real_owner_decisions_stay_the_owners_in_shadow_mode(self):
-        for c in ("budget_said_ask", "broker_lost", "guard_file_changed", "unchecked_tool_call", "pull_request_closed", "provenance_not_recorded"):
+        for c in ("budget_said_ask", "broker_lost", "guard_file_changed", "unchecked_tool_call", "provenance_not_recorded"):
             with self.cause(c):
                 self.assertEqual(needsyou.owner_cause("r", "G-1", "T-01", "unclear", shadow=True), c)
+
+    def test_a_closed_pull_request_is_the_panels_in_shadow_mode_only(self):  # N-40
+        with self.cause("pull_request_closed"):
+            self.assertIsNone(needsyou.owner_cause("r", "G-1", "T-01", "pr_closed", shadow=True))
+            self.assertEqual(needsyou.owner_cause("r", "G-1", "T-01", "pr_closed"), "pull_request_closed")
 
     def test_worktree_cap_text_does_not_say_a_person_chooses(self):
         row = needsyou.TABLE["worktree_cap"]
