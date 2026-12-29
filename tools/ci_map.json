@@ -1071,6 +1071,7 @@
   "tests/test_n45_status_log_rows.py": [],
   "tests/test_n45_written_file_order_edge.py": [],
   "tests/test_n46_413_fix_scope.py": ["umwayi.json"],
+  "tests/test_n47_judge_supply.py": ["umwayi.json"],
   "tests/test_no_root_reports.py": ["*"],
   "tests/test_one_pull_request_at_a_time.py": [],
   "tests/test_open_mode_full_cap.py": ["umwayi.json"],
