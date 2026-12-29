@@ -4349,6 +4349,21 @@
    "seconds": 6.1,
    "shard": 9
   },
+  "tests/test_n45_redraw_seats.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 10
+  },
+  "tests/test_n45_status_log_rows.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 5
+  },
+  "tests/test_n45_written_file_order_edge.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 2
+  },
   "tests/test_no_root_reports.py": {
    "seconds": 0.0,
    "shard": 3
