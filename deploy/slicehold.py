@@ -36,6 +36,8 @@ LINE_DONE = "Slice end released: no pull request is inside its veto window any m
 LINE_VETO = ("Slice end released: veto, the veto window of pull request #{n} was withdrawn before its end (its entry left merge-wait.json; "
              "held {held} s)")
 LINE_CLOSED = "Slice end released: pull request #{n} is {word}, so its veto window has nothing to finish (held {held} s)"
+LINE_STALE = "Slice end hold: pull request #{n} is already {word}, its entry leaves the merge wait"
+MERGE_WAITS_FILE = "merge-wait.json"  # the file `driver.MERGE_WAITS` names (the driver imports this module, so the name is repeated here)
 CLOSED_LOOK_S = 15  # how often the hold asks GitHub whether an accepted pull request is still open (one cached list read)
 
 
@@ -221,6 +223,15 @@ def hold_for_veto(driver, cap_s=HOLD_CAP_S, poll_s=HOLD_POLL_S, veto_file="STOP-
                     driver.out(LINE_STOP.format(why=why or "the veto file", n=pid))
                 return asked
             due = due_windows(waits, driver.now(), tried)
+            if due:  # Q-1906: a window that ended for a pull request that is merged or closed has nothing to finish: drop its entry, no merge ask
+                stale = gone_windows(driver, [(int(k[0]), 0) for k in due])
+                for n, word in sorted(stale.items()):
+                    tried.update(k for k in due if int(k[0]) == n)
+                    waits.pop(str(n), None)
+                    driver.out(LINE_STALE.format(n=n, word=word))
+                if stale:
+                    driver._write_json(MERGE_WAITS_FILE, waits)
+                    due = [k for k in due if int(k[0]) not in stale]
             if due:
                 tried.update(due)
                 pid = int(due[0][0])
