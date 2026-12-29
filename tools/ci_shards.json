@@ -889,6 +889,11 @@
    "seconds": 4.8,
    "shard": 5
   },
+  "tests/goal/test_unattended_scenario.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 4
+  },
   "tests/goal/test_unchecked_calls.py": {
    "seconds": 0.9,
    "shard": 10

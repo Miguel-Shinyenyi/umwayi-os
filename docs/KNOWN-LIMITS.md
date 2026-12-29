@@ -5001,6 +5001,10 @@ The one fix try with the allowed form (the Read and Grep tools) applies when a N
 
 This task adds tests/test_enforce_audit_planned.py and two docs-parts files, and none of the generated files. Until a separate regenerate commit runs, tests/test_ci_map.py fails because the new test file has no entry in tools/ci_map.json and is in no shard of tools/ci_shards.json, and the generated-docs check of tests/test_docs.py fails because docs/status-log.md and docs/KNOWN-LIMITS.md do not yet hold the new parts and the limits part has no number yet. The rebuild runs python -m tools.ci_map update, python -m tools.ci_shards assign-missing and the goal docs build, which also writes the number into the limits part. The builder may not change those files: tools/ is watched and the generated docs are protected in this task. The goal run's own merge step makes the regenerate commit, as it did for G-M0196.
 
+### 579. A queue row alone cannot reach a merged task in one unattended loop run
+
+While the unattended scenario test ran, the loop took the seeded queue row in its goal creation lane and planned a goal from it. That plan then waits for an approval, and the loop never approves a plan by itself: `umwayi goal approve` needs a terminal on standard input and output, or the panel's own yes through the rules. So in a fully unattended run a queue row cannot reach a merged task by itself; the goal it makes stops at the waiting plan. The test therefore creates the goal and its one queued task through the goal commands and keeps the seeded row as the scene of the unattended run, where the loop does take the row and plan from it.
+
 ## auditor-row-title
 
 ### 577. Audit rows show one cause or reason for each failed task
