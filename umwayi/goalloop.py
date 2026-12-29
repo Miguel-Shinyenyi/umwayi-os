@@ -2224,19 +2224,23 @@ def ready_at_end(ctx, *, sleep=time.sleep, mono=time.monotonic, wait_s=READY_END
             whole = _is_goal_entry(ctx, (goal, task, number, branch))
             todo[number] = (goal, task, whole, goalcombine.branch(goal) if whole else branch)
     begun, marked = mono(), 0
+    gave_up = {n for n, (goal, task, _whole, _branch) in todo.items() if goalpr.ready_waited(ctx.root, goal, task, n)}
     while todo:
         for number, (goal, task, whole, branch) in sorted(todo.items()):
-            if goalpr.is_draft(repo, number, branch) is not True:
+            view = goalpr.draft_view(repo, number)  # N30 (Q-1929): one gh read a poll, passed down
+            if view is None or goalpr.is_draft(repo, number, branch, view=view) is not True:
                 todo.pop(number)  # ready already, closed, merged or not readable: not this step's
                 continue
             try:
-                word = (goalcombine.mark_goal_ready(ctx.root, goal, number, repo, when=ctx.when) if whole
-                        else goalpr.mark_ready(ctx.root, goal, task, repo, number, when=ctx.when))
+                word = (goalcombine.mark_goal_ready(ctx.root, goal, number, repo, when=ctx.when, pr_view=view) if whole
+                        else goalpr.mark_ready(ctx.root, goal, task, repo, number, when=ctx.when, pr_view=view))
             except (UmwayiError, OSError):
                 todo.pop(number)
                 ctx.warn(f"Ready at slice end: pull request #{number} stays a draft: a record could not be written or read.")
                 continue
             if word == "waits":
+                if number in gave_up:
+                    todo.pop(number)  # N30 (Q-1928): a wait was spent on it before; one more try, no wait, no second warning
                 continue
             todo.pop(number)
             if word == "marked":
@@ -2252,8 +2256,12 @@ def ready_at_end(ctx, *, sleep=time.sleep, mono=time.monotonic, wait_s=READY_END
             break
         sleep(look_s)
     for number in sorted(todo):
+        goal, task = todo[number][0], todo[number][1]
+        if number in gave_up:
+            continue
+        goalpr.note_wait_gave_up(ctx.root, goal, task, number, when=ctx.when)
         ctx.warn(f"Ready at slice end: pull request #{number} is still a draft after {int(mono() - begun)} s: its draft runs did not end. "
-                 "It is looked at again at the next slice end.")
+                 "This is said once. It is tried again at the next slice end, with no wait.")
     return marked
 
 
