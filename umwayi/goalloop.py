@@ -126,7 +126,7 @@ def _drain_signal():
     if sig is None or threading.current_thread() is not threading.main_thread():
         yield
         return
-    old = signal.signal(sig, lambda *_a: (_DRAIN.set(), gr.END_ASK.set()))  # G-0706a (NEW-C-02): the end ask also releases a paused build (`goalrun.END_ASK`)
+    old = signal.signal(sig, lambda *_a: (_DRAIN.set(), gr.END_ASK.set(), roleseats.release_standby()))  # G-0706a (NEW-C-02): the end ask also releases a paused build (`goalrun.END_ASK`)
     try:
         yield
     finally:

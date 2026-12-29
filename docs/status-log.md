@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-29 | 610 | E56 (Q-1933). The builder draw holds one judge-capable helper back while a plan or pull request needs judges; released with no need or a drain. One log line per task and helper. | test_n37_standby_judge_seat (18) fails on a git archive copy of HEAD, passes now; pinning modules pass. |
 | 2026-12-29 | 609 | E56 (Q-1934, Q-1935). A usage pause tries the swap to another helper every 60 s and holds no file line (pause marker, goalfiles.lets_go). The nearby base run runs only the failing modules. | test_n36_usage_pause_nearby_base (6) errors or fails on a git archive copy of HEAD, passes now; pinning modules pass. |
 | 2026-12-29 | 609 | Q-1930. After the drain a short docs or tests task still starts while the loop has its floor plus 60 s left (goalloop.build_may_start files argument, _drain_short). One line: Short build after drain. | test_n34_short_build_after_drain (10) fails on a git archive copy of HEAD, passes now; pinning modules pass. |
 | 2026-12-29 | 609 | Q-1931 a silent judge seat closed now is reseated from the first retry (another helper, else any free agent), one line names why. Q-1932 spun up pool agents are learners until warm up passed and a Yes rule holds; roster skips them, pool line says so. | `tests/test_n33_judge_reseat_learners.py`; fakes only. Pool test helper passes a `ruled` seam. |

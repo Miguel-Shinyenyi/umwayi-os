@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -798,7 +799,13 @@ def mark_guide_out(root, name, word, now=None):
 
 def eligible(root, kind, environ=None, now=None) -> list:
     """The agent names of the project's agents.yaml that may hold a seat of `kind` today, in file order. Empty when the list cannot
-    be read (nothing is invented)."""
+    be read (nothing is invented). Q-1933: the builder list leaves out the agents of a helper that is on standby for the judge seats
+    (`standby_keep`)."""
+    got = _eligible(root, kind, environ, now)
+    return standby_keep(root, got, environ, now) if kind == "builder" else got
+
+
+def _eligible(root, kind, environ=None, now=None) -> list:
     try:
         from umwayi import agents
         loaded = agents.load(Path(root))
@@ -928,7 +935,8 @@ def pool(root, kind, listed, environ=None, now=None) -> tuple:
     env = os.environ if environ is None else environ
     gone = gone | switched_off(root, names, environ)  # G-0565: an agent whose CLI switch is off is not drawn from the owner's list either
     extra = [n for n in eligible(root, kind, environ, now) if n not in names] if len(names) >= 2 and str(env.get(ALL_ENV, "")).strip() == "1" else []
-    return tuple(n for n in names + extra if n not in gone)
+    got = tuple(n for n in names + extra if n not in gone)
+    return tuple(standby_keep(root, got, environ, now)) if kind == "builder" else got  # Q-1933: the standby helper is no builder
 
 
 def all_eligible(root, kind, environ=None) -> tuple:
@@ -1123,3 +1131,134 @@ def mark(root, kind, helper, agent=None) -> bool:
     """The helper now holds a seat of `kind`: it is the most recently used one. G-0686d (R3-09): `agent` is the name drawn, kept for the day so
     the slice summary can say which agent held a seat, not which helper."""
     return bool(helper) and rolerotation.mark_used(root, kind, [helper], [agent] if isinstance(agent, str) and agent else [])
+
+
+# Q-1933 (owner YES 2026-12-29; e2e56: builders spent the codex and copilot usage windows, one agent in one helper was free for the judge seats and
+# pull request 608 never got its second judge). Builders and judges draw from the same helper accounts, so a builder draw can use up the judges.
+# The builder draw holds one judge-capable helper back, the way a Slurm reservation keeps nodes for a later job or a Lease standby keeps a
+# replica ready: the held helper stays in the tester, guide, check and judge draws. It is held only while a judge is needed (a plan waits for
+# its vote, or a task is in review) and the loop is not draining. The quorum of two judges is not changed.
+STANDBY_ENV = "UMWAYI_STANDBY_JUDGE"  # `0` switches the hold off
+STANDBY_AT = 3  # hold from this many judge-capable free helpers (outside the authors' helpers) downwards: one builder draw would leave 2 or fewer
+STANDBY_AGENTS = 2  # the held helpers carry at least this many judge agents (the quorum), so a helper with one judge agent is held with a second
+LINE_STANDBY = ("Draw: %s is held back from the builder draw for task %s: it keeps a judge seat free "
+                "(%d judge-capable helpers free, a plan or pull request needs 2 judges).")
+_DRAINING = threading.Event()
+_STANDBY_SAID: set = set()  # (root, task, helper) said in this process
+_NEED_MEMO: dict = {}  # root -> (monotonic time, answer): the goal records are read at most once in 3 seconds
+NEED_MEMO_S = 3.0
+
+
+def release_standby() -> None:
+    """The loop is draining (SIGUSR1): nothing is held back any more. Pure flag; never raises."""
+    _DRAINING.set()
+
+
+def standby_need(root) -> tuple:
+    """(needed, author agents): True when a judge vote is wanted now, that is a plan of a goal waits for the panel (its guide is the author) or a
+    task of a goal is in review (its builder is the author). Reads the goal records only. A record that cannot be read gives (False, empty): no
+    hold, so a fault never keeps a builder back."""
+    try:
+        t = time.monotonic()
+        memo = _NEED_MEMO.get(str(root))
+        if memo is not None and t - memo[0] < NEED_MEMO_S:
+            return memo[1]
+        from umwayi import goalstate as gs
+        need, authors = False, set()
+        for goal in gs.list_goals(root):
+            try:
+                g = gs.read_goal(root, goal)
+            except UmwayiError:
+                continue
+            if g.get("stopped"):
+                continue
+            plan = g.get("plan")
+            if plan is not None and plan.get("answer") is None and not g.get("approved") and not g.get("refused"):
+                need = True
+                if g.get("guide"):
+                    authors.add(g["guide"])
+            for task in gs.list_tasks(root, goal):
+                try:
+                    if gs.read_task(root, goal, task)["state"] == "in review":
+                        need = True
+                        authors.add(gs.builder_of(root, goal, task))
+                except UmwayiError:
+                    continue
+        got = (need, {a for a in authors if a})
+        _NEED_MEMO[str(root)] = (t, got)
+        return got
+    except Exception:  # noqa: BLE001
+        return False, set()
+
+
+def standby_helpers(root, environ=None, now=None) -> list:
+    """The helpers (platform words) held back from the builder draw now, in order; empty when nothing is held. The judge-capable free helpers are
+    those with an agent in `eligible(root, "judge")`, without the helper of an author. From `STANDBY_AT` such helpers downwards, the one with the
+    most judge agents is held (a tie: the least used in its window, then its name), and another one while the held agents are fewer than
+    `STANDBY_AGENTS`. Never raises."""
+    try:
+        env = os.environ if environ is None else environ
+        if str(env.get(STANDBY_ENV, "")).strip() == "0" or _DRAINING.is_set():
+            return []
+        need, authors = standby_need(root)
+        if not need:
+            return []
+        from umwayi import agents
+        loaded = agents.load(Path(root))
+        plat = {a.name: a.platform for a in loaded}
+        mine = {plat.get(a) for a in authors}
+        by: dict = {}
+        for n in _eligible(root, JUDGE, environ, now):
+            if plat.get(n) and plat[n] not in mine:
+                by.setdefault(plat[n], []).append(n)
+        if not by or len(by) > STANDBY_AT:
+            return []
+        runs = headroom.counts(root, list(by))
+        ranked = sorted(by, key=lambda h: (-len(by[h]), runs.get(h, 0), h))
+        held, agents_held = [], 0
+        for h in ranked:
+            if agents_held >= STANDBY_AGENTS:
+                break
+            held.append(h)
+            agents_held += len(by[h])
+        return held
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def standby_keep(root, names, environ=None, now=None) -> list:
+    """`names` (builder candidates) without the agents of the held helpers (`standby_helpers`). When no other builder is free the list is empty and the
+    task waits, as it does when every helper is at its limit: a plan or pull request that waits for its judges is nearer to done than a new build,
+    and the hold ends when the need ends (`standby_need`) or the loop drains. Never raises."""
+    names = list(names)
+    try:
+        held = standby_helpers(root, environ, now)
+        if not held or not names:
+            return names
+        from umwayi import agents
+        plat = {a.name: a.platform for a in agents.load(Path(root))}
+        return [n for n in names if plat.get(n) not in held]
+    except Exception:  # noqa: BLE001
+        return names
+
+
+def standby_lines(root, task, environ=None, now=None) -> list:
+    """One line for each held helper that has a free builder agent the draw skipped, once per task and helper in this process. `task` is the
+    label of the task (or of the plan) the draw is for. Never raises."""
+    try:
+        held = standby_helpers(root, environ, now)
+        if not held:
+            return []
+        from umwayi import agents
+        plat = {a.name: a.platform for a in agents.load(Path(root))}
+        have = {plat.get(n) for n in _eligible(root, "builder", environ, now)}
+        free = len({plat.get(n) for n in _eligible(root, JUDGE, environ, now)} - {None})
+        out = []
+        for h in held:
+            key = (str(root), str(task), h)
+            if h in have and key not in _STANDBY_SAID:
+                _STANDBY_SAID.add(key)
+                out.append(LINE_STANDBY % (h, task, free))
+        return out
+    except Exception:  # noqa: BLE001
+        return []

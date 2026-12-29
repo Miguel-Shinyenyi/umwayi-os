@@ -4508,6 +4508,10 @@ class _Run:
         self._role_now = role
         agent = self.redraw_at_start(role, self.agent_of(role))  # Q-1912: the roles are drawn again when the task starts
         agent = self.redraw_benched(role, agent)  # G-0694d: a builder or tester with a live bench mark is drawn again
+        if role == "builder":
+            from umwayi import roleseats
+            for line in roleseats.standby_lines(self.root, f"{self.goal}/{self.task}"):  # Q-1933: the helper held back for the judge seats, once per task
+                self.say(line)
         self.step_kill()
         self.step_state(role)
         platform = self.platform_of(agent)
