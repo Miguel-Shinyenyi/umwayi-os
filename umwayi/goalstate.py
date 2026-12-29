@@ -669,6 +669,11 @@ def events_path(root, goal, task):
     return goal_dir(root, goal) / f"{_task_id(task)}.events.jsonl"
 
 
+def pause_path(root, goal, task):
+    """Q-1934: the marker a task writes while its builder waits at a usage limit (the epoch second the wait ends). Not a task file (`T-??.json`)."""
+    return goal_dir(root, goal) / f"{_task_id(task)}.paused"
+
+
 def _logged_goal_ids(root):
     ids = set()
     for e in logbook.read_checked(root):
