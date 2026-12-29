@@ -3440,6 +3440,7 @@ def proxy_body_line(reader):
 
 
 _PROXY_SIZES = re.compile(r"status 413, ([0-9]{1,10}) bytes, limit ([0-9]{1,10}) bytes")
+BODY_SMALL_WORD = "its body cap is under the size of the files of this task"  # N-46
 PROXY_SWAP_S = 30 * 60  # G-0713c (E39-25): the agent that the proxy refused, and the agents of its platform, are out of the draw this long, so the next try takes another route or helper
 
 
@@ -3715,6 +3716,26 @@ class _Run:
         except Exception:  # noqa: BLE001  a draw note never stops a start
             return name
 
+    def body_too_small(self, name):
+        """N-46 (e2e56 G-M0211 T-01: the task file umwayi/goalrun.py is 677233 bytes; u-bedrock-aider-gptoss120b has a 512000 byte cap, so its start ended on the
+        preflight `the files that this task changes are too big for this route` with nothing sent, and the next draw took another Bedrock agent): True when `name` is a
+        Bedrock Aider agent and the plain files of the task do not fit its body cap with BODY_SLACK to spare (`aiderbedrock.holds_files`). The sizes of the worktree
+        are read once per run. False for any other agent and for any doubt. Never raises."""
+        try:
+            a = agents.find(agents.load(self.root), name)
+            if a is None or a.platform != "bedrock-aider":
+                return False
+            model = a.model or (a.models[0] if a.models else None)
+            tree = getattr(self, "worktree", None)
+            if not model or tree is None or not os.path.isdir(str(tree)):
+                return False
+            sizes = self.__dict__.get("_tree_sizes")
+            if sizes is None:
+                sizes = self.__dict__["_tree_sizes"] = aiderbedrock.tracked_sizes(tree)
+            return not aiderbedrock.holds_files(self.root, model, tree, list(getattr(getattr(self, "packet", None), "files", None) or ()), sizes=sizes)
+        except Exception:  # noqa: BLE001  a doubt keeps the agent in the draw
+            return False
+
     def record_redraw(self, kind, old, new):
         """Q-1923 (e2e56: the task `roles` record and `goal show` still named the seat drawn at the approval after the start drew another): the new seat of
         a builder or tester goes into the task's own roles record, with the pair (drawn at approval, now) in `redrawn`; a guide has no task roles, so
@@ -3753,9 +3774,10 @@ class _Run:
             from umwayi import datarule, roleseats
             now = int(self.env.now())
             why = roleseats.not_ready(self.root, now).get(name)
-            if why is None and name not in roleseats.draw_gone(self.root, role, now):  # G-0707a: the one decider
+            big = role == "builder" and _Run.body_too_small(self, name)  # N-46: an Aider agent whose body cap cannot hold the task's files is refused before its first call
+            if why is None and not big and name not in roleseats.draw_gone(self.root, role, now):  # G-0707a: the one decider
                 return name
-            word = roleseats.READY_TEXT.get(why, "out for the hours its bench mark names")
+            word = BODY_SMALL_WORD if big and why is None else roleseats.READY_TEXT.get(why, "out for the hours its bench mark names")
             plat = {a.name: a.platform for a in agents.load(self.root)}
             held = {self.canon(self.g.get(k)) for k in ("guide", "tester", "builder")} | set(_goal_judge_names(self.root, self.goal))
             held |= {v for v in self.__dict__.get("_limit_agents", {}).values() if v}
@@ -3768,6 +3790,8 @@ class _Run:
             if role == "builder" and isinstance(size, int):  # G-0713a (E39-13): the redraw respects the timeout the first draw used (`panelstep._fit_timeout`): 1.5 times the task size
                 low = set(roleseats.timeout_low(self.root, fit, roleseats.timeout_need(size)))  # G-0713e: the one function of the fit, aliases and `fits` as the panel draw
                 fit = [n for n in fit if n not in low]
+            if role == "builder":
+                fit = [n for n in fit if not _Run.body_too_small(self, n)]  # N-46: the draw skips the agents whose body cap is under the task's files
             fit = roleseats.lru(self.root, role, fit, plat.get)
             if role == "tester":  # G-0713e (audit P4): the helper level decider of the panel draw: the builder's helper goes last, so a sibling is drawn only when no other helper is free
                 fit = roleseats.builder_helper_last(fit, self.agent_of("builder"), plat.get)
@@ -5854,11 +5878,13 @@ class _Run:
             model = _Run.agent_model(self, agent)
         cap_before = aiderbedrock.cap_of(self.root, model) if model else 0
         if got400 and got400[0] == PROXY_400_TOO_LONG and model and aiderbedrock.learn_cap_400(self.root, model):  # G-0715k: a fitted prompt: the cap goes down by a quarter
+            self.__dict__["_cap_learned"] = True  # N-46
             self.say(f"Goal {self.goal} task {self.task}: the body cap of {model} is now {aiderbedrock.cap_of(self.root, model)} bytes (was {cap_before}) in the table of the Aider route; the next prompt is fitted to it.")
         if sizes:
             _Run.learn_413(self, getattr(res, "reader", None), sizes, model)  # G-0716r (Q-1641): the same learning and line, also for a run that ended on another cause
         earlier = self.proxy_body_agents()
-        free = not earlier or all(a == agent for a in earlier)  # G-0713c (E39-26): the first refusal is the route's limit, not the builder's failure; a second counts only with another builder
+        taught = bool(self.__dict__.pop("_cap_learned", False))  # N-46 (e2e56 G-M0211: gpt-oss-120b then qwen-coder, the second 413 counted as try 2 though it taught a smaller cap)
+        free = not earlier or all(a == agent for a in earlier) or taught  # G-0713c (E39-26): the first refusal is the route's limit, not the builder's failure; a second counts only with another builder that learned nothing; N-46: a refusal that taught a smaller cap is free too (bounded by FREE_RESTARTS)
         mode = _Run.proxy_free_mode(self, len(earlier))  # Q-1876: the line says "not counted" only where the task really keeps its state
         free = free and mode is not None
         self.__dict__["_proxy_free"] = mode if free else None
@@ -5866,7 +5892,7 @@ class _Run:
         swapped = self.swap_proxy_body_agent(agent)
         self.record_event(goallog.PROXY_BODY_KIND, {"agent": str(agent), "bytes": sizes[0] if sizes else 0, "limit": sizes[1] if sizes else 0})
         what = f"upstream 400, cause {got400[0]}" if got400 else PROXY_BODY_CAUSE
-        counted_line = ("A second refusal with another builder: this try is counted. " if mode is not None else
+        counted_line = ("A second refusal with another builder that taught no smaller cap: this try is counted. " if mode is not None else
                         "The task cannot keep its state for this end, so this try is counted. ")
         free_line = ("It is the limit of the route and not a failure of the builder, so the task goes back to queued and no failed task is recorded. "
                      if mode == "build" else
@@ -5935,6 +5961,7 @@ class _Run:
             seen.add((sizes, model))
             cap_before = aiderbedrock.cap_of(self.root, model) if model else 0
             if model and aiderbedrock.learn_cap(self.root, model, sizes[1], sizes[0]):  # G-0714c: the next prompt of this route is fitted to the limit that the refusal named
+                self.__dict__["_cap_learned"] = True  # N-46: the refusal taught a smaller cap, so the next request is a different one
                 self.say(f"Goal {self.goal} task {self.task}: the body cap of {model} is now {aiderbedrock.cap_of(self.root, model)} bytes in the table of the Aider route; the next prompt is fitted to it.")
             self.say(f"Goal {self.goal} task {self.task}: Aider fit after the 413: body {sizes[0]} bytes, limit {sizes[1]} bytes, over by {max(sizes[0] - sizes[1], 0)} bytes; "
                      f"body cap of {model or 'the model'} {cap_before} bytes before, {aiderbedrock.cap_of(self.root, model) if model else 0} bytes now.")  # G-0715k (E41-52): whenever a 413 ends or crosses a try

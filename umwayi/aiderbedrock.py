@@ -290,6 +290,21 @@ def tracked_sizes(worktree) -> dict:
     return sizes
 
 
+def holds_files(root, model, worktree, files, sizes=None) -> bool:
+    """N-46 (e2e56 G-M0211: gpt-oss-120b has a 512000 byte cap and the task file umwayi/goalrun.py is 677233 bytes, so the preflight refused it before the first call and
+    the next draw took another Bedrock agent): True when the plain files of `files` that exist in `worktree` fit the body cap of `model` with BODY_SLACK to spare.
+    A folder entry and a missing file add nothing. True when the folder cannot be read (the old path then decides). `sizes` is `tracked_sizes(worktree)` when the
+    caller has it. Never raises."""
+    try:
+        sizes = tracked_sizes(worktree) if sizes is None else sizes
+        if not sizes:
+            return True
+        total = sum(sizes.get(f, 0) for f in dict.fromkeys(files or ()) if isinstance(f, str) and f and not f.endswith("/"))
+        return total + BODY_SLACK <= cap_of(root, model)
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def _core(word: str) -> str:
     """The word as Aider reads it: sentence marks cut from the end, quotes cut from both ends."""
     return word.rstrip(",.!;:?").strip(_QUOTES)
