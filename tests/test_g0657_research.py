@@ -61,8 +61,10 @@ class Store(unittest.TestCase):
         store(self.root)
         self.assertTrue(research.matching(self.root, "a queue for agents"))
         self.assertFalse(research.matching(self.root, "gardening tomatoes"))
-        self.assertFalse(research.needs_collect(self.root, TOPIC, "2027-01-10"))
-        self.assertTrue(research.needs_collect(self.root, TOPIC, "2027-02-10"))  # older than 30 days
+        real = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).date()  # n14: store() takes the real day, so the days asked about count from it (a fixed 2027 day broke from 2027-01-11)
+        day = lambda n: (real + __import__("datetime").timedelta(days=n)).isoformat()
+        self.assertFalse(research.needs_collect(self.root, TOPIC, day(5)))
+        self.assertTrue(research.needs_collect(self.root, TOPIC, day(40)))  # older than 30 days
         self.assertTrue(research.needs_collect(self.root, "gardening tomatoes", TODAY))
 
     def test_block_lists_items_or_says_none(self):

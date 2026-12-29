@@ -1034,6 +1034,7 @@
   "tests/test_n11_end_cut_keeps_work.py": ["umwayi.json"],
   "tests/test_n11_slice_hold.py": [],
   "tests/test_n12_already_done_allowance.py": ["*", "autonomy.example.yaml", "docs", "umwayi.json"],
+  "tests/test_n14_runclock.py": [],
   "tests/test_no_root_reports.py": ["*"],
   "tests/test_one_pull_request_at_a_time.py": [],
   "tests/test_open_mode_full_cap.py": ["umwayi.json"],
