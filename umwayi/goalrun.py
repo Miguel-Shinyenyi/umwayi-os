@@ -2315,6 +2315,39 @@ def block_since(root, mark, only=None):
     return gs.block_words(found.group("rule"), found.group("answer"), found.group("type"), ids, found.group("word"))
 
 
+REFUSAL_POLL_S = 15.0  # N-26 (Q-1911): the watch reads the refusals of a builder run this often
+REFUSAL_STOP_N = 3  # the same call refused this many times in one run, with no progress, ends the run
+REFUSAL_QUIET_S = 60.0
+
+
+def refusal_calls(entries, mark, root=None):
+    """N-26 (Q-1911): {(answer, type, command word, rule): count} of the refusals of this run in the logbook `entries` after `mark`, read with the
+    same filter as `block_since` (`own_entries`). Pure: no file is read."""
+    found = {}
+    for e in own_entries(entries, mark, root):
+        if getattr(e, "source", None) != BLOCK_SOURCE:
+            continue
+        m = _BLOCK_ADDED.fullmatch(getattr(e, "added", "") or "")
+        if m:
+            key = (m.group("answer"), m.group("type"), m.group("word") or "", m.group("rule") or "none")
+            found[key] = found.get(key, 0) + 1
+    return found
+
+
+def repeated_refusal(root, mark, entries=None):
+    """N-26 (Q-1911, e2e55 G-M0211: a builder was refused `tool_shell (git)` and ran 1795 s, 272 UU, before the loop saw it): (call words, count) of the
+    call that this run was refused at least REFUSAL_STOP_N times, else None. A logbook that cannot be read says None. Never raises."""
+    try:
+        got = refusal_calls(logbook.read_checked(root) if entries is None else entries, mark, root)
+    except Exception:  # noqa: BLE001  a watch never fails a run
+        return None
+    best = max(got.items(), key=lambda kv: kv[1], default=None)
+    if best is None or best[1] < REFUSAL_STOP_N:
+        return None
+    (answer, kind, word, rule), n = best
+    return (kind + (f" ({word})" if word else "") + f" by rule {rule}", n)
+
+
 def blame_trace(root, mark):
     """G-0715i (E41-34, Q-1677: `oc-build-no-chain`, a rule of platform opencode, was blamed on the codex builder and the log could not say which of
     the five conditions of `_rule_is_other_platform` failed): ONE line for the blamed block entry (the last one `block_since` reads): its rule, the
@@ -4921,7 +4954,7 @@ class _Run:
         proc, reader = started[0], started[1]
         writer = self.start_scribe(role, reader, agent)
         try:
-            why = self.watch(role, proc, reader, fp_fn)
+            why = self.watch(role, proc, reader, fp_fn, mark=started[3] if len(started) > 3 else None)
         finally:
             if proc.poll() is None:
                 self.stop_child(proc)
@@ -5123,7 +5156,7 @@ class _Run:
             except subprocess.TimeoutExpired:
                 pass
 
-    def watch(self, role, proc, reader, fp_fn):
+    def watch(self, role, proc, reader, fp_fn, mark=None):
         """Once a second: the kill switch, a signal, the logbook and the goal folder, the fingerprint every 30 s, the
         events, the judge. Returns None (the child ended by itself) or why it was stopped."""
         e = self.env
@@ -5131,6 +5164,7 @@ class _Run:
         start = e.mono()
         history = [("start", start)]
         next_fp, next_out, next_poll = start + FINGERPRINT_S, start + OUTPUT_S, start + POLL_EVENT_S
+        next_refusal = start + REFUSAL_POLL_S
         last_fp = fp_fn()[0] if fp_fn else None
         counts, lines_seen = (0, 0, 0), 0
         why = None
@@ -5190,6 +5224,12 @@ class _Run:
                 if why is None and now >= next_poll:
                     w.append("poll", {})
                     next_poll = now + POLL_EVENT_S
+                if why is None and role == "builder" and mark is not None and now >= next_refusal:
+                    next_refusal = now + REFUSAL_POLL_S  # N-26 (Q-1911): the same call refused again and again, and no progress: the run ends now, not at its cap
+                    again = repeated_refusal(self.root, mark)
+                    if again and not any(h[0] == "progress" and now - h[1] < REFUSAL_QUIET_S for h in history):
+                        self.refused_again = again
+                        why = "refused_again"
                 if why is None and role == "builder" and self.agy_builder() and not any(h[0] == "progress" for h in history):
                     # G-0677q (e2e32: u-agy-build ran 535 s and 415 s, then said it was denied): an agy build run that changed nothing is cut
                     # at AGY_BUILD_RUN_CAP_S, and the first line of denial it prints ends it at once (the allow flag stays the owner's)
@@ -5263,6 +5303,10 @@ class _Run:
             self.keep_why([f"{gp.HELPER_DENIED_TEXT}.  builder {self.builder_now()} was stopped at its first denial line"])
             self.bench_denied_builder()
             self.finish("helper_denied")
+        if res.why == "refused_again":  # N-26 (Q-1911): `after_block` reads the block and ends the task as for any refused call; only the wait for the cap is saved
+            call, n = getattr(self, "refused_again", ("a call", 0))
+            self.say(f"Goal {self.goal} task {self.task}: the builder run was ended early: the call {call} was refused {n} times and the builder made no "
+                     f"progress for {int(REFUSAL_QUIET_S)} s, so the run is not left to its cap.")
         if res.why == "agy_time_cap":
             self.say(f"Goal {self.goal} task {self.task}: the agy builder changed nothing in {AGY_BUILD_RUN_CAP_S} s, so the run was cut "
                      "(automatic path: the next fix try draws another builder).")
