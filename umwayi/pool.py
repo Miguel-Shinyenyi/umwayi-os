@@ -39,6 +39,7 @@ _NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 OPEN_STATES = ("queued", "running", "in review", "needs owner")  # goal task states in which a task still names its agents
 
 LINE_ROLE = "Pool: %s %d drawable (%d base, %d spun up%s)"
+LINE_LEARN = "Pool: %s %d of %d drawable, %d learner%s (%s)"  # Q-1932: learners are spun up agents that cannot vote yet
 LINE_UP = "Pool: spun up %s (helper %s, %s, role %s)"
 LINE_DOWN = "Pool: discarded %s (helper %s %s)"
 LINE_DRAIN = "Pool: draining %s (helper %s, its session is in use or a task names it, removed when free)"
@@ -156,6 +157,29 @@ def have(role, names, by_name) -> int:
     return len({voice(a) for a in got}) if role == "judge" else len({a.name for a in got})
 
 
+def rule_yes(root, name) -> bool:
+    """Q-1932: True when the rules already say Yes to `agent_run` of `name` (read only; no log entry, no rule written). Closed: any fault is False."""
+    try:
+        from umwayi import agents as _agents, rules
+        a = _agents.find(_agents.load(Path(root)), name)
+        action = {"type": "agent_run", "agent": name, "platform": a.platform, "mode": _agents.RUN, "transport": a.transport}
+        return rules.check(json.dumps(action), Path(root) / "rules.yaml").answer == rules.YES
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def learner_names(root, rows=None, ruled=None) -> set:
+    """Q-1932 (e2e56; etcd learner: it can neither vote nor count as quorum): the spun up agents of `.umwayi/pool.json` that are not voters yet.
+    A spun up agent votes once its warm up passed (`primed`) AND the rules hold a Yes for `agent_run` of its name (`rule_yes`; `ruled(root, name)`
+    replaces it in tests). Never raises: a fault in the pool file gives none."""
+    try:
+        rows = read(root)["agents"] if rows is None else rows
+        ruled = ruled or rule_yes
+        return {n for n, r in rows.items() if not (r.get("primed") is True and ruled(root, n))}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 def default_eligible(root, role) -> list:
     """`roleseats.eligible`; a judge with an empty answer takes the guide and tester lists (the readers), until the judge roster is built."""
     got = list(roleseats.eligible(root, role))
@@ -265,7 +289,7 @@ def _variants(t, role) -> list:
     return out
 
 
-def scale(root, slice_id, demand, eligible=None, named=None, free=None, primer=None, loaded=None, environ=None, out=print, now=None) -> dict:
+def scale(root, slice_id, demand, eligible=None, named=None, free=None, primer=None, loaded=None, environ=None, out=print, now=None, ruled=None) -> dict:
     """One pool pass. `demand` is {role: True when the role has work waiting}. `eligible(root, role)` lists the drawable names of a role
     (default `default_eligible`); `named(root, names)` the names a task holds; `free(root, name)` is the session lock test; `primer(root,
     names, out)` primes new agents. Prints the fixed lines. Idempotent inside one slice (`slice_id`). Returns {"up": [...], "down": [...]}.
@@ -273,13 +297,13 @@ def scale(root, slice_id, demand, eligible=None, named=None, free=None, primer=N
     done = {"up": [], "down": []}
     try:
         _pass(root, slice_id, demand, eligible or default_eligible, named or named_in_flight, free or lock_free, primer or prime,
-              loaded, environ, out, time.time() if now is None else now, done)
+              loaded, environ, out, time.time() if now is None else now, done, ruled)
     except Exception as e:  # noqa: BLE001
         out(LINE_FAULT % (type(e).__name__ if re.fullmatch(r"[A-Za-z]{1,40}", type(e).__name__) else "other"))
     return done
 
 
-def _pass(root, slice_id, demand, eligible, named, free, primer, loaded, environ, out, now, done) -> None:
+def _pass(root, slice_id, demand, eligible, named, free, primer, loaded, environ, out, now, done, ruled=None) -> None:
     from umwayi import agents as _agents
     st = read(root)
     rows = st["agents"]
@@ -401,9 +425,16 @@ def _pass(root, slice_id, demand, eligible, named, free, primer, loaded, environ
     write(root, st)
 
     # 4. the lines, every slice
+    learn = learner_names(root, rows, ruled)  # Q-1932: a spun up agent that has not passed warm up and holds no Yes rule is a learner
     for role in ROLES:
         got_n = have(role, drawable[role], by_name)
         spun = [n for n in drawable[role] if n in rows]
+        wait = [n for n in spun if n in learn]
+        if wait:
+            vote_n = have(role, [n for n in drawable[role] if n not in learn], by_name)
+            out(LINE_LEARN % (role, vote_n, len(drawable[role]), len(wait), "" if len(wait) == 1 else "s",
+                              " ".join(wait)))
+            continue
         out(LINE_ROLE % (role, got_n, base_have(role), len(spun), (": " + " ".join(spun)) if spun else ""))
     short = [r for r in ROLES if demand.get(r) and have(r, drawable[r], by_name) < sizes[r]]
     if not short:
