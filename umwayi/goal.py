@@ -516,13 +516,17 @@ def _files_on_main(root, files) -> str | None:
 
 def _task_work_on_main(root, goal, task, files) -> str | None:
     """N-43 (audit 5, B1): the tip of `main` (as `_files_on_main`) when every file in `files` has, on that tip, the same content as on the tip of the
-    task's own branch (equal git blobs), else None. A name on main is no proof for a file the task edits. A missing branch, blob or any git error is None."""
+    task's own branch (equal git blobs) and the branch changed at least one of them since its merge base with main, else None. A name on main is no
+    proof for a file the task edits. A missing branch, blob or any git error is None."""
     try:
         sha = _files_on_main(root, files)
         if sha is None:
             return None
         branch = gg.task_branch(goal, task, gg._prefix(root))
-        return sha if all(gg.same_on_branch_and_main(root, branch, sha, f) for f in files) else None
+        if not all(gg.same_on_branch_and_main(root, branch, sha, f) for f in files):
+            return None
+        # N44 (R2): equal content is proof only when the branch really changed a listed file (a squash merge); a branch that never touched them proves nothing.
+        return sha if any(gg.branch_changed_file(root, branch, sha, f) for f in files) else None
     except Exception:  # noqa: BLE001
         return None
 

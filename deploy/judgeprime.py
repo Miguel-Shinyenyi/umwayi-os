@@ -153,7 +153,7 @@ def note_refusal(root, name, now=None, out=None) -> bool:
     try:
         from umwayi import roleseats
         t = time.time() if now is None else now
-        notes = roleseats.read_until(root, REFUSED_FILE, "names")
+        notes = roleseats.read_until(root, REFUSED_FILE, "names", t)
         if notes.get(name, 0) > t:
             roleseats.set_mark(root, roleseats.LIMIT_FILE, "names", name, until=int(t) + HOLD_S, now=t)
             notes[name] = int(t) - 1  # used up: the hold is given once per second refusal
@@ -172,8 +172,8 @@ def asked_again(root, names, out=print, now=None) -> bool:
     try:
         from umwayi import roleseats
         t = time.time() if now is None else now
-        marks = roleseats.read_until(root, roleseats.LIMIT_FILE, "names")
-        notes = roleseats.read_until(root, REFUSED_FILE, "names")
+        marks = roleseats.read_until(root, roleseats.LIMIT_FILE, "names", t)
+        notes = roleseats.read_until(root, REFUSED_FILE, "names", t)
         for n in names:
             if isinstance(n, str) and notes.get(n, 0) > t and marks.get(n, 0) <= t:
                 out(LINE_AGAIN % n)
@@ -191,7 +191,7 @@ def precheck(root, names, out=print, now=None):
     try:
         from umwayi import roleseats
         t = time.time() if now is None else now
-        marks = roleseats.read_until(root, roleseats.LIMIT_FILE, "names")
+        marks = roleseats.read_until(root, roleseats.LIMIT_FILE, "names", t)
         for n in names:
             if isinstance(n, str) and marks.get(n, 0) > t:
                 return marks[n]
@@ -203,7 +203,7 @@ def precheck(root, names, out=print, now=None):
 def hold_due(root, names, out=print, now=None) -> set:
     """G-0618 (e2e 28: u-droid was drawn, then held out at its own primer, and its empty reply took a seat): the names among `names` that
     `precheck` holds out now. The draw leaves them out before any primer or ask, so a held judge is never primed and the next one is drawn.
-    A hold is written once (the note is used up), as the primer would have written it. Never raises."""
+    Reads only: it writes nothing (`note_refusal` writes the hold at a second refusal). Never raises."""
     found = set()
     try:
         for n in names or ():

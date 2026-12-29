@@ -71,7 +71,7 @@ def slow_marked(root, now=None) -> set:
     """The agents that are out now because of a slow_start mark (names only; a mark of a usage limit is not counted here)."""
     from umwayi import roleseats
     t = time.time() if now is None else now
-    return roleseats.live(roleseats.read_until(root, SLOW_FILE, "names"), t) & roleseats.out_today(root, now=t)
+    return roleseats.live(roleseats.read_until(root, SLOW_FILE, "names", t), t) & roleseats.out_today(root, now=t)
 
 
 def slow_refusal(root, agent, now=None):

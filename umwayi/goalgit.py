@@ -268,6 +268,8 @@ FILE_COMMANDS = {
     # N-43 (audit 5, B1): the blob of a plain file in a commit, and on the tip of a task branch. Two reads; equal blobs mean equal content.
     "blob_in_commit": ("root", ("rev-parse", "--verify", "--quiet", "{SHA}:{FILE}"), False),
     "blob_on_branch": ("root", ("rev-parse", "--verify", "--quiet", "refs/heads/{BRANCH}:{FILE}"), False),
+    # N44 (R2): where a task branch left main, to tell a branch that changed its files from one that never touched them.
+    "merge_base_branch": ("root", ("merge-base", "{SHA}", "refs/heads/{BRANCH}"), False),
 }
 _FILE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./+@=,-]{0,199}")
 _PREFIX = ("git", "-c","core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C")
@@ -781,6 +783,25 @@ def same_on_branch_and_main(root, branch: str, sha: str, path: str) -> bool:
     except (GitError, ValueError, Refused):
         return False
     return a.ok and b.ok and _SHA.fullmatch(a.text()) is not None and a.text() == b.text()
+
+
+def branch_changed_file(root, branch: str, sha: str, path: str) -> bool:
+    """N44 (R2, audit 6): True when the tip of `branch` holds plain file `path` with a different blob than at the merge base of `branch` and commit
+    `sha` (the branch edited or added it). A branch that never touched the file, a file on neither side, a missing branch, an unsafe path or any git
+    error is False. Equal blobs on main and on the branch prove nothing when the branch left the file alone. Git alone, reads only."""
+    if not _safe_file(path):
+        return False
+    try:
+        mb = run_git("merge_base_branch", root, SHA=sha, BRANCH=branch)
+        if not mb.ok or _SHA.fullmatch(mb.text()) is None:
+            return False
+        tip = run_git("blob_on_branch", root, BRANCH=branch, FILE=path)
+        if not tip.ok or _SHA.fullmatch(tip.text()) is None:
+            return False
+        old = run_git("blob_in_commit", root, SHA=mb.text(), FILE=path)
+    except (GitError, ValueError, Refused):
+        return False
+    return not old.ok or old.text() != tip.text()
 
 
 def stale(root) -> bool:

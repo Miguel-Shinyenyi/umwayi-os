@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-29 | 610 | N44 (audit 6). An old guessed month end mark reads as one day after its file mtime. A closed PR task needs a branch that changed a listed file. hold_due text fixed. | test_n44_stale_marks_merge_proof (21): fail on a git archive copy of HEAD, pass now; n40 to n43, g0456, g0482, g0686d, g0705k pass. |
 | 2026-12-29 | 610 | N43 (audit 5). A closed PR task is merged only when main holds the same blobs as its branch. Rules fail open for a bad or non-agent_run file. Drop judges by helper. Rules read once. | test_n43_closed_pr_content (5), test_n43_rules_and_helpers (7): fail on a git archive copy of HEAD, pass now; n40, n41, n33 pass. |
 | 2026-12-29 | 610 | N42 (e2e57). A refusal note alone no longer holds a judge 6 hours; a second refusal does. A guessed return time over one day is cut to one day, so Copilot is probed daily. | test_n42_judge_hold_guessed_window (8): key tests fail on a git archive copy of HEAD, pass now; g0507, g0618 updated; limit and judge modules pass. |
 | 2026-12-29 | 610 | N41 (e2e56, e2e57). The rules are read in the first judge draw, slow judges are dropped when two others remain, one Judge supply line per slice names who can judge, the usage limit seat line has its return time. | test_n41_judge_supply (16): all fail on a git archive copy of HEAD, all pass now; judge, pool, panelstep and docs modules pass. |
