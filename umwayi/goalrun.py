@@ -2318,6 +2318,9 @@ def block_since(root, mark, only=None):
 REFUSAL_POLL_S = 15.0  # N-26 (Q-1911): the watch reads the refusals of a builder run this often
 REFUSAL_STOP_N = 3  # the same call refused this many times in one run, with no progress, ends the run
 REFUSAL_QUIET_S = 60.0  # N-27: the run ends only when this many seconds passed after the LAST refusal of the call with no progress
+REFUSAL_HARD_N = 10  # N-28 (Q-1925): one call refused this many times in a run ends the run, whatever else happens (no quiet window, output is no help)
+REFUSAL_SPAN_N = 3  # N-28: this many refusals of one call within REFUSAL_SPAN_S, with no changed file after the first of them, end the run
+REFUSAL_SPAN_S = 600.0  # N-28: the span of the time bound, in watch seconds (the seconds of the polls that saw the refusals)
 REFUSAL_PROGRESS = ("progress", "output")  # the watch's history kinds that count as progress here: a fingerprint change, new output
 
 
@@ -2354,6 +2357,30 @@ def repeated_refusal(root, mark, entries=None):
 def refusal_quiet_over(last_refusal, history, now):
     """N-27 (Q-1911): True when REFUSAL_QUIET_S passed since `last_refusal` (watch seconds) and the watch's `history` holds no progress after it. Pure."""
     return now - last_refusal >= REFUSAL_QUIET_S and not any(h[0] in REFUSAL_PROGRESS and h[1] > last_refusal for h in history)
+
+
+def refusal_hard_bound(times, history, now):
+    """N-28 (Q-1925, e2e55 G-M0211 ran 1795 s on one refused git call): the bound that needs no quiet window. `times` are the watch seconds of the
+    polls that saw each refusal of ONE call, oldest first. Returns ("total", n) when len(times) >= REFUSAL_HARD_N; ("span", k, seconds) when
+    REFUSAL_SPAN_N refusals fall within REFUSAL_SPAN_S, no `progress` (a changed file) came after the first of them, and REFUSAL_QUIET_S has passed
+    since that first (so a burst in the first seconds of a run is not cut: N-27). Output is not progress here. Else None. Pure."""
+    if len(times) >= REFUSAL_HARD_N:
+        return ("total", len(times))
+    for i in range(len(times) - REFUSAL_SPAN_N + 1):
+        first, last = times[i], times[i + REFUSAL_SPAN_N - 1]
+        if last - first <= REFUSAL_SPAN_S and now - first >= REFUSAL_QUIET_S and not any(h[0] == "progress" and h[1] > first for h in history):
+            return ("span", REFUSAL_SPAN_N, int(last - first))
+    return None
+
+
+def refusal_bound_text(bound):
+    """N-28: the words of the early-end line that say which bound ended the run, with its numbers. `bound` is None for the quiet window."""
+    if bound and bound[0] == "total":
+        return f"the hard bound of {REFUSAL_HARD_N} refusals of one call was reached ({bound[1]} counted; output or a new refusal does not move it)"
+    if bound:
+        return (f"the time bound was reached: {bound[1]} refusals of this call within {bound[2]} s (at most {int(REFUSAL_SPAN_S)} s) "
+                f"with no changed file after the first")
+    return (f"the quiet window ended it: {int(REFUSAL_QUIET_S)} s passed after the last refusal with no changed file and no new output")
 
 
 def blame_trace(root, mark):
@@ -5235,12 +5262,19 @@ class _Run:
                     next_poll = now + POLL_EVENT_S
                 if why is None and role == "builder" and mark is not None and now >= next_refusal:
                     next_refusal = now + REFUSAL_POLL_S  # N-26 (Q-1911): the same call refused again and again, and no progress: the run ends now, not at its cap
-                    again = repeated_refusal(self.root, mark)
+                    try:
+                        rows = logbook.read_checked(self.root)
+                        for key, c in refusal_calls(rows, mark, self.root).items():  # N-28: the poll that first saw each refusal, for every call (also below the count of 3)
+                            prev = refusal_seen.get(key, (0, 0, []))
+                            if prev[0] != c:
+                                refusal_seen[key] = (c, now, prev[2] + [now] * max(0, c - prev[0]))
+                    except Exception:  # noqa: BLE001  a watch never fails a run
+                        rows = None
+                    again = repeated_refusal(self.root, mark, entries=rows) if rows is not None else None
                     if again:  # N-27: the quiet window runs from the poll that saw the newest refusal of this call (at most REFUSAL_POLL_S late)
-                        if refusal_seen.get(again[2], (0, 0))[0] != again[1]:
-                            refusal_seen[again[2]] = (again[1], now)
-                        if refusal_quiet_over(refusal_seen[again[2]][1], history, now):
-                            self.refused_again = again
+                        hard = refusal_hard_bound(refusal_seen[again[2]][2], history, now)  # N-28 (Q-1925): bounds that output and new refusals do not reset
+                        if hard or refusal_quiet_over(refusal_seen[again[2]][1], history, now):
+                            self.refused_again = again + (hard,)
                             why = "refused_again"
                 if why is None and role == "builder" and self.agy_builder() and not any(h[0] == "progress" for h in history):
                     # G-0677q (e2e32: u-agy-build ran 535 s and 415 s, then said it was denied): an agy build run that changed nothing is cut
@@ -5316,9 +5350,10 @@ class _Run:
             self.bench_denied_builder()
             self.finish("helper_denied")
         if res.why == "refused_again":  # N-26 (Q-1911): `after_block` reads the block and ends the task as for any refused call; only the wait for the cap is saved
-            call, n = getattr(self, "refused_again", ("a call", 0))[:2]
-            self.say(f"Goal {self.goal} task {self.task}: the builder run was ended early: the call {call} was refused {n} times, and {int(REFUSAL_QUIET_S)} s "
-                     "passed after the last refusal with no changed file and no new output, so the run is not left to its cap.")
+            got = tuple(getattr(self, "refused_again", ("a call", 0)))
+            call, n, bound = got[0], got[1], (got[3] if len(got) > 3 else None)
+            self.say(f"Goal {self.goal} task {self.task}: the builder run was ended early: the call {call} was refused {n} times, and "
+                     f"{refusal_bound_text(bound)}, so the run is not left to its cap.")
         if res.why == "agy_time_cap":
             self.say(f"Goal {self.goal} task {self.task}: the agy builder changed nothing in {AGY_BUILD_RUN_CAP_S} s, so the run was cut "
                      "(automatic path: the next fix try draws another builder).")
