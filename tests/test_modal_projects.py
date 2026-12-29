@@ -5,7 +5,7 @@ import pathlib
 import re
 import unittest
 
-from deploy import container, projects as pj
+from deploy import container, projects as pj, slicehold
 
 DEPLOY = pathlib.Path(__file__).resolve().parent.parent / "deploy"
 SRC = DEPLOY / "modal_projects.py"
@@ -43,6 +43,15 @@ class ModalProjectsTests(unittest.TestCase):
         self.assertLess(constant("SLICE_S"), 6 * 3600)
         self.assertIn("TIMEOUT_S = SLICE_S + 1800", TEXT)
         self.assertLessEqual(constant("SLICE_S") + 2 * container.MARGIN_S, constant("SLICE_S") + 1800)
+
+    def test_the_slice_end_hold_and_the_end_steps_fit_inside_the_function_timeout(self):
+        """N-17 (G-0421 note 1): the hold ends at the slice end + KILL_SLACK_S (480 s) at the latest, 120 s before the container ends the driver
+        (SLICE_S + MARGIN_S). The end steps after it (session store save, sign in refresh, snapshot; 210 s in e49) and the steps before the driver
+        start have the rest of TIMEOUT_S. MARGIN_S (600 s) is the margin kept for them: 18000 + 480 + 600 = 19080 of 19800 s."""
+        self.assertIn("TIMEOUT_S = SLICE_S + 1800", TEXT)  # 19800 s (TIMEOUT_S is an expression, `constant` reads literals only)
+        self.assertLess(slicehold.KILL_SLACK_S, container.MARGIN_S)  # the hold stops before the container's own end of the driver
+        self.assertLessEqual(constant("SLICE_S") + slicehold.KILL_SLACK_S + container.MARGIN_S, constant("SLICE_S") + 1800)
+        self.assertIn("timeout=TIMEOUT_S", TEXT)  # the one function decorator of a project; no wrapper sets another limit
 
     def test_only_an_enabled_project_gets_a_schedule_and_only_self_is_enabled(self):
         self.assertIn("modal.Cron(project.schedule) if project.enabled else None", TEXT)
