@@ -19,18 +19,20 @@ from umwayi import agentresults, agents, limitwindows, modelturn, pool, roleseat
 REFUSED = {"b1", "b2"}  # the OpenCode agents the rules answer `Ask me first` to (as the codex pool agents in e2e57)
 
 
-class Fake:
-    def check(self, text, path, today=None):
-        name = json.loads(text)["agent"]
-        return mock.Mock(answer="Ask me first" if name in REFUSED else rules.YES)
+def rules_text(refused=REFUSED):
+    names = [r.name for r in ROWS if r.name not in refused]
+    return ("rules:\n  - id: agent-yes\n    title: agents may start\n    text: These agents may start.\n    verdict: yes\n    matchers:\n"
+            f"      type: agent_run\n      agent: [{', '.join(names)}]\n"
+            "  - id: agent-ask\n    title: pool agents ask\n    text: The owner decides.\n    verdict: ask\n    matchers:\n"
+            f"      type: agent_run\n      agent: [{', '.join(sorted(refused))}]\n")
 
 
 class RuleBase(Base):
     def setUp(self):
         super().setUp()
-        Path(self.root, "rules.yaml").write_text("rules: []\n")  # present, so the (faked) rules answer is read
+        Path(self.root, "rules.yaml").write_text(rules_text())  # a real rule set that covers agent_run (N43: read by rules.load_rules, not faked)
         rows = [NS(**vars(r), transport="cli") for r in ROWS]
-        for p in (mock.patch.object(agents, "load", return_value=rows), mock.patch.object(rules, "check", Fake().check)):
+        for p in (mock.patch.object(agents, "load", return_value=rows),):
             p.start()
             self.addCleanup(p.stop)
 
@@ -45,9 +47,9 @@ class RuleOpen(RuleBase):
         self.assertTrue(roleseats.rule_open(self.root, "b1"))
 
     def test_an_unreadable_rules_answer_keeps_the_agent(self):
-        with mock.patch.object(rules, "check", side_effect=OSError("no file")):
-            self.assertTrue(roleseats.rule_open(self.root, "b1"))
-            self.assertFalse(pool.rule_yes(self.root, "b1"))  # the learner test stays closed, as before
+        Path(self.root, "rules.yaml").write_text("rules: [this is: not, valid\n")
+        self.assertTrue(roleseats.rule_open(self.root, "b1"))
+        self.assertFalse(pool.rule_yes(self.root, "b1"))  # the learner test stays closed, as before
 
     def test_the_roster_leaves_a_refused_agent_out(self):
         got = shadow.judge_roster(self.root, ["a1", "c1"])
@@ -78,14 +80,14 @@ class Rank(RuleBase):
         order, _used = shadow.rank_judges(self.root, members, {}, skip_plat="claude-code")
         self.assertEqual([n for n, _p in order], ["a1", "b3", "c2"])
 
-    def test_the_e2e57_case_vibe_sits_in_no_seat(self):
+    def test_the_e2e57_case_vibe_is_kept_as_the_second_helper(self):
         self.slow("c1")
         self.slow("c2")
         self.slow("c3")
         self.slow("c4")
         for i in range(8):
             roles = shadow.judges_for("a1", ["a1", "b3", "b4", "c1", "c2"], SEED, f"plan {i}", root=self.root)
-            self.assertFalse({"c1", "c2"} & {*roles.judges, roles.reserve}, roles)
+            self.assertFalse(roles.same_helper, roles)  # N43 (audit 5, R2): only opencode and vibe are left besides the author, so vibe stays last in its helper and is not dropped (a same-helper pair is worse)
 
     def test_a_slow_judge_stays_when_fewer_than_two_others_remain(self):
         self.slow("c1")

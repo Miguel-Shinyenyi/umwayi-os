@@ -1140,7 +1140,7 @@ def rule_closed(root, names) -> set:
     A rules file that cannot be read closes nothing. Never raises."""
     try:
         from umwayi import roleseats
-        return {n for n in names if not roleseats.rule_open(root, n)}
+        return roleseats.rules_closed(root, list(names))  # N43: the rules are read once for the whole list
     except Exception:  # noqa: BLE001
         return set()
 
@@ -1182,7 +1182,7 @@ def rank_judges(root, members, agent_used, skip_plat=None) -> tuple:
     given a newer seat tick than any other (its count above the newest tick), so inside its helper it sits last: the agent that was cut
     for a slow start is not drawn again before the others have had their turn. Never raises; with no slow start nothing changes.
     N41 (e2e57: u-vibe sat first, gave no output in 90 s and the vote waited an hour): an agent with a recorded slow start or an earlier rule
-    refusal is DROPPED from the seats when two or more other judge agents remain (not of `skip_plat`, the author's helper); with fewer left it
+    refusal is DROPPED from the seats when agents of two or more other HELPERS remain (not of `skip_plat`, the author's helper; N43: two agents of one helper count once); with fewer left it
     stays, last in its helper as before."""
     try:
         names = [n for n, _p in members]
@@ -1192,7 +1192,7 @@ def rank_judges(root, members, agent_used, skip_plat=None) -> tuple:
             return members, agent_used
         bad = set(slow) | refused
         rest = [m for m in members if m[0] not in bad]
-        if len([m for m in rest if skip_plat is None or m[1] != skip_plat]) >= 2:
+        if len({m[1] for m in rest if skip_plat is None or m[1] != skip_plat}) >= 2:  # N43 (audit 5, R2): other HELPERS, not other agents
             return rest, agent_used
         ro = read_only_names(root, names)
         order = sorted(members, key=lambda m: (m[0] in refused, slow.get(m[0], 0), m[0] not in ro))

@@ -2578,7 +2578,8 @@ def _closed_say(root, goal, task, word, text, out) -> None:
 def _closed_pr(root, goal: str, task: str, when, out):
     """N-40 (owner: "this is a bug, this PR was closed ages ago"; e2e50: PR 595 of G-M0171 T-01 was closed on 2026-12-28 and every slice said `stays
     with the owner: the owner decides`): in shadow mode a task parked as `needs owner` (pr_closed) has no person to decide. The panel first reads main
-    with git alone (the same proof as `goal.close_satisfied`): when every plain file the task lists is in the tip of main, the task is recorded merged
+    with git alone: when every plain file the task lists has on the tip of main the same content as on the closed task branch (N-43, audit 5 B1: a name on
+    main is no proof for an edited file), or the task's own record says already_done (as `goal.close_satisfied`), the task is recorded merged
     (`record_merged`, the rules of `panel_merged` apply). Else it is a gap row for goal creation (`_shadow_cause_gap`, the same title never twice, so
     one handling for each task). A stopped goal, a dropped task or an unreadable record is not touched: None, and the old line stands. One line for
     each task and process. Returns None, or `(word, why)` as `shadow_fix` does. Never raises."""
@@ -2591,10 +2592,14 @@ def _closed_pr(root, goal: str, task: str, when, out):
         name = f"Closed PR #{number}" if number else "Closed PR"
         own = tuple(gl._project_own(Path(root), goal, task))
         files = [f for f in gp.packet_from_dict(rec["packet"]).files if isinstance(f, str) and f and f not in own]
-        sha = None if not files or any(f.endswith("/") for f in files) else gl._files_on_main(Path(root), files)
+        sha = None if not files or any(f.endswith("/") for f in files) else gl._task_work_on_main(Path(root), goal, task, files)
+        if sha is None and files and not any(f.endswith("/") for f in files):
+            tv = gs.view(Path(root)).get(goal)
+            if tv is not None and tv.tasks.get(task) is not None and tv.tasks[task].cause == "already_done":
+                sha = gl._files_on_main(Path(root), files)  # N-43: the task's own record says already_done, as `goal.close_satisfied` reads it
         if sha is not None and record_merged(root, goal, task, sha, out):
-            _closed_say(root, goal, task, "merged", f"{name}: goal {goal} task {task} is closed as merged, every file it lists is on main (commit {sha[:12]}).", out)
-            return "answered_yes", "every file it lists is on main"
+            _closed_say(root, goal, task, "merged", f"{name}: goal {goal} task {task} is closed as merged, the work it lists is on main (commit {sha[:12]}).", out)
+            return "answered_yes", "the work it lists is on main"
         got = _shadow_cause_gap(root, goal, task, "pr_closed", when, out)
         if got is None:
             return None

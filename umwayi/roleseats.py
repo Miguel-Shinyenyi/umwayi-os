@@ -308,25 +308,80 @@ def return_time(root, name, loaded=None, now=None):
         return None
 
 
-def rule_state(root, name):
-    """N41: True when the rules say Yes to `agent_run` of `name`, False when they say anything else (Ask me first or No: the run is refused at
-    once, exit 3, as in e2e57), None when the answer cannot be read. Reads only: no process starts, no log entry, no rule is written."""
+_RULES_SEEN: dict = {}  # N43: root -> (file stamp, rules or None); the rules file is parsed once for each change of the file, not once for each name
+
+
+def _rules_of(root):
+    """N43 (audit 5, R1 and N1): the parsed rules of `rules.yaml` of the root through `rules.load_rules` (the loader `rules.check` uses), or None when the
+    file is missing, cannot be read, holds no rule, or covers no `agent_run` rule. Read only. Memoised on the file's inode, size and mtime, so four
+    draws of 49 names parse it once. Never raises."""
+    path = Path(root) / "rules.yaml"
+    try:
+        st = path.stat()
+        stamp = (st.st_ino, st.st_size, st.st_mtime_ns)
+        seen = _RULES_SEEN.get(str(path))
+        if seen is not None and seen[0] == stamp:
+            return seen[1]
+        from umwayi import rules
+        loaded = rules.load_rules(path)
+        probe = {"type": "agent_run"}
+        covers = any(any(m.field == "type" for m in r.matchers) and all(rules._matches_one(m, probe) for m in r.matchers if m.field == "type")
+                     for r in loaded)
+        got = loaded if loaded and covers else None
+    except Exception:  # noqa: BLE001  missing, unreadable or broken: no rules to read
+        got = None
+        stamp = None
+    if len(_RULES_SEEN) > 16:
+        _RULES_SEEN.clear()
+    _RULES_SEEN[str(path)] = (stamp, got)
+    return got
+
+
+def _state_with(root, name, loaded, agent_list):
     try:
         from umwayi import agents as _agents, rules
-        a = _agents.find(_agents.load(Path(root)), name)
+        a = _agents.find(agent_list, name)
         action = {"type": "agent_run", "agent": name, "platform": a.platform, "mode": _agents.RUN, "transport": a.transport}
-        return rules.check(json.dumps(action), Path(root) / "rules.yaml").answer == rules.YES
+        return rules.decide(loaded, action).answer == rules.YES
     except Exception:  # noqa: BLE001
         return None
 
 
+def rule_state(root, name):
+    """N41, N43: True when the rules say Yes to `agent_run` of `name`; False when a parsed rule set that covers `agent_run` says anything else (Ask me
+    first, No, or no rule for that name: the run is refused at once, exit 3, as in e2e57); None when no answer can be read: `rules.yaml` is missing,
+    unreadable or empty, covers no `agent_run` rule at all, or the agent is unknown. Reads only: no process starts, no log entry, no rule is written."""
+    loaded = _rules_of(root)
+    if loaded is None:
+        return None
+    try:
+        from umwayi import agents as _agents
+        agent_list = _agents.load(Path(root))
+    except Exception:  # noqa: BLE001
+        return None
+    return _state_with(root, name, loaded, agent_list)
+
+
 def rule_open(root, name) -> bool:
-    """N41 (e2e57: u-codex-tester5 and u-codex-tester3 took the first two judge seats and were refused by `agent_run` in 2 s): False when the rules
-    refuse the start of `name`, so it is never seated. A rules file that is missing or cannot be read keeps the agent (fail open: the run itself still asks the
-    rules). One decider; `umwayi.pool.rule_yes` reads the same state."""
-    if not (Path(root) / "rules.yaml").is_file():  # no rules file to read (a scratch root): nothing can be refused
-        return True
+    """N41 (e2e57: u-codex-tester5 and u-codex-tester3 took the first two judge seats and were refused by `agent_run` in 2 s), N43: False only when a
+    parsed rules file that covers `agent_run` says Ask me first or No to `name` (or has no rule for that name), so it is never seated. A rules file that
+    is missing, unreadable, empty, or covers no `agent_run` rule at all keeps the agent (fail open: the run itself still asks the rules). One decider;
+    `umwayi.pool.rule_yes` reads the same state."""
     return rule_state(root, name) is not False
+
+
+def rules_closed(root, names) -> set:
+    """N43 (audit 5, N1): the names of `names` for which `rule_open` is False, with the rules and the agents file read once for the whole list. The same
+    answers as `rule_open` for each name. Never raises."""
+    loaded = _rules_of(root)
+    if loaded is None:
+        return set()
+    try:
+        from umwayi import agents as _agents
+        agent_list = _agents.load(Path(root))
+    except Exception:  # noqa: BLE001
+        return set()
+    return {n for n in names if _state_with(root, n, loaded, agent_list) is False}
 
 
 def out_today(root, day=None, now=None) -> set:
