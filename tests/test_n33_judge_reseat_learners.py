@@ -130,15 +130,12 @@ class Learners(PoolCase):
         self.assertFalse(any("learner" in l for l in self.lines), self.lines)
 
     def test_rule_yes_reads_the_rules_for_agent_run_of_the_name(self):
-        seen = []
-        yes = mock.Mock(answer="Yes")
-        from umwayi import agents, rules
+        from umwayi import agents
         a = agents.Agent(name="u-c1", platform="claude-code", command="x", transport="cli", workdir="/tmp")
-        with mock.patch.object(agents, "load", lambda root: [a]), \
-                mock.patch.object(rules, "check", lambda text, path, today=None: seen.append(json.loads(text)) or yes):
+        Path(self.root, "rules.yaml").write_text("rules:\n  - id: r1\n    title: t\n    text: t\n    verdict: yes\n    matchers:\n      type: agent_run\n      agent: u-c1\n")
+        with mock.patch.object(agents, "load", lambda root: [a]):
             self.assertTrue(pool.rule_yes(self.root, "u-c1"))
-        self.assertEqual((seen[0]["type"], seen[0]["agent"]), ("agent_run", "u-c1"))
-        self.assertFalse(pool.rule_yes(self.root, "u-unknown"))
+            self.assertFalse(pool.rule_yes(self.root, "u-unknown"))
 
     def test_the_judge_roster_leaves_a_learner_out(self):
         self.run_pass("s1", primer=lambda root, names, out: set())

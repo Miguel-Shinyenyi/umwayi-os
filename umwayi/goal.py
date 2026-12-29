@@ -514,6 +514,19 @@ def _files_on_main(root, files) -> str | None:
         return None
 
 
+def _task_work_on_main(root, goal, task, files) -> str | None:
+    """N-43 (audit 5, B1): the tip of `main` (as `_files_on_main`) when every file in `files` has, on that tip, the same content as on the tip of the
+    task's own branch (equal git blobs), else None. A name on main is no proof for a file the task edits. A missing branch, blob or any git error is None."""
+    try:
+        sha = _files_on_main(root, files)
+        if sha is None:
+            return None
+        branch = gg.task_branch(goal, task, gg._prefix(root))
+        return sha if all(gg.same_on_branch_and_main(root, branch, sha, f) for f in files) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _task_events(root, goal, task):
     """G-0710a: the events of the task's own log; an unreadable log reads as none."""
     try:

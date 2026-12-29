@@ -34,7 +34,7 @@ class Lane(GoalCase):
         said = [] if said is None else said
         with mock.patch.object(panelbackup, "shadow_on", return_value=shadow), mock.patch.object(needsyou, "enabled", return_value=True), \
                 mock.patch.object(gapfeed, "shadow_on_root", return_value=shadow), \
-                mock.patch.object(goal_files(), "_files_on_main", return_value=files_on_main), \
+                mock.patch.object(goal_files(), "_task_work_on_main", return_value=files_on_main), \
                 mock.patch.object(goalpr, "own_number", return_value=PR), \
                 mock.patch.object(panelstep, "record_merged", side_effect=lambda r, g, t, sha, out: self.move(g, t, "merged", "observed", commit=sha) and True):
             getattr(panelstep, "_CLOSED_SAID", set()).clear()
@@ -68,7 +68,7 @@ class ClosedPrParked(Lane):
         self.assertEqual(self.state(goal, TASK), "merged")
         self.assertEqual(got[0], "answered_yes")
         self.assertEqual([r for r in self.rows() if "parked as pr_closed" in r.title], [])
-        self.assertEqual(said, [f"Closed PR #{PR}: goal {goal} task {TASK} is closed as merged, every file it lists is on main (commit {'c' * 12})."])
+        self.assertEqual(said, [f"Closed PR #{PR}: goal {goal} task {TASK} is closed as merged, the work it lists is on main (commit {'c' * 12})."])
 
     def test_a_stopped_goal_is_not_handled(self):
         goal = self.parked()
