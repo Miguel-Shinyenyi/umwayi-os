@@ -4304,6 +4304,11 @@
    "seconds": 6.1,
    "shard": 6
   },
+  "tests/test_n38_in_review_needs_pr.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 10
+  },
   "tests/test_no_root_reports.py": {
    "seconds": 0.0,
    "shard": 3
