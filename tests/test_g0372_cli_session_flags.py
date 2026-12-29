@@ -125,9 +125,9 @@ class ShapeTests(unittest.TestCase):
 
     def test_read_clis_create_plain_and_resume_with_the_read_id(self):
         self.assertEqual(clisession.turn_argv("codex", "/x", "P", None, False),
-                         ["/x", "exec", "--skip-git-repo-check", "--json", "P"])
+                         ["/x", "exec", "-c", 'approval_policy="never"', "--skip-git-repo-check", "--json", "P"])
         self.assertEqual(clisession.turn_argv("codex", "/x", "P", "ID", True),
-                         ["/x", "exec", "resume", "--skip-git-repo-check", "--json", "ID", "P"])
+                         ["/x", "exec", "resume", "-c", 'approval_policy="never"', "--skip-git-repo-check", "--json", "ID", "P"])
         self.assertEqual(clisession.turn_argv("droid", "/d", "P", None, False), ["/d", "exec", "-o", "json", "P"])
         self.assertEqual(clisession.turn_argv("droid", "/d", "P", "ID", True), ["/d", "exec", "-o", "json", "-s", "ID", "P"])
         self.assertEqual(clisession.turn_argv("kimi", "/k", "P", "ID", True), ["/k", "-S", "ID", "-p", "P"])
