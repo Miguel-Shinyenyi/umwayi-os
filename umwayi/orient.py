@@ -1,4 +1,6 @@
-"""The orientation of a helper (the owner, 2026-12-18, queue G-0338): the overall context and the code map, given once to the
+"""Builds the orientation text a helper gets once at the start of a session: the project context, the code map, and the main goal when the data rule allows it.
+
+The orientation of a helper (the owner, 2026-12-18, queue G-0338): the overall context and the code map, given once to the
 one session of each helper in use, so that when it starts work it knows what it is doing.
 
 What this file does, with no subprocess, no network and no model call of its own:
@@ -179,26 +181,54 @@ def _num(value):
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
+PURPOSE_SHOWN = 80  # characters of a file's purpose in the orientation map
+EDGE_LINES = 12  # folders listed in the folder flow of the orientation map
+
+
+def _what_it_does(entry):
+    """` | purpose, imported by N files` for a file of the map that has a purpose or importers; "" for a version 1 map or a file with neither."""
+    purpose = entry.get("purpose")
+    purpose = " ".join(purpose.split())[:PURPOSE_SHOWN].rstrip() if isinstance(purpose, str) else ""
+    users = entry.get("imported_by")
+    users = len(users) if isinstance(users, list) else 0
+    parts = ([purpose] if purpose else []) + (["imported by %d files" % users] if users else [])
+    return " | " + ", ".join(parts) if parts else ""
+
+
+def _flow_edge_lines(flow):
+    """The dependency flow between folders from the map's flow["edges"]: one line per folder, `a imports: b 3, c 1`. [] for none."""
+    edges = flow.get("edges") if isinstance(flow, dict) else None
+    if not isinstance(edges, dict) or not edges:
+        return []
+    out = ["Folder flow (who imports whom, import links):"]
+    for src, row in list(sorted(edges.items()))[:EDGE_LINES]:
+        if isinstance(row, dict) and row:
+            out.append("  %s imports: %s" % (src, ", ".join("%s %s" % (k, v) for k, v in sorted(row.items()))))
+    return out if len(out) > 1 else []
+
+
 def _map_text(root, build_map, limit):
     data = _record(root, build_map)
     if data is None:
         return LINE_NO_MAP
     areas = [a for a in data["areas"] if isinstance(a, dict) and isinstance(a.get("files"), list)]
     lines = ["## The code map",
-             "rules file: %s. Each area: files and lines. Under it the biggest files, with how many tests were found."
+             "rules file: %s. Each area: files and lines. Under it the biggest files, each with what it does, how many files import it "
+             "and how many tests were found."
              % ("yes" if data.get("rules_file") else "no")]
     flow = data.get("flow")
     rows = flow.get("phases") if isinstance(flow, dict) else None
     if isinstance(rows, list) and rows:
         lines.append("Run phases in order (file, def):")
         lines.extend("  " + t for t in codemap.codegraph.phase_lines(rows))
+    lines.extend(_flow_edge_lines(flow))
     for area in areas[:MAX_AREAS]:
         files = [f for f in area["files"] if isinstance(f, dict)]
         lines.append("%s | %d files | %d lines" % (area.get("area"), len(files), sum(_num(f.get("lines")) for f in files)))
         for f in sorted(files, key=lambda f: -_num(f.get("bytes")))[:TOP_FILES]:
             tests = f.get("tests") if isinstance(f.get("tests"), list) else []
-            lines.append("  %s %s %d lines, %d tests" % (f.get("path"), f.get("lang"), _num(f.get("lines")),
-                                                          _num(f.get("tests_total")) or len(tests)))
+            lines.append("  %s %s %d lines, %d tests%s" % (f.get("path"), f.get("lang"), _num(f.get("lines")),
+                                                            _num(f.get("tests_total")) or len(tests), _what_it_does(f)))
     if len(areas) > MAX_AREAS:
         lines.append("and %d more areas" % (len(areas) - MAX_AREAS))
     skipped = data.get("skipped")

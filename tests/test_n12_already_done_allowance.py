@@ -175,7 +175,8 @@ class Q1858(unittest.TestCase):
     def test_a_claim_after_a_failed_check_is_not_published_though_the_branch_holds_work(self):
         self.run.claim_untrusted = lambda: True
         self.assertFalse(self.go())
-        self.assertEqual(self.said, [])
+        self.assertEqual(len(self.said), 1)  # N-31 (Q-1914): the one line names the cause
+        self.assertIn("(cause: claim_untrusted;", self.said[0])
 
     def test_a_missing_own_part_keeps_the_old_end(self):
         self.run.own = ("docs-parts/status-log/x.md",)

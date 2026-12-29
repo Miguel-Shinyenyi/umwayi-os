@@ -1,4 +1,6 @@
-"""G-0495 (owner, 2026-12-23): a task that parks as `needs owner` for a gap in umwayi or in the task becomes a queue task.
+"""Turns a task that parks as needs owner because of a gap into an open queue task.
+
+G-0495 (owner, 2026-12-23): a task that parks as `needs owner` for a gap in umwayi or in the task becomes a queue task.
 
 The owner's order: "any needs you task should be fed back into goal creation". A wait that is a gap (a leftover worktree, a check
 that is not decisive, a task that hit its fix cap) is work for main goal creation to plan, not only a question. This module adds
@@ -48,6 +50,7 @@ FIX = {
     "unclear": "name the cause of the wait and make the step decisive",
     "file_ahead_of_logbook": "plan the step that settles why the task file was ahead of the logbook, so a crash cannot leave it unclear",
     "stale": "merge main into the task branch and settle the conflict, so the task can start again",
+    "pr_closed": "plan the step that brings the work of the closed pull request to main, as a new pull request or a replacement",
     "config": "plan how the task runs with a helper that needs no allow flag, or with another helper, without the owner",
     "result_unparsed": "make the helper result parse, or the result format forgiving",
     "result_incomplete": "make the helper result complete, or ask for the missing part itself",
@@ -77,12 +80,12 @@ FAILED_REASONS = tuple(w[len("failed_"):] for w in FIX if w.startswith("failed_"
 # G-0677r (e2e32: shadow mode, no owner, yet `Needs you` notices for config, leftover and unclear waits): in shadow mode a wait whose cause is
 # one of these is a gap in umwayi, not the owner's. The row is titled with the REASON word of the task (`config`, `leftover`), so the owner list
 # (`goal.handled_gap`) finds it. It allows nothing: no allow flag is set, no worktree is removed by it. Money, keys, guard files, security
-# controls and a closed pull request are not in this table: they stay the owner's (`needsyou.TABLE`).
+# controls are not in this table (N-40: a closed pull request is, in shadow mode, after the check against main): they stay the owner's (`needsyou.TABLE`).
 # G-0687d (owner, chat 2026-12-26): `worktree_cap` is NOT here any more. A task held by the cap of eight trees is not a gap in umwayi: the loop's sweep
 # gives trees back and `goalloop._requeue_capped` queues the task again. A row would hold a gap slot for a wait that clears itself (`cap_held`).
 SHADOW_CAUSES = {"helper_denied": "config", "agent_exit_64": "config", "worktree_not_made": "config",
                  "agent_cannot_be_gated": "config",
-                 "self_limit": "config"}  # G-0716m: a helper that reported cannot with an option left is a gap in umwayi, not the owner's  # G-0702g (E36-19): worktree_not_made added; Q-1439: a gate that said no is a gap row too
+                 "self_limit": "config", "pull_request_closed": "pr_closed"}  # N-40: a task whose pull request was closed is a gap row in shadow mode (no person is there to decide)  # G-0716m: a helper that reported cannot with an option left is a gap in umwayi, not the owner's  # G-0702g (E36-19): worktree_not_made added; Q-1439: a gate that said no is a gap row too
 
 
 def cap_held(root, goal, task) -> bool:
@@ -125,6 +128,8 @@ def shadow_cause(root, goal, task, reason) -> bool:
     try:
         if reason == "stale":
             return stale_stuck(root, goal, task)
+        if reason == "pr_closed":
+            return shadow_on_root(root)  # N-40: tasks parked before the cause fact was written (e2e50 G-M0171 T-01) name no cause, the reason is enough
         if reason not in SHADOW_CAUSES.values() or not shadow_on_root(root):
             return False
         from umwayi import goalstate as gs
@@ -468,7 +473,7 @@ def feed(root, goal, task, reason, facts, when):
         if word == "worktree_cap" and shadow_on_root(root) or cap_held(root, goal, task):
             return None  # G-0687d: the loop retries a task held by the cap; no gap row
         shadowed, cause = False, word
-        if SHADOW_CAUSES.get(word) == reason and shadow_on_root(root):
+        if (SHADOW_CAUSES.get(word) == reason or word == reason == "pr_closed") and shadow_on_root(root):
             word, shadowed = reason, True  # G-0677r: a config or leftover cause in shadow mode is fed under its reason word
         elif word == "main_behind_origin" and reason == "stale" and stale_stuck(root, goal, task):
             word, shadowed = reason, True  # Q-1440: the loop will not queue it again, so it is a gap row
@@ -1135,6 +1140,7 @@ def stale_rounds(root, row_id, sig, now, psig=None) -> int:
 LEASE_S = 2 * ROUNDS_BEFORE_PARK * ROUND_S  # G-0681c: a row that shows no work for this long is parked whatever else changed (a lease: the holder must renew it)
 
 
+LINE_NO_PR = "In review with no open pull request: goal %s task %s is not waited for."  # N38
 LINE_WAITS = "Gap rows wait with no count: %s of %s is in review, so the loop waits for its checks or for the one pull request slot, not for a gap row. No pass is counted against the rows meanwhile."
 
 

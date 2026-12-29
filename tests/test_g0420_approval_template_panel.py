@@ -2,6 +2,8 @@
 of its own copies the facts of the approval template (names, words, one budget) as `_approve_as_before` copies an approved goal.
 The commands are the real `goal approve`; the judges are not asked here."""
 import json
+import os
+from unittest import mock
 
 from deploy import panelstep
 from tests.test_panel_approves import MORE_AGENTS, Case
@@ -25,6 +27,9 @@ class TemplateTests(Case):
                         encoding="utf-8")
         self.allow("panel_approve")
         self.said = []
+        patch = mock.patch.dict(os.environ, {"UMWAYI_STANDBY_JUDGE": "0"})  # N37: these tests pin the template words and the turn order, not the judge seats the hold keeps free
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def put(self, **kw):
         at.write(template(**kw), self._target())

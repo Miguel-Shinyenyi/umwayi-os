@@ -64,7 +64,7 @@ class IntervalTests(unittest.TestCase):
 
 
 class EndStepsTests(Case):
-    def test_the_snapshot_is_saved_before_the_end_steps(self):
+    def run_with_events(self, exit_code):
         events = []
         clock = Clock()
         real_save = snapshot.save
@@ -82,12 +82,24 @@ class EndStepsTests(Case):
             return real_store(*a, **k)
 
         self.in_driver = in_driver
+        self.driver_exit = exit_code
         with mock.patch.object(container, "_mono", clock), mock.patch.object(container.snapshot, "save", save), \
                 mock.patch.object(container.sessionstore, "save_changed", store_save), mock.patch.object(container, "FLAG_EVERY_S", 3600):
             r = self.slice()
+        return events, r
+
+    def test_the_snapshot_is_saved_before_the_end_steps_when_the_driver_did_not_end_cleanly(self):
+        events, r = self.run_with_events(1)  # N35 (Q-1937): an error exit keeps the save before the end steps
         self.assertEqual(events[:2], ["snapshot", "store-final"], events)  # before the long end steps
         self.assertEqual(events[-1], "snapshot")  # and the slice end save stays
         self.assertEqual(r["saved"], 2)
+
+    def test_a_clean_driver_exit_leaves_the_save_before_the_end_steps_out(self):
+        events, r = self.run_with_events(0)  # N35 (Q-1937): the SIGTERM delta covers a kill in the end steps; one full save at the end
+        self.assertEqual(events[0], "store-final", events)
+        self.assertEqual(events.count("snapshot"), 1, events)
+        self.assertEqual(r["saved"], 1)
+        self.assertTrue(any(ln == container.LINE_BEFORE_END_SKIPPED % "toy" for ln in self.out), self.out)
 
     def test_a_restore_says_which_snapshot_and_when_once(self):
         self.slice()  # writes snapshot 1

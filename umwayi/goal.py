@@ -1,4 +1,6 @@
-"""Goal orchestration (W9.8): the `umwayi goal` commands start, show, approve, run, status, answer, merged, stop, report,
+"""Implements the `umwayi goal` commands that start, show, approve, run, answer, publish, fix and stop a goal, as thin calls into the goal modules.
+
+Goal orchestration (W9.8): the `umwayi goal` commands start, show, approve, run, status, answer, merged, stop, report,
 publish (goal publish step 3: it calls `umwayi/goalpush.py`, the one place that pushes), fix --read (G-0017: it
 prints the try 1 fix packet of `umwayi/goalfix.py` and writes nothing), fix --run (G-0047 T-03: one fix try of a
 failed task, by `goalrun.run_fix_try`) and sync (it records merged pull requests and publishes the oldest task in review
@@ -512,6 +514,23 @@ def _files_on_main(root, files) -> str | None:
         return None
 
 
+def _task_work_on_main(root, goal, task, files) -> str | None:
+    """N-43 (audit 5, B1): the tip of `main` (as `_files_on_main`) when every file in `files` has, on that tip, the same content as on the tip of the
+    task's own branch (equal git blobs) and the branch changed at least one of them since its merge base with main, else None. A name on main is no
+    proof for a file the task edits. A missing branch, blob or any git error is None."""
+    try:
+        sha = _files_on_main(root, files)
+        if sha is None:
+            return None
+        branch = gg.task_branch(goal, task, gg._prefix(root))
+        if not all(gg.same_on_branch_and_main(root, branch, sha, f) for f in files):
+            return None
+        # N44 (R2): equal content is proof only when the branch really changed a listed file (a squash merge); a branch that never touched them proves nothing.
+        return sha if any(gg.branch_changed_file(root, branch, sha, f) for f in files) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _task_events(root, goal, task):
     """G-0710a: the events of the task's own log; an unreadable log reads as none."""
     try:
@@ -905,13 +924,37 @@ _WAIT_SAID: dict = {}  # (root) -> the in-review tasks last named; N25: the wait
 
 
 def _in_review(ctx) -> list:
-    """N25 (Q-1910 task A): [(goal, task)] of the tasks in review of goals that are not stopped: a pull request of the run is open, so the loop
-    waits for its checks and for the one pull request slot. Uses the logbook view the loop already reads; no network. Never raises."""
+    """N25 (Q-1910 task A): [(goal, task)] of the tasks in review of goals that are not stopped. N38 (e2e57: G-M0206 T-01 was in review from an
+    earlier run, no pull request was open, and the gap rows waited with no count up to the cap): a task counts only while a pull request of it is
+    open now. The list is one `goalpr.open_heads` read for the call. A task with no recorded number whose branch is not an open head, or whose
+    number is not open, is left out, and one line says so once for the task. A list that cannot be read, a repo that is not on GitHub or a
+    logbook that is busy keeps today's count, so the wait is never lost on an error. A Kubernetes Lease holder counts only while its renewTime
+    is fresh. Never raises."""
     try:
-        return [(g, t) for g, v in sorted(gs.view(ctx.root).items()) if not v.stopped
-                for t, tv in sorted(v.tasks.items()) if tv.state == "in review"]
+        found = [(g, t) for g, v in sorted(gs.view(ctx.root).items()) if not v.stopped
+                 for t, tv in sorted(v.tasks.items()) if tv.state == "in review"]
     except Exception:  # noqa: BLE001
         return []
+    if not found:
+        return []
+    try:
+        from umwayi import goalpr, goalpush
+        repo = goalpush.origin_repo(ctx.root)
+        heads = goalpr.open_heads(repo) if repo else None
+        if heads is None:
+            return found
+        kept, dropped = goalpr.split_by_open_pr(ctx.root, found, heads)  # N39: the one filter, shared with roleseats.standby_need
+        for g, t in dropped:
+            key = (str(ctx.root), g, t)
+            if key not in _NOPR_SAID:
+                _NOPR_SAID[key] = True
+                ctx.say(gapfeed.LINE_NO_PR % (g, t))
+        return kept
+    except Exception:  # noqa: BLE001  a doubt keeps the count
+        return found
+
+
+_NOPR_SAID: dict = {}  # (root, goal, task) -> True; N38: the "no open pull request" line is said once for the task
 
 
 def park_stale_rows(ctx) -> list:
@@ -1528,6 +1571,16 @@ def _unset(field, state) -> str:
     return UNSET_PROPOSED.get(field, "not set") if state == "proposed" else "not set"
 
 
+def _redrawn_lines(t):
+    """Q-1923: one line for a task whose start drew a role again: `Seats: builder now u-new (drawn at approval u-old); ...`. Nothing for a task that kept its seats."""
+    try:
+        seen = (t or {}).get(gs.REDRAWN_KEY) or {}
+        parts = [f"{r} now {seen[r][1]} (drawn at approval {seen[r][0]})" for r in gs.REDRAWN_ROLES if r in seen]
+        return ["    Seats: " + "; ".join(parts)] if parts else []
+    except (TypeError, IndexError, KeyError):
+        return []
+
+
 def _print_show(ctx, goal, proposal=None, builder=None, tester=None):
     g = gs.read_goal(ctx.root, goal)
     if g["approved"]:
@@ -1549,6 +1602,8 @@ def _print_show(ctx, goal, proposal=None, builder=None, tester=None):
                 f"    Goal: {p.goal}")
         for i, c in enumerate(p.checks, 1):
             ctx.say(f"    Check {i}: {c}")
+        for line in _redrawn_lines(t):  # Q-1923: the seat drawn at the approval and the seat the start drew
+            ctx.say(line)
         if len(own) == 2:
             by_right = " (the last two by right)"
         elif own:

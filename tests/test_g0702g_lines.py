@@ -70,8 +70,10 @@ class Flow(unittest.TestCase):
         self.assertEqual(drv.Driver._flow_names(self.TASKS, self.REASONS), " Waiting: needs owner 3 (ask 1, fix_cap 1, stale 1).")
 
     def test_a_kept_cause_stays_needs_owner_in_shadow_mode(self):
-        got = drv.Driver._flow_names({("G-1", "T-01"): "needs owner"}, {("G-1", "T-01"): "pr_closed"}, True)
-        self.assertEqual(got, " Waiting: needs owner 1 (pr_closed 1).")
+        got = drv.Driver._flow_names({("G-1", "T-01"): "needs owner"}, {("G-1", "T-01"): "dirty"}, True)  # N-40: pr_closed is the panel's now (a main check, else a gap row)
+        self.assertEqual(got, " Waiting: needs owner 1 (dirty 1).")
+        routed = drv.Driver._flow_names({("G-1", "T-01"): "needs owner"}, {("G-1", "T-01"): "pr_closed"}, True)
+        self.assertEqual(routed, " Waiting: panel holds 1 (pr_closed 1).")
 
     def test_worktree_not_made_is_a_gap_in_shadow_mode(self):
         self.assertIn("worktree_not_made", needsyou.SHADOW_ROUTED)

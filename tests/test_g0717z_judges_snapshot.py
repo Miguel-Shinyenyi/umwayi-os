@@ -120,10 +120,12 @@ class RefusedRules(unittest.TestCase):
 
     def test_an_agent_refused_in_the_earlier_slice_sits_last(self):
         agentresults.record(self.root, "u-bedrock-read-nova-lite", "judge", "rule_refused", 1, slice_stamp="S1")
-        members = [("u-bedrock-read-nova-lite", "opencode"), ("u-other", "opencode"), ("u-third", "vibe")]
+        members = [("u-bedrock-read-nova-lite", "opencode"), ("u-other", "opencode")]  # N41: with two other judges it is dropped; with fewer it sits last
         order, used = shadow.rank_judges(self.root, members, {"u-other": 3})
         self.assertEqual(order[-1][0], "u-bedrock-read-nova-lite")
         self.assertGreater(used["u-bedrock-read-nova-lite"], used["u-other"])
+        order, _used = shadow.rank_judges(self.root, members + [("u-third", "vibe")], {"u-other": 3})
+        self.assertEqual([n for n, _p in order], ["u-other", "u-third"])
 
     def test_a_refusal_of_this_slice_does_not_rank_it_yet(self):
         agentresults.record(self.root, "u-a", "judge", "rule_refused", 1, slice_stamp="S2")

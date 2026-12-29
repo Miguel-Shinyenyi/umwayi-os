@@ -1,4 +1,6 @@
-"""G-0447 (owner, 2026-12-22: "include cursor grok and hermes, every helper that is on by default should be in use in all role
+"""Draws which helper and agent takes each builder, tester, guide and judge seat, by who held that kind of seat longest ago and who is free.
+
+G-0447 (owner, 2026-12-22: "include cursor grok and hermes, every helper that is on by default should be in use in all role
 rotations"). The builder, tester and guide seats are drawn like the judge seats of G-0446: every eligible helper takes part and each
 draw seats the one that held THAT KIND of seat longest ago (never seated first). Pure reads of the project's agent list and the
 role record (`umwayi/rolerotation.py`); this module starts no program.
@@ -16,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -48,14 +51,22 @@ def _clock(day, now) -> float:
     return time.time()
 
 
-def read_until(root, rel, key) -> dict:
-    """{name: return epoch} of a mark file, expired entries too. The old form (`day` and a list of names) reads as until the end of that day."""
+def read_until(root, rel, key, now=None) -> dict:
+    """{name: return epoch} of a mark file, expired entries too. The old form (`day` and a list of names) reads as until the end of that day.
+    N44 (R1, a legacy month end guess kept Copilot out two more days): a value that is the last second of a UTC month (`limitwindows.is_month_guess`)
+    reads as ending at most `MAX_WAIT_S` after the file's own mtime (a fixed point, so the cap does not slide with each read; `now` is used only
+    when the file cannot be stat'ed). A legacy guess is out one day after the file was last written, as a lease is stale one duration after its
+    last renewal. Nothing is rewritten on read; a stated time of any other second, longer than a day or not, is read as it stands."""
+    try:
+        cap = int((Path(root) / rel).stat().st_mtime) + limitwindows.MAX_WAIT_S
+    except OSError:
+        cap = int(time.time() if now is None else now) + limitwindows.MAX_WAIT_S
     try:
         data = json.loads((Path(root) / rel).read_text(encoding="utf-8"))
         out = {}
         for n, t in (data.get("until") or {}).items():
             if isinstance(n, str) and _NAME.fullmatch(n) and isinstance(t, int) and not isinstance(t, bool) and t > 0:
-                out[n] = t
+                out[n] = min(t, cap) if limitwindows.is_month_guess(t) else t
         end = limitwindows.end_of_day(data.get("day")) if data.get("day") else 0
         for n in data.get(key, []) if end else []:
             if isinstance(n, str) and _NAME.fullmatch(n):
@@ -79,7 +90,8 @@ def _write_until(root, rel, marks, now) -> bool:
 
 def set_mark(root, rel, key, name, until=None, day=None, now=None, window=None) -> bool:
     """Mark `name` out until a time. `until` (epoch) wins; an old caller's `day` means the end of that day; a name that had a mark before
-    (a probe that failed again) waits `limitwindows.PROBE_S`; any other waits `window` seconds (default one hour)."""
+    (a probe that failed again) waits `limitwindows.PROBE_S`; any other waits `window` seconds (default one hour), at most `limitwindows.MAX_WAIT_S`:
+    N42 (E57-11, Copilot sat out to the end of the month on a guess while its boot probe showed no limit): a time that nobody stated is probed daily."""
     if not isinstance(name, str) or not _NAME.fullmatch(name):
         return False
     t = time.time() if now is None else now
@@ -90,7 +102,7 @@ def set_mark(root, rel, key, name, until=None, day=None, now=None, window=None) 
         elif name in marks:
             until = int(t) + limitwindows.PROBE_S
         else:
-            until = int(t) + int(window or limitwindows.DEFAULT_S)
+            until = int(t) + min(int(window or limitwindows.DEFAULT_S), limitwindows.MAX_WAIT_S)  # N42 (E57-11): a guessed return time is probed at least once a day
     marks[name] = max(int(until), marks.get(name, 0)) if marks.get(name, 0) > t else int(until)
     return _write_until(root, rel, marks, t)
 
@@ -131,7 +143,8 @@ def live(marks, now) -> set:
 
 def helpers_out(root, day=None, now=None) -> set:
     """G-0448: the helpers (platform words) whose every free model is used up and that are not back yet."""
-    return live(read_until(root, HELPER_FILE, "helpers"), _clock(day, now))
+    t = _clock(day, now)
+    return live(read_until(root, HELPER_FILE, "helpers", t), t)
 
 
 def mark_helper(root, helper, day=None, until=None, now=None, window=None) -> bool:
@@ -228,7 +241,7 @@ def platform_limited(root, loaded=None, now=None) -> set:
     benched here too. This is the one place that benches a helper (`draw_gone` reads it). Reads only; unreadable: none."""
     try:
         t = time.time() if now is None else now
-        live_keys = {k for k, until in read_until(root, PLATFORM_LIMIT_FILE, "names").items() if until > t}
+        live_keys = {k for k, until in read_until(root, PLATFORM_LIMIT_FILE, "names", t).items() if until > t}
         if loaded is None:
             from umwayi import agents
             loaded = agents.load(Path(root))
@@ -275,7 +288,8 @@ def mark_out_shared(root, name, day=None, until=None, now=None, window=None, tex
 
 
 def out_today_names(root, day=None, now=None) -> set:
-    return live(read_until(root, LIMIT_FILE, "names"), _clock(day, now))
+    t = _clock(day, now)
+    return live(read_until(root, LIMIT_FILE, "names", t), t)
 
 
 def back_at(root, name):
@@ -283,6 +297,102 @@ def back_at(root, name):
     t = time.time()
     own = read_until(root, LIMIT_FILE, "names").get(name)
     return own if own and own > t else None
+
+
+def return_time(root, name, loaded=None, now=None):
+    """N41 (e2e57: `Panel seat: u-codex not drawn: usage_limit` named no time): the epoch at which the usage limit that holds `name` out ends, or None.
+    The latest return time of the live marks that hold it: its own mark (`LIMIT_FILE`), its helper's mark (`HELPER_FILE`, by platform word) and the
+    login mark of its platform and provider (`PLATFORM_LIMIT_FILE`). Every mark holds a return time, never a day (G-0456). Reads only; never raises."""
+    try:
+        t = time.time() if now is None else now
+        if loaded is None:
+            from umwayi import agents
+            loaded = agents.load(Path(root))
+        me = next((a for a in loaded if a.name == name), None)
+        found = [read_until(root, LIMIT_FILE, "names", t).get(name, 0)]
+        if me is not None:
+            found.append(read_until(root, HELPER_FILE, "helpers", t).get(me.platform, 0))
+            found.append(read_until(root, PLATFORM_LIMIT_FILE, "names", t).get(_platform_key(me.platform, getattr(me, "provider", None)), 0))
+        live_ = [u for u in found if u > t]
+        return max(live_) if live_ else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+_RULES_SEEN: dict = {}  # N43: root -> (file stamp, rules or None); the rules file is parsed once for each change of the file, not once for each name
+
+
+def _rules_of(root):
+    """N43 (audit 5, R1 and N1): the parsed rules of `rules.yaml` of the root through `rules.load_rules` (the loader `rules.check` uses), or None when the
+    file is missing, cannot be read, holds no rule, or covers no `agent_run` rule. Read only. Memoised on the file's inode, size and mtime, so four
+    draws of 49 names parse it once. Never raises."""
+    path = Path(root) / "rules.yaml"
+    try:
+        st = path.stat()
+        stamp = (st.st_ino, st.st_size, st.st_mtime_ns)
+        seen = _RULES_SEEN.get(str(path))
+        if seen is not None and seen[0] == stamp:
+            return seen[1]
+        from umwayi import rules
+        loaded = rules.load_rules(path)
+        probe = {"type": "agent_run"}
+        covers = any(any(m.field == "type" for m in r.matchers) and all(rules._matches_one(m, probe) for m in r.matchers if m.field == "type")
+                     for r in loaded)
+        got = loaded if loaded and covers else None
+    except Exception:  # noqa: BLE001  missing, unreadable or broken: no rules to read
+        got = None
+        stamp = None
+    if len(_RULES_SEEN) > 16:
+        _RULES_SEEN.clear()
+    _RULES_SEEN[str(path)] = (stamp, got)
+    return got
+
+
+def _state_with(root, name, loaded, agent_list):
+    try:
+        from umwayi import agents as _agents, rules
+        a = _agents.find(agent_list, name)
+        action = {"type": "agent_run", "agent": name, "platform": a.platform, "mode": _agents.RUN, "transport": a.transport}
+        return rules.decide(loaded, action).answer == rules.YES
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def rule_state(root, name):
+    """N41, N43: True when the rules say Yes to `agent_run` of `name`; False when a parsed rule set that covers `agent_run` says anything else (Ask me
+    first, No, or no rule for that name: the run is refused at once, exit 3, as in e2e57); None when no answer can be read: `rules.yaml` is missing,
+    unreadable or empty, covers no `agent_run` rule at all, or the agent is unknown. Reads only: no process starts, no log entry, no rule is written."""
+    loaded = _rules_of(root)
+    if loaded is None:
+        return None
+    try:
+        from umwayi import agents as _agents
+        agent_list = _agents.load(Path(root))
+    except Exception:  # noqa: BLE001
+        return None
+    return _state_with(root, name, loaded, agent_list)
+
+
+def rule_open(root, name) -> bool:
+    """N41 (e2e57: u-codex-tester5 and u-codex-tester3 took the first two judge seats and were refused by `agent_run` in 2 s), N43: False only when a
+    parsed rules file that covers `agent_run` says Ask me first or No to `name` (or has no rule for that name), so it is never seated. A rules file that
+    is missing, unreadable, empty, or covers no `agent_run` rule at all keeps the agent (fail open: the run itself still asks the rules). One decider;
+    `umwayi.pool.rule_yes` reads the same state."""
+    return rule_state(root, name) is not False
+
+
+def rules_closed(root, names) -> set:
+    """N43 (audit 5, N1): the names of `names` for which `rule_open` is False, with the rules and the agents file read once for the whole list. The same
+    answers as `rule_open` for each name. Never raises."""
+    loaded = _rules_of(root)
+    if loaded is None:
+        return set()
+    try:
+        from umwayi import agents as _agents
+        agent_list = _agents.load(Path(root))
+    except Exception:  # noqa: BLE001
+        return set()
+    return {n for n in names if _state_with(root, n, loaded, agent_list) is False}
 
 
 def out_today(root, day=None, now=None) -> set:
@@ -798,7 +908,13 @@ def mark_guide_out(root, name, word, now=None):
 
 def eligible(root, kind, environ=None, now=None) -> list:
     """The agent names of the project's agents.yaml that may hold a seat of `kind` today, in file order. Empty when the list cannot
-    be read (nothing is invented)."""
+    be read (nothing is invented). Q-1933: the builder list leaves out the agents of a helper that is on standby for the judge seats
+    (`standby_keep`)."""
+    got = _eligible(root, kind, environ, now)
+    return standby_keep(root, got, environ, now) if kind == "builder" else got
+
+
+def _eligible(root, kind, environ=None, now=None) -> list:
     try:
         from umwayi import agents
         loaded = agents.load(Path(root))
@@ -928,7 +1044,8 @@ def pool(root, kind, listed, environ=None, now=None) -> tuple:
     env = os.environ if environ is None else environ
     gone = gone | switched_off(root, names, environ)  # G-0565: an agent whose CLI switch is off is not drawn from the owner's list either
     extra = [n for n in eligible(root, kind, environ, now) if n not in names] if len(names) >= 2 and str(env.get(ALL_ENV, "")).strip() == "1" else []
-    return tuple(n for n in names + extra if n not in gone)
+    got = tuple(n for n in names + extra if n not in gone)
+    return tuple(standby_keep(root, got, environ, now)) if kind == "builder" else got  # Q-1933: the standby helper is no builder
 
 
 def all_eligible(root, kind, environ=None) -> tuple:
@@ -1123,3 +1240,185 @@ def mark(root, kind, helper, agent=None) -> bool:
     """The helper now holds a seat of `kind`: it is the most recently used one. G-0686d (R3-09): `agent` is the name drawn, kept for the day so
     the slice summary can say which agent held a seat, not which helper."""
     return bool(helper) and rolerotation.mark_used(root, kind, [helper], [agent] if isinstance(agent, str) and agent else [])
+
+
+# Q-1933 (owner YES 2026-12-29; e2e56: builders spent the codex and copilot usage windows, one agent in one helper was free for the judge seats and
+# pull request 608 never got its second judge). Builders and judges draw from the same helper accounts, so a builder draw can use up the judges.
+# The builder draw holds one judge-capable helper back, the way a Slurm reservation keeps nodes for a later job or a Lease standby keeps a
+# replica ready: the held helper stays in the tester, guide, check and judge draws. It is held only while a judge is needed (a plan waits for
+# its vote, or a task is in review) and the loop is not draining. The quorum of two judges is not changed.
+STANDBY_ENV = "UMWAYI_STANDBY_JUDGE"  # `0` switches the hold off
+STANDBY_AT = 3  # hold from this many judge-capable free helpers (outside the authors' helpers) downwards: one builder draw would leave 2 or fewer
+STANDBY_AGENTS = 2  # the held helpers carry at least this many judge agents (the quorum), so a helper with one judge agent is held with a second
+LINE_STANDBY = ("Draw: %s is held back from the builder draw for task %s: it keeps a judge seat free "
+                "(%d judge-capable helpers free, a plan or pull request needs 2 judges).")
+_DRAINING = threading.Event()
+_STANDBY_SAID: set = set()  # (root, task, helper) said in this process
+_NEED_MEMO: dict = {}  # root -> (monotonic time, answer): the goal records are read at most once in 3 seconds
+NEED_MEMO_S = 3.0
+# N39 (audit of e56: a stale in-review task kept the hold on for a whole run). A hold is a lease that must be renewed: it lasts one slice with
+# the same judges waited for, then it expires, the way a Kubernetes Lease holder is dropped when its renewTime is not renewed. The slice is
+# `gapfeed.DEFAULT_SLICE_S` (the e2e slice, 2600 s; a test pins the two together). A new vote wanted (another plan or task) renews it.
+STANDBY_MAX_S = 2600
+LINE_STANDBY_END = "Draw: the judge hold ends: no vote came in %d s, so the held helper is free for builders again."
+_HOLD: dict = {}  # root -> (what is waited for, monotonic time it began): N39
+_RELEASED: dict = {}  # root -> the began time of the hold that ran out, said once in standby_lines
+
+
+def release_standby() -> None:
+    """The loop is draining (SIGUSR1): nothing is held back any more. Pure flag; never raises."""
+    _DRAINING.set()
+
+
+def reset_standby() -> None:
+    """N39: a loop run begins: the drain flag, the hold clocks and the memo are cleared (`goalloop.run_loop`). Never raises."""
+    _DRAINING.clear()
+    _HOLD.clear()
+    _RELEASED.clear()
+    _NEED_MEMO.clear()
+
+
+def _wait_for(root, found):
+    """The tasks in `found` that have an open pull request now (the filter of `goal._in_review`: `goalpr.split_by_open_pr`). A list that cannot be
+    read, a repo that is not on GitHub or any fault keeps every task, so a fault never drops a vote that is wanted. Never raises."""
+    try:
+        from umwayi import goalpr, goalpush
+        repo = goalpush.origin_repo(root)
+        heads = goalpr.open_heads(repo) if repo else None
+        return goalpr.split_by_open_pr(root, found, heads)[0]
+    except Exception:  # noqa: BLE001
+        return list(found)
+
+
+def standby_need(root) -> tuple:
+    """(needed, author agents): True when a judge vote is wanted now, that is a plan of a goal waits for the panel (its guide is the author) or a
+    task of a goal is in review with a pull request open now (its builder is the author; N39: the filter of `goal._in_review`). It turns False after
+    `STANDBY_MAX_S` with the same votes waited for. Reads the goal records only. A record that cannot be read gives (False, empty): no hold, so a
+    fault never keeps a builder back."""
+    try:
+        t = time.monotonic()
+        memo = _NEED_MEMO.get(str(root))
+        if memo is not None and t - memo[0] < NEED_MEMO_S:
+            return memo[1]
+        from umwayi import goalstate as gs
+        plans, authors, found = set(), set(), []
+        for goal in gs.list_goals(root):
+            try:
+                g = gs.read_goal(root, goal)
+            except UmwayiError:
+                continue
+            if g.get("stopped"):
+                continue
+            plan = g.get("plan")
+            if plan is not None and plan.get("answer") is None and not g.get("approved") and not g.get("refused"):
+                plans.add(goal)
+                if g.get("guide"):
+                    authors.add(g["guide"])
+            for task in gs.list_tasks(root, goal):
+                try:
+                    if gs.read_task(root, goal, task)["state"] == "in review":
+                        found.append((goal, task))
+                except UmwayiError:
+                    continue
+        kept = _wait_for(root, found) if found else []
+        for goal, task in kept:
+            authors.add(gs.builder_of(root, goal, task))
+        need = bool(plans or kept)
+        key = str(root)
+        if need:
+            what = (frozenset(plans), frozenset(kept))
+            began = _HOLD.get(key)
+            if began is None or began[0] != what:
+                began = _HOLD[key] = (what, t)
+                _RELEASED.pop(key, None)
+            if t - began[1] >= STANDBY_MAX_S:
+                _RELEASED[key] = began[1]
+                need, authors = False, set()
+        else:
+            _HOLD.pop(key, None)
+            _RELEASED.pop(key, None)
+        got = (need, {a for a in authors if a})
+        _NEED_MEMO[key] = (t, got)
+        return got
+    except Exception:  # noqa: BLE001
+        return False, set()
+
+
+def standby_helpers(root, environ=None, now=None) -> list:
+    """The helpers (platform words) held back from the builder draw now, in order; empty when nothing is held. The judge-capable free helpers are
+    those with an agent in `eligible(root, "judge")`, without the helper of an author. From `STANDBY_AT` such helpers downwards, the one with the
+    most judge agents is held (a tie: the least used in its window, then its name), and another one while the held agents are fewer than
+    `STANDBY_AGENTS`. Never raises."""
+    try:
+        env = os.environ if environ is None else environ
+        if str(env.get(STANDBY_ENV, "")).strip() == "0" or _DRAINING.is_set():
+            return []
+        need, authors = standby_need(root)
+        if not need:
+            return []
+        from umwayi import agents
+        loaded = agents.load(Path(root))
+        plat = {a.name: a.platform for a in loaded}
+        mine = {plat.get(a) for a in authors}
+        by: dict = {}
+        for n in _eligible(root, JUDGE, environ, now):
+            if plat.get(n) and plat[n] not in mine:
+                by.setdefault(plat[n], []).append(n)
+        if not by or len(by) > STANDBY_AT:
+            return []
+        runs = headroom.counts(root, list(by))
+        ranked = sorted(by, key=lambda h: (-len(by[h]), runs.get(h, 0), h))
+        held, agents_held = [], 0
+        for h in ranked:
+            if agents_held >= STANDBY_AGENTS:
+                break
+            held.append(h)
+            agents_held += len(by[h])
+        return held
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def standby_keep(root, names, environ=None, now=None) -> list:
+    """`names` (builder candidates) without the agents of the held helpers (`standby_helpers`). When no other builder is free the list is empty and the
+    task waits, as it does when every helper is at its limit: a plan or pull request that waits for its judges is nearer to done than a new build,
+    and the hold ends when the need ends (`standby_need`) or the loop drains. Never raises."""
+    names = list(names)
+    try:
+        held = standby_helpers(root, environ, now)
+        if not held or not names:
+            return names
+        from umwayi import agents
+        plat = {a.name: a.platform for a in agents.load(Path(root))}
+        return [n for n in names if plat.get(n) not in held]
+    except Exception:  # noqa: BLE001
+        return names
+
+
+def standby_lines(root, task, environ=None, now=None) -> list:
+    """One line for each held helper that has a free builder agent the draw skipped, once per task and helper in this process. `task` is the
+    label of the task (or of the plan) the draw is for. Never raises."""
+    try:
+        held = standby_helpers(root, environ, now)
+        began = _RELEASED.get(str(root))
+        if not held and began is not None:
+            key = (str(root), "end", began)
+            if key in _STANDBY_SAID:
+                return []
+            _STANDBY_SAID.add(key)
+            return [LINE_STANDBY_END % STANDBY_MAX_S]
+        if not held:
+            return []
+        from umwayi import agents
+        plat = {a.name: a.platform for a in agents.load(Path(root))}
+        have = {plat.get(n) for n in _eligible(root, "builder", environ, now)}
+        free = len({plat.get(n) for n in _eligible(root, JUDGE, environ, now)} - {None})
+        out = []
+        for h in held:
+            key = (str(root), str(task), h)
+            if h in have and key not in _STANDBY_SAID:
+                _STANDBY_SAID.add(key)
+                out.append(LINE_STANDBY % (h, task, free))
+        return out
+    except Exception:  # noqa: BLE001
+        return []

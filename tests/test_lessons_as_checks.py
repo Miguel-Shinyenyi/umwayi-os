@@ -215,7 +215,18 @@ class StatusPartsKeptTests(unittest.TestCase):
             self.skipTest("origin/main is not in this clone: nothing to compare")
         base = [l for l in r.stdout.split("\n") if l]
         now = [str(p.relative_to(REPO)) for p in (REPO / "docs-parts" / "status-log").glob("*.md")]
-        self.assertEqual(missing_parts(base, now), [], "a status part of main is gone from this branch: a row of the status log was lost")
+        gone = missing_parts(base, now)
+        kept = {}
+        for rel in ("docs/status-log.md", "docs/status-log-archive.md"):
+            kept[rel] = (REPO / rel).read_text(encoding="utf-8") if (REPO / rel).exists() else ""
+        text = kept["docs/status-log.md"] + kept["docs/status-log-archive.md"]
+        lost_rows = []
+        for rel in gone:  # N45: an archive roll moves the oldest rows into the archive and removes their part files: that loses no row
+            part = subprocess.run(["git", "show", f"origin/main:{rel}"], cwd=REPO, capture_output=True, text=True, check=False).stdout
+            what = next((l[5:].strip() for l in part.split("\n") if l.startswith("what:")), "")
+            if not what or what[:50] not in text:
+                lost_rows.append(rel)
+        self.assertEqual(lost_rows, [], "a status part of main is gone from this branch and its row is in neither the log nor the archive: a row was lost")
 
 
 if __name__ == "__main__":

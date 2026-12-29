@@ -1,4 +1,6 @@
-"""Shadow mode of the panel (G-0256, plan part B, P-03 and P-04): the judges vote, nothing is merged.
+"""Shadow mode of the panel: judges vote on a pull request beside what the owner did, and nothing is merged.
+
+Shadow mode of the panel (G-0256, plan part B, P-03 and P-04): the judges vote, nothing is merged.
 
     python3 -m deploy.shadow judge ROOT NUMBER --builder NAME --panel A B C [D E F] [--file FILE] [--seed HEX]
     python3 -m deploy.shadow replay ROOT FIRST LAST --builder NAME --panel A B C [D E F] [--file FILE]
@@ -33,7 +35,7 @@ import threading
 import time
 from pathlib import Path
 
-from deploy import judgeprime, notify, testmode
+from deploy import judgeprime, judgesupply, notify, testmode
 from deploy.shadow_report import append_run_record, run_record  # noqa: F401  one JSONL run record per task run
 from umwayi import diligence, panel, panelbackup
 
@@ -1112,14 +1114,17 @@ _ROSTERS = []  # G-0713a: the name sets `judge_roster` returned (the last few); 
 def judge_roster(root, names) -> list:
     """G-0713a (E39-09, owner 2026-12-26: at the agent level when helpers run short): the names every judge draw (plan votes, queue votes, pull
     request votes, answers, amendments, reserve, reseat) is given. The names of the project's panel (deploy/projects.json, the owner's explicit
-    panel) come first, then every other agent of agents.yaml that holds the judge role, is signed in and is not benched (`roleseats.eligible`) and
+    panel) come first, then every other agent of agents.yaml that holds the judge role, is signed in and is not benched (`roleseats.eligible`), is no learner of the pool
+    (`umwayi.pool.learner_names`) and
     whose helper may sit as a judge (`judge_pool`). Without a readable agents file the panel names stay as they are. The ten name cap is for
     typed rosters (`names_after`, projects.json); this list is not capped. The projects file is never written. One function, one place."""
     names = list(names or ())
     try:
         from umwayi import roleseats
         pool = set(judge_pool())
-        extra = [n for n in roleseats.eligible(root, "judge") if n not in names]
+        from umwayi import pool as elastic
+        wait = elastic.learner_names(root)  # Q-1932 (e2e56): a spun up agent votes only after its warm up passed and a Yes rule holds; until then it is a learner
+        extra = [n for n in roleseats.eligible(root, "judge") if n not in names and n not in wait and roleseats.rule_open(root, n)]  # N41: an agent that the rules refuse is no roster member
         plats = platforms_of(root, extra)
         got = names + [n for n, p in zip(extra, plats) if p in pool]
         if len(got) > panel.MAX_PANEL:
@@ -1127,6 +1132,17 @@ def judge_roster(root, names) -> list:
         return got
     except Exception:  # noqa: BLE001  a fault in the agents file leaves the panel as the owner wrote it
         return names
+
+
+def rule_closed(root, names) -> set:
+    """N41 (e2e57: two codex pool agents took the first two judge seats and the rules refused both runs in 2 s): the names of `names` whose `agent_run`
+    the rules do not say Yes to (`roleseats.rule_open`, read only, no process starts). Such an agent is never seated and never sits in as a reserve.
+    A rules file that cannot be read closes nothing. Never raises."""
+    try:
+        from umwayi import roleseats
+        return roleseats.rules_closed(root, list(names))  # N43: the rules are read once for the whole list
+    except Exception:  # noqa: BLE001
+        return set()
 
 
 def slow_rank(root, names) -> dict:
@@ -1160,17 +1176,24 @@ def read_only_names(root, names) -> set:
         return set()
 
 
-def rank_judges(root, members, agent_used) -> tuple:
+def rank_judges(root, members, agent_used, skip_plat=None) -> tuple:
     """G-0716r (E42-01): (members, agent_used) for the draw. The agents are ordered by their recorded slow starts (fewest first), a read only row
     before another with the same count (a stable sort, so the rotation's own order stays among equals). An agent with slow starts is also
     given a newer seat tick than any other (its count above the newest tick), so inside its helper it sits last: the agent that was cut
-    for a slow start is not drawn again before the others have had their turn. Never raises; with no slow start nothing changes."""
+    for a slow start is not drawn again before the others have had their turn. Never raises; with no slow start nothing changes.
+    N41 (e2e57: u-vibe sat first, gave no output in 90 s and the vote waited an hour): an agent with a recorded slow start or an earlier rule
+    refusal is DROPPED from the seats when agents of two or more other HELPERS remain (not of `skip_plat`, the author's helper; N43: two agents of one helper count once); with fewer left it
+    stays, last in its helper as before."""
     try:
         names = [n for n, _p in members]
         slow = slow_rank(root, names)
         refused = refused_rank(root, names)  # G-0717z (E44-13): an agent that a rule refused in an earlier slice sits after every other
         if not slow and not refused:
             return members, agent_used
+        bad = set(slow) | refused
+        rest = [m for m in members if m[0] not in bad]
+        if len({m[1] for m in rest if skip_plat is None or m[1] != skip_plat}) >= 2:  # N43 (audit 5, R2): other HELPERS, not other agents
+            return rest, agent_used
         ro = read_only_names(root, names)
         order = sorted(members, key=lambda m: (m[0] in refused, slow.get(m[0], 0), m[0] not in ro))
         used = dict(agent_used or {})
@@ -1335,7 +1358,9 @@ def _say_not_drawn(root, names, writers, off, limit, slice_out) -> None:
                 if _said_in_slice(root, (n, w)):
                     continue
                 code = roleseats.exit_codes(root).get(n) if w == "exit_2" else None  # G-0677u: the helper's real exit code, named once
-                SAY(SEAT_LINE % (n, w + (f" (the helper exited with code {code})" if code else "")))
+                back = roleseats.return_time(root, n) if w == "usage_limit" else None  # N41: the return time of the limit, when a mark holds one
+                from umwayi import limitwindows
+                SAY(SEAT_LINE % (n, w + (f" (the helper exited with code {code})" if code else "") + (f" (back at {limitwindows.back_text(back)})" if back else "")))
     except Exception:  # noqa: BLE001
         pass
 
@@ -1447,9 +1472,11 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
         gone = gone | set(roleseats.not_ready(root))
     except Exception:  # noqa: BLE001
         pass
+    gone = gone | rule_closed(root, names)  # N41: an agent the rules refuse (`agent_run`) is never seated, so it never takes a seat or the reserve
     members = [(n, p) for n, p in zip(names, platforms) if n not in writers and n not in gone and n not in off]
+    judgesupply.say(root, names, builder, _say_line, gone)  # N41: one line per slice: who can judge and who is out
     _say_not_drawn(root, names, writers, off, judgelimit.out_today(root), judgeslice.out_slice(root) | judgeprime.hold_due(root, names, out=_say_line))
-    members, agent_ticks = rank_judges(root, members, rolerotation.used_agents(root, "judge"))  # G-0716r (E42-01): slow starters sit last in their helper
+    members, agent_ticks = rank_judges(root, members, rolerotation.used_agents(root, "judge"), skip_plat=mine)  # G-0716r (E42-01): slow starters sit last in their helper
     roles = panel.pick(seed, key, builder, mine, members, pool=judge_pool(), vote=next_vote(root, seed),
                        last=rolerotation.last_helpers(root),  # G-0437: no constant seat; no helper twice in a row in one seat
                        agent_used=agent_ticks, last_agents=rolerotation.last_agents(root),  # G-0710c: the agent seated longest ago; the short case rotates over agents
@@ -1521,7 +1548,7 @@ SUBJECT = contextvars.ContextVar("judge_subject", default="")  # G-0715j: the su
 def _closed_for_judges(root, names, subject="") -> set:
     """The names that may not judge now (writers, usage limits and platform limits, held out, switched off, not ready): one place for `judges_fallback`,
     `reseat_fallback` and `no_seat_text`."""
-    closed = writers_of(root, names) | _limit_names(root, names) | switched_off(root, names)
+    closed = writers_of(root, names) | _limit_names(root, names) | switched_off(root, names) | rule_closed(root, names)  # N41: the rules refuse a start
     if subject or SUBJECT.get():  # G-0715j (E41-02, E41-03): the judges silent on this subject in this slice
         from deploy import judgeslice
         closed |= judgeslice.silent_on(root, subject or SUBJECT.get())
@@ -1826,7 +1853,7 @@ def _limit_names(root, names=()) -> set:
     from deploy import judgelimit, judgeslice
     # G-0453: a judge out for the slice never sits in as a reserve; G-0618: nor one that is held out after a refusal (`judgeprime.hold_due`)
     from umwayi import roleseats
-    return judgelimit.out_today(root) | judgeslice.out_slice(root) | judgeprime.hold_due(root, names, out=_say_line) | roleseats.draw_gone(root, "judge")  # G-0707a: the one decider (platform limit, route pause, cooling)
+    return judgelimit.out_today(root) | judgeslice.out_slice(root) | judgeprime.hold_due(root, names, out=_say_line) | roleseats.draw_gone(root, "judge") | rule_closed(root, names)  # G-0707a: the one decider (platform limit, route pause, cooling); N41: and the rules
 
 
 def reseat_next(root, builder, names, roles: panel.Roles, silent: str, subject=""):
@@ -2009,12 +2036,66 @@ def _kept_from_today(file, number, head, root="."):
     return roles, _kept_verdict(votes[0]), _kept_verdict(votes[1]), r["round"], r["seed"], True
 
 
+LINE_RESEAT_CLOSED = "Panel: judge %s sat on pull request %s and is closed now (%s), so %s takes its seat."  # Q-1931 (e2e56)
+WHY_CLOSED = "out of the draw now"
+
+
+def closed_reasons(root, names, subject="") -> dict:
+    """Q-1931 (e2e56): {name: the reason word} for each name of `names` that `_closed_for_judges` closes now (writes, switched off, usage limit,
+    out for this slice, silent on the subject, not ready, out of the draw). A closed name that none of these explains (a hold until a time)
+    says `WHY_CLOSED`. One decider: the set comes from `_closed_for_judges`. Never raises."""
+    try:
+        names = list(names)
+        closed = _closed_for_judges(root, names, subject)
+        from umwayi import roleseats
+        from deploy import judgeslice
+        parts = (("it writes, never judges", lambda: writers_of(root, names)), ("its switch is off", lambda: switched_off(root, names)),
+                 ("at a usage limit", lambda: _limit_set(root)), ("out for this slice", lambda: judgeslice.out_slice(root)),
+                 ("silent on this subject", lambda: judgeslice.silent_on(root, subject or SUBJECT.get())),
+                 ("not ready", lambda: set(roleseats.not_ready(root))), ("out of the draw", lambda: roleseats.draw_gone(root, "judge")))
+        why = {}
+        for word, get in parts:
+            try:
+                for n in get():
+                    why.setdefault(n, word)
+            except Exception:  # noqa: BLE001
+                continue
+        return {n: why.get(n, WHY_CLOSED) for n in names if n in closed}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _limit_set(root) -> set:
+    from deploy import judgelimit
+    return judgelimit.out_today(root)
+
+
+def _seated_open(root, builder, names, roles: panel.Roles, targets: list, number, out=None):
+    """Q-1931: `roles` with each seat of `targets` given to the next judge of another helper (`_reseated`), else to any other free agent of the roster
+    (`reseated_fallback`). A seat with no free judge stays. `out` says one line per seat that moved, naming why the old seat was closed."""
+    why = closed_reasons(root, list(dict.fromkeys([*names, *roles.judges])))
+    new = _reseated(root, builder, names, roles, targets)
+    left = [t for t, old in zip(new.judges, roles.judges) if t == old and old in targets]
+    if left:
+        new = reseated_fallback(root, builder, names, new, left)
+    if out is not None:
+        for old, seat in zip(roles.judges, new.judges):
+            if old != seat and old in why:
+                out(LINE_RESEAT_CLOSED % (old, number, why[old], seat))
+    return new
+
+
 def _vote_retry(root, number, votes_file, head, roles, seed, silent, run, diff, builder, names, diff_paths=None,
-                plan_files=None, ci_pending=False, pr_info=None):
+                plan_files=None, ci_pending=False, pr_info=None, out=None):
     """One more ask after a silent vote (Q-0479): with the same judges after one silence, with each silent seat
-    reseated to the next judge of another platform after two. The vote is kept like any other. (..., False)."""
-    if len(_head_rows_today(votes_file, number, head)) >= 2:
-        roles = _reseated(root, builder, names, roles, silent)
+    reseated to the next judge of another platform after two. Q-1931 (e2e56): a silent seat that is closed now (held out, out for the
+    slice, at a limit, refused by a rule) is reseated from the first retry, to another helper, else to another agent of the roster.
+    The vote is kept like any other. (..., False)."""
+    silent = list(silent)
+    closed = closed_reasons(root, list(dict.fromkeys([*names, *silent]))) if root is not None else {}
+    targets = silent if len(_head_rows_today(votes_file, number, head)) >= 2 else [n for n in silent if n in closed]
+    if targets:
+        roles = _seated_open(root, builder, names, roles, targets, number, out)
     first, second, round_n = vote(root, number, roles, run, diff=diff, diff_paths=diff_paths, plan_files=plan_files,
                                   ci_pending=ci_pending, pr_info=pr_info)
     roles, first, second = settle_unclear(root, number, builder, names, roles, first, second, round_n, run, diff, diff_paths,
@@ -2048,7 +2129,7 @@ def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, v
             silent = [roles.judges[pos] for pos, v in enumerate((first, second))
                       if not isinstance(v, panel.Verdict)]
             return _vote_retry(root, number, votes_file, head, roles, seed, silent, run, diff, builder, names,
-                               diff_paths, plan_files, ci_pending, pr_info)
+                               diff_paths, plan_files, ci_pending, pr_info, out)
         return (*got, True)
     if votes_file is not None and head:
         if retry_due(votes_file, number, head, day_left):
@@ -2056,7 +2137,7 @@ def vote_at(root: str, number: int, builder: str, names, diff: str, head=None, v
             if r is not None:
                 roles = _same_voice(root, panel.Roles(r["builder"], tuple(r["judges"]), bool(r.get("same_helper"))))  # G-0711d
                 return _vote_retry(root, number, votes_file, head, roles, r["seed"], row_silent(r), run, diff,
-                                   builder, names, diff_paths, plan_files, ci_pending, pr_info)
+                                   builder, names, diff_paths, plan_files, ci_pending, pr_info, out)
         rows = _head_rows_today(votes_file, number, head)
         if rows and _sound_row(rows[-1]) and row_silent(rows[-1]):
             # the silence stands: no budget left, or no asks left today. No judge runs again.

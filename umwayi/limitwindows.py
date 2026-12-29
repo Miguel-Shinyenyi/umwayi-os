@@ -58,6 +58,18 @@ def window_s(platform, now=None) -> int:
     return int(value)
 
 
+def is_month_guess(epoch) -> bool:
+    """N44 (R1): True when `epoch` is the last second of a UTC month, the value the MONTH guess of `window_s` gives (next month start minus one
+    second). A pure test of the signature; a stated time that ends a month alike costs one extra probe, no more."""
+    try:
+        if isinstance(epoch, bool) or not isinstance(epoch, (int, float)) or epoch <= 0:
+            return False
+        t = time.gmtime(int(epoch) + 1)
+        return t.tm_mday == 1 and t.tm_hour == 0 and t.tm_min == 0 and t.tm_sec == 0
+    except (ValueError, OverflowError, OSError):
+        return False
+
+
 _UNITS = {"s": 1, "sec": 1, "secs": 1, "second": 1, "seconds": 1, "m": 60, "min": 60, "mins": 60, "minute": 60, "minutes": 60,
           "h": 3600, "hr": 3600, "hrs": 3600, "hour": 3600, "hours": 3600, "d": 86400, "day": 86400, "days": 86400}
 _ALT = r"seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|[smhd]"

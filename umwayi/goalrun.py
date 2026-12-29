@@ -1,4 +1,6 @@
-"""Goal orchestration (W9.7): the supervisor. The first code that starts an AI helper, so it fails closed everywhere.
+"""Goal supervisor: runs one task end to end, starting its builder, tester and guide in a worktree and merging or parking the result.
+
+Goal orchestration (W9.7): the supervisor. The first code that starts an AI helper, so it fails closed everywhere.
 
 What it does (W9.R7, W9.R8, W9.R10, W9.R16, W9.R17), and nothing else:
 
@@ -126,6 +128,7 @@ _LOCK_RACE_TEXT = re.compile(r"did not start: another umwayi run holds the run l
 LOCK_RACE_TRIES = 3
 LOCK_RACE_WAIT_S = 20
 RACE_WAIT_S = 5
+RETRY_SWAP_S = 60  # Q-1934: a usage pause tries the swap to another helper again this often
 
 
 # ----------------------------------------------------------------------------------------------- the run lock
@@ -1136,6 +1139,11 @@ BUILDER_ONE_COMMAND = ("Run one shell command at a time: no &&, no ;, no | and n
 # refused shell forms and sends the builder to the search tool instead of a piped `rg` or `grep`.
 BUILDER_NO_CHAIN = ("A shell command with a pipe, a chain, a redirect or a substitution is refused. Run one command at a "
                     "time. To search, use the search tool, not `rg` or `grep` with a pipe.")
+# Q-1917 (e2e55 G-M0211 T-01 ran 27 minutes and failed tests.test_docs): a builder that changed a test or a doc must rebuild the
+# generated files before it stops. Each command is a separate call (BUILDER_ONE_COMMAND).
+BUILDER_REGEN = ("If you changed a test file or a doc, before you stop run these as separate commands: `python3 -m umwayi goal docs build`, "
+                 "`python3 -m tools.ci_map update`, `python3 -m tools.ci_map table --write` and `python3 -m tools.ci_shards assign-missing`, "
+                 "so the generated docs and lists are current.")
 TESTER_TEST_SCOPE = ("Run only the tests that a check names, and never a full suite to answer a check: no bare python3 -m "
                      "unittest, no discover, no whole test folder.")
 # Muse try 5 step 13 (2026-12-15): what the tester and the guide of a fix try after a tests_missing reject are told.
@@ -1892,7 +1900,7 @@ def builder_prompt(packet, goal, task, branch, date, nonce, mode="", rules=(), s
             lines += [_LIMITS_FORMAT.format(limits=limits).rstrip("\n")]
     from umwayi import pinning  # G-0687a: the tests that pin the task's files, named, with the line that matches
     lines += [s for s in (pinning.builder_section(pins), slice_text) if s]  # G-0416: the code map of the named files, depth 1
-    lines += [_builder_test_scope(test_command), BUILDER_ONE_COMMAND, BUILDER_NO_CHAIN, diligence.block("builder").rstrip("\n"),
+    lines += [_builder_test_scope(test_command), BUILDER_ONE_COMMAND, BUILDER_NO_CHAIN, BUILDER_REGEN, diligence.block("builder").rstrip("\n"),
               "Write no em dash. When you are done, stop.", "Nonce: " + nonce]
     return "\n".join(lines) + "\n"
 
@@ -2058,6 +2066,7 @@ BLOCK_SOURCE = "umwayi check"
 # W78 5(g): every No and Ask me first answer to a tool call or a permission request of a helper, counted and nothing else
 _COUNT_ADDED = re.compile(r"(?:Rule [a-z0-9][a-z0-9_-]{0,99} gave|No rule gave) (?P<answer>No|Ask me first); "
                           r"action type: (?:tool_[A-Za-z0-9_.:-]{1,40}|acp_permission)")
+_PERM_REFUSED = re.compile(r"(?:Rule (?P<rule>[a-z0-9][a-z0-9_-]{0,99}) gave|No rule gave) (?P<answer>No|Ask me first); action type: acp_permission")  # Q-1923
 COUNT_STATES = ("in review", "failed", "needs owner", "stopped")
 
 
@@ -2324,6 +2333,70 @@ REFUSAL_SPAN_S = 600.0  # N-28: the span of the time bound, in watch seconds (th
 REFUSAL_PROGRESS = ("progress", "output")  # the watch's history kinds that count as progress here: a fingerprint change, new output
 
 
+class LogTail:
+    """Q-1924 (e2e56: `_Run.watch` read and parsed the whole logbook, hash chain and all, every REFUSAL_POLL_S for every builder): the entries of the
+    logbook as `logbook.read_checked` gives them, read in full ONCE per watch and then only the new rows. The logbook only ever grows, so the
+    watch keeps (size, SHA-256 of those bytes, the entries). Unchanged stat (size, mtime, inode): the entries as they were. Grown, and the first
+    bytes still hash the same: only the new bytes are parsed and added (as `logbook._verified_tail` does for a writer). Anything else (a shorter
+    file, another prefix, a tail that does not parse, no file, a stat that changed during the read): the full checked read, as before. The tamper
+    and chain checks stay with the full read and with every writer; this reader only decides whether a refusal was logged. `full`, `tail` and
+    `same` count the three kinds of read (tests read them)."""
+
+    def __init__(self, root):
+        self.root = root
+        self.rows = None
+        self.size = 0
+        self.digest = ""
+        self.stamp = None
+        self.full = self.tail = self.same = 0
+
+    def _stamp(self):
+        try:
+            st = os.stat(Path(self.root) / logbook.LOGBOOK_NAME)
+            return (st.st_size, st.st_mtime_ns, st.st_ino)
+        except OSError:
+            return None
+
+    def read(self):
+        stamp = self._stamp()
+        if self.rows is not None and stamp is not None and stamp == self.stamp:
+            self.same += 1
+            return self.rows
+        data = None
+        if stamp is not None:
+            try:
+                data = logbook._read_logbook(self.root)  # noqa: SLF001  a read only helper of the logbook module: bytes, no lock
+            except UmwayiError:
+                data = None
+        if data is not None and self.rows is not None and len(data) > self.size and hashlib.sha256(data[:self.size]).hexdigest() == self.digest:
+            added = self._parse_tail(data[self.size:])
+            if added is not None:
+                self.rows = self.rows + added
+                self.size, self.digest, self.stamp = len(data), hashlib.sha256(data).hexdigest(), stamp
+                self.tail += 1
+                return self.rows
+        rows = logbook.read_checked(self.root)
+        self.full += 1
+        if data is not None and self._stamp() == stamp and len(data) == stamp[0]:  # nothing wrote between the stat and the read: the bytes belong to these rows
+            self.rows, self.size, self.digest, self.stamp = rows, len(data), hashlib.sha256(data).hexdigest(), stamp
+        else:
+            self.rows = None
+        return rows
+
+    @staticmethod
+    def _parse_tail(raw):
+        try:
+            tail = raw.decode("utf-8")
+            if not tail.startswith("\n## "):
+                return None
+            parsed, problems = logbook.parse(logbook.HEADER + tail)
+            if problems or not parsed:
+                return None
+            return [p.entry for p in parsed]
+        except Exception:  # noqa: BLE001  a doubt reads the whole file
+            return None
+
+
 def refusal_calls(entries, mark, root=None):
     """N-26 (Q-1911): {(answer, type, command word, rule): count} of the refusals of this run in the logbook `entries` after `mark`, read with the
     same filter as `block_since` (`own_entries`). Pure: no file is read."""
@@ -2334,6 +2407,11 @@ def refusal_calls(entries, mark, root=None):
         m = _BLOCK_ADDED.fullmatch(getattr(e, "added", "") or "")
         if m:
             key = (m.group("answer"), m.group("type"), m.group("word") or "", m.group("rule") or "none")
+            found[key] = found.get(key, 0) + 1
+            continue
+        m = _PERM_REFUSED.match(getattr(e, "added", "") or "")  # Q-1923: an OpenCode permission request that was refused is an `acp_permission` entry
+        if m:
+            key = (m.group("answer"), "acp_permission", "", m.group("rule") or "none")
             found[key] = found.get(key, 0) + 1
     return found
 
@@ -3362,6 +3440,7 @@ def proxy_body_line(reader):
 
 
 _PROXY_SIZES = re.compile(r"status 413, ([0-9]{1,10}) bytes, limit ([0-9]{1,10}) bytes")
+BODY_SMALL_WORD = "its body cap is under the size of the files of this task"  # N-46
 PROXY_SWAP_S = 30 * 60  # G-0713c (E39-25): the agent that the proxy refused, and the agents of its platform, are out of the draw this long, so the next try takes another route or helper
 
 
@@ -3428,7 +3507,46 @@ def first_redraw_say(goal, task, role, name, new) -> bool:
     return True
 
 
-LINE_START_REDRAW = "Draw at start: the %s of goal %s task %s is %s; the one drawn at the plan's approval (%s) is not free now."  # Q-1912
+LINE_KEPT_NO = "Goal %s task %s: the kept branch is not published as already satisfied (cause: %s; value: %s)."  # Q-1914
+_SAID_KEPT = set()  # Q-1914: (goal, task, cause) keys whose line was said in this process
+LINE_START_REDRAW = "Draw at start: the %s of goal %s task %s is %s; the one drawn at the plan's approval (%s) is not free now (cause: %s)."  # Q-1912, Q-1923
+START_CAUSES = ("limit", "bench", "off", "probe", "timeout", "refused_rule", "standby", "not_free")  # Q-1923, N39: the fixed cause words of the line
+
+
+def start_cause(root, kind, name, now, held=(), size=None, other=None):
+    """Q-1923: why the agent `name` is not free for a `kind` seat at the start of a task: one of START_CAUSES, the first that applies, in the order
+    `roleseats.eligible` reads them. limit (out for the day or its platform at a usage limit), bench (a readiness or cooling mark, a guide not
+    proven, a route pause, a failed judge probe), off (its CLI is switched off), probe (its CLI does not work), timeout (the task is longer than
+    its timeout), refused_rule (the data rule keeps the user's text from it), standby (its helper is held back from the builder draw for a judge seat,
+    `roleseats.standby_helpers`), not_free (held by another role of the task, or no cause found).
+    Reads only. Never raises."""
+    try:
+        from umwayi import clienable, datarule, probecount, roleseats, routetable
+        loaded = agents.load(root)
+        mine = next((a for a in loaded if a.name == name), None)
+        if mine is None:
+            return "not_free"
+        if name in roleseats.out_today(root, now=now) or name in roleseats.platform_limited(root, loaded, now) \
+                or roleseats.not_ready(root, now).get(name) == "usage_limit":
+            return "limit"
+        if name in roleseats.draw_gone(root, kind, now, loaded):
+            return "bench"
+        if not clienable.agent_is_on(mine.platform, None, getattr(mine, "provider", None)):
+            return "off"
+        cli = clienable.cli_of(mine.platform)
+        route = next((w for w in (mine.platform, cli) if routetable.get(w) is not None), None)
+        if probecount.not_working(root, cli, route):
+            return "probe"
+        if kind == "builder" and isinstance(size, int) and roleseats.timeout_low(root, [name], roleseats.timeout_need(size)):
+            return "timeout"
+        if not datarule.reads_user_text(root, name):
+            return "refused_rule"
+        if kind == "builder" and mine.platform in roleseats.standby_helpers(root, now=now):
+            return "standby"
+    except Exception:  # noqa: BLE001  a cause word never stops a start
+        pass
+    return "not_free"
+
 _SAID_START = set()  # Q-1912: (root-less) goal, task, role keys whose start redraw line was said in this process
 
 
@@ -3571,12 +3689,15 @@ class _Run:
                 return name  # named by hand and outside the panel's pool of this role: the draw never owned it, so it is not drawn again
             fit = [n for n in roleseats.eligible(self.root, kind, now=now)
                    if n not in held and not (kind == "tester" and n == self.agent_of("builder")) and datarule.reads_user_text(self.root, n)]
+            shut = roleseats.rules_closed(self.root, fit)  # Q-1960: a seat the agent_run rules do not say Yes to would fail at its start and queue an owner row
+            fit = [n for n in fit if n not in shut]
             size = getattr(getattr(self, "packet", None), "size", None)
             if kind == "builder" and isinstance(size, int):
                 low = set(roleseats.timeout_low(self.root, fit, roleseats.timeout_need(size)))
                 fit = [n for n in fit if n not in low]
             if name in fit:
                 return name  # still free: the drawn seat holds
+            cause = start_cause(self.root, kind, name, now, held=held, size=size)  # Q-1923: before the seat moves, so the marks are as the draw read them
             fit = roleseats.lru(self.root, kind, fit, plat.get)
             if kind == "tester":
                 fit = roleseats.builder_helper_last(fit, self.agent_of("builder"), plat.get)
@@ -3591,10 +3712,56 @@ class _Run:
                 self.__dict__.pop("_seated", None)
             roleseats.mark(self.root, kind, plat.get(new) or "", new)
             if first_start_say(self.goal, self.task, role, name, new):
-                self.say(LINE_START_REDRAW % (kind, self.goal, self.task, new, name))
+                self.say(LINE_START_REDRAW % (kind, self.goal, self.task, new, name, cause))
+            _Run.record_redraw(self, kind, name, new)
             return new
         except Exception:  # noqa: BLE001  a draw note never stops a start
             return name
+
+    def body_too_small(self, name):
+        """N-46 (e2e56 G-M0211 T-01: the task file umwayi/goalrun.py is 677233 bytes; u-bedrock-aider-gptoss120b has a 512000 byte cap, so its start ended on the
+        preflight `the files that this task changes are too big for this route` with nothing sent, and the next draw took another Bedrock agent): True when `name` is a
+        Bedrock Aider agent and the plain files of the task do not fit its body cap with BODY_SLACK to spare (`aiderbedrock.holds_files`). The sizes of the worktree
+        are read once per run. False for any other agent and for any doubt. Never raises."""
+        try:
+            a = agents.find(agents.load(self.root), name)
+            if a is None or a.platform != "bedrock-aider":
+                return False
+            model = a.model or (a.models[0] if a.models else None)
+            tree = getattr(self, "worktree", None)
+            if not model or tree is None or not os.path.isdir(str(tree)):
+                return False
+            sizes = self.__dict__.get("_tree_sizes")
+            if sizes is None:
+                sizes = self.__dict__["_tree_sizes"] = aiderbedrock.tracked_sizes(tree)
+            return not aiderbedrock.holds_files(self.root, model, tree, list(getattr(getattr(self, "packet", None), "files", None) or ()), sizes=sizes)
+        except Exception:  # noqa: BLE001  a doubt keeps the agent in the draw
+            return False
+
+    def record_redraw(self, kind, old, new):
+        """Q-1923 (e2e56: the task `roles` record and `goal show` still named the seat drawn at the approval after the start drew another): the new seat of
+        a builder or tester goes into the task's own roles record, with the pair (drawn at approval, now) in `redrawn`; a guide has no task roles, so
+        only the pair is kept. Under the goal lock, one atomic task write. A record that cannot be written is left as it was. Never raises."""
+        try:
+            if kind not in ("builder", "tester", "guide"):
+                return False
+            with self.locked():
+                t = gs.read_task(self.root, self.goal, self.task)
+                g = gs.read_goal(self.root, self.goal)
+                own = dict(gs.task_roles(g, t))
+                if kind != "guide":
+                    own[kind] = new
+                    own = {k: (own.get(k) or "") for k in gs.ROLE_FIELDS}
+                seen = dict(t.get(gs.REDRAWN_KEY) or {})
+                seen[kind] = [(seen.get(kind) or [old])[0], new]
+                obj = dict(t, **{gs.REDRAWN_KEY: seen})
+                if kind != "guide":
+                    obj[gs.ROLES_KEY] = own
+                gs.write_task(self.root, self.goal, self.task, obj)
+                self.t = gs.read_task(self.root, self.goal, self.task)
+            return True
+        except Exception:  # noqa: BLE001  a record never stops a start
+            return False
 
     def redraw_benched(self, role, name):
         """G-0694d (e2e 35 S1-06, S2-07, S2-09, S3-05, S3-06, S3-13: u-bedrock-aider-gptoss20b was marked `out for the next 4 hours` at 03:33 and ran
@@ -3609,9 +3776,10 @@ class _Run:
             from umwayi import datarule, roleseats
             now = int(self.env.now())
             why = roleseats.not_ready(self.root, now).get(name)
-            if why is None and name not in roleseats.draw_gone(self.root, role, now):  # G-0707a: the one decider
+            big = role == "builder" and _Run.body_too_small(self, name)  # N-46: an Aider agent whose body cap cannot hold the task's files is refused before its first call
+            if why is None and not big and name not in roleseats.draw_gone(self.root, role, now):  # G-0707a: the one decider
                 return name
-            word = roleseats.READY_TEXT.get(why, "out for the hours its bench mark names")
+            word = BODY_SMALL_WORD if big and why is None else roleseats.READY_TEXT.get(why, "out for the hours its bench mark names")
             plat = {a.name: a.platform for a in agents.load(self.root)}
             held = {self.canon(self.g.get(k)) for k in ("guide", "tester", "builder")} | set(_goal_judge_names(self.root, self.goal))
             held |= {v for v in self.__dict__.get("_limit_agents", {}).values() if v}
@@ -3624,6 +3792,8 @@ class _Run:
             if role == "builder" and isinstance(size, int):  # G-0713a (E39-13): the redraw respects the timeout the first draw used (`panelstep._fit_timeout`): 1.5 times the task size
                 low = set(roleseats.timeout_low(self.root, fit, roleseats.timeout_need(size)))  # G-0713e: the one function of the fit, aliases and `fits` as the panel draw
                 fit = [n for n in fit if n not in low]
+            if role == "builder":
+                fit = [n for n in fit if not _Run.body_too_small(self, n)]  # N-46: the draw skips the agents whose body cap is under the task's files
             fit = roleseats.lru(self.root, role, fit, plat.get)
             if role == "tester":  # G-0713e (audit P4): the helper level decider of the panel draw: the builder's helper goes last, so a sibling is drawn only when no other helper is free
                 fit = roleseats.builder_helper_last(fit, self.agent_of("builder"), plat.get)
@@ -4500,6 +4670,10 @@ class _Run:
         self._role_now = role
         agent = self.redraw_at_start(role, self.agent_of(role))  # Q-1912: the roles are drawn again when the task starts
         agent = self.redraw_benched(role, agent)  # G-0694d: a builder or tester with a live bench mark is drawn again
+        if role == "builder":
+            from umwayi import roleseats
+            for line in roleseats.standby_lines(self.root, f"{self.goal}/{self.task}"):  # Q-1933: the helper held back for the judge seats, once per task
+                self.say(line)
         self.step_kill()
         self.step_state(role)
         platform = self.platform_of(agent)
@@ -4727,9 +4901,13 @@ class _Run:
                 continue
             n += 1
             earlier += res.spent_uu
-            stopped = self.usage_pause(role, n, usage)
+            stopped = self.usage_pause(role, n, usage, retry=lambda: self.limit_swap(role, agent, res))  # Q-1934: the swap is tried again each minute of the pause
             if stopped:
                 return dataclasses.replace(res, why=stopped, spent_uu=earlier)
+            took = self.__dict__.pop("_pause_took", None)
+            if took is not None:
+                argv, prompt, cap, before, agent = took  # the same hand over as a swap at the moment of the limit
+                continue
             cap, before = self.step_budget(role, agent, self.platform_of(agent))
             argv = list(argv)
             argv[argv.index("--cap-uu") + 1] = str(cap)
@@ -4959,9 +5137,13 @@ class _Run:
             e.sleep(1)
         return None
 
-    def usage_pause(self, role, n, reset):
+    def usage_pause(self, role, n, reset, retry=None):
         """Write the pause entry, say one line and wait in slices of a second. Returns None when the wait is over, or the
-        word of what ended it (kill, signal, owner, repair_time), which `after_stop` then handles as for a stopped child."""
+        word of what ended it (kill, signal, owner, repair_time), which `after_stop` then handles as for a stopped child.
+        Q-1934 (e2e56, G-M0207: the lane waited 30 min and the swap worked at once on wake): `retry` (the swap of `limit_swap`) is called every
+        `RETRY_SWAP_S` seconds of the wait, as a client tries again after a growing pause; a swap that works ends the wait at once and its hand
+        over is left in `_pause_took`. The task also writes a pause marker (`goalstate.pause_path`) for the wait, so the overlap rule lets
+        goals that share its files start (`goalfiles.lets_go`)."""
         e = self.env
         wait = usagepause.wait_s(reset, e.now())
         with self.locked():
@@ -4972,17 +5154,43 @@ class _Run:
                 raise _Done(Outcome(2, "", "", "record")) from None
         self.say(f"Usage limit: the {role} helper of goal {self.goal} stopped at its usage limit. Pause {n} of "
                  f"{usagepause.MAX_PAUSES}: it starts again in {wait // 60} min. No try is counted.")
-        for _ in range(wait):
-            if e.stop.is_set() or end_ask_stops():  # G-0706a (NEW-C-02): the loop's end ask releases a paused build
-                return "signal"
-            if kill.stopped(kill.state(self.root)):
-                return "kill"
-            if self.goal_stopped():
-                return "owner"
-            if _time_up():
-                return "repair_time"
-            e.sleep(1)
-        return None
+        marker = self.pause_marker(wait)
+        try:
+            for i in range(wait):
+                if e.stop.is_set() or end_ask_stops():  # G-0706a (NEW-C-02): the loop's end ask releases a paused build
+                    return "signal"
+                if kill.stopped(kill.state(self.root)):
+                    return "kill"
+                if self.goal_stopped():
+                    return "owner"
+                if _time_up():
+                    return "repair_time"
+                if retry is not None and i and i % RETRY_SWAP_S == 0:
+                    took = retry()
+                    if took is not None:
+                        self.__dict__["_pause_took"] = took
+                        self.say(f"Usage limit: another helper could take the {role} work after {i // 60} min, so the pause of goal {self.goal} ended.")
+                        return None
+                e.sleep(1)
+            return None
+        finally:
+            if marker is not None:
+                try:
+                    marker.unlink()
+                except OSError:
+                    pass
+
+    def pause_marker(self, wait):
+        """Q-1934: write the pause marker of this task (the epoch second the wait ends); the path, or None for a planning pause or a fault."""
+        try:
+            task = self.task_or_none()
+            if not task:
+                return None
+            path = gs.pause_path(self.root, self.goal, task)
+            path.write_text(str(int(self.env.now()) + int(wait)), encoding="utf-8")
+            return path
+        except Exception:  # noqa: BLE001  a marker that cannot be written leaves the old hold
+            return None
 
     def run_child_once(self, role, argv, prompt, fp_fn, cap, before, agent, nonce_tag):
         started = self.spawn_child(role, argv, prompt, cap, agent)
@@ -5206,6 +5414,7 @@ class _Run:
         why = None
         w = None
         log_watch = logbook.WritableWatch(clock=e.mono)
+        log_tail = LogTail(self.root)  # Q-1924: one full read of the logbook for this watch, then only the new rows
         try:
             w = self.events()
             while True:
@@ -5263,7 +5472,7 @@ class _Run:
                 if why is None and role == "builder" and mark is not None and now >= next_refusal:
                     next_refusal = now + REFUSAL_POLL_S  # N-26 (Q-1911): the same call refused again and again, and no progress: the run ends now, not at its cap
                     try:
-                        rows = logbook.read_checked(self.root)
+                        rows = log_tail.read()
                         for key, c in refusal_calls(rows, mark, self.root).items():  # N-28: the poll that first saw each refusal, for every call (also below the count of 3)
                             prev = refusal_seen.get(key, (0, 0, []))
                             if prev[0] != c:
@@ -5671,11 +5880,13 @@ class _Run:
             model = _Run.agent_model(self, agent)
         cap_before = aiderbedrock.cap_of(self.root, model) if model else 0
         if got400 and got400[0] == PROXY_400_TOO_LONG and model and aiderbedrock.learn_cap_400(self.root, model):  # G-0715k: a fitted prompt: the cap goes down by a quarter
+            self.__dict__["_cap_learned"] = True  # N-46
             self.say(f"Goal {self.goal} task {self.task}: the body cap of {model} is now {aiderbedrock.cap_of(self.root, model)} bytes (was {cap_before}) in the table of the Aider route; the next prompt is fitted to it.")
         if sizes:
             _Run.learn_413(self, getattr(res, "reader", None), sizes, model)  # G-0716r (Q-1641): the same learning and line, also for a run that ended on another cause
         earlier = self.proxy_body_agents()
-        free = not earlier or all(a == agent for a in earlier)  # G-0713c (E39-26): the first refusal is the route's limit, not the builder's failure; a second counts only with another builder
+        taught = bool(self.__dict__.pop("_cap_learned", False))  # N-46 (e2e56 G-M0211: gpt-oss-120b then qwen-coder, the second 413 counted as try 2 though it taught a smaller cap)
+        free = not earlier or all(a == agent for a in earlier) or taught  # G-0713c (E39-26): the first refusal is the route's limit, not the builder's failure; a second counts only with another builder that learned nothing; N-46: a refusal that taught a smaller cap is free too (bounded by FREE_RESTARTS)
         mode = _Run.proxy_free_mode(self, len(earlier))  # Q-1876: the line says "not counted" only where the task really keeps its state
         free = free and mode is not None
         self.__dict__["_proxy_free"] = mode if free else None
@@ -5683,7 +5894,7 @@ class _Run:
         swapped = self.swap_proxy_body_agent(agent)
         self.record_event(goallog.PROXY_BODY_KIND, {"agent": str(agent), "bytes": sizes[0] if sizes else 0, "limit": sizes[1] if sizes else 0})
         what = f"upstream 400, cause {got400[0]}" if got400 else PROXY_BODY_CAUSE
-        counted_line = ("A second refusal with another builder: this try is counted. " if mode is not None else
+        counted_line = ("A second refusal with another builder that taught no smaller cap: this try is counted. " if mode is not None else
                         "The task cannot keep its state for this end, so this try is counted. ")
         free_line = ("It is the limit of the route and not a failure of the builder, so the task goes back to queued and no failed task is recorded. "
                      if mode == "build" else
@@ -5752,6 +5963,7 @@ class _Run:
             seen.add((sizes, model))
             cap_before = aiderbedrock.cap_of(self.root, model) if model else 0
             if model and aiderbedrock.learn_cap(self.root, model, sizes[1], sizes[0]):  # G-0714c: the next prompt of this route is fitted to the limit that the refusal named
+                self.__dict__["_cap_learned"] = True  # N-46: the refusal taught a smaller cap, so the next request is a different one
                 self.say(f"Goal {self.goal} task {self.task}: the body cap of {model} is now {aiderbedrock.cap_of(self.root, model)} bytes in the table of the Aider route; the next prompt is fitted to it.")
             self.say(f"Goal {self.goal} task {self.task}: Aider fit after the 413: body {sizes[0]} bytes, limit {sizes[1]} bytes, over by {max(sizes[0] - sizes[1], 0)} bytes; "
                      f"body cap of {model or 'the model'} {cap_before} bytes before, {aiderbedrock.cap_of(self.root, model) if model else 0} bytes now.")  # G-0715k (E41-52): whenever a 413 ends or crosses a try
@@ -5995,7 +6207,7 @@ class _Run:
                 self.say(nearby.LINE_NEARBY_FREE.format(goal=self.goal, task=self.task, word=word))
                 return
             names = [n for n in goalci.test_names(err or b"") if n.startswith("tests.")] or list(modules)[:goallog.MAX_CI_NAMES]
-            base_names = self.nearby_base(path, modules[:max(ran, 1)], environ, seconds)
+            base_names = self.nearby_base(path, self.failing_modules(names, modules[:max(ran, 1)]), environ, seconds)  # Q-1935: the base runs only the modules that failed
             bad = nearby.only_branch(names, base_names)
             if len(bad) < len(names):
                 self.say(nearby.LINE_NEARBY_BASE.format(goal=self.goal, task=self.task, n=len(names) - len(bad)))
@@ -6081,6 +6293,20 @@ class _Run:
                     if at is not None:
                         out.add(".".join(parts[:at + 1]))
         return out
+
+    @staticmethod
+    def failing_modules(names, modules):
+        """Q-1935 (e2e56, G-M0211: 2 failing tests, the branch run took 644 s and the base run 666 s because it ran all 40 modules again): the modules
+        of `modules` (in their order) that hold a failing test id of `names`; `modules` itself when no id names one of them. As `pytest --lf` runs
+        only the tests that failed last time."""
+        hit = set()
+        for n in names:
+            parts = str(n).split(".")
+            at = next((i for i, x in enumerate(parts) if i and x.startswith("test")), None)
+            if at is not None:
+                hit.add(".".join(parts[:at + 1]))
+        cut = [m for m in modules if m in hit]
+        return cut or list(modules)
 
     def nearby_base(self, path, modules, environ, seconds):
         """G-0714a: the ids of the tests that fail when the same modules run on a git archive of the base, or None when the base cannot be made
@@ -6532,13 +6758,25 @@ class _Run:
         tester and the guide's check judge it and the task reaches `in review`, where the loop publishes the branch as a pull request. One fixed
         line says so. False (the old end, free only inside its bounds) for a first build, an untrusted claim, a missing own part, or any doubt."""
         try:
-            if not getattr(self, "fix_started", False) or self.claim_untrusted() or self.satisfied_on_main():
-                return False
+            no = lambda cause, value: _Run.kept_no(self, cause, value)  # noqa: E731  Q-1914: the first condition that fails is named, once per task and cause
+            if not getattr(self, "fix_started", False):
+                return no("not_a_fix_try", "this run is a first build")
+            if self.claim_untrusted():
+                return no("claim_untrusted", "a tester or check failed this task last")
+            if self.satisfied_on_main():
+                return no("on_main", "every listed file is on main, so the loop closes the task")
             base = (self.t.get("base") or "") if isinstance(getattr(self, "t", None), dict) else ""
-            if not base or git.count_ahead(root, path, base) < 1 or git.status(root, path):
-                return False
-            if any(not os.path.lexists(os.path.join(str(path), f)) for f in self.own):
-                return False  # the own parts are part of the work: with one missing the old end stands
+            if not base:
+                return no("no_base", "the task records no base commit")
+            ahead = git.count_ahead(root, path, base)
+            if ahead < 1:
+                return no("count_ahead", f"{ahead} commits past the base {base[:8]}")
+            dirty = git.status(root, path)
+            if dirty:
+                return no("tree_not_clean", f"{len(dirty)} changed paths")
+            missing = [f for f in self.own if not os.path.lexists(os.path.join(str(path), f))]
+            if missing:
+                return no("own_file_missing", str(missing[0]))  # the own parts are part of the work: with one missing the old end stands
             changed = [p for _code, p in git.changed(root, path, base)]
             self.tip = git.head(root, path)
             self.nfiles = len(changed)
@@ -6546,8 +6784,20 @@ class _Run:
             self.say(f"Goal {self.goal} task {self.task}: the task is already satisfied and its branch holds the work ({len(changed)} files past its base) that "
                      "main does not hold yet. This fix try does not end as already_done: the checks run on the branch and it goes to review, where it is published as a pull request.")
             return True
-        except Exception:  # noqa: BLE001  a doubt keeps the old end
-            return False
+        except Exception as exc:  # noqa: BLE001  a doubt keeps the old end
+            return _Run.kept_no(self, "error", type(exc).__name__)
+
+    def kept_no(self, cause, value):
+        """Q-1914 (e2e56 G-M0207 T-01: `publish_kept_satisfied` said False and no line told which condition failed): one fixed line with the cause word and the
+        value, once per goal, task and cause in this process. Always False. Never raises."""
+        try:
+            key = (str(getattr(self, "goal", "")), str(getattr(self, "task", "")), cause)
+            if key not in _SAID_KEPT:
+                _SAID_KEPT.add(key)
+                self.say(LINE_KEPT_NO % (self.goal, self.task, cause, value))
+        except Exception:  # noqa: BLE001  a note never changes a run
+            pass
+        return False
 
     def note_fast_no_commit(self, git, path, root):
         """G-0517: a builder that ended in under FAST_S seconds with no commit gets one fixed line (name, seconds, exit code, exit class,

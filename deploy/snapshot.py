@@ -1,4 +1,6 @@
-"""A project's home, kept between containers (G-0256 T-03): numbered snapshots on a volume.
+"""Keeps a project's home as numbered, checksummed snapshots on a volume, and restores the newest good one when a fresh container starts.
+
+A project's home, kept between containers (G-0256 T-03): numbered snapshots on a volume.
 
 The work happens on the container's own disk, where file locks behave as on any Linux. The volume holds whole snapshots
 of the project's home, as a database keeps a checkpoint: each one is written under a temporary name, flushed, checked
@@ -139,6 +141,60 @@ def _sha256(path) -> str:
         for block in iter(lambda: f.read(CHUNK), b""):
             h.update(block)
     return h.hexdigest()
+
+
+class _HashingWriter:
+    """N35 (Q-1937): a file wrapper that hashes every byte on its way out, so a tar is not read back from the Volume to get its checksum.
+    A tar writer only ever appends, so the running hash equals the hash of the finished file; `write` and `tell` are all the writer calls."""
+
+    def __init__(self, f, clock=time.monotonic):
+        self.f, self.clock, self.hash_s = f, clock, 0.0
+        self.h = hashlib.sha256()
+
+    def write(self, data):
+        began = self.clock()
+        self.h.update(data)
+        self.hash_s += self.clock() - began
+        return self.f.write(data)
+
+    def tell(self):
+        return self.f.tell()
+
+    def flush(self):
+        self.f.flush()
+
+    def hexdigest(self) -> str:
+        return self.h.hexdigest()
+
+
+TOP_SHOWN = 10  # N35: the biggest top level folders named in the one line of a save
+LINE_SAVED = "Snapshot %d saved: %d MB, %d files, tar %d s, hash %d s; biggest folders: %s."
+
+
+def _top_of(name: str) -> str:
+    parts = [x for x in str(name).split("/") if x not in ("", ".")]
+    return parts[0] if len(parts) > 1 else (parts[0] if parts else ".")
+
+
+def _count_sizes(t, sizes: dict) -> None:
+    """Wrap `t.addfile` so the bytes and the count of each top level folder are kept as the tar is written (no second walk of the home)."""
+    real = t.addfile
+
+    def counted(info, fileobj=None):
+        if info.isreg():
+            top = _top_of(info.name)
+            row = sizes.setdefault(top, [0, 0])
+            row[0] += info.size
+            row[1] += 1
+        return real(info, fileobj)
+    t.addfile = counted
+
+
+def saved_line(n: int, sizes: dict, total_bytes: int, tar_s: float, hash_s: float) -> str:
+    """The fixed line of one save: MB, file count, tar seconds, hash seconds and the TOP_SHOWN biggest top level folders (name and MB)."""
+    big = sorted(sizes.items(), key=lambda kv: (-kv[1][0], kv[0]))[:TOP_SHOWN]
+    names = ", ".join("%s %d MB" % (k, round(v[0] / 1048576)) for k, v in big) or "none"
+    return LINE_SAVED % (n, round(total_bytes / 1048576), sum(v[1] for v in sizes.values()), round(tar_s), round(hash_s), names)
 
 
 def is_login_path(name: str) -> bool:
@@ -362,19 +418,22 @@ def _add_logbooks(t, home, roots, wait_s: float = LOGBOOK_LOCK_WAIT_S) -> int:
     return added
 
 
-def save(home, store, keep: int = KEEP) -> int | None:
+def save(home, store, keep: int = KEEP, log=None, clock=time.monotonic) -> int | None:
     """Write the next snapshot of `home` into `store` and drop all but the newest `keep`. The new number, or None when
-    it could not be written (the earlier snapshots are untouched)."""
+    it could not be written (the earlier snapshots are untouched). N35 (Q-1937): the checksum is taken while the tar is written
+    (no read back of the whole file from the Volume), and `log`, when given, gets ONE line: MB, files, tar and hash seconds, biggest folders."""
     home, store = Path(home), Path(store)
     if not home.is_dir():
         return None
     n = (numbers(store) or [0])[-1] + 1
     tar, sums = _paths(store, n)
     tmp = Path(str(tar) + ".tmp")
+    sizes, began, writer = {}, clock(), None
     try:
         store.mkdir(parents=True, exist_ok=True)
         with open(tmp, "wb") as f:
             roots = set()
+            writer = _HashingWriter(f, clock)
 
             def walk_filter(info):
                 got = _without_logins(info)
@@ -383,13 +442,15 @@ def save(home, store, keep: int = KEEP) -> int | None:
                     return None  # added below under the logbook lock
                 return got
 
-            with tarfile.open(fileobj=f, mode="w", format=tarfile.PAX_FORMAT) as t:
+            with tarfile.open(fileobj=writer, mode="w", format=tarfile.PAX_FORMAT) as t:
+                _count_sizes(t, sizes)
                 t.add(home, arcname=".", recursive=True, filter=walk_filter)
                 _add_logbooks(t, home, roots)
                 _add_sessions(t, home)
             f.flush()
             os.fsync(f.fileno())
-        digest = _sha256(tmp)
+            total = f.tell()
+        digest = writer.hexdigest()
         with open(str(sums) + ".tmp", "w", encoding="ascii") as f:
             f.write(digest + "\n")
             f.flush()
@@ -403,6 +464,11 @@ def save(home, store, keep: int = KEEP) -> int | None:
             except OSError:
                 pass
         return None
+    if log is not None:
+        try:
+            log(saved_line(n, sizes, total, clock() - began - writer.hash_s, writer.hash_s))
+        except Exception:  # noqa: BLE001  a line about a save never fails it
+            pass
     for old in numbers(store)[:-keep] if keep >= 1 else []:
         for path in _paths(store, old) + _delta_paths(store, old):
             try:
@@ -522,7 +588,8 @@ def save_delta(home, store, budget_s: float = DELTA_BUDGET_S, clock=time.monoton
     try:
         with open(tmp, "wb") as f:
             roots = set()
-            with tarfile.open(fileobj=f, mode="w", format=tarfile.PAX_FORMAT) as t:
+            writer = _HashingWriter(f)
+            with tarfile.open(fileobj=writer, mode="w", format=tarfile.PAX_FORMAT) as t:
                 for folder, dirs, names in os.walk(str(home)):
                     dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(folder, d))]
                     for name in names:
@@ -548,7 +615,7 @@ def save_delta(home, store, budget_s: float = DELTA_BUDGET_S, clock=time.monoton
                 _add_logbooks(t, home, roots, wait_s=2.0)
             f.flush()
             os.fsync(f.fileno())
-        digest = _sha256(tmp)
+        digest = writer.hexdigest()
         with open(str(sums) + ".tmp", "w", encoding="ascii") as f:
             f.write(digest + "\n")
             f.flush()

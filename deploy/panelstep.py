@@ -1,4 +1,6 @@
-"""The panel's steps that act (G-0256, plan part B, P-02 and P-05 to P-08). Each one stops at the first thing that is not
+"""Runs the panel's acting steps from the command line: draw the roles of a task, merge a pull request, and plan or answer for a goal, stopping at the first fault.
+
+The panel's steps that act (G-0256, plan part B, P-02 and P-05 to P-08). Each one stops at the first thing that is not
 exactly right, and says which.
 
     python3 -m deploy.panelstep draw ROOT GOAL TASK --panel A B C [D E F] [--seed HEX]
@@ -1338,6 +1340,8 @@ def _approve_as_before(root, goal: str, out, builders=(), testers=()) -> bool:
             if none:
                 out(none)
         builders = roleseats.pool(root, "builder", builders)  # G-0447: every helper that is on and can write takes part
+        for line in roleseats.standby_lines(root, f"{goal} plan"):  # Q-1933: a helper held back from the builder draw for the judge seats, once per plan
+            out(line)
         testers = roleseats.pool(root, "tester", testers)  # G-0447: every helper that is on and can read takes part
         need = roleseats.timeout_need(max(p.size for p in packets_now)) if packets_now else 0  # the same figure `goal approve` checks (umwayi/goal.py)
         builders = _fit_timeout(root, builders, need, out, max(p.size for p in packets_now) if packets_now else None)  # G-0599: skipped before approval is asked, never when all would be
@@ -2266,7 +2270,9 @@ def hand_word(root, goal: str, task: str) -> str:
     """G-0666d (e2e31, B24: eight goals were said to be `handed_to_goal_creation` and none had a gap row): the word for a wait that the
     panel took. HANDED only when the gap row of the wait is open (`goal.handled_gap`), else WAITING. Never raises."""
     try:
-        from umwayi import goal as gl
+        from umwayi import goal as gl, goalstate as gs
+        if gs.read_task(Path(root), goal, task).get("state") == "merged":
+            return "closed_as_merged"  # N-40: the closed pull request step found the files on main
         reason = reason_of(root, goal, task)
         return HANDED if gl.handled_gap(Path(root), goal, task, reason) is not None else WAITING
     except Exception:  # noqa: BLE001  no answer is the weaker word
@@ -2559,6 +2565,52 @@ def _shadow_cause_gap(root, goal: str, task: str, reason, when, out):
         return None
 
 
+_CLOSED_SAID: set = set()  # N-40: the lines of the closed pull request step already said by this process, one for each task and word
+
+
+def _closed_say(root, goal, task, word, text, out) -> None:
+    key = (str(root), goal, task, word)
+    if key not in _CLOSED_SAID:
+        _CLOSED_SAID.add(key)
+        out(text)
+
+
+def _closed_pr(root, goal: str, task: str, when, out):
+    """N-40 (owner: "this is a bug, this PR was closed ages ago"; e2e50: PR 595 of G-M0171 T-01 was closed on 2026-12-28 and every slice said `stays
+    with the owner: the owner decides`): in shadow mode a task parked as `needs owner` (pr_closed) has no person to decide. The panel first reads main
+    with git alone: when every plain file the task lists has on the tip of main the same content as on the closed task branch (N-43, audit 5 B1: a name on
+    main is no proof for an edited file), or the task's own record says already_done (as `goal.close_satisfied`), the task is recorded merged
+    (`record_merged`, the rules of `panel_merged` apply). Else it is a gap row for goal creation (`_shadow_cause_gap`, the same title never twice, so
+    one handling for each task). A stopped goal, a dropped task or an unreadable record is not touched: None, and the old line stands. One line for
+    each task and process. Returns None, or `(word, why)` as `shadow_fix` does. Never raises."""
+    try:
+        from umwayi import goal as gl, goalpacket as gp, goalpr, goalstate as gs
+        rec = gs.read_task(Path(root), goal, task)
+        if rec.get("dropped") or rec.get("state") != "needs owner" or rec.get("reason") != "pr_closed" or gs.read_goal(Path(root), goal).get("stopped"):
+            return None
+        number = goalpr.own_number(Path(root), goal, task)
+        name = f"Closed PR #{number}" if number else "Closed PR"
+        own = tuple(gl._project_own(Path(root), goal, task))
+        files = [f for f in gp.packet_from_dict(rec["packet"]).files if isinstance(f, str) and f and f not in own]
+        sha = None if not files or any(f.endswith("/") for f in files) else gl._task_work_on_main(Path(root), goal, task, files)
+        if sha is None and files and not any(f.endswith("/") for f in files):
+            tv = gs.view(Path(root)).get(goal)
+            if tv is not None and tv.tasks.get(task) is not None and tv.tasks[task].cause == "already_done":
+                sha = gl._files_on_main(Path(root), files)  # N-43: the task's own record says already_done, as `goal.close_satisfied` reads it
+        if sha is not None and record_merged(root, goal, task, sha, out):
+            _closed_say(root, goal, task, "merged", f"{name}: goal {goal} task {task} is closed as merged, the work it lists is on main (commit {sha[:12]}).", out)
+            return "answered_yes", "the work it lists is on main"
+        got = _shadow_cause_gap(root, goal, task, "pr_closed", when, out)
+        if got is None:
+            return None
+        row = gl.handled_gap(Path(root), goal, task, "pr_closed")
+        _closed_say(root, goal, task, got[0], (f"{name}: goal {goal} task {task} is handed to goal creation (gap row {row[0]}, round {row[1]} of {row[2]})."
+                                              if row else f"{name}: goal {goal} task {task} waits for a free gap row of goal creation."), out)
+        return got
+    except Exception:  # noqa: BLE001  closed: the old path decides
+        return None
+
+
 def shadow_fix(root, goal: str, task: str, *, voted: bool, auto=False, environ=None, when=None, out=print, give=_answer_for, rows=(),
                needed=panel.SHADOW_NEEDED):
     """G-0653 (the owner, 2026-12-25: shadow mode needs no user): in shadow mode an `ask` or `unclear` wait that the panel can not answer by a
@@ -2572,6 +2624,8 @@ def shadow_fix(root, goal: str, task: str, *, voted: bool, auto=False, environ=N
         from umwayi import goal as gl, goalstate as gs
         rec = gs.read_task(Path(root), goal, task)
         reason, blocked = rec.get("reason"), rec.get("blocked")
+        if reason == "pr_closed":
+            return _closed_pr(root, goal, task, when, out)  # N-40
         if reason not in shadowresolve.GAP_WAITS:
             return _shadow_cause_gap(root, goal, task, reason, when, out)
         if not voted and owner_only(root, goal, task, auto=auto, environ=environ, rows=rows, needed=needed) is None:

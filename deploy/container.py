@@ -1,4 +1,6 @@
-"""What one container does for one project (G-0256 T-03): the steps around the driver, as root. No `modal` here, so it
+"""Runs the steps of one container for one project: take the lease, restore the snapshot, run the driver as the project's user, save a snapshot, release the lease.
+
+What one container does for one project (G-0256 T-03): the steps around the driver, as root. No `modal` here, so it
 is tested as it is; `modal_projects.py` only gives it the Volume's folder and the Volume's commit and reload.
 
 In order: take the project's lease (a second container for the same project does nothing); unpack the newest good
@@ -1448,6 +1450,9 @@ def _version_of(path: str) -> str:
     return m.group(1) if r.returncode == 0 and m else "unknown"
 
 
+VERSION_WORKERS = 8  # N35: at most this many `--version` calls at once
+
+
 def imagecmds_listed() -> tuple:
     from deploy import imagecmds
     return imagecmds.ALWAYS_LISTED
@@ -1459,12 +1464,18 @@ def helper_versions(which=None, version_of=_version_of) -> dict:
     import shutil
     which = which or shutil.which
     from deploy import imagecmds
-    found = {name: version_of(path) for name in HELPER_COMMANDS for path in [which(name)] if path}
+    jobs = {name: path for name in HELPER_COMMANDS for path in [which(name)] if path}
     for word, command in imagecmds.EXTRA_VERSION_COMMANDS:  # G-0677u: Cursor, Grok and Hermes are helpers too
         path = which(command)
-        if path and word not in found:
-            found[word] = version_of(path)
-    return found
+        if path and word not in jobs:
+            jobs[word] = path
+    if not jobs:
+        return {}
+    # N35 (Q-1940): the flags run side by side (13 in series took 12 s); each call keeps its own timeout, and the dict keeps the order of `jobs`
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(VERSION_WORKERS, len(jobs))) as pool:
+        answers = list(pool.map(version_of, jobs.values()))
+    return dict(zip(jobs, answers))
 
 
 def pin_note(pin, versions: dict) -> str | None:
@@ -1913,7 +1924,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             done.set()
             if logins:
                 _note_refused(result, timed("sign in refresh", _end_logins, project, login_base, save_logins, logins_commit, out))
-            result["saved"] = timed("snapshot", snapshot.save, project.home, store)
+            result["saved"] = timed("snapshot", snapshot.save, project.home, store, log=out)
             if result["saved"] is None:
                 result["why"], result["exit"] = "snapshot_not_saved", 2
             return result
@@ -1922,7 +1933,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
                               owner=(owner_of or _owner_of)(project), probe=probe)
             driver_s = max(60, slice_s - int(used))  # the driver gets the slice that is left
 
-        live = SliceSnapshots(project.home, store, snapshot_every_s(environ))
+        live = SliceSnapshots(project.home, store, snapshot_every_s(environ), out=out)
         idle_units = idle_store_paths(project)  # Q-1884: units of a helper that is benched or out of usage are not copied again while the store holds them
 
         def keep_flag():
@@ -1954,8 +1965,11 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         except subprocess.TimeoutExpired:
             result["exit"], result["why"] = 2, "driver_timeout"
         done.set()
+        clean = result["exit"] == 0 and not result["why"]  # N35 (Q-1937): a driver that ended cleanly leaves the SIGTERM delta to cover a kill in the end steps
         try:  # G-0724e (E49-02): a snapshot BEFORE the long end steps, so a preemption inside them loses nothing of the slice
-            if live.before_end() is not None:
+            if clean:
+                out(LINE_BEFORE_END_SKIPPED % project.id)
+            elif live.before_end() is not None:
                 commit()
         except Exception:  # noqa: BLE001
             pass
@@ -1970,7 +1984,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         skipped = snapshot.sessions_over_cap(project.home)  # G-0344 point 1: a session file over the cap is left out, and said
         if skipped:
             out(snapshot.SESSION_CAP_LINE % skipped)
-        result["saved"] = timed("snapshot", snapshot.save, project.home, store)
+        result["saved"] = timed("snapshot", snapshot.save, project.home, store, log=out)
         if result["saved"] is None:
             result["why"] = result["why"] or "snapshot_not_saved"
             result["exit"] = result["exit"] or 2
@@ -2147,6 +2161,8 @@ def _end_logins(project, base, save, commit, out) -> int:
 RESTARTED_ENV = "UMWAYI_RESTARTED"  # H04: "1" for the driver of a slice that follows a container that was stopped inside its slice (`askclock.RESTART_ENV` is the same name)
 TERM_SEEN = threading.Event()  # H04: set by the SIGTERM handler, read by the end steps of `run_slice`
 TERM_BUDGET_S = snapshot.DELTA_BUDGET_S
+LINE_BEFORE_END_SKIPPED = ("project %s: no snapshot before the end steps, the driver ended cleanly; a kill in them is covered by the "
+                           "SIGTERM delta, and the snapshot after them follows.")  # N35 (Q-1937)
 TERM_SAVED_LINE = "project %s: SIGTERM: the files changed since snapshot %d were saved in the %d s of grace; a restart unpacks them on top of it."
 TERM_NOT_SAVED_LINE = "project %s: SIGTERM: no changed files could be saved (no snapshot yet, or the Volume refused)."
 TERM_FAILED_LINE = "project %s: SIGTERM: the save of the changed files stopped with %s."
@@ -3638,8 +3654,8 @@ class SliceSnapshots:
     """G-0724e (Q-1806, E49-02): the snapshots of one running slice, by a clock (not a count of waits), under one lock so the interval save and the
     save before the end steps never write at once. It calls `snapshot.save`; there is no second saver."""
 
-    def __init__(self, home, store, every_s, clock=None):
-        self.home, self.store, self.every_s = home, store, every_s
+    def __init__(self, home, store, every_s, clock=None, out=None):
+        self.home, self.store, self.every_s, self.out = home, store, every_s, out
         self.clock = clock or (lambda: _mono())
         self.last = self.clock()
         self.lock = threading.Lock()
@@ -3649,7 +3665,7 @@ class SliceSnapshots:
 
     def save(self):
         with self.lock:
-            n = timed("snapshot", snapshot.save, self.home, self.store)
+            n = timed("snapshot", snapshot.save, self.home, self.store, log=self.out)
             if n is not None:
                 self.last = self.clock()
             return n

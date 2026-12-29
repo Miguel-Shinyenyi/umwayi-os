@@ -71,7 +71,7 @@ def slow_marked(root, now=None) -> set:
     """The agents that are out now because of a slow_start mark (names only; a mark of a usage limit is not counted here)."""
     from umwayi import roleseats
     t = time.time() if now is None else now
-    return roleseats.live(roleseats.read_until(root, SLOW_FILE, "names"), t) & roleseats.out_today(root, now=t)
+    return roleseats.live(roleseats.read_until(root, SLOW_FILE, "names", t), t) & roleseats.out_today(root, now=t)
 
 
 def slow_refusal(root, agent, now=None):
@@ -738,7 +738,7 @@ class JudgeLog:
                             self.out(LINE_SLOW_OUT % agent)
             elif klass == "usage_limit" and not fault and self.root is not None and self._mark_limit(agent, reply, note.get("until")):
                 if not note.get("until") and not limitwindows.parse_reset(reply, time.time()):
-                    judgeprime.note_refusal(self.root, agent)  # G-0507: no return time was read: a second refusal inside 24 hours holds the agent out for 6 hours
+                    judgeprime.note_refusal(self.root, agent, out=self.out)  # G-0507, N42: no return time was read: a second refusal inside 24 hours holds the agent out for 6 hours
                 self.out(judgelimit.line(self.root, agent))  # G-0446, G-0456: out until its return time; after it the next ask is the probe
             elif agent in self.unavailable:
                 pass

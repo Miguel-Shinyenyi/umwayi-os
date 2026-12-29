@@ -1,4 +1,6 @@
-"""Goal publish, step 3 (docs/goal-publish-design.md, option 1 part c; blocker B4 of G-0149): open a DRAFT pull request for one task branch
+"""Opens a draft pull request for a pushed task branch, marks it ready when its checks end, and reads which pull requests are open; it never merges.
+
+Goal publish, step 3 (docs/goal-publish-design.md, option 1 part c; blocker B4 of G-0149): open a DRAFT pull request for one task branch
 that `umwayi/goalpush.py` has just pushed. It never merges and never pushes. Opening leaves the pull request a draft.
 
 `mark_ready` is for the goal loop only (G-0131), so that CI starts: it runs `gh pr ready` once for the pull request of a task in review,
@@ -576,6 +578,26 @@ def task_of_head(head, prefix="umwayi/"):
     return ("T-" + m.group(1)) if m else None
 
 
+def split_by_open_pr(root, found, heads):
+    """N39 (shared by `goal._in_review` and `roleseats.standby_need`): (kept, dropped) of the (goal, task) pairs in `found`, by one open list `heads`
+    (from `open_heads`). A pair is kept when the number recorded for it is open, when an open head is its goal branch or its own task branch, or
+    when the logbook cannot be read. `heads` None (the list could not be read) keeps every pair. Reads the logbook only. Never raises."""
+    if heads is None:
+        return list(found), []
+    try:
+        numbers = {n for n, _h in heads}
+        kept, dropped = [], []
+        for g, t in found:
+            own, ok = own_number_read(root, g, t)
+            if not ok or own in numbers or any(goal_of_head(h) == g.upper() and task_of_head(h) in (None, t) for _n, h in heads):
+                kept.append((g, t))
+            else:
+                dropped.append((g, t))
+        return kept, dropped
+    except Exception:  # noqa: BLE001  a doubt keeps the count
+        return list(found), []
+
+
 def slot(root, repo: str, goal: str, own=(), busy=None, outside=()):
     """May `goal` open a pull request now? (True, None, None), or (False, the number that holds it back, `goal` or
     `limit`), or (None, None, None) when the open pull requests cannot be read. `own`: numbers that do not count (the
@@ -804,41 +826,41 @@ def _finished(check) -> bool:
     return check.get("__typename") == "StatusContext" and check.get("state") in ("SUCCESS", "FAILURE", "ERROR")
 
 
-def idle_draft(repo: str, number: int, branch: str, host="github") -> bool:
-    """True only when GitHub says the pull request is an open draft on `branch` with no check queued or running. No answer or
-    an answer of another shape is False. With `host: none` no call runs and the answer is False."""
+def draft_view(repo: str, number: int, host="github"):
+    """The one read of a pull request that the ready step needs: the dict GitHub gives for `state,isDraft,headRefName,statusCheckRollup`, or None
+    when no answer of that shape could be read. Reads only (N30, Q-1929: a poll reads once and passes the view to `is_draft` and `idle_draft`)."""
     if host == "none":
-        return False
+        return None
     gh = shutil.which("gh")
     if not gh or not os.path.isabs(gh):
-        return False
+        return None
     try:
         code, out = _gh(draft_argv(gh, repo, number))
         data = json.loads(out.decode("utf-8")) if code == 0 else None
     except (ValueError, UnicodeDecodeError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def idle_draft(repo: str, number: int, branch: str, host="github", view=None) -> bool:
+    """True only when GitHub says the pull request is an open draft on `branch` with no check queued or running. No answer or
+    an answer of another shape is False. With `host: none` no call runs and the answer is False. `view` is an answer already read
+    by `draft_view`: with it no call runs."""
+    data = view if isinstance(view, dict) else draft_view(repo, number, host)
+    if data is None:
         return False
-    if not (isinstance(data, dict) and data.get("state") == "OPEN" and data.get("isDraft") is True
-            and data.get("headRefName") == branch):
+    if not (data.get("state") == "OPEN" and data.get("isDraft") is True and data.get("headRefName") == branch):
         return False
     checks = data.get("statusCheckRollup")
     return isinstance(checks, list) and all(_finished(c) for c in checks)
 
 
-def is_draft(repo: str, number: int, branch: str, host="github"):
+def is_draft(repo: str, number: int, branch: str, host="github", view=None):
     """True when GitHub says the pull request is an open draft on `branch` (its checks may still run), False when it is open and not a
     draft, or is not open or has another head, None when no answer could be read. Reads only (N29, E56-12: the end of a slice marks a
-    draft ready only while it is one)."""
-    if host == "none":
-        return None
-    gh = shutil.which("gh")
-    if not gh or not os.path.isabs(gh):
-        return None
-    try:
-        code, out = _gh(draft_argv(gh, repo, number))
-        data = json.loads(out.decode("utf-8")) if code == 0 else None
-    except (ValueError, UnicodeDecodeError, RecursionError):
-        return None
-    if not isinstance(data, dict):
+    draft ready only while it is one). `view` is an answer already read by `draft_view`: with it no call runs."""
+    data = view if isinstance(view, dict) else draft_view(repo, number, host)
+    if data is None:
         return None
     return data.get("state") == "OPEN" and data.get("isDraft") is True and data.get("headRefName") == branch
 
@@ -857,7 +879,28 @@ def ready_tried(root, goal: str, task: str, number: int) -> bool:
     return any(e.source == SOURCE and (e.added, e.checked) == want for e in entries)
 
 
-def mark_ready(root, goal: str, task: str, repo: str, number: int, *, when: str) -> str:
+def _wait_what(goal: str, task: str) -> str:
+    return f"Goal {goal} task {task}: pull request ready wait gave up"
+
+
+def ready_waited(root, goal: str, task: str, number: int) -> bool:
+    """N30 (Q-1928): True when the logbook says the slice end already waited for the draft runs of this pull request and gave up. Said once; a
+    later slice end tries once more without waiting. False when it cannot be read."""
+    try:
+        entries = logbook.read_checked(root)
+    except (UmwayiError, OSError):
+        return False
+    want = (_wait_what(goal, task), f"Pull requests waited for: 1, number {number}.")
+    return any(e.source == SOURCE and (e.added, e.checked) == want for e in entries)
+
+
+def note_wait_gave_up(root, goal: str, task: str, number: int, *, when: str) -> bool:
+    """N30 (Q-1928): record that the wait for the draft runs of this pull request ended with no result. True when the entry was written."""
+    return _log(root, when, goal, task, "pull request ready wait gave up", f"Pull requests waited for: 1, number {number}.",
+                "Its draft runs did not end in the wait.")
+
+
+def mark_ready(root, goal: str, task: str, repo: str, number: int, *, when: str, pr_view=None) -> str:
     """Mark the draft pull request of a task in review ready, once. It never merges. Returns one word: `marked`; nothing ran:
     `kill`, `name`, `state`, `local`, `tried`, `waits` (not an open draft with finished checks, or no readable answer), `no`,
     `ask`, `unlogged`, `gh`; it ran: `failed`, `unrecorded`. A busy goal lock raises `GoalLockBusy` and nothing ran.
@@ -884,7 +927,7 @@ def mark_ready(root, goal: str, task: str, repo: str, number: int, *, when: str)
         return "local"
     if ready_tried(root, goal, task, number):
         return "tried"
-    if not idle_draft(repo, number, branch):
+    if not idle_draft(repo, number, branch, view=pr_view):
         return "waits"
     answer = goalpublish.decide(root, act, when, kill_state=kill.state(root))
     if answer != "yes":

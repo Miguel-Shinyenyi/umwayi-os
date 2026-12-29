@@ -1,4 +1,6 @@
-"""G-0052 T-03: `umwayi goal loop G-0007`, the goal loop.
+"""The goal loop: repeats passes that watch merges, publish a ready task and start the next task until it is stopped.
+
+G-0052 T-03: `umwayi goal loop G-0007`, the goal loop.
 
 The loop repeats passes until it is stopped. Each pass does these steps, in this order, and nothing else:
 
@@ -124,7 +126,7 @@ def _drain_signal():
     if sig is None or threading.current_thread() is not threading.main_thread():
         yield
         return
-    old = signal.signal(sig, lambda *_a: (_DRAIN.set(), gr.END_ASK.set()))  # G-0706a (NEW-C-02): the end ask also releases a paused build (`goalrun.END_ASK`)
+    old = signal.signal(sig, lambda *_a: (_DRAIN.set(), gr.END_ASK.set(), roleseats.release_standby()))  # G-0706a (NEW-C-02): the end ask also releases a paused build (`goalrun.END_ASK`)
     try:
         yield
     finally:
@@ -268,7 +270,24 @@ def build_floor(files):
     return start_floor()
 
 
-def build_may_start(emit, what="build", floor=None):
+LINE_SHORT_AFTER_DRAIN = ("Short build after drain: goal {g} task {t} starts, floor {floor} s, left {left} s, margin {margin} s "
+                          "(a docs or tests task fits the time the drain left)")  # Q-1930
+DRAIN_SHORT_PASSES = 3  # Q-1930: passes in a row after the drain that may go on without a run beginning
+
+
+def short_after_drain(files, left=None):
+    """Q-1930 (e2e56: the drain came with 1240 s of loop time left and a docs task could have run in 240 s). (True, floor, left, margin) when
+    `files` is a short docs or tests task and the loop's own deadline has at least its floor plus `goalfix.END_MARGIN_S` left; the slice reserve
+    is never counted. Else (False, ...). Slurm backfill starts a short job in a gap that does not delay a bigger one. Pure."""
+    left = _build_left() if left is None else left
+    names = [f for f in (files or ()) if isinstance(f, str)]
+    floor = build_floor(names)
+    short = bool(names) and all(f.startswith(SHORT_PREFIXES) or f.endswith(".md") for f in names)
+    margin = goalfix.END_MARGIN_S
+    return bool(short and left is not None and left >= floor + margin), floor, left, margin
+
+
+def build_may_start(emit, what="build", floor=None, files=None):
     """G-0514 (e2e fourteen: a fix try started in the second the drain came, with the slice used up, and was cut). One gate
     for every builder the loop starts: the picked task build, a fix try (`_retry_failed`) and a CI repair builder
     (`goalci`). False, after `emit` said why, when the loop was asked to end or fewer than MIN_BUILD_START_S seconds are
@@ -278,7 +297,10 @@ def build_may_start(emit, what="build", floor=None):
     # Q-1442 (G-0705f): a fix try is work in hand, not a new build. After the signal it still starts while the slice has time above the fix floor
     # (Kubernetes lets a pod finish inside its grace period; a CI runner finishes the jobs it holds on shutdown). A build never starts after it.
     held_fix = what == "fix try" and left is not None and left >= floor
-    if _DRAIN.is_set() and not held_fix:
+    # Q-1930: the same exception for a short docs or tests build: the caller names the task's files, and the loop's own time (not the slice
+    # reserve) must hold its floor plus the end margin. A caller that names no files keeps the old refusal.
+    held_short = what == "build" and files is not None and short_after_drain(files, left)[0] and left >= floor + goalfix.END_MARGIN_S
+    if _DRAIN.is_set() and not held_fix and not held_short:
         emit(NO_NEW_LINE if what == "build" else f"Loop: no {what} starts, the loop was asked to end after the work in hand")
         return False
     if left is not None and left < floor:
@@ -1857,6 +1879,28 @@ def _drain_hold(ctx, goal, st):
         return bool(_retry_failed(ctx, goal, st))
 
 
+def _drain_short(ctx, goal, st):
+    """Q-1930 (e2e56: the drain stopped every new build with 1240 s of loop time left and docs tasks queued). After SIGUSR1 a build lane goes on
+    with the pass when the next task is a short docs or tests task that fits the loop's own time (`short_after_drain`): True, else False (the loop
+    ends as before). It reads the pick with the file lock (`_guarded_pick`), so a task that overlaps a running one is not picked. At most
+    `DRAIN_SHORT_PASSES` passes of one loop run go on this way (each pass that answers True counts, whether or not a run begins), so the loop never
+    idles to the deadline. N39: the normal pass picks the task again with its own draw; the pick here is not handed on, so the two picks stay
+    independent and a task that was taken meanwhile is not started twice."""
+    if lane() == PLAN_LANE:
+        return False
+    if getattr(st, "drain_mark", None) != st.started:
+        st.drain_mark, st.drain_n = st.started, 0
+    if st.drain_n >= DRAIN_SHORT_PASSES:
+        return False
+    if not short_after_drain(("docs/x",))[0]:  # cheap: not even the shortest floor plus the margin is left
+        return False
+    pick = _guarded_pick(ctx, st, None if goal == ALL else goal, ())
+    if pick is None or not short_after_drain(gr.plan_files(ctx.root, pick[0], pick[1]))[0]:
+        return False
+    st.drain_n += 1
+    return True
+
+
 RELEASE_MAX = 3  # G-0715i: how often one retry key is given back in a loop run (a try that keeps ending uncounted must not spin)
 
 
@@ -1898,12 +1942,13 @@ def slot_wait_why(holder, reason, n_open, limit) -> str:
     return SLOT_WHY_MANY.format(n=holder, open=n_open, limit=limit)
 
 
-def _slot_wait_holder(ctx, g, t):
+def _slot_wait_holder(ctx, g, t, split=None):
     """N-26 (Q-1909, e2e55 G-M0207 T-01: four already_done builder runs, 100 UU each, while the own PR 606 held the one slot). (the number of the
     open pull request that holds the slot, the reason word of `goalpr.slot`, the open pull requests counted, the limit) when this failed task should wait for it, else None. It waits only when a builder already said the
     task is satisfied (a logged free restart of the cause already_done), its branch exists and holds a tip past the base, and no pull request
     slot is free for it. A Kubernetes Job is not run again while it has finished and its output cannot be taken yet. Reads only; never raises, a
-    doubt gives None and the try starts as before."""
+    doubt gives None and the try starts as before. Q-1924: `split` is a dict that the caller keeps for ONE pass; the first failed task asks GitHub for the
+    open pull request list (`goalpr.open_split`) and the other failed tasks of the pass use that answer, so a pass reads the list once, not once per task."""
     try:
         from umwayi import goalgit
         if t.get("state") != "failed" or not t.get("branch"):
@@ -1918,10 +1963,15 @@ def _slot_wait_holder(ctx, g, t):
         if not goalgit.run_git("branch_exists", ctx.root, BRANCH=t["branch"]).ok:
             return None
         repo = goalpush.origin_repo(ctx.root)
-        split = goalpr.open_split(repo) if repo else None
-        if split is None or split[0] is None:
+        if split is None:
+            got = goalpr.open_split(repo) if repo else None
+        else:
+            if repo not in split:
+                split[repo] = goalpr.open_split(repo) if repo else None
+            got = split[repo]
+        if got is None or got[0] is None:
             return None
-        busy, outside = split
+        busy, outside = got
         own = goalpr.own_number(ctx.root, g, t["id"])
         free, holder, why = goalpr.slot(ctx.root, repo, g, own=() if own is None else (own,), busy=busy,
                                         outside=outside if own is None or own not in busy else ())
@@ -1944,6 +1994,7 @@ def _retry_failed_claimed(ctx, goal, st, claims):
     type, with its rules, budget and locks. True when a try was asked for."""
     from umwayi import gapfeed, goalfix
     try:
+        split_memo = {}  # Q-1924: the open pull request list, asked once in this pass
         goals = [goal] if goal != ALL else [g for g in gs.list_goals(ctx.root)]
         for g in goals:
             kept = _tasks_of_open_goal(ctx, g)
@@ -1994,7 +2045,7 @@ def _retry_failed_claimed(ctx, goal, st, claims):
                     st.note(ctx, f"Loop: no fix try starts for goal {g} task {t['id']}: its check names the module {module}, which does not "
                                  "exist and which no task creates, so a try would end in ModuleNotFoundError. The plan needs a new check.")
                     continue
-                waits_for = _slot_wait_holder(ctx, g, t)
+                waits_for = _slot_wait_holder(ctx, g, t, split_memo)
                 if waits_for:  # N-26 (Q-1909): no builder run while the branch holds the work and only the pull request slot is busy
                     st.nostart.add((g, t["id"]))
                     st.note_once(ctx, ("slot_wait", g, t["id"]), LINE_SLOT_WAIT.format(g=g, t=t["id"], why=slot_wait_why(*waits_for)))
@@ -2224,19 +2275,23 @@ def ready_at_end(ctx, *, sleep=time.sleep, mono=time.monotonic, wait_s=READY_END
             whole = _is_goal_entry(ctx, (goal, task, number, branch))
             todo[number] = (goal, task, whole, goalcombine.branch(goal) if whole else branch)
     begun, marked = mono(), 0
+    gave_up = {n for n, (goal, task, _whole, _branch) in todo.items() if goalpr.ready_waited(ctx.root, goal, task, n)}
     while todo:
         for number, (goal, task, whole, branch) in sorted(todo.items()):
-            if goalpr.is_draft(repo, number, branch) is not True:
+            view = goalpr.draft_view(repo, number)  # N30 (Q-1929): one gh read a poll, passed down
+            if view is None or goalpr.is_draft(repo, number, branch, view=view) is not True:
                 todo.pop(number)  # ready already, closed, merged or not readable: not this step's
                 continue
             try:
-                word = (goalcombine.mark_goal_ready(ctx.root, goal, number, repo, when=ctx.when) if whole
-                        else goalpr.mark_ready(ctx.root, goal, task, repo, number, when=ctx.when))
+                word = (goalcombine.mark_goal_ready(ctx.root, goal, number, repo, when=ctx.when, pr_view=view) if whole
+                        else goalpr.mark_ready(ctx.root, goal, task, repo, number, when=ctx.when, pr_view=view))
             except (UmwayiError, OSError):
                 todo.pop(number)
                 ctx.warn(f"Ready at slice end: pull request #{number} stays a draft: a record could not be written or read.")
                 continue
             if word == "waits":
+                if number in gave_up:
+                    todo.pop(number)  # N30 (Q-1928): a wait was spent on it before; one more try, no wait, no second warning
                 continue
             todo.pop(number)
             if word == "marked":
@@ -2252,8 +2307,12 @@ def ready_at_end(ctx, *, sleep=time.sleep, mono=time.monotonic, wait_s=READY_END
             break
         sleep(look_s)
     for number in sorted(todo):
+        goal, task = todo[number][0], todo[number][1]
+        if number in gave_up:
+            continue
+        goalpr.note_wait_gave_up(ctx.root, goal, task, number, when=ctx.when)
         ctx.warn(f"Ready at slice end: pull request #{number} is still a draft after {int(mono() - begun)} s: its draft runs did not end. "
-                 "It is looked at again at the next slice end.")
+                 "This is said once. It is tried again at the next slice end, with no wait.")
     return marked
 
 
@@ -4515,6 +4574,8 @@ def _pass_steps(ctx, goal, st):
     halt = _halt(ctx, goal)
     if halt == (OK, DRAIN_LINE) and _drain_hold(ctx, goal, st):  # Q-1442 (G-0705f): a ready fix try starts after the signal while time is left
         return None
+    if halt == (OK, DRAIN_LINE) and _drain_short(ctx, goal, st):  # Q-1930: a short docs or tests task still fits the time the drain left
+        halt = None
     if halt:
         return _say_halt(ctx, halt)
     try:
@@ -4586,6 +4647,9 @@ def _pass_steps(ctx, goal, st):
     held = _holder_goals(ctx)  # their next step is the fix try of the task that holds the pull request, not a build
     if len(waiting) <= MAX_WAITING_ALL and (every or goal not in full | held):  # a loop of one goal stays with its goal
         pick = _guarded_pick(ctx, st, None if every else goal, tuple(halted) + tuple(sorted(full | held | ({broken} if broken else set()))))
+    if pick is None and _DRAIN.is_set():  # Q-1930: after the drain with no task to start the loop ends, it does not wait for one
+        ctx.say(NO_NEW_LINE)
+        return OK
     if pick is None and (full or len(waiting) > MAX_WAITING_ALL):
         st.idle = not worked
         st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task starts while two "
@@ -4608,11 +4672,15 @@ def _pass_steps(ctx, goal, st):
     if full:
         st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task of "
                      f"{'that goal' if len(full) == 1 else 'those goals'} starts; another goal goes on.")
+    pick_files = gr.plan_files(ctx.root, pick[0], pick[1])
     if _DRAIN.is_set():  # G-0491: the drain came during this pass (publish, repair): a task that never builds is not prepared
-        ctx.say(NO_NEW_LINE)
-        return OK
-    floor = build_start_floor(gr.plan_files(ctx.root, pick[0], pick[1]))  # Q-1324: a docs or tests task fits a shorter floor
-    if not build_may_start(lambda line: st.note_once(ctx, ("no_build", "build"), line), floor=floor):  # G-0501: the cheap steps above ran; a build would only be cut
+        got = short_after_drain(pick_files)  # Q-1930: except a short docs or tests task that fits the loop's own time
+        if not got[0]:
+            ctx.say(NO_NEW_LINE)
+            return OK
+        ctx.say(LINE_SHORT_AFTER_DRAIN.format(g=pick[0], t=pick[1], floor=got[1], left=got[2], margin=got[3]))
+    floor = build_start_floor(pick_files)  # Q-1324: a docs or tests task fits a shorter floor
+    if not build_may_start(lambda line: st.note_once(ctx, ("no_build", "build"), line), floor=floor, files=pick_files):  # G-0501: the cheap steps above ran; a build would only be cut
         st.idle = True
         _keep_ready(ctx, goal, st)
         return None
@@ -5312,6 +5380,7 @@ def run_loop(ctx, goal, wait_s=DEFAULT_WAIT_S, max_passes=None, sleep=None):
     dispatcher (64). While it runs, SIGUSR1 asks it to end after the work in hand (G-0256)."""
     _DRAIN.clear()
     gr.END_ASK.clear()
+    roleseats.reset_standby()  # N39: a loop restarted in this process holds a judge seat again
     _BEGUN[0], _BEGUN[1] = _left_from_env(), _mono()
     _BUSY[0] = 0
     _HIST_ROOT[0] = getattr(ctx, "root", None)  # Q-1887
