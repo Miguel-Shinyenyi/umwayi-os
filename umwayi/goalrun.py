@@ -2330,6 +2330,7 @@ REFUSAL_QUIET_S = 60.0  # N-27: the run ends only when this many seconds passed 
 REFUSAL_HARD_N = 10  # N-28 (Q-1925): one call refused this many times in a run ends the run, whatever else happens (no quiet window, output is no help)
 REFUSAL_SPAN_N = 3  # N-28: this many refusals of one call within REFUSAL_SPAN_S, with no changed file after the first of them, end the run
 REFUSAL_SPAN_S = 600.0  # N-28: the span of the time bound, in watch seconds (the seconds of the polls that saw the refusals)
+ANCHOR_BYTES = 4096  # Q-1950: the bytes before the old end that a grown logbook must still hold, read with a seek
 REFUSAL_PROGRESS = ("progress", "output")  # the watch's history kinds that count as progress here: a fingerprint change, new output
 
 
@@ -2346,7 +2347,7 @@ class LogTail:
         self.root = root
         self.rows = None
         self.size = 0
-        self.digest = ""
+        self.anchor = b""
         self.stamp = None
         self.full = self.tail = self.same = 0
 
@@ -2357,28 +2358,60 @@ class LogTail:
         except OSError:
             return None
 
+    def _grown(self):
+        """Q-1950: (the bytes after `self.size`, the stat), read with a seek, or None. The file must be the same plain file (same inode, one name, no link),
+        longer than before, and its last ANCHOR_BYTES before `self.size` must be what they were: the prefix is not read or hashed again. A doubt gives None."""
+        path = Path(self.root) / logbook.LOGBOOK_NAME
+        try:
+            if path.is_symlink():
+                return None
+            with open(path, "rb") as f:
+                st = os.fstat(f.fileno())
+                if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_ino != self.stamp[2] or st.st_size <= self.size:
+                    return None
+                keep = len(self.anchor)
+                f.seek(self.size - keep)
+                data = f.read()
+        except OSError:
+            return None
+        if len(data) <= keep or data[:keep] != self.anchor:
+            return None
+        return data[keep:], st
+
+    def _note(self, stamp):
+        """Keep the last ANCHOR_BYTES of the file as of `stamp` (a seek, not a read of the whole file); False when the file moved since."""
+        try:
+            with open(Path(self.root) / logbook.LOGBOOK_NAME, "rb") as f:
+                st = os.fstat(f.fileno())
+                if (st.st_size, st.st_mtime_ns, st.st_ino) != stamp:
+                    return False
+                f.seek(max(0, stamp[0] - ANCHOR_BYTES))
+                self.anchor = f.read(ANCHOR_BYTES)
+        except OSError:
+            return False
+        self.size = stamp[0]
+        return len(self.anchor) == min(ANCHOR_BYTES, stamp[0])
+
     def read(self):
         stamp = self._stamp()
         if self.rows is not None and stamp is not None and stamp == self.stamp:
             self.same += 1
             return self.rows
-        data = None
-        if stamp is not None:
-            try:
-                data = logbook._read_logbook(self.root)  # noqa: SLF001  a read only helper of the logbook module: bytes, no lock
-            except UmwayiError:
-                data = None
-        if data is not None and self.rows is not None and len(data) > self.size and hashlib.sha256(data[:self.size]).hexdigest() == self.digest:
-            added = self._parse_tail(data[self.size:])
-            if added is not None:
-                self.rows = self.rows + added
-                self.size, self.digest, self.stamp = len(data), hashlib.sha256(data).hexdigest(), stamp
-                self.tail += 1
-                return self.rows
+        if self.rows is not None and stamp is not None and stamp[0] > self.size and self.anchor:
+            got = self._grown()
+            if got is not None:
+                added = self._parse_tail(got[0])
+                if added is not None:
+                    self.rows = self.rows + added
+                    self.anchor = (self.anchor + got[0])[-ANCHOR_BYTES:]
+                    self.size += len(got[0])
+                    self.stamp = (self.size, got[1].st_mtime_ns, got[1].st_ino)
+                    self.tail += 1
+                    return self.rows
         rows = logbook.read_checked(self.root)
         self.full += 1
-        if data is not None and self._stamp() == stamp and len(data) == stamp[0]:  # nothing wrote between the stat and the read: the bytes belong to these rows
-            self.rows, self.size, self.digest, self.stamp = rows, len(data), hashlib.sha256(data).hexdigest(), stamp
+        if stamp is not None and self._note(stamp):  # nothing wrote between the stat and the read: the rows belong to this stamp
+            self.rows, self.stamp = rows, stamp
         else:
             self.rows = None
         return rows

@@ -171,7 +171,9 @@ def learner_names(root, rows=None, ruled=None) -> set:
     replaces it in tests). Never raises: a fault in the pool file gives none."""
     try:
         rows = read(root)["agents"] if rows is None else rows
-        ruled = ruled or rule_yes
+        if ruled is None:  # Q-1950: one read of the rules and the agents file for the whole roster, not one per agent
+            yes = roleseats.rules_yes(root, [n for n, r in rows.items() if r.get("primed") is True])
+            return {n for n in rows if n not in yes}
         return {n for n, r in rows.items() if not (r.get("primed") is True and ruled(root, n))}
     except Exception:  # noqa: BLE001
         return set()

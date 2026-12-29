@@ -31,7 +31,7 @@ import sys
 import time
 from pathlib import Path
 
-from umwayi import clienable, codemap, failurectx, failcause, helpersession, scribe
+from umwayi import clienable, codemap, failurectx, failcause, fsutil, helpersession, scribe
 from umwayi.datarule import reads_user_text
 
 CAP = 48 * 1024  # the full text
@@ -775,6 +775,77 @@ def warm_failed_line(name, code, lines, seconds, route=None) -> str:
     return LINE_WARM_FAILED_WHY % (name, cls, shown, "%.1f" % seconds, limit)
 
 
+# Q-1940 (e2e58: five failed warm turns in a row before the loops, 8 to 10 s each, the same agents as the slice before): a warm turn is a courtesy, an agent
+# that failed one is oriented at its next real start anyway (`mark_stale`). So a failure of the class needs_rule is not tried again until `rules.yaml`
+# changes (a rule decides it, as a lock that is held is not asked for again until the holder lets go), and a usage_limit is not tried again for
+# every agent of that helper for WARM_LIMIT_HOLD_S. A success clears the hold. The file is private and holds class words, names and times only.
+WARM_HELD = ".umwayi/warm-held.json"
+WARM_LIMIT_HOLD_S = 6 * 3600
+WARM_HOLD_CLASSES = ("needs_rule", "usage_limit")
+LINE_WARM_HELD = "Orientation: %s skipped, its last warm up failed with %s and %s. It gets the update at its next start."
+
+
+def _rules_sig(root) -> str:
+    """A short hash of rules.yaml (empty when there is none): the hold of a needs_rule agent lasts while it is the same."""
+    try:
+        import hashlib
+        return hashlib.sha256(fsutil.read_regular(Path(root) / "rules.yaml", 4 * 1024 * 1024)).hexdigest()[:16]
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _held_read(root) -> dict:
+    try:
+        data = json.loads(fsutil.read_regular(Path(root) / WARM_HELD, 64 * 1024).decode("utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _held_write(root, data) -> None:
+    try:
+        path = Path(root) / WARM_HELD
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fsutil.atomic_write(path, (json.dumps(data, sort_keys=True) + "\n").encode("utf-8"), 0o600)
+    except Exception:  # noqa: BLE001  a record about a failure never causes one
+        pass
+
+
+def _hold_keys(helper) -> tuple:
+    return (helper.name, "platform:" + str(getattr(helper, "platform", "")))
+
+
+def warm_hold(root, helper, now) -> str:
+    """The fixed words after `and` of LINE_WARM_HELD when `helper` must not get a warm turn now, else "". Reads only."""
+    held = _held_read(root)
+    if not held:
+        return ""
+    for key in _hold_keys(helper):
+        row = held.get(key)
+        if not isinstance(row, dict):
+            continue
+        if row.get("class") == "needs_rule" and key == helper.name and row.get("rules") == _rules_sig(root):
+            return "rules.yaml has not changed since"
+        if row.get("class") == "usage_limit" and isinstance(row.get("at"), (int, float)) and 0 <= now - row["at"] < WARM_LIMIT_HOLD_S:
+            return "its helper hit a usage limit less than %d h ago" % (WARM_LIMIT_HOLD_S // 3600)
+    return ""
+
+
+def warm_hold_note(root, helper, cls, now) -> None:
+    """After a failed warm turn: keep a needs_rule (by agent) or usage_limit (by helper) failure; clear the holds of an agent whose turn ran (cls None)."""
+    held = _held_read(root)
+    before = json.dumps(held, sort_keys=True)
+    if cls is None:
+        for key in _hold_keys(helper):
+            held.pop(key, None)
+    elif cls == "needs_rule":
+        held[helper.name] = {"class": cls, "rules": _rules_sig(root)}
+    elif cls == "usage_limit":
+        held["platform:" + str(getattr(helper, "platform", ""))] = {"class": cls, "at": now}
+    if json.dumps(held, sort_keys=True) != before:
+        _held_write(root, held)
+
+
 LINE_WARM_BUSY = "Orientation: %s is busy, skipped. It gets the update at its next start."
 LINE_WARM_LIMIT = "Orientation: %s is at its usage limit, skipped. It gets the update at its next start."
 LINE_WARM_OFF = "Orientation: %s is switched off (its CLI), skipped."  # G-0427
@@ -841,6 +912,12 @@ def _one(root, helper, run, go, out, build_map, environ, now):
                 helpersession.mark_stale(root, name, helper.platform)
             out((LINE_WARM_BUSY if busy else LINE_WARM_LIMIT) % name)
             return "skipped"
+        held = warm_hold(root, helper, now) if go else ""
+        if held:  # Q-1940: no turn that is known to fail; the stale marker already gives the full orientation at its next start
+            helpersession.mark_stale(root, name, helper.platform)
+            cls_held = (_held_read(root).get(name) or _held_read(root).get("platform:" + str(helper.platform)) or {}).get("class", "a failure")
+            out(LINE_WARM_HELD % (name, cls_held, held))
+            return "skipped"
         text = update_text(root, helper, refresh, build_map=build_map, environ=environ)
         size = len(text.encode("utf-8"))
         if not go:
@@ -865,7 +942,9 @@ def _one(root, helper, run, go, out, build_map, environ, now):
                             code=_code if isinstance(_code, int) else None)  # G-0400 (Q-1154): the facts, never the text
             out(warm_failed_line(name, getattr(result, "code", None), getattr(result, "lines", None), took, route))  # G-0399: why, in fixed words
             keep_warm_why(root, name, getattr(result, "code", None), getattr(result, "lines", None), took, route)  # G-0441: the private file only
+            warm_hold_note(root, helper, warm_class(getattr(result, "code", None), getattr(result, "lines", None), route)[0], now)  # Q-1940
             return "failed"
+        warm_hold_note(root, helper, None, now)  # Q-1940: a turn that ran clears its holds
         out("orient %s: ok, %d bytes sent%s" % (name, size, " (refresh)" if refresh else ""))
         return "ran"
     except Exception as exc:
