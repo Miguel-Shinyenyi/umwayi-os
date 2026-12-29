@@ -1965,7 +1965,7 @@ def _ready_count(ctx):
     return n
 
 
-def _next_runnable(ctx, first, skipped, halted=()):
+def _next_runnable(ctx, first, skipped, halted=(), why=None):
     """(goal, task) of the next queued task that may start: the goal just run first, then the others in order (with `first`
     None, every goal in order). A goal that is not approved, is stopped or is in `halted` is skipped. A task whose task budget
     or goal budget would be passed is not started: one line names that budget, once, and the search goes on."""
@@ -1985,6 +1985,8 @@ def _next_runnable(ctx, first, skipped, halted=()):
             from umwayi import goalfiles  # G-0672: here and not at the top, goalfiles reads goalrun, which imports this module through goalci
             order = goalfiles.order_map(ctx.root) if order is None else order
             if goal in order:
+                if why is not None:  # N-16: every candidate of this goal is passed over for the order
+                    why.update({(goal, c): "order" for c in candidates})
                 if (goal, "order") not in skipped:
                     skipped.add((goal, "order"))
                     said = _said_once(ctx, f"order:{goal}", goalfiles.order_line(goal, *order[goal]))  # G-0686e (R2-22): once for each pair, again only when it changes
@@ -1995,18 +1997,22 @@ def _next_runnable(ctx, first, skipped, halted=()):
             # G-0563: the first queued task that is free (no other run holds its task lock) and may start past the
             # earlier ones (`start_past`, already true for each candidate); the later ones of the goal are tried in turn
             if not gs.task_free(ctx.root, goal, task):
+                if why is not None:
+                    why[(goal, task)] = "lock"
                 if (goal, task, "lock") not in skipped:  # G-0615: say why the pick passed it, once per loop run
                     skipped.add((goal, task, "lock"))
                     ctx.say(f"Refill: goal {goal} task {task} is passed over: another run holds its task lock.")
                 continue  # (G-0256) another goal run holds this task
+            settle_pending_allowance(ctx, goal, task)  # Q-1901, N-16: before the budget is read, so a spent task budget does not hide a `not added yet` allowance the start adds itself
             which = gr.budget_block(ctx.root, goal, task)
             if which is None and gr.task_budget_spent(ctx.root, goal, task):
                 # G-0666a (e2e 31): open mode lets a budget pass, but a task with nothing left stops at once for budget. Every loop of the
                 # slice reads the same record, so none of them picks it: the task waits for the panel's allowance, as a failed unit waits for a reset.
                 which = "task"
             if which is None:
-                settle_pending_allowance(ctx, goal, task)  # Q-1901: a `not added yet` allowance is added at the start
                 return goal, task
+            if why is not None:
+                why[(goal, task)] = "budget"
             if (goal, task) not in skipped:
                 skipped.add((goal, task))
                 ctx.say(f"Refill: goal {goal} task {task} is not started, it would pass its {which} budget.")

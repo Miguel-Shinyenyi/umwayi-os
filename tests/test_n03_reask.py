@@ -46,7 +46,8 @@ class ReaskTests(KeptCase):
         self.assertEqual(self.merge()[0], panelstep.MERGED)
         self.assertEqual(len(self.asked), 4)  # the early vote (2) and exactly one re-ask (2)
         self.assertEqual(self.merges, [(7, HEAD)])
-        self.assertTrue(any("asked once more" in s for s in self.said))
+        self.assertEqual([s for s in self.said if "is asked again (head" in s],
+                         [f"Panel: the checks of pull request #7 ended and the vote kept at pending checks is asked again (head {HEAD[:8]})"])
         self.assertFalse(any("was kept for this head" in s for s in self.said))
         rows = [json.loads(x) for x in self.votes.read_text(encoding="utf-8").splitlines()]
         self.assertEqual([(r.get("ci_pending"), r.get("reask")) for r in rows], [(True, None), (None, 1)])
@@ -78,7 +79,7 @@ class ReaskTests(KeptCase):
         self.assertEqual(len(self.asked), 4)  # a new head is voted on as today
         row = json.loads(self.votes.read_text(encoding="utf-8").splitlines()[-1])
         self.assertEqual((row["head"], row.get("ci_pending"), row.get("reask")), (OTHER, None, None))
-        self.assertFalse(any("asked once more" in s for s in self.said))
+        self.assertFalse(any("is asked again (head" in s for s in self.said))
 
     def test_a_vote_taken_when_the_checks_have_ended_is_never_asked_again(self):
         self.ready()
@@ -92,6 +93,27 @@ class ReaskTests(KeptCase):
         self.keep(NO, NO)
         self.assertFalse(shadow.reask_due(self.votes, 7, HEAD, NO, NO))
         self.assertFalse(shadow.reask_due(self.votes, 7, HEAD, None, NO))  # a silence has its own rule
+
+
+class ReaskLineInTheShadowStep(KeptCase):
+    """N-16 (guide G-0420 note 1): the shadow step (`shadow.judge`) asks again too, and it said no line, so the log did not show the re-ask."""
+
+    def test_the_shadow_step_says_the_re_ask_once_for_the_head(self):
+        self.facts["ci_green"] = None
+        self.answers = {a: "reject" for a in NAMES}
+        self.assertEqual(shadow.judge_early(str(self.root), 7, "claude-code", NAMES, self.votes, run=self.judge,
+                                            gh=lambda r, n: self.facts, out=self.said.append), panel.FIX)
+        self.facts["ci_green"] = True
+        self.answers = {a: "accept" for a in NAMES}
+        shadow.judge(str(self.root), 7, "claude-code", NAMES, self.shadow, run=self.judge, gh=lambda r, n: self.facts,
+                     out=self.said.append, environ={}, votes_file=self.votes)
+        line = f"Panel: the checks of pull request #7 ended and the vote kept at pending checks is asked again (head {HEAD[:8]})"
+        self.assertEqual([s for s in self.said if "is asked again (head" in s], [line])
+        self.assertEqual(len(self.asked), 4)
+        shadow.judge(str(self.root), 7, "claude-code", NAMES, self.shadow, run=self.judge, gh=lambda r, n: self.facts,
+                     out=self.said.append, environ={}, votes_file=self.votes)
+        self.assertEqual(len([s for s in self.said if "is asked again (head" in s]), 1, "once per head")
+        self.assertEqual(len(self.asked), 4)
 
 
 class ClosedLineOncePerSlice(Item2Refusal):
