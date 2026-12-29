@@ -1,4 +1,6 @@
-"""Goal orchestration (W9.7): the supervisor. The first code that starts an AI helper, so it fails closed everywhere.
+"""Goal supervisor: runs one task end to end, starting its builder, tester and guide in a worktree and merging or parking the result.
+
+Goal orchestration (W9.7): the supervisor. The first code that starts an AI helper, so it fails closed everywhere.
 
 What it does (W9.R7, W9.R8, W9.R10, W9.R16, W9.R17), and nothing else:
 
@@ -1136,6 +1138,11 @@ BUILDER_ONE_COMMAND = ("Run one shell command at a time: no &&, no ;, no | and n
 # refused shell forms and sends the builder to the search tool instead of a piped `rg` or `grep`.
 BUILDER_NO_CHAIN = ("A shell command with a pipe, a chain, a redirect or a substitution is refused. Run one command at a "
                     "time. To search, use the search tool, not `rg` or `grep` with a pipe.")
+# Q-1917 (e2e55 G-M0211 T-01 ran 27 minutes and failed tests.test_docs): a builder that changed a test or a doc must rebuild the
+# generated files before it stops. Each command is a separate call (BUILDER_ONE_COMMAND).
+BUILDER_REGEN = ("If you changed a test file or a doc, before you stop run these as separate commands: `python3 -m umwayi goal docs build`, "
+                 "`python3 -m tools.ci_map update`, `python3 -m tools.ci_map table --write` and `python3 -m tools.ci_shards assign-missing`, "
+                 "so the generated docs and lists are current.")
 TESTER_TEST_SCOPE = ("Run only the tests that a check names, and never a full suite to answer a check: no bare python3 -m "
                      "unittest, no discover, no whole test folder.")
 # Muse try 5 step 13 (2026-12-15): what the tester and the guide of a fix try after a tests_missing reject are told.
@@ -1892,7 +1899,7 @@ def builder_prompt(packet, goal, task, branch, date, nonce, mode="", rules=(), s
             lines += [_LIMITS_FORMAT.format(limits=limits).rstrip("\n")]
     from umwayi import pinning  # G-0687a: the tests that pin the task's files, named, with the line that matches
     lines += [s for s in (pinning.builder_section(pins), slice_text) if s]  # G-0416: the code map of the named files, depth 1
-    lines += [_builder_test_scope(test_command), BUILDER_ONE_COMMAND, BUILDER_NO_CHAIN, diligence.block("builder").rstrip("\n"),
+    lines += [_builder_test_scope(test_command), BUILDER_ONE_COMMAND, BUILDER_NO_CHAIN, BUILDER_REGEN, diligence.block("builder").rstrip("\n"),
               "Write no em dash. When you are done, stop.", "Nonce: " + nonce]
     return "\n".join(lines) + "\n"
 
