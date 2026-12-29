@@ -3689,6 +3689,8 @@ class _Run:
                 return name  # named by hand and outside the panel's pool of this role: the draw never owned it, so it is not drawn again
             fit = [n for n in roleseats.eligible(self.root, kind, now=now)
                    if n not in held and not (kind == "tester" and n == self.agent_of("builder")) and datarule.reads_user_text(self.root, n)]
+            shut = roleseats.rules_closed(self.root, fit)  # Q-1960: a seat the agent_run rules do not say Yes to would fail at its start and queue an owner row
+            fit = [n for n in fit if n not in shut]
             size = getattr(getattr(self, "packet", None), "size", None)
             if kind == "builder" and isinstance(size, int):
                 low = set(roleseats.timeout_low(self.root, fit, roleseats.timeout_need(size)))

@@ -15,7 +15,7 @@ NOW = 1_800_000_000
 
 def row(name, platform, provider=None, read_only=False):
     return NS(name=name, platform=platform, provider=provider, model="m", models=(), aliases=(), kinds=None, writes=not read_only, read_only=read_only,
-              timeout_minutes=60)
+              timeout_minutes=60, transport="cli")
 
 
 DRAWN = row("u-drawn", "codex")  # the seat drawn at the approval
@@ -67,6 +67,14 @@ class Redraw(unittest.TestCase):
         self.assertFalse(roleseats.fits(READER, "builder"))
         self.assertTrue(roleseats.fits(READER, "tester"))
         self.assertEqual(self.go([DRAWN, READER]), "u-drawn")
+
+    def test_a_seat_the_agent_run_rules_do_not_say_yes_to_is_not_drawn(self):
+        """Q-1960 (audit 7): with a parsed agent_run rule set a free seat that has no Yes rule is left out of the redraw."""
+        Path(self.root, "rules.yaml").write_text("rules:\n  - id: y\n    title: t\n    text: t\n    verdict: yes\n    matchers:\n      type: agent_run\n      agent: [u-ok]\n")
+        roleseats._RULES_SEEN.clear()
+        ok = row("u-ok", "claude-code")
+        self.assertEqual(self.go([DRAWN, GOOD, ok]), "u-ok")
+        self.assertEqual(self.go([DRAWN, GOOD]), "u-drawn")  # no seat holds a Yes: the drawn name stays, as before
 
 
 if __name__ == "__main__":
