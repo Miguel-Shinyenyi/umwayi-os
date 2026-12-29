@@ -1038,6 +1038,7 @@
   "tests/test_n15_copilot_stale_token.py": ["tools"],
   "tests/test_n16_never_queued.py": ["*", "autonomy.example.yaml", "docs", "umwayi.json"],
   "tests/test_n18_codex_approval.py": [],
+  "tests/test_n19_plan_while_pr_open.py": ["umwayi.json"],
   "tests/test_no_root_reports.py": ["*"],
   "tests/test_one_pull_request_at_a_time.py": [],
   "tests/test_open_mode_full_cap.py": ["umwayi.json"],

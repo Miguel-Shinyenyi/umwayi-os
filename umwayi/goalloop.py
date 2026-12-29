@@ -3021,8 +3021,8 @@ def _waiting_plan_hold(ctx):
     try:
         if _ready_total(ctx) >= _max_ready_plans():
             return "enough plans ready"
-        if _pr_open(ctx) is not False:
-            return "a waiting plan"  # the fill's own rule (`_fill_hold`): while a pull request is open, or cannot be read, one plan is kept and no second one is made
+        if _pr_open(ctx) is None:
+            return "a waiting plan"  # the fill's own rule (`_fill_hold`): while the pull requests cannot be read, one plan is kept and no second one is made. Q-1864: an open pull request does not hold a plan
         row = _peek_row(ctx)
         if row is None:
             return None  # no row: the pass says `no row` itself
@@ -3614,6 +3614,16 @@ def _fill_ready(ctx, goal, st, prior):
         gl._BATCH_SKIP.pop(str(ctx.root), None)
 
 
+def _say_plan_while_pr(ctx, st):
+    """Q-1864 (owner decision 2026-12-29): one line per open pull request when goal creation goes on while it is open. A merge queue and Zuul test
+    ahead and serialize only the merge (docs/research-n19.md). Never raises."""
+    try:
+        for n in sorted(goalpr.open_numbers(goalpush.origin_repo(ctx.root)) or []):
+            st.note_once(ctx, ("plan_while_pr", n), f"Goal creation: planning goes on while pull request #{n} is open (planning writes no pull request).")
+    except Exception:  # noqa: BLE001  a help
+        pass
+
+
 def _fill_hold(ctx, goal, st, prior):
     """G-0702c (E36-15, e2e36: "Goal creation pass: took 5 row(s), 20 waiting" three times, 15 rows taken, no goal made, the backlog grew to 22):
     why `_fill_ready` plans nothing in this pass, as one fixed phrase, or None when it will plan. The same gates the fill used to check
@@ -3626,7 +3636,7 @@ def _fill_hold(ctx, goal, st, prior):
             return "a plan failed lately, so the guide is not asked again at once"
         opened = _pr_open(ctx)
         if opened:
-            return "a pull request is open"
+            _say_plan_while_pr(ctx, st)  # Q-1864: planning writes no pull request, so an open one does not hold the fill; publishing still waits
         if opened is None:
             return "the pull requests could not be read"
         cap = _fill_cap(ctx)
