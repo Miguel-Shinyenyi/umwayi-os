@@ -122,6 +122,14 @@ class PrBatch:
         d = self.view(root, number)
         return None if d is None else ci_running_from(d)
 
+    def is_draft(self, root, number) -> bool | None:
+        """N29 (E56-12): True when the pull request is an open draft, so its checks are skipped, not running. None when GitHub could not be
+        asked or a reader was replaced (a test, a fake): then the old words are kept."""
+        if shadow.ci_running is not _ORIG_CI_RUNNING:
+            return None
+        d = self.view(root, number)
+        return None if not isinstance(d, dict) else d.get("isDraft") is True and d.get("state", "OPEN") == "OPEN"
+
     def own_pr_facts(self, root, number) -> dict | None:
         if shadow.own_pr_facts is not _ORIG_OWN_PR_FACTS:
             return shadow.own_pr_facts(root, number)
