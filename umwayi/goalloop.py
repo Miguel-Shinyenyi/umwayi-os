@@ -268,7 +268,24 @@ def build_floor(files):
     return start_floor()
 
 
-def build_may_start(emit, what="build", floor=None):
+LINE_SHORT_AFTER_DRAIN = ("Short build after drain: goal {g} task {t} starts, floor {floor} s, left {left} s, margin {margin} s "
+                          "(a docs or tests task fits the time the drain left)")  # Q-1930
+DRAIN_SHORT_PASSES = 3  # Q-1930: passes in a row after the drain that may go on without a run beginning
+
+
+def short_after_drain(files, left=None):
+    """Q-1930 (e2e56: the drain came with 1240 s of loop time left and a docs task could have run in 240 s). (True, floor, left, margin) when
+    `files` is a short docs or tests task and the loop's own deadline has at least its floor plus `goalfix.END_MARGIN_S` left; the slice reserve
+    is never counted. Else (False, ...). Slurm backfill starts a short job in a gap that does not delay a bigger one. Pure."""
+    left = _build_left() if left is None else left
+    names = [f for f in (files or ()) if isinstance(f, str)]
+    floor = build_floor(names)
+    short = bool(names) and all(f.startswith(SHORT_PREFIXES) or f.endswith(".md") for f in names)
+    margin = goalfix.END_MARGIN_S
+    return bool(short and left is not None and left >= floor + margin), floor, left, margin
+
+
+def build_may_start(emit, what="build", floor=None, files=None):
     """G-0514 (e2e fourteen: a fix try started in the second the drain came, with the slice used up, and was cut). One gate
     for every builder the loop starts: the picked task build, a fix try (`_retry_failed`) and a CI repair builder
     (`goalci`). False, after `emit` said why, when the loop was asked to end or fewer than MIN_BUILD_START_S seconds are
@@ -278,7 +295,10 @@ def build_may_start(emit, what="build", floor=None):
     # Q-1442 (G-0705f): a fix try is work in hand, not a new build. After the signal it still starts while the slice has time above the fix floor
     # (Kubernetes lets a pod finish inside its grace period; a CI runner finishes the jobs it holds on shutdown). A build never starts after it.
     held_fix = what == "fix try" and left is not None and left >= floor
-    if _DRAIN.is_set() and not held_fix:
+    # Q-1930: the same exception for a short docs or tests build: the caller names the task's files, and the loop's own time (not the slice
+    # reserve) must hold its floor plus the end margin. A caller that names no files keeps the old refusal.
+    held_short = what == "build" and files is not None and short_after_drain(files, left)[0] and left >= floor + goalfix.END_MARGIN_S
+    if _DRAIN.is_set() and not held_fix and not held_short:
         emit(NO_NEW_LINE if what == "build" else f"Loop: no {what} starts, the loop was asked to end after the work in hand")
         return False
     if left is not None and left < floor:
@@ -1855,6 +1875,26 @@ def _drain_hold(ctx, goal, st):
     st.note_once(ctx, ("drain_hold", ready), LINE_SLICE_END_HELD.format(n=ready, left=left))
     with gr.drain_fix(_build_left):  # G-0707b: the end ask is still set, so this fix try may wait out a pause only while slice time is left
         return bool(_retry_failed(ctx, goal, st))
+
+
+def _drain_short(ctx, goal, st):
+    """Q-1930 (e2e56: the drain stopped every new build with 1240 s of loop time left and docs tasks queued). After SIGUSR1 a build lane goes on
+    with the pass when the next task is a short docs or tests task that fits the loop's own time (`short_after_drain`): True, else False (the loop
+    ends as before). It reads the pick with the file lock (`_guarded_pick`), so a task that overlaps a running one is not picked. A few passes in a
+    row with no run beginning end it, so the loop never idles to the deadline."""
+    if lane() == PLAN_LANE:
+        return False
+    if getattr(st, "drain_mark", None) != st.started:
+        st.drain_mark, st.drain_n = st.started, 0
+    if st.drain_n >= DRAIN_SHORT_PASSES:
+        return False
+    if not short_after_drain(("docs/x",))[0]:  # cheap: not even the shortest floor plus the margin is left
+        return False
+    pick = _guarded_pick(ctx, st, None if goal == ALL else goal, ())
+    if pick is None or not short_after_drain(gr.plan_files(ctx.root, pick[0], pick[1]))[0]:
+        return False
+    st.drain_n += 1
+    return True
 
 
 RELEASE_MAX = 3  # G-0715i: how often one retry key is given back in a loop run (a try that keeps ending uncounted must not spin)
@@ -4515,6 +4555,8 @@ def _pass_steps(ctx, goal, st):
     halt = _halt(ctx, goal)
     if halt == (OK, DRAIN_LINE) and _drain_hold(ctx, goal, st):  # Q-1442 (G-0705f): a ready fix try starts after the signal while time is left
         return None
+    if halt == (OK, DRAIN_LINE) and _drain_short(ctx, goal, st):  # Q-1930: a short docs or tests task still fits the time the drain left
+        halt = None
     if halt:
         return _say_halt(ctx, halt)
     try:
@@ -4586,6 +4628,9 @@ def _pass_steps(ctx, goal, st):
     held = _holder_goals(ctx)  # their next step is the fix try of the task that holds the pull request, not a build
     if len(waiting) <= MAX_WAITING_ALL and (every or goal not in full | held):  # a loop of one goal stays with its goal
         pick = _guarded_pick(ctx, st, None if every else goal, tuple(halted) + tuple(sorted(full | held | ({broken} if broken else set()))))
+    if pick is None and _DRAIN.is_set():  # Q-1930: after the drain with no task to start the loop ends, it does not wait for one
+        ctx.say(NO_NEW_LINE)
+        return OK
     if pick is None and (full or len(waiting) > MAX_WAITING_ALL):
         st.idle = not worked
         st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task starts while two "
@@ -4608,11 +4653,15 @@ def _pass_steps(ctx, goal, st):
     if full:
         st.note(ctx, f"Loop: {len(waiting)} finished tasks wait to be published ({names}). No new task of "
                      f"{'that goal' if len(full) == 1 else 'those goals'} starts; another goal goes on.")
+    pick_files = gr.plan_files(ctx.root, pick[0], pick[1])
     if _DRAIN.is_set():  # G-0491: the drain came during this pass (publish, repair): a task that never builds is not prepared
-        ctx.say(NO_NEW_LINE)
-        return OK
-    floor = build_start_floor(gr.plan_files(ctx.root, pick[0], pick[1]))  # Q-1324: a docs or tests task fits a shorter floor
-    if not build_may_start(lambda line: st.note_once(ctx, ("no_build", "build"), line), floor=floor):  # G-0501: the cheap steps above ran; a build would only be cut
+        got = short_after_drain(pick_files)  # Q-1930: except a short docs or tests task that fits the loop's own time
+        if not got[0]:
+            ctx.say(NO_NEW_LINE)
+            return OK
+        ctx.say(LINE_SHORT_AFTER_DRAIN.format(g=pick[0], t=pick[1], floor=got[1], left=got[2], margin=got[3]))
+    floor = build_start_floor(pick_files)  # Q-1324: a docs or tests task fits a shorter floor
+    if not build_may_start(lambda line: st.note_once(ctx, ("no_build", "build"), line), floor=floor, files=pick_files):  # G-0501: the cheap steps above ran; a build would only be cut
         st.idle = True
         _keep_ready(ctx, goal, st)
         return None
