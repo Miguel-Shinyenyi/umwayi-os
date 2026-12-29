@@ -4,6 +4,7 @@ rate limit gets one word.
 Fakes only: a planted root with its own rules.yaml and logbook, fake judges, no helper, no network. The owner's rules.yaml of this repository
 is never written (its bytes are compared at the end of the test that writes a rule)."""
 import hashlib
+from datetime import date
 import json
 import os
 import tempfile
@@ -18,7 +19,7 @@ from umwayi import amend, goalrun as gr, refusalnote, rules, verdictwhy
 from umwayi.rules import ASK, NO, YES
 
 REPO = Path(__file__).resolve().parents[1]
-TODAY = "2026-12-26"
+TODAY = date.today().isoformat()  # n22: a Yes rule lapses 60 days after its day (amend.AUTO_REVIEW_DAYS), so the test day is the real day
 
 ROOT_RULES = """rules:
   - id: oc-read

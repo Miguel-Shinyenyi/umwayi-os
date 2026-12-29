@@ -98,7 +98,7 @@ def real_clock_record(root) -> None:
 
 
 def make_root(tmp: Path, rules: str | None = None, queue: bool = True, token: str | None = TOKEN,
-              expires: str = "2026-12-12") -> Path:
+              expires: str = "2026-12-12", created: str = DATE) -> Path:
     """A fresh root: umwayi.json, rules.yaml, queue.md and the token record (the digest only)."""
     root = Path(tmp)
     (root / "umwayi.json").write_text(json.dumps({"memory_dir": "memory", "private_paths": []}))
@@ -110,7 +110,7 @@ def make_root(tmp: Path, rules: str | None = None, queue: bool = True, token: st
     (root / ".umwayi").mkdir(exist_ok=True)
     if token is not None:
         p = root / ".umwayi" / "serve.token"
-        p.write_text(json.dumps(record(token, expires=expires), indent=2) + "\n")
+        p.write_text(json.dumps(record(token, created=created, expires=expires), indent=2) + "\n")
         os.chmod(p, 0o600)
     return root
 
