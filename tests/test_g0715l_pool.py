@@ -35,9 +35,9 @@ class Case(unittest.TestCase):
         every = list(FILE) + pool.agents(root, FILE, self.env)
         return [a.name for a in every if a.name not in self.limited and roleseats.fits(a, "guide" if role == "judge" else role)]
 
-    def run_pass(self, slice_id, demand=ALL, free=None, named=None, primer=None, loaded=None):
+    def run_pass(self, slice_id, demand=ALL, free=None, named=None, primer=None, loaded=None, ruled=None):
         return pool.scale(self.root, slice_id, demand, eligible=self.eligible, named=named or (lambda r, n: set()), free=free or (lambda r, n: True),
-                          primer=primer or (lambda r, names, out: set(names)), loaded=FILE if loaded is None else loaded, environ=self.env, out=self.lines.append)
+                          primer=primer or (lambda r, names, out: set(names)), loaded=FILE if loaded is None else loaded, environ=self.env, out=self.lines.append, ruled=ruled or (lambda r, n: True))  # Q-1932: a primed agent holds its Yes rule here
 
 
 class SpinUp(Case):
