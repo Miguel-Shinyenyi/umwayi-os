@@ -1940,12 +1940,13 @@ def slot_wait_why(holder, reason, n_open, limit) -> str:
     return SLOT_WHY_MANY.format(n=holder, open=n_open, limit=limit)
 
 
-def _slot_wait_holder(ctx, g, t):
+def _slot_wait_holder(ctx, g, t, split=None):
     """N-26 (Q-1909, e2e55 G-M0207 T-01: four already_done builder runs, 100 UU each, while the own PR 606 held the one slot). (the number of the
     open pull request that holds the slot, the reason word of `goalpr.slot`, the open pull requests counted, the limit) when this failed task should wait for it, else None. It waits only when a builder already said the
     task is satisfied (a logged free restart of the cause already_done), its branch exists and holds a tip past the base, and no pull request
     slot is free for it. A Kubernetes Job is not run again while it has finished and its output cannot be taken yet. Reads only; never raises, a
-    doubt gives None and the try starts as before."""
+    doubt gives None and the try starts as before. Q-1924: `split` is a dict that the caller keeps for ONE pass; the first failed task asks GitHub for the
+    open pull request list (`goalpr.open_split`) and the other failed tasks of the pass use that answer, so a pass reads the list once, not once per task."""
     try:
         from umwayi import goalgit
         if t.get("state") != "failed" or not t.get("branch"):
@@ -1960,10 +1961,15 @@ def _slot_wait_holder(ctx, g, t):
         if not goalgit.run_git("branch_exists", ctx.root, BRANCH=t["branch"]).ok:
             return None
         repo = goalpush.origin_repo(ctx.root)
-        split = goalpr.open_split(repo) if repo else None
-        if split is None or split[0] is None:
+        if split is None:
+            got = goalpr.open_split(repo) if repo else None
+        else:
+            if repo not in split:
+                split[repo] = goalpr.open_split(repo) if repo else None
+            got = split[repo]
+        if got is None or got[0] is None:
             return None
-        busy, outside = split
+        busy, outside = got
         own = goalpr.own_number(ctx.root, g, t["id"])
         free, holder, why = goalpr.slot(ctx.root, repo, g, own=() if own is None else (own,), busy=busy,
                                         outside=outside if own is None or own not in busy else ())
@@ -1986,6 +1992,7 @@ def _retry_failed_claimed(ctx, goal, st, claims):
     type, with its rules, budget and locks. True when a try was asked for."""
     from umwayi import gapfeed, goalfix
     try:
+        split_memo = {}  # Q-1924: the open pull request list, asked once in this pass
         goals = [goal] if goal != ALL else [g for g in gs.list_goals(ctx.root)]
         for g in goals:
             kept = _tasks_of_open_goal(ctx, g)
@@ -2036,7 +2043,7 @@ def _retry_failed_claimed(ctx, goal, st, claims):
                     st.note(ctx, f"Loop: no fix try starts for goal {g} task {t['id']}: its check names the module {module}, which does not "
                                  "exist and which no task creates, so a try would end in ModuleNotFoundError. The plan needs a new check.")
                     continue
-                waits_for = _slot_wait_holder(ctx, g, t)
+                waits_for = _slot_wait_holder(ctx, g, t, split_memo)
                 if waits_for:  # N-26 (Q-1909): no builder run while the branch holds the work and only the pull request slot is busy
                     st.nostart.add((g, t["id"]))
                     st.note_once(ctx, ("slot_wait", g, t["id"]), LINE_SLOT_WAIT.format(g=g, t=t["id"], why=slot_wait_why(*waits_for)))
