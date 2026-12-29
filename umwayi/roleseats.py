@@ -288,6 +288,47 @@ def back_at(root, name):
     return own if own and own > t else None
 
 
+def return_time(root, name, loaded=None, now=None):
+    """N41 (e2e57: `Panel seat: u-codex not drawn: usage_limit` named no time): the epoch at which the usage limit that holds `name` out ends, or None.
+    The latest return time of the live marks that hold it: its own mark (`LIMIT_FILE`), its helper's mark (`HELPER_FILE`, by platform word) and the
+    login mark of its platform and provider (`PLATFORM_LIMIT_FILE`). Every mark holds a return time, never a day (G-0456). Reads only; never raises."""
+    try:
+        t = time.time() if now is None else now
+        if loaded is None:
+            from umwayi import agents
+            loaded = agents.load(Path(root))
+        me = next((a for a in loaded if a.name == name), None)
+        found = [read_until(root, LIMIT_FILE, "names").get(name, 0)]
+        if me is not None:
+            found.append(read_until(root, HELPER_FILE, "helpers").get(me.platform, 0))
+            found.append(read_until(root, PLATFORM_LIMIT_FILE, "names").get(_platform_key(me.platform, getattr(me, "provider", None)), 0))
+        live_ = [u for u in found if u > t]
+        return max(live_) if live_ else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def rule_state(root, name):
+    """N41: True when the rules say Yes to `agent_run` of `name`, False when they say anything else (Ask me first or No: the run is refused at
+    once, exit 3, as in e2e57), None when the answer cannot be read. Reads only: no process starts, no log entry, no rule is written."""
+    try:
+        from umwayi import agents as _agents, rules
+        a = _agents.find(_agents.load(Path(root)), name)
+        action = {"type": "agent_run", "agent": name, "platform": a.platform, "mode": _agents.RUN, "transport": a.transport}
+        return rules.check(json.dumps(action), Path(root) / "rules.yaml").answer == rules.YES
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def rule_open(root, name) -> bool:
+    """N41 (e2e57: u-codex-tester5 and u-codex-tester3 took the first two judge seats and were refused by `agent_run` in 2 s): False when the rules
+    refuse the start of `name`, so it is never seated. A rules file that is missing or cannot be read keeps the agent (fail open: the run itself still asks the
+    rules). One decider; `umwayi.pool.rule_yes` reads the same state."""
+    if not (Path(root) / "rules.yaml").is_file():  # no rules file to read (a scratch root): nothing can be refused
+        return True
+    return rule_state(root, name) is not False
+
+
 def out_today(root, day=None, now=None) -> set:
     """The agent names at their usage limit now: those in the judge record (`deploy/judgelimit.py`) whose return time has not passed, and every
     agent of a helper whose every free model is used up (G-0448) and that is not back. After the return time the agent is back in the
