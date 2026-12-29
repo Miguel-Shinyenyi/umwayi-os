@@ -1528,6 +1528,16 @@ def _unset(field, state) -> str:
     return UNSET_PROPOSED.get(field, "not set") if state == "proposed" else "not set"
 
 
+def _redrawn_lines(t):
+    """Q-1923: one line for a task whose start drew a role again: `Seats: builder now u-new (drawn at approval u-old); ...`. Nothing for a task that kept its seats."""
+    try:
+        seen = (t or {}).get(gs.REDRAWN_KEY) or {}
+        parts = [f"{r} now {seen[r][1]} (drawn at approval {seen[r][0]})" for r in gs.REDRAWN_ROLES if r in seen]
+        return ["    Seats: " + "; ".join(parts)] if parts else []
+    except (TypeError, IndexError, KeyError):
+        return []
+
+
 def _print_show(ctx, goal, proposal=None, builder=None, tester=None):
     g = gs.read_goal(ctx.root, goal)
     if g["approved"]:
@@ -1549,6 +1559,8 @@ def _print_show(ctx, goal, proposal=None, builder=None, tester=None):
                 f"    Goal: {p.goal}")
         for i, c in enumerate(p.checks, 1):
             ctx.say(f"    Check {i}: {c}")
+        for line in _redrawn_lines(t):  # Q-1923: the seat drawn at the approval and the seat the start drew
+            ctx.say(line)
         if len(own) == 2:
             by_right = " (the last two by right)"
         elif own:

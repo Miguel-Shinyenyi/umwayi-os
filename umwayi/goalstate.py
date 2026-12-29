@@ -483,6 +483,16 @@ def _check_measured(m):
 # row). Optional, so older task files read: a task with no such key has the builder and the tester of its goal.
 ROLES_KEY = "roles"
 ROLE_FIELDS = ("builder", "tester", "tester_model", "tester_effort")
+# Q-1923: {role: [drawn at the plan's approval, the seat now]} for a role that the start of the task drew again. Optional, so older task files read.
+REDRAWN_KEY = "redrawn"
+REDRAWN_ROLES = ("builder", "tester", "guide")
+
+
+def _check_redrawn(r):
+    if not (isinstance(r, dict) and set(r) <= set(REDRAWN_ROLES) and all(
+            isinstance(v, list) and len(v) == 2 and all(isinstance(x, str) and _NAME.fullmatch(x) for x in v) for v in r.values())):
+        raise GoalError("the task file has the wrong shape")
+    return r
 
 
 def _check_roles(r):
@@ -557,7 +567,7 @@ def builder_of(root, goal, task):
 
 
 def _check_task(obj, task):
-    keys = set(obj) - {BLOCKED_KEY, MEASURED_KEY, ROLES_KEY, ALLOWANCE_UU_KEY, ALLOWANCE_AT_KEY, AUTO_KEY, RECHECK_KEY, RESTACK_KEY}
+    keys = set(obj) - {BLOCKED_KEY, MEASURED_KEY, ROLES_KEY, REDRAWN_KEY, ALLOWANCE_UU_KEY, ALLOWANCE_AT_KEY, AUTO_KEY, RECHECK_KEY, RESTACK_KEY}
     if keys != set(TASK_KEYS) or obj["id"] != task or obj["version"] != 1 or obj["state"] not in TASK_STATES:
         raise GoalError("the task file has the wrong shape")
     if BLOCKED_KEY in obj:
@@ -568,6 +578,8 @@ def _check_task(obj, task):
         _check_measured(obj[MEASURED_KEY])
     if ROLES_KEY in obj:
         _check_roles(obj[ROLES_KEY])
+    if REDRAWN_KEY in obj:
+        _check_redrawn(obj[REDRAWN_KEY])
     if AUTO_KEY in obj:
         auto = obj[AUTO_KEY]
         if not (isinstance(auto, list) and len(auto) <= 8 and all(isinstance(w, str) and _AUTO_WORD.fullmatch(w) for w in auto)):
