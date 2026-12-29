@@ -1,4 +1,6 @@
-"""Goal orchestration (W9.5): the state files of a goal, the strict `umwayi goal` logbook entries, the write order,
+"""Reads and writes the state files of a goal and its tasks, the strict goal entries in the logbook, and the locks that guard them.
+
+Goal orchestration (W9.5): the state files of a goal, the strict `umwayi goal` logbook entries, the write order,
 repair, the denial of expired approvals and the supervisor lock.
 
 Nothing here starts an AI helper. The logbook is the record of state: a change is a logbook entry first and the files

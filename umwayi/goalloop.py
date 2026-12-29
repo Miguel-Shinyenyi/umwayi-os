@@ -1882,8 +1882,10 @@ def _drain_hold(ctx, goal, st):
 def _drain_short(ctx, goal, st):
     """Q-1930 (e2e56: the drain stopped every new build with 1240 s of loop time left and docs tasks queued). After SIGUSR1 a build lane goes on
     with the pass when the next task is a short docs or tests task that fits the loop's own time (`short_after_drain`): True, else False (the loop
-    ends as before). It reads the pick with the file lock (`_guarded_pick`), so a task that overlaps a running one is not picked. A few passes in a
-    row with no run beginning end it, so the loop never idles to the deadline."""
+    ends as before). It reads the pick with the file lock (`_guarded_pick`), so a task that overlaps a running one is not picked. At most
+    `DRAIN_SHORT_PASSES` passes of one loop run go on this way (each pass that answers True counts, whether or not a run begins), so the loop never
+    idles to the deadline. N39: the normal pass picks the task again with its own draw; the pick here is not handed on, so the two picks stay
+    independent and a task that was taken meanwhile is not started twice."""
     if lane() == PLAN_LANE:
         return False
     if getattr(st, "drain_mark", None) != st.started:
@@ -5378,6 +5380,7 @@ def run_loop(ctx, goal, wait_s=DEFAULT_WAIT_S, max_passes=None, sleep=None):
     dispatcher (64). While it runs, SIGUSR1 asks it to end after the work in hand (G-0256)."""
     _DRAIN.clear()
     gr.END_ASK.clear()
+    roleseats.reset_standby()  # N39: a loop restarted in this process holds a judge seat again
     _BEGUN[0], _BEGUN[1] = _left_from_env(), _mono()
     _BUSY[0] = 0
     _HIST_ROOT[0] = getattr(ctx, "root", None)  # Q-1887

@@ -1,4 +1,6 @@
-"""Goal publish, step 3 (docs/goal-publish-design.md, option 1 part c; blocker B4 of G-0149): open a DRAFT pull request for one task branch
+"""Opens a draft pull request for a pushed task branch, marks it ready when its checks end, and reads which pull requests are open; it never merges.
+
+Goal publish, step 3 (docs/goal-publish-design.md, option 1 part c; blocker B4 of G-0149): open a DRAFT pull request for one task branch
 that `umwayi/goalpush.py` has just pushed. It never merges and never pushes. Opening leaves the pull request a draft.
 
 `mark_ready` is for the goal loop only (G-0131), so that CI starts: it runs `gh pr ready` once for the pull request of a task in review,
@@ -574,6 +576,26 @@ def task_of_head(head, prefix="umwayi/"):
     rx = re.compile(re.escape(prefix) + r"g-[a-z]?[0-9]{4}-t-([0-9]{2})")
     m = rx.fullmatch(head) if isinstance(head, str) else None
     return ("T-" + m.group(1)) if m else None
+
+
+def split_by_open_pr(root, found, heads):
+    """N39 (shared by `goal._in_review` and `roleseats.standby_need`): (kept, dropped) of the (goal, task) pairs in `found`, by one open list `heads`
+    (from `open_heads`). A pair is kept when the number recorded for it is open, when an open head is its goal branch or its own task branch, or
+    when the logbook cannot be read. `heads` None (the list could not be read) keeps every pair. Reads the logbook only. Never raises."""
+    if heads is None:
+        return list(found), []
+    try:
+        numbers = {n for n, _h in heads}
+        kept, dropped = [], []
+        for g, t in found:
+            own, ok = own_number_read(root, g, t)
+            if not ok or own in numbers or any(goal_of_head(h) == g.upper() and task_of_head(h) in (None, t) for _n, h in heads):
+                kept.append((g, t))
+            else:
+                dropped.append((g, t))
+        return kept, dropped
+    except Exception:  # noqa: BLE001  a doubt keeps the count
+        return list(found), []
 
 
 def slot(root, repo: str, goal: str, own=(), busy=None, outside=()):

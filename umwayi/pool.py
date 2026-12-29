@@ -1,4 +1,6 @@
-"""G-0715l (owner, 2026-12-27): the elastic agent pool. Each role keeps a floor of DRAWABLE agents per project (default 6; a judge counts by
+"""Keeps a floor of usable agents per role in a project's pool file, adding copies of template agents when a role is short and dropping them when load falls.
+
+G-0715l (owner, 2026-12-27): the elastic agent pool. Each role keeps a floor of DRAWABLE agents per project (default 6; a judge counts by
 voice: helper plus model). When the drawable holders of a role fall below the floor and the role has demand, the supervisor spins up agents
 from helpers that are usable now, primes them, and discards them when the load falls or when the usage of a limited helper is restored.
 

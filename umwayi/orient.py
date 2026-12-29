@@ -1,4 +1,6 @@
-"""The orientation of a helper (the owner, 2026-12-18, queue G-0338): the overall context and the code map, given once to the
+"""Builds the orientation text a helper gets once at the start of a session: the project context, the code map, and the main goal when the data rule allows it.
+
+The orientation of a helper (the owner, 2026-12-18, queue G-0338): the overall context and the code map, given once to the
 one session of each helper in use, so that when it starts work it knows what it is doing.
 
 What this file does, with no subprocess, no network and no model call of its own:

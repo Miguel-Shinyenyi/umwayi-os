@@ -1,4 +1,6 @@
-"""Goal orchestration (W9.8): the `umwayi goal` commands start, show, approve, run, status, answer, merged, stop, report,
+"""Implements the `umwayi goal` commands that start, show, approve, run, answer, publish, fix and stop a goal, as thin calls into the goal modules.
+
+Goal orchestration (W9.8): the `umwayi goal` commands start, show, approve, run, status, answer, merged, stop, report,
 publish (goal publish step 3: it calls `umwayi/goalpush.py`, the one place that pushes), fix --read (G-0017: it
 prints the try 1 fix packet of `umwayi/goalfix.py` and writes nothing), fix --run (G-0047 T-03: one fix try of a
 failed task, by `goalrun.run_fix_try`) and sync (it records merged pull requests and publishes the oldest task in review
@@ -924,13 +926,8 @@ def _in_review(ctx) -> list:
         heads = goalpr.open_heads(repo) if repo else None
         if heads is None:
             return found
-        numbers = {n for n, _h in heads}
-        kept = []
-        for g, t in found:
-            own, ok = goalpr.own_number_read(ctx.root, g, t)
-            if not ok or own in numbers or any(goalpr.goal_of_head(h) == (g.upper()) and goalpr.task_of_head(h) in (None, t) for _n, h in heads):
-                kept.append((g, t))
-                continue
+        kept, dropped = goalpr.split_by_open_pr(ctx.root, found, heads)  # N39: the one filter, shared with roleseats.standby_need
+        for g, t in dropped:
             key = (str(ctx.root), g, t)
             if key not in _NOPR_SAID:
                 _NOPR_SAID[key] = True
