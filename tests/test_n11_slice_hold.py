@@ -80,7 +80,9 @@ class CiCapTests(Case):
     def test_with_no_history_the_cap_is_the_flat_600_and_616_s_is_passed_over(self):
         d = self.make()
         self.assertEqual(d.ci_wait_cap(), 600)
-        self.enterContext(mock.patch.object(driver.Driver, "_ci_other_work_can_start", lambda self, number: True))  # N-07: the cap ends the wait only while other work can start
+        patch = mock.patch.object(driver.Driver, "_ci_other_work_can_start", lambda self, number: True)
+        patch.start()
+        self.addCleanup(patch.stop)  # N-07: the cap ends the wait only while other work can start
         self.assertTrue(d.wait_for_checks(601, lambda root, n: self.clock[0] < 616))
         self.assertTrue(any("the cap of 600 s" in l for l in self.said), self.said)
 
