@@ -901,6 +901,19 @@ def _stale_state(ctx, row, goals, total=0):
     return word, "; ".join(bits), "; ".join(bits[own:])
 
 
+_WAIT_SAID: dict = {}  # (root) -> the in-review tasks last named; N25: the waiting line is said once for each change
+
+
+def _in_review(ctx) -> list:
+    """N25 (Q-1910 task A): [(goal, task)] of the tasks in review of goals that are not stopped: a pull request of the run is open, so the loop
+    waits for its checks and for the one pull request slot. Uses the logbook view the loop already reads; no network. Never raises."""
+    try:
+        return [(g, t) for g, v in sorted(gs.view(ctx.root).items()) if not v.stopped
+                for t, tv in sorted(v.tasks.items()) if tv.state == "in review"]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def park_stale_rows(ctx) -> list:
     """G-0666d (e2e31 deadlock: five gap rows held every slot for the whole slice). A gap row that no goal works on (no plan waits, runs or is
     merged; the goal it was planned from is halted, stopped or gone; or nobody planned it) and whose state did not change for
@@ -915,6 +928,21 @@ def park_stale_rows(ctx) -> list:
         states = {r.id: _stale_state(ctx, r, planned.get(r.id, []), total) for r in gaps}
         order = sorted((r for r in gaps if states[r.id] is not None), key=lambda r: -gapfeed.blocked_by(ctx.root, r.title))  # the pick order of `_next_row`
         front = {r.id for r in order[:gapfeed.DELIVER_WINDOW]}
+        waiting = _in_review(ctx)
+        if not waiting:
+            gapfeed.wait_clear(ctx.root)  # N-27: the next wait starts its cap again
+        if waiting and front:
+            key = tuple(waiting)
+            over, minutes = gapfeed.wait_over(ctx.root, [list(w) for w in waiting], ctx.now)
+            names = ", ".join(f"{g} {t}" for g, t in waiting[:3])
+            if over:  # N-27: the wait is over its cap: it counts for no row from now, one line says so for the wait
+                waiting = []
+                if _WAIT_SAID.get(str(ctx.root)) != ("cap",) + key:
+                    _WAIT_SAID[str(ctx.root)] = ("cap",) + key
+                    ctx.say(gapfeed.LINE_WAIT_CAP % (names, len(key), minutes, gapfeed.WAIT_CAP_S // 60))
+            elif _WAIT_SAID.get(str(ctx.root)) != key:
+                _WAIT_SAID[str(ctx.root)] = key
+                ctx.say(gapfeed.LINE_WAITS % (names, len(waiting)))
         for row in gaps:
             state = states[row.id]
             if state is None:
@@ -922,6 +950,9 @@ def park_stale_rows(ctx) -> list:
                 continue
             if row.id not in front:
                 gapfeed.stale_clear(ctx.root, row.id)  # G-0694b (S3-03): goal creation has not reached this row, so it has not failed to progress: no pass counts yet
+                continue
+            if waiting:
+                gapfeed.stale_wait(ctx.root, row.id, ctx.now)  # N25 (Q-1910): a pass that waits for checks or the one PR slot is not counted
                 continue
             rounds = gapfeed.stale_rounds(ctx.root, row.id, state[1], ctx.now, state[2])  # G-0686b: rounds, or passes of the row's own state
             if rounds < gapfeed.ROUNDS_BEFORE_PARK:
@@ -1983,7 +2014,14 @@ def _next_runnable(ctx, first, skipped, halted=(), why=None):
             continue
         if candidates:  # C3: a goal waits for the unfinished goal whose files it reads, so modules are built from the core up
             from umwayi import goalfiles  # G-0672: here and not at the top, goalfiles reads goalrun, which imports this module through goalci
-            order = goalfiles.order_map(ctx.root) if order is None else order
+            if order is None:
+                beside = {}  # N25 (Q-1910): goals that only read a doc or test another goal changes start beside it
+                order = goalfiles.order_map(ctx.root, skipped=beside)
+            if goal not in order and goal in beside and (goal, "beside") not in skipped:
+                skipped.add((goal, "beside"))
+                said = _said_once(ctx, f"beside:{goal}", goalfiles.beside_line(goal, *beside[goal]))
+                if said:
+                    ctx.say(said)
             if goal in order:
                 if why is not None:  # N-16: every candidate of this goal is passed over for the order
                     why.update({(goal, c): "order" for c in candidates})

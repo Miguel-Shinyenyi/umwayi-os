@@ -340,7 +340,7 @@ class NeverMergesTests(LoopCase):
         src = inspect.getsource(goalloop)
         for word in ('"merge"', '"push"', "pr merge", "pr ready", "gh pr", "--admin", "--auto"):
             self.assertNotIn(word, src)
-        self.assertEqual(src.count("goalpr.mark_ready("), 1)  # one place, and it is not a merge
+        self.assertEqual(src.count("goalpr.mark_ready("), 2)  # two places (the loop pass and N29 `ready_at_end`), and neither is a merge
         from umwayi import goalpr as pr
         ready = inspect.getsource(pr.mark_ready)
         for word in ('"merge"', "pr merge", "--admin", "--auto", '"push"'):

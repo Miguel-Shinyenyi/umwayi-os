@@ -1135,6 +1135,65 @@ def stale_rounds(root, row_id, sig, now, psig=None) -> int:
 LEASE_S = 2 * ROUNDS_BEFORE_PARK * ROUND_S  # G-0681c: a row that shows no work for this long is parked whatever else changed (a lease: the holder must renew it)
 
 
+LINE_WAITS = "Gap rows wait with no count: %s of %s is in review, so the loop waits for its checks or for the one pull request slot, not for a gap row. No pass is counted against the rows meanwhile."
+
+
+def stale_wait(root, row_id, now) -> None:
+    """N25 (Q-1910 task A, e2e55: Q-M0627, Q-M0628, Q-M0592 parked `gap_goal_halted` after about 10 minutes over 8 passes while the run only waited for CI
+    of its own pull request): a pass in which the loop waits on a pull request's checks is no pass of no progress. The record of the row is moved
+    to now: the time since its last count is not counted, as a work queue does not count a delivery that the consumer holds for an external reply
+    (SQS visibility timeout). A row with no record keeps none. Never raises."""
+    try:
+        path = Path(root) / STALE_FILE
+        data = json.loads(fsutil.read_regular(path, MAX_FILE + 1).decode("utf-8"))
+        old = data.get(row_id) if isinstance(data, dict) else None
+        if not isinstance(old, dict) or not all(_whole(old.get(k)) for k in ("born", "last", "plast")):
+            return
+        gap = max(0, int(now) - max(old["last"], old["plast"]))
+        old.update(born=old["born"] + gap, last=int(now), plast=int(now))
+        fsutil.atomic_write(path, (json.dumps(data, sort_keys=True) + "\n").encode("utf-8"), mode=0o600)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+WAIT_FILE = ".umwayi/gap-wait.json"
+WAIT_CAP_S = LEASE_S  # N-27: a wait for the checks or the slot of one pull request counts for no row for at most this long (the lease of a row)
+LINE_WAIT_CAP = ("Gap rows wait no longer: %s of %s has been in review for %d minutes, over the cap of %d minutes, so the passes count again "
+                 "(a pull request stuck in review must not hold every gap row and the lease of the loop).")
+
+
+def wait_over(root, key, now) -> tuple:
+    """N-27 (Q-1905, the G-0666d deadlock shape: a pull request stuck in review for hours kept every gap row unparked and the lease never ended).
+    (over, minutes): over is True when the same wait (`key`, the in-review tasks) has lasted WAIT_CAP_S or more. The first call of a wait writes its
+    start; a different key is a new wait and starts again. As a Kubernetes lease holds a lock for its duration only (`leaseDurationSeconds`), the
+    exemption of `stale_wait` is bounded. Never raises; an unreadable record is a new wait."""
+    try:
+        path = Path(root) / WAIT_FILE
+        try:
+            data = json.loads(fsutil.read_regular(path, MAX_FILE + 1).decode("utf-8"))
+        except (OSError, UmwayiError, ValueError):
+            data = {}
+        k = json.dumps(key, sort_keys=True)
+        if not isinstance(data, dict) or data.get("key") != k or not _whole(data.get("since")) or int(now) < data["since"]:
+            data = {"key": k, "since": int(now)}
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fsutil.atomic_write(path, (json.dumps(data, sort_keys=True) + "\n").encode("utf-8"), mode=0o600)
+        age = int(now) - data["since"]
+        return age >= WAIT_CAP_S, age // 60
+    except Exception:  # noqa: BLE001
+        return False, 0
+
+
+def wait_clear(root) -> None:
+    """N-27: no pull request waits, so the next wait starts its cap again. Never raises."""
+    try:
+        path = Path(root) / WAIT_FILE
+        if path.exists():
+            path.unlink()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def stale_clear(root, row_id) -> None:
     """G-0681c: forget the record of a row that works (a goal of it waits, runs or is merged), so its lease starts again when it stalls. Never raises."""
     try:

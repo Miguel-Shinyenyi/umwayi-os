@@ -453,10 +453,21 @@ def _imports(root, files) -> set:
     return out
 
 
+REFERENCE_DIRS = ("docs/", "tests/", "docs-parts/")
+REFERENCE_EXT = (".md", ".txt", ".rst")
+
+
+def reference_only(path) -> bool:
+    """N25 (Q-1910): True for a context file that is a doc or a test: a goal reads it to learn how, and the building run works on a copy of the tree
+    taken at its start, so a change to it by another goal is no input the reader waits for. Code a plan file imports is never reference only."""
+    return isinstance(path, str) and (path.startswith(REFERENCE_DIRS) or path.endswith(REFERENCE_EXT))
+
+
 def _reads_and_writes(root, goal, view):
-    """(reads, writes) over the unfinished tasks of one goal: `reads` the context files and the files its plan files import, `writes` the
-    plan files, both without the files shared by right. A task whose packet cannot be read adds nothing."""
-    reads, writes = set(), set()
+    """(reads, writes, refs) over the unfinished tasks of one goal: `reads` the context files and the files its plan files import, `writes` the
+    plan files, both without the files shared by right; `refs` (N25) the context files that are docs or tests (`reference_only`), which are not in
+    `reads`. A task whose packet cannot be read adds nothing."""
+    reads, writes, refs = set(), set(), set()
     for task, tv in sorted(view.tasks.items()):
         if tv.state not in WAITING_STATES:
             continue
@@ -467,17 +478,21 @@ def _reads_and_writes(root, goal, view):
             continue
         own = set(held_files(root, goal, task))  # RB-11: the one list the overlap rule reads
         writes |= own
-        reads |= (counted(set(p.context)) or set()) | (counted(_imports(root, own)) or set())
-    return reads - writes, writes
+        ctxf = counted(set(p.context)) or set()
+        refs |= {f for f in ctxf if reference_only(f)}
+        reads |= (ctxf - {f for f in ctxf if reference_only(f)}) | (counted(_imports(root, own)) or set())
+    return reads - writes, writes, refs - writes
 
 
-def order_map(root, views=None) -> dict:
+def order_map(root, views=None, skipped=None) -> dict:
     """{goal: (other goal, [files up to MAX_NAMED])} for each goal that must wait for an unfinished goal: it reads or imports a file that
     goal changes (a prerequisite, as in a build graph). A prerequisite that depends on the goal again, directly or through others, is a
-    cycle: a cycle has no order, so it holds nothing. Read only; a goal or file that cannot be read adds nothing; never raises."""
+    cycle: a cycle has no order, so it holds nothing. N25 (Q-1910): a doc or test read as context only is no prerequisite; with a dict as `skipped`
+    the goals that would have waited for it are put there as {goal: (other goal, [files])}. Read only; a goal or file that cannot be read adds nothing; never raises."""
     try:
         views = gs.view(root) if views is None else views
-        rw = {g: _reads_and_writes(root, g, v) for g, v in views.items() if v.approved and not v.stopped}
+        rw3 = {g: _reads_and_writes(root, g, v) for g, v in views.items() if v.approved and not v.stopped}
+        rw = {g: (r, w) for g, (r, w, _f) in rw3.items()}
         halted = {g for g, v in views.items() if goal_stuck(root, g, v)}  # G-0686c (R1-19: was goal_halted) RB-11: a halted goal, parked or ended with no PR, holds no file: nobody waits for it
         edges = {}
         for g, (reads, _w) in rw.items():
@@ -485,6 +500,10 @@ def order_map(root, views=None) -> dict:
                 hit = overlap(sorted(reads), o_writes) if o != g and reads and o not in halted else []
                 if hit:
                     edges.setdefault(g, {})[o] = hit[:MAX_NAMED]
+                elif skipped is not None and o != g and o not in halted and rw3[g][2]:
+                    ref = overlap(sorted(rw3[g][2]), o_writes)
+                    if ref:
+                        skipped.setdefault(g, (o, ref[:MAX_NAMED]))
 
         def reaches(start, target, seen):
             for nxt in edges.get(start, ()):
@@ -505,6 +524,12 @@ def order_map(root, views=None) -> dict:
         return out
     except (UmwayiError, OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return {}
+
+
+def beside_line(goal, other, files) -> str:
+    """N25 (Q-1910): the one fixed line when a goal starts beside the goal that changes a file it only reads for reference."""
+    return (f"Order: goal {goal} starts beside goal {other}: it only reads {', '.join(files)} for reference, which goal {other} changes; "
+            "a doc or test read as context is no prerequisite, as a build starts a target whose input is only a copy it already has")
 
 
 def order_line(goal, other, files) -> str:

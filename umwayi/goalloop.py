@@ -1881,6 +1881,57 @@ def _release_uncounted(ctx, st, key, g, t, before, ran=None):
         return
 
 
+LINE_SLOT_WAIT = ("Loop: the fix try of goal {g} task {t} waits: its builder already said the task is satisfied, its branch holds the work, and {why}. "
+                  "No builder runs for it now (it would find the same and cost about 100 UU). It goes on when a slot is free.")  # N-26 (Q-1909), N-27: {why} is true for the limit in use
+SLOT_WHY_ONE = "pull request #{n} holds the one pull request slot"
+SLOT_WHY_MANY = "{open} pull requests are open and the limit is {limit} (first #{n})"
+SLOT_WHY_GOAL = "pull request #{n} of the same goal is open and its tasks go in order ({open} open, limit {limit})"
+
+
+def slot_wait_why(holder, reason, n_open, limit) -> str:
+    """N-27: the words after `and` in LINE_SLOT_WAIT, true for the limit in use (`goalpr.open_limit`). With a limit of 1 any open pull request holds the slot; with
+    more, the count and the limit are named, because 1 open of 4 holds nothing back unless it is of the same goal. Pure."""
+    if limit <= 1:
+        return SLOT_WHY_ONE.format(n=holder)
+    if reason == "goal":
+        return SLOT_WHY_GOAL.format(n=holder, open=n_open, limit=limit)
+    return SLOT_WHY_MANY.format(n=holder, open=n_open, limit=limit)
+
+
+def _slot_wait_holder(ctx, g, t):
+    """N-26 (Q-1909, e2e55 G-M0207 T-01: four already_done builder runs, 100 UU each, while the own PR 606 held the one slot). (the number of the
+    open pull request that holds the slot, the reason word of `goalpr.slot`, the open pull requests counted, the limit) when this failed task should wait for it, else None. It waits only when a builder already said the
+    task is satisfied (a logged free restart of the cause already_done), its branch exists and holds a tip past the base, and no pull request
+    slot is free for it. A Kubernetes Job is not run again while it has finished and its output cannot be taken yet. Reads only; never raises, a
+    doubt gives None and the try starts as before."""
+    try:
+        from umwayi import goalgit
+        if t.get("state") != "failed" or not t.get("branch"):
+            return None
+        events = gl._events(ctx, g, t["id"])[0]
+        if not any(isinstance(e, dict) and e.get("kind") == goallog.FREE_RESTART_KIND and isinstance(e.get("data"), dict)
+                   and e["data"].get("cause") == "already_done" for e in events):
+            return None
+        tip, base = t.get("tip"), t.get("base")
+        if tip and base and tip == base:
+            return None
+        if not goalgit.run_git("branch_exists", ctx.root, BRANCH=t["branch"]).ok:
+            return None
+        repo = goalpush.origin_repo(ctx.root)
+        split = goalpr.open_split(repo) if repo else None
+        if split is None or split[0] is None:
+            return None
+        busy, outside = split
+        own = goalpr.own_number(ctx.root, g, t["id"])
+        free, holder, why = goalpr.slot(ctx.root, repo, g, own=() if own is None else (own,), busy=busy,
+                                        outside=outside if own is None or own not in busy else ())
+        if free is False and holder:
+            return holder, why, len(busy) + len(outside), goalpr.open_limit(ctx.root)  # N-27: the line names the count and the limit it measured
+        return None
+    except Exception:  # noqa: BLE001  a doubt starts the try, as before
+        return None
+
+
 def _retry_failed(ctx, goal, st):
     with contextlib.ExitStack() as claims:
         return _retry_failed_claimed(ctx, goal, st, claims)
@@ -1943,6 +1994,14 @@ def _retry_failed_claimed(ctx, goal, st, claims):
                     st.note(ctx, f"Loop: no fix try starts for goal {g} task {t['id']}: its check names the module {module}, which does not "
                                  "exist and which no task creates, so a try would end in ModuleNotFoundError. The plan needs a new check.")
                     continue
+                waits_for = _slot_wait_holder(ctx, g, t)
+                if waits_for:  # N-26 (Q-1909): no builder run while the branch holds the work and only the pull request slot is busy
+                    st.nostart.add((g, t["id"]))
+                    st.note_once(ctx, ("slot_wait", g, t["id"]), LINE_SLOT_WAIT.format(g=g, t=t["id"], why=slot_wait_why(*waits_for)))
+                    if goal == ALL:
+                        continue
+                    st.idle = True  # a loop of one goal waits and does not end on the failed task
+                    return True
                 if not build_may_start(lambda line: st.note_once(ctx, ("no_build", "fix"), line), "fix try", floor=fix_floor()):
                     st.nostart.add((g, t["id"]))
                     return False  # G-0514: no builder starts, the try is not marked held and not counted
@@ -2136,6 +2195,66 @@ def _mark_ready(ctx, st):
     elif word in ("failed", "unrecorded"):
         ctx.warn(f"Ready: marking pull request #{number} ready was tried and not confirmed ({word}). It is not tried again; "
                  "look at it yourself.")
+
+
+READY_END_WAIT_S = 240  # N29 (E56-12): the most the slice end waits for the skipped draft runs of a pull request to finish
+READY_END_LOOK_S = 10
+
+
+def ready_at_end(ctx, *, sleep=time.sleep, mono=time.monotonic, wait_s=READY_END_WAIT_S, look_s=READY_END_LOOK_S) -> int:
+    """N29 (E56-12, Q-1926): the end step that marks a draft ready when no loop pass is left to do it. e2e56 opened #608 in the last pass, every
+    loop was asked to end, and nothing ran `_mark_ready` again: the draft held the one slot for ever with every CI job skipped. As a merge queue
+    waits for its required checks before it acts, the step waits (at most `wait_s`) for the skipped draft runs to end, because a push and the
+    ready mark together get the real run cancelled by the skipped one. It asks `goalpr.mark_ready` (or `goalcombine.mark_goal_ready`), so
+    the `goal_publish` rule is asked as in a loop pass. Only the open pull requests the logbook says umwayi opened for a task in review, only
+    while they are drafts, once each (the logbook says `tried`). One line each. Returns how many were marked. Never merges."""
+    if kill.stopped(kill.state(ctx.root)):
+        return 0
+    repo = goalpush.origin_repo(ctx.root)
+    if not repo:
+        return 0
+    try:
+        mine = [m for m in goalci._published(ctx) if not goalpr.ready_tried(ctx.root, m[0], m[1], m[2])]
+        open_now = goalpr.open_numbers(repo)
+    except (UmwayiError, OSError):
+        return 0
+    todo = {}  # number -> (goal, task, is the goal pull request of a combined goal, branch)
+    for goal, task, number, branch in mine:
+        if number in (open_now or ()) and number not in todo:
+            whole = _is_goal_entry(ctx, (goal, task, number, branch))
+            todo[number] = (goal, task, whole, goalcombine.branch(goal) if whole else branch)
+    begun, marked = mono(), 0
+    while todo:
+        for number, (goal, task, whole, branch) in sorted(todo.items()):
+            if goalpr.is_draft(repo, number, branch) is not True:
+                todo.pop(number)  # ready already, closed, merged or not readable: not this step's
+                continue
+            try:
+                word = (goalcombine.mark_goal_ready(ctx.root, goal, number, repo, when=ctx.when) if whole
+                        else goalpr.mark_ready(ctx.root, goal, task, repo, number, when=ctx.when))
+            except (UmwayiError, OSError):
+                todo.pop(number)
+                ctx.warn(f"Ready at slice end: pull request #{number} stays a draft: a record could not be written or read.")
+                continue
+            if word == "waits":
+                continue
+            todo.pop(number)
+            if word == "marked":
+                marked += 1
+                ctx.say(f"Ready at slice end: pull request #{number} was marked ready after {int(mono() - begun)} s, when its skipped draft runs had "
+                        "ended and no loop pass was left, so that CI starts. " + gl._who_merges(ctx, "Only you merge it."))
+            elif word in ("no", "ask", "unlogged"):
+                ctx.warn(f"Ready at slice end: the goal_publish rule did not say Yes ({word}), so pull request #{number} stays a draft.")
+            elif word in ("failed", "unrecorded"):
+                ctx.warn(f"Ready at slice end: marking pull request #{number} ready was tried and not confirmed ({word}). It is not tried again; "
+                         "look at it yourself.")
+        if not todo or mono() - begun + look_s > wait_s:
+            break
+        sleep(look_s)
+    for number in sorted(todo):
+        ctx.warn(f"Ready at slice end: pull request #{number} is still a draft after {int(mono() - begun)} s: its draft runs did not end. "
+                 "It is looked at again at the next slice end.")
+    return marked
 
 
 EMPTY_CAUSE_WORDS = {

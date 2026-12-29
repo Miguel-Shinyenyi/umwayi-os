@@ -824,6 +824,25 @@ def idle_draft(repo: str, number: int, branch: str, host="github") -> bool:
     return isinstance(checks, list) and all(_finished(c) for c in checks)
 
 
+def is_draft(repo: str, number: int, branch: str, host="github"):
+    """True when GitHub says the pull request is an open draft on `branch` (its checks may still run), False when it is open and not a
+    draft, or is not open or has another head, None when no answer could be read. Reads only (N29, E56-12: the end of a slice marks a
+    draft ready only while it is one)."""
+    if host == "none":
+        return None
+    gh = shutil.which("gh")
+    if not gh or not os.path.isabs(gh):
+        return None
+    try:
+        code, out = _gh(draft_argv(gh, repo, number))
+        data = json.loads(out.decode("utf-8")) if code == 0 else None
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    return data.get("state") == "OPEN" and data.get("isDraft") is True and data.get("headRefName") == branch
+
+
 def _ready_what(goal: str, task: str, end: str) -> str:
     return f"Goal {goal} task {task}: pull request ready attempt {end}"
 

@@ -2315,6 +2315,74 @@ def block_since(root, mark, only=None):
     return gs.block_words(found.group("rule"), found.group("answer"), found.group("type"), ids, found.group("word"))
 
 
+REFUSAL_POLL_S = 15.0  # N-26 (Q-1911): the watch reads the refusals of a builder run this often
+REFUSAL_STOP_N = 3  # the same call refused this many times in one run, with no progress, ends the run
+REFUSAL_QUIET_S = 60.0  # N-27: the run ends only when this many seconds passed after the LAST refusal of the call with no progress
+REFUSAL_HARD_N = 10  # N-28 (Q-1925): one call refused this many times in a run ends the run, whatever else happens (no quiet window, output is no help)
+REFUSAL_SPAN_N = 3  # N-28: this many refusals of one call within REFUSAL_SPAN_S, with no changed file after the first of them, end the run
+REFUSAL_SPAN_S = 600.0  # N-28: the span of the time bound, in watch seconds (the seconds of the polls that saw the refusals)
+REFUSAL_PROGRESS = ("progress", "output")  # the watch's history kinds that count as progress here: a fingerprint change, new output
+
+
+def refusal_calls(entries, mark, root=None):
+    """N-26 (Q-1911): {(answer, type, command word, rule): count} of the refusals of this run in the logbook `entries` after `mark`, read with the
+    same filter as `block_since` (`own_entries`). Pure: no file is read."""
+    found = {}
+    for e in own_entries(entries, mark, root):
+        if getattr(e, "source", None) != BLOCK_SOURCE:
+            continue
+        m = _BLOCK_ADDED.fullmatch(getattr(e, "added", "") or "")
+        if m:
+            key = (m.group("answer"), m.group("type"), m.group("word") or "", m.group("rule") or "none")
+            found[key] = found.get(key, 0) + 1
+    return found
+
+
+def repeated_refusal(root, mark, entries=None):
+    """N-26 (Q-1911, e2e55 G-M0211: a builder was refused `tool_shell (git)` and ran 1795 s, 272 UU, before the loop saw it): (call words, count, key) of
+    the call that this run was refused at least REFUSAL_STOP_N times, else None. The key is the fixed words of the entry (answer, type, command word,
+    rule): a logbook entry of `umwayi check` holds no call text, only these words. A logbook that cannot be read says None. Never raises."""
+    try:
+        got = refusal_calls(logbook.read_checked(root) if entries is None else entries, mark, root)
+    except Exception:  # noqa: BLE001  a watch never fails a run
+        return None
+    best = max(got.items(), key=lambda kv: kv[1], default=None)
+    if best is None or best[1] < REFUSAL_STOP_N:
+        return None
+    key, n = best
+    (answer, kind, word, rule) = key
+    return (kind + (f" ({word})" if word else "") + f" by rule {rule}", n, key)
+
+
+def refusal_quiet_over(last_refusal, history, now):
+    """N-27 (Q-1911): True when REFUSAL_QUIET_S passed since `last_refusal` (watch seconds) and the watch's `history` holds no progress after it. Pure."""
+    return now - last_refusal >= REFUSAL_QUIET_S and not any(h[0] in REFUSAL_PROGRESS and h[1] > last_refusal for h in history)
+
+
+def refusal_hard_bound(times, history, now):
+    """N-28 (Q-1925, e2e55 G-M0211 ran 1795 s on one refused git call): the bound that needs no quiet window. `times` are the watch seconds of the
+    polls that saw each refusal of ONE call, oldest first. Returns ("total", n) when len(times) >= REFUSAL_HARD_N; ("span", k, seconds) when
+    REFUSAL_SPAN_N refusals fall within REFUSAL_SPAN_S, no `progress` (a changed file) came after the first of them, and REFUSAL_QUIET_S has passed
+    since that first (so a burst in the first seconds of a run is not cut: N-27). Output is not progress here. Else None. Pure."""
+    if len(times) >= REFUSAL_HARD_N:
+        return ("total", len(times))
+    for i in range(len(times) - REFUSAL_SPAN_N + 1):
+        first, last = times[i], times[i + REFUSAL_SPAN_N - 1]
+        if last - first <= REFUSAL_SPAN_S and now - first >= REFUSAL_QUIET_S and not any(h[0] == "progress" and h[1] > first for h in history):
+            return ("span", REFUSAL_SPAN_N, int(last - first))
+    return None
+
+
+def refusal_bound_text(bound):
+    """N-28: the words of the early-end line that say which bound ended the run, with its numbers. `bound` is None for the quiet window."""
+    if bound and bound[0] == "total":
+        return f"the hard bound of {REFUSAL_HARD_N} refusals of one call was reached ({bound[1]} counted; output or a new refusal does not move it)"
+    if bound:
+        return (f"the time bound was reached: {bound[1]} refusals of this call within {bound[2]} s (at most {int(REFUSAL_SPAN_S)} s) "
+                f"with no changed file after the first")
+    return (f"the quiet window ended it: {int(REFUSAL_QUIET_S)} s passed after the last refusal with no changed file and no new output")
+
+
 def blame_trace(root, mark):
     """G-0715i (E41-34, Q-1677: `oc-build-no-chain`, a rule of platform opencode, was blamed on the codex builder and the log could not say which of
     the five conditions of `_rule_is_other_platform` failed): ONE line for the blamed block entry (the last one `block_since` reads): its rule, the
@@ -3360,6 +3428,19 @@ def first_redraw_say(goal, task, role, name, new) -> bool:
     return True
 
 
+LINE_START_REDRAW = "Draw at start: the %s of goal %s task %s is %s; the one drawn at the plan's approval (%s) is not free now."  # Q-1912
+_SAID_START = set()  # Q-1912: (root-less) goal, task, role keys whose start redraw line was said in this process
+
+
+def first_start_say(goal, task, role, name, new) -> bool:
+    """Q-1912: True the first time in this process for the task and role, False after (one line per task and role)."""
+    key = (goal, task, role)
+    if key in _SAID_START:
+        return False
+    _SAID_START.add(key)
+    return True
+
+
 _SAID_REDRAW = set()  # G-0716p (E42-15): (goal, task, role, out agent, replacement) whose redraw line was said in this process
 _SAID_EMPTY_REMAKE = set()  # G-0716p (E42-36): (goal, task) pairs whose empty-branch remake line was said in this process
 
@@ -3457,6 +3538,63 @@ class _Run:
             self.__dict__["_seat_changed"] = True  # the packet's model and effort belong to the first platform: not passed on
             self.__dict__["_seat_from"] = name  # G-0335: whose work the incoming builder takes on
         return got["agent"]
+
+    START_REDRAW = True  # Q-1912: a task's FIRST start draws its roles again; the fix, merge and plan runs keep theirs
+
+    def redraw_at_start(self, role, name):
+        """Q-1912 (Q-1864 second half; e2e 55: a plan was `approved with the roles drawn for it` and the task started hours later): the builder,
+        tester and guide of a task are drawn at the approval of the plan, not when the task starts. The helper may be out by then (a usage
+        limit, a bench mark, a switched off CLI, a failed probe, a timeout that is too short, a refused rule), so the task failed or waited on
+        a seat that was valid hours ago. The first start of a task now draws the role again with the current marks, as a scheduler binds a
+        pod to a node when it starts and not when it is admitted. The drawn name is the first candidate and is kept while it is still free
+        (no churn of the rotation); when it is not, the next free agent of the role takes it (the order of the panel draw). The drawn name
+        stays as the fallback when the redraw finds no other agent. One line per task and role. Never raises."""
+        try:
+            if not self.START_REDRAW or role not in ("builder", "tester", "guide", "check") or not isinstance(name, str):
+                return name
+            drawn = self.__dict__.setdefault("_start_drawn", set())
+            if role in drawn or self.__dict__.get("_limit_agents", {}).get(role):
+                return name  # a seat that took the role over after a limit or a mark was drawn at that moment; a second start of the role keeps it
+            drawn.add(role)
+            from umwayi import datarule, roleseats
+            now = int(self.env.now())
+            kind = "guide" if role in ("guide", "check") else role
+            held = {self.canon(self.g.get(k)) for k in ("guide", "tester", "builder")} | set(_goal_judge_names(self.root, self.goal))
+            held |= {v for v in self.__dict__.get("_limit_agents", {}).values() if v}
+            held -= {name}
+            if kind == "builder":
+                held -= {self.canon(self.g.get("builder"))}
+            loaded = agents.load(self.root)
+            plat = {a.name: a.platform for a in loaded}
+            mine = next((a for a in loaded if a.name == name), None)
+            if mine is None or not roleseats.fits(mine, kind):
+                return name  # named by hand and outside the panel's pool of this role: the draw never owned it, so it is not drawn again
+            fit = [n for n in roleseats.eligible(self.root, kind, now=now)
+                   if n not in held and not (kind == "tester" and n == self.agent_of("builder")) and datarule.reads_user_text(self.root, n)]
+            size = getattr(getattr(self, "packet", None), "size", None)
+            if kind == "builder" and isinstance(size, int):
+                low = set(roleseats.timeout_low(self.root, fit, roleseats.timeout_need(size)))
+                fit = [n for n in fit if n not in low]
+            if name in fit:
+                return name  # still free: the drawn seat holds
+            fit = roleseats.lru(self.root, kind, fit, plat.get)
+            if kind == "tester":
+                fit = roleseats.builder_helper_last(fit, self.agent_of("builder"), plat.get)
+            if kind == "guide":
+                fit = sorted(fit, key=lambda n: not roleseats.guide_proven(plat.get(n)))
+            if not fit:
+                return name  # the recorded draw is the fallback
+            new = fit[0]
+            self.__dict__.setdefault("_limit_agents", {})[role] = new
+            if kind == "builder":
+                self.__dict__["_seat_changed"] = True
+                self.__dict__.pop("_seated", None)
+            roleseats.mark(self.root, kind, plat.get(new) or "", new)
+            if first_start_say(self.goal, self.task, role, name, new):
+                self.say(LINE_START_REDRAW % (kind, self.goal, self.task, new, name))
+            return new
+        except Exception:  # noqa: BLE001  a draw note never stops a start
+            return name
 
     def redraw_benched(self, role, name):
         """G-0694d (e2e 35 S1-06, S2-07, S2-09, S3-05, S3-06, S3-13: u-bedrock-aider-gptoss20b was marked `out for the next 4 hours` at 03:33 and ran
@@ -4360,7 +4498,8 @@ class _Run:
     def prepare_role(self, role, prompt):
         """Steps 1 to 8 of a start. Returns what `run_child` takes after the role."""
         self._role_now = role
-        agent = self.redraw_benched(role, self.agent_of(role))  # G-0694d: a builder or tester with a live bench mark is drawn again
+        agent = self.redraw_at_start(role, self.agent_of(role))  # Q-1912: the roles are drawn again when the task starts
+        agent = self.redraw_benched(role, agent)  # G-0694d: a builder or tester with a live bench mark is drawn again
         self.step_kill()
         self.step_state(role)
         platform = self.platform_of(agent)
@@ -4850,7 +4989,7 @@ class _Run:
         proc, reader = started[0], started[1]
         writer = self.start_scribe(role, reader, agent)
         try:
-            why = self.watch(role, proc, reader, fp_fn)
+            why = self.watch(role, proc, reader, fp_fn, mark=started[3] if len(started) > 3 else None)
         finally:
             if proc.poll() is None:
                 self.stop_child(proc)
@@ -5052,7 +5191,7 @@ class _Run:
             except subprocess.TimeoutExpired:
                 pass
 
-    def watch(self, role, proc, reader, fp_fn):
+    def watch(self, role, proc, reader, fp_fn, mark=None):
         """Once a second: the kill switch, a signal, the logbook and the goal folder, the fingerprint every 30 s, the
         events, the judge. Returns None (the child ended by itself) or why it was stopped."""
         e = self.env
@@ -5060,6 +5199,8 @@ class _Run:
         start = e.mono()
         history = [("start", start)]
         next_fp, next_out, next_poll = start + FINGERPRINT_S, start + OUTPUT_S, start + POLL_EVENT_S
+        next_refusal = start + REFUSAL_POLL_S
+        refusal_seen = {}  # N-27: call key -> (refusals counted, watch second of the poll that counted them)
         last_fp = fp_fn()[0] if fp_fn else None
         counts, lines_seen = (0, 0, 0), 0
         why = None
@@ -5119,6 +5260,22 @@ class _Run:
                 if why is None and now >= next_poll:
                     w.append("poll", {})
                     next_poll = now + POLL_EVENT_S
+                if why is None and role == "builder" and mark is not None and now >= next_refusal:
+                    next_refusal = now + REFUSAL_POLL_S  # N-26 (Q-1911): the same call refused again and again, and no progress: the run ends now, not at its cap
+                    try:
+                        rows = logbook.read_checked(self.root)
+                        for key, c in refusal_calls(rows, mark, self.root).items():  # N-28: the poll that first saw each refusal, for every call (also below the count of 3)
+                            prev = refusal_seen.get(key, (0, 0, []))
+                            if prev[0] != c:
+                                refusal_seen[key] = (c, now, prev[2] + [now] * max(0, c - prev[0]))
+                    except Exception:  # noqa: BLE001  a watch never fails a run
+                        rows = None
+                    again = repeated_refusal(self.root, mark, entries=rows) if rows is not None else None
+                    if again:  # N-27: the quiet window runs from the poll that saw the newest refusal of this call (at most REFUSAL_POLL_S late)
+                        hard = refusal_hard_bound(refusal_seen[again[2]][2], history, now)  # N-28 (Q-1925): bounds that output and new refusals do not reset
+                        if hard or refusal_quiet_over(refusal_seen[again[2]][1], history, now):
+                            self.refused_again = again + (hard,)
+                            why = "refused_again"
                 if why is None and role == "builder" and self.agy_builder() and not any(h[0] == "progress" for h in history):
                     # G-0677q (e2e32: u-agy-build ran 535 s and 415 s, then said it was denied): an agy build run that changed nothing is cut
                     # at AGY_BUILD_RUN_CAP_S, and the first line of denial it prints ends it at once (the allow flag stays the owner's)
@@ -5192,6 +5349,11 @@ class _Run:
             self.keep_why([f"{gp.HELPER_DENIED_TEXT}.  builder {self.builder_now()} was stopped at its first denial line"])
             self.bench_denied_builder()
             self.finish("helper_denied")
+        if res.why == "refused_again":  # N-26 (Q-1911): `after_block` reads the block and ends the task as for any refused call; only the wait for the cap is saved
+            got = tuple(getattr(self, "refused_again", ("a call", 0)))
+            call, n, bound = got[0], got[1], (got[3] if len(got) > 3 else None)
+            self.say(f"Goal {self.goal} task {self.task}: the builder run was ended early: the call {call} was refused {n} times, and "
+                     f"{refusal_bound_text(bound)}, so the run is not left to its cap.")
         if res.why == "agy_time_cap":
             self.say(f"Goal {self.goal} task {self.task}: the agy builder changed nothing in {AGY_BUILD_RUN_CAP_S} s, so the run was cut "
                      "(automatic path: the next fix try draws another builder).")
@@ -7924,6 +8086,7 @@ def next_fix_builder(all_agents, last, avoid=(), known=None):
 class _FixRun(_Run):
     """One fix try of one task (G-0047). Refusals before the start move change no state."""
     ENDS_AT_TASK_CAP = False  # G-0597: a fix try has its own fix budget
+    START_REDRAW = False  # Q-1912: a fix try keeps the seat of the first start (`rotated_builder` moves it)
 
     def __init__(self, env, goal, task, fix_budget_uu=None, ci_head=None):
         super().__init__(env, goal, task)
@@ -9247,6 +9410,7 @@ class _PlanRun(_Run):
     """The guide's planning run (W9.R5.1, W9.R8.15). It has no task: its events are the goal's, its worktree is
     `g-0007-plan` at BASE with no branch, and it is removed as soon as the plan is recorded or refused (W9.R8.15)."""
     ENDS_AT_TASK_CAP = False  # G-0597: the plan has its own budget
+    START_REDRAW = False  # Q-1912: the plan run has no task
 
     def __init__(self, env, goal):
         self.env, self.goal, self.task = env, goal, "plan"

@@ -1401,6 +1401,11 @@ class Step12Base(FixCase):
         path = self.root / "agents.yaml"
         path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\n" + MUSE_AGENTS.replace("{work}", str(self.work)),
                         encoding="utf-8")
+        # Q-1912 (n24): a task's first start draws its roles again, and a seat that is not free is replaced. These tests are
+        # about the budget step of the Muse seat they approved, so the seat is pinned; n24 has its own tests.
+        patcher = mock.patch.object(gr._Run, "START_REDRAW", False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def approved_muse(self, n=1, task_budget_uu=120, goal_budget_uu=150):
         goal = self.planned(n)

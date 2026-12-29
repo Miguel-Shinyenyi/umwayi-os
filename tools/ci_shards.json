@@ -4239,6 +4239,36 @@
    "seconds": 6.1,
    "shard": 3
   },
+  "tests/test_n24_roles_at_start.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 4
+  },
+  "tests/test_n25_gap_park_read_order.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 7
+  },
+  "tests/test_n26_slot_wait_and_refusal.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 6
+  },
+  "tests/test_n27_audit_fixes.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 8
+  },
+  "tests/test_n28_refusal_hard_bound.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 9
+  },
+  "tests/test_n29_ready_at_slice_end.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 10
+  },
   "tests/test_no_root_reports.py": {
    "seconds": 0.0,
    "shard": 3
