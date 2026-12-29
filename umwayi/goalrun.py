@@ -3360,6 +3360,19 @@ def first_redraw_say(goal, task, role, name, new) -> bool:
     return True
 
 
+LINE_START_REDRAW = "Draw at start: the %s of goal %s task %s is %s; the one drawn at the plan's approval (%s) is not free now."  # Q-1912
+_SAID_START = set()  # Q-1912: (root-less) goal, task, role keys whose start redraw line was said in this process
+
+
+def first_start_say(goal, task, role, name, new) -> bool:
+    """Q-1912: True the first time in this process for the task and role, False after (one line per task and role)."""
+    key = (goal, task, role)
+    if key in _SAID_START:
+        return False
+    _SAID_START.add(key)
+    return True
+
+
 _SAID_REDRAW = set()  # G-0716p (E42-15): (goal, task, role, out agent, replacement) whose redraw line was said in this process
 _SAID_EMPTY_REMAKE = set()  # G-0716p (E42-36): (goal, task) pairs whose empty-branch remake line was said in this process
 
@@ -3457,6 +3470,63 @@ class _Run:
             self.__dict__["_seat_changed"] = True  # the packet's model and effort belong to the first platform: not passed on
             self.__dict__["_seat_from"] = name  # G-0335: whose work the incoming builder takes on
         return got["agent"]
+
+    START_REDRAW = True  # Q-1912: a task's FIRST start draws its roles again; the fix, merge and plan runs keep theirs
+
+    def redraw_at_start(self, role, name):
+        """Q-1912 (Q-1864 second half; e2e 55: a plan was `approved with the roles drawn for it` and the task started hours later): the builder,
+        tester and guide of a task are drawn at the approval of the plan, not when the task starts. The helper may be out by then (a usage
+        limit, a bench mark, a switched off CLI, a failed probe, a timeout that is too short, a refused rule), so the task failed or waited on
+        a seat that was valid hours ago. The first start of a task now draws the role again with the current marks, as a scheduler binds a
+        pod to a node when it starts and not when it is admitted. The drawn name is the first candidate and is kept while it is still free
+        (no churn of the rotation); when it is not, the next free agent of the role takes it (the order of the panel draw). The drawn name
+        stays as the fallback when the redraw finds no other agent. One line per task and role. Never raises."""
+        try:
+            if not self.START_REDRAW or role not in ("builder", "tester", "guide", "check") or not isinstance(name, str):
+                return name
+            drawn = self.__dict__.setdefault("_start_drawn", set())
+            if role in drawn or self.__dict__.get("_limit_agents", {}).get(role):
+                return name  # a seat that took the role over after a limit or a mark was drawn at that moment; a second start of the role keeps it
+            drawn.add(role)
+            from umwayi import datarule, roleseats
+            now = int(self.env.now())
+            kind = "guide" if role in ("guide", "check") else role
+            held = {self.canon(self.g.get(k)) for k in ("guide", "tester", "builder")} | set(_goal_judge_names(self.root, self.goal))
+            held |= {v for v in self.__dict__.get("_limit_agents", {}).values() if v}
+            held -= {name}
+            if kind == "builder":
+                held -= {self.canon(self.g.get("builder"))}
+            loaded = agents.load(self.root)
+            plat = {a.name: a.platform for a in loaded}
+            mine = next((a for a in loaded if a.name == name), None)
+            if mine is None or not roleseats.fits(mine, kind):
+                return name  # named by hand and outside the panel's pool of this role: the draw never owned it, so it is not drawn again
+            fit = [n for n in roleseats.eligible(self.root, kind, now=now)
+                   if n not in held and not (kind == "tester" and n == self.agent_of("builder")) and datarule.reads_user_text(self.root, n)]
+            size = getattr(getattr(self, "packet", None), "size", None)
+            if kind == "builder" and isinstance(size, int):
+                low = set(roleseats.timeout_low(self.root, fit, roleseats.timeout_need(size)))
+                fit = [n for n in fit if n not in low]
+            if name in fit:
+                return name  # still free: the drawn seat holds
+            fit = roleseats.lru(self.root, kind, fit, plat.get)
+            if kind == "tester":
+                fit = roleseats.builder_helper_last(fit, self.agent_of("builder"), plat.get)
+            if kind == "guide":
+                fit = sorted(fit, key=lambda n: not roleseats.guide_proven(plat.get(n)))
+            if not fit:
+                return name  # the recorded draw is the fallback
+            new = fit[0]
+            self.__dict__.setdefault("_limit_agents", {})[role] = new
+            if kind == "builder":
+                self.__dict__["_seat_changed"] = True
+                self.__dict__.pop("_seated", None)
+            roleseats.mark(self.root, kind, plat.get(new) or "", new)
+            if first_start_say(self.goal, self.task, role, name, new):
+                self.say(LINE_START_REDRAW % (kind, self.goal, self.task, new, name))
+            return new
+        except Exception:  # noqa: BLE001  a draw note never stops a start
+            return name
 
     def redraw_benched(self, role, name):
         """G-0694d (e2e 35 S1-06, S2-07, S2-09, S3-05, S3-06, S3-13: u-bedrock-aider-gptoss20b was marked `out for the next 4 hours` at 03:33 and ran
@@ -4360,7 +4430,8 @@ class _Run:
     def prepare_role(self, role, prompt):
         """Steps 1 to 8 of a start. Returns what `run_child` takes after the role."""
         self._role_now = role
-        agent = self.redraw_benched(role, self.agent_of(role))  # G-0694d: a builder or tester with a live bench mark is drawn again
+        agent = self.redraw_at_start(role, self.agent_of(role))  # Q-1912: the roles are drawn again when the task starts
+        agent = self.redraw_benched(role, agent)  # G-0694d: a builder or tester with a live bench mark is drawn again
         self.step_kill()
         self.step_state(role)
         platform = self.platform_of(agent)
@@ -7924,6 +7995,7 @@ def next_fix_builder(all_agents, last, avoid=(), known=None):
 class _FixRun(_Run):
     """One fix try of one task (G-0047). Refusals before the start move change no state."""
     ENDS_AT_TASK_CAP = False  # G-0597: a fix try has its own fix budget
+    START_REDRAW = False  # Q-1912: a fix try keeps the seat of the first start (`rotated_builder` moves it)
 
     def __init__(self, env, goal, task, fix_budget_uu=None, ci_head=None):
         super().__init__(env, goal, task)
@@ -9247,6 +9319,7 @@ class _PlanRun(_Run):
     """The guide's planning run (W9.R5.1, W9.R8.15). It has no task: its events are the goal's, its worktree is
     `g-0007-plan` at BASE with no branch, and it is removed as soon as the plan is recorded or refused (W9.R8.15)."""
     ENDS_AT_TASK_CAP = False  # G-0597: the plan has its own budget
+    START_REDRAW = False  # Q-1912: the plan run has no task
 
     def __init__(self, env, goal):
         self.env, self.goal, self.task = env, goal, "plan"
