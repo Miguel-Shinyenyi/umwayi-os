@@ -138,6 +138,16 @@ def idle_s(root, goal, task, now=None):
         return None
 
 
+def paused_at_limit(root, goal, task, now=None) -> bool:
+    """Q-1934 (e2e56: G-M0207 waited 30 min at a usage limit and kept its files): True while the task's pause marker (`goalstate.pause_path`)
+    names a wake time that is not past by more than a minute (a marker a crash left behind stops counting). Reads only; a fault says False."""
+    try:
+        until = int(gs.pause_path(root, goal, task).read_text(encoding="utf-8").strip())
+        return (_clock() if now is None else now) <= until + 60
+    except (OSError, ValueError, UmwayiError):
+        return False
+
+
 def lets_go(root, goal, task, state, now=None) -> bool:
     """G-0702c (E36-50): True when the task is being built or queued again after it failed `FAIL_RELEASE` times in a row. It cannot finish
     by itself, so it does not hold the overlap line: the next goal in id order goes, and the failed one is merged on main behind it
@@ -146,6 +156,8 @@ def lets_go(root, goal, task, state, now=None) -> bool:
     if state in ("running", "queued") and failed_streak(root, goal, task) >= FAIL_RELEASE:
         return True
     if state == "queued" and tries_used(root, goal, task):  # G-0716p (E42-17): a queued task at the fix cap starts no fix try, only a plain start from its kept work; it must not hold the goals behind it
+        return True
+    if state == "running" and paused_at_limit(root, goal, task, now):  # Q-1934: a build that waits at a usage limit holds no line; goals that share its files start
         return True
     if state == "running":  # Q-1445: no builder runs and nothing happened for 10 minutes, so the task holds no line
         idle = idle_s(root, goal, task, now)

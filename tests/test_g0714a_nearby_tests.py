@@ -66,6 +66,7 @@ class FakeGit:
 class Stub:
     nearby_tests = goalrun._Run.nearby_tests
     nearby_base = goalrun._Run.nearby_base
+    failing_modules = staticmethod(goalrun._Run.failing_modules)  # Q-1935
     ranked_nearby = goalrun._Run.ranked_nearby  # G-0716v
     nearby_sibling_groups = goalrun._Run.nearby_sibling_groups
     known_base_failures = goalrun._Run.known_base_failures

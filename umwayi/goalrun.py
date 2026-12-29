@@ -126,6 +126,7 @@ _LOCK_RACE_TEXT = re.compile(r"did not start: another umwayi run holds the run l
 LOCK_RACE_TRIES = 3
 LOCK_RACE_WAIT_S = 20
 RACE_WAIT_S = 5
+RETRY_SWAP_S = 60  # Q-1934: a usage pause tries the swap to another helper again this often
 
 
 # ----------------------------------------------------------------------------------------------- the run lock
@@ -4727,9 +4728,13 @@ class _Run:
                 continue
             n += 1
             earlier += res.spent_uu
-            stopped = self.usage_pause(role, n, usage)
+            stopped = self.usage_pause(role, n, usage, retry=lambda: self.limit_swap(role, agent, res))  # Q-1934: the swap is tried again each minute of the pause
             if stopped:
                 return dataclasses.replace(res, why=stopped, spent_uu=earlier)
+            took = self.__dict__.pop("_pause_took", None)
+            if took is not None:
+                argv, prompt, cap, before, agent = took  # the same hand over as a swap at the moment of the limit
+                continue
             cap, before = self.step_budget(role, agent, self.platform_of(agent))
             argv = list(argv)
             argv[argv.index("--cap-uu") + 1] = str(cap)
@@ -4959,9 +4964,13 @@ class _Run:
             e.sleep(1)
         return None
 
-    def usage_pause(self, role, n, reset):
+    def usage_pause(self, role, n, reset, retry=None):
         """Write the pause entry, say one line and wait in slices of a second. Returns None when the wait is over, or the
-        word of what ended it (kill, signal, owner, repair_time), which `after_stop` then handles as for a stopped child."""
+        word of what ended it (kill, signal, owner, repair_time), which `after_stop` then handles as for a stopped child.
+        Q-1934 (e2e56, G-M0207: the lane waited 30 min and the swap worked at once on wake): `retry` (the swap of `limit_swap`) is called every
+        `RETRY_SWAP_S` seconds of the wait, as a client tries again after a growing pause; a swap that works ends the wait at once and its hand
+        over is left in `_pause_took`. The task also writes a pause marker (`goalstate.pause_path`) for the wait, so the overlap rule lets
+        goals that share its files start (`goalfiles.lets_go`)."""
         e = self.env
         wait = usagepause.wait_s(reset, e.now())
         with self.locked():
@@ -4972,17 +4981,43 @@ class _Run:
                 raise _Done(Outcome(2, "", "", "record")) from None
         self.say(f"Usage limit: the {role} helper of goal {self.goal} stopped at its usage limit. Pause {n} of "
                  f"{usagepause.MAX_PAUSES}: it starts again in {wait // 60} min. No try is counted.")
-        for _ in range(wait):
-            if e.stop.is_set() or end_ask_stops():  # G-0706a (NEW-C-02): the loop's end ask releases a paused build
-                return "signal"
-            if kill.stopped(kill.state(self.root)):
-                return "kill"
-            if self.goal_stopped():
-                return "owner"
-            if _time_up():
-                return "repair_time"
-            e.sleep(1)
-        return None
+        marker = self.pause_marker(wait)
+        try:
+            for i in range(wait):
+                if e.stop.is_set() or end_ask_stops():  # G-0706a (NEW-C-02): the loop's end ask releases a paused build
+                    return "signal"
+                if kill.stopped(kill.state(self.root)):
+                    return "kill"
+                if self.goal_stopped():
+                    return "owner"
+                if _time_up():
+                    return "repair_time"
+                if retry is not None and i and i % RETRY_SWAP_S == 0:
+                    took = retry()
+                    if took is not None:
+                        self.__dict__["_pause_took"] = took
+                        self.say(f"Usage limit: another helper could take the {role} work after {i // 60} min, so the pause of goal {self.goal} ended.")
+                        return None
+                e.sleep(1)
+            return None
+        finally:
+            if marker is not None:
+                try:
+                    marker.unlink()
+                except OSError:
+                    pass
+
+    def pause_marker(self, wait):
+        """Q-1934: write the pause marker of this task (the epoch second the wait ends); the path, or None for a planning pause or a fault."""
+        try:
+            task = self.task_or_none()
+            if not task:
+                return None
+            path = gs.pause_path(self.root, self.goal, task)
+            path.write_text(str(int(self.env.now()) + int(wait)), encoding="utf-8")
+            return path
+        except Exception:  # noqa: BLE001  a marker that cannot be written leaves the old hold
+            return None
 
     def run_child_once(self, role, argv, prompt, fp_fn, cap, before, agent, nonce_tag):
         started = self.spawn_child(role, argv, prompt, cap, agent)
@@ -5995,7 +6030,7 @@ class _Run:
                 self.say(nearby.LINE_NEARBY_FREE.format(goal=self.goal, task=self.task, word=word))
                 return
             names = [n for n in goalci.test_names(err or b"") if n.startswith("tests.")] or list(modules)[:goallog.MAX_CI_NAMES]
-            base_names = self.nearby_base(path, modules[:max(ran, 1)], environ, seconds)
+            base_names = self.nearby_base(path, self.failing_modules(names, modules[:max(ran, 1)]), environ, seconds)  # Q-1935: the base runs only the modules that failed
             bad = nearby.only_branch(names, base_names)
             if len(bad) < len(names):
                 self.say(nearby.LINE_NEARBY_BASE.format(goal=self.goal, task=self.task, n=len(names) - len(bad)))
@@ -6081,6 +6116,20 @@ class _Run:
                     if at is not None:
                         out.add(".".join(parts[:at + 1]))
         return out
+
+    @staticmethod
+    def failing_modules(names, modules):
+        """Q-1935 (e2e56, G-M0211: 2 failing tests, the branch run took 644 s and the base run 666 s because it ran all 40 modules again): the modules
+        of `modules` (in their order) that hold a failing test id of `names`; `modules` itself when no id names one of them. As `pytest --lf` runs
+        only the tests that failed last time."""
+        hit = set()
+        for n in names:
+            parts = str(n).split(".")
+            at = next((i for i, x in enumerate(parts) if i and x.startswith("test")), None)
+            if at is not None:
+                hit.add(".".join(parts[:at + 1]))
+        cut = [m for m in modules if m in hit]
+        return cut or list(modules)
 
     def nearby_base(self, path, modules, environ, seconds):
         """G-0714a: the ids of the tests that fail when the same modules run on a git archive of the base, or None when the base cannot be made
