@@ -24,7 +24,7 @@ Reproduced with the scratch rehearsal (`jp_run.py`: scratch root, real draw code
 - The rule check is one function in `roleseats`, read only, and the pool reads it too. Reason: two copies of the Yes test would drift (one rule: one place).
 - Fail open on a rules read error: the run itself asks the rules again, so a wrong open costs one 2 s refusal, a wrong closed would cost a seat.
 - The author's helper does not count toward the drop: in the short case other agents of the author's helper can sit (`panel._by_agent`), but they share its blind spots, so two of them are not a reason to drop a diverse judge.
-- The supply line uses the closed set the draw computed (`gone`), so it never calls `judgeprime.hold_due` a second time (that call writes a hold note).
+- The supply line uses the closed set the draw computed (`gone`), so it never calls `judgeprime.hold_due` a second time (that call only reads; `note_refusal` writes a hold).
 - Said once per slice and when N changes: the file keeps the stamp and the count, like `_said_in_slice`.
 - Tests that pinned the old seat line text were checked by running every module that names the changed helpers (see the report).
 

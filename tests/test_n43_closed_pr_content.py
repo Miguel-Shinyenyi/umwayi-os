@@ -55,7 +55,10 @@ class ContentProof(Lane):
         self.assertTrue(any("handed to goal creation" in s or "waits for a free gap row" in s for s in said), said)
 
     def test_the_same_content_on_main_and_the_branch_closes_it_as_merged(self):
-        goal = self.build({f: "same\n" for f in FILES}, {f: "same\n" for f in FILES})
+        goal = self.build({f: "old\n" for f in FILES}, {f: "same\n" for f in FILES})  # N44: the branch changed them
+        for f in FILES:  # main got the same content by another commit (a squash merge)
+            self.write(f, "same\n")
+        self.git("commit", "-q", "-m", "squash")
         got, said = self.run_step(goal)
         self.assertEqual(got[0], "answered_yes")
         self.assertEqual(self.state(goal, TASK), "merged")

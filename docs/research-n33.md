@@ -12,7 +12,7 @@ Q-1932. `pool.learner_names(root)` lists the rows of `.umwayi/pool.json` that ar
 
 ## Decisions log
 
-- 2026-12-29: reasons are found by asking each source of `_closed_for_judges` once more. A hold until a time has no own getter without a side effect (`hold_due` writes its note once), so it says `out of the draw now`.
+- 2026-12-29: reasons are found by asking each source of `_closed_for_judges` once more. A hold until a time has no own getter without a side effect (`hold_due` only reads, but names no time), so it says `out of the draw now`.
 - 2026-12-29: the fallback runs for every silent seat that is moved, also after two rows, so a retry never ends with the same dead seat while another agent is free.
 - 2026-12-29: learner is decided by the pool row (spun up agents only). Base agents of agents.yaml are voters as before.
 - 2026-12-29: no rule is written. The owner's rules.yaml stays the one place of a Yes.

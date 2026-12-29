@@ -554,6 +554,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_n41_judge_supply.py` | `umwayi.json` |
 | `tests/test_n43_closed_pr_content.py` | `umwayi.json` |
 | `tests/test_n43_rules_and_helpers.py` | `umwayi.json` |
+| `tests/test_n44_stale_marks_merge_proof.py` | `umwayi.json` |
 | `tests/test_no_root_reports.py` | `*` |
 | `tests/test_open_mode_full_cap.py` | `umwayi.json` |
 | `tests/test_owner_stop.py` | `adapters`, `rules.yaml` |

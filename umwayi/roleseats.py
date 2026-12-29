@@ -51,14 +51,22 @@ def _clock(day, now) -> float:
     return time.time()
 
 
-def read_until(root, rel, key) -> dict:
-    """{name: return epoch} of a mark file, expired entries too. The old form (`day` and a list of names) reads as until the end of that day."""
+def read_until(root, rel, key, now=None) -> dict:
+    """{name: return epoch} of a mark file, expired entries too. The old form (`day` and a list of names) reads as until the end of that day.
+    N44 (R1, a legacy month end guess kept Copilot out two more days): a value that is the last second of a UTC month (`limitwindows.is_month_guess`)
+    reads as ending at most `MAX_WAIT_S` after the file's own mtime (a fixed point, so the cap does not slide with each read; `now` is used only
+    when the file cannot be stat'ed). A legacy guess is out one day after the file was last written, as a lease is stale one duration after its
+    last renewal. Nothing is rewritten on read; a stated time of any other second, longer than a day or not, is read as it stands."""
+    try:
+        cap = int((Path(root) / rel).stat().st_mtime) + limitwindows.MAX_WAIT_S
+    except OSError:
+        cap = int(time.time() if now is None else now) + limitwindows.MAX_WAIT_S
     try:
         data = json.loads((Path(root) / rel).read_text(encoding="utf-8"))
         out = {}
         for n, t in (data.get("until") or {}).items():
             if isinstance(n, str) and _NAME.fullmatch(n) and isinstance(t, int) and not isinstance(t, bool) and t > 0:
-                out[n] = t
+                out[n] = min(t, cap) if limitwindows.is_month_guess(t) else t
         end = limitwindows.end_of_day(data.get("day")) if data.get("day") else 0
         for n in data.get(key, []) if end else []:
             if isinstance(n, str) and _NAME.fullmatch(n):
@@ -135,7 +143,8 @@ def live(marks, now) -> set:
 
 def helpers_out(root, day=None, now=None) -> set:
     """G-0448: the helpers (platform words) whose every free model is used up and that are not back yet."""
-    return live(read_until(root, HELPER_FILE, "helpers"), _clock(day, now))
+    t = _clock(day, now)
+    return live(read_until(root, HELPER_FILE, "helpers", t), t)
 
 
 def mark_helper(root, helper, day=None, until=None, now=None, window=None) -> bool:
@@ -232,7 +241,7 @@ def platform_limited(root, loaded=None, now=None) -> set:
     benched here too. This is the one place that benches a helper (`draw_gone` reads it). Reads only; unreadable: none."""
     try:
         t = time.time() if now is None else now
-        live_keys = {k for k, until in read_until(root, PLATFORM_LIMIT_FILE, "names").items() if until > t}
+        live_keys = {k for k, until in read_until(root, PLATFORM_LIMIT_FILE, "names", t).items() if until > t}
         if loaded is None:
             from umwayi import agents
             loaded = agents.load(Path(root))
@@ -279,7 +288,8 @@ def mark_out_shared(root, name, day=None, until=None, now=None, window=None, tex
 
 
 def out_today_names(root, day=None, now=None) -> set:
-    return live(read_until(root, LIMIT_FILE, "names"), _clock(day, now))
+    t = _clock(day, now)
+    return live(read_until(root, LIMIT_FILE, "names", t), t)
 
 
 def back_at(root, name):
@@ -299,10 +309,10 @@ def return_time(root, name, loaded=None, now=None):
             from umwayi import agents
             loaded = agents.load(Path(root))
         me = next((a for a in loaded if a.name == name), None)
-        found = [read_until(root, LIMIT_FILE, "names").get(name, 0)]
+        found = [read_until(root, LIMIT_FILE, "names", t).get(name, 0)]
         if me is not None:
-            found.append(read_until(root, HELPER_FILE, "helpers").get(me.platform, 0))
-            found.append(read_until(root, PLATFORM_LIMIT_FILE, "names").get(_platform_key(me.platform, getattr(me, "provider", None)), 0))
+            found.append(read_until(root, HELPER_FILE, "helpers", t).get(me.platform, 0))
+            found.append(read_until(root, PLATFORM_LIMIT_FILE, "names", t).get(_platform_key(me.platform, getattr(me, "provider", None)), 0))
         live_ = [u for u in found if u > t]
         return max(live_) if live_ else None
     except Exception:  # noqa: BLE001
