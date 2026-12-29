@@ -7,7 +7,7 @@ parse keeps empty fields and never fails the build.
 Fields added to a Python file entry of the map:
   purpose      first sentence of the module docstring (a leading goal tag `G-NNNN[a-z]? (...)` is dropped), at most 160 chars, or null
   defs         [kind, name, lineno, summary] for each top level function (def, async), class, and each method as Class.method;
-               at most MAX_DEFS, and defs_total holds the real count
+               at most MAX_NAMES, and defs_total holds the real count
   imports      tracked files this file imports (in repo edges only), sorted
   imported_by  tracked non test files that import this file, sorted
   tested_by    tracked test files that import this file, sorted
@@ -19,6 +19,11 @@ Top level of the record: callgraph (`callgraph`: who calls which def, by name in
 the state files the code writes and reads), flow["phases"] (`phases`: the ordered run phases and the def that owns each), log_index [[fixed_prefix, "path:line"], ...] for fixed log lines (see LOG_CALLS and LINE_), and flow
 {folder: {"core": [...], "leaf": [...], "leaf_total": n}, "edges": {folder: {other_folder: count}}} for each top level folder that holds non test Python files (the hubs by
 imported_by count, and files nothing imports). The project's own files say which folders.
+Q-1804, owner order 2026-12-30 (a builder or judge with only the map finds the right file): each non test Python file entry also
+holds calls_into {file it imports: [names it calls there]}, called_from {file that imports it: [names that file calls here]} (by name,
+one definer among the imported files, `file_calls`) and layer (0 = the core: imports no other file of the project; each layer
+above imports only lower ones, `layers`). flow["order"] lists the layers from the core upward and the import cycles. A file the
+scan never reads (guard and secret names) keeps purpose null and its importers are found from the paths alone.
 """
 
 from __future__ import annotations
@@ -27,14 +32,18 @@ import ast
 import hashlib
 import re
 
-MAX_DEFS = 200  # defs with a summary
-MAX_NAMES = 800  # defs kept by name only beyond MAX_DEFS
+MAX_NAMES = 800  # defs kept per file, each with its docstring sentence or its name as words and called names
 PURPOSE_CAP = 160
 SUMMARY_CAP = 120
 PREFIX_MIN = 12
 PREFIX_CAP = 60
 CORE_COUNT = 8
 LEAF_CAP = 40
+FILE_CALL_FILES = 8  # files kept in calls_into and in called_from of one file
+FILE_CALL_NAMES = 5  # names kept per file in those two lists
+LAYER_FILES = 40  # files listed per layer of flow["order"] (the real count is in total)
+CYCLE_CAP = 20  # import cycles listed
+CYCLE_FILES = 12  # files listed per cycle
 SHOW_DEFS = 40
 LOG_NAMES = ("out", "say")  # a bare call
 LOG_CALLS = (("ctx", "say"), ("ctx", "warn"), ("ctx", "note"), ("st", "note"), ("self", "out"))  # object.method calls
@@ -262,7 +271,7 @@ def _parse(text: str) -> dict:
                     if said:
                         logs.append((said, node.lineno))
         calls, where, data = _graph_parts(tree)
-        return {"purpose": purpose, "calls": calls, "where": where, "data": data, "defs": defs[:MAX_DEFS] + [d[:3] + [""] for d in defs[MAX_DEFS:MAX_NAMES]], "defs_total": len(defs), "imports_raw": raw,
+        return {"purpose": purpose, "calls": calls, "where": where, "data": data, "defs": defs[:MAX_NAMES], "defs_total": len(defs), "imports_raw": raw,
                 "logs": logs, "entry": any(_is_main_guard(n) for n in tree.body)}
     except (ValueError, RecursionError, MemoryError):
         return _empty()
@@ -377,23 +386,130 @@ def _resolve(rel: str, raw: tuple, py: set) -> set:
     return out
 
 
-def link(analysed: dict, tests: set) -> dict:
+def link(analysed: dict, tests: set, hidden=()) -> dict:
     """{rel: {"imports", "imported_by", "tested_by"}} for the analysed Python files (rel -> analyze result).
-    `tests` is the set of test file paths. Pure: sorted lists, no file read."""
-    py = set(analysed)
+    `tests` is the set of test file paths. `hidden` holds Python paths the scan never reads (guard and secret names): they are
+    never read here either, but an import of one by an analysed file is an edge, so their imported_by is found from the paths alone
+    (their own imports stay empty). Pure: sorted lists, no file read."""
+    py = set(analysed) | set(hidden)
     edges = {rel: set() for rel in analysed}
     for rel, res in analysed.items():
         for raw in res["imports_raw"]:
             for target in _resolve(rel, raw, py):
                 if target != rel:
                     edges[rel].add(target)
-    by = {rel: set() for rel in analysed}
-    tested = {rel: set() for rel in analysed}
+    by = {rel: set() for rel in py}
+    tested = {rel: set() for rel in py}
     for rel, targets in edges.items():
         for target in targets:
             (tested if rel in tests else by)[target].add(rel)
-    return {rel: {"imports": sorted(edges[rel]), "imported_by": sorted(by[rel]), "tested_by": sorted(tested[rel])}
-            for rel in analysed}
+    return {rel: {"imports": sorted(edges.get(rel, ())), "imported_by": sorted(by[rel]), "tested_by": sorted(tested[rel])}
+            for rel in sorted(py)}
+
+
+def file_calls(analysed: dict, tests: set, links: dict) -> dict:
+    """File level calls, at import level: {rel: {"calls_into": {file: [names]}, "called_from": {file: [names]}}} for the non test
+    analysed files. A name a file calls counts for an imported file when that file defines it and no other imported file does
+    (and this file does not define it itself); it is found by name, as the call graph does. Each dict keeps FILE_CALL_FILES files
+    (the most names first), each with FILE_CALL_NAMES names. One pass over the calls the parse already kept. Pure."""
+    defined: dict = {}
+    for rel, res in analysed.items():
+        if rel in tests:
+            continue
+        names = set()
+        for qual in res.get("where", {}):
+            bare = qual.rsplit(".", 1)[-1]
+            if not (bare.startswith("__") and bare.endswith("__")):
+                names.add(bare)
+        defined[rel] = names
+    into: dict = {rel: {} for rel in defined}
+    came: dict = {rel: {} for rel in defined}
+    for rel in sorted(defined):
+        mine = [t for t in links.get(rel, {}).get("imports", ()) if t in defined]
+        if not mine:
+            continue
+        seen = []
+        for qual, names in sorted(analysed[rel].get("calls", {}).items(), key=lambda kv: analysed[rel]["where"].get(kv[0], 0)):
+            for name in names:
+                if name not in seen:
+                    seen.append(name)
+        for name in seen:
+            if name in defined[rel]:
+                continue
+            home = [t for t in mine if name in defined[t]]
+            if len(home) == 1:
+                into[rel].setdefault(home[0], []).append(name)
+                came[home[0]].setdefault(rel, []).append(name)
+
+    def keep(row: dict) -> dict:
+        ranked = sorted(row.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:FILE_CALL_FILES]
+        return {k: v[:FILE_CALL_NAMES] for k, v in sorted(ranked)}
+    return {rel: {"calls_into": keep(into[rel]), "called_from": keep(came[rel])} for rel in sorted(defined)}
+
+
+def layers(files: dict, tests: set) -> dict:
+    """The dependency flow from the core upward. `files` is {rel: entry with "imports" and "imported_by"} of the analysed files; test
+    files are left out. Files that import each other in a ring (a cycle) share one layer. Layer 0 is the core: files that import no
+    other file of the project. Every file of layer n imports at least one file of layer n-1 and none above. Returns
+    {"layer": {rel: n}, "order": [{"layer": n, "total": count, "files": [rel, ...]}], "cycles": [[rel, ...]]}. Each layer lists
+    at most LAYER_FILES files, the most imported first. Pure and deterministic: no recursion, sorted ties."""
+    nodes = sorted(r for r, e in files.items() if r not in tests and "imports" in e)
+    mine = set(nodes)
+    deps = {r: sorted(d for d in files[r]["imports"] if d in mine and d != r) for r in nodes}
+    index, low, on, stack, comp = {}, {}, set(), [], {}
+    groups: list = []
+    counter = 0
+    for root in nodes:  # Tarjan, with an explicit stack
+        if root in index:
+            continue
+        work = [(root, 0)]
+        while work:
+            node, i = work.pop()
+            if i == 0:
+                index[node] = low[node] = counter
+                counter += 1
+                stack.append(node)
+                on.add(node)
+            advanced = False
+            while i < len(deps[node]):
+                nxt = deps[node][i]
+                i += 1
+                if nxt not in index:
+                    work.append((node, i))
+                    work.append((nxt, 0))
+                    advanced = True
+                    break
+                if nxt in on:
+                    low[node] = min(low[node], index[nxt])
+            if advanced:
+                continue
+            if low[node] == index[node]:
+                group = []
+                while True:
+                    top = stack.pop()
+                    on.discard(top)
+                    comp[top] = len(groups)
+                    group.append(top)
+                    if top == node:
+                        break
+                groups.append(sorted(group))
+            if work:
+                parent = work[-1][0]
+                low[parent] = min(low[parent], low[node])
+    level: dict = {}
+    for gid in range(len(groups)):  # Tarjan emits a group after every group it imports
+        lows = [level[comp[d]] for r in groups[gid] for d in deps[r] if comp[d] != gid]
+        level[gid] = (max(lows) + 1) if lows else 0
+    layer = {r: level[comp[r]] for r in nodes}
+    by_layer: dict = {}
+    for r in nodes:
+        by_layer.setdefault(layer[r], []).append(r)
+    order = []
+    for n in sorted(by_layer):
+        rows = sorted(by_layer[n], key=lambda r: (-len(files[r].get("imported_by") or []), r))
+        order.append({"layer": n, "total": len(rows), "files": rows[:LAYER_FILES]})
+    cycles = [g[:CYCLE_FILES] for g in sorted(groups, key=lambda g: g[0]) if len(g) > 1][:CYCLE_CAP]
+    return {"layer": layer, "order": order, "cycles": cycles}
 
 
 def log_index(analysed: dict) -> list:
@@ -553,9 +669,15 @@ def file_lines(entry: dict) -> list:
         lines.append("no code analysis for this file (not Python, or version 1 map)")
         return lines
     lines.append("purpose: %s" % (entry.get("purpose") or "none"))
+    if isinstance(entry.get("layer"), int):
+        lines.append("layer: %d (0 is the core; a file imports only lower layers)" % entry["layer"])
     for key in ("imports", "imported_by", "tested_by"):
         vals = entry.get(key) or []
         lines.append("%s: %s" % (key, ", ".join(vals) if vals else "none"))
+    for key in ("calls_into", "called_from"):
+        row = entry.get(key)
+        if isinstance(row, dict):
+            lines.append("%s: %s" % (key, "; ".join("%s (%s)" % (k, ", ".join(v)) for k, v in sorted(row.items())) or "none"))
     defs = entry.get("defs") or []
     total = entry.get("defs_total", len(defs))
     lines.append("defs: %d" % total)

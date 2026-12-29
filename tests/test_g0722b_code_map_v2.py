@@ -93,11 +93,15 @@ class CodeMapV2Tests(unittest.TestCase):
         self.assertEqual(self.files["pkg/core.py"]["defs_total"], 4)
 
     def test_defs_are_capped_and_the_total_says_so(self):
-        text = "".join("def f%d():\n    pass\n" % i for i in range(codegraph.MAX_DEFS + 5))
+        text = "".join("def f%d():\n    pass\n" % i for i in range(codegraph.MAX_NAMES + 5))
         got = codegraph.analyze("x.py", text)
-        self.assertEqual(len(got["defs"]), codegraph.MAX_DEFS + 5)  # the rest are listed by name only
-        self.assertEqual([d[3] for d in got["defs"][codegraph.MAX_DEFS:]], [""] * 5)
-        self.assertEqual(got["defs_total"], codegraph.MAX_DEFS + 5)
+        self.assertEqual(len(got["defs"]), codegraph.MAX_NAMES)
+        self.assertEqual(got["defs_total"], codegraph.MAX_NAMES + 5)
+
+    def test_every_listed_def_has_a_summary(self):
+        text = "".join("def f%d():\n    pass\n" % i for i in range(250))
+        got = codegraph.analyze("x.py", text)
+        self.assertEqual([d for d in got["defs"] if not d[3]], [])
 
     def test_imports_resolve_the_three_forms_to_tracked_files(self):
         self.assertEqual(self.files["app.py"]["imports"], ["pkg/core.py", "pkg/util.py"])
@@ -150,9 +154,9 @@ class CodeMapV2Tests(unittest.TestCase):
         self.assertEqual(codegraph.flow(files, set())["edges"], {"a": {"b": 2}})
 
     def test_syntax_error_and_secret_name_leave_empty_fields_and_do_not_fail(self):
-        for rel in ("broken.py", "api_secret.py"):
+        for rel, purpose in (("broken.py", None), ("api_secret.py", codemap.HIDDEN_PURPOSE)):
             one = self.files[rel]
-            self.assertEqual((one["defs"], one["imports"], one["purpose"]), ([], [], None))
+            self.assertEqual((one["defs"], one["imports"], one["purpose"]), ([], [], purpose))
         self.assertNotIn("api_secret.py", self.files["pkg/core.py"]["imported_by"])
 
     def test_two_builds_are_equal_apart_from_made(self):

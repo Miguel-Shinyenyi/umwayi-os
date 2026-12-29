@@ -86,6 +86,7 @@ layout, language or list of any one project.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import posixpath
@@ -104,6 +105,9 @@ VERSION = 2
 READ_VERSIONS = (1, 2)
 MAX_BYTES = 1_000_000
 TEXT_PURPOSE_MAX = 200_000  # a larger non Python file gets no purpose line
+HIDDEN_PURPOSE = "not read by the map (guard, secret or protected file)"  # purpose of a Python file the scan never reads
+_MEMO: dict = {}  # (path, mtime_ns, size) -> (analysis, line count) of a non test Python file; a file that did not change is not read or parsed again
+_MEMO_MAX = 6000
 MAX_TESTS = 12
 OUT_DIR = "." + "umwayi"
 OUT_NAME = "code-map.json"
@@ -446,16 +450,30 @@ def build(root, test_map=None, max_tests=MAX_TESTS, phases=None) -> dict:
     texts: dict = {}
     analysed: dict = {}
     purposes: dict = {}
+    hidden: set = set()
     for rel in rels:
         path = base / rel
         try:
-            size = path.stat().st_size
+            info = path.stat()
+            size = info.st_size
         except OSError:
             skipped.append({"path": rel, "why": WHY_UNREADABLE})
             continue
         if size > MAX_BYTES:
             skipped.append({"path": rel, "why": WHY_TOO_LARGE})
             continue
+        memo_key = None
+        if _lang(rel) == "py" and not _is_test(rel):
+            memo_key = (os.fspath(path), info.st_mtime_ns, size)
+            seen = _MEMO.get(memo_key)
+            if seen is not None:  # one pass: a file with the same path, mtime and size is not read, decoded or parsed again
+                answer = _rules_answer(loaded, has_rules, builder, platform, base, rel)
+                if answer != "no" and not _never_rel(rel):
+                    analysed[rel] = copy.deepcopy(seen[0])
+                    files[rel] = {"path": rel, "lang": "py", "bytes": size, "lines": seen[1], "tests": [], "tests_total": 0,
+                                  "tests_how": HOW_NONE, "rules": answer}
+                    continue
+                memo_key = None
         try:
             data = fsutil.read_regular(path, MAX_BYTES)
         except (fsutil.TooBig, fsutil.NotRegular, OSError):
@@ -466,6 +484,7 @@ def build(root, test_map=None, max_tests=MAX_TESTS, phases=None) -> dict:
         except UnicodeDecodeError:
             skipped.append({"path": rel, "why": WHY_BINARY})
             continue
+        nlines = len(text.splitlines())
         if _is_test(rel):
             texts[rel] = text
         elif _lang(rel) != "py" and size <= TEXT_PURPOSE_MAX:
@@ -479,13 +498,17 @@ def build(root, test_map=None, max_tests=MAX_TESTS, phases=None) -> dict:
                 analysed[rel]["purpose"] = codegraph.text_purpose(text) or None  # no docstring: the first comment line
             if not analysed[rel]["purpose"] and not _is_test(rel) and analysed[rel]["defs"]:
                 analysed[rel]["purpose"] = "defines " + ", ".join(d[1] for d in analysed[rel]["defs"][:3])
-            if not analysed[rel]["purpose"] and not _is_test(rel) and analysed[rel]["defs"]:
-                analysed[rel]["purpose"] = "defines " + ", ".join(d[1] for d in analysed[rel]["defs"][:3])
+            if memo_key is not None:
+                if len(_MEMO) >= _MEMO_MAX:
+                    _MEMO.clear()
+                _MEMO[memo_key] = (analysed[rel], nlines)
+        elif _lang(rel) == "py":
+            hidden.add(rel)
         files[rel] = {
             "path": rel,
             "lang": _lang(rel),
             "bytes": size,
-            "lines": len(text.splitlines()),
+            "lines": nlines,
             "tests": [],
             "tests_total": 0,
             "tests_how": HOW_NONE,
@@ -548,14 +571,18 @@ def build(root, test_map=None, max_tests=MAX_TESTS, phases=None) -> dict:
             files[rel]["tests"] = capped
             files[rel]["tests_total"] = total
             files[rel]["tests_how"] = HOW_FOLDER
-    linked = codegraph.link(analysed, is_test)
+    linked = codegraph.link(analysed, is_test, hidden)
+    calls = codegraph.file_calls(analysed, is_test, linked)
+    ranks = codegraph.layers({r: {**files[r], **linked[r]} for r in analysed}, is_test)
     for rel, res in analysed.items():
         files[rel].update({"purpose": res["purpose"], "defs": res["defs"], "defs_total": res["defs_total"],
-                           "entry": res["entry"], **linked[rel]})
+                           "entry": res["entry"], **linked[rel], **calls.get(rel, {})})
+        if rel in ranks["layer"]:
+            files[rel]["layer"] = ranks["layer"][rel]
     for rel in files:
         if _lang(rel) == "py" and rel not in analysed:
-            files[rel].update({"purpose": None, "defs": [], "defs_total": 0, "entry": False, "imports": [],
-                               "imported_by": [], "tested_by": []})
+            files[rel].update({"purpose": HIDDEN_PURPOSE if rel in hidden else None, "defs": [], "defs_total": 0, "entry": False,
+                               "imports": [], "imported_by": [], "tested_by": [], **linked.get(rel, {})})
     for rel, said in purposes.items():
         files[rel]["purpose"] = said
     areas = [{"area": area, "files": [files[rel] for rel in sorted(rels)]} for area, rels in sorted(_by_area(files).items())]
@@ -568,7 +595,8 @@ def build(root, test_map=None, max_tests=MAX_TESTS, phases=None) -> dict:
         "skipped": skipped,
         "rules_file": has_rules,
         "log_index": codegraph.log_index(analysed),
-        "flow": {**codegraph.flow({r: files[r] for r in analysed}, is_test), "phases": codegraph.phases(analysed, _phase_table(phases))},
+        "flow": {**codegraph.flow({r: files[r] for r in analysed}, is_test), "phases": codegraph.phases(analysed, _phase_table(phases)),
+                 "order": {"layers": ranks["order"], "cycles": ranks["cycles"]}},
         "callgraph": codegraph.callgraph(analysed, is_test),
         "data_files": codegraph.data_files(analysed, is_test),
     }

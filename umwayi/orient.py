@@ -207,6 +207,29 @@ def _flow_edge_lines(flow):
     return out if len(out) > 1 else []
 
 
+ORDER_LAYERS = 24  # layers listed in the dependency flow of the orientation map
+ORDER_FILES = 6  # files named per layer there (the most imported first)
+
+
+def _flow_order_lines(flow):
+    """Q-1804: the dependency flow from the core upward, from the map's flow["order"]: `layer 0 (12 files): a.py, b.py`. Layer 0 is the
+    core (imports no other file of the project); a file imports only lower layers. [] for a map without it."""
+    order = flow.get("order") if isinstance(flow, dict) else None
+    rows = order.get("layers") if isinstance(order, dict) else None
+    if not isinstance(rows, list) or not rows:
+        return []
+    out = ["Dependency flow, core upward (layer 0 imports no other file; a file imports only lower layers):"]
+    for row in rows[:ORDER_LAYERS]:
+        if isinstance(row, dict) and isinstance(row.get("files"), list):
+            names = [f for f in row["files"] if isinstance(f, str)][:ORDER_FILES]
+            total = _num(row.get("total")) or len(names)
+            more = " and %d more" % (total - len(names)) if total > len(names) else ""
+            out.append("  layer %s (%d files): %s%s" % (row.get("layer"), total, ", ".join(names), more))
+    if len(rows) > ORDER_LAYERS:
+        out.append("  and %d more layers" % (len(rows) - ORDER_LAYERS))
+    return out if len(out) > 1 else []
+
+
 def _map_text(root, build_map, limit):
     data = _record(root, build_map)
     if data is None:
@@ -222,6 +245,8 @@ def _map_text(root, build_map, limit):
         lines.append("Run phases in order (file, def):")
         lines.extend("  " + t for t in codemap.codegraph.phase_lines(rows))
     lines.extend(_flow_edge_lines(flow))
+    if int(limit) >= MAP_CAP // 2:  # a small block (a replan) keeps its room for the areas
+        lines.extend(_flow_order_lines(flow))
     for area in areas[:MAX_AREAS]:
         files = [f for f in area["files"] if isinstance(f, dict)]
         lines.append("%s | %d files | %d lines" % (area.get("area"), len(files), sum(_num(f.get("lines")) for f in files)))
