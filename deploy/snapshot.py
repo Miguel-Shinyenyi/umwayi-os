@@ -1,4 +1,6 @@
-"""A project's home, kept between containers (G-0256 T-03): numbered snapshots on a volume.
+"""Keeps a project's home as numbered, checksummed snapshots on a volume, and restores the newest good one when a fresh container starts.
+
+A project's home, kept between containers (G-0256 T-03): numbered snapshots on a volume.
 
 The work happens on the container's own disk, where file locks behave as on any Linux. The volume holds whole snapshots
 of the project's home, as a database keeps a checkpoint: each one is written under a temporary name, flushed, checked

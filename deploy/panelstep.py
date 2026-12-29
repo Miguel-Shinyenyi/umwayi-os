@@ -1,4 +1,6 @@
-"""The panel's steps that act (G-0256, plan part B, P-02 and P-05 to P-08). Each one stops at the first thing that is not
+"""Runs the panel's acting steps from the command line: draw the roles of a task, merge a pull request, and plan or answer for a goal, stopping at the first fault.
+
+The panel's steps that act (G-0256, plan part B, P-02 and P-05 to P-08). Each one stops at the first thing that is not
 exactly right, and says which.
 
     python3 -m deploy.panelstep draw ROOT GOAL TASK --panel A B C [D E F] [--seed HEX]

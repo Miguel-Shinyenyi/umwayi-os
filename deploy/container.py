@@ -1,4 +1,6 @@
-"""What one container does for one project (G-0256 T-03): the steps around the driver, as root. No `modal` here, so it
+"""Runs the steps of one container for one project: take the lease, restore the snapshot, run the driver as the project's user, save a snapshot, release the lease.
+
+What one container does for one project (G-0256 T-03): the steps around the driver, as root. No `modal` here, so it
 is tested as it is; `modal_projects.py` only gives it the Volume's folder and the Volume's commit and reload.
 
 In order: take the project's lease (a second container for the same project does nothing); unpack the newest good

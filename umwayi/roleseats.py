@@ -1,4 +1,6 @@
-"""G-0447 (owner, 2026-12-22: "include cursor grok and hermes, every helper that is on by default should be in use in all role
+"""Draws which helper and agent takes each builder, tester, guide and judge seat, by who held that kind of seat longest ago and who is free.
+
+G-0447 (owner, 2026-12-22: "include cursor grok and hermes, every helper that is on by default should be in use in all role
 rotations"). The builder, tester and guide seats are drawn like the judge seats of G-0446: every eligible helper takes part and each
 draw seats the one that held THAT KIND of seat longest ago (never seated first). Pure reads of the project's agent list and the
 role record (`umwayi/rolerotation.py`); this module starts no program.
@@ -1147,6 +1149,13 @@ _DRAINING = threading.Event()
 _STANDBY_SAID: set = set()  # (root, task, helper) said in this process
 _NEED_MEMO: dict = {}  # root -> (monotonic time, answer): the goal records are read at most once in 3 seconds
 NEED_MEMO_S = 3.0
+# N39 (audit of e56: a stale in-review task kept the hold on for a whole run). A hold is a lease that must be renewed: it lasts one slice with
+# the same judges waited for, then it expires, the way a Kubernetes Lease holder is dropped when its renewTime is not renewed. The slice is
+# `gapfeed.DEFAULT_SLICE_S` (the e2e slice, 2600 s; a test pins the two together). A new vote wanted (another plan or task) renews it.
+STANDBY_MAX_S = 2600
+LINE_STANDBY_END = "Draw: the judge hold ends: no vote came in %d s, so the held helper is free for builders again."
+_HOLD: dict = {}  # root -> (what is waited for, monotonic time it began): N39
+_RELEASED: dict = {}  # root -> the began time of the hold that ran out, said once in standby_lines
 
 
 def release_standby() -> None:
@@ -1154,17 +1163,38 @@ def release_standby() -> None:
     _DRAINING.set()
 
 
+def reset_standby() -> None:
+    """N39: a loop run begins: the drain flag, the hold clocks and the memo are cleared (`goalloop.run_loop`). Never raises."""
+    _DRAINING.clear()
+    _HOLD.clear()
+    _RELEASED.clear()
+    _NEED_MEMO.clear()
+
+
+def _wait_for(root, found):
+    """The tasks in `found` that have an open pull request now (the filter of `goal._in_review`: `goalpr.split_by_open_pr`). A list that cannot be
+    read, a repo that is not on GitHub or any fault keeps every task, so a fault never drops a vote that is wanted. Never raises."""
+    try:
+        from umwayi import goalpr, goalpush
+        repo = goalpush.origin_repo(root)
+        heads = goalpr.open_heads(repo) if repo else None
+        return goalpr.split_by_open_pr(root, found, heads)[0]
+    except Exception:  # noqa: BLE001
+        return list(found)
+
+
 def standby_need(root) -> tuple:
     """(needed, author agents): True when a judge vote is wanted now, that is a plan of a goal waits for the panel (its guide is the author) or a
-    task of a goal is in review (its builder is the author). Reads the goal records only. A record that cannot be read gives (False, empty): no
-    hold, so a fault never keeps a builder back."""
+    task of a goal is in review with a pull request open now (its builder is the author; N39: the filter of `goal._in_review`). It turns False after
+    `STANDBY_MAX_S` with the same votes waited for. Reads the goal records only. A record that cannot be read gives (False, empty): no hold, so a
+    fault never keeps a builder back."""
     try:
         t = time.monotonic()
         memo = _NEED_MEMO.get(str(root))
         if memo is not None and t - memo[0] < NEED_MEMO_S:
             return memo[1]
         from umwayi import goalstate as gs
-        need, authors = False, set()
+        plans, authors, found = set(), set(), []
         for goal in gs.list_goals(root):
             try:
                 g = gs.read_goal(root, goal)
@@ -1174,18 +1204,34 @@ def standby_need(root) -> tuple:
                 continue
             plan = g.get("plan")
             if plan is not None and plan.get("answer") is None and not g.get("approved") and not g.get("refused"):
-                need = True
+                plans.add(goal)
                 if g.get("guide"):
                     authors.add(g["guide"])
             for task in gs.list_tasks(root, goal):
                 try:
                     if gs.read_task(root, goal, task)["state"] == "in review":
-                        need = True
-                        authors.add(gs.builder_of(root, goal, task))
+                        found.append((goal, task))
                 except UmwayiError:
                     continue
+        kept = _wait_for(root, found) if found else []
+        for goal, task in kept:
+            authors.add(gs.builder_of(root, goal, task))
+        need = bool(plans or kept)
+        key = str(root)
+        if need:
+            what = (frozenset(plans), frozenset(kept))
+            began = _HOLD.get(key)
+            if began is None or began[0] != what:
+                began = _HOLD[key] = (what, t)
+                _RELEASED.pop(key, None)
+            if t - began[1] >= STANDBY_MAX_S:
+                _RELEASED[key] = began[1]
+                need, authors = False, set()
+        else:
+            _HOLD.pop(key, None)
+            _RELEASED.pop(key, None)
         got = (need, {a for a in authors if a})
-        _NEED_MEMO[str(root)] = (t, got)
+        _NEED_MEMO[key] = (t, got)
         return got
     except Exception:  # noqa: BLE001
         return False, set()
@@ -1247,6 +1293,13 @@ def standby_lines(root, task, environ=None, now=None) -> list:
     label of the task (or of the plan) the draw is for. Never raises."""
     try:
         held = standby_helpers(root, environ, now)
+        began = _RELEASED.get(str(root))
+        if not held and began is not None:
+            key = (str(root), "end", began)
+            if key in _STANDBY_SAID:
+                return []
+            _STANDBY_SAID.add(key)
+            return [LINE_STANDBY_END % STANDBY_MAX_S]
         if not held:
             return []
         from umwayi import agents

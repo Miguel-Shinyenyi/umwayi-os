@@ -3509,14 +3509,15 @@ def first_redraw_say(goal, task, role, name, new) -> bool:
 LINE_KEPT_NO = "Goal %s task %s: the kept branch is not published as already satisfied (cause: %s; value: %s)."  # Q-1914
 _SAID_KEPT = set()  # Q-1914: (goal, task, cause) keys whose line was said in this process
 LINE_START_REDRAW = "Draw at start: the %s of goal %s task %s is %s; the one drawn at the plan's approval (%s) is not free now (cause: %s)."  # Q-1912, Q-1923
-START_CAUSES = ("limit", "bench", "off", "probe", "timeout", "refused_rule", "not_free")  # Q-1923: the fixed cause words of the line
+START_CAUSES = ("limit", "bench", "off", "probe", "timeout", "refused_rule", "standby", "not_free")  # Q-1923, N39: the fixed cause words of the line
 
 
 def start_cause(root, kind, name, now, held=(), size=None, other=None):
     """Q-1923: why the agent `name` is not free for a `kind` seat at the start of a task: one of START_CAUSES, the first that applies, in the order
     `roleseats.eligible` reads them. limit (out for the day or its platform at a usage limit), bench (a readiness or cooling mark, a guide not
     proven, a route pause, a failed judge probe), off (its CLI is switched off), probe (its CLI does not work), timeout (the task is longer than
-    its timeout), refused_rule (the data rule keeps the user's text from it), not_free (held by another role of the task, or no cause found).
+    its timeout), refused_rule (the data rule keeps the user's text from it), standby (its helper is held back from the builder draw for a judge seat,
+    `roleseats.standby_helpers`), not_free (held by another role of the task, or no cause found).
     Reads only. Never raises."""
     try:
         from umwayi import clienable, datarule, probecount, roleseats, routetable
@@ -3539,6 +3540,8 @@ def start_cause(root, kind, name, now, held=(), size=None, other=None):
             return "timeout"
         if not datarule.reads_user_text(root, name):
             return "refused_rule"
+        if kind == "builder" and mine.platform in roleseats.standby_helpers(root, now=now):
+            return "standby"
     except Exception:  # noqa: BLE001  a cause word never stops a start
         pass
     return "not_free"

@@ -1,4 +1,6 @@
-"""One goal pull request for a combined goal (muse try 6, step 18, Q-0604).
+"""Builds one pull request for a whole goal by merging its task branches in task order into a goal branch, when the owner's rules ask for it.
+
+One goal pull request for a combined goal (muse try 6, step 18, Q-0604).
 
 A goal is combined only when the owner's autonomy.yaml holds
 `pr_per_goal: true` and the approval covers two or more tasks: its record
