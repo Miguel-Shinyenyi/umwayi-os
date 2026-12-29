@@ -137,6 +137,7 @@ CI_SAY_S = 120  # Q-1830 (E49-24): the wait for checks says one progress line th
 CI_POLL_S = 30  # G-0686c (R3-07): the wait between two looks at the checks of a pull request the panel waits for
 CI_WAIT_MAX_S = 600  # G-0686c: the longest the panel waits for the checks of one pull request in one look
 CI_LOOK_S = 5  # N-07 (Q-1874): inside a wait for checks, the look for an answer or a plan that waits, this often (the checks are polled every CI_POLL_S)
+READY_RESERVE_SHARE = 0.25  # N30 (Q-1928): the ready wait of the slice end takes at most this share of the reserve (review wait and panel steps)
 CI_WAIT_MARGIN_S = 60  # G-0686c: the panel stops waiting for checks this long before the slice ends, so the merge step still has time
 BUILD_MIN_S = 420  # G-0615: the loop's MIN_BUILD_START_S (umwayi/goalloop.py): fewer seconds left and no build starts. G-0694a: 900 before; the loop measures its own runs from here
 LEFT_ENV = "UMWAYI_LOOP_LEFT_S"  # G-0501: umwayi/goalloop.py reads it: the seconds left before the loop's deadline when the loop starts
@@ -4571,6 +4572,9 @@ class Driver:
                 return 0
             from umwayi import goalloop
             wait_s = goalloop.READY_END_WAIT_S
+            reserve_s = getattr(self, "_reserve_s", 0)
+            if isinstance(reserve_s, (int, float)) and reserve_s > 0:
+                wait_s = min(wait_s, int(reserve_s * READY_RESERVE_SHARE))  # N30 (Q-1928): never the whole reserve
             left = self.deadline_left()
             if left is not None:
                 wait_s = max(0, min(wait_s, left - CI_WAIT_MARGIN_S))
@@ -4590,8 +4594,12 @@ class Driver:
             if publish is None:
                 from umwayi import goal as gl, goalloop
                 ctx = gl.make_ctx(self.root, out=self.out, err=self.out, now=int(self.now()))
-                return goalloop.publish_next(ctx, number)
-            return publish(number)
+                opened = goalloop.publish_next(ctx, number)
+            else:
+                opened = publish(number)
+            if opened:
+                self.ready_at_slice_end()  # N30 (Q-1927): the draft just opened here is marked ready by the same step, once, with the same cap
+            return opened
         except Exception:  # noqa: BLE001
             return None
 

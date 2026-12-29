@@ -1283,7 +1283,7 @@ def push_goal(root, goal: str, tip: str, task: str, *, when: str, run=None, push
         return False
 
 
-def mark_goal_ready(root, goal: str, number: int, repo: str, *, when: str) -> str:
+def mark_goal_ready(root, goal: str, number: int, repo: str, *, when: str, pr_view=None) -> str:
     """Mark the draft pull request of a combined goal ready, once, so CI
     starts: the task's `mark_ready` for the goal branch. One word, as there:
     `marked`, or `kill`, `name`, `state`, `local`, `tried`, `waits`, `no`,
@@ -1315,7 +1315,7 @@ def mark_goal_ready(root, goal: str, number: int, repo: str, *, when: str) -> st
         return "local"
     if goalpr.ready_tried(root, goal, task, number):
         return "tried"
-    if not goalpr.idle_draft(repo, number, name):
+    if not goalpr.idle_draft(repo, number, name, view=pr_view):
         return "waits"
     try:
         answer = goalpublish.decide(root, goalpublish.action(goal, task, repo, name), when,
