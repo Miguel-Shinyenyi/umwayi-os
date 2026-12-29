@@ -33,16 +33,19 @@ class QuietWindow(unittest.TestCase):
     def test_three_refusals_then_sixty_seconds_of_quiet_end_the_run(self):
         why, t, run = drive_watch(refusals_until(20))
         self.assertEqual(why, "refused_again")
-        self.assertGreaterEqual(t, 20 + gr.REFUSAL_QUIET_S)  # 60 s after the last refusal, not before
+        # N-28: the three refusals are seen at second 15 and 30; the time bound ends the run 60 s after the first (second 75), the quiet window would at 90
+        self.assertGreaterEqual(t, 15 + gr.REFUSAL_QUIET_S)
         self.assertLessEqual(t, 20 + gr.REFUSAL_QUIET_S + 2 * gr.REFUSAL_POLL_S)
         self.assertEqual(run.refused_again[:2], ("tool_shell (git) by rule none", 3))
 
-    def test_a_refusal_inside_the_window_moves_the_window_on(self):
-        rows = lambda now: [entry() for _ in range(3 + (1 if now >= 70 else 0))]  # the fourth refusal comes at second 70
+    def test_a_refusal_inside_the_window_moves_the_quiet_window_on(self):
+        # N-28: the quiet window alone is moved on by the fourth refusal (second 70); the time bound, which the new refusal does not reset, ends it first
+        self.assertFalse(gr.refusal_quiet_over(70, [("start", 0)], 100))
+        rows = lambda now: [entry() for _ in range(3 + (1 if now >= 70 else 0))]
         why, t, run = drive_watch(rows)
         self.assertEqual(why, "refused_again")
-        self.assertGreaterEqual(t, 70 + gr.REFUSAL_QUIET_S)
-        self.assertEqual(run.refused_again[1], 4)
+        self.assertLessEqual(t, 15 + gr.REFUSAL_QUIET_S + gr.REFUSAL_POLL_S)
+        self.assertEqual(run.refused_again[3][0], "span")
 
     def test_a_run_that_changes_a_file_keeps_going(self):
         ticks = []
@@ -50,10 +53,12 @@ class QuietWindow(unittest.TestCase):
         self.assertIsNone(why)  # the fingerprint changes at each read: progress
         self.assertGreater(t, 600)
 
-    def test_a_run_that_prints_new_output_keeps_going(self):
-        why, t, _run = drive_watch(refusals_until(20), lines_at=lambda now: int(now // 20))
-        self.assertIsNone(why)
-        self.assertGreater(t, 600)
+    def test_a_run_that_prints_new_output_is_ended_by_the_time_bound_not_the_quiet_window(self):
+        # N-28 (Q-1925): the quiet window alone is reset by output (the audit's defect); the time bound counts no output as progress
+        why, t, run = drive_watch(refusals_until(20), lines_at=lambda now: int(now // 20))
+        self.assertEqual(why, "refused_again")
+        self.assertLess(t, 120)
+        self.assertEqual(run.refused_again[3][0], "span")
 
     def test_progress_before_the_last_refusal_does_not_hold_the_run(self):
         self.assertTrue(gr.refusal_quiet_over(20, [("start", 0), ("progress", 10), ("output", 20)], 80))
@@ -75,8 +80,8 @@ class AfterTheStop(unittest.TestCase):
         res = NS(why="refused_again", over=False, unchecked=0, reader=None, code=-15, guard=(), broker_lost=None)
         gr._Run.after_stop(stub, "builder", res)
         self.assertEqual(len(said), 1, said)
-        self.assertEqual(said[0], "Goal G-0001 task T-01: the builder run was ended early: the call tool_shell (git) by rule none was refused 3 times, and 60 s "
-                                  "passed after the last refusal with no changed file and no new output, so the run is not left to its cap.")
+        self.assertEqual(said[0], "Goal G-0001 task T-01: the builder run was ended early: the call tool_shell (git) by rule none was refused 3 times, and "
+                                  "the quiet window ended it: 60 s passed after the last refusal with no changed file and no new output, so the run is not left to its cap.")
 
     def stub(self, finished):
         return NS(blocked={"rule": "none", "answer": "Ask me first", "type": "tool_shell", "command": "git"}, goal="G", task="T", worktree="w", root="r",
