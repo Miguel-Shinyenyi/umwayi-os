@@ -1135,6 +1135,27 @@ def stale_rounds(root, row_id, sig, now, psig=None) -> int:
 LEASE_S = 2 * ROUNDS_BEFORE_PARK * ROUND_S  # G-0681c: a row that shows no work for this long is parked whatever else changed (a lease: the holder must renew it)
 
 
+LINE_WAITS = "Gap rows wait with no count: %s of %s is in review, so the loop waits for its checks or for the one pull request slot, not for a gap row. No pass is counted against the rows meanwhile."
+
+
+def stale_wait(root, row_id, now) -> None:
+    """N25 (Q-1910 task A, e2e55: Q-M0627, Q-M0628, Q-M0592 parked `gap_goal_halted` after about 10 minutes over 8 passes while the run only waited for CI
+    of its own pull request): a pass in which the loop waits on a pull request's checks is no pass of no progress. The record of the row is moved
+    to now: the time since its last count is not counted, as a work queue does not count a delivery that the consumer holds for an external reply
+    (SQS visibility timeout). A row with no record keeps none. Never raises."""
+    try:
+        path = Path(root) / STALE_FILE
+        data = json.loads(fsutil.read_regular(path, MAX_FILE + 1).decode("utf-8"))
+        old = data.get(row_id) if isinstance(data, dict) else None
+        if not isinstance(old, dict) or not all(_whole(old.get(k)) for k in ("born", "last", "plast")):
+            return
+        gap = max(0, int(now) - max(old["last"], old["plast"]))
+        old.update(born=old["born"] + gap, last=int(now), plast=int(now))
+        fsutil.atomic_write(path, (json.dumps(data, sort_keys=True) + "\n").encode("utf-8"), mode=0o600)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def stale_clear(root, row_id) -> None:
     """G-0681c: forget the record of a row that works (a goal of it waits, runs or is merged), so its lease starts again when it stalls. Never raises."""
     try:
