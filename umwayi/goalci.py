@@ -321,7 +321,7 @@ def note_closed_without_merge(ctx, say, repo, mine, open_now):
                     goallog.Writer(gs.events_path(ctx.root, goal, task), lambda: ctx.now).open().append(
                         goallog.PR_CLOSED_KIND, {"pr": number})
                 gs.change_state(ctx.root, goal, task, "needs owner", "pr_closed", when=ctx.when, now=ctx.now,
-                                fix_try=True)
+                                fix_try=True, facts=[("cause", {"word": "pull_request_closed"})])  # N-40: the cause word, so the panel step reads it
         except (UmwayiError, OSError, ValueError):
             left.append((goal, task, number, branch))
             continue

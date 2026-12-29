@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-29 | 610 | N40 (e2e50, PR 595). A task parked as pr_closed is closed as merged when main has its files, else handed to goal creation as a gap row, in shadow mode. One line per task. | test_n40_closed_pr_parked (7): 5 fail on a git archive copy of HEAD, all pass now; gap, owner and shadow modules pass. |
 | 2026-12-29 | 610 | N38 (e2e57). A task in review counts as a wait for gap rows only while a pull request of it is open now. No open pull request: the pass counts and one line says so. | test_n38_in_review_needs_pr (6): 2 fail on a git archive copy of HEAD, all pass now; the gap and wait modules pass. |
 | 2026-12-29 | 610 | E56 (Q-1933). The builder draw holds one judge-capable helper back while a plan or pull request needs judges; released with no need or a drain. One log line per task and helper. | test_n37_standby_judge_seat (18) fails on a git archive copy of HEAD, passes now; pinning modules pass. |
 | 2026-12-29 | 609 | E56 (Q-1934, Q-1935). A usage pause tries the swap to another helper every 60 s and holds no file line (pause marker, goalfiles.lets_go). The nearby base run runs only the failing modules. | test_n36_usage_pause_nearby_base (6) errors or fails on a git archive copy of HEAD, passes now; pinning modules pass. |
