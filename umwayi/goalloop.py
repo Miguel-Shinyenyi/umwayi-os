@@ -1881,13 +1881,26 @@ def _release_uncounted(ctx, st, key, g, t, before, ran=None):
         return
 
 
-LINE_SLOT_WAIT = ("Loop: the fix try of goal {g} task {t} waits: its builder already said the task is satisfied, its branch holds the work, and pull request "
-                  "#{n} holds the one pull request slot. No builder runs for it now (it would find the same and cost about 100 UU). It goes on when the slot is free.")  # N-26 (Q-1909)
+LINE_SLOT_WAIT = ("Loop: the fix try of goal {g} task {t} waits: its builder already said the task is satisfied, its branch holds the work, and {why}. "
+                  "No builder runs for it now (it would find the same and cost about 100 UU). It goes on when a slot is free.")  # N-26 (Q-1909), N-27: {why} is true for the limit in use
+SLOT_WHY_ONE = "pull request #{n} holds the one pull request slot"
+SLOT_WHY_MANY = "{open} pull requests are open and the limit is {limit} (first #{n})"
+SLOT_WHY_GOAL = "pull request #{n} of the same goal is open and its tasks go in order ({open} open, limit {limit})"
+
+
+def slot_wait_why(holder, reason, n_open, limit) -> str:
+    """N-27: the words after `and` in LINE_SLOT_WAIT, true for the limit in use (`goalpr.open_limit`). With a limit of 1 any open pull request holds the slot; with
+    more, the count and the limit are named, because 1 open of 4 holds nothing back unless it is of the same goal. Pure."""
+    if limit <= 1:
+        return SLOT_WHY_ONE.format(n=holder)
+    if reason == "goal":
+        return SLOT_WHY_GOAL.format(n=holder, open=n_open, limit=limit)
+    return SLOT_WHY_MANY.format(n=holder, open=n_open, limit=limit)
 
 
 def _slot_wait_holder(ctx, g, t):
-    """N-26 (Q-1909, e2e55 G-M0207 T-01: four already_done builder runs, 100 UU each, while the own PR 606 held the one slot). The number of the
-    open pull request that holds the slot when this failed task should wait for it, else None. It waits only when a builder already said the
+    """N-26 (Q-1909, e2e55 G-M0207 T-01: four already_done builder runs, 100 UU each, while the own PR 606 held the one slot). (the number of the
+    open pull request that holds the slot, the reason word of `goalpr.slot`, the open pull requests counted, the limit) when this failed task should wait for it, else None. It waits only when a builder already said the
     task is satisfied (a logged free restart of the cause already_done), its branch exists and holds a tip past the base, and no pull request
     slot is free for it. A Kubernetes Job is not run again while it has finished and its output cannot be taken yet. Reads only; never raises, a
     doubt gives None and the try starts as before."""
@@ -1910,9 +1923,11 @@ def _slot_wait_holder(ctx, g, t):
             return None
         busy, outside = split
         own = goalpr.own_number(ctx.root, g, t["id"])
-        free, holder, _why = goalpr.slot(ctx.root, repo, g, own=() if own is None else (own,), busy=busy,
-                                         outside=outside if own is None or own not in busy else ())
-        return holder if free is False and holder else None
+        free, holder, why = goalpr.slot(ctx.root, repo, g, own=() if own is None else (own,), busy=busy,
+                                        outside=outside if own is None or own not in busy else ())
+        if free is False and holder:
+            return holder, why, len(busy) + len(outside), goalpr.open_limit(ctx.root)  # N-27: the line names the count and the limit it measured
+        return None
     except Exception:  # noqa: BLE001  a doubt starts the try, as before
         return None
 
@@ -1982,7 +1997,7 @@ def _retry_failed_claimed(ctx, goal, st, claims):
                 waits_for = _slot_wait_holder(ctx, g, t)
                 if waits_for:  # N-26 (Q-1909): no builder run while the branch holds the work and only the pull request slot is busy
                     st.nostart.add((g, t["id"]))
-                    st.note_once(ctx, ("slot_wait", g, t["id"]), LINE_SLOT_WAIT.format(g=g, t=t["id"], n=waits_for))
+                    st.note_once(ctx, ("slot_wait", g, t["id"]), LINE_SLOT_WAIT.format(g=g, t=t["id"], why=slot_wait_why(*waits_for)))
                     if goal == ALL:
                         continue
                     st.idle = True  # a loop of one goal waits and does not end on the failed task

@@ -929,11 +929,20 @@ def park_stale_rows(ctx) -> list:
         order = sorted((r for r in gaps if states[r.id] is not None), key=lambda r: -gapfeed.blocked_by(ctx.root, r.title))  # the pick order of `_next_row`
         front = {r.id for r in order[:gapfeed.DELIVER_WINDOW]}
         waiting = _in_review(ctx)
+        if not waiting:
+            gapfeed.wait_clear(ctx.root)  # N-27: the next wait starts its cap again
         if waiting and front:
             key = tuple(waiting)
-            if _WAIT_SAID.get(str(ctx.root)) != key:
+            over, minutes = gapfeed.wait_over(ctx.root, [list(w) for w in waiting], ctx.now)
+            names = ", ".join(f"{g} {t}" for g, t in waiting[:3])
+            if over:  # N-27: the wait is over its cap: it counts for no row from now, one line says so for the wait
+                waiting = []
+                if _WAIT_SAID.get(str(ctx.root)) != ("cap",) + key:
+                    _WAIT_SAID[str(ctx.root)] = ("cap",) + key
+                    ctx.say(gapfeed.LINE_WAIT_CAP % (names, len(key), minutes, gapfeed.WAIT_CAP_S // 60))
+            elif _WAIT_SAID.get(str(ctx.root)) != key:
                 _WAIT_SAID[str(ctx.root)] = key
-                ctx.say(gapfeed.LINE_WAITS % (", ".join(f"{g} {t}" for g, t in waiting[:3]), len(waiting)))
+                ctx.say(gapfeed.LINE_WAITS % (names, len(waiting)))
         for row in gaps:
             state = states[row.id]
             if state is None:

@@ -1,7 +1,10 @@
 """G-0681a (e2e33: eight task worktrees blocked every fix try and plan, one cleanup gave back one tree, a panel yes on a leftover
 added 120 UU and the rerun died after 10 s). Real git in a planted temp root, fakes for the rest. Reproduced first: the old
 `reclaim_worktrees` frees only clean trees at the branch tip, so every case below it leaves the cap met."""
+import atexit
 import os
+import shutil
+import tempfile
 import unittest
 from unittest import mock
 
@@ -9,6 +12,9 @@ from tests.goal import runsupport as rs
 from tests.goal import test_worktree_cleanup as wc
 from umwayi import goal as gl, goalgit as gg, goalrun as gr, goalstate as gs
 from umwayi.goalloop import ALL  # noqa: F401  (the loop module imports; its fix start is read below)
+
+TMP_ROOT = tempfile.mkdtemp(prefix="g0681a-")  # N-27: a real root, so no run history or lock file lands in the current folder
+atexit.register(shutil.rmtree, TMP_ROOT, True)
 
 
 class JamCase(wc.CleanupCase):
@@ -204,7 +210,7 @@ class LoopBackoffTests(unittest.TestCase):
     def run_loop(self, full, freed):
         from umwayi import goalloop as lp
         said, notes = [], []
-        ctx = mock.Mock(root="r")
+        ctx = mock.Mock(root=TMP_ROOT)
         ctx.say = said.append
         st = mock.Mock(held=set(), busy={}, passes=1, idle=False)
         st.note = lambda c, line: notes.append(line)
@@ -239,7 +245,7 @@ class RowsOfCycleEightTests(unittest.TestCase):
     def test_rb02_a_goal_at_the_fix_cap_gets_no_fix_try(self):
         # RB-02: halted means a failed task; the fix try is its remedy, so a halted goal with tries left is tried. At the cap it is not.
         from umwayi import goalfix, goalloop as lp
-        ctx = mock.Mock(root="r")
+        ctx = mock.Mock(root=TMP_ROOT)
         st = mock.Mock(held=set(), busy={}, passes=1, idle=False)
         task = {"id": "T-01", "state": "failed"}
         with mock.patch.object(lp, "_tasks_of_open_goal", return_value=[task]), mock.patch.object(lp, "_holds_pull_request", return_value=None), \
@@ -286,7 +292,7 @@ class RowsOfCycleEightTests(unittest.TestCase):
         with mock.patch.object(lp.gs, "list_goals", return_value=["G-0001"]), mock.patch.object(lp.gs, "read_goal", return_value={"stopped": False, "approved": True}), \
                 mock.patch.object(lp.gs, "list_tasks", return_value=list(tasks)), mock.patch.object(lp.gs, "read_task", side_effect=lambda r, g, t: tasks[t]), \
                 mock.patch.object(lp.gl, "handled_gap", return_value=None), mock.patch.object(lp.gl, "waiting_gap", return_value=None):
-            self.assertEqual(lp.needs_causes(mock.Mock(root="r")), ({"leftover": 2, "ask": 1}, 0))
+            self.assertEqual(lp.needs_causes(mock.Mock(root=TMP_ROOT)), ({"leftover": 2, "ask": 1}, 0))
 
     def test_rb09_waiting_for_a_merge_is_said_only_when_a_merge_is_waited_for(self):
         from umwayi import goalloop as lp
@@ -298,7 +304,7 @@ class RowsOfCycleEightTests(unittest.TestCase):
 
     def test_rb10_unrelated_goals_start_together_and_the_blocked_head_does_not_hold_them(self):
         from umwayi import goalloop as lp
-        ctx = mock.Mock(root="r")
+        ctx = mock.Mock(root=TMP_ROOT)
         st = mock.Mock(skipped=set())
         picks = iter([("G-0001", "T-01"), ("G-0002", "T-01"), None])
         blocked = {"G-0001": "files"}

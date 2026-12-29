@@ -9,6 +9,8 @@ the refusals of this run and ends the run early when one call was refused REFUSA
 `repeated_refusal` and `_Run.watch` run on fake logbook entries and a fake child."""
 from __future__ import annotations
 
+import shutil
+import tempfile
 import threading
 import unittest
 from types import SimpleNamespace as NS
@@ -20,9 +22,13 @@ FREE = {"kind": "free_restart", "data": {"cause": "already_done", "n": 1}}
 
 
 class SlotWait(unittest.TestCase):
+    def setUp(self):  # N-27: a real root in a temporary folder, so no run history or lock file lands in the current folder
+        self.root = tempfile.mkdtemp(prefix="n26-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+
     def run_loop(self, events, busy, task=None):
         said = []
-        ctx = mock.Mock(root="r")
+        ctx = mock.Mock(root=self.root)
         ctx.say = said.append
         st = mock.Mock(held=set(), busy={}, passes=1, idle=False, nostart=set())
         st.note = lambda c, line: said.append(line)
@@ -47,6 +53,7 @@ class SlotWait(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertEqual(lines[0][0], lines[1][0], "the key is the same, so the loop says it once per slice")
         self.assertIn("pull request #606 holds the one pull request slot", lines[0][1])
+        self.assertIn("a slot is free", lines[0][1])  # N-27: the line ends with the plain wait
         self.assertIn(("G-0001", "T-01"), st.nostart)
 
     def test_a_free_slot_starts_the_try(self):
@@ -65,7 +72,7 @@ class SlotWait(unittest.TestCase):
 
     def test_a_slot_that_cannot_be_read_starts_the_try(self):
         said = []
-        ctx = mock.Mock(root="r")
+        ctx = mock.Mock(root=self.root)
         record = {"id": "T-01", "state": "failed", "branch": "umwayi/G-0001-T-01", "base": "a" * 40, "tip": "b" * 40}
         with mock.patch.object(lp.gl, "_events", return_value=([FREE], None)), mock.patch.object(lp.goalpush, "origin_repo", return_value="o/r"), \
                 mock.patch("umwayi.goalgit.run_git", return_value=NS(ok=True)), mock.patch.object(lp.goalpr, "open_split", return_value=None):
@@ -114,30 +121,36 @@ class Clock:
         return "2026-12-29"
 
 
+def drive_watch(rows_at, fp_fn=None, end=600, lines_at=None):
+    """N-27: run the real `_Run.watch` of a builder on a fake clock and fake logbook rows; (why, seconds, the history of the watch's events)."""
+    clock = Clock()
+    run = gr._Run.__new__(gr._Run)
+    run.env, run.root, run.goal, run.task = clock, "r", "G-0001", "T-01"
+    proc = mock.Mock(pid=1)
+    proc.poll = lambda: 0 if clock.t > end else (-15 if run.__dict__.get("stopped") else None)
+    run.events = lambda: mock.MagicMock()
+    run.goal_stopped = lambda: False
+    run.sibling_ended = lambda: False
+    run.agy_builder = lambda: False
+    run.stop_child = lambda p: run.__dict__.update(stopped=True)
+    reader = mock.Mock(done=mock.Mock(wait=lambda t: True))
+    reader.queue.get_nowait.side_effect = __import__("queue").Empty
+    reader.take_counts = (lambda c: ((0, 0, 0), (0, 0, 0))) if lines_at is None else (lambda c: ((0, 0, 0), (lines_at(clock.t), 0, 0)))
+    with mock.patch.object(gr.logbook, "read_checked", side_effect=lambda root: rows_at(clock.t)), \
+            mock.patch.object(gr.logbook, "WritableWatch", return_value=mock.Mock(check=lambda *a: False)), \
+            mock.patch.object(gr.kill, "stopped", return_value=False), mock.patch.object(gr, "_time_up", return_value=False), \
+            mock.patch.object(gr.gw, "judge", return_value=None):
+        why = run.watch("builder", proc, reader, fp_fn, mark=0)
+    return why, clock.t, run
+
+
 class Watch(unittest.TestCase):
     def watch(self, rows_at):
-        clock = Clock()
-        run = gr._Run.__new__(gr._Run)
-        run.env, run.root, run.goal, run.task = clock, "r", "G-0001", "T-01"
-        proc = mock.Mock(pid=1)
-        proc.poll = lambda: 0 if clock.t > 600 else (-15 if run.__dict__.get("stopped") else None)
-        run.events = lambda: mock.MagicMock()
-        run.goal_stopped = lambda: False
-        run.sibling_ended = lambda: False
-        run.agy_builder = lambda: False
-        run.stop_child = lambda p: run.__dict__.update(stopped=True)
-        reader = mock.Mock(done=mock.Mock(wait=lambda t: True))
-        reader.queue.get_nowait.side_effect = __import__("queue").Empty
-        reader.take_counts = lambda c: ((0, 0, 0), (0, 0, 0))
-        with mock.patch.object(gr.logbook, "read_checked", side_effect=lambda root: rows_at(clock.t)), \
-                mock.patch.object(gr.logbook, "WritableWatch", return_value=mock.Mock(check=lambda *a: False)), \
-                mock.patch.object(gr.kill, "stopped", return_value=False), mock.patch.object(gr, "_time_up", return_value=False), \
-                mock.patch.object(gr.gw, "judge", return_value=None):
-            why = run.watch("builder", proc, reader, None, mark=0)
-        return why, clock.t
+        why, t, _run = drive_watch(rows_at)
+        return why, t
 
     def test_the_same_call_refused_again_and_again_ends_the_run_early(self):
-        why, t = self.watch(lambda now: [entry() for _ in range(int(now // 10))])
+        why, t = self.watch(lambda now: [entry() for _ in range(min(int(now // 10), 5))])  # N-27: five refusals in 50 s, then quiet
         self.assertEqual(why, "refused_again")  # old code: why is None and the run goes on to its cap
         self.assertLess(t, 600)
 
