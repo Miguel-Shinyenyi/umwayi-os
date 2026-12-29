@@ -106,17 +106,16 @@ class VoteCounts(td.Case):
 
 
 class HeldJudge(unittest.TestCase):
-    def test_a_judge_that_the_primer_would_hold_is_not_drawn(self):
+    def test_a_judge_with_a_live_hold_mark_is_not_drawn_and_a_note_alone_holds_nobody(self):
         with tempfile.TemporaryDirectory() as d:
             now = time.time()
-            roleseats.set_mark(d, judgeprime.REFUSED_FILE, "names", "u-droid", until=int(now) + 3600, now=now)
             said = []
+            judgeprime.note_refusal(d, "u-droid", now=now - 4000)  # N42 (E57-10): a note alone holds nobody
+            self.assertEqual(judgeprime.hold_due(d, ["u-droid", "u-opencode"], said.append, now), set())
+            judgeprime.note_refusal(d, "u-droid", now=now, out=said.append)  # the second refusal holds it
             held = judgeprime.hold_due(d, ["u-droid", "u-opencode"], said.append, now)
             self.assertEqual(held, {"u-droid"})
-            self.assertEqual(said, [judgeprime.LINE_HOLD % "u-droid"])
-            again = judgeprime.hold_due(d, ["u-droid", "u-opencode"], said.append, now)
-            self.assertEqual(again, {"u-droid"}, "the mark of the hold stands")
-            self.assertEqual(len(said), 1, "the hold is written once")
+            self.assertEqual(said, [judgeprime.LINE_HOLD % "u-droid"], "the hold is written once")
 
     def test_nobody_is_held_without_a_note(self):
         with tempfile.TemporaryDirectory() as d:
