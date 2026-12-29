@@ -1055,6 +1055,7 @@
   "tests/test_n32_vibe_brief_codemap.py": [],
   "tests/test_n33_judge_reseat_learners.py": [],
   "tests/test_n34_short_build_after_drain.py": [],
+  "tests/test_n35_snapshot_and_preloop_time.py": [],
   "tests/test_n36_usage_pause_nearby_base.py": [],
   "tests/test_no_root_reports.py": ["*"],
   "tests/test_one_pull_request_at_a_time.py": [],
