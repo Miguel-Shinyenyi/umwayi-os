@@ -880,6 +880,14 @@ def _transition(root: Path, row_id: str, new_status: str, when: str, command: st
         if revisit_if is not None:
             added += f"; revisit if: {revisit_if}"  # in the logbook only, never in queue.md (L13-Q2)
         not_done = "No other row was changed. The answer text is stored in queue.md and not copied here."
+    elif new_status == "open":
+        if old.status != "closed" or old.kind != "task" or old.answer or old.answered:
+            raise UmwayiError(f"{row_id} is {old.status}, only a closed task row with no answer can be reopened")
+        new = Row(old.id, old.kind, old.title, "open", old.recommendation, "", "")
+        added = f"{row_id} reopened on {when} (status closed to open)"
+        if reason is not None:
+            added += f"; reason: {reason}"
+        not_done = "No other row was changed."
     else:
         if old.status == "closed":
             raise UmwayiError(f"{row_id} is already closed")
@@ -924,6 +932,11 @@ def answer(root: Path, row_id: str, answer_text: str, when: str, revisit_if: str
 def close(root: Path, row_id: str, when: str, reason: str | None = None) -> Row:
     """Close a row. A `reason` (one line) goes into the logbook entry of the close."""
     return _transition(root, row_id, "closed", when, "close", reason=reason)
+
+
+def reopen(root: Path, row_id: str, when: str, reason: str | None = None) -> Row:
+    """Q-1877: give a closed task row back as open (a gap row that was parked while its goal was halted). A row with an answer stays closed."""
+    return _transition(root, row_id, "open", when, "reopen", reason=reason)
 
 
 @_one_writer

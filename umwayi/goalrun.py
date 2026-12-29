@@ -3225,7 +3225,7 @@ def _helper_last_words(reader):
     joined by ' / ' and cut at NO_COMMIT_LAST_MAX characters. None when nothing is left. Never raises."""
     try:
         lines = [str(x) for x in (list(getattr(reader, "tail", None) or []) or list(getattr(reader, "out", None) or []))
-                 if str(x).strip() and not str(x).lstrip().startswith(("Budget:", "Session:"))]  # G-0716p (E42-35): a `Session:` line is umwayi's own orientation note, never a cause
+                 if str(x).strip() and not refusalnote.own_line(str(x))]  # Q-1879: one list of umwayi's own prefixes; G-0716p (E42-35): a `Session:` line is umwayi's own orientation note, never a cause
         parts = [w for w in (gs.last_line_words([x], NO_COMMIT_LAST_MAX, slash=True) for x in lines[-3:]) if w]
         from umwayi import logline  # G-0686e (R1-28): cut at a word, not in the middle of one
         return logline.cut_words(" / ".join(parts).strip(), NO_COMMIT_LAST_MAX) or None
@@ -5514,18 +5514,56 @@ class _Run:
             _Run.learn_413(self, getattr(res, "reader", None), sizes, model)  # G-0716r (Q-1641): the same learning and line, also for a run that ended on another cause
         earlier = self.proxy_body_agents()
         free = not earlier or all(a == agent for a in earlier)  # G-0713c (E39-26): the first refusal is the route's limit, not the builder's failure; a second counts only with another builder
-        self.__dict__["_proxy_free"] = free
+        mode = _Run.proxy_free_mode(self, len(earlier))  # Q-1876: the line says "not counted" only where the task really keeps its state
+        free = free and mode is not None
+        self.__dict__["_proxy_free"] = mode if free else None
         size_words = f" The request was {sizes[0]} bytes and the limit is {sizes[1]} bytes." if sizes else ""
         swapped = self.swap_proxy_body_agent(agent)
         self.record_event(goallog.PROXY_BODY_KIND, {"agent": str(agent), "bytes": sizes[0] if sizes else 0, "limit": sizes[1] if sizes else 0})
         what = f"upstream 400, cause {got400[0]}" if got400 else PROXY_BODY_CAUSE
+        counted_line = ("A second refusal with another builder: this try is counted. " if mode is not None else
+                        "The task cannot keep its state for this end, so this try is counted. ")
+        free_line = ("It is the limit of the route and not a failure of the builder, so the task goes back to queued and no failed task is recorded. "
+                     if mode == "build" else
+                     "It is the limit of the route and not a failure of the builder, so this try is NOT counted and the task keeps its state. ")
         self.say(f"Goal {self.goal} task {self.task}: the {role} run of {agent} ended on the Bedrock proxy's refusal of its request ({what}): "
-                 f"{line}.{size_words} " + ("It is the limit of the route and not a failure of the builder, so this try is NOT counted. " if free else
-                                            "A second refusal with another builder: this try is counted. ")
+                 f"{line}.{size_words} " + (free_line if free else counted_line)
                  + (f"{agent} and the agents of its platform are out for {PROXY_SWAP_S // 60} minutes, so the next try draws another route or helper "
                     "and is told the size and the limit." if swapped else "No other agent could be put out of the draw, so the next try is told the size and the limit."))
         self.keep_why([f"{role} run cause {PROXY_BODY_CAUSE}: {line}"])
+        if free and mode == "build":
+            _Run.park_for_proxy_body(self)  # Q-1876: a first build that spent no try records no failed task
         self.finish(PROXY_BODY_CAUSE)
+
+    PROXY_BUILD_FREE = 3  # Q-1876: first builds that one task may give back to `queued` for a refused body (the route's limit); the next one ends as before
+
+    def proxy_free_mode(self, earlier_n=0):
+        """Q-1876 (e2e51 lines 176, 180, 187, 199: `this try is NOT counted`, and the task was failed and its goal halted): where a refused request body
+        keeps the task's state. `build` for a first build that is running (it goes back to `queued`, bounded by PROXY_BUILD_FREE), `failed` for a fix
+        try of a failed task, `review` for a fix try of a task in review. None for every other start: the try is counted and the line says so. Never raises."""
+        try:
+            if not getattr(self, "fix_started", False):
+                if earlier_n < _Run.PROXY_BUILD_FREE and gs.read_task(self.root, self.goal, self.task)["state"] == "running":
+                    return "build"
+                return None
+            if self.try_done:
+                return None
+            if self.origin[0] == "failed" and self.origin[1] in gp.REASONS["failed"]:
+                return "failed"
+            if self.origin[0] == "in review" and getattr(self, "reviewed", None):
+                return "review"
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+    def park_for_proxy_body(self):
+        """Q-1876: a first build whose request body the proxy refused goes back to `queued (resumed)` with the cause `proxy_body`, as a task that met the
+        worktree cap does (`park_for_cap`). The agent was put out of the draw, so the next start draws another route. No failed task, no halted goal."""
+        _note_unrecorded(self, PROXY_BODY_CAUSE)
+        self.discard_unused_worktree()
+        if gs.read_task(self.root, self.goal, self.task)["state"] != "queued":
+            self.move("queued", "resumed", facts=[("cause", {"word": PROXY_BODY_CAUSE})])
+        raise _Done(Outcome(0, "queued", "resumed", PROXY_BODY_CAUSE))
 
     def agent_model(self, agent):
         """G-0717y (E44-03): the model id that agent `agent` asks the Bedrock route for (`model`, else the first of `models` as `run_agent` takes it), or None. Never raises."""
@@ -8169,6 +8207,13 @@ class _FixRun(_Run):
             # `run_fix_try` bounds the restarts with FREE_RESTARTS. A second refusal with another builder counts as any other try.
             self.try_done = True
             return super().move("failed", self.origin[1], facts=[("cause", {"word": PROXY_BODY_CAUSE})])
+        if (self.fix_started and new == "failed" and said == PROXY_BODY_CAUSE and not self.try_done and self.__dict__.get("_proxy_free") == "review"
+                and getattr(self, "reviewed", None)):
+            # Q-1876 (e2e51: the line said NOT counted, and the task in review was failed with a counted `fix_try`): a task in review stays in review at its
+            # reviewed tip, as after a refused call (Q-0320). No `fix_try` event; `run_fix_try` bounds the restarts with FREE_RESTARTS.
+            self.try_done = True
+            self.reverted = True
+            return super().move("in review", "checked", branch=self.branch, tip=self.reviewed, facts=[("cause", {"word": PROXY_BODY_CAUSE})], not_done="nodiff")
         if (self.fix_started and new == "needs owner" and said == BLOCKED_CAUSE and b is not None and not self.try_done
                 and gf.read_only_block(b) and gf.read_only_repeated(self.read_fix_events(), b)):
             # G-M0196: the same read-only call was refused before (the first build's `block_free` event or an earlier failed

@@ -388,13 +388,29 @@ def _save_unit(store, unit, skipped: list | None = None, trimmed: list | None = 
     return None if got < 0 else got
 
 
-def save_changed(store, home, seen: dict, out=print, force: bool = False, now=time.monotonic, tag=None, clock=time.time) -> int:
+def idle_prefixes(clis) -> tuple:
+    """Q-1884: the store paths (`home/...`) under the login folders of the helpers `clis` (CLI words as `snapshot.LOGIN_PATHS` names them). Pure."""
+    out = []
+    for cli in clis or ():
+        for rel in snapshot.LOGIN_PATHS.get(cli, ()):
+            out.append(_PREFIX_HOME + "/" + rel.rstrip("/"))
+    return tuple(out)
+
+
+def _idle(rel, idle) -> bool:
+    text = str(rel).replace(os.sep, "/")
+    return any(text == p or text.startswith(p + "/") for p in idle)
+
+
+def save_changed(store, home, seen: dict, out=print, force: bool = False, now=time.monotonic, tag=None, clock=time.time, idle=()) -> int:
     """Copy every unit whose signature changed since `seen` (a dict the caller keeps), or all with `force`. Returns how many were saved.
     G-0613: one summary line per pass that saved something (`saved N changed, M unchanged, K KB`), a
     refused unit still gets its own line, and a unit over BIG_UNIT that changed again within BIG_EVERY_S waits for a later pass (the
     slice end, `force`, never waits). G-0642: `force` still skips a unit whose signature or, for a folder, whose content digest is the one
     last copied (the slice end resaved 189 MB that had not changed), and a folder whose files were only touched is not copied. With a `tag`
-    each line gets the time and `[tag]`. Never raises: a unit that cannot be copied is left as the store had it."""
+    each line gets the time and `[tag]`. Q-1884: `idle` (from `idle_prefixes`) names the store paths of helpers that are benched or out of usage; a
+    unit under one of them is skipped while the store already holds a copy of it, even at `force`. The pass cap above is unchanged.
+    Never raises: a unit that cannot be copied is left as the store had it."""
     saved, unchanged, kb, saved_quiet = 0, 0, 0, False
     cut_logs = []
     sizes, over, waiting, spent = [], [], [], 0  # G-0666c: (unit name, KB) of what was saved, and (unit name, [(file, bytes)]) of what the file cap left out
@@ -411,6 +427,9 @@ def save_changed(store, home, seen: dict, out=print, force: bool = False, now=ti
                 continue
             if seen.get(str(rel)) == sig:
                 unchanged += 1
+                continue
+            if idle and _idle(rel, idle) and stored_state(store, rel) is not None:
+                unchanged += 1  # Q-1884: a helper that is benched or out of usage ran nothing this slice, and the store already holds its unit (e2e51: 50 MB of agy saved alone each slice)
                 continue
             digest = None
             if "d:" + str(rel) in seen:  # the metadata differs: read the bytes before copying 50 MB (G-0655: also a database or file)

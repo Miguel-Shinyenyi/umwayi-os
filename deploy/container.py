@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -1035,6 +1036,8 @@ def signin_probe(project, environ, which, runner=None, direct=False):
     def probe(cli):
         if cli == "copilot" and (environ or {}).get(COPILOT_ENV) == "fail":
             return None  # G-0681e (e2e33 A1): the check of this slice failed, so a probe cannot say signed in in the same slice
+        if cli == "copilot" and (environ or {}).get(COPILOT_ENV) == "files":
+            return True  # Q-1883: the login files of this slice stand, and the probe of copilot is a model request (`signin_assist.STATUS_ARGV`): none is spent
         if cli.startswith("bedrock") or cli not in signin_assist.ORDER or cli in refused:  # G-0666c: a refused copy is not probed
             return None
         env = status_env(cli, environ or {}, project)
@@ -1048,7 +1051,8 @@ def signin_probe(project, environ, which, runner=None, direct=False):
 
 
 COPILOT_CHECK_LINE = "Copilot check in this slice: exit %s, %d output lines, says not authenticated %s, login files copied %d"
-COPILOT_FIRST_LINE = ", first line: %s"
+COPILOT_FILES_LINE = "Copilot check in this slice: %d login file(s) found, no request was spent (the real check runs only when none is found)."  # Q-1883
+COPILOT_FIRST_LINE =", first line: %s"
 COPILOT_FIRST_MAX = 120
 COPILOT_CHECK_S = 60
 _NOT_AUTHENTICATED = re.compile(r"(?i)not authenticated")
@@ -1058,9 +1062,37 @@ COPILOT_ENV = "UMWAYI_COPILOT_CHECK"  # G-0681e (e2e33 A1): `fail` when the chec
 COPILOT_DISAGREE_LINE = "project %s: Copilot: the check of this slice ended with exit %s, so Copilot is not known as signed in in this slice (one result for the check and the sign in verdict)"
 
 
+class LoginFilesResult(tuple):
+    """Q-1883: the result of the file check of the Copilot login: `(0, "", False)` like a good run, and `.files` holds how many non empty files were found.
+    No request was spent for it."""
+    files = 0
+
+
+def copilot_login_files(project) -> int:
+    """Q-1883: how many NON EMPTY files lie under the Copilot login paths of the project home (`snapshot.LOGIN_PATHS["copilot"]`). Only the existence and
+    the size of a file are read, never its content, as a liveness probe that costs nothing (Kubernetes asks a process whether it lives, and does not run a
+    request through the whole service). Never raises."""
+    count = 0
+    try:
+        for rel in snapshot.LOGIN_PATHS.get("copilot", ()):
+            for base, _dirs, names in os.walk(os.path.join(project.home, rel), followlinks=False):
+                for name in names:
+                    try:
+                        st = os.lstat(os.path.join(base, name))
+                    except OSError:
+                        continue
+                    if stat.S_ISREG(st.st_mode) and st.st_size > 0:
+                        count += 1
+    except Exception:  # noqa: BLE001
+        return 0
+    return count
+
+
 def copilot_run(project, environ, which, runner=None):
     """G-0681e: the ONE run of `copilot -p hi --no-auto-update` of a slice, as `(code, text, timed)`, or None when it is skipped (probing off, copilot off,
-    refused, absent) or cannot start. The check line and the sign in verdict both read this result."""
+    refused, absent) or cannot start. The check line and the sign in verdict both read this result.
+    Q-1883 (e2e51: the run spent a model request every slice that the Spent line does not count): when non empty login files stand under the Copilot login
+    paths, no run is made and the result is a `LoginFilesResult` (exit 0). Only a project with no login file runs the real check, once."""
     try:
         from umwayi import clienable
         from deploy import signin_assist
@@ -1069,6 +1101,11 @@ def copilot_run(project, environ, which, runner=None):
         path = (which or shutil.which)("copilot")
         if path is None:
             return None
+        found = copilot_login_files(project)
+        if found > 0:
+            got = LoginFilesResult((0, "", False))
+            got.files = found
+            return got
         from umwayi import agents
         env = status_env("copilot", environ or {}, project)
         env.update(signin_assist.PROBE_ENV)
@@ -1088,6 +1125,8 @@ def copilot_word(result) -> str:
     """`ok` for exit 0, `fail` for anything else (a non zero exit, a timeout, no code); `` for no result."""
     if result is None:
         return ""
+    if isinstance(result, LoginFilesResult):
+        return "files"  # Q-1883: login files stand; no request was spent, so the sign in probe of copilot spends none either
     code, _text, timed = result
     return "ok" if code == 0 and not timed else "fail"
 
@@ -1103,6 +1142,8 @@ def copilot_check(project, environ, which, marked=(), runner=None, result=None) 
             result = copilot_run(project, environ, which, runner)
         if result is None:
             return ""
+        if isinstance(result, LoginFilesResult):
+            return COPILOT_FILES_LINE % result.files  # Q-1883: no request was spent
         code, text, timed = result
         files = sum(len(names) for rel in snapshot.LOGIN_PATHS.get("copilot", ()) for _b, _d, names in os.walk(os.path.join(project.home, rel)))
         shown = "timeout" if timed else ("none" if code is None else str(int(code)))
@@ -1112,6 +1153,22 @@ def copilot_check(project, environ, which, marked=(), runner=None, result=None) 
         return line + (COPILOT_FIRST_LINE % head[:COPILOT_FIRST_MAX] if head else "")
     except Exception:  # noqa: BLE001  a check that fails says nothing and never stops a slice
         return ""
+
+
+def idle_store_paths(project) -> tuple:
+    """Q-1884: the session store paths (`home/...`) of the helpers whose agents are all benched at the slice start: a live sign in mark, or every agent
+    marked out of usage (`signinwatch.signed_out`, `out_of_usage`). Marks only; no program runs and no file of a login is opened. () when the agents
+    file cannot be read. Never raises."""
+    try:
+        from deploy import signinwatch
+        root = os.path.join(project.home, "root")
+        by_cli = signinwatch.agents_by_cli(root)
+        if not by_cli:
+            return ()
+        clis = set(signinwatch.signed_out(root, by_cli, home=project.home)) | set(signinwatch.out_of_usage(root, by_cli, home=project.home))
+        return sessionstore.idle_prefixes(sorted(clis))
+    except Exception:  # noqa: BLE001  a store that cannot tell who is benched saves as before
+        return ()
 
 
 SIGNIN_SINCE_FILE = ".umwayi/signin-since.json"  # {"since": {cli: epoch of the first slice that saw it not signed in}, "queued": {cli: epoch of its gap row}}
@@ -1866,6 +1923,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
             driver_s = max(60, slice_s - int(used))  # the driver gets the slice that is left
 
         live = SliceSnapshots(project.home, store, snapshot_every_s(environ))
+        idle_units = idle_store_paths(project)  # Q-1884: units of a helper that is benched or out of usage are not copied again while the store holds them
 
         def keep_flag():
             while not done.wait(FLAG_EVERY_S):
@@ -1876,7 +1934,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
                 except Exception:  # noqa: BLE001  a Volume that cannot be read again leaves the flag as it was
                     pass
                 try:  # G-0450: a store a helper run changed is copied out within a minute, so a killed slice loses at most one run
-                    if timed("session store save", sessionstore.save_changed, store, project.home, kept_stores, out, tag=project.id):
+                    if timed("session store save", sessionstore.save_changed, store, project.home, kept_stores, out, tag=project.id, idle=idle_units):
                         commit()
                 except Exception:  # noqa: BLE001
                     pass
@@ -1902,7 +1960,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         except Exception:  # noqa: BLE001
             pass
         try:  # G-0450: the last copy of the session stores, whatever the snapshot does
-            if timed("session store save", sessionstore.save_changed, store, project.home, kept_stores, out, force=True, tag=project.id):
+            if timed("session store save", sessionstore.save_changed, store, project.home, kept_stores, out, force=True, tag=project.id, idle=idle_units):
                 commit()
             sessionstore.say_totals(kept_stores, out, tag=project.id)  # G-0715k (E41-51): one totals line, after the slice end pass
         except Exception:  # noqa: BLE001
