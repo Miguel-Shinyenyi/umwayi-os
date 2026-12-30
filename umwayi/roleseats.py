@@ -395,6 +395,20 @@ def rules_closed(root, names) -> set:
     return {n for n in names if _state_with(root, n, loaded, agent_list) is False}
 
 
+def rules_yes(root, names) -> set:
+    """Q-1950: the names of `names` for which `rule_state` is True, with the rules and the agents file read ONCE for the whole list (`rule_state` reads
+    the agents file for each name). The same answers as `rule_state`. Never raises: no answer gives an empty set."""
+    loaded = _rules_of(root)
+    if loaded is None:
+        return set()
+    try:
+        from umwayi import agents as _agents
+        agent_list = _agents.load(Path(root))
+    except Exception:  # noqa: BLE001
+        return set()
+    return {n for n in names if _state_with(root, n, loaded, agent_list) is True}
+
+
 def out_today(root, day=None, now=None) -> set:
     """The agent names at their usage limit now: those in the judge record (`deploy/judgelimit.py`) whose return time has not passed, and every
     agent of a helper whose every free model is used up (G-0448) and that is not back. After the return time the agent is back in the
@@ -493,6 +507,7 @@ def draw_gone(root, kind, now=None, loaded=None) -> set:
         gone |= cooling(root, now)  # G-0575: every role
         gone |= platform_limited(root, loaded, now)  # G-0705k (E37-13)
         gone |= route_paused_names(root, now)  # G-0706a (NEW-A-01)
+        gone |= set(bedrock_judge_words(root, loaded)) if kind == JUDGE else set()  # n56: a Bedrock reader row judges only with the owner switch on, an allowed cheap model and credits above the stop
         gone |= set(probe_gone(root, kind, loaded))  # G-0724c: a read only seat is not given to a helper whose judge probe did not pass in this slice
         return gone
     except Exception:  # noqa: BLE001
@@ -969,7 +984,7 @@ def independent_line(builder, tester, helper_of) -> str:
 
 
 LINE_POOL = "Draw: %s seat: %d of %d agents can be drawn (%s)."  # G-0681d (e2e33: `u-guide is the only candidate left` from `Role candidates: guide 31`)
-POOL_WORDS = ("no_role", "out_today", "unproven_today", "cooling", "off", "not_working")  # the fixed reasons, in the order they are counted
+POOL_WORDS = ("no_role", "out_today", "unproven_today", "not_signed_in", "cooling", "off", "not_working")  # the fixed reasons, in the order they are counted
 
 
 def pool_counts(root, kind, environ=None, now=None) -> tuple:
@@ -983,6 +998,7 @@ def pool_counts(root, kind, environ=None, now=None) -> tuple:
         return 0, 0, {}
     out, cool = out_today(root) | platform_limited(root, loaded, now) | route_paused_names(root, now), cooling(root, now)  # G-0707a: the same bench as `draw_gone`
     blocked = guides_blocked(root) if kind == "guide" else set()
+    signed_out = {n: True for n, w in not_ready(root, now).items() if w in ("sign_in", "payment_required")}
     why, drawn = {}, 0
     for a in loaded:
         word = None
@@ -992,6 +1008,8 @@ def pool_counts(root, kind, environ=None, now=None) -> tuple:
             word = "out_today"
         elif a.name in blocked:
             word = "unproven_today"
+        elif signed_out.get(a.name):
+            word = "not_signed_in"  # N52 (e2e58): a gate or a probe said so; one refused run is all it cost, so the draw names it before the first ask
         elif a.name in cool:
             word = "cooling"
         elif not clienable.agent_is_on(a.platform, environ, getattr(a, "provider", None)):
@@ -1015,7 +1033,17 @@ def pool_line(root, kind, environ=None, now=None) -> str:
     if not total:
         return ""
     parts = ", ".join(f"{w} {why[w]}" for w in POOL_WORDS if why.get(w)) or "none left out"
-    return LINE_POOL % (kind, drawn, total, parts)
+    line = LINE_POOL % (kind, drawn, total, parts)
+    if why.get("not_signed_in"):  # N52: the names, so the log says `u-guide not_signed_in` and not only a count
+        try:
+            from umwayi import agents
+            marked = {n for n, w in not_ready(root, now).items() if w in ("sign_in", "payment_required")}
+            named = [a.name for a in agents.load(Path(root)) if a.name in marked and fits(a, kind)][:4]
+            if named:
+                line += " " + ", ".join(f"{n} not_signed_in" for n in named) + "."
+        except Exception:  # noqa: BLE001
+            pass
+    return line
 
 
 ALL_ENV = "UMWAYI_ALL_HELPERS"  # `1`: the pools take every eligible helper; the container sets it for the driver, so a test or a run by hand keeps the owner's list as it is
@@ -1197,6 +1225,105 @@ def route_paused_names(root, now=None) -> frozenset:
     """G-0706a (NEW-A-01, e2e37 lines 422 and 458: two goals drew Bedrock builders while the route was paused for 30 minutes and sat still): the
     Bedrock agents are out of every draw while the route pause runs; the other platforms build. Empty when no pause runs."""
     return bedrock_names(root) if route_paused(root, now) else frozenset()
+
+
+BEDROCK_JUDGES = "bedrock-judges"  # n56 (owner 2026-12-30): the CLI switch (off by default) that lets the Bedrock reader rows sit as judges
+JUDGE_FAMILIES = ("gpt-oss", "qwen", "kimi", "glm", "gemma", "minimax", "nova-2-lite")  # the owner's allowed model families for a Bedrock judge (nothing Legacy; nova-pro, ergo and nova-lite are not in it)
+JUDGE_MAX_OUTPUT_MICROS = 2_500_000  # the builder price rule: output at most US$2.50 per 1M tokens (the same number as `bedrockgate.WORST_MICROS_PER_MTOK`, a test holds them equal)
+
+
+def bedrock_reader(agent) -> bool:
+    """True for an OpenCode row on the provider `amazon-bedrock` (the rows that spend the Bedrock credits through the proxy)."""
+    return getattr(agent, "platform", None) == "opencode" and getattr(agent, "provider", None) == "amazon-bedrock"
+
+
+def _bare_model(model) -> str:
+    m = model if isinstance(model, str) else ""
+    return m.split("/", 1)[1] if m.startswith("amazon-bedrock/") else m
+
+
+def bedrock_model_word(model, prices=None) -> str | None:
+    """n56: None when `model` may judge on the Bedrock route, else a fixed word: `model_out` (not an allowed family, Anthropic or Legacy), `price_over`
+    (output price above US$2.50 per 1M tokens) or `price_unknown` (no list price, so it cannot be proven cheap). The price table is
+    `bedrockgate.LIST_MICROS_PER_MTOK`, the one table the builder rule uses (`prices` replaces it in a test)."""
+    from umwayi import bedrockgate
+    bare = _bare_model(model)
+    if not bare or routeplatform.bedrock_refused(bare) or not any(t.startswith(JUDGE_FAMILIES) for t in bare.lower().split(".")):
+        return "model_out"
+    table = bedrockgate.LIST_MICROS_PER_MTOK if prices is None else prices
+    price = table.get(bare)
+    if price is None:
+        return "price_unknown"
+    return "price_over" if price[1] > JUDGE_MAX_OUTPUT_MICROS else None
+
+
+def bedrock_credit(root, today=None) -> tuple:
+    """(clear, left UU or None): `clear` is True when the credit reading exists and the credits are above the 5 percent stop (`bedrockgate.check`). Reads
+    `credits.yaml` and the ledger of the root; no network, no AWS call. A fault gives (False, None)."""
+    try:
+        from umwayi import bedrockgate, budget, credits
+        day = today or time.strftime("%Y-%m-%d", time.gmtime())
+        readings, ledger, names = credits.read(Path(root)), budget.read_ledger(Path(root)), budget.harness_names(Path(root))
+        got = bedrockgate.status(readings, ledger, day, names)
+        return bedrockgate.check(readings, ledger, day, names) is None, (got[0] if got else None)
+    except Exception:  # noqa: BLE001
+        return False, None
+
+
+def bedrock_judge_words(root, loaded=None, environ=None, today=None, prices=None) -> dict:
+    """n56 (owner 2026-12-30, Q-1977 item 2): {name: word} of the Bedrock reader rows that may NOT sit as judges now. A row on the Bedrock OpenCode
+    route is a judge only when ALL hold: it is read only (`read_only: true`; else `not_read_only`), the owner switch `bedrock-judges` is on (off by
+    default, `clienable`; else `cli_off`), its model is allowed and its output price is at most US$2.50 per 1M (`bedrock_model_word`: `model_out`,
+    `price_over`, `price_unknown`) and the credits are above the 5 percent stop (`credit_floor`, which also covers no reading). A paused route is not
+    decided here: `route_paused_names` closes it in `draw_gone`. A row that is no Bedrock OpenCode row is never named. Never raises; an unreadable
+    agents file names none."""
+    try:
+        if loaded is None:
+            from umwayi import agents
+            loaded = agents.load(Path(root))
+        rows = [a for a in loaded if bedrock_reader(a)]
+        if not rows:
+            return {}
+        on = clienable.is_on(BEDROCK_JUDGES, environ)
+        clear = None
+        out = {}
+        for a in rows:
+            if not on:
+                out[a.name] = "cli_off"
+            elif getattr(a, "read_only", False) is not True:
+                out[a.name] = "not_read_only"
+            else:
+                word = bedrock_model_word(getattr(a, "model", None), prices)
+                if word is None:
+                    if clear is None:
+                        clear = bedrock_credit(root, today)[0]
+                    word = None if clear else "credit_floor"
+                if word:
+                    out[a.name] = word
+        return out
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def bedrock_judge_supply(root, loaded=None, environ=None, today=None) -> tuple | None:
+    """n56: (rows, cheapest model, credits left UU or None, voices) of the Bedrock reader rows that can judge now, or None when the switch is off or none
+    can. The cheapest model has the lowest output price in `bedrockgate.LIST_MICROS_PER_MTOK`; voices are the different models among the rows (they are one
+    helper vote: the panel counts the platform `opencode`). A paused route leaves none. Never raises."""
+    try:
+        if not clienable.is_on(BEDROCK_JUDGES, environ):
+            return None
+        if loaded is None:
+            from umwayi import agents
+            loaded = agents.load(Path(root))
+        from umwayi import bedrockgate
+        closed = set(bedrock_judge_words(root, loaded, environ, today)) | set(route_paused_names(root))
+        rows = [a for a in loaded if bedrock_reader(a) and a.name not in closed]
+        if not rows:
+            return None
+        cheap = min((_bare_model(a.model) for a in rows), key=lambda m: (bedrockgate.LIST_MICROS_PER_MTOK.get(m, (0, 10**9))[1], m))
+        return len(rows), cheap, bedrock_credit(root, today)[1], len({_bare_model(a.model) for a in rows})
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def bedrock_clear(root, today=None) -> bool:

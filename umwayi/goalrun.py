@@ -415,6 +415,42 @@ def _time_up():
     return left is not None and left <= STOP_GRACE_S
 
 
+WAKE_LOOK_S = 5  # Q-1948: a task that woke from a usage pause looks this often whether the other writer of its files has ended
+
+
+def _wake_wait(run, role):
+    """Q-1948 (e2e57: a task at a usage limit holds no file line, so a goal that shares its files starts; on wake both could write them). None when
+    no running task of another goal shares the plan files of this task, else the wait for it to end, one line first, looking every WAKE_LOOK_S
+    seconds, at most `goalfiles.WAKE_WAIT_S`. A stop word (as `usage_pause`) when the loop ends, the kill switch, the owner or the time ends it.
+    After the cap it goes on, as before this guard: the pull request merge order settles the rest. Git's own rule is the model: a lock that
+    cannot be taken is waited for, not overwritten."""
+    from umwayi import goalfiles  # late: goalfiles imports this module
+    task = run.task_or_none()
+    if not task:
+        return None
+    hit = goalfiles.wake_conflict(run.root, run.goal, task)
+    if hit is None:
+        return None
+    e = run.env
+    run.say(f"Usage limit: the {role} helper of goal {run.goal} is ready to start again, but goal {hit[0]} task {hit[1]} is running and shares "
+            f"{', '.join(hit[2])}. It waits for that task, at most {goalfiles.WAKE_WAIT_S // 60} min, so two goals do not write the same files.")
+    for i in range(goalfiles.WAKE_WAIT_S):
+        if e.stop.is_set() or end_ask_stops():
+            return "signal"
+        if kill.stopped(kill.state(run.root)):
+            return "kill"
+        if run.goal_stopped():
+            return "owner"
+        if _time_up():
+            return "repair_time"
+        if i and i % WAKE_LOOK_S == 0 and goalfiles.wake_conflict(run.root, run.goal, task) is None:
+            run.say(f"Usage limit: goal {hit[0]} task {hit[1]} ended after {i} s, so the {role} helper of goal {run.goal} starts again.")
+            return None
+        e.sleep(1)
+    run.say(f"Usage limit: goal {hit[0]} task {hit[1]} still runs after {goalfiles.WAKE_WAIT_S // 60} min, so the {role} helper of goal {run.goal} starts again.")
+    return None
+
+
 # ----------------------------------------------------------------------------------------------- the outcome
 
 
@@ -941,6 +977,20 @@ def _gate_refusal(agent, result) -> str:
             return f'Gate: agent {_gate_text(agent)} refused at check "{name}": {_gate_text(detail)}'
     return (f"Gate: agent {_gate_text(agent)} refused (code {getattr(result, 'code', '?')}); "
             f"run umwayi agent check {_gate_text(agent)} for the failed check")
+
+
+def _note_login_refusal(run, agent, result):
+    """N52 (e2e58): a gate that says `login: not signed in` marks the agent `sign_in` at once, so no draw seats it again in this slice, and says the one line of the
+    owner's step (`needsyou.LOGIN_LINE`) the first time. A fault here never changes the refusal."""
+    try:
+        from umwayi import needsyou
+        if needsyou.login_refused_in(getattr(result, "lines", None)):
+            row = agents.find(agents.load(run.root), agent)
+            said = needsyou.note_login_refusal(run.root, agent, row.platform, now=int(run.env.now()), cause=agents.lacks_token_env(row))
+            if said:
+                run.say(said)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 class StopFlag:
@@ -2330,25 +2380,45 @@ REFUSAL_QUIET_S = 60.0  # N-27: the run ends only when this many seconds passed 
 REFUSAL_HARD_N = 10  # N-28 (Q-1925): one call refused this many times in a run ends the run, whatever else happens (no quiet window, output is no help)
 REFUSAL_SPAN_N = 3  # N-28: this many refusals of one call within REFUSAL_SPAN_S, with no changed file after the first of them, end the run
 REFUSAL_SPAN_S = 600.0  # N-28: the span of the time bound, in watch seconds (the seconds of the polls that saw the refusals)
+ANCHOR_BYTES = 4096  # Q-1950: the bytes before the old end that a grown logbook must still hold, read with a seek
+FULL_EVERY_POLLS = 20  # n55 (N1): every this many reads of one LogTail the full checked read runs (the 20th read after the last full one), so a change before the anchor is seen within 20 * REFUSAL_POLL_S = 300 s
 REFUSAL_PROGRESS = ("progress", "output")  # the watch's history kinds that count as progress here: a fingerprint change, new output
 
 
 class LogTail:
     """Q-1924 (e2e56: `_Run.watch` read and parsed the whole logbook, hash chain and all, every REFUSAL_POLL_S for every builder): the entries of the
     logbook as `logbook.read_checked` gives them, read in full ONCE per watch and then only the new rows. The logbook only ever grows, so the
-    watch keeps (size, SHA-256 of those bytes, the entries). Unchanged stat (size, mtime, inode): the entries as they were. Grown, and the first
-    bytes still hash the same: only the new bytes are parsed and added (as `logbook._verified_tail` does for a writer). Anything else (a shorter
-    file, another prefix, a tail that does not parse, no file, a stat that changed during the read): the full checked read, as before. The tamper
-    and chain checks stay with the full read and with every writer; this reader only decides whether a refusal was logged. `full`, `tail` and
-    `same` count the three kinds of read (tests read them)."""
+    watch keeps (size, the last ANCHOR_BYTES before that size, the inode, the entries). This reader only decides whether a refusal was logged.
 
-    def __init__(self, root):
+    n55 (N1): what forces the FULL checked read (`logbook.read_checked`, which raises on a tamper or a broken chain). Every item below is a doubt,
+    and a doubt is never guessed:
+      1. no earlier read, or the earlier read did not fit one stat (the file moved during it);
+      2. the file is gone or cannot be stat-ed;
+      3. a symlink, or not a regular file;
+      4. more than one link to it (link count is not 1);
+      5. another inode than at the last read;
+      6. not longer than before (shorter, or the same size with another stat);
+      7. the last ANCHOR_BYTES before the old end are not the bytes kept;
+      8. the new bytes do not start with a new entry ("\\n## "), do not decode, or do not parse without a problem;
+      9. the first new row's Chain value is not `chain_value(last known Chain value, its text)`, or a later new row breaks the chain, or a new row
+         has a Chain line while none is known (or none while one is known). The last known value is the newest `- Chain:` line in the anchor;
+         an anchor with none while the chain runs is a doubt;
+     10. FULL_EVERY_POLLS (20) reads since the last full read. The seek reader cannot see a change before the anchor (items 1 to 9 look only at
+         the inode, the anchor and the new rows), so this bound makes the full read come anyway: a row edited before the anchor, then a valid
+         row appended, is raised by the full read at most 20 reads (20 * REFUSAL_POLL_S = 300 s) after the edit. `read(full=True)` forces it at
+         once: `_Run.watch` does it when the watch ends (the end of each task run), and each new watch starts with a full read (its first read),
+         so every slice start and every task start read the whole file once.
+    `full`, `tail` and `same` count the three kinds of read (tests read them)."""
+
+    def __init__(self, root, full_every=FULL_EVERY_POLLS):
         self.root = root
         self.rows = None
         self.size = 0
-        self.digest = ""
+        self.anchor = b""
         self.stamp = None
         self.full = self.tail = self.same = 0
+        self.full_every = full_every
+        self.since_full = 0
 
     def _stamp(self):
         try:
@@ -2357,34 +2427,76 @@ class LogTail:
         except OSError:
             return None
 
-    def read(self):
+    def _grown(self):
+        """Q-1950: (the bytes after `self.size`, the stat), read with a seek, or None. The file must be the same plain file (same inode, one name, no link),
+        longer than before, and its last ANCHOR_BYTES before `self.size` must be what they were: the prefix is not read or hashed again. A doubt gives None."""
+        path = Path(self.root) / logbook.LOGBOOK_NAME
+        try:
+            if path.is_symlink():
+                return None
+            with open(path, "rb") as f:
+                st = os.fstat(f.fileno())
+                if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_ino != self.stamp[2] or st.st_size <= self.size:
+                    return None
+                keep = len(self.anchor)
+                f.seek(self.size - keep)
+                data = f.read()
+        except OSError:
+            return None
+        if len(data) <= keep or data[:keep] != self.anchor:
+            return None
+        return data[keep:], st
+
+    def _note(self, stamp):
+        """Keep the last ANCHOR_BYTES of the file as of `stamp` (a seek, not a read of the whole file); False when the file moved since."""
+        try:
+            with open(Path(self.root) / logbook.LOGBOOK_NAME, "rb") as f:
+                st = os.fstat(f.fileno())
+                if (st.st_size, st.st_mtime_ns, st.st_ino) != stamp:
+                    return False
+                f.seek(max(0, stamp[0] - ANCHOR_BYTES))
+                self.anchor = f.read(ANCHOR_BYTES)
+        except OSError:
+            return False
+        self.size = stamp[0]
+        return len(self.anchor) == min(ANCHOR_BYTES, stamp[0])
+
+    def read(self, full=False):
         stamp = self._stamp()
-        if self.rows is not None and stamp is not None and stamp == self.stamp:
-            self.same += 1
-            return self.rows
-        data = None
-        if stamp is not None:
-            try:
-                data = logbook._read_logbook(self.root)  # noqa: SLF001  a read only helper of the logbook module: bytes, no lock
-            except UmwayiError:
-                data = None
-        if data is not None and self.rows is not None and len(data) > self.size and hashlib.sha256(data[:self.size]).hexdigest() == self.digest:
-            added = self._parse_tail(data[self.size:])
-            if added is not None:
-                self.rows = self.rows + added
-                self.size, self.digest, self.stamp = len(data), hashlib.sha256(data).hexdigest(), stamp
-                self.tail += 1
+        due = full or self.since_full + 1 >= self.full_every  # item 10: the bound on the seek reader
+        self.since_full += 1
+        if not due:
+            if self.rows is not None and stamp is not None and stamp == self.stamp:
+                self.same += 1
                 return self.rows
+            if self.rows is not None and stamp is not None and stamp[0] > self.size and self.anchor:
+                got = self._grown()
+                if got is not None:
+                    added = self._parse_tail(got[0], self.anchor)
+                    if added is not None:
+                        self.rows = self.rows + added
+                        self.anchor = (self.anchor + got[0])[-ANCHOR_BYTES:]
+                        self.size += len(got[0])
+                        self.stamp = (self.size, got[1].st_mtime_ns, got[1].st_ino)
+                        self.tail += 1
+                        return self.rows
         rows = logbook.read_checked(self.root)
         self.full += 1
-        if data is not None and self._stamp() == stamp and len(data) == stamp[0]:  # nothing wrote between the stat and the read: the bytes belong to these rows
-            self.rows, self.size, self.digest, self.stamp = rows, len(data), hashlib.sha256(data).hexdigest(), stamp
+        self.since_full = 0
+        if stamp is not None and self._note(stamp):  # nothing wrote between the stat and the read: the rows belong to this stamp
+            self.rows, self.stamp = rows, stamp
         else:
             self.rows = None
         return rows
 
     @staticmethod
-    def _parse_tail(raw):
+    def _last_chain(anchor):
+        """The newest `- Chain:` value at the end of `anchor`, or None."""
+        m = re.search(re.escape(logbook.CHAIN_PREFIX) + r"([0-9a-f]{64})\n\Z", anchor.decode("utf-8", "replace"))
+        return m.group(1) if m else None
+
+    @staticmethod
+    def _parse_tail(raw, anchor=None):
         try:
             tail = raw.decode("utf-8")
             if not tail.startswith("\n## "):
@@ -2392,6 +2504,16 @@ class LogTail:
             parsed, problems = logbook.parse(logbook.HEADER + tail)
             if problems or not parsed:
                 return None
+            if anchor is not None:  # item 9: the new rows must continue the hash chain from the last known row
+                prev = LogTail._last_chain(anchor)
+                for p in parsed:
+                    if prev is None:
+                        if p.chain is not None:
+                            return None  # a chain the reader cannot link to a known value
+                    elif p.chain is None or p.chain != logbook.chain_value(prev, p.text):
+                        return None
+                    if p.chain is not None:
+                        prev = p.chain
             return [p.entry for p in parsed]
         except Exception:  # noqa: BLE001  a doubt reads the whole file
             return None
@@ -4333,6 +4455,7 @@ class _Run:
             self.finish("agent_cannot_be_gated")
         if getattr(result, "code", 2) != 0:
             self.say(_gate_refusal(agent, result))
+            _note_login_refusal(self, agent, result)
             failurectx.note(self.root, "gate", goal=getattr(self, "goal", ""), agent=agent, cls="gate_refused")  # G-0400 (Q-1154)
             self.finish("agent_cannot_be_gated")
 
@@ -5170,15 +5293,15 @@ class _Run:
                     if took is not None:
                         self.__dict__["_pause_took"] = took
                         self.say(f"Usage limit: another helper could take the {role} work after {i // 60} min, so the pause of goal {self.goal} ended.")
-                        return None
+                        break
                 e.sleep(1)
-            return None
         finally:
             if marker is not None:
                 try:
                     marker.unlink()
                 except OSError:
                     pass
+        return _wake_wait(self, role)  # Q-1948: the marker is gone, so the task holds its file line again before it checks for a second writer
 
     def pause_marker(self, wait):
         """Q-1934: write the pause marker of this task (the epoch second the wait ends); the path, or None for a planning pause or a fault."""
@@ -5522,6 +5645,11 @@ class _Run:
                 w.append("error", {"sig": sig})
         except goallog.LogWriteFailed:
             why = why or "log"
+        if log_tail.full + log_tail.tail + log_tail.same:  # n55 (N1): the end of the task run reads the whole logbook with its checks once
+            try:
+                log_tail.read(full=True)
+            except Exception as err:  # noqa: BLE001  the watch only says it; every writer and the next slice refuse a logbook that fails its check
+                self.say(f"Goal {self.goal} task {self.task}: the full logbook check at the end of the run failed: {str(err)[:200]}")
         return why
 
     # ---- what the end of a run means
@@ -6065,7 +6193,41 @@ class _Run:
         self.check_builder_report(res)
         self.check_builder_options(res)  # G-0716m: options before cannot (a report that says cannot, a NEED line)
         self.scope_check()
+        self.regenerate_built()  # N48 (Q-1917): the generated docs and lists are current before the nearby tests and the tester
         self.nearby_tests()  # G-0714a: the tests nearest the change run before the tester; a test that passes on the base and fails here fails the try
+
+    REGEN_TOUCHED = ("tests/", "docs/", "docs-parts/")  # N48 (Q-1917): a diff that touches one of these needs the generated files built again
+    REGEN_SKIP = ("npm", "node")  # the UI build is not run here: it needs a package install and the merge step owns it
+
+    def regenerate_built(self):
+        """N48 (Q-1917, e2e55 G-M0211 T-01 ran 27 minutes and failed tests.test_docs: the builder did not rebuild the generated docs): when the
+        builder's diff holds a test file or a doc, umwayi itself runs the regenerate commands of the generated list (the docs build, the CI map,
+        the CI shards; not the UI build) before the nearby tests and the tester, and commits what they wrote. The brief still asks the
+        builder to do it; this is the net under it. A failing command is said once and the checks go on and judge the tree. Never raises."""
+        try:
+            changed = [p for _c, p in _scope_diff(self, GIT, self.root, self.worktree)]
+            if not any(isinstance(p, str) and p.startswith(self.REGEN_TOUCHED) for p in changed):
+                return
+            if GIT.status(self.root, self.worktree):
+                return  # a tree that is not clean is the dirty check's to judge; nothing of it is committed here
+            from umwayi import goalcommit  # late
+            entries = goalcommit.generated_regen(self.worktree) or {}
+            wanted = []
+            for entry in entries.values():
+                for argv in entry.get("regenerate", ()) or ():
+                    if isinstance(argv, list) and argv and argv[0] not in self.REGEN_SKIP and argv not in wanted:
+                        wanted.append(argv)
+            for argv in wanted:
+                cmd = [sys.executable, *argv[1:]] if argv[0] == "python" else argv
+                if _run_tool(cmd, self.worktree, tool_environ()) != 0:
+                    self.say(f"Goal {self.goal} task {self.task}: the generated files could not be built again ({' '.join(argv[:4])} failed); the checks judge the tree as it is.")
+                    break
+            if GIT.status(self.root, self.worktree):
+                if GIT.commit_for_builder(self.root, self.worktree, self.branch):
+                    self.tip = GIT.head(self.root, self.worktree)
+                    self.say(f"Goal {self.goal} task {self.task}: umwayi built the generated docs and lists again and committed what changed.")
+        except Exception:  # noqa: BLE001  a net under the builder never fails a run
+            pass
 
     def keep_builder_research(self, res):
         """G-0682b: the builder's own `Research:` line (the last lines it printed) is stored as research of this goal's topic, so the
@@ -6526,6 +6688,7 @@ class _Run:
         self.say(f"Goal {self.goal} task {self.task}: the commit {tip[:12]} is kept, so no builder runs. Main is merged "
                  "next, then the checks.")
         self.scope_check()
+        self.regenerate_built()  # N48 (Q-1917)
         self.step_kill()
 
     def remake_orphan_worktree(self, orphan):
@@ -7051,6 +7214,12 @@ class _Run:
         extra = guardask.approved_paths(self.root, f"{self.goal}-{self.task}", self.env.when()) if guardask.enabled() else ()
         _allowed_of(self, refresh=True)  # G-0714a: the diff is the builder's now
         bad = gp.scope_violations(changed, _scope_of(self), own=tuple(self.own or ()) + extra if extra else self.own)
+        listed = {f for f in getattr(self.packet, "files", ()) if isinstance(f, str)}
+        made = [p for p in generated_paths(path, bad) if p not in listed] if bad else []  # N48 (Q-1962): a generated file the task does not list is no scope break; the merge step builds it again
+        if made:
+            bad = [b for b in bad if b not in made]
+            self.say(f"Goal {self.goal} task {self.task}: scope: {len(made)} generated file(s) are not counted as outside the task: {reverted_line(made)}. "
+                     "The merge step takes main's copy and builds them again.")
         if bad and getattr(self, "parallel", False) and not any(isinstance(b, str) and gp.is_protected(b) for b in bad):
             self.requeue_in_series(bad)
         if bad:
@@ -8098,6 +8267,21 @@ def already_done(changed, files, own, worktree):
         return False
 
 
+def generated_paths(worktree, paths):
+    """N48 (Q-1962, e2e58 G-M0211 T-01: `docs/status-log.md` in a builder's commit failed the scope check after 26 s and halted the goal): the
+    paths of `paths` that are generated files, in order: the list of the worktree (`tools/generated_files.json`) or, when it cannot be read, the
+    fixed `SERIAL_SHARED` names. The docs build and the CI tools write them and the merge step takes main's copy and builds them again, so
+    they are never the builder's work. An exact path match only. Never raises."""
+    known = set(SERIAL_SHARED)
+    try:
+        from umwayi import goalcommit  # late
+        got = goalcommit.generated_regen(str(worktree)) if worktree is not None else None
+        known |= set(got or ())
+    except Exception:  # noqa: BLE001  the fixed names stay
+        pass
+    return [p for p in paths if isinstance(p, str) and p.replace("\\", "/").lstrip("/") in known]
+
+
 def _planned_names(planned):
     """The file names a task's approved plan lists, as raw and normalised spellings. A name with a trailing slash
     counts as the folder it names. Never raises: anything unreadable reads as no names."""
@@ -8416,12 +8600,12 @@ class _FixRun(_Run):
                    and isinstance(e.get("data"), dict) and e["data"].get("cause") == "already_done")
 
     def already_done_again_unproven(self):
-        """N-21 (Q-1904, e2e54 G-M0206 T-02: three free already_done tries, then three counted, six builder runs for a task whose files were never on
-        main): True when the task already ended once with already_done (one free restart of that cause is logged), its listed files are NOT on main
-        and its branch holds no commit past the task's base. The claim is then unproven twice, so this try counts at once. False when a fact cannot
+        """N-21, N48 (Q-1904, e2e54 G-M0206 T-02: three free already_done tries, then three counted, six builder runs for a task whose files were never on
+        main): True when the claim "already satisfied" is unproven: main is read first, its listed files are NOT on main and the task's branch
+        holds no commit past the task's base. The try counts at once (N-21 let one claim go free first). False when a fact cannot
         be read (the bound of N-12 and G-0710a stays) or when the work is on main or on the branch. Never raises."""
         try:
-            if self.already_done_free_runs() < 1 or self.satisfied_on_main():
+            if self.satisfied_on_main():  # N48 (Q-1904): main is read first; no earlier claim is needed, the first unproven claim counts
                 return False
             base = getattr(self, "base", None) or ((self.t.get("base") or "") if isinstance(getattr(self, "t", None), dict) else "")
             if not base:
@@ -9413,6 +9597,7 @@ class _FixRun(_Run):
         self.after_block(res)
         self.after_exit(res)
         self.scope_check()
+        self.regenerate_built()  # N48 (Q-1917)
         self.merge_main()
         self.regenerate_tests()
         self.tester_run()
@@ -9463,9 +9648,21 @@ def run_fix_try(env, goal, task, fix_budget_uu=None, ci_head=None):
         except gs.RecordFailed as err:
             say_record_cause(env.out, f"step {getattr(err, 'step', '?')} of the free restart", err)
             return Outcome(2, "", "", "record")
-    if _fix_try_events(env.root, goal, task) == before:  # still free: wait, doubling, before the loop starts the same task again
-        env.sleep(FREE_WAIT_S * 2 ** max(0, run.free_restart_streak() - 1))
+    if _fix_try_events(env.root, goal, task) == before:  # still free: the task waits, doubling, before the loop starts it again
+        # Q-1942 (e2e50-0442, e2e56: 11 gaps of about 25 s between a failed fix try and the next one in build-1): the task waited, and so did the lane,
+        # in a sleep of 10, 20 or 40 s. The task's back-off is kept as a not-before time that the loop reads (`free_wait_left`); the lane starts other
+        # work meanwhile. A Kubernetes Job delays only the pod it restarts.
+        _FREE_NOT_BEFORE[(str(env.root), goal, task)] = env.now() + FREE_WAIT_S * 2 ** max(0, run.free_restart_streak() - 1)
     return o
+
+
+_FREE_NOT_BEFORE = {}  # Q-1942: (root, goal, task) -> the epoch second before which the loop starts no free restart of the task
+
+
+def free_wait_left(root, goal, task, now) -> int:
+    """Q-1942: the seconds that the free restart back-off of this task still has to run (0 when none, or when it has passed). Pure read."""
+    until = _FREE_NOT_BEFORE.get((str(root), goal, task))
+    return 0 if until is None else max(0, int(until - now))
 
 
 def _run_fix_try_once(env, goal, task, fix_budget_uu=None, ci_head=None):

@@ -47,7 +47,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from deploy import ghbatch, judgelog, notify, projects as pj, prune, quietlog, rootstate, safety, seed, shadow, slicehold, testmode, votepool
-from umwayi import amend, askclock, budget, finish, fsutil, headroom, logbook, mergewatch, rolerotation, trouble
+from umwayi import agents, amend, askclock, budget, finish, fsutil, headroom, logbook, mergewatch, rolerotation, trouble
 from umwayi.errors import UmwayiError
 
 
@@ -659,7 +659,8 @@ class Driver:
             if not self.clone(self.p.repo, str(self.root)):
                 return "clone_failed"
         try:  # the personal files of the seed (deploy/seed.py): absent ones only, never over a file that is there
-            seed.place(self.home, self.root, self.out, self.p.id, git=lambda *a: self.git(str(self.root), *a))
+            seed.place(self.home, self.root, self.out, self.p.id, git=lambda *a: self.git(str(self.root), *a),
+                       token_ok=agents.cooperative_container(self.environ))  # n53: the word is set only for the admin's project (deploy/container.py child_environ)
         except OSError:
             self.out(f"project {self.p.id}: the seed could not be placed. The slice goes on.")
         self.recheck_amendments()
@@ -2450,14 +2451,17 @@ class Driver:
             self.save_review_phases()
 
     def open_pull_numbers(self) -> set:
-        """G-0711a (E38-46, E38-33): what waits for a judge and has no vote row: `pr:N` for each pull request of the loop and `plan:G` for each
-        plan that waits for the panel. Empty on any fault."""
+        """G-0711a (E38-46, E38-33): what waits for a judge and has no vote row: `pr:N` for each pull request of the loop, `plan:G` for each
+        plan that waits for the panel and (Q-1936) `ask:G:T` for each task that needs an answer. Empty on any fault."""
         try:
             rows = {r.get("pr") for r in shadow.read_rows(self.home / SHADOW_FILE)}
             ids = {r.get("id") for r in shadow.read_rows(self.home / SHADOW_FILE)}
             state = rootstate.read(self.root, self.today())
             found = {f"pr:{n}" for n in self.live_pulls(state).values() if n not in rows}
-            return found | {f"plan:{g}" for g in (state.plans or ()) if f"plan:{g}" not in ids}
+            # Q-1936 (e2e56: the needs owner answer of G-M0207 waited 10 min for the queue round, build-1 idle 914 s): `ask:G:T` for each task that
+            # needs an answer and has no `answer:G:T` vote row, so the queue step of the lane ends for it as it does for a pull request or a plan
+            asks = {f"ask:{g}:{t}" for (g, t), st in (state.tasks or {}).items() if st == "needs owner" and f"answer:{g}:{t}" not in ids}
+            return found | asks | {f"plan:{g}" for g in (state.plans or ()) if f"plan:{g}" not in ids}
         except Exception:  # noqa: BLE001
             return set()
 

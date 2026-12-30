@@ -178,7 +178,7 @@ class CodeGuardTests(unittest.TestCase):
         self.assertEqual(agents.CLAUDE_LOGIN_TAIL, ("--cli", "auth", "login", "--claudeai"))
         self.assertEqual(src.count('"auth", "login"'), 1)  # CLAUDE_LOGIN_TAIL only
         self.assertEqual(src.count('[command_path, "login"]'), 1)  # the Kiro sign-in only
-        self.assertEqual(src.count('"auth", "status", "--json"'), 2)  # cli and ACP: the only auth status lists
+        self.assertEqual(src.count('"auth", "status", "--json"'), 3)  # cli and ACP gates, and the n54 probe of the gate's own check (`refused_by_gate`, same list through `_assert_allowed`, read only): the only auth status lists
 
 
 class RunAndCliChatTests(AgentCase):

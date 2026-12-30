@@ -583,6 +583,35 @@ def _unit_of(rel: Path) -> str:
     return rel.as_posix()
 
 
+def covered_paths(home, store, seen=None) -> tuple:
+    """N50 (Q-1938, e2e56: a snapshot tarred 308 MB of session folders that the store already holds; each save took about 140 s): the
+    `snapshot.SESSION_PATHS` whose folder in `home` the store holds, so a snapshot may leave them out. A restore puts the store over the
+    snapshot (see the head of this file), so nothing is lost. A path is NOT covered when the store has no file of it, when the unit waits for
+    a later pass (`seen["q:waiting"]`) or when a file of it is over FILE_CAP (the store keeps no copy or only a tail). One walk of
+    file sizes, never a file read. Never raises: a path that cannot be judged stays in the tar."""
+    waiting = {str(r) for r in ((seen or {}).get("q:waiting") or ())}
+    out = []
+    for rel in snapshot.SESSION_PATHS:
+        try:
+            src = Path(home) / rel
+            kept = Path(store) / STORE / _PREFIX_HOME / rel
+            if not src.is_dir() or src.is_symlink() or not kept.is_dir() or rel in waiting or str(Path(_PREFIX_HOME) / rel) in waiting:
+                continue
+            if not any(files for _d, _s, files in os.walk(kept)):
+                continue
+            big = False
+            for dirpath, dirs, names in os.walk(src, followlinks=False):
+                dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(dirpath, d))]
+                if any(os.lstat(os.path.join(dirpath, n)).st_size > FILE_CAP for n in names if not os.path.islink(os.path.join(dirpath, n))):
+                    big = True
+                    break
+            if not big:
+                out.append(rel)
+        except OSError:
+            continue
+    return tuple(out)
+
+
 def _agent_key(rel: Path) -> str:
     """G-0666c (e2e31 F10: `restored 268 agents` while the saves counted 132 units): a file inside a session folder of `snapshot.SESSION_PATHS`
     counts as that folder, any other stored file as its name before the first dot (the old rule: `oc-a.db` and `oc-a.json` are one agent)."""

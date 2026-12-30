@@ -1127,11 +1127,74 @@ def judge_roster(root, names) -> list:
         extra = [n for n in roleseats.eligible(root, "judge") if n not in names and n not in wait and roleseats.rule_open(root, n)]  # N41: an agent that the rules refuse is no roster member
         plats = platforms_of(root, extra)
         got = names + [n for n, p in zip(extra, plats) if p in pool]
+        _say_left_out(root, roster_left_out(root, got, wait))  # N47: a filter that removes an agent says so, once per slice
         if len(got) > panel.MAX_PANEL:
             _ROSTERS[:] = (_ROSTERS + [frozenset(got)])[-8:]
         return got
     except Exception:  # noqa: BLE001  a fault in the agents file leaves the panel as the owner wrote it
         return names
+
+
+LINE_ROSTER_OUT = "Judge roster: %s left out (%s)."  # N47
+
+
+def roster_left_out(root, roster, learners=()) -> dict:
+    """N47 (e2e58: 15 Bedrock rows were in agents.yaml and named nowhere in the Judge supply line): {agent name: one fixed word} of every agent of
+    agents.yaml that is not in `roster` and is no learner, with the filter that removed it, in the order `roleseats._eligible` and `judge_roster` apply them:
+    not_a_helper (the platform has no judge seat), writes_files (a row with `writes: true` builds; a judge only reads), no_read_only_start (the CLI has
+    no read only start word, as Aider), cli_off (its CLI switch is off, `clienable`), benched (a usage limit, a route pause or cooling:
+    `roleseats.draw_gone`), not_working (a probe record says the CLI did not work, `probecount.not_working`), rule_refused (the rules do not say Yes
+    to `agent_run`), not_in_pool (its helper may not sit as a judge). n56: a Bedrock reader row (OpenCode on `amazon-bedrock`) also gets, after cli_off:
+    cli_off for the owner switch `bedrock-judges` (off by default), not_read_only, model_out, price_over, price_unknown, credit_floor (`roleseats.bedrock_judge_words`).
+    Read only; never raises."""
+    found = {}
+    try:
+        from umwayi import agents, clienable, probecount, roleseats
+        loaded = agents.load(Path(root))
+        skip = set(roster) | set(learners)
+        rest = [a for a in loaded if a.name not in skip]
+        gone = roleseats.draw_gone(root, "judge", loaded=loaded)
+        bedrock = roleseats.bedrock_judge_words(root, loaded)  # n56: read before `gone`, which holds these names too
+        refused = rule_closed(root, [a.name for a in rest])
+        pool = judge_pool()
+        for a in rest:
+            plat = getattr(a, "platform", None)
+            cli = clienable.cli_of(plat, getattr(a, "provider", None))
+            route = next((w for w in (plat, cli) if roleseats.routetable.get(w) is not None), None)
+            if plat not in roleseats.HELPERS:
+                found[a.name] = "not_a_helper"
+            elif plat in panel.routeplatform.NO_READ_ONLY:
+                found[a.name] = "no_read_only_start"
+            elif getattr(a, "writes", False):
+                found[a.name] = "writes_files"
+            elif not clienable.agent_is_on(plat, None, getattr(a, "provider", None)):
+                found[a.name] = "cli_off"
+            elif a.name in bedrock:  # n56: a Bedrock reader row: switch bedrock-judges (cli_off), not_read_only, model_out, price_over, price_unknown or credit_floor
+                found[a.name] = bedrock[a.name]
+            elif a.name in gone:
+                found[a.name] = "benched"
+            elif probecount.not_working(root, cli, route):
+                found[a.name] = "not_working"
+            elif a.name in refused:
+                found[a.name] = "rule_refused"
+            elif plat not in pool:
+                found[a.name] = "not_in_pool"
+            else:
+                found[a.name] = "not_eligible"  # no filter above names it: `roleseats.eligible` left it out for a reason this function does not know
+    except Exception:  # noqa: BLE001
+        pass
+    return found
+
+
+def _say_left_out(root, found) -> None:
+    """N47: one line for each agent that a roster filter removed, said once per slice for the same agent and word. Never raises."""
+    try:
+        from deploy import judgeslice
+        for n, w in sorted(found.items()):
+            if judgeslice.said_once(root, f"roster out {n} {w}"):
+                _say_line(LINE_ROSTER_OUT % (n, w))
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def rule_closed(root, names) -> set:
@@ -1473,8 +1536,9 @@ def judges_for(builder: str, names, seed: str, key: str, root=None) -> panel.Rol
     except Exception:  # noqa: BLE001
         pass
     gone = gone | rule_closed(root, names)  # N41: an agent the rules refuse (`agent_run`) is never seated, so it never takes a seat or the reserve
+    gone = gone | (authors_now() & set(names))  # N47 (Q-1963): the agents that authored this vote never judge it, in the short case too
     members = [(n, p) for n, p in zip(names, platforms) if n not in writers and n not in gone and n not in off]
-    judgesupply.say(root, names, builder, _say_line, gone)  # N41: one line per slice: who can judge and who is out
+    judgesupply.say(root, names, builder, _say_line, gone, key)  # N41: one line per slice: who can judge and who is out
     _say_not_drawn(root, names, writers, off, judgelimit.out_today(root), judgeslice.out_slice(root) | judgeprime.hold_due(root, names, out=_say_line))
     members, agent_ticks = rank_judges(root, members, rolerotation.used_agents(root, "judge"), skip_plat=mine)  # G-0716r (E42-01): slow starters sit last in their helper
     roles = panel.pick(seed, key, builder, mine, members, pool=judge_pool(), vote=next_vote(root, seed),
@@ -1543,12 +1607,19 @@ LINE_SAME_PLATFORM = (SAME_PLATFORM_START + "%s, so two judges of the helper %s 
 import contextvars
 
 SUBJECT = contextvars.ContextVar("judge_subject", default="")  # G-0715j: the subject of the vote whose seats are drawn again (`panelstep._revote`)
+AUTHORS = contextvars.ContextVar("judge_authors", default=frozenset())  # N47 (Q-1963): the agents that made the work of the vote (`panelstep.plan`: the guide and `also`); no draw seats any of them, whatever the roster is
+
+
+def authors_now() -> frozenset:
+    """N47: the author agents of the vote whose seats are drawn now (empty outside a plan vote)."""
+    got = AUTHORS.get()
+    return frozenset(got) if got else frozenset()
 
 
 def _closed_for_judges(root, names, subject="") -> set:
     """The names that may not judge now (writers, usage limits and platform limits, held out, switched off, not ready): one place for `judges_fallback`,
     `reseat_fallback` and `no_seat_text`."""
-    closed = writers_of(root, names) | _limit_names(root, names) | switched_off(root, names) | rule_closed(root, names)  # N41: the rules refuse a start
+    closed = writers_of(root, names) | _limit_names(root, names) | switched_off(root, names) | rule_closed(root, names) | authors_now()  # N41: the rules refuse a start; N47: the authors of the vote
     if subject or SUBJECT.get():  # G-0715j (E41-02, E41-03): the judges silent on this subject in this slice
         from deploy import judgeslice
         closed |= judgeslice.silent_on(root, subject or SUBJECT.get())
@@ -1864,7 +1935,7 @@ def reseat_next(root, builder, names, roles: panel.Roles, silent: str, subject="
     try:
         order = list(names)
         plats = platforms_of(root, order)
-        writers = writers_of(root, order) | _limit_names(root, order) | switched_off(root, order)  # G-0446: a judge at its limit today does not sit in; G-0557: nor a row whose switch is off
+        writers = writers_of(root, order) | _limit_names(root, order) | switched_off(root, order) | authors_now()  # N47: the authors of the vote; G-0446: a judge at its limit today does not sit in; G-0557: nor a row whose switch is off
         if subject or SUBJECT.get():  # G-0715j (E41-02, E41-03): nor a judge that was silent on this subject in this slice
             from deploy import judgeslice
             writers = writers | judgeslice.silent_on(root, subject or SUBJECT.get())

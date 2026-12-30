@@ -31,7 +31,7 @@ import sys
 import time
 from pathlib import Path
 
-from umwayi import clienable, codemap, failurectx, failcause, helpersession, scribe
+from umwayi import clienable, codemap, failurectx, failcause, fsutil, helpersession, scribe
 from umwayi.datarule import reads_user_text
 
 CAP = 48 * 1024  # the full text
@@ -207,6 +207,29 @@ def _flow_edge_lines(flow):
     return out if len(out) > 1 else []
 
 
+ORDER_LAYERS = 24  # layers listed in the dependency flow of the orientation map
+ORDER_FILES = 6  # files named per layer there (the most imported first)
+
+
+def _flow_order_lines(flow):
+    """Q-1804: the dependency flow from the core upward, from the map's flow["order"]: `layer 0 (12 files): a.py, b.py`. Layer 0 is the
+    core (imports no other file of the project); a file imports only lower layers. [] for a map without it."""
+    order = flow.get("order") if isinstance(flow, dict) else None
+    rows = order.get("layers") if isinstance(order, dict) else None
+    if not isinstance(rows, list) or not rows:
+        return []
+    out = ["Dependency flow, core upward (layer 0 imports no other file; a file imports only lower layers):"]
+    for row in rows[:ORDER_LAYERS]:
+        if isinstance(row, dict) and isinstance(row.get("files"), list):
+            names = [f for f in row["files"] if isinstance(f, str)][:ORDER_FILES]
+            total = _num(row.get("total")) or len(names)
+            more = " and %d more" % (total - len(names)) if total > len(names) else ""
+            out.append("  layer %s (%d files): %s%s" % (row.get("layer"), total, ", ".join(names), more))
+    if len(rows) > ORDER_LAYERS:
+        out.append("  and %d more layers" % (len(rows) - ORDER_LAYERS))
+    return out if len(out) > 1 else []
+
+
 def _map_text(root, build_map, limit):
     data = _record(root, build_map)
     if data is None:
@@ -222,6 +245,8 @@ def _map_text(root, build_map, limit):
         lines.append("Run phases in order (file, def):")
         lines.extend("  " + t for t in codemap.codegraph.phase_lines(rows))
     lines.extend(_flow_edge_lines(flow))
+    if int(limit) >= MAP_CAP // 2:  # a small block (a replan) keeps its room for the areas
+        lines.extend(_flow_order_lines(flow))
     for area in areas[:MAX_AREAS]:
         files = [f for f in area["files"] if isinstance(f, dict)]
         lines.append("%s | %d files | %d lines" % (area.get("area"), len(files), sum(_num(f.get("lines")) for f in files)))
@@ -750,6 +775,77 @@ def warm_failed_line(name, code, lines, seconds, route=None) -> str:
     return LINE_WARM_FAILED_WHY % (name, cls, shown, "%.1f" % seconds, limit)
 
 
+# Q-1940 (e2e58: five failed warm turns in a row before the loops, 8 to 10 s each, the same agents as the slice before): a warm turn is a courtesy, an agent
+# that failed one is oriented at its next real start anyway (`mark_stale`). So a failure of the class needs_rule is not tried again until `rules.yaml`
+# changes (a rule decides it, as a lock that is held is not asked for again until the holder lets go), and a usage_limit is not tried again for
+# every agent of that helper for WARM_LIMIT_HOLD_S. A success clears the hold. The file is private and holds class words, names and times only.
+WARM_HELD = ".umwayi/warm-held.json"
+WARM_LIMIT_HOLD_S = 6 * 3600
+WARM_HOLD_CLASSES = ("needs_rule", "usage_limit")
+LINE_WARM_HELD = "Orientation: %s skipped, its last warm up failed with %s and %s. It gets the update at its next start."
+
+
+def _rules_sig(root) -> str:
+    """A short hash of rules.yaml (empty when there is none): the hold of a needs_rule agent lasts while it is the same."""
+    try:
+        import hashlib
+        return hashlib.sha256(fsutil.read_regular(Path(root) / "rules.yaml", 4 * 1024 * 1024)).hexdigest()[:16]
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _held_read(root) -> dict:
+    try:
+        data = json.loads(fsutil.read_regular(Path(root) / WARM_HELD, 64 * 1024).decode("utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _held_write(root, data) -> None:
+    try:
+        path = Path(root) / WARM_HELD
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fsutil.atomic_write(path, (json.dumps(data, sort_keys=True) + "\n").encode("utf-8"), 0o600)
+    except Exception:  # noqa: BLE001  a record about a failure never causes one
+        pass
+
+
+def _hold_keys(helper) -> tuple:
+    return (helper.name, "platform:" + str(getattr(helper, "platform", "")))
+
+
+def warm_hold(root, helper, now) -> str:
+    """The fixed words after `and` of LINE_WARM_HELD when `helper` must not get a warm turn now, else "". Reads only."""
+    held = _held_read(root)
+    if not held:
+        return ""
+    for key in _hold_keys(helper):
+        row = held.get(key)
+        if not isinstance(row, dict):
+            continue
+        if row.get("class") == "needs_rule" and key == helper.name and row.get("rules") == _rules_sig(root):
+            return "rules.yaml has not changed since"
+        if row.get("class") == "usage_limit" and isinstance(row.get("at"), (int, float)) and 0 <= now - row["at"] < WARM_LIMIT_HOLD_S:
+            return "its helper hit a usage limit less than %d h ago" % (WARM_LIMIT_HOLD_S // 3600)
+    return ""
+
+
+def warm_hold_note(root, helper, cls, now) -> None:
+    """After a failed warm turn: keep a needs_rule (by agent) or usage_limit (by helper) failure; clear the holds of an agent whose turn ran (cls None)."""
+    held = _held_read(root)
+    before = json.dumps(held, sort_keys=True)
+    if cls is None:
+        for key in _hold_keys(helper):
+            held.pop(key, None)
+    elif cls == "needs_rule":
+        held[helper.name] = {"class": cls, "rules": _rules_sig(root)}
+    elif cls == "usage_limit":
+        held["platform:" + str(getattr(helper, "platform", ""))] = {"class": cls, "at": now}
+    if json.dumps(held, sort_keys=True) != before:
+        _held_write(root, held)
+
+
 LINE_WARM_BUSY = "Orientation: %s is busy, skipped. It gets the update at its next start."
 LINE_WARM_LIMIT = "Orientation: %s is at its usage limit, skipped. It gets the update at its next start."
 LINE_WARM_OFF = "Orientation: %s is switched off (its CLI), skipped."  # G-0427
@@ -816,6 +912,12 @@ def _one(root, helper, run, go, out, build_map, environ, now):
                 helpersession.mark_stale(root, name, helper.platform)
             out((LINE_WARM_BUSY if busy else LINE_WARM_LIMIT) % name)
             return "skipped"
+        held = warm_hold(root, helper, now) if go else ""
+        if held:  # Q-1940: no turn that is known to fail; the stale marker already gives the full orientation at its next start
+            helpersession.mark_stale(root, name, helper.platform)
+            cls_held = (_held_read(root).get(name) or _held_read(root).get("platform:" + str(helper.platform)) or {}).get("class", "a failure")
+            out(LINE_WARM_HELD % (name, cls_held, held))
+            return "skipped"
         text = update_text(root, helper, refresh, build_map=build_map, environ=environ)
         size = len(text.encode("utf-8"))
         if not go:
@@ -840,7 +942,9 @@ def _one(root, helper, run, go, out, build_map, environ, now):
                             code=_code if isinstance(_code, int) else None)  # G-0400 (Q-1154): the facts, never the text
             out(warm_failed_line(name, getattr(result, "code", None), getattr(result, "lines", None), took, route))  # G-0399: why, in fixed words
             keep_warm_why(root, name, getattr(result, "code", None), getattr(result, "lines", None), took, route)  # G-0441: the private file only
+            warm_hold_note(root, helper, warm_class(getattr(result, "code", None), getattr(result, "lines", None), route)[0], now)  # Q-1940
             return "failed"
+        warm_hold_note(root, helper, None, now)  # Q-1940: a turn that ran clears its holds
         out("orient %s: ok, %d bytes sent%s" % (name, size, " (refresh)" if refresh else ""))
         return "ran"
     except Exception as exc:

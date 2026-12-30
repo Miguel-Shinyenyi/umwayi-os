@@ -997,12 +997,12 @@ class GoalWholeSystemTests(unittest.TestCase):
     def test_17_a_task_that_edits_a_shared_docs_file_fails_on_scope_and_the_owners_copy_is_untouched(self):
         w = self.w
         goal = self.approved()
-        w.script(builder=gw.builder_steps(goal, "T-01", 1, files={"umwayi/piece1.py": "x = 1\n", "docs/status-log.md": "edited\n"}),
-                 tester=gw.tester_steps(), check=gw.check_steps())
+        w.script(builder=gw.builder_steps(goal, "T-01", 1, files={"umwayi/piece1.py": "x = 1\n", "README.md": "edited\n"}),
+                 tester=gw.tester_steps(), check=gw.check_steps())  # n58: README.md, not docs/status-log.md: since n48 a generated file is no scope break (tests/test_n48_generated_scope.py)
         self.goal_cmd("run", goal, code=2)
         self.assertEqual(w.state(goal), ("failed", "scope"))
         self.assertEqual(self.roles(), ["guide", "builder"])
-        self.assertEqual((w.root / "docs" / "status-log.md").read_text(), "shared\n")
+        self.assertEqual((w.root / "README.md").read_text(), "root\n")
 
         self.end_checks()
 

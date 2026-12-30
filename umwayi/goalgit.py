@@ -270,6 +270,8 @@ FILE_COMMANDS = {
     "blob_on_branch": ("root", ("rev-parse", "--verify", "--quiet", "refs/heads/{BRANCH}:{FILE}"), False),
     # N44 (R2): where a task branch left main, to tell a branch that changed its files from one that never touched them.
     "merge_base_branch": ("root", ("merge-base", "{SHA}", "refs/heads/{BRANCH}"), False),
+    # n55 (N2): the merge commits between a branch tip and main (`M P1 P2 ...` a line each), to find the commit that merged the tip with a merge commit.
+    "merge_parents": ("root", ("rev-list", "--parents", "--merges", "--ancestry-path", "{TIP}..{SHA}"), False),
 }
 _FILE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./+@=,-]{0,199}")
 _PREFIX = ("git", "-c","core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C")
@@ -785,20 +787,51 @@ def same_on_branch_and_main(root, branch: str, sha: str, path: str) -> bool:
     return a.ok and b.ok and _SHA.fullmatch(a.text()) is not None and a.text() == b.text()
 
 
+def _merged_into(root, branch: str, sha: str, tip: str):
+    """n55 (N2): the first parent of the merge commit that merged `tip` into the history of `sha` (a merge commit, `gh pr merge --merge`), or None.
+    The merge commits between `tip` and `sha` are listed (`rev-list --parents --merges --ancestry-path tip..sha`); the one that has `tip` as a parent
+    other than its first is the merge, and its first parent is main as it was before. None when none is found (a fast forward leaves no such commit)."""
+    r = run_git("merge_parents", root, TIP=tip, SHA=sha)
+    if not r.ok or r.cut:
+        return None
+    for line in r.text().split("\n"):
+        parts = line.split()
+        if len(parts) >= 3 and all(_SHA.fullmatch(x) for x in parts) and tip in parts[2:]:
+            return parts[1]
+    return None
+
+
 def branch_changed_file(root, branch: str, sha: str, path: str) -> bool:
     """N44 (R2, audit 6): True when the tip of `branch` holds plain file `path` with a different blob than at the merge base of `branch` and commit
     `sha` (the branch edited or added it). A branch that never touched the file, a file on neither side, a missing branch, an unsafe path or any git
-    error is False. Equal blobs on main and on the branch prove nothing when the branch left the file alone. Git alone, reads only."""
+    error is False. Equal blobs on main and on the branch prove nothing when the branch left the file alone. Git alone, reads only.
+
+    n55 (N2): a pull request merged with a MERGE COMMIT leaves the tip of the branch an ancestor of main, so the merge base of the branch and main is
+    the tip itself and the blobs are equal at once. Then the base is the first parent of the merge commit that has the tip as a parent
+    (`_merged_into`): main as it was before the merge. The file counts as changed when the tip differs from the merge base of that commit and the tip.
+    A tip that is an ancestor of `sha` and has no such merge commit (a fast forward) gives False: it is a gap row, never merged on a guess."""
     if not _safe_file(path):
         return False
     try:
+        tip_sha = run_git("branch_tip", root, BRANCH=branch)
+        if not tip_sha.ok or _SHA.fullmatch(tip_sha.text()) is None:
+            return False
         mb = run_git("merge_base_branch", root, SHA=sha, BRANCH=branch)
         if not mb.ok or _SHA.fullmatch(mb.text()) is None:
             return False
+        base = mb.text()
+        if base == tip_sha.text():  # the tip is an ancestor of sha: merged by a merge commit, or by a fast forward
+            before = _merged_into(root, branch, sha, tip_sha.text())
+            if before is None:
+                return False
+            mb2 = run_git("merge_base_branch", root, SHA=before, BRANCH=branch)
+            if not mb2.ok or _SHA.fullmatch(mb2.text()) is None:
+                return False
+            base = mb2.text()
         tip = run_git("blob_on_branch", root, BRANCH=branch, FILE=path)
         if not tip.ok or _SHA.fullmatch(tip.text()) is None:
             return False
-        old = run_git("blob_in_commit", root, SHA=mb.text(), FILE=path)
+        old = run_git("blob_in_commit", root, SHA=base, FILE=path)
     except (GitError, ValueError, Refused):
         return False
     return not old.ok or old.text() != tip.text()

@@ -169,6 +169,7 @@ class _HashingWriter:
 
 TOP_SHOWN = 10  # N35: the biggest top level folders named in the one line of a save
 LINE_SAVED = "Snapshot %d saved: %d MB, %d files, tar %d s, hash %d s; biggest folders: %s."
+LINE_LEFT_OUT = " %d session folder(s) are kept by the session store, not in this tar."  # N50 (Q-1938)
 
 
 def _top_of(name: str) -> str:
@@ -190,11 +191,12 @@ def _count_sizes(t, sizes: dict) -> None:
     t.addfile = counted
 
 
-def saved_line(n: int, sizes: dict, total_bytes: int, tar_s: float, hash_s: float) -> str:
+def saved_line(n: int, sizes: dict, total_bytes: int, tar_s: float, hash_s: float, left_out: int = 0) -> str:
     """The fixed line of one save: MB, file count, tar seconds, hash seconds and the TOP_SHOWN biggest top level folders (name and MB)."""
     big = sorted(sizes.items(), key=lambda kv: (-kv[1][0], kv[0]))[:TOP_SHOWN]
     names = ", ".join("%s %d MB" % (k, round(v[0] / 1048576)) for k, v in big) or "none"
-    return LINE_SAVED % (n, round(total_bytes / 1048576), sum(v[1] for v in sizes.values()), round(tar_s), round(hash_s), names)
+    line = LINE_SAVED % (n, round(total_bytes / 1048576), sum(v[1] for v in sizes.values()), round(tar_s), round(hash_s), names)
+    return line + (LINE_LEFT_OUT % left_out if left_out else "")
 
 
 def is_login_path(name: str) -> bool:
@@ -259,11 +261,14 @@ def _session_filter(info: tarfile.TarInfo):
     return None
 
 
-def _add_sessions(t, home) -> int:
+def _add_sessions(t, home, skip=()) -> int:
     """Add the session paths that exist in `home` (the folder entry above them, not what else is in it). Returns how many
-    paths were added. A path that is a link or not a folder is skipped."""
+    paths were added. A path that is a link or not a folder is skipped. N50 (Q-1938): a path named in `skip` is held whole by the
+    session store (`sessionstore.covered_paths`), so the tar leaves it out; the state files stay."""
     added = 0
     for path in SESSION_PATHS:
+        if path in skip:
+            continue
         folder = Path(home) / path
         try:
             if folder.is_symlink() or not folder.is_dir():
@@ -418,10 +423,11 @@ def _add_logbooks(t, home, roots, wait_s: float = LOGBOOK_LOCK_WAIT_S) -> int:
     return added
 
 
-def save(home, store, keep: int = KEEP, log=None, clock=time.monotonic) -> int | None:
+def save(home, store, keep: int = KEEP, log=None, clock=time.monotonic, skip_sessions=()) -> int | None:
     """Write the next snapshot of `home` into `store` and drop all but the newest `keep`. The new number, or None when
     it could not be written (the earlier snapshots are untouched). N35 (Q-1937): the checksum is taken while the tar is written
-    (no read back of the whole file from the Volume), and `log`, when given, gets ONE line: MB, files, tar and hash seconds, biggest folders."""
+    (no read back of the whole file from the Volume), and `log`, when given, gets ONE line: MB, files, tar and hash seconds, biggest folders.
+    N50 (Q-1938): `skip_sessions` names the `SESSION_PATHS` folders the session store holds whole; the tar leaves them out and the line says how many."""
     home, store = Path(home), Path(store)
     if not home.is_dir():
         return None
@@ -446,7 +452,7 @@ def save(home, store, keep: int = KEEP, log=None, clock=time.monotonic) -> int |
                 _count_sizes(t, sizes)
                 t.add(home, arcname=".", recursive=True, filter=walk_filter)
                 _add_logbooks(t, home, roots)
-                _add_sessions(t, home)
+                _add_sessions(t, home, tuple(skip_sessions))
             f.flush()
             os.fsync(f.fileno())
             total = f.tell()
@@ -466,7 +472,7 @@ def save(home, store, keep: int = KEEP, log=None, clock=time.monotonic) -> int |
         return None
     if log is not None:
         try:
-            log(saved_line(n, sizes, total, clock() - began - writer.hash_s, writer.hash_s))
+            log(saved_line(n, sizes, total, clock() - began - writer.hash_s, writer.hash_s, len(skip_sessions)))
         except Exception:  # noqa: BLE001  a line about a save never fails it
             pass
     for old in numbers(store)[:-keep] if keep >= 1 else []:

@@ -135,7 +135,22 @@ def silent_on(root, subject) -> set:
 
 
 CAUSE = "cause|"
-CAUSE_WORDS = ("usage_limit", "rule_refused", "session_corrupt", "interrupted", "exit_2", "refused", "approval_policy")  # G-0716s: a refusal of agent run that is no rule; G-0716q: the real cause words of a refused run
+CAUSE_WORDS = ("usage_limit", "rule_refused", "session_corrupt", "session_busy", "interrupted", "exit_2", "refused", "approval_policy", "slow_start")  # G-0716s: a refusal of agent run that is no rule; G-0716q: the real cause words of a refused run; N47: slow_start twice in a slice
+SLOW_TWICE = 2  # N47 (Q-1961): the slow starts of one judge in one slice that put it out for the slice whatever the count of free judges
+
+
+def note_slow_start(root, name) -> int:
+    """N47 (Q-1961, e2e58: u-vibe was cut for slow_start, kept for want of a second judge, drawn again and failed at once): how many times `name` was
+    cut for no output in this slice, counted with the said keys, so every program of the slice shares it. 0 for a bad name or a file that cannot be written."""
+    try:
+        if not isinstance(name, str) or not _NAME.fullmatch(name):
+            return 0
+        for n in range(1, 9):
+            if said_once(root, f"slow|{name}|{n}"):  # True the first time a key is asked: the first free number is this cut
+                return n
+        return 9
+    except Exception:  # noqa: BLE001
+        return 0
 
 
 def note_cause(root, name, word) -> bool:

@@ -28,6 +28,7 @@ LINE_FIRST_UNCLEAR = "gave no verdict line on this ask, it is asked again before
 LINE_SLOW_START = "Panel judge %s: no output at all in %s s (slow_start), the run is cut."  # G-0486
 LINE_SLOW_OUT = "Panel judge %s: slow_start, marked out for one hour."  # G-0499
 LINE_SLOW_KEPT = "Panel judge %s: slow_start, not marked out (%s)"  # G-0499: the reason is one of the two fixed words below
+LINE_SLOW_TWICE = "Panel judge %s: slow_start %s times in this slice, the judge is out for this slice."  # N47 (Q-1961)
 KEPT_FEW = "fewer than two judges would be left"
 KEPT_MAX = "two helpers are out for slow_start already"
 SLOW_START_OUT_S = 3600  # G-0486: a judge cut for no output is out for the time of a limit, one hour, then the next ask is the probe
@@ -82,7 +83,7 @@ def slow_refusal(root, agent, now=None):
         slow = slow_marked(root, t)
         if agent not in slow and len(slow) >= MAX_SLOW_OUT:
             return KEPT_MAX
-        free = [n for n in roleseats.eligible(root, "tester") if n != agent]
+        free = [n for n in roleseats.eligible(root, "judge") if n != agent]  # N47: the seat that is counted is the judge seat, not the tester seat
         return None if len(free) >= MIN_JUDGES else KEPT_FEW
     except Exception:  # noqa: BLE001  closed: what cannot be counted is not marked
         return KEPT_FEW
@@ -94,6 +95,7 @@ LINE_RESET_CUT = "Panel judge %s: its limit text names a reset in %s h, longer t
 LINE_BUSY_AGAIN = "Panel judge %s: logbook_busy, the run ended but its end record met the logbook lock after %s s; it is asked once more after %s s (no fault of the judge, nobody is benched)."  # G-0716s (E42-61)
 LINE_LOGBOOK_BUSY = "Panel judge %s: logbook_busy, the run ended but its end record met the logbook lock after %s s (no fault of the judge, nobody is benched)."  # G-0686d (R2-14)
 LINE_LOGBOOK_HOLDER = "Panel judge %s: logbook_busy, the run ended but its end record met the logbook lock after %s s, held by %s (no fault of the judge, nobody is benched)."  # E37-11 (E36-34)
+LINE_SESSION_BUSY = "Panel judge %s: its session was open elsewhere (session_busy), so it is no limit and no bad run; the next ask starts a fresh session and the judge is not out for the slice."  # N52 (e2e58 G3)
 LINE_INTERRUPTED = "Panel judge %s: its run was interrupted (an owner stop or a signal), so it is not counted as a bad run and the judge is not benched."  # G-0716q (E42-56)
 LINE_APPROVAL = "Panel judge %s: its run is set to ask a person for approval and nobody can answer (cause approval_policy). It is not a usage limit: no mark is written and the judge is not benched for the slice."  # Q-1875
 LINE_REFUSED = "Panel judge %s: its run was refused by agent run (%s)."  # G-0472: a fixed word of `verdictwhy.REFUSAL_WORDS`, never the sentence
@@ -130,7 +132,7 @@ def unasked_lines(root) -> list:
     except Exception:  # noqa: BLE001
         return []
 LINE_LOCK_BUSY = "Panel judge %s: the run lock was busy twice (%s s), so it was not asked. This is no verdict and no fault, and no mark is written."  # G-0677p
-WORD_CAUSE = {"rules": "rule_refused", "session_corrupt": "session_corrupt", "interrupted": "interrupted", "gate": "refused", "kill_switch": "refused",
+WORD_CAUSE = {"rules": "rule_refused", "session_corrupt": "session_corrupt", "session_busy": "session_busy", "interrupted": "interrupted", "gate": "refused", "kill_switch": "refused",
               "run_lock": "refused", "stopped": "refused", "not_started": "refused",
               "approval_policy": "approval_policy"}  # Q-1875: a run set to ask a person for approval is its own cause, not a usage limit  # G-0716s (E42-60): a refusal of agent run that is no sign in is told as `refused`, never `sign_in`;  # G-0716q: refusal word of `verdictwhy.refusal` -> cause word of the results table
 UNAVAILABLE = ("usage_limit", "refused", "catalog_not_ready", "no_login", "no_model", "bad_args", "timed_out")
@@ -224,11 +226,11 @@ class JudgeLog:
         """G-0717z (E44-17): a judge whose run ended on `session_corrupt` gets a new session: its record moves to the next generation and the damaged session folder
         is renamed aside (`helpersession.repair_corrupt`). One line. Never raises, never deletes."""
         try:
-            if self.why_word.get(agent) != "session_corrupt" or not (isinstance(root, (str, bytes)) or hasattr(root, "__fspath__")):
+            if self.why_word.get(agent) not in ("session_corrupt", "session_busy") or not (isinstance(root, (str, bytes)) or hasattr(root, "__fspath__")):
                 return
             from umwayi import helpersession
             plat = shadow.platforms_of(root, [agent])[0]
-            said = helpersession.repair_corrupt(root, agent, plat)
+            said = helpersession.repair_corrupt(root, agent, plat, busy=self.why_word.get(agent) == "session_busy")
             if said:
                 self.out(said)
         except Exception:  # noqa: BLE001
@@ -682,6 +684,11 @@ class JudgeLog:
                 self.unavailable.add(agent)
                 self._again = None
                 self.out(LINE_INTERRUPTED % agent)
+            elif self.why_word.get(agent) == "session_busy":  # N52 (e2e58 G3: vibe `Session is already open` was told as a usage limit and the judge was out for the slice): no bad run, no hard stop; out for this vote only, the next ask uses a fresh session
+                self.bad.pop(agent, None)
+                self.unavailable.add(agent)
+                self._again = None
+                self.out(LINE_SESSION_BUSY % agent)
             elif self.why_word.get(agent) == "approval_policy":  # Q-1875: the run is set to ask a person for approval: not a usage limit, no bad run, no mark; out for this vote only
                 self.bad.pop(agent, None)
                 self.unavailable.add(agent)
@@ -691,6 +698,8 @@ class JudgeLog:
                 self.bad[agent] = True  # G-0472: `agent run` itself refused the run, and the same ask is refused again: the first one ends the judge for the slice
                 self.hard.add(agent)
                 self.out(LINE_REFUSED % (agent, note["words"]))
+                if note["words"] == "gate" and any("not signed in" in x.lower() for x in seen):
+                    self._not_ready(agent, "sign_in", reply)  # N47 (Q-1963: u-guide, `login: not signed in`, was drawn again): the gate said it, so no draw seats it until it signs in again
                 if note.get("words") == "limit" and note.get("until") and self.root is not None:
                     # G-0686d (R1-22): the refusal for a limit names its return time (`Resets in 135h42m22s` read as one hour before): the judge is out until then
                     self._mark_limit(agent, reply, note.get("until"))
@@ -726,9 +735,17 @@ class JudgeLog:
                 self._again = None
                 _bump(self.root, "slow_start")  # G-0499: counted for this vote even when no mark is written
                 self.out(LINE_SLOW_START % (agent, took))
-                if self.root is not None:
+                if self.root is not None and (agent in self.limited or agent in judgelimit.out_today(self.root)):
+                    pass  # N47: a run that shows usage words is a limit, not a slow start: it is not counted against the account
+                elif self.root is not None:
+                    n_slow = judgeslice.note_slow_start(self.root, agent) if isinstance(self.root, (str, bytes)) or hasattr(self.root, "__fspath__") else 0
                     why_not = slow_refusal(self.root, agent)  # G-0499: timing alone never leaves fewer than two judges
-                    if why_not:
+                    if n_slow >= judgeslice.SLOW_TWICE:
+                        # N47 (Q-1961, e2e58): the second cut in this slice is no timing accident: the judge is out for the slice at once, whatever the count of free judges
+                        judgeslice.note_cause(self.root, agent, "slow_start")
+                        judgeslice.fail(self.root, agent, immediate=True)
+                        self.out(LINE_SLOW_TWICE % (agent, n_slow))
+                    elif why_not:
                         self.out(LINE_SLOW_KEPT % (agent, why_not))
                     else:
                         until = int(time.time()) + SLOW_START_OUT_S

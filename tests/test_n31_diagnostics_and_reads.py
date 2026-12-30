@@ -347,18 +347,19 @@ class Reads(unittest.TestCase):
             why = run.watch("builder", proc, reader, None, mark=0)
         return why, clock.t
 
-    def test_the_watch_ends_the_run_on_repeated_refusals_with_one_full_read(self):
+    def test_the_watch_ends_the_run_on_repeated_refusals_with_one_full_read_and_the_end_check(self):
         add(self.root, 0, "Rule x gave No; action type: acp_permission")  # a first row so the file exists
         why, t = self.watch(appends=5)
         self.assertEqual(why, "refused_again")  # the same end as with a full read at every poll
         self.assertLess(t, 400)
-        self.assertEqual(self.count.full, 1, "old code: one full read at each of the polls")
+        self.assertEqual(self.count.full, 2, "old code: one full read at each of the polls; n55: the first read and the check at the end of the run")
 
     def test_the_watch_without_refusals_runs_on_and_reads_once(self):
         add(self.root, 0, "Agent started")
         why, _t = self.watch(appends=0)
         self.assertIsNone(why)
-        self.assertEqual(self.count.full, 1)
+        self.assertLessEqual(self.count.full, 3)  # n55 (N1): the first read, one every 20 polls (a 400 s watch is 26 polls), and the check at the end
+        self.assertGreaterEqual(self.count.full, 2)
 
 
 class SlotList(unittest.TestCase):

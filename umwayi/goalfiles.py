@@ -215,6 +215,34 @@ def busy_files(root, goal):
     return found
 
 
+WAKE_WAIT_S = 600  # Q-1948: the most a task that woke from a usage pause waits for a running task of another goal that shares its files
+
+
+def wake_conflict(root, goal, task):
+    """Q-1948 (e2e57: a paused task held no file line, so a second goal started on its files; on wake both could write them). (other goal,
+    other task, [files up to MAX_NAMED]) when a task of another goal is RUNNING (not in review: its work is done) and shares plan files with
+    this task, else None. A running task that is itself paused, or that `lets_go`, holds nothing. Reads only; a fault says None, so the task
+    goes on as before."""
+    try:
+        mine = counted(gr.plan_files(root, goal, task))
+        if not mine:
+            return None
+        views = gs.view(root)
+        for other in sorted(views):
+            if other == goal or views[other].stopped:
+                continue
+            for otask, tv in sorted(views[other].tasks.items()):
+                if tv.state != "running" or lets_go(root, other, otask, tv.state):
+                    continue
+                theirs = held_files(root, other, otask)
+                hit = overlap(mine, theirs) or overlap(sorted(theirs), mine)
+                if hit:
+                    return other, otask, hit[:MAX_NAMED]
+    except (UmwayiError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return None
+
+
 def conflict(root, goal, task, busy=None):
     """(other goal, other task, [files up to MAX_NAMED]) when the plan files of this task overlap a busy task of another
     goal, else None. A plan that cannot be read is no conflict here (the start rules of the goal already hold it)."""
@@ -438,21 +466,33 @@ def _other_imports(root, f, body) -> set:
     return {p.replace("//", "/") for p in out}
 
 
-def _imports(root, files) -> set:
-    """The repo paths the existing Python files of `files` import: `from umwayi import a, b` gives umwayi/a.py and umwayi/b.py; `import
-    umwayi.x` gives umwayi/x.py; `from umwayi.x import y` gives umwayi/x.py. Reads only; a file that cannot be read gives nothing."""
+_IMPORT_MEMO: dict = {}  # Q-1941: (root, file, mtime_ns, size, go.mod stamp) -> the repo paths that file imports; a pass of `order_map` reads and parses each plan file once
+_IMPORT_MEMO_MAX = 4096
+
+
+def _stamp_of(path):
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _imports_of(root, f) -> set:
+    """The repo paths one file imports (see `_imports`), memoised by the file's path, mtime and size (and go.mod's for a Go file). A file that cannot be read gives nothing."""
+    full = os.path.join(str(root), f)
+    key = (str(root), f, _stamp_of(full), _stamp_of(os.path.join(str(root), "go.mod")) if f.endswith(".go") else None)
+    if key[2] is not None and key in _IMPORT_MEMO:
+        return set(_IMPORT_MEMO[key])
     out = set()
-    for f in files:
-        if not (isinstance(f, str) and f.endswith((".py",) + _OTHER_EXT)):
-            continue
-        try:
-            with open(os.path.join(str(root), f), encoding="utf-8") as fh:
-                body = fh.read(400_000)
-        except (OSError, UnicodeDecodeError, ValueError):
-            continue
-        if not f.endswith(".py"):
-            out |= _other_imports(root, f, body)  # Q-1372: JS and TS, Go, Rust
-            continue
+    try:
+        with open(full, encoding="utf-8") as fh:
+            body = fh.read(400_000)
+    except (OSError, UnicodeDecodeError, ValueError):
+        return out
+    if not f.endswith(".py"):
+        out |= _other_imports(root, f, body)  # Q-1372: JS and TS, Go, Rust
+    else:
         for m in _IMPORT.finditer(body):
             if m.group(1):
                 base = m.group(1).replace(".", "/")
@@ -464,6 +504,21 @@ def _imports(root, files) -> set:
                     mod = mod.strip().split(" as ")[0].strip()
                     if mod:
                         out.add(mod.replace(".", "/") + ".py")
+    if key[2] is not None:
+        if len(_IMPORT_MEMO) >= _IMPORT_MEMO_MAX:
+            _IMPORT_MEMO.clear()
+        _IMPORT_MEMO[key] = frozenset(out)
+    return out
+
+
+def _imports(root, files) -> set:
+    """The repo paths the existing Python files of `files` import: `from umwayi import a, b` gives umwayi/a.py and umwayi/b.py; `import
+    umwayi.x` gives umwayi/x.py; `from umwayi.x import y` gives umwayi/x.py. Reads only; a file that cannot be read gives nothing.
+    Q-1941: each file is read and parsed once while its mtime and size stay the same (`_imports_of`)."""
+    out = set()
+    for f in files:
+        if isinstance(f, str) and f.endswith((".py",) + _OTHER_EXT):
+            out |= _imports_of(root, f)
     return out
 
 

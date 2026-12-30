@@ -37,7 +37,7 @@ import pathlib
 
 import modal
 
-from deploy import imagecmds, projects as pj
+from deploy import codecommit, imagecmds, projects as pj
 
 APP_NAME = "umwayi-os-projects"
 TOOL = "/opt/umwayi-os"
@@ -72,6 +72,12 @@ EXTRA_PIP = (("mistral-vibe", "3.2.4"),)
 SEARCH_PIP = (("ddgs", "9.16.1"),)
 REPO = pathlib.Path(__file__).resolve().parent.parent
 PROJECTS = pj.load()
+
+
+# Read once, when this file is loaded on the owner's machine (`modal run` and `modal deploy` both load it there). It is the default of the `run_commit`
+# argument of each project function, so a deployed schedule carries the commit of its deploy, and `once` passes it again. In the container the file
+# is loaded without a checkout (no `.git` is uploaded), so this is "" there and the argument keeps the value that was pickled.
+RUN_COMMIT = codecommit.local_commit(REPO) if modal.is_local() else ""  # n55 (N4); the two git reads live in deploy/codecommit.py
 
 _base = modal.Image.debian_slim(python_version="3.12").apt_install("git", "gh", "util-linux", "passwd", "curl",
                                                                    "ca-certificates", "xz-utils", "libsecret-1-0",
@@ -131,7 +137,7 @@ def _make(project):
     @app.function(name=f"project_{project.id.replace('-', '_')}", volumes={f"{VOLUMES}/{project.id}": volumes[project.id],
                            LOGINS: logins_volume.with_mount_options(read_only=True)},
                   secrets=secrets, timeout=TIMEOUT_S, cpu=2.0, memory=4096, schedule=schedule, serialized=True)
-    def run(slice_s: int = SLICE_S, test_mode: bool = False) -> dict:  # G-0534: the schedule gives no argument, so test_mode is False there
+    def run(slice_s: int = SLICE_S, test_mode: bool = False, run_commit: str = RUN_COMMIT) -> dict:  # G-0534: the schedule gives no argument, so test_mode is False there
         import sys
 
         sys.path.insert(0, TOOL)
@@ -149,7 +155,7 @@ def _make(project):
 
         return container.run_slice(project, slice_s, f"{VOLUMES}/{project.id}", commit=volume.commit,
                                    reload=volume.reload, pin=HELPER_VERSION, logins=LOGINS, save_logins=keep_logins,
-                                   test_mode=test_mode is True)
+                                   test_mode=test_mode is True, run_commit=run_commit if isinstance(run_commit, str) else "")  # n55 (N4)
 
     return run
 
@@ -269,7 +275,7 @@ def probe():
 def once(project: str, slice_seconds: int = 1800, test_mode: bool = False):
     """One manual slice. G-0534: `--test-mode` lifts the daily rate counters for this slice only (deploy/testmode.py); the argument
     goes to the project function like slice_seconds, and the container turns test mode on in the driver's environment."""
-    result = FUNCTIONS[pj.find(PROJECTS, project).id].remote(slice_seconds, test_mode)
+    result = FUNCTIONS[pj.find(PROJECTS, project).id].remote(slice_seconds, test_mode, RUN_COMMIT)  # n55 (N4): the commit of this checkout
     print(pj.result_text(result))  # G-0655: lines with a time, not the raw dict
     code = pj.exit_code(result)  # G-0668 (B43): a slice that failed ends the command with its own exit code, not 0
     if code:

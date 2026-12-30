@@ -2503,17 +2503,7 @@ def gate_checks(agent: Agent, root, src: Path | None = None, home: Path | None =
     done = _recorder(gate, order)
     # the environment the agent itself will get: the allow list when it is enforced (W78 step 2), else without the
     # credential names (10.R12.6, 10.R12.13)
-    token_seat = False
-    if scrub_applies(root, agent.name, _dt.date.today().isoformat()):
-        env = enforced_env(os.environ, agent)
-        token_seat = claude and mode != LOGIN and token_wanted(agent, seatbelt_start_here())  # G-0059 build 4
-        env.update(token_pass(os.environ, agent, token_seat))
-    else:
-        env = claude_env(os.environ) if claude else kiro_env(os.environ)
-    coop_token = {}
-    if claude and mode != LOGIN and not token_seat:  # G-0402: a cooperative Modal container passes the token by name; the Seatbelt rule is unchanged
-        coop_token = cooperative_token_pass(os.environ, agent)
-        env.update(coop_token)
+    env, token_seat, coop_token = gate_env(root, agent, mode, claude)
 
     found = shutil.which(agent.command)
     if not found or not os.path.isabs(found):
@@ -2589,6 +2579,67 @@ def with_workdir(root, agent: Agent, workdir) -> Agent:
     if _workdir_problem(path, _real(str(root))) is not None:
         raise goalgit.PathRefused("path")
     return replace(agent, workdir=path)
+
+
+def gate_env(root, agent, mode, claude=None) -> tuple:
+    """(env, token_seat, coop_token): the environment the gate check of `agent` runs its status command in, built in one place so the sign in probe of a slice
+    (`gate_login_refused`) and the real gate see the same variables (N52, e2e58: the probe was given the token and said signed in, the gate was not and said
+    not signed in)."""
+    claude = agent.platform == "claude-code" if claude is None else claude
+    token_seat = False
+    if scrub_applies(root, agent.name, _dt.date.today().isoformat()):
+        env = enforced_env(os.environ, agent)
+        token_seat = claude and mode != LOGIN and token_wanted(agent, seatbelt_start_here())  # G-0059 build 4
+        env.update(token_pass(os.environ, agent, token_seat))
+    else:
+        env = claude_env(os.environ) if claude else kiro_env(os.environ)
+    coop_token = {}
+    if claude and mode != LOGIN and not token_seat:  # G-0402: a cooperative Modal container passes the token by name; the Seatbelt rule is unchanged
+        coop_token = cooperative_token_pass(os.environ, agent)
+        env.update(coop_token)
+    return env, token_seat, coop_token
+
+
+def gate_login_refused(root) -> tuple:
+    """N52 (e2e58: `helper claude: signed in` at the probe, `login: not signed in` at the gate of the planning run and of the judge u-guide): the names of the
+    Claude Code agents (transport cli) of `root` whose gate login check says not signed in, and how many were checked. It runs the same `auth status --json` in the
+    same environment as the gate (`gate_env`), once for each distinct (token_env, confine, command) row shape, and reads the exit code and the five named keys
+    only (`login_check`). A start that cannot be made or an answer that is not clear checks nothing and refuses nothing. Returns (names, checked)."""
+    refused, checked, seen = [], 0, {}
+    try:
+        for agent in load(root):
+            if agent.platform != "claude-code" or agent.transport == ACP:
+                continue
+            shape = (agent.token_env, bool(agent.confine), agent.command)
+            if shape not in seen:
+                seen[shape] = None
+                found = shutil.which(agent.command)
+                if not found or not os.path.isabs(found):
+                    continue
+                env, token_seat, _coop = gate_env(root, agent, RUN, True)
+                if (token_seat or cooperative_token_wanted(agent, os.environ)) and agent.token_env not in env:
+                    seen[shape] = False  # the gate says TOKEN_UNSET: not signed in too
+                else:
+                    code, out = _run_child(_assert_allowed([found, "auth", "status", "--json"]), b"", SIGNIN_TIMEOUT, agent.workdir, env=env)
+                    ok, detail, _plan = login_check(code, out[:MAX_LOGIN_OUTPUT + 1], agent.token_env is not None)
+                    del out
+                    seen[shape] = True if ok else (False if detail.startswith("not signed in") else None)  # only a clear answer counts
+            if seen[shape] is None:
+                continue
+            checked += 1
+            if seen[shape] is False:
+                refused.append(agent.name)
+    except Exception:  # noqa: BLE001  a probe never stops a slice
+        return [], 0
+    return refused, checked
+
+
+def lacks_token_env(agent, environ=None) -> bool:
+    """N54: True when `agent` is a Claude Code row with no `token_env` while the token variable is set in `environ` (the parent environment): the gate then runs
+    `auth status` without the token, which is why the probe passes and the gate refuses. Pure."""
+    env = os.environ if environ is None else environ
+    return (getattr(agent, "platform", None) == "claude-code" and getattr(agent, "token_env", None) is None
+            and bool(env.get("CLAUDE_CODE_OAUTH_TOKEN")))
 
 
 def check_agent(root, name: str, given: str | None = None, home: Path | None = None,
