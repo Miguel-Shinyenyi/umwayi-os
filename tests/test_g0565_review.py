@@ -32,7 +32,7 @@ class OneWordingTests(unittest.TestCase):
     def test_the_agents_comment_says_on_by_default_since_the_owner_order(self):
         text = (REPO / "umwayi/agents.py").read_text(encoding="utf-8")
         self.assertIn("on by default since 2026-12-24 (owner; switch bedrock-opencode, word 0 turns it off)", text)
-        self.assertEqual(clienable.DEFAULT_OFF, ("kimi", "amp", "bedrock"))
+        self.assertEqual(clienable.DEFAULT_OFF, ("kimi", "amp", "bedrock", "bedrock-judges"))
 
 
 class StderrScanTests(Base):
