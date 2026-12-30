@@ -256,6 +256,7 @@ CORRUPT_FOLDERS = {"copilot": ".copilot/session-state"}  # G-0717z: where a help
 LINE_REPAIRED = "Session: %s was damaged (session_corrupt), moved aside as %s; the next run starts a new session."
 LINE_BUSY = "Session: %s was open elsewhere (session_busy); the record moved to a new generation, so the next run starts a fresh session."  # N52 (e2e58 G3)
 LINE_REPAIR_NONE = "Session: %s was damaged (session_corrupt); no record of it was found, so the next run starts a new session."
+LINE_BUSY_NONE = "Session: %s was open elsewhere (session_busy); no record of it was found, so the next run starts a new session."  # N54: a busy session with no record is not damaged
 
 
 def _inside_session_folder(base: Path, folder: str, name: str) -> bool:
@@ -301,7 +302,7 @@ def repair_corrupt(root, agent_name: str, platform=None, home=None, today=None, 
         record = read_record(root, key)
         day = today or time.strftime("%Y-%m-%d", time.gmtime())
         if record is None:
-            return LINE_REPAIR_NONE % key
+            return (LINE_BUSY_NONE if busy else LINE_REPAIR_NONE) % key
         generation = record["generation"]
         old = record.get("cli_id") if isinstance(record.get("cli_id"), str) and _UUID_RE.fullmatch(record.get("cli_id") or "") \
             else helper_session_id(record["project"], key, generation)
@@ -315,7 +316,7 @@ def repair_corrupt(root, agent_name: str, platform=None, home=None, today=None, 
         fresh = {k: record[k] for k in _KEYS if k in record}
         fresh["generation"], fresh["count"] = generation + 1, 0
         if not _write_record(root, key, fresh):
-            return LINE_REPAIR_NONE % key
+            return (LINE_BUSY_NONE if busy else LINE_REPAIR_NONE) % key
         if busy:
             return LINE_BUSY % key
         return LINE_REPAIRED % (key, moved or "the record only; the CLI's folder was not found")

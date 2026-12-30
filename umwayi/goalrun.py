@@ -985,7 +985,8 @@ def _note_login_refusal(run, agent, result):
     try:
         from umwayi import needsyou
         if needsyou.login_refused_in(getattr(result, "lines", None)):
-            said = needsyou.note_login_refusal(run.root, agent, agents.find(agents.load(run.root), agent).platform, now=int(run.env.now()))
+            row = agents.find(agents.load(run.root), agent)
+            said = needsyou.note_login_refusal(run.root, agent, row.platform, now=int(run.env.now()), cause=agents.lacks_token_env(row))
             if said:
                 run.say(said)
     except Exception:  # noqa: BLE001

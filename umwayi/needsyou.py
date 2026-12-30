@@ -104,6 +104,14 @@ PLAN_TABLE = {
 LOGIN_OWNER_COMMAND = "modal shell deploy/modal_projects.py::login_shell, then python3 -m deploy.signin_assist"
 LOGIN_LINE = ("Claude: the planning seat cannot run: the Claude login on the Volume does not pass the gate (login: not signed in). Nothing can be planned until "
               "the owner signs Claude in again on the Volume (owner command: %s). Needs you." % LOGIN_OWNER_COMMAND)
+LOGIN_CAUSE = "a claude row of agents.yaml has no token_env: CLAUDE_CODE_OAUTH_TOKEN (the seed keeps it for the admin project)"  # N54: the cause named first, when it is known
+
+
+def login_line(cause=False) -> str:
+    """N54: LOGIN_LINE, with LOGIN_CAUSE named first when the gate refuses a row that lacks token_env while the token is in the environment. Pure."""
+    return LOGIN_LINE.replace("cannot run: the Claude", "cannot run: " + LOGIN_CAUSE + ". The Claude", 1) if cause else LOGIN_LINE
+
+
 LOGIN_NOT_SIGNED = "no: login: not signed in"
 
 
@@ -112,7 +120,7 @@ def login_refused_in(lines) -> bool:
     return any(isinstance(x, str) and x.startswith(LOGIN_NOT_SIGNED) for x in (lines or ()))
 
 
-def note_login_refusal(root, agent_name, platform, now=None) -> str:
+def note_login_refusal(root, agent_name, platform, now=None, cause=False) -> str:
     """The gate said `login: not signed in` for `agent_name`: it gets a `sign_in` readiness mark at once (`roleseats.mark_not_ready`). Returns LOGIN_LINE when the
     mark is new (the one line of this slice), "" when the agent was marked already, is no Claude Code agent or the mark could not be written. Never raises."""
     try:
@@ -121,7 +129,7 @@ def note_login_refusal(root, agent_name, platform, now=None) -> str:
         was = roleseats.not_ready(root, now=now).get(agent_name)
         if not roleseats.mark_not_ready(root, agent_name, "sign_in", "", now=now, cli=platform):
             return ""
-        return "" if was == "sign_in" else LOGIN_LINE
+        return "" if was == "sign_in" else login_line(cause)
     except Exception:  # noqa: BLE001
         return ""
 
@@ -135,7 +143,10 @@ def login_lines(root, now=None) -> list:
             return []
         loaded = agents.load(root if not isinstance(root, str) else __import__("pathlib").Path(root))
         names = sorted(a.name for a in loaded if a.platform == "claude-code" and a.name in marked)
-        return [LOGIN_LINE] if names else []
+        if not names:
+            return []
+        cause = any(agents.lacks_token_env(a) for a in loaded if a.name in names)
+        return [login_line(cause)]
     except Exception:  # noqa: BLE001
         return []
 

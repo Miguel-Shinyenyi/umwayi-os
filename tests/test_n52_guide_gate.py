@@ -7,6 +7,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -177,6 +178,72 @@ class SupplyTests(unittest.TestCase):
         self.assertEqual(judgesupply._could_join({"u-codex": "usage_limit"}), "")
         many = {f"u-bedrock-{i}": "not_in_roster (cli_off)" for i in range(9)}
         self.assertIn("and 3 more", judgesupply._could_join(many))
+
+
+class RealPathTests(Fixture):
+    """N54 (audit of n52): the whole real path. A fake `claude` that is signed in only where the token is in its environment, three rows (two without
+    token_env), the driver's own early-state entry (`claude=1`: the probe is never asked for claude) and `signin_marks`. No hand set `gate_refused`."""
+
+    def setUp(self):
+        super().setUp()
+        self.bin = tempfile.mkdtemp(prefix="n54b-")
+        self.addCleanup(shutil.rmtree, self.bin, True)
+        fake = Path(self.bin) / "claude"
+        fake.write_text("#!/bin/sh\nif [ \"$1\" = auth ]; then\n  if [ -n \"$CLAUDE_CODE_OAUTH_TOKEN\" ]; then echo '%s'; exit 0; fi\n"
+                        "  echo '%s'; exit 1\nfi\necho '2.1.346 (Claude Code)'\n" % (SIGNED.decode(), NOT_SIGNED.decode()), encoding="utf-8")
+        fake.chmod(0o755)
+        self.project = types.SimpleNamespace(id="toy", user="umwayi-toy", home=self.home, enabled=True, owner=None, repo="r", kind="self")
+        self.out = []
+
+    def slice(self):
+        from deploy import driver
+        env = {MARK: "1", NAME: PLANTED, "PATH": self.bin + ":/usr/bin:/bin", driver.SIGNIN_ENV: "claude=1"}
+        patches = [mock.patch.object(sys, "platform", "linux"), mock.patch.dict(os.environ, env, clear=True),
+                   mock.patch.object(agents, "scrub_applies", lambda *a, **k: False)]
+        with patches[0], patches[1], patches[2]:
+            self.out.clear()
+            d = driver.Driver(self.project, home=self.home, environ=dict(os.environ), out=self.out.append)
+            return d.signin_marks()
+
+    def marks(self):
+        return roleseats.not_ready(str(self.root), now=time.time() + 1, home=self.home)
+
+    def test_the_gate_refusal_is_marked_said_once_and_kept_by_the_next_slice(self):
+        self.plant([("u-guide", False), ("u-builder", False), ("u-tester", True)])
+        self.slice()
+        self.assertEqual(self.marks(), {"u-guide": "sign_in", "u-builder": "sign_in"})
+        self.assertEqual(sum(needsyou.LOGIN_CAUSE in x and "Claude: the planning seat cannot run" in x for x in self.out), 1)
+        with mock.patch.dict(os.environ, {"HOME": self.home, MARK: "1", NAME: PLANTED}), mock.patch.object(sys, "platform", "linux"):  # as in the project's container: the login stamp reads HOME, token_env needs the cooperative word
+            self.assertEqual(needsyou.login_lines(str(self.root), now=time.time() + 1), [needsyou.login_line(True)])
+        self.slice()  # the next slice: the gate still refuses, so the mark stays
+        self.assertEqual(self.marks(), {"u-guide": "sign_in", "u-builder": "sign_in"})
+
+    def test_the_mark_clears_only_when_the_gate_passes(self):
+        self.plant([("u-guide", False), ("u-tester", True)])
+        self.slice()
+        self.assertEqual(self.marks(), {"u-guide": "sign_in"})
+        self.plant([("u-guide", True), ("u-tester", True)])
+        self.slice()
+        self.assertEqual(self.marks(), {})
+        self.assertFalse(any("cannot run" in x for x in self.out))
+
+
+class CauseLineTests(unittest.TestCase):
+    def test_the_cause_is_named_first(self):
+        self.assertTrue(needsyou.login_line(True).startswith("Claude: the planning seat cannot run: a claude row of agents.yaml has no token_env: CLAUDE_CODE_OAUTH_TOKEN"))
+        self.assertEqual(needsyou.login_line(False), needsyou.LOGIN_LINE)
+        row = types.SimpleNamespace(platform="claude-code", token_env=None)
+        self.assertTrue(agents.lacks_token_env(row, {NAME: "x"}))
+        self.assertFalse(agents.lacks_token_env(row, {}))
+        self.assertFalse(agents.lacks_token_env(types.SimpleNamespace(platform="claude-code", token_env=NAME), {NAME: "x"}))
+
+    def test_a_busy_session_with_no_record_is_not_called_damaged(self):
+        with mock.patch.object(helpersession, "read_record", lambda root, key: None):
+            busy = helpersession.repair_corrupt("/nonexistent", "u-vibe", "vibe", busy=True)
+            damaged = helpersession.repair_corrupt("/nonexistent", "u-vibe", "vibe")
+        self.assertIn("session_busy", busy)
+        self.assertNotIn("damaged", busy)
+        self.assertIn("damaged (session_corrupt)", damaged)
 
 
 if __name__ == "__main__":

@@ -1297,14 +1297,18 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None, prob
                 if seen is not None:
                     states[cli] = seen
         gate_names = {}  # N52: the gate's answer beats the probe's: an agent the gate refuses is not signed in, whatever the probe's own call said
-        for cli, names in (getattr(probe, "gate_refused", None) or {}).items():
+        gate_of = dict(getattr(probe, "gate_refused", None) or {})
+        if direct and states.get("claude") is True and by_cli.get("claude") and "claude" not in gate_of:
+            gate_of["claude"] = gate_refused_names(project)  # N54 (audit of n52): whatever the source of `claude=True` (the early states, the probe), the gate's own login check runs here, every slice
+        for cli, names in gate_of.items():
             if names and states.get(cli) is True and by_cli.get(cli):
                 states = dict(states)
                 gate_names[cli] = set(names) & set(by_cli[cli])
                 if gate_names[cli] >= set(by_cli[cli]):
                     states[cli] = False  # every agent of it: the CLI is not signed in as far as a run goes
                 from umwayi import needsyou
-                out(f"project {project.id}: " + needsyou.LOGIN_LINE)  # N52: one line when the gate refuses a Claude login that the probe passed
+                cause = any(agent_file.lacks_token_env(a, os.environ) for a in loaded if a.name in gate_names[cli])
+                out(f"project {project.id}: " + needsyou.login_line(cause))  # N52: one line when the gate refuses a Claude login that the probe passed (N54: the cause first when it is a row without token_env)
         if not absent and "hermes" in by_cli and not os.path.isdir(HERMES_DIR):  # G-0666c: the driver's call names none; the same test as `hermes_handoff`
             absent = ("hermes",)
         signin_lines(project, states, by_cli, out, refused, absent, said, causes=getattr(probe, "causes", None))  # G-0585: the owner sees one line per checked CLI (G-0674b: not again what the early pass said)

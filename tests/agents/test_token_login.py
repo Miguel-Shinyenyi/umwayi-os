@@ -92,7 +92,8 @@ class LoginGateWiringTests(unittest.TestCase):
         src = (REPO / "umwayi" / "agents.py").read_text(encoding="utf-8")
         calls = src.count("_login_gate(") - src.count("def _login_gate(") - src.count("_kiro_login_gate(")
         self.assertEqual(calls, 3)
-        self.assertEqual(src.count("token_env is not None)"), 3)
+        # Four: the three gate calls plus the login_check call of agents.gate_login_refused (N52), which also names token_env. Each one names it.
+        self.assertEqual(src.count("token_env is not None)"), 4)
 
 
 if __name__ == "__main__":
