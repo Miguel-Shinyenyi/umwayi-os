@@ -2634,6 +2634,14 @@ def gate_login_refused(root) -> tuple:
     return refused, checked
 
 
+def lacks_token_env(agent, environ=None) -> bool:
+    """N54: True when `agent` is a Claude Code row with no `token_env` while the token variable is set in `environ` (the parent environment): the gate then runs
+    `auth status` without the token, which is why the probe passes and the gate refuses. Pure."""
+    env = os.environ if environ is None else environ
+    return (getattr(agent, "platform", None) == "claude-code" and getattr(agent, "token_env", None) is None
+            and bool(env.get("CLAUDE_CODE_OAUTH_TOKEN")))
+
+
 def check_agent(root, name: str, given: str | None = None, home: Path | None = None,
                 workdir: str | None = None) -> Result:
     """`umwayi agent check NAME`: every gate check, one line each. Starts no agent and writes nothing.
