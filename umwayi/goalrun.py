@@ -6134,7 +6134,41 @@ class _Run:
         self.check_builder_report(res)
         self.check_builder_options(res)  # G-0716m: options before cannot (a report that says cannot, a NEED line)
         self.scope_check()
+        self.regenerate_built()  # N48 (Q-1917): the generated docs and lists are current before the nearby tests and the tester
         self.nearby_tests()  # G-0714a: the tests nearest the change run before the tester; a test that passes on the base and fails here fails the try
+
+    REGEN_TOUCHED = ("tests/", "docs/", "docs-parts/")  # N48 (Q-1917): a diff that touches one of these needs the generated files built again
+    REGEN_SKIP = ("npm", "node")  # the UI build is not run here: it needs a package install and the merge step owns it
+
+    def regenerate_built(self):
+        """N48 (Q-1917, e2e55 G-M0211 T-01 ran 27 minutes and failed tests.test_docs: the builder did not rebuild the generated docs): when the
+        builder's diff holds a test file or a doc, umwayi itself runs the regenerate commands of the generated list (the docs build, the CI map,
+        the CI shards; not the UI build) before the nearby tests and the tester, and commits what they wrote. The brief still asks the
+        builder to do it; this is the net under it. A failing command is said once and the checks go on and judge the tree. Never raises."""
+        try:
+            changed = [p for _c, p in _scope_diff(self, GIT, self.root, self.worktree)]
+            if not any(isinstance(p, str) and p.startswith(self.REGEN_TOUCHED) for p in changed):
+                return
+            if GIT.status(self.root, self.worktree):
+                return  # a tree that is not clean is the dirty check's to judge; nothing of it is committed here
+            from umwayi import goalcommit  # late
+            entries = goalcommit.generated_regen(self.worktree) or {}
+            wanted = []
+            for entry in entries.values():
+                for argv in entry.get("regenerate", ()) or ():
+                    if isinstance(argv, list) and argv and argv[0] not in self.REGEN_SKIP and argv not in wanted:
+                        wanted.append(argv)
+            for argv in wanted:
+                cmd = [sys.executable, *argv[1:]] if argv[0] == "python" else argv
+                if _run_tool(cmd, self.worktree, tool_environ()) != 0:
+                    self.say(f"Goal {self.goal} task {self.task}: the generated files could not be built again ({' '.join(argv[:4])} failed); the checks judge the tree as it is.")
+                    break
+            if GIT.status(self.root, self.worktree):
+                if GIT.commit_for_builder(self.root, self.worktree, self.branch):
+                    self.tip = GIT.head(self.root, self.worktree)
+                    self.say(f"Goal {self.goal} task {self.task}: umwayi built the generated docs and lists again and committed what changed.")
+        except Exception:  # noqa: BLE001  a net under the builder never fails a run
+            pass
 
     def keep_builder_research(self, res):
         """G-0682b: the builder's own `Research:` line (the last lines it printed) is stored as research of this goal's topic, so the
@@ -6595,6 +6629,7 @@ class _Run:
         self.say(f"Goal {self.goal} task {self.task}: the commit {tip[:12]} is kept, so no builder runs. Main is merged "
                  "next, then the checks.")
         self.scope_check()
+        self.regenerate_built()  # N48 (Q-1917)
         self.step_kill()
 
     def remake_orphan_worktree(self, orphan):
@@ -7120,6 +7155,12 @@ class _Run:
         extra = guardask.approved_paths(self.root, f"{self.goal}-{self.task}", self.env.when()) if guardask.enabled() else ()
         _allowed_of(self, refresh=True)  # G-0714a: the diff is the builder's now
         bad = gp.scope_violations(changed, _scope_of(self), own=tuple(self.own or ()) + extra if extra else self.own)
+        listed = {f for f in getattr(self.packet, "files", ()) if isinstance(f, str)}
+        made = [p for p in generated_paths(path, bad) if p not in listed] if bad else []  # N48 (Q-1962): a generated file the task does not list is no scope break; the merge step builds it again
+        if made:
+            bad = [b for b in bad if b not in made]
+            self.say(f"Goal {self.goal} task {self.task}: scope: {len(made)} generated file(s) are not counted as outside the task: {reverted_line(made)}. "
+                     "The merge step takes main's copy and builds them again.")
         if bad and getattr(self, "parallel", False) and not any(isinstance(b, str) and gp.is_protected(b) for b in bad):
             self.requeue_in_series(bad)
         if bad:
@@ -8167,6 +8208,21 @@ def already_done(changed, files, own, worktree):
         return False
 
 
+def generated_paths(worktree, paths):
+    """N48 (Q-1962, e2e58 G-M0211 T-01: `docs/status-log.md` in a builder's commit failed the scope check after 26 s and halted the goal): the
+    paths of `paths` that are generated files, in order: the list of the worktree (`tools/generated_files.json`) or, when it cannot be read, the
+    fixed `SERIAL_SHARED` names. The docs build and the CI tools write them and the merge step takes main's copy and builds them again, so
+    they are never the builder's work. An exact path match only. Never raises."""
+    known = set(SERIAL_SHARED)
+    try:
+        from umwayi import goalcommit  # late
+        got = goalcommit.generated_regen(str(worktree)) if worktree is not None else None
+        known |= set(got or ())
+    except Exception:  # noqa: BLE001  the fixed names stay
+        pass
+    return [p for p in paths if isinstance(p, str) and p.replace("\\", "/").lstrip("/") in known]
+
+
 def _planned_names(planned):
     """The file names a task's approved plan lists, as raw and normalised spellings. A name with a trailing slash
     counts as the folder it names. Never raises: anything unreadable reads as no names."""
@@ -8485,12 +8541,12 @@ class _FixRun(_Run):
                    and isinstance(e.get("data"), dict) and e["data"].get("cause") == "already_done")
 
     def already_done_again_unproven(self):
-        """N-21 (Q-1904, e2e54 G-M0206 T-02: three free already_done tries, then three counted, six builder runs for a task whose files were never on
-        main): True when the task already ended once with already_done (one free restart of that cause is logged), its listed files are NOT on main
-        and its branch holds no commit past the task's base. The claim is then unproven twice, so this try counts at once. False when a fact cannot
+        """N-21, N48 (Q-1904, e2e54 G-M0206 T-02: three free already_done tries, then three counted, six builder runs for a task whose files were never on
+        main): True when the claim "already satisfied" is unproven: main is read first, its listed files are NOT on main and the task's branch
+        holds no commit past the task's base. The try counts at once (N-21 let one claim go free first). False when a fact cannot
         be read (the bound of N-12 and G-0710a stays) or when the work is on main or on the branch. Never raises."""
         try:
-            if self.already_done_free_runs() < 1 or self.satisfied_on_main():
+            if self.satisfied_on_main():  # N48 (Q-1904): main is read first; no earlier claim is needed, the first unproven claim counts
                 return False
             base = getattr(self, "base", None) or ((self.t.get("base") or "") if isinstance(getattr(self, "t", None), dict) else "")
             if not base:
@@ -9482,6 +9538,7 @@ class _FixRun(_Run):
         self.after_block(res)
         self.after_exit(res)
         self.scope_check()
+        self.regenerate_built()  # N48 (Q-1917)
         self.merge_main()
         self.regenerate_tests()
         self.tester_run()
