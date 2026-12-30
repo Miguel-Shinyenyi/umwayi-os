@@ -75,7 +75,7 @@ class JudgeLineTests(unittest.TestCase):
                 shadow._LAST["tail"] = tail
             return reply
         self.log.inner = inner
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(shadow, "platforms_of", return_value=[platform]), \
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(shadow, "cli_platforms_of", return_value=[platform]), \
                 mock.patch.object(judgelog.JudgeLog, "_not_ready", return_value=True) as nr:
             self.log.run(d, "u-x", "You are a judge.\nNonce: ab12cd34")
         return nr

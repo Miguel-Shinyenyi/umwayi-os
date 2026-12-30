@@ -121,7 +121,7 @@ class PromptBytes(unittest.TestCase):
         seen = []
         roles = type("R", (), {"judges": ("u-copilot", "u-x")})()
         with mock.patch.object(shadow, "context_facts", lambda r, a, c: (self.BIG, "l")), \
-                mock.patch.object(shadow, "platforms_of", lambda r, names: ["copilot"] * len(names)), \
+                mock.patch.object(shadow, "cli_platforms_of", lambda r, names: ["copilot"] * len(names)), \
                 mock.patch.object(panelstep, "_platform_of", lambda r, a: "copilot"), \
                 mock.patch.object(shadow, "open_goals_block", lambda r: ""):
             root = tempfile.mkdtemp()
@@ -147,9 +147,9 @@ class PromptBytes(unittest.TestCase):
 
     def test_the_context_block_of_a_pr_vote_is_cut_for_an_argv_helper_and_whole_for_another(self):
         with mock.patch.object(shadow, "context_facts", lambda r, a, c: (self.BIG, "l")):
-            with mock.patch.object(shadow, "platforms_of", lambda r, names: ["copilot"]):
+            with mock.patch.object(shadow, "cli_platforms_of", lambda r, names: ["copilot"]):
                 cut = shadow.context_block("r", "u-copilot", {})
-            with mock.patch.object(shadow, "platforms_of", lambda r, names: ["claude-code"]):
+            with mock.patch.object(shadow, "cli_platforms_of", lambda r, names: ["claude-code"]):
                 whole = shadow.context_block("r", "u-claude", {})
         self.assertLessEqual(len(cut.encode()), judgeprime.ARGV_DATA_CAP + 60)
         self.assertEqual(whole, self.BIG)
