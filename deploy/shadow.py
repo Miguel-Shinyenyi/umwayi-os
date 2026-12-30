@@ -252,7 +252,7 @@ def context_block(root, agent, cache, say=None) -> str:
             say(line)
             say_withheld_why(root, line, say)  # G-0686d (R2-16)
     try:  # G-0472: the same short block as the queue and plan votes (G-0455) for a helper that takes its prompt as one argv word
-        text = judgeprime.cap_data(text, platforms_of(root, [agent])[0]) if text else text
+        text = judgeprime.cap_data(text, cli_platforms_of(root, [agent])[0]) if text else text
     except Exception:  # noqa: BLE001  a platform that cannot be read leaves the block whole, as before
         pass
     return text
@@ -639,7 +639,7 @@ def _agent_run(root: str, agent: str, prompt: str, user_text: bool = True) -> st
     ready = None
     try:  # G-0580: only the error stream and umwayi's own lines; the helper's answer on stdout never marks an agent
         from umwayi import roleseats
-        found = roleseats.error_why(platforms_of(root, [helper])[0], (p.stderr or "").splitlines()[-20:], p.returncode, own=(p.stdout or "").splitlines()[-20:])
+        found = roleseats.error_why(cli_platforms_of(root, [helper])[0], (p.stderr or "").splitlines()[-20:], p.returncode, own=(p.stdout or "").splitlines()[-20:])
         ready = found[0] if found else None
     except Exception:  # noqa: BLE001  a note never changes a run
         pass
@@ -1081,8 +1081,20 @@ def checks_wait(facts) -> bool:
 
 
 def platforms_of(root, names) -> list:
-    """The platform of each agent name, read from the root's agents.yaml. A name that is not there is None."""
-    from umwayi import agents
+    """The HELPER of each agent name, read from the root's agents.yaml: its platform word, except an OpenCode row on the provider `amazon-bedrock`, which
+    is its own helper `bedrock-opencode` (n57, owner 2026-12-30: `roleseats.helper_key`). A name that is not there is None. Every panel count (quorum,
+    one helper per seat, the author's helper, the pool) reads this; code that needs the real CLI platform reads `cli_platforms_of`."""
+    return _read_of(root, names, helper=True)
+
+
+def cli_platforms_of(root, names) -> list:
+    """n57: the real agent platform of each name (`opencode` for a Bedrock row too), for code that starts or repairs a CLI, reads its limit window,
+    its session or its error words. A name that is not there is None."""
+    return _read_of(root, names, helper=False)
+
+
+def _read_of(root, names, helper) -> list:
+    from umwayi import agents, roleseats
     try:
         loaded = agents.load(Path(root))
     except Exception:  # noqa: BLE001  an agents file that cannot be read names no platform
@@ -1090,7 +1102,8 @@ def platforms_of(root, names) -> list:
     out = []
     for name in names:
         try:
-            out.append(agents.find(loaded, name).platform)
+            a = agents.find(loaded, name)
+            out.append(roleseats.helper_key(a) if helper else a.platform)
         except Exception:  # noqa: BLE001
             out.append(None)
     return out
@@ -1904,7 +1917,7 @@ def retry_due(file, number, head, day_left, today=None, environ=None) -> bool:
 
 
 # The owner, 2026-12-21 (Q-1145): a judge is called in only from the platforms proven to resume their session.
-JUDGE_ORDER = ("claude-code", "muse", "opencode") + tuple(panel.routeplatform.BUILT) + tuple(panel.routeplatform.TRIAL)
+JUDGE_ORDER = ("claude-code", "muse", "opencode") + tuple(panel.routeplatform.BUILT) + tuple(panel.routeplatform.TRIAL) + ("bedrock-opencode",)  # n57: the Bedrock reader route is its own helper
 
 
 def judge_pool(environ=None) -> tuple:
@@ -2307,7 +2320,7 @@ def _ask_judge(root, number, agent, run, diff, goals, ctx_cache, nonce, pr_info=
     info = pr_info
     if info and root is not None:
         try:
-            info = judgeprime.cap_data(info, platforms_of(root, [agent])[0])
+            info = judgeprime.cap_data(info, cli_platforms_of(root, [agent])[0])
         except Exception:  # noqa: BLE001  a platform that cannot be read leaves the block whole
             pass
     reply = run(root, agent, judge_prompt(number, n, others, diff, goals, extra or None, context, info or None))

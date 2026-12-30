@@ -28,7 +28,7 @@ class Fake:
 
 def run(fake, platform="copilot", state="resumed"):
     log = judgelog.JudgeLog([].append, inner=fake, clock=iter(float(i) for i in range(100, 400)).__next__)
-    with mock.patch.object(shadow, "platforms_of", return_value=[platform]), \
+    with mock.patch.object(shadow, "cli_platforms_of", return_value=[platform]), \
             mock.patch.object(judgelog.judgeprime, "session_state", return_value=state):
         return log, log.run("/r", "u-copilot", prompt())
 

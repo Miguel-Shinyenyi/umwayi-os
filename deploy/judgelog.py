@@ -229,7 +229,7 @@ class JudgeLog:
             if self.why_word.get(agent) not in ("session_corrupt", "session_busy") or not (isinstance(root, (str, bytes)) or hasattr(root, "__fspath__")):
                 return
             from umwayi import helpersession
-            plat = shadow.platforms_of(root, [agent])[0]
+            plat = shadow.cli_platforms_of(root, [agent])[0]
             said = helpersession.repair_corrupt(root, agent, plat, busy=self.why_word.get(agent) == "session_busy")
             if said:
                 self.out(said)
@@ -454,7 +454,7 @@ class JudgeLog:
         try:
             if not (isinstance(root, (str, bytes)) or hasattr(root, "__fspath__")):
                 return None
-            if shadow.platforms_of(root, [agent])[0] not in shadow.JUDGE_RESUME_PLATFORMS:
+            if shadow.cli_platforms_of(root, [agent])[0] not in shadow.JUDGE_RESUME_PLATFORMS:
                 return None
             if judgeprime.session_state(root, agent) != "resumed":
                 return None
@@ -502,14 +502,14 @@ class JudgeLog:
         """G-0575: the readiness record (`roleseats.mark_not_ready`) of a judge whose run showed a fact the same ask will meet again. A fault here never changes the vote."""
         try:
             from umwayi import roleseats
-            return roleseats.mark_not_ready(self.root, agent, why, reply, now=time.time(), cli=shadow.platforms_of(self.root, [agent])[0], code=code, role="judge")
+            return roleseats.mark_not_ready(self.root, agent, why, reply, now=time.time(), cli=shadow.cli_platforms_of(self.root, [agent])[0], code=code, role="judge")
         except Exception:  # noqa: BLE001
             return False
 
     def _mark_limit(self, agent, reply, until=None, share=True) -> bool:
         """G-0456: the agent is out until the time its limit message names, else its helper's window, else one hour (a probe that failed again: one hour)."""
         try:
-            plat = shadow.platforms_of(self.root, [agent])[0]
+            plat = shadow.cli_platforms_of(self.root, [agent])[0]
         except Exception:  # noqa: BLE001
             plat = None
         now = time.time()
@@ -655,7 +655,7 @@ class JudgeLog:
                 pass
             plat = ""
             try:  # G-0672: a Copilot or Codex run that exits with a code and printed no reply is told as `no answer (exit N)`
-                plat = (shadow.platforms_of(self.root, [agent])[0] or "") if self.root is not None else ""
+                plat = (shadow.cli_platforms_of(self.root, [agent])[0] or "") if self.root is not None else ""
             except Exception:  # noqa: BLE001
                 plat = ""
             no_answer = (plat in NO_ANSWER_PLATFORMS and isinstance(code, int) and not isinstance(code, bool) and code != 0 and not reply.strip()

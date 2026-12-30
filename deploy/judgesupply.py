@@ -22,7 +22,7 @@ LINE_SHORT = ("Judge supply: only %d helper%s can judge; plan votes cannot reach
 WORDS = {"sign_in": "not_signed_in", "payment_required": "not_signed_in", "off": "switched_off"}  # the readiness words, renamed for this line
 LINE_JOIN = "; could join if the owner allowed them: %s"  # N52 (e2e58 G2): the Bedrock reader rows that a roster filter removed, by name with the filter word
 JOIN_MAX = 6
-LINE_BEDROCK = "Judge supply: Bedrock reader judges are on (%d row%s, cheapest model %s, credits left %s UU); bedrock (%d voice%s) is one helper in the platform count"  # n56 (owner 2026-12-30)
+LINE_BEDROCK = "Judge supply: Bedrock reader judges are on (%d row%s, cheapest model %s, credits left %s UU); bedrock (%d voice%s) counts as its own helper"  # n56 (owner 2026-12-30); n57: the route is its own helper key `bedrock-opencode`
 LINE_COST = "Judge supply: builder seats: %d free, %d after the standby hold of %s"  # n55 (N3): what the hold costs the builders; nothing is said while no hold is active
 COST_MAX = 4  # agent names on that line; the rest is counted
 TIMED = ("usage_limit", "slow_start")  # a reason that has a return time
@@ -125,8 +125,8 @@ def _could_join(out) -> str:
 
 def _bedrock_line(root) -> list:
     """n56: the one `Judge supply: Bedrock reader judges are on (...)` line while the switch `bedrock-judges` makes rows eligible; none otherwise
-    (`roleseats.bedrock_judge_supply`). The voices are the different models among the rows: two voices of the route are ONE helper vote, as the
-    panel counts the platform `opencode`. No key or token is read or named."""
+    (`roleseats.bedrock_judge_supply`). The voices are the different models among the rows: two voices of the route are different models of ONE helper, `bedrock-opencode`, which the
+    panel counts apart from `opencode` (n57). No key or token is read or named."""
     try:
         from umwayi import roleseats
         got = roleseats.bedrock_judge_supply(root)

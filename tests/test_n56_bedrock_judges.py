@@ -203,7 +203,7 @@ class Supply(Base):
         self.switch("1")
         got = [x for x in self.lines() if "Bedrock reader judges" in x]
         self.assertEqual(got, ["Judge supply: Bedrock reader judges are on (1 row, cheapest model openai.gpt-oss-120b-1:0, credits left 12000 UU); "
-                               "bedrock (1 voice) is one helper in the platform count"])
+                               "bedrock (1 voice) counts as its own helper"])
 
     def test_two_models_are_two_voices_of_one_route(self):
         self.switch("1")
@@ -220,12 +220,13 @@ class Supply(Base):
 
 
 class HelperIdentity(unittest.TestCase):
-    def test_a_bedrock_reader_is_the_helper_opencode_not_a_helper_of_its_own(self):
-        """The panel counts the platform word (`panel.platforms_problem`). The route has no platform word of its own (`bedrock-opencode` is a CLI
-        switch name), so two Bedrock voices and u-opencode are ONE helper. A third agent of the same helper makes no quorum."""
+    def test_a_bedrock_reader_is_its_own_helper_since_n57(self):
+        """n57 (owner order 2026-12-30): the route has the helper key `bedrock-opencode`, so a Bedrock voice and u-opencode are two helpers; a panel
+        of Bedrock voices only is still one helper. The inverse of the n56 pin."""
+        self.assertIn("bedrock-opencode", panel.PANEL_PLATFORMS)
+        self.assertIsNone(panel.platforms_problem(["opencode", "bedrock-opencode"], cap=None))
+        self.assertIsNotNone(panel.platforms_problem(["bedrock-opencode", "bedrock-opencode", "bedrock-opencode"], cap=None))
         self.assertIsNotNone(panel.platforms_problem(["opencode", "opencode", "opencode"], cap=None))
-        self.assertIsNone(panel.platforms_problem(["claude-code", "opencode", "opencode"], cap=None))
-        self.assertNotIn("bedrock-opencode", panel.PANEL_PLATFORMS)
 
 
 if __name__ == "__main__":

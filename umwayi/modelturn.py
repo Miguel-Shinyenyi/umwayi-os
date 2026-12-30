@@ -119,10 +119,10 @@ def mark_helper_after_judge_limit(root, agent_name: str, until, today: str, now=
         spent = back_at(root, me, today, t) is not None
         if not spent:
             gone = roleseats.out_today_names(root, now=t) | {agent_name}
-            spent = all(a.name in gone for a in loaded if a.platform == me.platform)
-        marked = bool(spent and roleseats.mark_helper(root, me.platform, until=int(until), now=t))
+            spent = all(a.name in gone for a in loaded if roleseats.helper_key(a) == roleseats.helper_key(me))  # n57: the Bedrock route is its own helper
+        marked = bool(spent and roleseats.mark_helper(root, roleseats.helper_key(me), until=int(until), now=t))
         if marked:
-            headroom.reset(root, me.platform, until=int(until), now=t)  # G-0546
+            headroom.reset(root, roleseats.helper_key(me), until=int(until), now=t)  # G-0546
         return marked
     except Exception:  # noqa: BLE001  unreadable state never refuses a run
         return False

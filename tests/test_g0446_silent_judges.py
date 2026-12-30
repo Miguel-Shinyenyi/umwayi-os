@@ -466,7 +466,7 @@ class RotationTests(unittest.TestCase):
 
     def test_the_pool_is_every_helper_that_is_on_and_can_read(self):
         every = shadow.judge_pool({})
-        self.assertEqual(set(every), {"claude-code", "muse", "opencode", "copilot", "codex", "droid", "vibe", "antigravity", "cursor", "grok"})
+        self.assertEqual(set(every), {"claude-code", "muse", "opencode", "copilot", "codex", "droid", "vibe", "antigravity", "cursor", "grok", "bedrock-opencode"})
         self.assertNotIn("hermes", every)
         off = shadow.judge_pool({clienable.env_name("cursor"): "0", clienable.env_name("claude"): "0"})
         self.assertNotIn("cursor", off)
