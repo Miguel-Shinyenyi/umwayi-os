@@ -254,6 +254,7 @@ def is_stale(root, agent_name: str, platform=None) -> bool:
 
 CORRUPT_FOLDERS = {"copilot": ".copilot/session-state"}  # G-0717z: where a helper CLI keeps one folder per session id (names only; a platform not listed has no folder to move)
 LINE_REPAIRED = "Session: %s was damaged (session_corrupt), moved aside as %s; the next run starts a new session."
+LINE_BUSY = "Session: %s was open elsewhere (session_busy); the record moved to a new generation, so the next run starts a fresh session."  # N52 (e2e58 G3)
 LINE_REPAIR_NONE = "Session: %s was damaged (session_corrupt); no record of it was found, so the next run starts a new session."
 
 
@@ -290,7 +291,7 @@ def _aside(path: Path, today: str) -> Path | None:
     return None
 
 
-def repair_corrupt(root, agent_name: str, platform=None, home=None, today=None) -> str:
+def repair_corrupt(root, agent_name: str, platform=None, home=None, today=None, busy=False) -> str:
     """G-0717z (E44-17, repeat of E42-12 and E42-56: u-copilot `Session ... was found but could not be loaded`, never mended): after a run that ended on
     `session_corrupt`, the session is not tried again. The helper's record moves to the next generation (a new id, no resume, count 0), and the
     session folder the old id names under the CLI's own folder (`CORRUPT_FOLDERS`) is renamed to `ID.aside-DATE` beside it. Nothing is deleted. Returns
@@ -305,7 +306,7 @@ def repair_corrupt(root, agent_name: str, platform=None, home=None, today=None) 
         old = record.get("cli_id") if isinstance(record.get("cli_id"), str) and _UUID_RE.fullmatch(record.get("cli_id") or "") \
             else helper_session_id(record["project"], key, generation)
         moved = ""
-        folder = CORRUPT_FOLDERS.get(str(platform or record.get("platform")))
+        folder = None if busy else CORRUPT_FOLDERS.get(str(platform or record.get("platform")))  # N52: a session open elsewhere is not damaged: its folder stays where it is
         base = Path(home) if home is not None else Path(os.environ.get("HOME") or Path.home())
         if folder and _inside_session_folder(base, folder, old):  # G-0718a (guide G-0412 note 5): one folder, in the named platform's session directory only
             src = base / folder / old
@@ -315,6 +316,8 @@ def repair_corrupt(root, agent_name: str, platform=None, home=None, today=None) 
         fresh["generation"], fresh["count"] = generation + 1, 0
         if not _write_record(root, key, fresh):
             return LINE_REPAIR_NONE % key
+        if busy:
+            return LINE_BUSY % key
         return LINE_REPAIRED % (key, moved or "the record only; the CLI's folder was not found")
     except Exception:  # noqa: BLE001
         return ""

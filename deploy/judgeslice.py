@@ -135,7 +135,7 @@ def silent_on(root, subject) -> set:
 
 
 CAUSE = "cause|"
-CAUSE_WORDS = ("usage_limit", "rule_refused", "session_corrupt", "interrupted", "exit_2", "refused", "approval_policy", "slow_start")  # G-0716s: a refusal of agent run that is no rule; G-0716q: the real cause words of a refused run; N47: slow_start twice in a slice
+CAUSE_WORDS = ("usage_limit", "rule_refused", "session_corrupt", "session_busy", "interrupted", "exit_2", "refused", "approval_policy", "slow_start")  # G-0716s: a refusal of agent run that is no rule; G-0716q: the real cause words of a refused run; N47: slow_start twice in a slice
 SLOW_TWICE = 2  # N47 (Q-1961): the slow starts of one judge in one slice that put it out for the slice whatever the count of free judges
 
 

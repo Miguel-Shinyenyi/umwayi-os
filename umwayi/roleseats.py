@@ -983,7 +983,7 @@ def independent_line(builder, tester, helper_of) -> str:
 
 
 LINE_POOL = "Draw: %s seat: %d of %d agents can be drawn (%s)."  # G-0681d (e2e33: `u-guide is the only candidate left` from `Role candidates: guide 31`)
-POOL_WORDS = ("no_role", "out_today", "unproven_today", "cooling", "off", "not_working")  # the fixed reasons, in the order they are counted
+POOL_WORDS = ("no_role", "out_today", "unproven_today", "not_signed_in", "cooling", "off", "not_working")  # the fixed reasons, in the order they are counted
 
 
 def pool_counts(root, kind, environ=None, now=None) -> tuple:
@@ -997,6 +997,7 @@ def pool_counts(root, kind, environ=None, now=None) -> tuple:
         return 0, 0, {}
     out, cool = out_today(root) | platform_limited(root, loaded, now) | route_paused_names(root, now), cooling(root, now)  # G-0707a: the same bench as `draw_gone`
     blocked = guides_blocked(root) if kind == "guide" else set()
+    signed_out = {n: True for n, w in not_ready(root, now).items() if w in ("sign_in", "payment_required")}
     why, drawn = {}, 0
     for a in loaded:
         word = None
@@ -1006,6 +1007,8 @@ def pool_counts(root, kind, environ=None, now=None) -> tuple:
             word = "out_today"
         elif a.name in blocked:
             word = "unproven_today"
+        elif signed_out.get(a.name):
+            word = "not_signed_in"  # N52 (e2e58): a gate or a probe said so; one refused run is all it cost, so the draw names it before the first ask
         elif a.name in cool:
             word = "cooling"
         elif not clienable.agent_is_on(a.platform, environ, getattr(a, "provider", None)):
@@ -1029,7 +1032,17 @@ def pool_line(root, kind, environ=None, now=None) -> str:
     if not total:
         return ""
     parts = ", ".join(f"{w} {why[w]}" for w in POOL_WORDS if why.get(w)) or "none left out"
-    return LINE_POOL % (kind, drawn, total, parts)
+    line = LINE_POOL % (kind, drawn, total, parts)
+    if why.get("not_signed_in"):  # N52: the names, so the log says `u-guide not_signed_in` and not only a count
+        try:
+            from umwayi import agents
+            marked = {n for n, w in not_ready(root, now).items() if w in ("sign_in", "payment_required")}
+            named = [a.name for a in agents.load(Path(root)) if a.name in marked and fits(a, kind)][:4]
+            if named:
+                line += " " + ", ".join(f"{n} not_signed_in" for n in named) + "."
+        except Exception:  # noqa: BLE001
+            pass
+    return line
 
 
 ALL_ENV = "UMWAYI_ALL_HELPERS"  # `1`: the pools take every eligible helper; the container sets it for the driver, so a test or a run by hand keeps the owner's list as it is

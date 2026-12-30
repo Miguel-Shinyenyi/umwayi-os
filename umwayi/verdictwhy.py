@@ -158,7 +158,7 @@ def exit_class(text) -> str:
 # A judge wrapper reads that sentence here, as a supervisor reads the exit status of a service (systemd `status=2/INVALIDARGUMENT`, curl's
 # exit codes): the status says which class, the sentence only adds fixed words. Pure, total, never returns any part of the text.
 REFUSAL_WORDS = ("every_model_used_up", "approval_policy", "gate", "limit", "rules", "kill_switch", "run_lock", "stopped", "not_started", "logbook_busy",
-                 "session_corrupt", "interrupted")  # G-0716q (E42-12, E42-56): a damaged session file and an interrupted run are not limits and not rules  # G-0686d (R2-14): logbook_busy is no fault of the helper
+                 "session_corrupt", "interrupted", "session_busy")  # N52: a session that is open elsewhere is no limit; G-0716q (E42-12, E42-56): a damaged session file and an interrupted run are not limits and not rules  # G-0686d (R2-14): logbook_busy is no fault of the helper
 _USED_UP = re.compile(r"every model is used up until (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) UTC", re.I)
 LOGBOOK_BUSY_NEEDLES = ("holds the logbook lock", "end could not be logged")  # G-0686d (R2-14, e2e 34): a run that ended well but could not write its end record
 _REFUSAL_KEYS = (  # the first needle that stands in the sentence names the words
@@ -166,6 +166,7 @@ _REFUSAL_KEYS = (  # the first needle that stands in the sentence names the word
     ("gate", ("cannot be gated", "not gated")),
     ("interrupted", ("keyboardinterrupt",)),  # G-0716q (E42-56, e2e 42): an owner stop in the middle of a run; before `rules`, whose needle `rule` stood in the judge's own words
     ("session_corrupt", ("session file is corrupted", "corrupted or incompatible")),  # G-0716q (E42-12, e2e 42): u-copilot; the `Budget:` line next to it had said `limit`
+    ("session_busy", ("session is already open",)),  # N52 (e2e58 G3): vibe `Error: Session is already open`; the `Budget:` line next to it had said `limit`
     ("limit", ("limit", "budget", "cap ", "unit")),
     ("kill_switch", ("kill switch",)),
     ("run_lock", ("run lock",)),

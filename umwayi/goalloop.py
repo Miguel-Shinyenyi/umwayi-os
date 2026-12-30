@@ -4908,6 +4908,7 @@ def waiting_for_owner(ctx):
                          "umwayi goal start (a stopped goal is not reopened); no counted budget refuses the new run")
     except (UmwayiError, OSError, KeyError, TypeError):
         lines.append("a goal record cannot be read: umwayi goal status")
+    lines.extend(needsyou.login_lines(ctx.root))  # N52 (e2e58): a Claude login that fails the gate is one owner row, said once by the list memory
     return lines
 
 

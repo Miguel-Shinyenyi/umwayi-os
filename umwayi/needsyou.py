@@ -97,6 +97,49 @@ PLAN_TABLE = {
 }
 
 
+# N52 (e2e58: the planning run of two goals did not start, `agent_cannot_be_gated`, and the judge u-guide was refused with `login: not signed in` in 2.4 s, pass after
+# pass, while the sign in probe said `claude signed in`): when the gate says the Claude login is not signed in, the agent gets a `sign_in` readiness mark at once, so the
+# next draw reads `not_signed_in` and does not spend a refused run, and the owner list carries one row. The owner command is the one of `deploy/container.py`
+# SIGNIN_FIX_LINE (`modal shell ...::login_shell`, then `python3 -m deploy.signin_assist`).
+LOGIN_OWNER_COMMAND = "modal shell deploy/modal_projects.py::login_shell, then python3 -m deploy.signin_assist"
+LOGIN_LINE = ("Claude: the planning seat cannot run: the Claude login on the Volume does not pass the gate (login: not signed in). Nothing can be planned until "
+              "the owner signs Claude in again on the Volume (owner command: %s). Needs you." % LOGIN_OWNER_COMMAND)
+LOGIN_NOT_SIGNED = "no: login: not signed in"
+
+
+def login_refused_in(lines) -> bool:
+    """True when a gate result (its `lines`) failed at the login check with `not signed in`. Pure."""
+    return any(isinstance(x, str) and x.startswith(LOGIN_NOT_SIGNED) for x in (lines or ()))
+
+
+def note_login_refusal(root, agent_name, platform, now=None) -> str:
+    """The gate said `login: not signed in` for `agent_name`: it gets a `sign_in` readiness mark at once (`roleseats.mark_not_ready`). Returns LOGIN_LINE when the
+    mark is new (the one line of this slice), "" when the agent was marked already, is no Claude Code agent or the mark could not be written. Never raises."""
+    try:
+        if platform != "claude-code":
+            return ""
+        was = roleseats.not_ready(root, now=now).get(agent_name)
+        if not roleseats.mark_not_ready(root, agent_name, "sign_in", "", now=now, cli=platform):
+            return ""
+        return "" if was == "sign_in" else LOGIN_LINE
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def login_lines(root, now=None) -> list:
+    """The owner list row of a Claude login that fails the gate: one row while a Claude Code agent holds a live `sign_in` mark, none otherwise. Reads only. Never raises."""
+    try:
+        from umwayi import agents
+        marked = [n for n, w in roleseats.not_ready(root, now=now).items() if w == "sign_in"]
+        if not marked:
+            return []
+        loaded = agents.load(root if not isinstance(root, str) else __import__("pathlib").Path(root))
+        names = sorted(a.name for a in loaded if a.platform == "claude-code" and a.name in marked)
+        return [LOGIN_LINE] if names else []
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def enabled(environ=None) -> bool:
     """On unless the word `0` is in `UMWAYI_NEEDS_YOU_PANEL`."""
     return str((os.environ if environ is None else environ).get(ENV, "")).strip() != "0"

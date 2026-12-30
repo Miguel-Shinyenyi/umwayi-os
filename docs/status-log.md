@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-30 | 611 | Claude probe runs the gate's own login check; a gate refusal marks the agent sign_in at once and lists one owner row; session_busy is no limit; the supply line names who could join. | tests/test_n52_guide_gate.py, tests/test_g0361_gate_reason.py, tests/test_n47_judge_supply.py. |
 | 2026-12-30 | 611 | Code map gets layers from the core up, file level calls_into and called_from, a summary for every def, a file memo. | tests/test_n51_code_map_flow.py, tests/test_g0722b_code_map_v2.py, tests/test_n10_code_map_flow.py. |
 | 2026-12-30 | 611 | n50 time costs: the snapshot leaves out session folders the store holds; the logbook is read by seek; plan imports parsed once; failed warm turns are not repeated until rules or 6 h change. | `tests/test_n50_time_costs.py`. |
 | 2026-12-30 | 611 | n49 idle lanes (Q-1936, Q-1942, Q-1948): a needs-owner answer ends the lane queue step; free restart back-off holds the task not the lane; a woken paused task waits for a writer of its files. | test_n49_idle_lanes (22) fails or errors on a git archive copy of HEAD, passes now; test_g0702a_free_restarts updated; 30 pinning modules pass. |
