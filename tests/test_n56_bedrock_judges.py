@@ -203,7 +203,7 @@ class Supply(Base):
         self.switch("1")
         got = [x for x in self.lines() if "Bedrock reader judges" in x]
         self.assertEqual(got, ["Judge supply: Bedrock reader judges are on (1 row, cheapest model openai.gpt-oss-120b-1:0, credits left 12000 UU); "
-                               "bedrock (1 voice) counts as one helper vote"])
+                               "bedrock (1 voice) is one helper in the platform count"])
 
     def test_two_models_are_two_voices_of_one_route(self):
         self.switch("1")
