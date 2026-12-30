@@ -55,11 +55,11 @@ class Q1904(unittest.TestCase):
             gr._FixRun.move(run, "failed", "empty", facts=[("cause", {"word": "already_done"})])
         return run.record_event.call_count == 1
 
-    def test_the_first_answer_is_free_and_the_second_with_files_off_main_counts(self):
-        self.assertFalse(self.counted([]), "control: the first already_done is still free")
-        self.assertTrue(self.counted([free_restart(1)]), "the second one, files off main, no work on the branch: counted at once")
+    def test_the_first_answer_with_files_off_main_counts_at_once(self):
+        self.assertTrue(self.counted([]), "N48: the first already_done, files off main, no work on the branch: counted at once")
+        self.assertTrue(self.counted([free_restart(1)]), "and so is a later one")
 
-    def test_the_e2e54_shape_is_at_most_one_free_try(self):
+    def test_the_e2e54_shape_has_no_free_try(self):
         free = 0
         events = []
         for _ in range(3):  # three already_done answers in a row, files never on main
@@ -67,13 +67,14 @@ class Q1904(unittest.TestCase):
                 break
             free += 1
             events.append(free_restart(free))
-        self.assertEqual(free, 1, "one free try, then counted (the old code: three free, then counted)")
+        self.assertEqual(free, 0, "no free try (the old code: three free, then counted)")
 
     def test_work_on_the_branch_keeps_the_free_bound(self):
         (self.wt / "b.py").write_text("work\n")
         git(self.wt, "add", "-A")
         git(self.wt, "commit", "-q", "-m", "work")
         self.assertFalse(self.counted([free_restart(1)]), "the branch holds work: the publish path handles it, the old bound stands")
+        self.assertFalse(self.counted([]), "N48: a first claim with work on the branch is free too")
 
     def test_files_on_main_stay_free_without_a_bound(self):
         self.on_main = True
