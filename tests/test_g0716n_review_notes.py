@@ -37,7 +37,13 @@ class Guarded(unittest.TestCase):
 class FreeRestartsUnmocked(keeps.ReadyCase, Guarded):
     """Note 1: the loose twin of `test_a_task_that_fails_and_ends_the_loop_starts_no_planning` switched the release of uncounted tries off. This one
     leaves it on. Pinned: the first loop run ends 2 and plans nothing; the next run starts the fix try, which ends as a free restart (the fake
-    task has no branch) and its key is given back exactly 3 times (RELEASE_MAX), then the lane goes on and ends 0; no run plans."""
+    task has no branch) and its key is given back exactly 3 times (RELEASE_MAX), then the lane goes on and ends 0; no run plans.
+    n58: since Q-1942 (n49) the back-off of a free restart is a not-before time of the task, not a sleep of the lane, so the nap of the loop must move the
+    fake clock, as a real nap does; with a frozen clock the loop waits for ever and ends after one release."""
+
+    def nap(self, seconds):
+        super().nap(seconds)
+        self.clock.advance(max(seconds, 60))  # long enough for the longest back-off of the three free restarts (10, 20, 40 s)
 
     def test_a_failed_task_with_free_restarts_plans_nothing_and_releases_exactly_three_times(self):
         self.ending = "failed"
@@ -45,7 +51,7 @@ class FreeRestartsUnmocked(keeps.ReadyCase, Guarded):
         self.task_row()
         self.assertEqual(self.run_loop(goal), 2, self.text() if hasattr(self, "text") else self.err)
         self.assertEqual(self.calls, [])
-        self.assertEqual(self.run_loop(goal), 0)
+        self.assertEqual(self.run_loop(goal, passes=6), 0)  # n58: each free restart now needs one waiting pass for its back-off, so six passes and not four
         released = [x for x in self.out + self.err if "so its key is released" in x]
         self.assertEqual(len(released), goalloop.RELEASE_MAX, released)
         for n in range(1, goalloop.RELEASE_MAX + 1):
@@ -55,7 +61,12 @@ class FreeRestartsUnmocked(keeps.ReadyCase, Guarded):
 
 class HaltLineUnmocked(ta.AllCase, Guarded):
     """Note 1: twin of `test_the_halted_line_names_only_the_goal_and_says_the_others_go_on` with the release left on. Pinned: the halt line is said
-    exactly once for the goal (it says nothing more of the goal starts, as the mocked twin's `no later task starts before it ends` is only the first pass), and the free restarts of the fake task (no branch) are each said as not counted and are bounded by RELEASE_MAX."""
+    exactly once for the goal (it says the fix try starts by itself and no later task starts before it ends, as the mocked twin does), and the free restarts of the fake task (no branch) are each said as not counted and are bounded by RELEASE_MAX.
+    n58: the nap moves the fake clock (see FreeRestartsUnmocked), so the back-off of Q-1942 can pass."""
+
+    def nap(self, seconds):
+        super().nap(seconds)
+        self.clock.advance(max(seconds, 60))  # long enough for the longest back-off of the three free restarts (10, 20, 40 s)
 
     def test_the_halt_line_is_said_once_while_the_fake_task_restarts_free(self):
         goal = self.g_ready(2)
@@ -64,7 +75,9 @@ class HaltLineUnmocked(ta.AllCase, Guarded):
         self.loop_all()
         lines = [x for x in self.out if "is halted" in x]
         self.assertEqual(len(lines), 1, self.out)
-        self.assertIn(f"Nothing more of goal {goal} starts; the other goals go on.", lines[0])  # the fix tries ended as free restarts, so nothing is left to start
+        # n58: since Q-1942 (n49) a free restart does not count and its back-off holds the task, not the lane. The task still has its fix try 1 of 3 due, so the
+        # line says that it starts by itself (it did say "Nothing more starts" when the lane slept inside the try and the key was held at the line).
+        self.assertIn(f"Its fix try 1 of 3 starts by itself; no later task of goal {goal} starts before it ends, and the other goals go on.", lines[0])
         released = [x for x in self.out + self.err if "so its key is released" in x]
         self.assertLessEqual(len(released), goalloop.RELEASE_MAX, released)
 

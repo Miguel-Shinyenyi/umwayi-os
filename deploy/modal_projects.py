@@ -34,11 +34,10 @@ Only this file and `modal_app.py` import `modal`. `tests/test_modal_projects.py`
 from __future__ import annotations
 
 import pathlib
-import subprocess
 
 import modal
 
-from deploy import imagecmds, projects as pj
+from deploy import codecommit, imagecmds, projects as pj
 
 APP_NAME = "umwayi-os-projects"
 TOOL = "/opt/umwayi-os"
@@ -75,24 +74,10 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 PROJECTS = pj.load()
 
 
-def _local_commit() -> str:
-    """n55 (N4): `SHORTSHA yes` or `SHORTSHA no` (dirty: any tracked file changed) of the checkout this file is in, read here on the machine that runs
-    `modal run` or `modal deploy`, else "". The slice prints it as the `Code:` line (`deploy/container.py` `code_line`). umwayi/ never reads it."""
-    try:
-        sha = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short=12", "HEAD"], capture_output=True, text=True, timeout=20, check=False)
-        dirty = subprocess.run(["git", "-C", str(REPO), "status", "--porcelain", "--untracked-files=no"], capture_output=True, text=True, timeout=20, check=False)
-        word = sha.stdout.strip()
-        if sha.returncode != 0 or not word or dirty.returncode != 0:
-            return ""
-        return f"{word} {'yes' if dirty.stdout.strip() else 'no'}"
-    except (OSError, subprocess.SubprocessError):
-        return ""
-
-
 # Read once, when this file is loaded on the owner's machine (`modal run` and `modal deploy` both load it there). It is the default of the `run_commit`
 # argument of each project function, so a deployed schedule carries the commit of its deploy, and `once` passes it again. In the container the file
 # is loaded without a checkout (no `.git` is uploaded), so this is "" there and the argument keeps the value that was pickled.
-RUN_COMMIT = _local_commit() if modal.is_local() else ""
+RUN_COMMIT = codecommit.local_commit(REPO) if modal.is_local() else ""  # n55 (N4); the two git reads live in deploy/codecommit.py
 
 _base = modal.Image.debian_slim(python_version="3.12").apt_install("git", "gh", "util-linux", "passwd", "curl",
                                                                    "ca-certificates", "xz-utils", "libsecret-1-0",

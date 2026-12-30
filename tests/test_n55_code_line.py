@@ -3,8 +3,9 @@
 import pathlib
 import subprocess
 import unittest
+from unittest import mock
 
-from deploy import container
+from deploy import codecommit, container
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODAL = (ROOT / "deploy" / "modal_projects.py").read_text(encoding="utf-8")
@@ -47,19 +48,37 @@ class CodeLine(unittest.TestCase):
 
 class Wiring(unittest.TestCase):
     def test_the_commit_is_read_on_the_local_machine_only_and_passed_to_every_project_function(self):
-        self.assertIn("RUN_COMMIT = _local_commit() if modal.is_local() else \"\"", MODAL)
+        self.assertIn("RUN_COMMIT = codecommit.local_commit(REPO) if modal.is_local() else \"\"", MODAL)
+        self.assertNotIn("subprocess", MODAL)  # the git reads live in deploy/codecommit.py (n58)
         self.assertIn("run_commit: str = RUN_COMMIT", MODAL)
         self.assertIn("run_commit=run_commit", MODAL)
         self.assertIn(".remote(slice_seconds, test_mode, RUN_COMMIT)", MODAL)
 
     def test_the_helper_reads_the_checkout_it_is_in(self):
-        src = MODAL[MODAL.index("def _local_commit"):MODAL.index("RUN_COMMIT = ")]
-        ns = {"subprocess": subprocess, "REPO": ROOT, "pathlib": pathlib}
-        exec(src.split("\n# Read once")[0], ns)  # noqa: S102  the function alone, no modal
-        got = ns["_local_commit"]()
+        got = codecommit.local_commit(ROOT)
         if got:
             self.assertRegex(got, r"[0-9a-f]{12} (yes|no)")
         self.assertEqual(container.code_line(got).startswith("Code: commit "), True)
+
+    def test_the_helper_never_raises_and_answers_empty_when_git_fails(self):
+        with mock.patch("deploy.codecommit.subprocess.run", side_effect=OSError("no git")):
+            self.assertEqual(codecommit.local_commit(ROOT), "")
+        with mock.patch("deploy.codecommit.subprocess.run", side_effect=subprocess.TimeoutExpired("git", 20)):
+            self.assertEqual(codecommit.local_commit(ROOT), "")
+        bad = subprocess.CompletedProcess([], 128, stdout="", stderr="fatal")
+        with mock.patch("deploy.codecommit.subprocess.run", return_value=bad):
+            self.assertEqual(codecommit.local_commit(ROOT), "")
+
+    def test_the_two_reads_have_fixed_lists_and_a_twenty_second_limit(self):
+        calls = []
+
+        def fake(argv, **kw):
+            calls.append((argv, kw))
+            return subprocess.CompletedProcess(argv, 0, stdout="abc123def456\n" if "rev-parse" in argv else " M x.py\n", stderr="")
+        with mock.patch("deploy.codecommit.subprocess.run", side_effect=fake):
+            self.assertEqual(codecommit.local_commit(ROOT), "abc123def456 yes")
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(all(kw["timeout"] == 20 and "shell" not in kw for _, kw in calls))
 
 
 if __name__ == "__main__":

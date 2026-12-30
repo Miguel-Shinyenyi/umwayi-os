@@ -101,7 +101,17 @@ class InventoryTests(unittest.TestCase):
     def test_every_env_builder_of_agents_py_is_listed(self):
         tree = ast.parse(Path(agents.__file__).read_text(encoding="utf-8"))
         found = sorted(n.name for n in tree.body if isinstance(n, ast.FunctionDef) and n.name.endswith("_env"))
-        self.assertEqual(found, ["child_env", "claude_env", "enforced_env", "kiro_env", "login_env", "muse_env", "opencode_env", "route_env"])  # G-0387: route_env
+        # G-0387: route_env. N52: gate_env builds no environment of its own: it picks enforced_env, claude_env or kiro_env (listed) and adds the token variables, so the
+        # gate and the slice probe see one environment; its test is below. N54: lacks_token_env is a yes or no question about an environment, it builds none.
+        self.assertEqual(found, ["child_env", "claude_env", "enforced_env", "gate_env", "kiro_env", "lacks_token_env", "login_env", "muse_env", "opencode_env", "route_env"])
+
+    def test_gate_env_passes_neither_socket_name_on_either_branch(self):  # N52: the one new place that picks a builder
+        agent = agents.Agent("reviewer", "claude-code", "claude", "cli", "/w")
+        for scrubbed in (True, False):
+            with self.subTest(scrubbed=scrubbed), mock.patch.dict("os.environ", dict(OWNER), clear=True), \
+                    mock.patch.object(agents, "scrub_applies", return_value=scrubbed):
+                env, _seat, _coop = agents.gate_env("/nowhere", agent, agents.RUN, True)
+                self.assertEqual([k for k in SOCKETS if k in env], [])
 
     def test_no_start_passes_umwayis_own_environment(self):
         src = Path(agents.__file__).read_text(encoding="utf-8")

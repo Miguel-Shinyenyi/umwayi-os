@@ -277,7 +277,10 @@ class LockTests(Base):
             self.assertEqual(slept, [1.0, 1.0, 1.0])  # bounded, by the injected sleep, no busy loop
 
     def test_there_is_no_separate_session_line_any_more(self):
-        self.assertFalse(hasattr(hs, "LINE_BUSY"))
+        # n52 (e2e58 G3) added a line named LINE_BUSY. It is not the old line: it says the record moved to a new generation and the NEXT run starts a fresh
+        # session. No second session starts beside the open one. The old name was only a way to find the old line, so the test pins the old words.
+        self.assertNotIn("separate", hs.LINE_BUSY)
+        self.assertNotIn("separate", hs.LINE_BUSY_NONE)
         self.assertNotIn("started a separate one", (REPO / "umwayi" / "helpersession.py").read_text(encoding="utf-8"))
         self.assertEqual(hs.LINE_SKIPPED, "Session: helper busy and no other helper free, the run was not started.")
 
