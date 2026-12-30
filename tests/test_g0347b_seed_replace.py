@@ -62,6 +62,7 @@ class ReplaceTests(unittest.TestCase):
             put(self.store, f"seed/{name}", f"third {name}\n")
         (self.store / "seed" / ".again").unlink(missing_ok=True)
         (self.store / "seed" / ".applied").unlink(missing_ok=True)
+        (self.home / ".seed-pending").unlink(missing_ok=True)  # n59: the first seed's note is gone once its marker was committed
         got = self.run_seed(again=False)
         self.assertNotIn("replaced", got)
         self.assertEqual(self.text("agents.yaml"), "new agents.yaml\n")

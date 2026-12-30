@@ -17,7 +17,7 @@ The personal root files are data. They stay out of git. They go to Modal through
 Like `/etc/skel`, which fills a new user's home with defaults once and never overwrites what the user has:
 
 1. Your machine: `bash docs/umwayi-seed.sh --project ID --root DIR --go` puts the personal files into `/seed/` on the project's Volume with `modal volume put`.
-2. Slice start (`deploy/container.py run_slice`), after the home is restored and the user exists: `seed.apply` copies `/seed/` into `<home>/.seed/`, owned by the project's user, modes 0700 and 0600, and writes the marker `/seed/.applied` (a count only).
+2. Slice start (`deploy/container.py run_slice`), after the home is restored and the user exists: `seed.apply` copies `/seed/` into `<home>/.seed/`, owned by the project's user, modes 0700 and 0600, and writes a note in the home. n59 (the marker `/seed/.applied`, a count only): the Volume marker `.applied` (and the drop of `.again`) comes at the next start, only when the home was restored from a snapshot whose note `<home>/.seed-pending` says the files were placed. A restored home without that note stages again. A warm container (home not wiped) commits the same way when the newest snapshot of the Volume is whole and holds the note; if the last end snapshot failed it stages nothing and tries again at the next start.
 3. The driver's `prepare` (`deploy/driver.py`), after the clone: `seed.place` copies each staged file that is absent from the root into the root, adds the names to the root's `.git/info/exclude`, and removes the staging.
 
 Why two steps: the driver clones into `<home>/root` only when `root/.git` is absent, and a clone into a folder that already holds files fails. So the files wait in `.seed` until the clone has made the root.
