@@ -1728,10 +1728,22 @@ def _save_on_term(project, store, live, out, commit) -> None:
             pass
 
 
+CODE_LINE = "Code: commit %s of the uploaded tree (local checkout, dirty: %s)"  # n55 (N4)
+CODE_UNKNOWN = "Code: commit unknown"
+_RUN_COMMIT = re.compile(r"([0-9a-f]{7,40}) (yes|no)")
+
+
+def code_line(run_commit="") -> str:
+    """n55 (N4): the commit the run's code was uploaded from, from `run_commit` (`SHORTSHA yes|no`, given by `modal_projects.py` from the owner's
+    checkout: `modal run` reads it when it runs, a deployed app carries the one of its deploy). Anything else is `Code: commit unknown`. Pure."""
+    got = _RUN_COMMIT.fullmatch(str(run_commit).strip())
+    return CODE_LINE % got.groups() if got else CODE_UNKNOWN
+
+
 def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, environ=None, commit=lambda: None,
               reload=None, now=time.time, out=print, which=None, pin="", version_of=_version_of, logins=None,
               save_logins=None, logins_commit=lambda: None, owner_of=None, chown=os.chown, capture=None,
-              probe=None, session_runner=None, test_mode=False, proxy_starter=None) -> dict:
+              probe=None, session_runner=None, test_mode=False, proxy_starter=None, run_commit="") -> dict:
     """One slice. `logins` is the folder where the private Volume of sign ins is mounted (None: no sign in files, only
     the token variable). Only the folder of the project's owner is read (`project.owner`, a user id); with no owner, or
     no folder for it, no sign in file is copied and a CLI that needs one is not signed in. There is no fallback. `save_logins(payload)` keeps refreshed sign in files (default: write them into `logins`)."""
@@ -1774,6 +1786,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
     report = signin_report(project, environ, which, run, capture, fallback=fallback, panel_helpers=panel_cmds)
     for line in report["lines"]:  # one line per helper, names only, before anything is restored or started
         out(line)
+    out(code_line(run_commit))  # n55 (N4): which code this run holds
     # a deferred check says nothing yet, and with sign in files to install the OpenCode answer comes after the import
     held = report["deferred"] or bool(logins and report["unchecked"])
     if report["installed"] and report["signed"] < len(panel_cmds) and not held:

@@ -42,8 +42,8 @@ class SwitchTests(unittest.TestCase):
         tree = ast.parse(text)
         for node in ast.walk(tree):
             if isinstance(node, ast.FunctionDef) and node.name == "run":
-                self.assertEqual([a.arg for a in node.args.args], ["slice_s", "test_mode"])
-                self.assertEqual([ast.unparse(d) for d in node.args.defaults], ["SLICE_S", "False"])
+                self.assertEqual([a.arg for a in node.args.args], ["slice_s", "test_mode", "run_commit"])  # n55: the commit word is no test mode
+                self.assertEqual([ast.unparse(d) for d in node.args.defaults], ["SLICE_S", "False", "RUN_COMMIT"])
             if isinstance(node, ast.FunctionDef) and node.name == "once":
                 self.assertEqual([ast.unparse(d) for d in node.args.defaults], ["1800", "False"])
         self.assertNotIn("UMWAYI_TEST_MODE", text)
