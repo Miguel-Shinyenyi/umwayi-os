@@ -1047,9 +1047,23 @@ def signin_probe(project, environ, which, runner=None, direct=False):
         word = signin_assist.state_of(cli, project.home, env, runner_as_user, which, wait=time.sleep, causes=probe.causes)  # G-0706g: the cause is kept for the exact line
         if word == signin_assist.OUT_OF_USAGE:
             return word  # G-0655: not a sign in problem: `signin_marks` marks a usage limit, and no sign in notice goes out
+        if cli == "claude" and direct and word == signin_assist.SIGNED:
+            probe.gate_refused[cli] = gate_refused_names(project)  # N52 (e2e58): the probe has the token, the gate may not: the probe must say what the gate says
         return True if word == signin_assist.SIGNED else (False if word == signin_assist.NOT_SIGNED else None)
     probe.causes = {}  # G-0706g: `{cli: (cause, detail, seconds)}` of `umwayi/failcause.py`, read by `signin_lines`
+    probe.gate_refused = {}  # N52: `{cli: [agent names whose gate login check says not signed in]}`, read by `signin_marks`
     return probe
+
+
+def gate_refused_names(project) -> list:
+    """N52 (e2e58: `helper claude: signed in` at the probe, `login: not signed in` at the gate for 2.4 s a run, every pass): the Claude Code agents of the root that the
+    gate's own login check (`umwayi.agents.gate_login_refused`: the same command and environment) says are not signed in. [] when none, or when nothing can be read."""
+    try:
+        from pathlib import Path
+        from umwayi import agents as agent_file
+        return agent_file.gate_login_refused(Path(project.home) / "root")[0]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 COPILOT_CHECK_LINE = "Copilot check in this slice: exit %s, %d output lines, says not authenticated %s, login files copied %d"
@@ -1282,6 +1296,15 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None, prob
             for cli, seen in zip(due, probe_all(probe, due)):
                 if seen is not None:
                     states[cli] = seen
+        gate_names = {}  # N52: the gate's answer beats the probe's: an agent the gate refuses is not signed in, whatever the probe's own call said
+        for cli, names in (getattr(probe, "gate_refused", None) or {}).items():
+            if names and states.get(cli) is True and by_cli.get(cli):
+                states = dict(states)
+                gate_names[cli] = set(names) & set(by_cli[cli])
+                if gate_names[cli] >= set(by_cli[cli]):
+                    states[cli] = False  # every agent of it: the CLI is not signed in as far as a run goes
+                from umwayi import needsyou
+                out(f"project {project.id}: " + needsyou.LOGIN_LINE)  # N52: one line when the gate refuses a Claude login that the probe passed
         if not absent and "hermes" in by_cli and not os.path.isdir(HERMES_DIR):  # G-0666c: the driver's call names none; the same test as `hermes_handoff`
             absent = ("hermes",)
         signin_lines(project, states, by_cli, out, refused, absent, said, causes=getattr(probe, "causes", None))  # G-0585: the owner sees one line per checked CLI (G-0674b: not again what the early pass said)
@@ -1305,7 +1328,10 @@ def signin_marks(project, states, out, load=None, chown=os.chown, now=None, prob
                     out(SIGNIN_MARK_LINE % cli)
             elif state is True:
                 for n in by_cli.get(cli, ()):
-                    if live.get(n) == "sign_in" and roleseats.mark_ready(root, n):
+                    if n in gate_names.get(cli, ()):  # N52: the probe says signed in, the gate says no: this agent stays marked, and the draw reads it before the first ask
+                        if roleseats.mark_not_ready(root, n, "sign_in", now=now, cli=cli, home=project.home):
+                            wrote = True
+                    elif live.get(n) == "sign_in" and roleseats.mark_ready(root, n):
                         wrote = True
         owner = None if direct else _user_ids(project)
         signin_gap(project, root, {c for c, st in states.items() if st is False and clienable.is_on(c, environ)}, now if now is not None else time.time(), out,

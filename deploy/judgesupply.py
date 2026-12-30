@@ -20,6 +20,8 @@ SUPPLY_FILE = ".umwayi/judge-supply.json"  # {"slice": stamp, "n": agents that c
 LINE = "Judge supply: %d agent%s of %d helper%s can judge now (names: %s); out: %s"
 LINE_SHORT = ("Judge supply: only %d helper%s can judge; plan votes cannot reach two answers until one comes back (earliest return %s)")
 WORDS = {"sign_in": "not_signed_in", "payment_required": "not_signed_in", "off": "switched_off"}  # the readiness words, renamed for this line
+LINE_JOIN = "; could join if the owner allowed them: %s"  # N52 (e2e58 G2): the Bedrock reader rows that a roster filter removed, by name with the filter word
+JOIN_MAX = 6
 TIMED = ("usage_limit", "slow_start")  # a reason that has a return time
 
 
@@ -107,6 +109,17 @@ def _said(root, n) -> bool:
         return False
 
 
+def _could_join(out) -> str:
+    """N52: one clause that names the Bedrock rows left out of the roster, each with its `roster_left_out` word, at most JOIN_MAX and a count of the rest.
+    Empty when there is none. Pure."""
+    rows = [(n, w[len("not_in_roster ("):-1]) for n, w in sorted(out.items())
+            if "bedrock" in n and isinstance(w, str) and w.startswith("not_in_roster (") and w.endswith(")")]
+    if not rows:
+        return ""
+    shown = ", ".join(f"{n} ({w})" for n, w in rows[:JOIN_MAX])
+    return LINE_JOIN % (shown + (f" and {len(rows) - JOIN_MAX} more" if len(rows) > JOIN_MAX else ""))
+
+
 def lines(root, names, builder, gone, now=None, key="") -> list:
     """The one or two lines for this draw (no once per slice check). Never raises."""
     try:
@@ -125,7 +138,7 @@ def lines(root, names, builder, gone, now=None, key="") -> list:
                        ", ".join(n for n, _p in free) or "none", ", ".join(parts) or "none")]
         if helpers < 2:
             when = limitwindows.back_text(min(backs.values())) if backs else "unknown"
-            got.append(LINE_SHORT % (helpers, _plural(helpers, "helper"), when))
+            got.append(LINE_SHORT % (helpers, _plural(helpers, "helper"), when) + _could_join(out))
         return got
     except Exception:  # noqa: BLE001
         return []

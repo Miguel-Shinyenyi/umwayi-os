@@ -979,6 +979,19 @@ def _gate_refusal(agent, result) -> str:
             f"run umwayi agent check {_gate_text(agent)} for the failed check")
 
 
+def _note_login_refusal(run, agent, result):
+    """N52 (e2e58): a gate that says `login: not signed in` marks the agent `sign_in` at once, so no draw seats it again in this slice, and says the one line of the
+    owner's step (`needsyou.LOGIN_LINE`) the first time. A fault here never changes the refusal."""
+    try:
+        from umwayi import needsyou
+        if needsyou.login_refused_in(getattr(result, "lines", None)):
+            said = needsyou.note_login_refusal(run.root, agent, agents.find(agents.load(run.root), agent).platform, now=int(run.env.now()))
+            if said:
+                run.say(said)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 class StopFlag:
     """Set by SIGTERM, SIGHUP or Ctrl-C (W9.R16.3), or by a test. The watch reads it every second."""
 
@@ -4402,6 +4415,7 @@ class _Run:
             self.finish("agent_cannot_be_gated")
         if getattr(result, "code", 2) != 0:
             self.say(_gate_refusal(agent, result))
+            _note_login_refusal(self, agent, result)
             failurectx.note(self.root, "gate", goal=getattr(self, "goal", ""), agent=agent, cls="gate_refused")  # G-0400 (Q-1154)
             self.finish("agent_cannot_be_gated")
 

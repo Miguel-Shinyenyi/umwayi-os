@@ -95,6 +95,7 @@ LINE_RESET_CUT = "Panel judge %s: its limit text names a reset in %s h, longer t
 LINE_BUSY_AGAIN = "Panel judge %s: logbook_busy, the run ended but its end record met the logbook lock after %s s; it is asked once more after %s s (no fault of the judge, nobody is benched)."  # G-0716s (E42-61)
 LINE_LOGBOOK_BUSY = "Panel judge %s: logbook_busy, the run ended but its end record met the logbook lock after %s s (no fault of the judge, nobody is benched)."  # G-0686d (R2-14)
 LINE_LOGBOOK_HOLDER = "Panel judge %s: logbook_busy, the run ended but its end record met the logbook lock after %s s, held by %s (no fault of the judge, nobody is benched)."  # E37-11 (E36-34)
+LINE_SESSION_BUSY = "Panel judge %s: its session was open elsewhere (session_busy), so it is no limit and no bad run; the next ask starts a fresh session and the judge is not out for the slice."  # N52 (e2e58 G3)
 LINE_INTERRUPTED = "Panel judge %s: its run was interrupted (an owner stop or a signal), so it is not counted as a bad run and the judge is not benched."  # G-0716q (E42-56)
 LINE_APPROVAL = "Panel judge %s: its run is set to ask a person for approval and nobody can answer (cause approval_policy). It is not a usage limit: no mark is written and the judge is not benched for the slice."  # Q-1875
 LINE_REFUSED = "Panel judge %s: its run was refused by agent run (%s)."  # G-0472: a fixed word of `verdictwhy.REFUSAL_WORDS`, never the sentence
@@ -131,7 +132,7 @@ def unasked_lines(root) -> list:
     except Exception:  # noqa: BLE001
         return []
 LINE_LOCK_BUSY = "Panel judge %s: the run lock was busy twice (%s s), so it was not asked. This is no verdict and no fault, and no mark is written."  # G-0677p
-WORD_CAUSE = {"rules": "rule_refused", "session_corrupt": "session_corrupt", "interrupted": "interrupted", "gate": "refused", "kill_switch": "refused",
+WORD_CAUSE = {"rules": "rule_refused", "session_corrupt": "session_corrupt", "session_busy": "session_busy", "interrupted": "interrupted", "gate": "refused", "kill_switch": "refused",
               "run_lock": "refused", "stopped": "refused", "not_started": "refused",
               "approval_policy": "approval_policy"}  # Q-1875: a run set to ask a person for approval is its own cause, not a usage limit  # G-0716s (E42-60): a refusal of agent run that is no sign in is told as `refused`, never `sign_in`;  # G-0716q: refusal word of `verdictwhy.refusal` -> cause word of the results table
 UNAVAILABLE = ("usage_limit", "refused", "catalog_not_ready", "no_login", "no_model", "bad_args", "timed_out")
@@ -225,11 +226,11 @@ class JudgeLog:
         """G-0717z (E44-17): a judge whose run ended on `session_corrupt` gets a new session: its record moves to the next generation and the damaged session folder
         is renamed aside (`helpersession.repair_corrupt`). One line. Never raises, never deletes."""
         try:
-            if self.why_word.get(agent) != "session_corrupt" or not (isinstance(root, (str, bytes)) or hasattr(root, "__fspath__")):
+            if self.why_word.get(agent) not in ("session_corrupt", "session_busy") or not (isinstance(root, (str, bytes)) or hasattr(root, "__fspath__")):
                 return
             from umwayi import helpersession
             plat = shadow.platforms_of(root, [agent])[0]
-            said = helpersession.repair_corrupt(root, agent, plat)
+            said = helpersession.repair_corrupt(root, agent, plat, busy=self.why_word.get(agent) == "session_busy")
             if said:
                 self.out(said)
         except Exception:  # noqa: BLE001
@@ -683,6 +684,11 @@ class JudgeLog:
                 self.unavailable.add(agent)
                 self._again = None
                 self.out(LINE_INTERRUPTED % agent)
+            elif self.why_word.get(agent) == "session_busy":  # N52 (e2e58 G3: vibe `Session is already open` was told as a usage limit and the judge was out for the slice): no bad run, no hard stop; out for this vote only, the next ask uses a fresh session
+                self.bad.pop(agent, None)
+                self.unavailable.add(agent)
+                self._again = None
+                self.out(LINE_SESSION_BUSY % agent)
             elif self.why_word.get(agent) == "approval_policy":  # Q-1875: the run is set to ask a person for approval: not a usage limit, no bad run, no mark; out for this vote only
                 self.bad.pop(agent, None)
                 self.unavailable.add(agent)
