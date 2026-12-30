@@ -6,8 +6,13 @@ terminal (`docs/umwayi-seed.sh`, which runs `modal volume put`) into the folder 
 then does two small steps, in the way a new user's home is filled from /etc/skel: it never overwrites a file that is there.
 
     stage  (`apply`)  at slice start, after the home is restored and the project's user exists: the files of `seed/` are
-                      copied into `<home>/.seed/`, owned by the project's user. A marker `seed/.applied` (a count only) says
-                      it was done; a later slice stages nothing until the owner adds a marker `seed/.again`.
+                      copied into `<home>/.seed/`, owned by the project's user. The marker `seed/.applied` (a count only) says
+                      it was done; a later slice stages nothing until the owner adds a marker `seed/.again`. n59 (e2e60): the
+                      marker is NOT written at stage time (a container preempted after it restored an older snapshot and the seed
+                      was lost for good). The stage writes `<home>/.seed-pending` (in the home, so a snapshot carries it); `place`
+                      marks it placed; the next start writes `.applied` and drops `.again` only when the home came back from a
+                      snapshot that holds that note, so the placed files are on the Volume. A start whose snapshot lacks the note
+                      stages again, which is safe: no file is overwritten, and `.again` files are replaced again.
     place  (`place`)  in the driver's `prepare`, after the clone: each staged file that is absent from the project's root
                       is copied there (folders mode 0700, files 0600), and the root's own `.git/info/exclude` gets a line
                       for each name, so a builder cannot commit a personal file into the public repo. The staging is
@@ -53,6 +58,8 @@ WORKDIR_FOLDER = "agentwork"  # G-0347: in the project's home; where a `workdir:
 # `workdir: /abs/path` (list dash, quotes and a trailing comment allowed); group 3 is the path, groups 1, 2, 4 and 5 stay as they are.
 WORKDIR_LINE = re.compile(r"""^(\s*(?:-\s+)?workdir:\s*)(["']?)(/[^"'#\r\n]*?)(\2)(\s*(?:#.*)?)$""")
 BACKUP_DIR = ".seed-backup"  # G-0351: in the project's home (not in the root's git tree): `<home>/.seed-backup/YYYY-MM-DD/<name>`
+PENDING = ".seed-pending"  # n59: in the home; `staged=N`, `again=STAMP` (the `.again` marker's stamp, 0 for none), `placed=0|1`
+LINE_COMMIT = "project %s: Seed: staged %d files, applied, marker written (the restored snapshot holds them)."
 REPLACE_MARK = ".seed-replace"  # next to STAGE_DIR in the home, so the staged files stay only seed files
 MAX_FILE = 64 << 20  # bytes in one file
 MAX_TOTAL = 1 << 30  # bytes in the whole seed
@@ -209,14 +216,90 @@ def by_reason(counts: dict) -> str:
     return f" By reason: {', '.join(parts)}." if parts else ""
 
 
-def apply(store, home, owner_ids, chown, out, project_id: str):
+def _stamp(path) -> str:
+    """n59: `mtime_ns:size` of a marker file, or `0` when it is not there. Says whether the `.again` that was seen at stage time is the one that is there now."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return "0"
+    return f"{info.st_mtime_ns}:{info.st_size}"
+
+
+def _read_pending(home) -> dict | None:
+    """n59: the pending note of the home as a dict of words, or None when it is not there or not a plain file."""
+    path = Path(home) / PENDING
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        got = dict(line.split("=", 1) for line in path.read_text(encoding="ascii").splitlines() if "=" in line)
+    except (OSError, UnicodeError):
+        return None
+    return got if "staged" in got else None
+
+
+def _write_pending(home, staged, again, placed, owner_ids=None, chown=None) -> None:
+    path = Path(home) / PENDING
+    path.write_text(f"staged={staged}\nagain={again}\nplaced={placed}\n", encoding="ascii")
+    path.chmod(0o600)
+    if owner_ids is not None and chown is not None:
+        chown(path, *owner_ids)
+
+
+def _mark_placed(home) -> None:
+    """n59: `place` says the staged files are in the root (so the home that a snapshot takes from now on shows it). A note that is not there stays so."""
+    got = _read_pending(home)
+    if got is not None:
+        try:
+            _write_pending(home, got.get("staged", "0"), got.get("again", "0"), 1)
+        except OSError:
+            pass
+
+
+def _snapshot_holds_note(store) -> bool:
+    """n59: True when the newest snapshot of `store` is whole (its checksum matches) and holds the home's note with `placed=1`. A warm container
+    (home not wiped, so no restore) has no other proof that the end snapshot of its last slice reached the Volume. Never raises."""
+    try:
+        import tarfile
+
+        from deploy import snapshot
+        nums = snapshot.numbers(store)
+        if not nums or not snapshot.valid(store, nums[-1]):
+            return False
+        with tarfile.open(snapshot._paths(store, nums[-1])[0], mode="r") as t:
+            for m in t:
+                if m.isfile() and m.name in (PENDING, "./" + PENDING):
+                    got = t.extractfile(m).read(512).decode("ascii", "replace")
+                    return "placed=1" in got.split()
+        return False
+    except Exception:  # noqa: BLE001  no proof is no commit
+        return False
+
+
+def apply(store, home, owner_ids, chown, out, project_id: str, restored: bool = False):
     """Stage the seed of `store` into `<home>/.seed` (step one of two, above). None when there is nothing to do: no seed
     folder, or the marker `.applied` is there and `.again` is not. Otherwise `{"staged": n, "refused": r}` and one line of
-    counts. `chown(path, uid, gid)` is called for what is made when `owner_ids` is not None."""
+    counts. `chown(path, uid, gid)` is called for what is made when `owner_ids` is not None. n59: `restored` says the home came back
+    from a snapshot of the Volume at this start; a warm home (not wiped) is proved by the newest snapshot holding the note. A home whose note says the files were placed, with either proof, shows the
+    snapshot holds them: then (and only then) `.applied` is written and a consumed `.again` is dropped. The stage itself writes neither."""
     seed_dir = Path(store) / SEED_DIR
     if not seed_dir.is_dir():
         return None
     applied, again = seed_dir / APPLIED, seed_dir / AGAIN
+    note = _read_pending(home)
+    if note is not None and note.get("placed") == "1" and not (Path(home) / STAGE_DIR).exists():
+        consumed = not again.exists() or note.get("again", "0") not in ("0", "") and _stamp(again) == note["again"]
+        if restored or _snapshot_holds_note(store):
+            try:
+                if not applied.exists():
+                    applied.write_text(f"{note['staged']}\n", encoding="ascii")
+                if again.exists() and consumed:
+                    again.unlink()
+                (Path(home) / PENDING).unlink()
+                out(LINE_COMMIT % (project_id, int(note["staged"]) if note["staged"].isdigit() else 0))
+            except OSError:
+                pass
+        elif consumed:
+            return None  # a warm home whose last snapshot is not proven (it failed): the placed files, with the edits made since, stay; the commit is tried again at the next start
     if applied.exists() and not again.exists():
         return None
     replace_asked = again.exists()
@@ -249,7 +332,6 @@ def apply(store, home, owner_ids, chown, out, project_id: str):
             if owner_ids is not None:
                 chown(target, *owner_ids)
             staged += 1
-        applied.write_text(f"{staged}\n", encoding="ascii")
         mark = Path(home) / REPLACE_MARK
         if replace_asked:
             mark.write_text("1\n", encoding="ascii")
@@ -261,10 +343,7 @@ def apply(store, home, owner_ids, chown, out, project_id: str):
                 mark.unlink()
             except OSError:
                 pass
-        try:
-            again.unlink()
-        except OSError:
-            pass
+        _write_pending(home, staged, _stamp(again), 0, owner_ids, chown)  # n59: the Volume markers stay as they are until a restored snapshot proves the placement
     except OSError:
         out(f"project {project_id}: the seed could not be staged. The slice goes on.")
         return None
@@ -724,6 +803,7 @@ def place(home, root, out, project_id: str, git=None, today=None, token_ok: bool
         mark.unlink()
     except OSError:
         pass
+    _mark_placed(home)  # n59: the marker on the Volume waits for a restored snapshot that holds this note
     said = ((f", replaced {replaced}" if replaced else "") + (f", workdirs rewritten {workdirs}" if workdirs else "")
             + (f", rule paths rewritten {prefixes}" if prefixes else "") + (f", hidden from git {hidden}" if hidden else ""))
     if rewrites:  # G-0613: one line for all the rewrites: the key and the agent names (first five), never a path value

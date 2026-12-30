@@ -1842,7 +1842,7 @@ def run_slice(project, slice_s: int, store, *, run=_run, exists=user_exists, env
         except Exception:  # noqa: BLE001  housekeeping never stops a slice
             pass
         sessionstore.restore(store, project.home, _user_ids(project), chown, out, tag=project.id, seen=kept_stores)
-        staged = seed.apply(store, project.home, (owner_of or _owner_of)(project), chown, out, project.id)
+        staged = seed.apply(store, project.home, (owner_of or _owner_of)(project), chown, out, project.id, restored=bool(result.get("restored")))  # n59
         if staged is not None:
             result["seed"] = staged
         if logins:

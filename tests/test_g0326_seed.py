@@ -139,6 +139,12 @@ class StageTests(Case):
         put(self.store, "seed/queue.md")
         put(self.store, "seed/memory/note.md")
 
+    def place_and_restart(self):
+        """n59: the driver places the staged files, the end snapshot reaches the Volume, the next start restores it (the marker is written then)."""
+        (self.root / ".git").mkdir(exist_ok=True)
+        seed.place(self.home, self.root, self.out, "toy")
+        self.assertIsNone(seed.apply(self.store, self.home, None, self.chown, self.out, "toy", restored=True))
+
     def test_no_seed_folder_does_nothing_and_prints_nothing(self):
         self.assertIsNone(seed.apply(self.store, self.home, (7, 8), self.chown, self.out, "toy"))
         self.assertEqual(self.lines, [])
@@ -167,10 +173,10 @@ class StageTests(Case):
     def test_a_marker_stops_a_second_staging(self):
         self.seeded_store()
         seed.apply(self.store, self.home, None, self.chown, self.out, "toy")
+        self.assertFalse((self.store / "seed" / ".applied").exists(), "n59: not at stage time")
+        self.place_and_restart()
         self.assertTrue((self.store / "seed" / ".applied").is_file())
         self.assertNotIn("queue.md", (self.store / "seed" / ".applied").read_text(encoding="utf-8"))
-        import shutil
-        shutil.rmtree(self.home / ".seed")
         self.lines.clear()
         self.assertIsNone(seed.apply(self.store, self.home, None, self.chown, self.out, "toy"))
         self.assertFalse((self.home / ".seed").exists())
@@ -179,13 +185,14 @@ class StageTests(Case):
     def test_the_again_marker_allows_one_more_staging_and_is_used_up(self):
         self.seeded_store()
         seed.apply(self.store, self.home, None, self.chown, self.out, "toy")
-        import shutil
-        shutil.rmtree(self.home / ".seed")
+        self.place_and_restart()
         (self.store / "seed" / ".again").write_text("", encoding="utf-8")
         got = seed.apply(self.store, self.home, None, self.chown, self.out, "toy")
         self.assertEqual(got, {"staged": 2, "refused": 0})
-        self.assertFalse((self.store / "seed" / ".again").exists())
         self.assertTrue((self.home / ".seed" / "queue.md").is_file())
+        self.assertTrue((self.store / "seed" / ".again").exists(), "n59: used up only after the restored snapshot holds the placed files")
+        self.place_and_restart()
+        self.assertFalse((self.store / "seed" / ".again").exists())
 
     def test_a_symlink_in_the_seed_is_refused_and_counted(self):
         self.seeded_store()

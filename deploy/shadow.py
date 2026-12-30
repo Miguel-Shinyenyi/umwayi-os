@@ -1155,7 +1155,7 @@ def roster_left_out(root, roster, learners=()) -> dict:
         rest = [a for a in loaded if a.name not in skip]
         gone = roleseats.draw_gone(root, "judge", loaded=loaded)
         bedrock = roleseats.bedrock_judge_words(root, loaded)  # n56: read before `gone`, which holds these names too
-        refused = rule_closed(root, [a.name for a in rest])
+        refused = roleseats.rules_closed(root, [a.name for a in rest])  # n59: the roleseats list itself, read once; an agent the rules have no rule for is rule_refused, never not_eligible
         pool = judge_pool()
         for a in rest:
             plat = getattr(a, "platform", None)
