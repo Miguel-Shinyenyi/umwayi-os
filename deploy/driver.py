@@ -2450,14 +2450,17 @@ class Driver:
             self.save_review_phases()
 
     def open_pull_numbers(self) -> set:
-        """G-0711a (E38-46, E38-33): what waits for a judge and has no vote row: `pr:N` for each pull request of the loop and `plan:G` for each
-        plan that waits for the panel. Empty on any fault."""
+        """G-0711a (E38-46, E38-33): what waits for a judge and has no vote row: `pr:N` for each pull request of the loop, `plan:G` for each
+        plan that waits for the panel and (Q-1936) `ask:G:T` for each task that needs an answer. Empty on any fault."""
         try:
             rows = {r.get("pr") for r in shadow.read_rows(self.home / SHADOW_FILE)}
             ids = {r.get("id") for r in shadow.read_rows(self.home / SHADOW_FILE)}
             state = rootstate.read(self.root, self.today())
             found = {f"pr:{n}" for n in self.live_pulls(state).values() if n not in rows}
-            return found | {f"plan:{g}" for g in (state.plans or ()) if f"plan:{g}" not in ids}
+            # Q-1936 (e2e56: the needs owner answer of G-M0207 waited 10 min for the queue round, build-1 idle 914 s): `ask:G:T` for each task that
+            # needs an answer and has no `answer:G:T` vote row, so the queue step of the lane ends for it as it does for a pull request or a plan
+            asks = {f"ask:{g}:{t}" for (g, t), st in (state.tasks or {}).items() if st == "needs owner" and f"answer:{g}:{t}" not in ids}
+            return found | asks | {f"plan:{g}" for g in (state.plans or ()) if f"plan:{g}" not in ids}
         except Exception:  # noqa: BLE001
             return set()
 

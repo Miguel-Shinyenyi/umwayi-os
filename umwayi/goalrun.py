@@ -415,6 +415,42 @@ def _time_up():
     return left is not None and left <= STOP_GRACE_S
 
 
+WAKE_LOOK_S = 5  # Q-1948: a task that woke from a usage pause looks this often whether the other writer of its files has ended
+
+
+def _wake_wait(run, role):
+    """Q-1948 (e2e57: a task at a usage limit holds no file line, so a goal that shares its files starts; on wake both could write them). None when
+    no running task of another goal shares the plan files of this task, else the wait for it to end, one line first, looking every WAKE_LOOK_S
+    seconds, at most `goalfiles.WAKE_WAIT_S`. A stop word (as `usage_pause`) when the loop ends, the kill switch, the owner or the time ends it.
+    After the cap it goes on, as before this guard: the pull request merge order settles the rest. Git's own rule is the model: a lock that
+    cannot be taken is waited for, not overwritten."""
+    from umwayi import goalfiles  # late: goalfiles imports this module
+    task = run.task_or_none()
+    if not task:
+        return None
+    hit = goalfiles.wake_conflict(run.root, run.goal, task)
+    if hit is None:
+        return None
+    e = run.env
+    run.say(f"Usage limit: the {role} helper of goal {run.goal} is ready to start again, but goal {hit[0]} task {hit[1]} is running and shares "
+            f"{', '.join(hit[2])}. It waits for that task, at most {goalfiles.WAKE_WAIT_S // 60} min, so two goals do not write the same files.")
+    for i in range(goalfiles.WAKE_WAIT_S):
+        if e.stop.is_set() or end_ask_stops():
+            return "signal"
+        if kill.stopped(kill.state(run.root)):
+            return "kill"
+        if run.goal_stopped():
+            return "owner"
+        if _time_up():
+            return "repair_time"
+        if i and i % WAKE_LOOK_S == 0 and goalfiles.wake_conflict(run.root, run.goal, task) is None:
+            run.say(f"Usage limit: goal {hit[0]} task {hit[1]} ended after {i} s, so the {role} helper of goal {run.goal} starts again.")
+            return None
+        e.sleep(1)
+    run.say(f"Usage limit: goal {hit[0]} task {hit[1]} still runs after {goalfiles.WAKE_WAIT_S // 60} min, so the {role} helper of goal {run.goal} starts again.")
+    return None
+
+
 # ----------------------------------------------------------------------------------------------- the outcome
 
 
@@ -5170,15 +5206,15 @@ class _Run:
                     if took is not None:
                         self.__dict__["_pause_took"] = took
                         self.say(f"Usage limit: another helper could take the {role} work after {i // 60} min, so the pause of goal {self.goal} ended.")
-                        return None
+                        break
                 e.sleep(1)
-            return None
         finally:
             if marker is not None:
                 try:
                     marker.unlink()
                 except OSError:
                     pass
+        return _wake_wait(self, role)  # Q-1948: the marker is gone, so the task holds its file line again before it checks for a second writer
 
     def pause_marker(self, wait):
         """Q-1934: write the pause marker of this task (the epoch second the wait ends); the path, or None for a planning pause or a fault."""
@@ -9463,9 +9499,21 @@ def run_fix_try(env, goal, task, fix_budget_uu=None, ci_head=None):
         except gs.RecordFailed as err:
             say_record_cause(env.out, f"step {getattr(err, 'step', '?')} of the free restart", err)
             return Outcome(2, "", "", "record")
-    if _fix_try_events(env.root, goal, task) == before:  # still free: wait, doubling, before the loop starts the same task again
-        env.sleep(FREE_WAIT_S * 2 ** max(0, run.free_restart_streak() - 1))
+    if _fix_try_events(env.root, goal, task) == before:  # still free: the task waits, doubling, before the loop starts it again
+        # Q-1942 (e2e50-0442, e2e56: 11 gaps of about 25 s between a failed fix try and the next one in build-1): the task waited, and so did the lane,
+        # in a sleep of 10, 20 or 40 s. The task's back-off is kept as a not-before time that the loop reads (`free_wait_left`); the lane starts other
+        # work meanwhile. A Kubernetes Job delays only the pod it restarts.
+        _FREE_NOT_BEFORE[(str(env.root), goal, task)] = env.now() + FREE_WAIT_S * 2 ** max(0, run.free_restart_streak() - 1)
     return o
+
+
+_FREE_NOT_BEFORE = {}  # Q-1942: (root, goal, task) -> the epoch second before which the loop starts no free restart of the task
+
+
+def free_wait_left(root, goal, task, now) -> int:
+    """Q-1942: the seconds that the free restart back-off of this task still has to run (0 when none, or when it has passed). Pure read."""
+    until = _FREE_NOT_BEFORE.get((str(root), goal, task))
+    return 0 if until is None else max(0, int(until - now))
 
 
 def _run_fix_try_once(env, goal, task, fix_budget_uu=None, ci_head=None):

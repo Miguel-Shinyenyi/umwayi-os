@@ -52,12 +52,14 @@ class FreeRestarts(FixCase):
 
     def test_the_wait_doubles(self):
         goal = self.failed_task()
-        waits = []
+        waits, slept = [], []
         self.make_env([])
-        self.env.sleep = waits.append
+        self.env.sleep = slept.append
         with mock.patch.object(gr._FixRun, "go_fix", refused("already_done")):
             for _ in range(gr.FREE_RESTARTS):
                 gr.run_fix_try(self.env, goal, T1)
+                waits.append(gr.free_wait_left(self.env.root, goal, T1, self.env.now()))
+        self.assertEqual(slept, [])  # Q-1942: the lane does not sleep, the task carries the back-off
         self.assertEqual(waits, [gr.FREE_WAIT_S * 2 ** i for i in range(gr.FREE_RESTARTS)])
 
     def test_a_usage_limit_end_is_never_turned_into_a_counted_failed_try(self):

@@ -215,6 +215,34 @@ def busy_files(root, goal):
     return found
 
 
+WAKE_WAIT_S = 600  # Q-1948: the most a task that woke from a usage pause waits for a running task of another goal that shares its files
+
+
+def wake_conflict(root, goal, task):
+    """Q-1948 (e2e57: a paused task held no file line, so a second goal started on its files; on wake both could write them). (other goal,
+    other task, [files up to MAX_NAMED]) when a task of another goal is RUNNING (not in review: its work is done) and shares plan files with
+    this task, else None. A running task that is itself paused, or that `lets_go`, holds nothing. Reads only; a fault says None, so the task
+    goes on as before."""
+    try:
+        mine = counted(gr.plan_files(root, goal, task))
+        if not mine:
+            return None
+        views = gs.view(root)
+        for other in sorted(views):
+            if other == goal or views[other].stopped:
+                continue
+            for otask, tv in sorted(views[other].tasks.items()):
+                if tv.state != "running" or lets_go(root, other, otask, tv.state):
+                    continue
+                theirs = held_files(root, other, otask)
+                hit = overlap(mine, theirs) or overlap(sorted(theirs), mine)
+                if hit:
+                    return other, otask, hit[:MAX_NAMED]
+    except (UmwayiError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return None
+
+
 def conflict(root, goal, task, busy=None):
     """(other goal, other task, [files up to MAX_NAMED]) when the plan files of this task overlap a busy task of another
     goal, else None. A plan that cannot be read is no conflict here (the start rules of the goal already hold it)."""
