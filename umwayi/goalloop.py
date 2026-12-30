@@ -367,6 +367,8 @@ class _State:
         self.moved = False  # G-0135: main moved since this loop began
         self.fail_open = False  # G-0149: this pass found no hold because GitHub could not be read or an error was met
         self.window_seen = None  # G-0564: (goal, task) -> state at the last look, to see merges and failures after the loop began
+        self.fast_fix = False  # Q-1942: a fix try ended in the pass before, so the next pass asks for the next try first
+        self.fix_end = {}  # Q-1942: (goal, task) -> `_mono()` when its last fix try ended, to say the gap before the next one
 
     def begin(self):
         self.recent = (self.recent + [self.now])[-NOTE_MEMORY_PASSES:]
@@ -1982,6 +1984,42 @@ def _slot_wait_holder(ctx, g, t, split=None):
         return None
 
 
+LINE_FREE_WAIT = "Loop: goal {g} task {t}: the next fix try waits {s} s (back-off after a free restart); the lane starts other work meanwhile."
+LANE_GAP_SAY_S = 10  # Q-1942: a gap between the end of a fix try and the start of the next one is said from this many seconds
+LINE_LANE_GAP = "Loop: lane gap: fix try {n} of goal {g} task {t} started {s} s after the try before it ended"
+
+
+def _free_left(ctx, g, t) -> int:
+    """Q-1942: the seconds the free restart back-off of this task still runs (`goalrun.free_wait_left`); 0 on any fault, so a try is never held by a guess."""
+    try:
+        return gr.free_wait_left(ctx.root, g, t, ctx.env().now())
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _gap_text(st, g, t, n):
+    """Q-1942 (e2e56: 11 gaps of about 25 s between a failed fix try and the next one in build-1): one line with the seconds when the next try of a task
+    starts LANE_GAP_SAY_S or more after the last one ended, so the next run shows what a gap costs. "" for a first try or a short gap."""
+    ended = (getattr(st, "fix_end", None) or {}).pop((g, t), None)  # a test double of the state may have no such map
+    if not isinstance(ended, (int, float)):
+        return ""
+    gap = int(_mono() - ended)
+    return LINE_LANE_GAP.format(n=n, g=g, t=t, s=gap) if gap >= LANE_GAP_SAY_S else ""
+
+
+def _fast_fix(ctx, goal, st):
+    """Q-1942: the pass after a fix try asks for the next try first. Each pass ran `_observe`, the audit, the adopt, publish, combine and ready steps
+    (GitHub reads and the goal lock, shared with the other lanes) before `_retry_failed`, so the next try started 20 to 26 s after the last one ended
+    (e2e50-0442 lines 170 to 174, 200 to 206, 250 to 267). A try that ended in a task with fix tries left needs none of them first: its records are
+    on disk and a task that went to review is published by the next normal pass. True when a try was asked for (the pass is over), else False and the
+    normal pass runs. A scheduler dispatches the next ready job at once and does its bookkeeping beside it."""
+    st.fast_fix = False
+    goalpr.memo_start()
+    retried = _retry_failed(ctx, goal, st)
+    _publish_measure(ctx, st)
+    return retried
+
+
 def _retry_failed(ctx, goal, st):
     with contextlib.ExitStack() as claims:
         return _retry_failed_claimed(ctx, goal, st, claims)
@@ -2022,6 +2060,14 @@ def _retry_failed_claimed(ctx, goal, st, claims):
                                 "and the goals behind it do not wait for it")
                     st.note_once(ctx, ("retry_skip", g, t["id"], why), LINE_RETRY_SKIP.format(g=g, t=t["id"], why=why))  # G-0697b (Q-1403)
                     continue
+                left = _free_left(ctx, g, t["id"])
+                if left > 0:  # Q-1942: the back-off of a free restart belongs to the task, not to the lane: other work starts meanwhile
+                    st.note_once(ctx, ("free_wait", g, t["id"], failed), LINE_FREE_WAIT.format(g=g, t=t["id"], s=left))
+                    st.soon = True  # the wait after an idle pass is the short one, so the try starts as soon as the back-off ends
+                    if goal == ALL:
+                        continue
+                    st.idle = True  # a loop of one goal waits and does not end on the failed task
+                    return True
                 busy = st.busy.get(key)
                 if busy is not None and st.passes < busy[0]:
                     st.note_once(ctx, ("retry_skip", g, t["id"], "wait"), LINE_RETRY_SKIP.format(g=g, t=t["id"], why="it waits for a free lock or slot"))
@@ -2108,6 +2154,9 @@ def _retry_failed_claimed(ctx, goal, st, claims):
                 else:
                     ctx.say(f"Loop: goal {g} task {t['id']} failed. Fix try {failed + 1} of {goalfix.MAX_TRIES}{_free_note(ctx, g, t['id'])} starts by itself, "
                             "on the task's own branch." + _loop_name())  # G-0702c (E36-54): a fix try names its lane as a build does
+                gap_line = _gap_text(st, g, t["id"], failed + 1)  # Q-1942
+                if gap_line:
+                    ctx.say(gap_line)
                 lane_started = _lane_text(g, t["id"])  # G-0706e (E36-17, Q-1480): a fix try is work of a lane, as a build is
                 if lane_started:
                     ctx.say(lane_started)
@@ -2125,6 +2174,9 @@ def _retry_failed_claimed(ctx, goal, st, claims):
                     lane_ended = _lane_text(g, t["id"], _mono() - fix_began)
                     if lane_ended:
                         ctx.say(lane_ended)
+                    st.fast_fix = True  # Q-1942: the next pass asks for the next fix try before the publish and merge steps
+                    if isinstance(getattr(st, "fix_end", None), dict):
+                        st.fix_end[(g, t["id"])] = _mono()
                 except gl.AskFirst as e:
                     # Scan 7 (Q-0373): a busy lock clears by itself (another loop's build ends). It was final for the
                     # whole loop run, and the next pass ended the loop on the failed task. Now the try is asked for
@@ -4586,6 +4638,8 @@ def _pass_steps(ctx, goal, st):
     _limits_line(ctx, st)  # G-0698b (guide G-0399 asks 1, 4): the stops that remain and the start floor, once per loop run
     if lane() == PLAN_LANE:
         return _plan_pass(ctx, goal, st)
+    if st.fast_fix and _fast_fix(ctx, goal, st):  # Q-1942: the next fix try before the steps that took 20 s and more
+        return None
     try:
         _observe(ctx)
     except gs.GoalLockBusy:
