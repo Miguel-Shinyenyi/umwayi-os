@@ -4369,6 +4369,26 @@
    "seconds": 6.1,
    "shard": 10
   },
+  "tests/test_n47_judge_supply.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 4
+  },
+  "tests/test_n48_generated_scope.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 7
+  },
+  "tests/test_n49_idle_lanes.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 6
+  },
+  "tests/test_n50_time_costs.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 8
+  },
   "tests/test_n51_code_map_flow.py": {
    "estimated": true,
    "seconds": 6.1,
