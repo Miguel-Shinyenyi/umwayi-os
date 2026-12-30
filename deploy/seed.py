@@ -346,6 +346,85 @@ def _agent_of(lines, i) -> str:
     return "(unnamed)"
 
 
+_ENTRY_START = re.compile(r"^(\s*)-(\s+)name:")
+_KEY_LINE = re.compile(r"^(\s+)([A-Za-z_][A-Za-z0-9_]*):(?:\s|$)")
+_TOKEN_NAME = "CLAUDE_CODE_OAUTH_TOKEN"  # the one name umwayi/agents.py TOKEN_ENV_NAMES allows; a name, never a value
+
+
+def _entries(lines) -> list:
+    """n53: the agent entries of an agents.yaml as `(name, start, end, {key: line index})`, found line by line. Top level only
+    (the keys at the entry's own indent); a nested key is not a key of the row. Never reads a value."""
+    out, i = [], 0
+    while i < len(lines):
+        m = _ENTRY_START.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        dash = len(m.group(1))
+        j = i + 1
+        while j < len(lines) and not (lines[j].strip() and not lines[j].lstrip().startswith("#") and len(lines[j]) - len(lines[j].lstrip()) <= dash):
+            j += 1
+        indent = len(m.group(1)) + 1 + len(m.group(2))
+        keys = {"name": i}
+        for k in range(i + 1, j):
+            km = _KEY_LINE.match(lines[k])
+            if km and len(km.group(1)) == indent:
+                keys.setdefault(km.group(2), k)
+        name = _agent_of(lines, i)
+        out.append((name, i, j, keys))
+        i = j
+    return out
+
+
+def _value(line: str) -> str:
+    return line.split(":", 1)[1].split("#", 1)[0].strip().strip("\"'")
+
+
+def _lost_keys(old_text: str, new_text: str) -> dict:
+    """{key: rows}: keys the OLD agents.yaml has on a row that the same-named row of the NEW one lacks. Names and counts only."""
+    old_lines, new_lines = old_text.splitlines(), new_text.splitlines()
+    new_keys = {n: k for n, _, _, k in _entries(new_lines)}
+    lost: dict = {}
+    for name, _, _, keys in _entries(old_lines):
+        for key in keys:
+            if name in new_keys and key not in new_keys[name]:
+                lost[key] = lost.get(key, 0) + 1
+    return lost
+
+
+def _token_rows(target, token_ok: bool) -> list:
+    """n53: for the admin's Modal project (`token_ok`, the cooperative container word of umwayi/agents.py), add the line
+    `token_env: CLAUDE_CODE_OAUTH_TOKEN` to every claude-code row with `command: claude` that has none; the old Modal copy had it
+    and the owner's Mac copy cannot. Returns the agent names that now carry it (kept or added). Not the admin's: nothing changes.
+    The name is written, never a value."""
+    if not token_ok:
+        return []
+    try:
+        text = Path(target).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    lines = text.splitlines(keepends=True)
+    names, inserts = [], []
+    for name, start, end, keys in _entries([ln.rstrip("\r\n") for ln in lines]):
+        if "platform" not in keys or "command" not in keys or _value(lines[keys["platform"]]) != "claude-code" or _value(lines[keys["command"]]) != "claude":
+            continue
+        names.append(name)
+        if "token_env" not in keys:
+            at = keys.get("timeout_minutes", keys["command"])
+            ref = lines[at]
+            inserts.append((at + 1, ref[:len(ref) - len(ref.lstrip())] + f"token_env: {_TOKEN_NAME}" + (ref[len(ref.rstrip("\r\n")):] or "\n")))
+    if inserts:
+        for at, line in reversed(inserts):
+            if at > 0 and not lines[at - 1].endswith(("\n", "\r")):
+                lines[at - 1] += "\n"
+            lines.insert(at, line)
+        temp = Path(target).with_name(Path(target).name + ".seed-new")
+        temp.write_text("".join(lines), encoding="utf-8")
+        temp.chmod(0o600)
+        os.replace(temp, target)
+    return names
+
+
 def _hide(git, rel: str) -> bool:
     """`git update-index --skip-worktree rel` through the driver's seam; True when git accepted it. A fault is False, never raised."""
     try:
@@ -532,10 +611,11 @@ def place_template(root, staged, out, project_id: str):
     return word
 
 
-def place(home, root, out, project_id: str, git=None, today=None):
+def place(home, root, out, project_id: str, git=None, today=None, token_ok: bool = False):
     """Copy each staged file that is absent from `root` into it (step two of two, above). None when nothing is staged or
     the root does not exist yet (the staging stays for the next start). Otherwise `{"placed": n, "skipped": m}` and one
-    line of counts. A file or a symlink that is there is never touched, except as the module doc says. `git(*args)` (the driver's
+    line of counts. n53: `token_ok` (the driver says True only for the admin's project in a cooperative container) lets the
+    seed keep or add `token_env` on the claude rows of agents.yaml (`_token_rows`). A file or a symlink that is there is never touched, except as the module doc says. `git(*args)` (the driver's
     own git seam, run in the root; this module starts no process) hides a replaced tracked file with `skip-worktree`."""
     stage = Path(home) / STAGE_DIR
     root = Path(root)
@@ -543,6 +623,8 @@ def place(home, root, out, project_id: str, git=None, today=None):
         return None
     placed = skipped = replaced = workdirs = prefixes = hidden = merged = 0
     rewrites: list = []  # G-0363: the agent name of each rewritten workdir line
+    token_names: list = []  # n53: the claude rows that carry token_env after the seed
+    lost_keys: dict = {}  # n53: key -> rows of the old agents.yaml that the owner copy lacks
     today = today or __import__("datetime").date.today().isoformat()
     today = _backup_name(home, today)  # G-0613: a second seed of the same day gets its own backup folder
     changed = []  # the files that replaced a different file, named in one line
@@ -583,6 +665,11 @@ def place(home, root, out, project_id: str, git=None, today=None):
                 rewrites_new: list = []
                 if rel == "agents.yaml":
                     w = _rewrite_workdirs(home, temp, why, rewrites_new)
+                    try:
+                        lost_new = _lost_keys(target.read_text(encoding="utf-8"), temp.read_text(encoding="utf-8"))
+                    except (OSError, UnicodeDecodeError):
+                        lost_new = {}
+                    names_new = _token_rows(temp, token_ok)
                 if rel == "rules.yaml":
                     r = _rewrite_prefixes(root, temp, why)
                 replaced += 1
@@ -597,6 +684,8 @@ def place(home, root, out, project_id: str, git=None, today=None):
                     prefixes += r
                     if rel == "agents.yaml":
                         rewrites.extend(rewrites_new)
+                        lost_keys.update(lost_new)
+                        token_names.extend(names_new)
                 if rel in REPLACE_TRACKED and git is not None and _hide(git, rel):
                     hidden += 1
         elif os.path.lexists(target):
@@ -618,6 +707,7 @@ def place(home, root, out, project_id: str, git=None, today=None):
             queue_written = queue_written or rel == "queue.md"
             if rel == "agents.yaml":
                 workdirs += _rewrite_workdirs(home, target, why, rewrites)
+                token_names.extend(_token_rows(target, token_ok))
             if rel == "rules.yaml":
                 prefixes += _rewrite_prefixes(root, target, why)
             if rel in REPLACE_TRACKED and git is not None and _hide(git, rel):
@@ -639,6 +729,10 @@ def place(home, root, out, project_id: str, git=None, today=None):
     if rewrites:  # G-0613: one line for all the rewrites: the key and the agent names (first five), never a path value
         shown = ", ".join(rewrites[:5]) + (f" and {len(rewrites) - 5} more" if len(rewrites) > 5 else "")
         out(f"project {project_id}: agents.yaml key workdir was rewritten for {len(rewrites)} agents: {shown}.")
+    for key, n in sorted(lost_keys.items()):  # n53: a loss like token_env is visible; keys and counts only, never a value
+        out(f"project {project_id}: Seed: the Modal agents.yaml has key {key} on {n} rows that the owner copy lacks.")
+    if token_names:
+        out(f"project {project_id}: agents.yaml key token_env was kept or added for {len(token_names)} claude rows: {', '.join(token_names)}.")
     if replaced > len(changed):  # G-0666c (e2e31 F9): the staged number is the sum of these parts, said once when the line below would not add up
         out(f"project {project_id}: seed counts: placed {placed} + replaced {replaced} ({len(changed)} differed and are named below, "
             f"{replaced - len(changed)} were the same file) + skipped {skipped} + merged {merged} (shadow rows, approval template) = {placed + replaced + skipped + merged} staged files.")

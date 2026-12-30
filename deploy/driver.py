@@ -47,7 +47,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from deploy import ghbatch, judgelog, notify, projects as pj, prune, quietlog, rootstate, safety, seed, shadow, slicehold, testmode, votepool
-from umwayi import amend, askclock, budget, finish, fsutil, headroom, logbook, mergewatch, rolerotation, trouble
+from umwayi import agents, amend, askclock, budget, finish, fsutil, headroom, logbook, mergewatch, rolerotation, trouble
 from umwayi.errors import UmwayiError
 
 
@@ -659,7 +659,8 @@ class Driver:
             if not self.clone(self.p.repo, str(self.root)):
                 return "clone_failed"
         try:  # the personal files of the seed (deploy/seed.py): absent ones only, never over a file that is there
-            seed.place(self.home, self.root, self.out, self.p.id, git=lambda *a: self.git(str(self.root), *a))
+            seed.place(self.home, self.root, self.out, self.p.id, git=lambda *a: self.git(str(self.root), *a),
+                       token_ok=agents.cooperative_container(self.environ))  # n53: the word is set only for the admin's project (deploy/container.py child_environ)
         except OSError:
             self.out(f"project {self.p.id}: the seed could not be placed. The slice goes on.")
         self.recheck_amendments()
