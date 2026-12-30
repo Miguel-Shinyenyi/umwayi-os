@@ -1144,7 +1144,9 @@ def roster_left_out(root, roster, learners=()) -> dict:
     not_a_helper (the platform has no judge seat), writes_files (a row with `writes: true` builds; a judge only reads), no_read_only_start (the CLI has
     no read only start word, as Aider), cli_off (its CLI switch is off, `clienable`), benched (a usage limit, a route pause or cooling:
     `roleseats.draw_gone`), not_working (a probe record says the CLI did not work, `probecount.not_working`), rule_refused (the rules do not say Yes
-    to `agent_run`), not_in_pool (its helper may not sit as a judge). Read only; never raises."""
+    to `agent_run`), not_in_pool (its helper may not sit as a judge). n56: a Bedrock reader row (OpenCode on `amazon-bedrock`) also gets, after cli_off:
+    cli_off for the owner switch `bedrock-judges` (off by default), not_read_only, model_out, price_over, price_unknown, credit_floor (`roleseats.bedrock_judge_words`).
+    Read only; never raises."""
     found = {}
     try:
         from umwayi import agents, clienable, probecount, roleseats
@@ -1152,6 +1154,7 @@ def roster_left_out(root, roster, learners=()) -> dict:
         skip = set(roster) | set(learners)
         rest = [a for a in loaded if a.name not in skip]
         gone = roleseats.draw_gone(root, "judge", loaded=loaded)
+        bedrock = roleseats.bedrock_judge_words(root, loaded)  # n56: read before `gone`, which holds these names too
         refused = rule_closed(root, [a.name for a in rest])
         pool = judge_pool()
         for a in rest:
@@ -1166,6 +1169,8 @@ def roster_left_out(root, roster, learners=()) -> dict:
                 found[a.name] = "writes_files"
             elif not clienable.agent_is_on(plat, None, getattr(a, "provider", None)):
                 found[a.name] = "cli_off"
+            elif a.name in bedrock:  # n56: a Bedrock reader row: switch bedrock-judges (cli_off), not_read_only, model_out, price_over, price_unknown or credit_floor
+                found[a.name] = bedrock[a.name]
             elif a.name in gone:
                 found[a.name] = "benched"
             elif probecount.not_working(root, cli, route):

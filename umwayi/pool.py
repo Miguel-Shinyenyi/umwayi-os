@@ -443,8 +443,21 @@ def _pass(root, slice_id, demand, eligible, named, free, primer, loaded, environ
             "ceiling reached" if len(rows) >= ceiling(environ) else "the per slice limit (%d) was used" % per_slice(environ))))
 
 
-def slice_pass(root, queued, plans, out=print, environ=None, slice_id=None, **seams) -> dict:
-    """The driver's one call per slice: demand is the queued tasks (builder, tester) and those plus plans waiting (guide, judge)."""
+def votes_waiting(root) -> bool:
+    """n56 (Q-1977, e2e59: `Pool: judge 0 drawable ... floor met for all roles` while 4 plans waited for judges): True when a judge vote is wanted now, that
+    is a PLANNED goal whose plan waits for the panel, or a task in review whose pull request is open (`roleseats.standby_need`, the same reading the
+    builder hold uses; it knows the open pull request through `goalpr.split_by_open_pr`). Reads the goal records only; a fault gives False."""
+    try:
+        return bool(roleseats.standby_need(root)[0])
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def slice_pass(root, queued, plans, out=print, environ=None, slice_id=None, votes=None, **seams) -> dict:
+    """The driver's one call per slice: demand is the queued tasks (builder, tester) and those plus plans waiting (guide, judge). n56: the judge also has
+    demand while a plan that is planned waits for the panel or a pull request waits for judge votes (`votes_waiting`; `votes` replaces the reading in a
+    test), so the pool says `floor not met for judge` instead of `floor met` while the votes wait."""
     work, plan = bool(queued), bool(plans)
-    demand = {"builder": work, "tester": work, "guide": work or plan, "judge": work or plan}
+    wait = votes_waiting(root) if votes is None else bool(votes)
+    demand = {"builder": work, "tester": work, "guide": work or plan, "judge": work or plan or wait}
     return scale(root, slice_id or str(int(time.time())), demand, environ=environ, out=out, **seams)

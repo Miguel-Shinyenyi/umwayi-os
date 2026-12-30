@@ -14,8 +14,8 @@ from pathlib import Path
 
 from umwayi import routeplatform
 
-CLIS = ("claude", "muse", "opencode", "codex", "copilot", "kimi", "amp", "droid", "vibe", "agy", "cursor", "grok", "gemini", "hermes", "bedrock", "bedrock-opencode", "bedrock-aider")
-DEFAULT_OFF = ("kimi", "amp", "bedrock")  # kimi and amp: the free rule refuses both (routeplatform.FREE_RULE); the owner may still switch them on, the rule still refuses. G-0548: bedrock is a paid route, off until the owner enables it (docs/bedrock.md). G-0559 (owner order 2026-12-24): the two harness routes bedrock-opencode and bedrock-aider are ON by default, one switch each, and a word 0 turns each off (docs/bedrock-harnesses.md); the text route bedrock stays off
+CLIS = ("claude", "muse", "opencode", "codex", "copilot", "kimi", "amp", "droid", "vibe", "agy", "cursor", "grok", "gemini", "hermes", "bedrock", "bedrock-opencode", "bedrock-aider", "bedrock-judges")
+DEFAULT_OFF = ("kimi", "amp", "bedrock", "bedrock-judges")  # kimi and amp: the free rule refuses both (routeplatform.FREE_RULE); the owner may still switch them on, the rule still refuses. G-0548: bedrock is a paid route, off until the owner enables it (docs/bedrock.md). G-0559 (owner order 2026-12-24): the two harness routes bedrock-opencode and bedrock-aider are ON by default, one switch each, and a word 0 turns each off (docs/bedrock-harnesses.md); the text route bedrock stays off. n56 (owner 2026-12-30): bedrock-judges is a switch, not a CLI: OFF by default, it lets the read only Bedrock OpenCode rows sit as judges (docs/bedrock-harnesses.md); the code never turns it on
 PLATFORM_CLI = {"claude-code": "claude", "antigravity": "agy"}  # the platform word of agents.yaml -> the CLI name
 ENV_PREFIX = "UMWAYI_CLI_"
 FLAG_PREFIX = "SWITCH_CLI_"
