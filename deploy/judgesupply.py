@@ -22,6 +22,8 @@ LINE_SHORT = ("Judge supply: only %d helper%s can judge; plan votes cannot reach
 WORDS = {"sign_in": "not_signed_in", "payment_required": "not_signed_in", "off": "switched_off"}  # the readiness words, renamed for this line
 LINE_JOIN = "; could join if the owner allowed them: %s"  # N52 (e2e58 G2): the Bedrock reader rows that a roster filter removed, by name with the filter word
 JOIN_MAX = 6
+LINE_COST = "Judge supply: builder seats: %d free, %d after the standby hold of %s"  # n55 (N3): what the hold costs the builders; nothing is said while no hold is active
+COST_MAX = 4  # agent names on that line; the rest is counted
 TIMED = ("usage_limit", "slow_start")  # a reason that has a return time
 
 
@@ -144,8 +146,48 @@ def lines(root, names, builder, gone, now=None, key="") -> list:
         return []
 
 
+_COST_SAID: dict = {}  # root -> (before, after, names) of the last cost line said in this process
+
+
+def cost_line(root, environ=None, now=None) -> str:
+    """n55 (N3): `builder seats: 9 free, 8 after the standby hold of u-opencode` while the standby hold is on (`roleseats.standby_helpers`), else "".
+    `before` is the builder list without the hold (`roleseats._eligible`), `after` the list with it (`roleseats.eligible`); the names are the agents the hold
+    took out. Never raises."""
+    try:
+        from umwayi import roleseats
+        if not roleseats.standby_helpers(root, environ, now):
+            return ""
+        before = roleseats._eligible(root, "builder", environ, now)  # noqa: SLF001  the list the draw would use without the hold
+        after = set(roleseats.eligible(root, "builder", environ, now))
+        held = [n for n in before if n not in after]
+        if not held:
+            return ""
+        shown = ", ".join(held[:COST_MAX]) + (f" and {len(held) - COST_MAX} more" if len(held) > COST_MAX else "")
+        return LINE_COST % (len(before), len(before) - len(held), shown)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def say_cost(root, out, environ=None, now=None) -> None:
+    """Say `cost_line` once for each change of (before, after, names) in this process; say nothing while no hold is active, and forget the last line then,
+    so the next hold is said again. Never raises."""
+    try:
+        line = cost_line(root, environ, now)
+        key = str(root)
+        if not line:
+            _COST_SAID.pop(key, None)
+            return
+        if _COST_SAID.get(key) == line:
+            return
+        _COST_SAID[key] = line
+        out(line)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def say(root, names, builder, out, gone=(), key="") -> None:
     """Say the lines once per slice, and again when the count of agents that can judge changes. `out` takes one line at a time. Never raises."""
+    say_cost(root, out)  # n55 (N3)
     try:
         got = lines(root, names, builder, gone, key=key)
         if not got:

@@ -2381,25 +2381,44 @@ REFUSAL_HARD_N = 10  # N-28 (Q-1925): one call refused this many times in a run 
 REFUSAL_SPAN_N = 3  # N-28: this many refusals of one call within REFUSAL_SPAN_S, with no changed file after the first of them, end the run
 REFUSAL_SPAN_S = 600.0  # N-28: the span of the time bound, in watch seconds (the seconds of the polls that saw the refusals)
 ANCHOR_BYTES = 4096  # Q-1950: the bytes before the old end that a grown logbook must still hold, read with a seek
+FULL_EVERY_POLLS = 20  # n55 (N1): every this many reads of one LogTail the full checked read runs (the 20th read after the last full one), so a change before the anchor is seen within 20 * REFUSAL_POLL_S = 300 s
 REFUSAL_PROGRESS = ("progress", "output")  # the watch's history kinds that count as progress here: a fingerprint change, new output
 
 
 class LogTail:
     """Q-1924 (e2e56: `_Run.watch` read and parsed the whole logbook, hash chain and all, every REFUSAL_POLL_S for every builder): the entries of the
     logbook as `logbook.read_checked` gives them, read in full ONCE per watch and then only the new rows. The logbook only ever grows, so the
-    watch keeps (size, SHA-256 of those bytes, the entries). Unchanged stat (size, mtime, inode): the entries as they were. Grown, and the first
-    bytes still hash the same: only the new bytes are parsed and added (as `logbook._verified_tail` does for a writer). Anything else (a shorter
-    file, another prefix, a tail that does not parse, no file, a stat that changed during the read): the full checked read, as before. The tamper
-    and chain checks stay with the full read and with every writer; this reader only decides whether a refusal was logged. `full`, `tail` and
-    `same` count the three kinds of read (tests read them)."""
+    watch keeps (size, the last ANCHOR_BYTES before that size, the inode, the entries). This reader only decides whether a refusal was logged.
 
-    def __init__(self, root):
+    n55 (N1): what forces the FULL checked read (`logbook.read_checked`, which raises on a tamper or a broken chain). Every item below is a doubt,
+    and a doubt is never guessed:
+      1. no earlier read, or the earlier read did not fit one stat (the file moved during it);
+      2. the file is gone or cannot be stat-ed;
+      3. a symlink, or not a regular file;
+      4. more than one link to it (link count is not 1);
+      5. another inode than at the last read;
+      6. not longer than before (shorter, or the same size with another stat);
+      7. the last ANCHOR_BYTES before the old end are not the bytes kept;
+      8. the new bytes do not start with a new entry ("\\n## "), do not decode, or do not parse without a problem;
+      9. the first new row's Chain value is not `chain_value(last known Chain value, its text)`, or a later new row breaks the chain, or a new row
+         has a Chain line while none is known (or none while one is known). The last known value is the newest `- Chain:` line in the anchor;
+         an anchor with none while the chain runs is a doubt;
+     10. FULL_EVERY_POLLS (20) reads since the last full read. The seek reader cannot see a change before the anchor (items 1 to 9 look only at
+         the inode, the anchor and the new rows), so this bound makes the full read come anyway: a row edited before the anchor, then a valid
+         row appended, is raised by the full read at most 20 reads (20 * REFUSAL_POLL_S = 300 s) after the edit. `read(full=True)` forces it at
+         once: `_Run.watch` does it when the watch ends (the end of each task run), and each new watch starts with a full read (its first read),
+         so every slice start and every task start read the whole file once.
+    `full`, `tail` and `same` count the three kinds of read (tests read them)."""
+
+    def __init__(self, root, full_every=FULL_EVERY_POLLS):
         self.root = root
         self.rows = None
         self.size = 0
         self.anchor = b""
         self.stamp = None
         self.full = self.tail = self.same = 0
+        self.full_every = full_every
+        self.since_full = 0
 
     def _stamp(self):
         try:
@@ -2442,24 +2461,28 @@ class LogTail:
         self.size = stamp[0]
         return len(self.anchor) == min(ANCHOR_BYTES, stamp[0])
 
-    def read(self):
+    def read(self, full=False):
         stamp = self._stamp()
-        if self.rows is not None and stamp is not None and stamp == self.stamp:
-            self.same += 1
-            return self.rows
-        if self.rows is not None and stamp is not None and stamp[0] > self.size and self.anchor:
-            got = self._grown()
-            if got is not None:
-                added = self._parse_tail(got[0])
-                if added is not None:
-                    self.rows = self.rows + added
-                    self.anchor = (self.anchor + got[0])[-ANCHOR_BYTES:]
-                    self.size += len(got[0])
-                    self.stamp = (self.size, got[1].st_mtime_ns, got[1].st_ino)
-                    self.tail += 1
-                    return self.rows
+        due = full or self.since_full + 1 >= self.full_every  # item 10: the bound on the seek reader
+        self.since_full += 1
+        if not due:
+            if self.rows is not None and stamp is not None and stamp == self.stamp:
+                self.same += 1
+                return self.rows
+            if self.rows is not None and stamp is not None and stamp[0] > self.size and self.anchor:
+                got = self._grown()
+                if got is not None:
+                    added = self._parse_tail(got[0], self.anchor)
+                    if added is not None:
+                        self.rows = self.rows + added
+                        self.anchor = (self.anchor + got[0])[-ANCHOR_BYTES:]
+                        self.size += len(got[0])
+                        self.stamp = (self.size, got[1].st_mtime_ns, got[1].st_ino)
+                        self.tail += 1
+                        return self.rows
         rows = logbook.read_checked(self.root)
         self.full += 1
+        self.since_full = 0
         if stamp is not None and self._note(stamp):  # nothing wrote between the stat and the read: the rows belong to this stamp
             self.rows, self.stamp = rows, stamp
         else:
@@ -2467,7 +2490,13 @@ class LogTail:
         return rows
 
     @staticmethod
-    def _parse_tail(raw):
+    def _last_chain(anchor):
+        """The newest `- Chain:` value at the end of `anchor`, or None."""
+        m = re.search(re.escape(logbook.CHAIN_PREFIX) + r"([0-9a-f]{64})\n\Z", anchor.decode("utf-8", "replace"))
+        return m.group(1) if m else None
+
+    @staticmethod
+    def _parse_tail(raw, anchor=None):
         try:
             tail = raw.decode("utf-8")
             if not tail.startswith("\n## "):
@@ -2475,6 +2504,16 @@ class LogTail:
             parsed, problems = logbook.parse(logbook.HEADER + tail)
             if problems or not parsed:
                 return None
+            if anchor is not None:  # item 9: the new rows must continue the hash chain from the last known row
+                prev = LogTail._last_chain(anchor)
+                for p in parsed:
+                    if prev is None:
+                        if p.chain is not None:
+                            return None  # a chain the reader cannot link to a known value
+                    elif p.chain is None or p.chain != logbook.chain_value(prev, p.text):
+                        return None
+                    if p.chain is not None:
+                        prev = p.chain
             return [p.entry for p in parsed]
         except Exception:  # noqa: BLE001  a doubt reads the whole file
             return None
@@ -5606,6 +5645,11 @@ class _Run:
                 w.append("error", {"sig": sig})
         except goallog.LogWriteFailed:
             why = why or "log"
+        if log_tail.full + log_tail.tail + log_tail.same:  # n55 (N1): the end of the task run reads the whole logbook with its checks once
+            try:
+                log_tail.read(full=True)
+            except Exception as err:  # noqa: BLE001  the watch only says it; every writer and the next slice refuse a logbook that fails its check
+                self.say(f"Goal {self.goal} task {self.task}: the full logbook check at the end of the run failed: {str(err)[:200]}")
         return why
 
     # ---- what the end of a run means

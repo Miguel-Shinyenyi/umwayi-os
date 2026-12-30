@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-30 | 611 | n55 guide notes: LogTail full read every 20 polls and at task end, merge commit proof for closed PRs, builder seat cost of the standby hold, Code commit line at slice start. | tests/test_n55_logtail_bound.py, test_n55_merge_methods.py, test_n55_hold_cost.py, test_n55_code_line.py. |
 | 2026-12-30 | 611 | n52 gate check wired: signin_marks runs it whenever claude is True, mark kept until the gate passes; cause line names a row without token_env; busy session line fixed. | tests/test_n52_guide_gate.py (real path), tests/agents/test_token_login.py. |
 | 2026-12-30 | 611 | n53 seed keeps or adds token_env on claude rows for the admin's Modal project only, and says which keys of the old Modal agents.yaml the owner copy lacks (counts only). | `tests/test_n53_seed_token_env.py`. |
 | 2026-12-30 | 611 | Sign-in marks run the gate's own Claude login check each slice (wired by n54); a gate refusal marks the agent sign_in and lists one owner row; busy is no limit; supply line names who joins. | tests/test_n52_guide_gate.py, tests/test_g0361_gate_reason.py, tests/test_n47_judge_supply.py. |
