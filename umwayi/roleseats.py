@@ -311,7 +311,7 @@ def return_time(root, name, loaded=None, now=None):
         me = next((a for a in loaded if a.name == name), None)
         found = [read_until(root, LIMIT_FILE, "names", t).get(name, 0)]
         if me is not None:
-            found.append(read_until(root, HELPER_FILE, "helpers", t).get(me.platform, 0))
+            found.append(read_until(root, HELPER_FILE, "helpers", t).get(helper_key(me), 0))
             found.append(read_until(root, PLATFORM_LIMIT_FILE, "names", t).get(_platform_key(me.platform, getattr(me, "provider", None)), 0))
         live_ = [u for u in found if u > t]
         return max(live_) if live_ else None
@@ -419,7 +419,7 @@ def out_today(root, day=None, now=None) -> set:
     if helpers:
         try:
             from umwayi import agents
-            names = names | {a.name for a in agents.load(Path(root)) if a.platform in helpers}
+            names = names | {a.name for a in agents.load(Path(root)) if helper_key(a) in helpers}  # n57: the Bedrock route is its own helper key
         except (UmwayiError, OSError, KeyError, TypeError, ValueError, ImportError):
             pass
     return names  # G-0707a: a usage limit only; a route pause is no usage limit (see `draw_gone`)
@@ -929,6 +929,17 @@ def eligible(root, kind, environ=None, now=None) -> list:
     return standby_keep(root, got, environ, now) if kind == "builder" else got
 
 
+def cli_route(platform, provider=None) -> tuple:
+    """n60 (e2e61: the six Bedrock reader rows were left out as `not_eligible`): (cli, route) of an agent row for the probe records, the ONE place
+    every reader (`_eligible`, `pool_counts`, `roster_left_out`, the take over and needs you draws) asks. The CLI is `clienable.cli_of(platform,
+    provider)`, so a Bedrock reader row reads the record of `bedrock-opencode` and never that of `opencode` (another login). The route is the first
+    of the platform word and the CLI that the route table knows; a row on a route specific CLI (Bedrock) reads no route of its platform, whose probe
+    says nothing about that login. Never raises."""
+    cli = clienable.cli_of(platform, provider)
+    words = (cli,) if cli != clienable.PLATFORM_CLI.get(platform, platform) else (platform, cli)
+    return cli, next((w for w in words if routetable.get(w) is not None), None)
+
+
 def _eligible(root, kind, environ=None, now=None) -> list:
     try:
         from umwayi import agents
@@ -940,8 +951,7 @@ def _eligible(root, kind, environ=None, now=None) -> list:
     for a in loaded:
         if a.name in gone or not fits(a, kind) or not clienable.agent_is_on(a.platform, environ, getattr(a, "provider", None)):
             continue
-        cli = clienable.cli_of(a.platform)
-        route = next((w for w in (a.platform, cli) if routetable.get(w) is not None), None)
+        cli, route = cli_route(a.platform, getattr(a, "provider", None))
         if probecount.not_working(root, cli, route):
             continue
         out.append(a.name)
@@ -1015,8 +1025,7 @@ def pool_counts(root, kind, environ=None, now=None) -> tuple:
         elif not clienable.agent_is_on(a.platform, environ, getattr(a, "provider", None)):
             word = "off"
         else:
-            cli = clienable.cli_of(a.platform)
-            route = next((w for w in (a.platform, cli) if routetable.get(w) is not None), None)
+            cli, route = cli_route(a.platform, getattr(a, "provider", None))
             if probecount.not_working(root, cli, route):
                 word = "not_working"
         if word is None:
@@ -1237,6 +1246,15 @@ def bedrock_reader(agent) -> bool:
     return getattr(agent, "platform", None) == "opencode" and getattr(agent, "provider", None) == "amazon-bedrock"
 
 
+BEDROCK_HELPER = "bedrock-opencode"  # n57: the helper key of the Bedrock OpenCode route (the CLI switch name, `clienable.ROUTE_CLI`)
+
+
+def helper_key(agent):
+    """n57 (owner 2026-12-30): the helper an agent row counts as on a panel and in the helper marks: its platform word, except an OpenCode row on
+    the provider `amazon-bedrock`, which is its own helper `bedrock-opencode` (another login and another quota than OpenCode). None for no platform."""
+    return BEDROCK_HELPER if bedrock_reader(agent) else getattr(agent, "platform", None)
+
+
 def _bare_model(model) -> str:
     m = model if isinstance(model, str) else ""
     return m.split("/", 1)[1] if m.startswith("amazon-bedrock/") else m
@@ -1307,8 +1325,7 @@ def bedrock_judge_words(root, loaded=None, environ=None, today=None, prices=None
 
 def bedrock_judge_supply(root, loaded=None, environ=None, today=None) -> tuple | None:
     """n56: (rows, cheapest model, credits left UU or None, voices) of the Bedrock reader rows that can judge now, or None when the switch is off or none
-    can. The cheapest model has the lowest output price in `bedrockgate.LIST_MICROS_PER_MTOK`; voices are the different models among the rows (they are one
-    helper vote: the panel counts the platform `opencode`). A paused route leaves none. Never raises."""
+    can. The cheapest model has the lowest output price in `bedrockgate.LIST_MICROS_PER_MTOK`; voices are the different models among the rows (the panel counts the route as its own helper `bedrock-opencode`, n57). A paused route leaves none. Never raises."""
     try:
         if not clienable.is_on(BEDROCK_JUDGES, environ):
             return None

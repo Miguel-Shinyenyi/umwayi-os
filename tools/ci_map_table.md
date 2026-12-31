@@ -562,6 +562,7 @@ Python test files that read a path outside `tests/` and `umwayi/` (every other P
 | `tests/test_n50_time_costs.py` | `docs` |
 | `tests/test_n51_code_map_flow.py` | `*` |
 | `tests/test_n55_merge_methods.py` | `umwayi.json` |
+| `tests/test_n57_bedrock_helper.py` | `docs` |
 | `tests/test_no_root_reports.py` | `*` |
 | `tests/test_open_mode_full_cap.py` | `umwayi.json` |
 | `tests/test_owner_stop.py` | `adapters`, `rules.yaml` |

@@ -3655,8 +3655,7 @@ def start_cause(root, kind, name, now, held=(), size=None, other=None):
             return "bench"
         if not clienable.agent_is_on(mine.platform, None, getattr(mine, "provider", None)):
             return "off"
-        cli = clienable.cli_of(mine.platform)
-        route = next((w for w in (mine.platform, cli) if routetable.get(w) is not None), None)
+        cli, route = roleseats.cli_route(mine.platform, getattr(mine, "provider", None))
         if probecount.not_working(root, cli, route):
             return "probe"
         if kind == "builder" and isinstance(size, int) and roleseats.timeout_low(root, [name], roleseats.timeout_need(size)):

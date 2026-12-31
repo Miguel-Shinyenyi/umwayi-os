@@ -22,6 +22,8 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-31 | 613 | n60: Bedrock rows read the bedrock-opencode probe record (roleseats.cli_route); a probe record past its window is no record; roster word never not_eligible. Edits deploy/shadow.py (guard file). | tests/test_n60_bedrock_readers_eligible.py, tests/test_n56_bedrock_judges.py, tests/test_n57_bedrock_helper.py. |
+| 2026-12-30 | 613 | n57: Bedrock route is its own helper bedrock-opencode in the quorum (panel.py lines 140-142 only: PANEL_PLATFORMS + 2 comments; platforms_of returns the key; helper marks keyed by it). | tests/test_n57_bedrock_helper.py, tests/test_n56_bedrock_judges.py. |
 | 2026-12-30 | 612 | n59 e2e60: seed marker .applied written only after a restored snapshot holds the placed files (a preempted restart stages again); roster_left_out reads roleseats.rules_closed (guard file deploy/shadow.py). | tests/test_n59_seed_survives_preemption.py, tests/test_g0326_seed.py. |
 | 2026-12-30 | 611 | n58 CI fixes of PR 611: git reads moved to deploy/codecommit.py; five tests learn n48, n49, n52, n54 (nap moves the clock, generated file, gate calls). | tests/test_n55_code_line.py, tests/test_g0716n_review_notes.py, tests/agents/test_agent_socket_env.py. |
 | 2026-12-30 | 611 | n56 Q-1977: pool demand counts waiting judge votes (honest floor line); Bedrock reader judges under switch bedrock-judges (off), price, credit floor. | tests/test_n56_bedrock_judges.py. |

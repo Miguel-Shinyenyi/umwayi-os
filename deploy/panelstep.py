@@ -817,7 +817,7 @@ ALWAYS_VERDICT = "Always end with one verdict line, even when unsure."
 
 def _platform_of(root, agent):
     try:
-        return shadow.platforms_of(root, [agent])[0]
+        return shadow.cli_platforms_of(root, [agent])[0]
     except Exception:  # noqa: BLE001
         return None
 
