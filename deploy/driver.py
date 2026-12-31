@@ -67,6 +67,9 @@ FINISH_STATE = "finish-state.json"
 FINISH_LOOK_S = 15  # how often the pipeline is read while the loops run in finish mode
 STATE_FILE = "driver-state.json"
 SHADOW_FILE = "panel-shadow.jsonl"
+STALE_PLAN_WORDS = ("judges_refuse", "judges_split")  # Q-1990: the vote words of a plan that was not approved and was never answered
+WORD_OF_STALE = {"judges_refuse": "refused", "judges_split": "split"}
+LINE_STALE_PLAN = "Panel: the plan of goal {goal} ({word}, never answered) was stopped, so it no longer holds a ready slot and the plan lane can plan again."
 LINE_LANE_LEDGER = "Project %s: %s does not run this slice: the ledger cannot be read (%s), and every judge run needs a reservation in it."  # G-0716w (E43-05)
 LINE_NO_VOTE = "Project {project}: no panel vote this slice ({why})."
 LINE_ROWS = "Panel: the panel may approve alone after {n} more agreeing shadow rows ({cls})."
@@ -3491,6 +3494,8 @@ class Driver:
                     self.skip_say("plan", goal, "plan_cap")
                     continue
                 if f"plan:{goal}" in voted:
+                    if auto and row.get("match") is None and row.get("word") in STALE_PLAN_WORDS and self.retire_stale_plan(goal, row):  # Q-1990
+                        continue
                     self.skip_say("plan", goal, "approve_tries_used" if auto and row.get("panel") == shadow.panel.MERGE
                                   and row.get("match") is None else "already_voted")
                     continue
@@ -3751,6 +3756,24 @@ class Driver:
         except Exception:  # noqa: BLE001
             self.out(f"Project {self.p.id}: what goal {goal} task {task} left could not be cleared.")
             return False
+
+    def retire_stale_plan(self, goal, row) -> bool:
+        """Q-1990 (e2e61, e2e62, e2e63: G-M0220, G-M0223, G-M0225, G-M0226 waited three runs): a plan whose vote row says both judges refused it,
+        or that they split, and that no one answered (`match` is None), still waits in the goal state. The vote that stops a refused plan ran
+        in an earlier run, where its stop failed (a goal log the strict reader refused), so `already_voted` passed the plan over for ever and it
+        held a ready slot. The goal is stopped once per slice with the same `stop_refused_plan`, which then names the reason. True when the
+        goal was stopped (the plan is no longer waiting); False leaves the plan as it was."""
+        if row.get("word") == "judges_split" and row.get("panel") != "owner":
+            return False  # a split that is still being rechecked is not stale: only one that went to the owner and was never answered is
+        done = self.__dict__.setdefault("_stale_tried", set())
+        if goal in done:
+            return False
+        done.add(goal)
+        word = row.get("word")
+        if not self.stop_refused_plan(goal, why=f"its plan was {WORD_OF_STALE[word]} in an earlier run and the stop never happened"):
+            return False
+        self.out(LINE_STALE_PLAN.format(goal=goal, word=word))
+        return True
 
     def stop_refused_plan(self, goal, why=None) -> bool:
         """A plan both judges refuse, when the panel acts: the goal is stopped with umwayi's own `goal stop`. A plan that
