@@ -22,6 +22,7 @@ Goal orchestration (W9, `umwayi goal`: a goal split into task packets, run one a
 
 | date | PR | what | tests after it (Python 3.10 to 3.13) |
 | --- | --- | --- | --- |
+| 2026-12-31 | 614 | Q-1988, a state entry the logbook cannot follow is refused. `goalstate.change_state` checks the task file state against the logbook state (`logbook_task_state`, `LogMismatch`); `mark_lost` leaves a mismatched task alone and `goal` says so; `driver.stop_refused_plan` says why a stop failed. Stops for the owner. | `tests/goal/test_q1988_log_mismatch.py` (4), `tests/test_deploy_driver.py` one test; sibling goal modules run one at a time. |
 | 2026-12-31 | 613 | n60: Bedrock rows read the bedrock-opencode probe record (roleseats.cli_route); a probe record past its window is no record; roster word never not_eligible. Edits deploy/shadow.py (guard file). | tests/test_n60_bedrock_readers_eligible.py, tests/test_n56_bedrock_judges.py, tests/test_n57_bedrock_helper.py. |
 | 2026-12-30 | 613 | n57: Bedrock route is its own helper bedrock-opencode in the quorum (panel.py lines 140-142 only: PANEL_PLATFORMS + 2 comments; platforms_of returns the key; helper marks keyed by it). | tests/test_n57_bedrock_helper.py, tests/test_n56_bedrock_judges.py. |
 | 2026-12-30 | 612 | n59 e2e60: seed marker .applied written only after a restored snapshot holds the placed files (a preempted restart stages again); roster_left_out reads roleseats.rules_closed (guard file deploy/shadow.py). | tests/test_n59_seed_survives_preemption.py, tests/test_g0326_seed.py. |

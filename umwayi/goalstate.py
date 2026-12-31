@@ -49,6 +49,11 @@ class GoalError(UmwayiError):
     """A refusal: nothing was changed (exit 2). Never quotes a path, a packet or an OS message."""
 
 
+class LogMismatch(GoalError):
+    """Q-1988: the task file and the logbook name different states for one task, so a state entry written now would not
+    follow the entries before it and every later read of the goals would fail. Nothing is written."""
+
+
 class RecordFailed(GoalError):
     """A record write failed at `step` (0 queue, 1 check, 2 entry, 3 file, 4 event, 5 tidy). The supervisor must stop."""
 
@@ -2000,6 +2005,19 @@ def approve_plan(root, goal, *, builder, tester, guide, model, effort, task_budg
             tidy=lambda ctx: _close_row(root, plan["row"], "Yes", when) if plan["row"] else None)
 
 
+def logbook_task_state(root, goal, task):
+    """Q-1988: the state the logbook last gave one task (the `new` of its newest state entry), or None when it has none.
+    Reads the logbook only."""
+    seen = None
+    for e in logbook.read_checked(root):
+        if getattr(e, "source", None) != SOURCE:
+            continue
+        r = parse_entry(e)
+        if r.kind == "state" and (r.goal, r.task) == (goal, task):
+            seen = r.new
+    return seen
+
+
 def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=None, cap_uu=None, branch=None, tip=None,
                  base=None, commit=None, facts=None, not_done="text", spent_uu=None, pre=(), close_row=None, blocked=None,
                  recommendation=None, measured_uu=None, fix_try=False, error=None, by=None, words=None):
@@ -2022,6 +2040,9 @@ def change_state(root, goal, task, new, reason, *, when, now, role=None, agent=N
     g = read_goal(root, goal)
     t = read_task(root, goal, task)
     old = t["state"]
+    seen = logbook_task_state(root, goal, task)
+    if seen is not None and seen != old:  # Q-1988: a state entry that the logbook cannot follow would end every read of the goals
+        raise LogMismatch(f"the task file of goal {goal} task {task} says {old}, the logbook says {seen}; nothing was written")
     move_ok = fix_move_ok(old, new) if fix_try else gp.can_move(old, new)
     if old not in gp.STATES or not move_ok or reason not in gp.REASONS.get(new, ()):
         raise GoalError("that move is not in the state table")
@@ -2433,12 +2454,15 @@ def mark_lost(root, *, when, now, holding=False):
     with the reason `resumed`, at most MAX_RESUMES times, and its next start goes on from the work that is kept
     (`goalrun.lost_point`). A fix try that was lost goes back to where the task was before the try, `in review` at its
     reviewed tip or `failed` with its reason, and no try is counted: the next look of the loop may try again. A task
-    past the count, or one whose history cannot be read, is `stopped (supervisor)` as before. Returns every task that
-    was lost."""
+    past the count, or one whose history cannot be read, is `stopped (supervisor)` as before. Q-1988: a task whose file
+    and logbook name different states is left as it is (nothing is written for it, `LOST_MISMATCH` names it). Returns
+    every task that was moved."""
     lost = find_lost(root, holding)
-    for goal, task in lost:
-        _lose_one(root, goal, task, when, now)
-    return lost
+    LOST_MISMATCH.clear()
+    return [(goal, task) for goal, task in lost if _lose_one(root, goal, task, when, now)]
+
+
+LOST_MISMATCH = []  # Q-1988: the (goal, task, words) of each lost task that was left alone because its file and logbook disagree
 
 
 def resumes_of(root, goal, task):
@@ -2457,30 +2481,37 @@ def mark_lost_one(root, goal, task, *, when, now):
     t = _file_state(root, goal, task)
     if t is None or t["state"] != "running" or not task_free(root, goal, task):
         return False
-    _lose_one(root, goal, task, when, now)
-    return True
+    return _lose_one(root, goal, task, when, now)
 
 
 def _lose_one(root, goal, task, when, now):
+    """True when the task was moved, False when its file and logbook disagree (Q-1988: nothing is written)."""
     try:
-        fix, resumes, origin = _last_start(root, goal, task)
-    except UmwayiError:
-        fix, resumes, origin = True, MAX_RESUMES, (None, None)
-    try:
-        if not fix and resumes < MAX_RESUMES:
-            change_state(root, goal, task, "queued", "resumed", when=when, now=now)
-            return
-        t = read_task(root, goal, task)
-        if fix and origin[0] == "in review" and t.get("branch") and t.get("tip"):
-            change_state(root, goal, task, "in review", "checked", when=when, now=now, branch=t["branch"], tip=t["tip"],
-                         not_done="nodiff", facts=LOST_FACT)
-            return
-        if fix and origin[0] == "failed" and origin[1] in gp.REASONS["failed"]:
-            change_state(root, goal, task, "failed", origin[1], when=when, now=now, facts=LOST_FACT)
-            return
-    except GoalError:
-        pass  # that move was refused: the old end below
-    change_state(root, goal, task, "stopped", "supervisor", when=when, now=now)
+        try:
+            fix, resumes, origin = _last_start(root, goal, task)
+        except UmwayiError:
+            fix, resumes, origin = True, MAX_RESUMES, (None, None)
+        try:
+            if not fix and resumes < MAX_RESUMES:
+                change_state(root, goal, task, "queued", "resumed", when=when, now=now)
+                return True
+            t = read_task(root, goal, task)
+            if fix and origin[0] == "in review" and t.get("branch") and t.get("tip"):
+                change_state(root, goal, task, "in review", "checked", when=when, now=now, branch=t["branch"], tip=t["tip"],
+                             not_done="nodiff", facts=LOST_FACT)
+                return True
+            if fix and origin[0] == "failed" and origin[1] in gp.REASONS["failed"]:
+                change_state(root, goal, task, "failed", origin[1], when=when, now=now, facts=LOST_FACT)
+                return True
+        except LogMismatch:
+            raise
+        except GoalError:
+            pass  # that move was refused: the old end below
+        change_state(root, goal, task, "stopped", "supervisor", when=when, now=now)
+        return True
+    except LogMismatch as e:
+        LOST_MISMATCH.append((goal, task, str(e)))
+        return False
 
 
 def stopped_of(root, tasks):

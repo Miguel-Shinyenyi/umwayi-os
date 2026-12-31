@@ -783,6 +783,11 @@
    "seconds": 0.5,
    "shard": 7
   },
+  "tests/goal/test_q1988_log_mismatch.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 9
+  },
   "tests/goal/test_queue_gap.py": {
    "seconds": 4.6,
    "shard": 9
