@@ -3758,8 +3758,10 @@ class Driver:
         open and `goal next` passes it over from then on: it waits for the owner. A stop only makes things safer."""
         try:
             if not self.goal_stop(str(self.root), goal):
+                self.out(f"Project {self.p.id}: goal {goal} was not stopped: the stop was refused.")  # Q-1988: a silent False hid why a refused plan stayed
                 return False
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            self.out(f"Project {self.p.id}: goal {goal} was not stopped: {type(e).__name__}: {str(e)[:120]}")  # Q-1988
             return False
         self.out(f"Project {self.p.id}: the panel refused the plan of goal {goal}, so the goal was stopped. Its queue row stays open."
                  if why is None else f"Project {self.p.id}: the panel stopped goal {goal} ({why}). Its queue row stays open.")

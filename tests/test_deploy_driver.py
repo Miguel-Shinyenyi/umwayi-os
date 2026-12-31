@@ -1015,6 +1015,18 @@ class GoesOnTests(Case):
         self.assertEqual(stops, ["G-0007"])
         self.assertTrue(any("the panel refused the plan of goal G-0007, so the goal was stopped" in line for line in self.out))
 
+    def test_a_refused_plan_that_cannot_be_stopped_says_why(self):
+        """Q-1988 (e2e61, e2e62): the stop of a refused plan failed with no line, so the plan stayed and nothing was planned."""
+        def boom(root, goal):
+            raise RuntimeError("a umwayi goal entry does not follow the entries before it")
+        d = self.driver(goal_stop=boom)
+        self.assertFalse(d.stop_refused_plan("G-0007"))
+        self.assertTrue(any("goal G-0007 was not stopped: RuntimeError: a umwayi goal entry does not follow" in line for line in self.out), self.out)
+        self.out.clear()
+        d = self.driver(goal_stop=lambda root, goal: False)
+        self.assertFalse(d.stop_refused_plan("G-0007"))
+        self.assertTrue(any("goal G-0007 was not stopped: the stop was refused" in line for line in self.out), self.out)
+
     def keeping(self, reasons, stop_after=None, **kw):
         """`keep` over made up rounds: each round ends with the next reason. Returns (result, rounds run, seconds waited)."""
         d = self.driver()

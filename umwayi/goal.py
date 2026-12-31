@@ -243,6 +243,8 @@ def _housekeeping(ctx, holding=False, supervisor=False):
         ctx.say(line)
     if supervisor or (gs.find_lost(ctx.root, holding=True) and gr.run_free(ctx.root)):
         lost = gs.mark_lost(ctx.root, when=ctx.when, now=ctx.now, holding=holding)
+        for g, t, words in gs.LOST_MISMATCH:  # Q-1988: a lost task whose file and logbook disagree is left alone, and the line says so
+            ctx.say(f"Goal {g} task {t} is left as it is: {words}.")
         taskqueue.add_lost(ctx.root, gs.stopped_of(ctx.root, lost), ctx.when)  # a task that goes on needs no row
 
 
