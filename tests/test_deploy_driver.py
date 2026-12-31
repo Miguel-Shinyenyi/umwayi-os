@@ -1027,6 +1027,44 @@ class GoesOnTests(Case):
         self.assertFalse(d.stop_refused_plan("G-0007"))
         self.assertTrue(any("goal G-0007 was not stopped: the stop was refused" in line for line in self.out), self.out)
 
+    def stale_plan(self, project, row, stops, answer=None):
+        """Q-1990: one waiting plan G-0007 with a vote row of an earlier run; returns the number of votes of vote_waiting."""
+        import json
+        d = self.driver(project, goal_stop=lambda root, goal: stops.append(goal) or True)
+        self.home.mkdir(parents=True, exist_ok=True)
+        (self.home / driver.SHADOW_FILE).write_text(json.dumps(dict({"id": "plan:G-0007", "class": "plan", "match": None}, **row)) + "\n")
+        state = rootstate.RootState(False, 0, (), {}, ("G-0007",), {})
+        from umwayi import goalstate as gs
+        with mock.patch.object(rootstate, "read", return_value=state), \
+                mock.patch.object(gs, "read_goal", return_value={"guide": "a", "builder": "b"}), \
+                mock.patch.object(driver.shadow, "settle", return_value=0):
+            return d.vote_waiting(plan=lambda *a, **kw: self.fail("the voted plan must not be voted again"), answer=lambda *a, **kw: None)
+
+    def test_a_plan_both_judges_refused_that_was_never_stopped_is_stopped_once_and_named(self):
+        """Q-1990 (e2e61 to e2e63: four plans waited three runs as already_voted and held ready slots)."""
+        acts = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_approves=True)
+        stops = []
+        self.stale_plan(acts, {"panel": "fix", "word": "judges_refuse", "round": 1}, stops)
+        self.assertEqual(stops, ["G-0007"])
+        self.assertTrue(any("the plan of goal G-0007 (judges_refuse, never answered) was stopped" in line for line in self.out), self.out)
+
+    def test_a_split_plan_that_went_to_the_owner_is_stopped_but_a_split_still_rechecked_is_not(self):
+        acts = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_approves=True)
+        stops = []
+        self.stale_plan(acts, {"panel": "owner", "word": "judges_split", "round": 2}, stops)
+        self.assertEqual(stops, ["G-0007"])
+        stops2 = []
+        self.stale_plan(acts, {"panel": "wait", "word": "judges_split", "round": 1}, stops2)
+        self.assertEqual(stops2, [])
+
+    def test_a_voted_plan_is_left_alone_when_the_panel_only_votes_or_the_vote_was_answered_or_approved(self):
+        acts = dataclasses.replace(PROJECT, panel=("a", "b", "c"), panel_approves=True)
+        stops = []
+        self.stale_plan(dataclasses.replace(acts, panel_approves=False), {"panel": "fix", "word": "judges_refuse"}, stops)
+        self.stale_plan(acts, {"panel": "fix", "word": "judges_refuse", "match": False}, stops)
+        self.stale_plan(acts, {"panel": "merge", "word": "approve"}, stops)
+        self.assertEqual(stops, [])
+
     def keeping(self, reasons, stop_after=None, **kw):
         """`keep` over made up rounds: each round ends with the next reason. Returns (result, rounds run, seconds waited)."""
         d = self.driver()
