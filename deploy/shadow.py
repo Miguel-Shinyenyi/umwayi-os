@@ -1149,6 +1149,7 @@ def judge_roster(root, names) -> list:
 
 
 LINE_ROSTER_OUT = "Judge roster: %s left out (%s)."  # N47
+LINE_PROBE_RECORD = "Judge roster: CLI %s is not working by its probe record: %s."  # n60
 
 
 def roster_left_out(root, roster, learners=()) -> dict:
@@ -1157,7 +1158,8 @@ def roster_left_out(root, roster, learners=()) -> dict:
     not_a_helper (the platform has no judge seat), writes_files (a row with `writes: true` builds; a judge only reads), no_read_only_start (the CLI has
     no read only start word, as Aider), cli_off (its CLI switch is off, `clienable`), benched (a usage limit, a route pause or cooling:
     `roleseats.draw_gone`), not_working (a probe record says the CLI did not work, `probecount.not_working`), rule_refused (the rules do not say Yes
-    to `agent_run`), not_in_pool (its helper may not sit as a judge). n56: a Bedrock reader row (OpenCode on `amazon-bedrock`) also gets, after cli_off:
+    to `agent_run`), not_in_pool (its helper, `roleseats.helper_key`, may not sit as a judge), no_role (the row lacks the judge role), not_working when `roleseats.eligible` still leaves it out, else
+    not_in_roster_unknown (n60: the word `not_eligible` is gone). n56: a Bedrock reader row (OpenCode on `amazon-bedrock`) also gets, after cli_off:
     cli_off for the owner switch `bedrock-judges` (off by default), not_read_only, model_out, price_over, price_unknown, credit_floor (`roleseats.bedrock_judge_words`).
     Read only; never raises."""
     found = {}
@@ -1170,10 +1172,10 @@ def roster_left_out(root, roster, learners=()) -> dict:
         bedrock = roleseats.bedrock_judge_words(root, loaded)  # n56: read before `gone`, which holds these names too
         refused = roleseats.rules_closed(root, [a.name for a in rest])  # n59: the roleseats list itself, read once; an agent the rules have no rule for is rule_refused, never not_eligible
         pool = judge_pool()
+        elig = set(roleseats.eligible(root, "judge"))  # n60: read once
         for a in rest:
             plat = getattr(a, "platform", None)
-            cli = clienable.cli_of(plat, getattr(a, "provider", None))
-            route = next((w for w in (plat, cli) if roleseats.routetable.get(w) is not None), None)
+            cli, route = roleseats.cli_route(plat, getattr(a, "provider", None))  # n60: the one helper `_eligible` asks
             if plat not in roleseats.HELPERS:
                 found[a.name] = "not_a_helper"
             elif plat in panel.routeplatform.NO_READ_ONLY:
@@ -1190,10 +1192,14 @@ def roster_left_out(root, roster, learners=()) -> dict:
                 found[a.name] = "not_working"
             elif a.name in refused:
                 found[a.name] = "rule_refused"
-            elif plat not in pool:
+            elif roleseats.helper_key(a) not in pool:  # n60: the key `judge_roster` reads (`platforms_of`), not the platform word
                 found[a.name] = "not_in_pool"
+            elif not roleseats.fits(a, "judge"):
+                found[a.name] = "no_role"  # n60: the row does not hold the judge role
+            elif a.name not in elig:
+                found[a.name] = "not_working"  # n60: `roleseats.eligible` left it out and no word above says why: the one word of a cause this function cannot see
             else:
-                found[a.name] = "not_eligible"  # no filter above names it: `roleseats.eligible` left it out for a reason this function does not know
+                found[a.name] = "not_in_roster_unknown"  # n60: eligible, in the pool and still not in the roster: no cause is known
     except Exception:  # noqa: BLE001
         pass
     return found
@@ -1203,6 +1209,15 @@ def _say_left_out(root, found) -> None:
     """N47: one line for each agent that a roster filter removed, said once per slice for the same agent and word. Never raises."""
     try:
         from deploy import judgeslice
+        from umwayi import agents, probecount, roleseats
+        seen = {}
+        for a in (agents.load(Path(root)) if "not_working" in found.values() else ()):
+            if found.get(a.name) == "not_working":
+                cli, route = roleseats.cli_route(a.platform, getattr(a, "provider", None))
+                seen.setdefault(cli, probecount.record_words(root, cli, route))
+        for cli, words in sorted(seen.items()):  # n60: the record behind every not_working, once per slice
+            if words and judgeslice.said_once(root, f"probe record {cli} {words}"):
+                _say_line(LINE_PROBE_RECORD % (cli, words))
         for n, w in sorted(found.items()):
             if judgeslice.said_once(root, f"roster out {n} {w}"):
                 _say_line(LINE_ROSTER_OUT % (n, w))

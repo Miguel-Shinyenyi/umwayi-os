@@ -20,6 +20,8 @@ Owner order 2026-12-30: "yes, edit umwayi/panel.py for the Bedrock route key". A
 - The route key is derived in one function (`roleseats.helper_key`) from the two facts the platform limit mark already uses (platform and provider), so the quorum and the usage marks cannot disagree.
 - `platforms_of` keeps its name and now means the helper, because 20 call sites count helpers. Nine call sites need the CLI and read `cli_platforms_of`. A test patches neither.
 - No change to `umwayi/logbook.py` or `umwayi/amend.py`. `amend.py` and `deploy/amendvote.py` test `in panel.PANEL_PLATFORMS` and accept the new key.
+- n60 (e2e61): the probe record is read by the row's CLI too. `roleseats.cli_route(platform, provider)` is the one place; the Bedrock readers read `bedrock-opencode`, no longer the not working `opencode`. `roster_left_out` counts the pool by `helper_key` and says `not_in_roster_unknown` for an unexplained row (the word `not_eligible` is gone).
+- n60 (e2e61, 25 of 51 agents `not_working`): the record is `.umwayi/session-probe.json` row `opencode` (or a route probe), carried on the Volume; no session probe ran in that slice, and `probecount.recorded` counted a row of any age while `worked` needs a fresh one, so an old row closed the CLI for good. Fixed: a record outside the freshness window is no record. New line: `Judge roster: CLI X is not working by its probe record: <where>, day D, did not work, N tries.`
 - Not done: Bedrock Converse (`bedrock`) and Aider on Bedrock (`bedrock-aider`) keep their own platform words, as before.
 
 ## Open questions

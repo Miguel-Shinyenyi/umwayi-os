@@ -4439,6 +4439,11 @@
    "seconds": 6.1,
    "shard": 7
   },
+  "tests/test_n60_bedrock_readers_eligible.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 8
+  },
   "tests/test_no_root_reports.py": {
    "seconds": 0.0,
    "shard": 3

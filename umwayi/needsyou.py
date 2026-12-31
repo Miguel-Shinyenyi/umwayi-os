@@ -427,8 +427,7 @@ def builder_walk(root, goal, task, builders, environ=None):
         elif not datarule.reads_user_text(root, name):
             count["data_rule"] += 1
         else:
-            cli = clienable.cli_of(plat)  # G-0439: not a helper whose recorded probes say it does not work (no record: not skipped)
-            route = next((w for w in (plat, cli) if routetable.get(w) is not None), None)
+            cli, route = roleseats.cli_route(plat, providers.get(name))  # G-0439: not a helper whose recorded probes say it does not work (no record: not skipped); n60: the row's provider
             if probecount.not_working(root, cli, route):
                 count["benched"] += 1
             else:

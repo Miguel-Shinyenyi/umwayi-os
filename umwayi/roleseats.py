@@ -929,6 +929,17 @@ def eligible(root, kind, environ=None, now=None) -> list:
     return standby_keep(root, got, environ, now) if kind == "builder" else got
 
 
+def cli_route(platform, provider=None) -> tuple:
+    """n60 (e2e61: the six Bedrock reader rows were left out as `not_eligible`): (cli, route) of an agent row for the probe records, the ONE place
+    every reader (`_eligible`, `pool_counts`, `roster_left_out`, the take over and needs you draws) asks. The CLI is `clienable.cli_of(platform,
+    provider)`, so a Bedrock reader row reads the record of `bedrock-opencode` and never that of `opencode` (another login). The route is the first
+    of the platform word and the CLI that the route table knows; a row on a route specific CLI (Bedrock) reads no route of its platform, whose probe
+    says nothing about that login. Never raises."""
+    cli = clienable.cli_of(platform, provider)
+    words = (cli,) if cli != clienable.PLATFORM_CLI.get(platform, platform) else (platform, cli)
+    return cli, next((w for w in words if routetable.get(w) is not None), None)
+
+
 def _eligible(root, kind, environ=None, now=None) -> list:
     try:
         from umwayi import agents
@@ -940,8 +951,7 @@ def _eligible(root, kind, environ=None, now=None) -> list:
     for a in loaded:
         if a.name in gone or not fits(a, kind) or not clienable.agent_is_on(a.platform, environ, getattr(a, "provider", None)):
             continue
-        cli = clienable.cli_of(a.platform)
-        route = next((w for w in (a.platform, cli) if routetable.get(w) is not None), None)
+        cli, route = cli_route(a.platform, getattr(a, "provider", None))
         if probecount.not_working(root, cli, route):
             continue
         out.append(a.name)
@@ -1015,8 +1025,7 @@ def pool_counts(root, kind, environ=None, now=None) -> tuple:
         elif not clienable.agent_is_on(a.platform, environ, getattr(a, "provider", None)):
             word = "off"
         else:
-            cli = clienable.cli_of(a.platform)
-            route = next((w for w in (a.platform, cli) if routetable.get(w) is not None), None)
+            cli, route = cli_route(a.platform, getattr(a, "provider", None))
             if probecount.not_working(root, cli, route):
                 word = "not_working"
         if word is None:

@@ -108,11 +108,26 @@ def session_worked(root, cli, now=None) -> bool:
     return _age_ok({"when": row.get("day")}, now)
 
 
-def recorded(root, cli, route=None) -> bool:
-    """G-0439: any record at all of this CLI, a route probe record or a session probe row, whether it worked or not."""
-    if route is not None and _record(root, route) is not None:
+def recorded(root, cli, route=None, now=None) -> bool:
+    """G-0439: any record of this CLI, a route probe record or a session probe row, whether it worked or not. n60: only a record inside the freshness
+    window (`PROBE_FRESH_S` and a day, as `worked` reads it); an older record says nothing."""
+    rec = _record(root, route) if route is not None else None
+    if rec is not None and _age_ok(rec, now):  # n60: a record older than the freshness window is no record (e2e61: a stale one closed 25 of 51 agents for good)
         return True
-    return isinstance(sessionprobe.load(root).get(cli), dict)
+    row = sessionprobe.load(root).get(cli)
+    return isinstance(row, dict) and _age_ok({"when": row.get("day")}, now)
+
+
+def record_words(root, cli, route=None, now=None) -> str:
+    """n60: the fixed words of the record that makes `not_working` true for `cli`: where it sits, its day and whether the turn worked ("session probe,
+    day 2026-12-29, did not work"). "" when there is no live record. Read only; the log line of `deploy.shadow` prints it."""
+    rec = _record(root, route) if route is not None else None
+    if rec is not None and _age_ok(rec, now):
+        return f"route probe {route}, day {rec.get('when')}, did not work"
+    row = sessionprobe.load(root).get(cli)
+    if isinstance(row, dict) and _age_ok({"when": row.get("day")}, now):
+        return f"session probe, day {row.get('day')}, did not work, {row.get('tries', '?')} tries"
+    return ""
 
 
 def not_working(root, cli, route=None, now=None) -> bool:
@@ -120,7 +135,7 @@ def not_working(root, cli, route=None, now=None) -> bool:
     all it is False (nothing is known, so nothing is skipped)."""
     if (route is not None and worked(root, route, now)) or session_worked(root, cli, now):
         return False
-    return recorded(root, cli, route)
+    return recorded(root, cli, route, now)
 
 
 def groups(root, clis, route_of, signed, now=None) -> tuple:
