@@ -55,6 +55,16 @@ class SameSeqTests(cs.CmdCase):
         self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "queued")
         self.chain_parses()
 
+    def test_a_plan_file_at_position_zero_is_not_a_divergence(self):
+        """The crash window of plan approval: the file is still `plan` at position 0 and no repair line is written for it."""
+        goal = self.g_approved()
+        t = gs.read_task(self.root, goal, "T-01")
+        gs.write_task(self.root, goal, "T-01", dict(t, state="plan", reason="", seq=0))
+        before = gs.repairs_logged(self.root)
+        gs.repair(self.root, when=self.when, now=self.clock())
+        self.assertEqual(gs.repairs_logged(self.root), before)
+        self.assertNotEqual(gs.read_task(self.root, goal, "T-01")["state"], "plan")
+
 
 if __name__ == "__main__":
     unittest.main()
