@@ -2385,7 +2385,12 @@ def repair(root, *, when, now):
                 _run_step("file", _write_file, goal_dir(root, goal) / f"{task}.json", _dump(fixed, MAX_TASK_FILE))
                 done.append(f"{goal} {task} ask deadline")
                 continue
-            if t["state"] == "plan" or t["seq"] < tv.seq:
+            # Q-1989 (e2e63, e2e64): a file at the SAME position as the logbook but with another state (the logbook was cut back, the file was not).
+            # Nothing writes a file at a position before its entry, so at an equal position the logbook wins, and says so once.
+            differs = t["state"] != "plan" and t["seq"] == tv.seq > 0 and (t["state"], t["reason"]) != (tv.state, tv.reason)  # no entry yet (position 0) or `plan`: nothing to compare
+            if differs:
+                _run_step("entry", _append_entry, root, repair_entry(when, goal, task, t["seq"], tv.seq))
+            if t["state"] == "plan" or t["seq"] < tv.seq or differs:
                 fixed.update(state=tv.state, reason=tv.reason, seq=tv.seq)
                 fixed.pop(BLOCKED_KEY, None)  # W56: the logbook's block, if its last state entry named one
                 if tv.blocked is not None and tv.state == "needs owner":
@@ -2400,7 +2405,7 @@ def repair(root, *, when, now):
                     fixed["approval"] = {"kind": "needs-owner", "asked": dl - wait_hours_for(root, g) * 3600, "deadline": dl,
                                          "row": row.id if row else None}
                 _run_step("file", _write_file, goal_dir(root, goal) / f"{task}.json", _dump(fixed, MAX_TASK_FILE))
-                done.append(f"{goal} {task} file")
+                done.append(f"{goal} {task} file differs" if differs else f"{goal} {task} file")
             if tv.seq:
                 w = goallog.Writer(events_path(root, goal, task), lambda: now).open()
                 data = goallog.read(events_path(root, goal, task).read_bytes() if events_path(root, goal, task).exists() else b"")[0]
