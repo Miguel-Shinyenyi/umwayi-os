@@ -57,6 +57,9 @@ class Taken:
     busy: bool = False  # nothing was tried because another run holds a lock: it clears by itself
 
 
+PLANNING_BUSY = "a planning run is going"  # Q-1991: the loop reads this cause to leave the plan wish
+
+
 def _kept(why: str) -> Taken:
     return Taken(False, f"main was not updated: {why}.")
 
@@ -183,9 +186,10 @@ def take_main(root) -> Taken:
         with gr.run_lock(root):
             try:
                 with gr.plan_lock(root):  # G-0256 (L-02): no planning helper reads the root while main moves under it
+                    gr.unwant_plan(root)  # Q-1991: the update has the plan lock, so the planning start need not wait any more
                     return _take(root)
             except gs.GoalLockBusy:
-                return dataclasses.replace(_kept("a planning run is going"), busy=True)
+                return dataclasses.replace(_kept(PLANNING_BUSY), busy=True)
     except gs.GoalLockBusy:
         return dataclasses.replace(_kept("a goal run is going"), busy=True)
     except (UmwayiError, OSError):
