@@ -306,6 +306,9 @@ def start(ctx, text, guide, plan_budget_uu, guide_model="", guide_effort=""):
     if callable(text):  # `goal next`: the text is read only after the checks above have passed
         text = text()
     env = ctx.env()
+    if gr.plan_wanted(ctx.root):  # Q-1991 (e2e65): the update of `main` needs the plan lock that this start would take; a planning start waits its turn
+        raise gs.GoalLockBusy("the update of main waits for the plan lock, so no planning run starts now "
+                              f"({gr.PLAN_WANT_REL}, at most {gr.RUN_WANT_MAX_S} s). Nothing was made.")
     with gr.plan_lock(ctx.root):  # G-0120: one planning run per root; a task run may go beside it
         with gr.waited_goal_lock(ctx.root, env.sleep):  # let go before the guide starts
             _tamper_check(ctx)

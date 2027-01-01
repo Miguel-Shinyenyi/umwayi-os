@@ -3518,9 +3518,14 @@ def _plan_once(ctx, goal, g, st):
                 st.plan_held.append("no row")
                 return "nothing"
             if isinstance(e, gs.GoalLockBusy) and "plan lock" in str(e):  # G-0671 (F12): a busy plan lock is a wait, not a fault: no failure is counted
-                st.note_once(ctx, ("plan_lock", "plan"), "Loop: the plan lane waits: another planning run holds the plan lock "
-                             f"(.umwayi/goal.plan.lock{_plan_holder_text(ctx)}). Nothing is wrong and no failure is counted; the lane tries again in its next pass.")
+                if gr.PLAN_WANT_REL in str(e):  # Q-1991: the lane yields to the update of main, it is not a planning run that holds the lock
+                    st.note_once(ctx, ("plan_lock", "update"), "Loop: the plan lane waits: the update of main needs the plan lock first "
+                                 f"({gr.PLAN_WANT_REL}). Nothing is wrong and no failure is counted; the lane tries again in its next pass.")
+                else:
+                    st.note_once(ctx, ("plan_lock", "plan"), "Loop: the plan lane waits: another planning run holds the plan lock "
+                                 f"(.umwayi/goal.plan.lock{_plan_holder_text(ctx)}). Nothing is wrong and no failure is counted; the lane tries again in its next pass.")
                 st.plan_held.append("plan lock")
+                st.plan_misses = max(0, st.plan_misses - 1)  # Q-1991: a wait is not a miss; the count above is undone, so the back-off does not grow on it
                 return "nothing"
             ctx.warn(f"Loop: no plan was made. {_plan_error_text(ctx, e, before, row)}")
             _note_burned_id(ctx, before)  # G-0668 (B34)
@@ -4758,6 +4763,8 @@ def _pass_steps(ctx, goal, st):
         # something that clears by itself. The task stays queued and the next pass looks again.
         st.idle = True
         gr.want_run(ctx.root)  # no new task run starts beside the running ones, so the update gets its turn
+        if goalsync.PLANNING_BUSY in taken.line:  # Q-1991 (e2e65): a planning run keeps the update out, so no new planning start begins beside it
+            gr.want_plan(ctx.root)
         st.note(ctx, f"Loop: main is behind origin/main and could not be updated now, so goal {picked_goal} task {task} "
                      "does not start in this pass. It stays queued.")
         return None

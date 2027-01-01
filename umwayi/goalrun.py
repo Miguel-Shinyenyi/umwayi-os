@@ -191,6 +191,7 @@ def goal_branch_lock(root, goal):
 # wants, which is not held back by its own wish, and it is too old to count after RUN_WANT_S, so a wish nobody comes
 # back for holds nothing.
 RUN_WANT_REL = ".umwayi/goal.run.want"
+PLAN_WANT_REL = ".umwayi/goal.plan.want"  # Q-1991: the same wish for the plan lock, written only when a planning run is what keeps `take_main` out
 RUN_WANT_S = 90
 # G-0571 (guide review G-0382 point 2): the loop writes the wish again at every pass while `take_main` stays busy, and busy can
 # also mean a planning run or a helper run that no task run can end. The file then never went stale and no new task run or fix
@@ -210,9 +211,9 @@ def _read_want(path):
         return None
 
 
-def want_run(root, now=None):
+def want_run(root, now=None, rel=RUN_WANT_REL):
     now = time.time() if now is None else now
-    path = Path(root) / RUN_WANT_REL
+    path = Path(root) / rel
     since = now
     try:
         st = os.lstat(path)
@@ -229,16 +230,18 @@ def want_run(root, now=None):
         pass
 
 
-def _unwant_run(root):
+def _unwant_run(root, rel=RUN_WANT_REL):
     try:
-        os.unlink(Path(root) / RUN_WANT_REL)
+        os.unlink(Path(root) / rel)
     except OSError:
         pass
 
 
-def run_wanted(root, now=None) -> bool:
-    """True while another process waits for the run lock alone (`RUN_WANT_REL` is fresh, young enough and names another process)."""
-    path = Path(root) / RUN_WANT_REL
+def run_wanted(root, now=None, own=False, rel=RUN_WANT_REL) -> bool:
+    """True while another process waits for the run lock alone (`RUN_WANT_REL` is fresh, young enough and names another process).
+    `own`: the wish of this very process counts too. The loops of a run are threads of one process, so a planning start of the plan loop
+    is held back by the update that a build loop wants (Q-1991), and the process id alone cannot tell them apart."""
+    path = Path(root) / rel
     now = time.time() if now is None else now
     try:
         st = os.lstat(path)
@@ -249,9 +252,23 @@ def run_wanted(root, now=None) -> bool:
             return False
         if read[1] is not None and now - read[1] > RUN_WANT_MAX_S:
             return False
-        return read[0] != str(os.getpid())
+        return own or read[0] != str(os.getpid())
     except OSError:
         return False
+
+
+def want_plan(root, now=None):
+    """Q-1991: the update of main waits for the plan lock. A planning start reads it (`plan_wanted`)."""
+    want_run(root, now, PLAN_WANT_REL)
+
+
+def plan_wanted(root, now=None) -> bool:
+    """Q-1991: True while the update of main waits for the plan lock. The wish of this very process counts: the loops are threads of one process."""
+    return run_wanted(root, now, own=True, rel=PLAN_WANT_REL)
+
+
+def unwant_plan(root):
+    _unwant_run(root, PLAN_WANT_REL)
 
 
 @contextmanager

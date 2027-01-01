@@ -793,6 +793,11 @@
    "seconds": 6.1,
    "shard": 10
   },
+  "tests/goal/test_q1991_plan_yields.py": {
+   "estimated": true,
+   "seconds": 6.1,
+   "shard": 5
+  },
   "tests/goal/test_queue_gap.py": {
    "seconds": 4.6,
    "shard": 9
