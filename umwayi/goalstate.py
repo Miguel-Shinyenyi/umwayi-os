@@ -2387,7 +2387,7 @@ def repair(root, *, when, now):
                 continue
             # Q-1989 (e2e63, e2e64): a file at the SAME position as the logbook but with another state (the logbook was cut back, the file was not).
             # Nothing writes a file at a position before its entry, so at an equal position the logbook wins, and says so once.
-            differs = t["state"] != "plan" and t["seq"] == tv.seq and (t["state"], t["reason"]) != (tv.state, tv.reason)  # `plan` has its own branch below
+            differs = t["state"] != "plan" and t["seq"] == tv.seq > 0 and (t["state"], t["reason"]) != (tv.state, tv.reason)  # no entry yet (position 0) or `plan`: nothing to compare
             if differs:
                 _run_step("entry", _append_entry, root, repair_entry(when, goal, task, t["seq"], tv.seq))
             if t["state"] == "plan" or t["seq"] < tv.seq or differs:

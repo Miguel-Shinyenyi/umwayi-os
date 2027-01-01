@@ -65,6 +65,16 @@ class SameSeqTests(cs.CmdCase):
         self.assertEqual(gs.repairs_logged(self.root), before)
         self.assertNotEqual(gs.read_task(self.root, goal, "T-01")["state"], "plan")
 
+    def test_a_file_at_logbook_position_zero_is_left_alone(self):
+        """No state entry exists yet (position 0), so there is nothing the logbook could win with; tests and the plan window rely on it."""
+        goal = self.g_approved()
+        t = gs.read_task(self.root, goal, "T-01")
+        gs.write_task(self.root, goal, "T-01", dict(t, state="merged", reason="merged"))
+        before = gs.repairs_logged(self.root)
+        self.assertEqual(gs.repair(self.root, when=self.when, now=self.clock()), [])
+        self.assertEqual(gs.repairs_logged(self.root), before)
+        self.assertEqual(gs.read_task(self.root, goal, "T-01")["state"], "merged")
+
 
 if __name__ == "__main__":
     unittest.main()
